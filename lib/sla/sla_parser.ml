@@ -190,7 +190,7 @@ let rec parse_ty ?(sugar_ok = true) st =
 
 and parse_ty_primary ?(sugar_ok = true) st =
   match kind st with
-  | Sla_lexer.Ident (("Box" | "Rc" | "Arc") as name)
+  | Sla_lexer.Ident ("Box" as name)
     when not (List.mem name st.struct_names) ->
       (* Builtin [Box<T>] (unit 21 S2a2); a user-declared
          generic struct named [Box] keeps the generic-struct
@@ -222,6 +222,29 @@ and parse_ty_primary ?(sugar_ok = true) st =
            err st
              "bare 'RefCell' without an element type is not in \
               the sla unit 21 subset (write RefCell<T>)")
+  | Sla_lexer.Ident (("Rc" | "Arc" | "Weak") as name)
+    when not (List.mem name st.struct_names) ->
+      (* Builtin [Rc<T>] / [Arc<T>] / [Weak<T>] (BC line);
+         a user-declared generic struct with one of these
+         names keeps the generic-struct route below. *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than ->
+           advance st;
+           let elem = parse_ty ~sugar_ok st in
+           expect_gt st (name ^ " element type");
+           Rc_ty
+             ( (match name with
+                | "Rc" -> Rc
+                | "Arc" -> Arc
+                | _ -> Weak),
+               elem )
+       | _ ->
+           err st
+             (Printf.sprintf
+                "bare '%s' without an element type is not in \
+                 the sla subset (write %s<T>)"
+                name name))
   | Sla_lexer.Ident "Slice"
     when not (List.mem "Slice" st.struct_names) ->
       (* Builtin [Slice<T>] (S4c app bodies): the sa_std app
@@ -306,6 +329,45 @@ and parse_ty_primary ?(sugar_ok = true) st =
                 name
                 (if is_map then name ^ "<string, i32>"
                  else name ^ "<string>")))
+  | Sla_lexer.Ident (("future" | "Task") as name)
+    when not (List.mem name st.struct_names)
+         && not (List.mem name st.enum_names) ->
+      (* [future<T>] / [Task<T>] (BA async) *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than ->
+           advance st;
+           let elem = parse_ty ~sugar_ok st in
+           expect_gt st (name ^ " element type");
+           if name = "future" then Future_ty elem else Task_ty elem
+       | _ ->
+           err st
+             (Printf.sprintf
+                "bare '%s' without an element type is not in the \
+                 sla async subset (write %s<T>)" name name))
+  | Sla_lexer.Keyword "dyn" ->
+      (* BT: [dyn Trait] trait object, desugared to the
+         generated fat-pointer struct [__BtDyn_<Trait>]
+         (tag + data) by Sla_async; [Rc<dyn T>] /
+         [Box<dyn T>] / [&dyn T] compose from it. *)
+      advance st;
+      let tname = expect_ident st "a trait name after 'dyn'" in
+      Struct_ty ("__BtDyn_" ^ tname)
+  | Sla_lexer.Ident "Mutex"
+    when not (List.mem "Mutex" st.struct_names) ->
+      (* BT: [Mutex<T>] (thread pool), modelled by Sla_async
+         as a generated struct over sa_sync_mutex_*. *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than ->
+           advance st;
+           let elem = parse_ty ~sugar_ok st in
+           expect_gt st "Mutex element type";
+           Generic_ty ("Mutex", [ elem ])
+       | _ ->
+           err st
+             "bare 'Mutex' without an element type is not in \
+              the sla subset (write Mutex<T>)")
   | Sla_lexer.Ident (("Vec" | "VecDeque") as _name) ->
       advance st;
       (match kind st with
@@ -500,6 +562,21 @@ let parse_attr_kinds st attr allowed =
            "@%s(none) cannot be combined with other kinds" attr)
   | ks -> ks
 
+(* [using a::b;] module path (BI using static extension):
+   identifier segments joined by [::], normalised to the
+   referee symbol prefix ([a__b]) at parse time.  The
+   referee path token sequence also admits [.]/[/]/[*]
+   segments (import-path spelling); only the module form
+   names a [mod] prefix, so other spellings are loud. *)
+let parse_using_path st =
+  let first = expect_ident st "a module name after 'using'" in
+  let rec go acc =
+    if accept_sym st Sla_lexer.Double_colon then
+      go (acc ^ "__" ^ expect_ident st "a module name after '::'")
+    else acc
+  in
+  go first
+
 let rec parse_expr st =
   let cond = parse_binary st 0 in
   match kind st with
@@ -560,15 +637,11 @@ and parse_unary st =
   let sp = span st in
   match kind st with
   | Sla_lexer.Keyword "await" ->
-      (* [await e] (unit 21 S4d): eager async subset, the
-         operand is already computed, so this is identity.
-         Outside an [async fn] body it is a loud error. *)
-      if not st.in_async then
-        err st
-          "'await' outside an 'async fn' body is not in the \
-           sla unit 21 S4d subset";
+      (* [await e] (BA async): prefix spelling of [e.await];
+         suspends inside an [async fn], block-on polls in a
+         sync function.  The operand must be a future. *)
       advance st;
-      parse_unary st
+      { edesc = Await (parse_unary st); espan = sp }
   | Sla_lexer.Symbol Sla_lexer.Minus ->
       advance st;
       { edesc = Unary (Neg, parse_unary st); espan = sp }
@@ -606,6 +679,16 @@ and parse_unary st =
 and parse_postfix st =
   let rec loop e =
     match kind st with
+    | Sla_lexer.Symbol Sla_lexer.Dot
+      when (match st.toks.(min (st.pos + 1)
+                            (Array.length st.toks - 1)).Sla_lexer.kind with
+            | Sla_lexer.Keyword "await" -> true
+            | _ -> false) ->
+        (* [e.await] (BA async) *)
+        let sp = span st in
+        advance st;
+        advance st;
+        loop { edesc = Await e; espan = sp }
     | Sla_lexer.Symbol Sla_lexer.Dot ->
         let sp = span st in
         advance st;
@@ -941,6 +1024,22 @@ and parse_primary st =
                       (the constructors are Result::Ok(v) and \
                       Result::Err(v))"
                      member))
+       | Sla_lexer.Symbol Sla_lexer.Double_colon
+         when List.mem name st.generic_fn_names
+              && (match st.toks.(min (st.pos + 2) (Array.length st.toks - 1)).Sla_lexer.kind with
+                  | Sla_lexer.Symbol Sla_lexer.Less_than -> true
+                  | _ -> false) ->
+           (* BT: [f::<T>(...)] turbofish generic call *)
+           advance st;
+           advance st;
+           advance st;
+           let targs = parse_ty_args st in
+           expect_gt st (Printf.sprintf "%s type arguments" name);
+           expect_sym st Sla_lexer.L_paren
+             "'(' after generic function type arguments";
+           let args = parse_args st in
+           expect_sym st Sla_lexer.R_paren "')'";
+           { edesc = Generic_call (name, targs, args); espan = sp }
        | Sla_lexer.Symbol Sla_lexer.Double_colon ->
            (* [E::V] enum literal or [T::m(...)] associated call *)
            advance st;
@@ -980,6 +1079,20 @@ and parse_primary st =
                  { edesc = Enum_lit (name, member, fields); espan = sp }
              | _ -> { edesc = Enum_lit (name, member, []); espan = sp }
            end else begin
+             let member =
+               match kind st with
+               | Sla_lexer.Symbol Sla_lexer.Double_colon ->
+                   (* [future::pending::<i32>()] turbofish (BA
+                      async): the type argument rides in the
+                      member name for [Sla_async]. *)
+                   advance st;
+                   expect_sym st Sla_lexer.Less_than
+                     "'<' after '::' in a turbofish call";
+                   let ty = parse_ty st in
+                   expect_gt st "turbofish type argument";
+                   member ^ "@" ^ ty_mangle ty
+               | _ -> member
+             in
              expect_sym st Sla_lexer.L_paren
                "'(' after Type::name (associated function call)";
              let args = parse_args st in
@@ -1593,6 +1706,13 @@ and parse_block st =
          | _ -> err st "defer operand is not a call expression");
         expect_sym st Sla_lexer.Semicolon "';' after defer call";
         stmts := { sdesc = Defer call; sspan = sp } :: !stmts; loop ()
+    | Sla_lexer.Keyword "using" ->
+        let sp = span st in
+        advance st;
+        let prefix = parse_using_path st in
+        ignore (accept_sym st Sla_lexer.Semicolon);
+        stmts := { sdesc = Using_stmt prefix; sspan = sp } :: !stmts;
+        loop ()
     | Sla_lexer.Keyword "while" -> stmts := parse_while st :: !stmts; loop ()
     | Sla_lexer.Keyword "for" -> stmts := parse_for st :: !stmts; loop ()
     | Sla_lexer.Keyword "break" ->
@@ -1624,6 +1744,15 @@ and parse_block st =
         advance st;
         expect_sym st Sla_lexer.Semicolon "';' after continue";
         stmts := { sdesc = Continue; sspan = sp } :: !stmts; loop ()
+    | Sla_lexer.Ident "arena"
+      when st.toks.(min (st.pos + 1) (Array.length st.toks - 1)).Sla_lexer.kind
+           = Sla_lexer.Symbol Sla_lexer.L_brace ->
+        let sp = span st in
+        advance st;
+        let b = parse_block st in
+        ignore (accept_sym st Sla_lexer.Semicolon);
+        stmts := { sdesc = Arena_block b; sspan = sp } :: !stmts;
+        loop ()
     | Sla_lexer.Ident "do"
       when st.toks.(min (st.pos + 1) (Array.length st.toks - 1)).Sla_lexer.kind
            = Sla_lexer.Symbol Sla_lexer.L_brace ->
@@ -1755,13 +1884,63 @@ and parse_return st =
 and parse_while st =
   let sp = span st in
   expect_kw st "while";
-  (match kind st with
-   | Sla_lexer.Keyword "let" -> unsupported st "while-let patterns"
-   | _ -> ());
-  let cond = parse_expr st in
-  let body = parse_block st in
-  ignore (accept_sym st Sla_lexer.Semicolon);
-  { sdesc = While (cond, body); sspan = sp }
+  match kind st with
+  | Sla_lexer.Keyword "let" ->
+      (* BE async: [while let Some(x) = expr { body }] (the
+         original future-queue shape) desugars at parse time
+         to a match loop, so lowering/defcache/the async
+         transform see only While/Match/Break:
+           while true {
+             match expr {
+               Some(x) => { body },
+               None => { break }
+             };
+           }
+         [continue]/[return]/defer inside [body] keep their
+         loop meaning (the match is not a loop; defer chains
+         reset at the loop body as for a plain while).  Only
+         the [Some(name)] pattern is in the subset. *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Ident "Some" -> ()
+       | _ ->
+           err st
+             "while-let pattern is not in the sla subset \
+              (only while let Some(name) = expr)");
+      let pat = parse_pattern st in
+      (match pat.pdesc with
+       | PSome [ _ ] -> ()
+       | _ ->
+           err st
+             "while-let pattern is not in the sla subset \
+              (only while let Some(name) = expr)");
+      expect_sym st Sla_lexer.Equal "'='";
+      let scrut = parse_expr st in
+      let body = parse_block st in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      let break_block =
+        { stmts = [ { sdesc = Break; sspan = sp } ]; tail = None }
+      in
+      let match_expr =
+        { edesc =
+            Match_expr
+              ( scrut,
+                [ { pat; guard = None; body };
+                  { pat = { pdesc = PNone; pspan = sp };
+                    guard = None; body = break_block } ] );
+          espan = sp }
+      in
+      { sdesc =
+          While
+            ( { edesc = Bool_lit true; espan = sp },
+              { stmts = [ { sdesc = Expr_stmt match_expr; sspan = sp } ];
+                tail = None } );
+        sspan = sp }
+  | _ ->
+      let cond = parse_expr st in
+      let body = parse_block st in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      { sdesc = While (cond, body); sspan = sp }
 
 and parse_for st =
   let sp = span st in
@@ -1942,7 +2121,7 @@ let parse_tparams st =
       tps
   | _ -> []
 
-let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern ?(is_async = false) () =
+let parse_func ?(fcaps = None) ?(ffails = None) ?(is_pub = false) ?(fno_mangle = false) st ~is_extern ?(is_async = false) () =
   let sp = span st in
   expect_kw st "fn";
   let fname = expect_ident st "a function name" in
@@ -1971,8 +2150,9 @@ let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern ?(is_async = false
         let body = parse_block st in
         st.in_async <- saved_async;
         { fname; ftparams; params; ret_ty; ret_borrow_origin; body;
-          is_extern; is_proto = false; is_variadic; va_name; fcaps; ffails;
-          fspan = sp }
+          fpub = is_pub;
+          is_extern; is_proto = false; fno_mangle; is_variadic; va_name; fcaps; ffails;
+          is_async; fspan = sp }
     | _ ->
         if not is_extern then
           err st
@@ -1983,8 +2163,10 @@ let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern ?(is_async = false
         expect_sym st Sla_lexer.Semicolon "';' after extern fn declaration";
         { fname; ftparams; params; ret_ty; ret_borrow_origin;
           body = { stmts = []; tail = None };
-          is_extern = true; is_proto = true; is_variadic; va_name; fcaps; ffails;
-          fspan = sp }
+          fpub = is_pub;
+          is_extern = true; is_proto = true; fno_mangle = false;
+          is_variadic; va_name; fcaps; ffails;
+          is_async = false; fspan = sp }
   in
   st.tparams <- saved_tparams;
   result
@@ -2162,7 +2344,7 @@ let parse_contract_attrs st =
   (!fcaps, !ffails)
 
 
-let parse_method st =
+let parse_method ?(trait_ctx = false) ?(proto_ok = false) st =
   let sp = span st in
   (* cap unit2: impl methods may carry @capability/@fails,
      same spelling as free functions; lowering charges the
@@ -2179,7 +2361,7 @@ let parse_method st =
                "expected @capability/@fails before an impl method")
     | _ -> (None, None)
   in
-  ignore (accept_kw st "pub");
+  let fpub = accept_kw st "pub" in
   let is_async = accept_kw st "async" in
   expect_kw st "fn";
   let fname = expect_ident st "a method name" in
@@ -2198,6 +2380,13 @@ let parse_method st =
           st.toks.(min (st.pos + 1) (Array.length st.toks - 1)).Sla_lexer.kind
         in
         (match next_kind with
+         | Sla_lexer.Ident "self" when trait_ctx ->
+             (* BT: [&self] trait receiver; dispatch passes a
+                payload copy, so reads match the referee and
+                writes through self do not persist. *)
+             advance st; advance st;
+             ignore (accept_sym st Sla_lexer.Comma);
+             true
          | Sla_lexer.Ident "self" ->
              unsupported st "borrow/move self receivers (&self/^self)"
          | _ -> unsupported st "borrow/move parameters (&name/^name)")
@@ -2220,36 +2409,108 @@ let parse_method st =
   st.slice_origin <- None;
   let saved_async = st.in_async in
   st.in_async <- is_async;
-  let body = parse_block st in
+  let body =
+    if proto_ok
+       && (match kind st with
+           | Sla_lexer.Symbol Sla_lexer.Semicolon -> true
+           | _ -> false)
+    then { stmts = []; tail = None }
+    else parse_block st
+  in
   st.in_async <- saved_async;
   ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin; body;
-     is_extern = false; is_proto = false; is_variadic = false;
-     va_name = None; fcaps; ffails;
+     fpub;
+     is_extern = false; is_proto = false; fno_mangle = false; is_variadic = false;
+     va_name = None; fcaps; ffails; is_async;
        fspan = sp }, has_self)
 
 let parse_impl_decl st =
   let sp = span st in
   expect_kw st "impl";
-  let itype = expect_ident st "an impl target type name" in
-  (match kind st with
-   | Sla_lexer.Symbol Sla_lexer.Less_than ->
-       unsupported st "generic impls"
-   | Sla_lexer.Keyword "for" ->
-       unsupported st "trait impls (impl Trait for T)"
-   | _ -> ());
+  let first = expect_ident st "an impl target type name" in
+  (* BT: [impl Trait for Type] desugars to an inherent impl
+     whose methods are renamed [__bt_dyn_<Trait>_<method>];
+     Sla_async builds the dyn dispatch table from them and
+     rejects the impl loudly when no [trait Trait] was
+     declared. *)
+  let (trait_name, itype) =
+    match kind st with
+    | Sla_lexer.Keyword "for" ->
+        advance st;
+        let target = expect_ident st "an impl target type name" in
+        (Some first, target)
+    | Sla_lexer.Symbol Sla_lexer.Less_than ->
+        unsupported st "generic impls"
+    | _ -> (None, first)
+  in
   expect_sym st Sla_lexer.L_brace "'{' after impl target";
   let methods = ref [] in
   let rec loop () =
     match kind st with
     | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
     | _ ->
-        methods := parse_method st :: !methods;
+        let (m, has_self) =
+          parse_method ~trait_ctx:(trait_name <> None) st
+        in
+        let m =
+          match trait_name with
+          | Some t ->
+              { m with
+                fname = "__bt_dyn_" ^ t ^ "_" ^ m.fname }
+          | None -> m
+        in
+        methods := (m, has_self) :: !methods;
         ignore (accept_sym st Sla_lexer.Semicolon);
         loop ()
   in
   loop ();
   ignore (accept_sym st Sla_lexer.Semicolon);
-  Impl { itype; imethods = List.rev !methods; ispan = sp }
+  let methods =
+    match trait_name with
+    | Some t ->
+        (* Marker so an empty trait impl still registers
+           (and is rejected when the trait is undeclared). *)
+        ( { fname = "__bt_dyn_" ^ t ^ "___marker"; ftparams = [];
+            params = []; ret_ty = Prim Sa_types.Void;
+            ret_borrow_origin = None;
+            body = { stmts = []; tail = None };
+            is_extern = false; is_proto = false; is_variadic = false;
+            va_name = None; fcaps = None; ffails = None;
+            is_async = false; fpub = false; fno_mangle = false; fspan = sp },
+          false )
+        :: List.rev !methods
+    | None -> List.rev !methods
+  in
+  Impl { itype; itype_args = []; imethods = methods; ispan = sp }
+
+(* BT: [trait Name { fn m(&self, ...) -> T; ... }] desugars
+   to a marker impl on [__BtTrait_<Name>] carrying the method
+   signatures; Sla_async consumes it and emits the dyn
+   fat-pointer struct plus dispatch functions. *)
+let parse_trait_decl st =
+  let sp = span st in
+  expect_kw st "trait";
+  let tname = expect_ident st "a trait name" in
+  (match kind st with
+   | Sla_lexer.Symbol Sla_lexer.Less_than ->
+       unsupported st "generic traits"
+   | _ -> ());
+  expect_sym st Sla_lexer.L_brace "'{' after trait name";
+  let methods = ref [] in
+  let rec loop () =
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
+    | _ ->
+        methods :=
+          parse_method ~trait_ctx:true ~proto_ok:true st :: !methods;
+        ignore (accept_sym st Sla_lexer.Semicolon);
+        loop ()
+  in
+  loop ();
+  ignore (accept_sym st Sla_lexer.Semicolon);
+  Impl
+    { itype = "__BtTrait_" ^ tname; itype_args = [];
+      imethods = List.rev !methods; ispan = sp }
 
 let parse_const_decl st =
   let sp = span st in
@@ -2266,7 +2527,7 @@ let parse_const_decl st =
    this subset), then either a block of prototypes
    ([extern "C" { fn f(...); ... }]) or a single function
    (prototype or definition).  Returns the declarations. *)
-let parse_extern_rest st =
+let parse_extern_rest ?(fno_mangle = false) st =
   (match kind st with
    | Sla_lexer.String_lit raw ->
        advance st;
@@ -2277,6 +2538,9 @@ let parse_extern_rest st =
    | _ -> ());
   match kind st with
   | Sla_lexer.Symbol Sla_lexer.L_brace ->
+      if fno_mangle then
+        err st
+          "@no_mangle on an extern block (prototypes only; annotate the definition instead)";
       advance st;
       let decls = ref [] in
       let rec loop () =
@@ -2329,7 +2593,7 @@ let parse_extern_rest st =
       ignore (accept_sym st Sla_lexer.Semicolon);
       List.rev !decls
   | _ ->
-      let f = parse_func st ~is_extern:true () in
+      let f = parse_func ~fno_mangle st ~is_extern:true () in
       ignore (accept_sym st Sla_lexer.Semicolon);
       [ Func f ]
 
@@ -2341,6 +2605,18 @@ let parse_extern_rest st =
 let parse_overload_decl st sp =
   advance st;
   let itype = expect_ident st "an @overload target type name" in
+  (* Concrete generic target ([@overload Box2<i32>], BI):
+     the referee parses a full type here; monomorphization
+     instantiates it and keys the operator methods by the
+     mangled instantiation name. *)
+  let itype_args =
+    if accept_sym st Sla_lexer.Less_than then begin
+      let args = parse_ty_args st in
+      expect_sym st Sla_lexer.Greater_than
+        "'>' after @overload target type arguments";
+      args
+    end else []
+  in
   expect_sym st Sla_lexer.L_brace "'{' after @overload target";
   let methods = ref [] in
   let rec loop () =
@@ -2386,7 +2662,10 @@ let parse_overload_decl st sp =
         let (params, has_self) =
           match params with
           | (p : param) :: rest when p.pname = "self" ->
-              if p.pty <> Struct_ty itype && p.pty <> Enum_ty itype then
+              if
+                p.pty <> Struct_ty itype && p.pty <> Enum_ty itype
+                && p.pty <> Generic_ty (itype, itype_args)
+              then
                 err st
                   (Printf.sprintf
                      "@overload %s self parameter must have type \
@@ -2408,10 +2687,10 @@ let parse_overload_decl st sp =
         let body = parse_block st in
         methods :=
           ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin;
-             body;
-             is_extern = false; is_proto = false;
+             body; fpub = false;
+             is_extern = false; is_proto = false; fno_mangle = false;
              is_variadic = false; va_name = None;
-             fcaps; ffails; fspan = msp },
+             fcaps; ffails; is_async = false; fspan = msp },
            has_self)
           :: !methods;
         ignore (accept_sym st Sla_lexer.Semicolon);
@@ -2419,7 +2698,7 @@ let parse_overload_decl st sp =
   in
   loop ();
   ignore (accept_sym st Sla_lexer.Semicolon);
-  [ Impl { itype; imethods = List.rev !methods; ispan = sp } ]
+  [ Impl { itype; itype_args; imethods = List.rev !methods; ispan = sp } ]
 
 (* User macro declaration (unit 21 S3a): [macro name(p, q: T)
    { body }].  A parameter is a bare name or [name: type]
@@ -2517,8 +2796,9 @@ let derive_marker_impl sp tparams type_name default_tail names =
     ( { fname; ftparams = tparams; params; ret_ty;
         ret_borrow_origin = None;
         body = { stmts = []; tail = Some tail };
-        is_extern = false; is_proto = false; is_variadic = false;
-        va_name = None; fcaps = None; ffails = None;
+        fpub = false;
+        is_extern = false; is_proto = false; fno_mangle = false; is_variadic = false;
+        va_name = None; fcaps = None; ffails = None; is_async = false;
         fspan = sp },
       has_self )
   in
@@ -2554,7 +2834,7 @@ let derive_marker_impl sp tparams type_name default_tail names =
       :: !methods;
   match !methods with
   | [] -> []
-  | ms -> [ Impl { itype = type_name; imethods = List.rev ms; ispan = sp } ]
+  | ms -> [ Impl { itype = type_name; itype_args = []; imethods = List.rev ms; ispan = sp } ]
 
 let synthesize_derive_impl _st (sd : struct_decl) names =
   let sp = sd.sspan in
@@ -2578,7 +2858,7 @@ let synthesize_derive_impl _st (sd : struct_decl) names =
         ~self_ty:(Struct_ty sd.sname) ~fields:sd.sfields names
     with
     | [] -> []
-    | ms -> [ Impl { itype = sd.sname; imethods = ms; ispan = sp } ]
+    | ms -> [ Impl { itype = sd.sname; itype_args = []; imethods = ms; ispan = sp } ]
 
 let synthesize_derive_enum_impl _st (ed : enum_decl) names =
   if ed.etparams <> [] then begin
@@ -2612,7 +2892,7 @@ let synthesize_derive_enum_impl _st (ed : enum_decl) names =
   end else
     match Sla_derive.synthesize_enum derive_ctx ed names with
     | [] -> []
-    | ms -> [ Impl { itype = ed.ename; imethods = ms; ispan = ed.espan } ]
+    | ms -> [ Impl { itype = ed.ename; itype_args = []; imethods = ms; ispan = ed.espan } ]
 
 let parse_derive_decl st =
   expect_sym st Sla_lexer.L_paren "'(' after @derive";
@@ -2688,6 +2968,64 @@ let parse_derive_decl st =
    A user macro may not reuse these names (see parse_macro_decl
    guard in lower_program) and may not generate the nodes. *)
 
+(* [mod name { ... }] (BI using static extension, mirroring
+   the referee parseModuleDeclInto): a module holds only
+   functions (and nested modules); each function registers
+   under the mangled symbol [prefix__name] with its [pub]
+   flag recorded, so [using prefix;] can resolve extension
+   calls to it.  Type aliases inside a module are the one
+   referee member form this subset does not model. *)
+let rec parse_mod_decl st prefix : decl list =
+  expect_kw st "mod";
+  let name = expect_ident st "a module name" in
+  let prefix =
+    match prefix with None -> name | Some p -> p ^ "__" ^ name
+  in
+  expect_sym st Sla_lexer.L_brace "'{' after module name";
+  let decls = ref [] in
+  let rec loop () =
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
+    | Sla_lexer.Keyword "mod" ->
+        decls := List.rev_append (parse_mod_decl st (Some prefix)) !decls;
+        ignore (accept_sym st Sla_lexer.Semicolon);
+        loop ()
+    | Sla_lexer.Keyword "type" ->
+        unsupported st "type aliases inside a module (mod { type ... })"
+    | _ ->
+        let is_pub = accept_kw st "pub" in
+        let is_extern = accept_kw st "extern" in
+        (if is_extern then
+           match kind st with
+           | Sla_lexer.String_lit raw ->
+               advance st;
+               let abi = decode_string st raw in
+               if abi <> "C" then
+                 unsupported st
+                   (Printf.sprintf "extern \"%s\" ABI (only \"C\")" abi)
+           | _ -> ());
+        if accept_kw st "inline" then
+          unsupported st "inline module functions";
+        let is_async = accept_kw st "async" in
+        (match kind st with
+         | Sla_lexer.Keyword "fn" -> ()
+         | _ ->
+             err st
+               (Printf.sprintf
+                  "expected a function declaration inside module \
+                   '%s', found %s (a module holds only functions \
+                   and nested modules)"
+                  prefix (Sla_lexer.describe (cur st))));
+        let f = parse_func ~is_pub st ~is_extern ~is_async () in
+        let f = { f with fname = prefix ^ "__" ^ f.fname } in
+        decls := Func f :: !decls;
+        ignore (accept_sym st Sla_lexer.Semicolon);
+        loop ()
+  in
+  loop ();
+  ignore (accept_sym st Sla_lexer.Semicolon);
+  List.rev !decls
+
 let parse_decl st : decl list =
   let sp = span st in
   match kind st with
@@ -2701,9 +3039,11 @@ let parse_decl st : decl list =
            (match kind st with
             | Sla_lexer.Keyword "extern" ->
                 advance st;
-                parse_extern_rest st
+                parse_extern_rest ~fno_mangle:true st
             | Sla_lexer.Keyword "fn" ->
-                let f = parse_func st ~is_extern:false () in
+                let f =
+                  parse_func ~fno_mangle:true st ~is_extern:false ()
+                in
                 ignore (accept_sym st Sla_lexer.Semicolon);
                 [ Func f ]
             | _ ->
@@ -2711,6 +3051,40 @@ let parse_decl st : decl list =
                   (Printf.sprintf
                      "expected 'extern' or 'fn' after @no_mangle, \
                       found %s"
+                     (Sla_lexer.describe (cur st))))
+       | Sla_lexer.Ident "arena" ->
+           (* [@arena fn] sugar (BC line): the whole body is
+              one arena domain; parameters stay
+              ordinary-domain.  The body tail becomes a
+              [return] inside the arena block so the escape
+              check sees it like an explicit return. *)
+           advance st;
+           ignore (accept_kw st "pub");
+           (match kind st with
+            | Sla_lexer.Keyword "fn" ->
+                let f = parse_func st ~is_extern:false () in
+                ignore (accept_sym st Sla_lexer.Semicolon);
+                let inner =
+                  match f.body.tail with
+                  | Some t ->
+                      { stmts =
+                          f.body.stmts
+                          @ [ { sdesc = Return (Some t);
+                                sspan = t.espan } ];
+                        tail = None }
+                  | None -> f.body
+                in
+                [ Func
+                    { f with
+                      body =
+                        { stmts =
+                            [ { sdesc = Arena_block inner;
+                                sspan = sp } ];
+                          tail = None } } ]
+            | _ ->
+                err st
+                  (Printf.sprintf
+                     "expected 'fn' after @arena, found %s"
                      (Sla_lexer.describe (cur st))))
        | Sla_lexer.Ident "derive" ->
            advance st;
@@ -2767,6 +3141,12 @@ let parse_decl st : decl list =
            err st
              (Printf.sprintf "expected a declaration after '@', found %s"
                 (Sla_lexer.describe (cur st))))
+  | Sla_lexer.Keyword "mod" -> parse_mod_decl st None
+  | Sla_lexer.Keyword "using" ->
+      advance st;
+      let prefix = parse_using_path st in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      [ Using (prefix, sp) ]
   | Sla_lexer.Keyword "pub" ->
       advance st;
       (match kind st with
@@ -2774,7 +3154,7 @@ let parse_decl st : decl list =
            advance st;
            parse_extern_rest st
        | Sla_lexer.Keyword "fn" ->
-           let f = parse_func st ~is_extern:false () in
+           let f = parse_func ~is_pub:true st ~is_extern:false () in
            (* The referee corpus writes [};] after some
               function declarations (rosetta demos). *)
            ignore (accept_sym st Sla_lexer.Semicolon);
@@ -2787,6 +3167,7 @@ let parse_decl st : decl list =
        | Sla_lexer.Keyword "struct" ->  [parse_struct_decl st]
        | Sla_lexer.Keyword "enum" ->  [parse_enum_decl st]
        | Sla_lexer.Keyword "impl" ->  [parse_impl_decl st]
+       | Sla_lexer.Keyword "trait" ->  [parse_trait_decl st]
        | Sla_lexer.Keyword "const" ->  [parse_const_decl st]
        | Sla_lexer.Keyword "macro" ->  [parse_macro_decl st]
        | _ ->
@@ -2809,6 +3190,7 @@ let parse_decl st : decl list =
   | Sla_lexer.Keyword "struct" ->  [parse_struct_decl st]
   | Sla_lexer.Keyword "enum" ->  [parse_enum_decl st]
   | Sla_lexer.Keyword "impl" ->  [parse_impl_decl st]
+  | Sla_lexer.Keyword "trait" ->  [parse_trait_decl st]
   | Sla_lexer.Keyword "const" ->  [parse_const_decl st]
   | Sla_lexer.Keyword "macro" ->  [parse_macro_decl st]
   | Sla_lexer.Keyword "inline" ->
@@ -3016,6 +3398,10 @@ let desugar_defers (prog : program) : program =
       | Some_ctor a -> Some_ctor (c a)
       | Ok_ctor a -> Ok_ctor (c a)
       | Err_ctor a -> Err_ctor (c a)
+      | Await _ ->
+          Sla_error.error e.espan
+            "defer: await in a deferred call is not in the \
+             async subset (await into a local first)"
       | If_expr _ | Match_expr _ | Switch_expr _ | Closure _
       | Apply _ ->
           Sla_error.error e.espan
@@ -3129,10 +3515,12 @@ let desugar_defers (prog : program) : program =
       | Place_assign (t, op, v) -> Place_assign (pe t, op, pe v)
       | Expr_stmt e -> Expr_stmt (pe e)
       | Block_stmt b -> Block_stmt (process_block chain b)
+      | Arena_block b -> Arena_block (process_block chain b)
       | While (cond, body) -> While (pe cond, process_block [] body)
       | For (n, lo, hi, body) ->
           For (n, pe lo, pe hi, process_block [] body)
-      | Return _ | Break | Continue | Defer _ | Handle_fails _ ->
+      | Return _ | Break | Continue | Defer _ | Handle_fails _
+      | Using_stmt _ ->
           stmt.sdesc
     in
     { stmt with sdesc = desc }
@@ -3190,6 +3578,7 @@ let desugar_defers (prog : program) : program =
       | Borrow a -> Borrow (pe a)
       | Deref a -> Deref (pe a)
       | Try a -> Try (pe a)
+      | Await a -> Await (pe a)
       | Some_ctor a -> Some_ctor (pe a)
       | Ok_ctor a -> Ok_ctor (pe a)
       | Err_ctor a -> Err_ctor (pe a)
@@ -3212,7 +3601,7 @@ let desugar_defers (prog : program) : program =
                 i.imethods }
     | Macro m -> Macro { m with mbody = process_block [] m.mbody }
     | Const c -> Const { c with cvalue = process_expr [] c.cvalue }
-    | (Import _ | Struct _ | Enum _) as d -> d
+    | (Import _ | Struct _ | Enum _ | Using _) as d -> d
   in
   { decls = List.map process_decl prog.decls }
 

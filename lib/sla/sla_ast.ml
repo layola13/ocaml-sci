@@ -26,6 +26,15 @@ type coll_kind = Hash | Btree
    Map values are always [i32] in this subset. *)
 type coll_key = Str_key | I32_key
 
+(* Smart-pointer flavour (BC Rc/Arc/arena line): [Rc] is the
+   single-threaded reference-counted handle, [Arc] the atomic
+   one, [Weak] the non-owning weak handle produced by
+   [downgrade].  All three share one heap block layout
+   (strong count at +0, weak count at +8, payload at +16). *)
+type rc_kind = Rc | Arc | Weak
+
+let rc_kind_name = function Rc -> "Rc" | Arc -> "Arc" | Weak -> "Weak"
+
 type ty =
   | Prim of Sa_types.prim_type
   | Raw_ptr
@@ -105,6 +114,25 @@ type ty =
          payload home; this subset models no runtime borrow
          flag (the referee's REFCELL_U64 borrow state and its
          double-borrow panic are a later slice). *)
+  | Future_ty of ty
+      (* [future<T>] (BA async): a suspendable computation
+         producing [T]; [Sla_async] rewrites it to the runtime
+         future state struct before monomorphization. *)
+  | Task_ty of ty
+      (* [Task<T>] (BA async): a spawned future handle. *)
+  | Rc_ty of rc_kind * ty
+      (* reference-counted handle [Rc<T>] / [Arc<T>] /
+         [Weak<T>] (BC line, mirroring the referee
+         sa_std/core/rc.sa + arc.sa surface): an owning
+         single [alloc] block [strong:i64, weak:i64,
+         payload] with the payload home at offset +16.
+         The value is the alloc-base register, size 8 /
+         align 8 like a raw ptr.  [clone] bumps the strong
+         count (atomic for [Arc]), scope/overwrite/field
+         drops decrement it and release the payload plus
+         the block on the last strong (and weak) handle;
+         [downgrade] bumps the weak count and [upgrade]
+         re-acquires a strong handle while one lives. *)
   | Generic_ty of string * ty list
       (* generic type application [Name<args>] (unit 13):
          a declared generic struct, or the builtin
@@ -223,6 +251,10 @@ and expr_desc =
       (* [Ok(v)] / [Result::Ok(v)] (unit 14);
          monomorphization resolves it to an [Enum_lit] of
          the expected type's [Result] instantiation *)
+  | Await of expr
+      (* [e.await] / [await e] (BA async): inside an [async fn]
+         this suspends until the future is ready; in a sync
+         function it block-on polls to completion. *)
   | Err_ctor of expr
       (* [Err(v)] / [Result::Err(v)] (unit 14);
          monomorphization resolves it to an [Enum_lit] of
@@ -293,6 +325,14 @@ and stmt_desc =
   | Return of expr option
   | Expr_stmt of expr
   | Block_stmt of block
+  | Arena_block of block
+      (* [arena { ... }] domain block (BC line): bindings
+         declared inside are arena roots; the lowering
+         checks the referee arena rules (ArenaUnsafe /
+         ArenaEscape / ArenaDomain / ArenaGoroutine) and
+         then lowers the block as an ordinary scope, so
+         roots release at block exit.  [@arena fn] wraps
+         the whole body in one such block. *)
   | While of expr * block
   | For of string * expr * expr * block
       (* loop variable, range start, range end (exclusive), body *)
@@ -316,6 +356,16 @@ and stmt_desc =
          node; a user macro body containing it is rejected at
          expansion, so user macros cannot mint handle /
          assume / token / registration nodes. *)
+  | Using_stmt of string
+      (* [using math;] inside a function body (BI using
+         static extension, mirroring the referee
+         [using_decl] statement): registers the module's
+         [pub] functions as extension methods for the rest
+         of the enclosing block.  The payload is the
+         normalised module prefix ([a::b] becomes [a__b]);
+         monomorphization consumes the node (rewriting
+         extension calls to plain calls of [prefix__name])
+         and drops it, so lowering never sees it. *)
 
 and block = { stmts : stmt list; tail : expr option }
 
@@ -341,12 +391,27 @@ type func_decl = {
          unit 21 S4b-2): the parameter the returned view
          borrows from; [None] for unannotated returns *)
   body : block;
+  fpub : bool;
+      (* declared [pub] (BI using static extension): only
+         [pub] module functions register as [using]
+         extension methods, mirroring the referee visibility
+         rule; top-level [pub] is recorded but otherwise
+         inert in this subset *)
   is_extern : bool;
       (* extern linkage ([extern fn] / [extern "C" ...]) *)
   is_proto : bool;
       (* declaration only (no body): an [extern] prototype.
          A definition with extern linkage has [is_extern]
          true and [is_proto] false (unit 21 S1c2) *)
+  fno_mangle : bool;
+      (* [@no_mangle] (BL crate mangling): the definition is
+         exported under its bare source name (SA [@export]),
+         exempt from the per-crate symbol namespace that
+         [build-sla --object] applies to ordinary definitions.
+         An [is_extern] definition is exported the same way
+         even without the attribute: extern linkage is the
+         C ABI surface.  Monomorphized instantiations clear
+         it (their names are already mangled). *)
   is_variadic : bool;
       (* trailing variadic marker (unit 21 S1c2): [params]
          holds only the fixed parameters *)
@@ -370,6 +435,11 @@ type func_decl = {
       (* the [args: ...] binding name of a variadic
          definition; [None] for a bare [...] prototype and
          for non-variadic functions *)
+  is_async : bool;
+      (* [async fn] (BA async): the call constructs a future
+         state machine instead of running the body; cleared by
+         [Sla_async] when it emits the constructor + poll
+         segments. *)
   fspan : Sla_error.span;
 }
 
@@ -407,6 +477,11 @@ type enum_decl = {
 
 type impl_decl = {
   itype : string;
+  itype_args : ty list;
+      (* concrete type arguments of an [@overload Box2<i32>]
+         target (BI); empty for plain impls.  Monomorphization
+         instantiates the target and rewrites [itype] to the
+         mangled instantiation name with [itype_args = []]. *)
   imethods : (func_decl * bool) list;
       (* method declaration and whether it takes a [self]
          receiver; the receiver is not in [params] *)
@@ -451,6 +526,12 @@ type decl =
   | Impl of impl_decl
   | Const of const_decl
   | Macro of macro_decl
+  | Using of string * Sla_error.span
+      (* top-level [using math;] (BI using static
+         extension): the normalised module prefix ([a::b]
+         becomes [a__b]) whose [pub] functions register as
+         extension methods program-wide; monomorphization
+         consumes and drops the declaration *)
 
 type program = { decls : decl list }
 
@@ -471,6 +552,9 @@ let rec ty_mangle = function
   | Slice_ty elem -> "slice_" ^ ty_mangle elem
   | Box_ty elem -> "box_" ^ ty_mangle elem
   | Refcell_ty elem -> "refcell_" ^ ty_mangle elem
+  | Rc_ty (kind, elem) ->
+      (match kind with Rc -> "rc_" | Arc -> "arc_" | Weak -> "weak_")
+      ^ ty_mangle elem
   | Ref_ty elem -> "ref_" ^ ty_mangle elem
   | Mut_ref_ty elem -> "mutref_" ^ ty_mangle elem
   | Iter_ty elem -> "iter_" ^ ty_mangle elem
@@ -490,6 +574,8 @@ let rec ty_mangle = function
          | None -> "infer")
   | Closure_ty _ -> "closure"
   | Ty_var name -> name
+  | Future_ty elem -> "future_" ^ ty_mangle elem
+  | Task_ty elem -> "task_" ^ ty_mangle elem
   | Generic_ty (name, args) ->
       name ^ "__" ^ String.concat "_" (List.map ty_mangle args)
 
@@ -521,6 +607,16 @@ let rec ty_encode = function
   | Refcell_ty elem ->
       (match ty_encode elem with
        | Some e -> Some ("c<" ^ e ^ ">")
+       | None -> None)
+  | Rc_ty (kind, elem) ->
+      (match ty_encode elem with
+       | Some e ->
+           Some
+             ((match kind with
+               | Rc -> "k<"
+               | Arc -> "K<"
+               | Weak -> "w<")
+              ^ e ^ ">")
        | None -> None)
   | Slice_ty elem ->
       (match ty_encode elem with
@@ -555,7 +651,7 @@ let rec ty_encode = function
                (match kind with Hash -> "h" | Btree -> "b")
                (match k with Str_key -> "s" | I32_key -> "i"))
       | None -> None)
-  | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ -> None
+  | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ -> None
 
 let ty_decode (s : string) : ty option =
   let n = String.length s in
@@ -608,7 +704,7 @@ let ty_decode (s : string) : ty option =
                   | 'e' -> Enum_ty name
                   | _ -> Ty_var name)
            | _ -> None)
-    | Some ('v' | 'b' | 'c' | 'l') ->
+    | Some ('v' | 'b' | 'c' | 'l' | 'k' | 'K' | 'w') ->
         let kind = s.[!pos] in
         incr pos;
         if not (expect '<') then None
@@ -620,6 +716,9 @@ let ty_decode (s : string) : ty option =
                   | 'v' -> Vec_ty elem
                   | 'b' -> Box_ty elem
                   | 'c' -> Refcell_ty elem
+                  | 'k' -> Rc_ty (Rc, elem)
+                  | 'K' -> Rc_ty (Arc, elem)
+                  | 'w' -> Rc_ty (Weak, elem)
                   | _ -> Slice_ty elem)
            | _ -> None)
     | Some 'a' ->

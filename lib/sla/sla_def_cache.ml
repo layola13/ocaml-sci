@@ -2302,7 +2302,9 @@ let collect_ref_names prog changed_body changed_sig_tys =
     | Sla_ast.Prim _ | Sla_ast.Raw_ptr -> ()
     | Sla_ast.Array_ty (t, _) | Sla_ast.Vec_ty t
     | Sla_ast.Iter_ty t | Sla_ast.Slice_ty t | Sla_ast.Ref_ty t | Sla_ast.Mut_ref_ty t
-    | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t -> walk_ty t
+    | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t
+    | Sla_ast.Future_ty t | Sla_ast.Task_ty t -> walk_ty t
+    | Sla_ast.Rc_ty (_, t) -> walk_ty t
     | Sla_ast.Struct_ty n | Sla_ast.Enum_ty n | Sla_ast.Ty_var n ->
         add n
     | Sla_ast.Map_ty _ | Sla_ast.Set_ty _ -> ()
@@ -2330,7 +2332,7 @@ let collect_ref_names prog changed_body changed_sig_tys =
         walk_expr a;
         walk_expr b
     | Sla_ast.Unary (_, a) | Sla_ast.Ref a | Sla_ast.Ref_mut a | Sla_ast.Borrow a
-    | Sla_ast.Deref a | Sla_ast.Try a | Sla_ast.Some_ctor a
+    | Sla_ast.Deref a | Sla_ast.Try a | Sla_ast.Await a | Sla_ast.Some_ctor a
     | Sla_ast.Ok_ctor a | Sla_ast.Err_ctor a -> walk_expr a
     | Sla_ast.If_expr (c, t, f) ->
         walk_expr c;
@@ -2444,9 +2446,9 @@ let collect_ref_names prog changed_body changed_sig_tys =
         walk_expr e
     | Sla_ast.Return (Some e) | Sla_ast.Expr_stmt e -> walk_expr e
     | Sla_ast.Return None | Sla_ast.Break | Sla_ast.Continue
-    | Sla_ast.Handle_fails _ -> ()
+    | Sla_ast.Handle_fails _ | Sla_ast.Using_stmt _ -> ()
     | Sla_ast.Defer e -> walk_expr e
-    | Sla_ast.Block_stmt b -> walk_block b
+    | Sla_ast.Block_stmt b | Sla_ast.Arena_block b -> walk_block b
     | Sla_ast.While (cond, b) ->
         walk_expr cond;
         walk_block b
@@ -2474,7 +2476,9 @@ let rec ty_is_exotic = function
   | Sla_ast.Iter_ty _ | Sla_ast.Ty_var _ | Sla_ast.Generic_ty _
   | Sla_ast.Ref_ty _ | Mut_ref_ty _ -> true
   | Sla_ast.Array_ty (t, _) | Sla_ast.Vec_ty t | Sla_ast.Slice_ty t
-  | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t -> ty_is_exotic t
+  | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t
+  | Sla_ast.Future_ty t | Sla_ast.Task_ty t -> ty_is_exotic t
+  | Sla_ast.Rc_ty (_, t) -> ty_is_exotic t
   | Sla_ast.Prim _ | Sla_ast.Raw_ptr | Sla_ast.Struct_ty _
   | Sla_ast.Enum_ty _ -> false
 
@@ -2542,6 +2546,7 @@ let skeleton_program (prog : Sla_ast.program) ~name :
       { g with
         Sla_ast.is_proto = true;
         Sla_ast.is_extern = false;
+        Sla_ast.fno_mangle = false;
         Sla_ast.body = { Sla_ast.stmts = []; Sla_ast.tail = None } }
     in
     (* Step 49 referenced-only eligibility (see
@@ -3624,6 +3629,7 @@ let decl_signature = function
   | Sla_ast.Impl im -> ("impl", im.Sla_ast.itype)
   | Sla_ast.Const c -> ("const", c.Sla_ast.cname)
   | Sla_ast.Macro m -> ("macro", m.Sla_ast.mname)
+  | Sla_ast.Using (prefix, _) -> ("using", prefix)
 
 let split_signature d =
   let strip prefix =
@@ -4109,7 +4115,7 @@ let compile_prev_or_whole ~enabled ~prev_source ~prev_out
    sla-defcache subdirectory of the system temp directory. *)
 type prev_pair = { prev_source : string; prev_out : string }
 
-let prev_format_version = 2
+let prev_format_version = 3 (* BL: @export header shape *)
 
 let cache_dir_of_env () =
   match Sys.getenv_opt "SLA_DEFCACHE_DIR" with
@@ -4181,7 +4187,7 @@ let sla_version = "0.1.0"
    graph-manifest headers carry the plaintext stamp
    [sla=<version>+epoch<n>]; a missing or mismatched stamp
    is refused and re-minted, never reused. *)
-let sla_cache_epoch = 1
+let sla_cache_epoch = 4 (* BT async/Rc + BL crate mangling codegen changes *)
 
 let sla_cache_tag_of version epoch =
   Printf.sprintf "%s+epoch%d" version epoch

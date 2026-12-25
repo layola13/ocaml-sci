@@ -1882,7 +1882,15 @@ let imports_of_tokens toks =
    modelled path that also resolves on disk keeps the
    on-disk file. *)
 let modelled_sla : (string * string) list =
-  [ ( "sa_std/status.sla",
+  [ (* BE async: the timer/time surfaces the async tests use
+       ([delay_ms] future, [thread_sleep]/[thread::sleep] with
+       [Duration::from_millis]) are modelled by Sla_async, so
+       these imports splice no declarations.  Other names from
+       the real files stay loud undefined-function errors. *)
+    ( "sa_std/timer.sla", "// modelled by Sla_async (delay_ms)\n" );
+    ( "sa_std/time.sla",
+      "// modelled by Sla_async (thread_sleep/Duration)\n" );
+    ( "sa_std/status.sla",
       "const SA_STD_OK: i32 = 0;\n\
        const SA_STD_ERR_INVALID_ARGUMENT: i32 = 1;\n\
        const SA_STD_ERR_INVALID_HANDLE: i32 = 2;\n\

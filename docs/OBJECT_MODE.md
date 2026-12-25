@@ -189,3 +189,35 @@ encode+write 270s（逐单元墙钟合计，含 4 路争抢）：
 view、owned 构造器 call 的参数 origin 保守转移
 （新增 return-view 摘要 fixpoint）、字面量绑定的
 String 被 move 检查消费。
+
+## crate 符号 mangling（BL，2026-12-24）
+
+多 crate 分单元链接时，同名普通定义（各 crate 自己的
+`helper`、同名类型的 `__sla_m_<Type>_<method>`、生成的
+`__sla_deepcopy_<Type>` 等助手）此前都导出同一符号
+`sa_f_<name>` + 裸名别名：强符号普通 `ld` 直接
+multiple definition，weak 链接则静默取第一份、调用落到
+别 crate 的实现（AZ 碰撞审计 487 个不同体同名上限）。
+
+真修：`build-sla --object` 的每个 crate 单元自带命名空间，
+普通定义只导出 `sa_f_<len><crate>_<name>`（长度前缀使
+crate/name 边界无歧义），单元内引用（直接 call、vtable
+槽）用同一标签，**不导出裸名别名**。命名空间由入口路径
+派生：`crates/<name>/...` 取 `<name>`，否则取文件 stem，
+再加规范绝对路径的 8 位十六进制摘要（同名 crate/同 stem
+不同目录仍互异）；`--crate NAME`（单单元）可显式指定，
+批量模式拒绝（各单元按路径派生）。SA 单元可用
+`build-asm --object --crate NAME` 同样 mangling；不带
+`--crate` 的 SA `--object` 保持旧裸名别名 ABI 逐字节不变，
+整程序/runtime 模式符号不变（`--crate` 在非 object 模式
+响亮拒绝）。
+
+不 mangling 的 ABI 面：`main`（runtime `_start` 调
+`sa_f_main`）、SA `@export` 定义（SLA `extern` 定义与
+`@no_mangle` 定义，见 SLA_FRONTEND BL 段）、FFI wrapper、
+GPU kernel——仍导出 `sa_f_<name>` + 裸名别名。跨 crate
+调用走 `@import` 闭包（定义随单元进来、按本单元命名空间
+绑定）或 `@export` 裸名；只声明 `@extern` 原型却不 import
+定义方的普通函数，链接期 undefined symbol 响亮失败，
+不再静默错绑。两个 crate 显式导出同名 `@export` 仍是
+multiple definition 响亮冲突（用户 ABI 冲突，非静默）。

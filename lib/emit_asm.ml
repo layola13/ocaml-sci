@@ -81,9 +81,104 @@ let sanitize s =
     Bytes.to_string b
   end
 
-let fn_label fsig =
+(* BL crate mangling: in object mode with a crate namespace,
+   an ordinary ([Normal]) definition other than [main] is
+   exported only under [sa_f_<len><crate>_<name>] (length
+   prefix makes the crate/name boundary unambiguous), and
+   every reference the emitter itself makes to a defined
+   function (direct call, vtable slot) uses the same label,
+   so same-named helpers/methods/generated helpers in
+   different crates neither collide at link time nor bind
+   to another crate's copy.  No bare-name alias is emitted
+   for a mangled definition: a cross-unit bare reference
+   (an [@extern] prototype for a function another crate
+   defines without importing it) fails loudly as an
+   undefined symbol instead of silently binding to whichever
+   copy the linker saw first.  [main] (the runtime [_start]
+   calls [sa_f_main]), [@export] definitions (SLA
+   [extern]/[@no_mangle] ABI surface), FFI wrappers and GPU
+   kernels keep [sa_f_<name>] plus the bare alias.  Without
+   a namespace (whole/runtime mode, and plain SA
+   [--object] units) labels are exactly the historical
+   [sa_f_<name>]. *)
+let is_crate_mangled crate_namespace fsig =
+  match crate_namespace with
+  | Some _ -> fsig.fkind = Normal && fsig.fname <> "main"
+  | None -> false
+
+let fn_label_in crate_namespace fsig =
   if fsig.fkind = Test_func then Printf.sprintf "_sa_test_%d" fsig.fid
-  else Printf.sprintf "sa_f_%s" (sanitize fsig.fname)
+  else
+    match crate_namespace with
+    | Some ns when is_crate_mangled crate_namespace fsig ->
+        Printf.sprintf "sa_f_%d%s_%s" (String.length ns) ns
+          (sanitize fsig.fname)
+    | _ -> Printf.sprintf "sa_f_%s" (sanitize fsig.fname)
+
+let fn_label fsig = fn_label_in None fsig
+
+let valid_crate_namespace ns =
+  let n = String.length ns in
+  n > 0
+  && (let c = ns.[0] in
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_')
+  && String.for_all
+       (fun c ->
+          (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+          || (c >= '0' && c <= '9') || c = '_')
+       ns
+
+(* Derive the crate namespace for a unit entry path: the
+   [<name>] of a [crates/<name>/...] layout, else the file
+   stem, sanitized, plus an 8-hex digest of the canonical
+   absolute path so two same-named crates (or same-stem
+   files) in different directories still get distinct
+   namespaces.  Deterministic for a given path; the symbols
+   are crate-internal, so a different checkout path yielding
+   a different digest is harmless. *)
+let crate_namespace_of_path path =
+  let comps = String.split_on_char '/' path in
+  let rec find_crate = function
+    | "crates" :: name :: _ :: _ when name <> "" && name <> "." && name <> ".." ->
+        Some name
+    | _ :: rest -> find_crate rest
+    | [] -> None
+  in
+  let stem =
+    let base = Filename.basename path in
+    match String.rindex_opt base '.' with
+    | Some i when i > 0 -> String.sub base 0 i
+    | _ -> base
+  in
+  let raw = match find_crate comps with Some n -> n | None -> stem in
+  let clean =
+    let b = Bytes.of_string raw in
+    for i = 0 to Bytes.length b - 1 do
+      let c = Bytes.get b i in
+      if not ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+              || (c >= '0' && c <= '9') || c = '_')
+      then Bytes.set b i '_'
+    done;
+    Bytes.to_string b
+  in
+  let clean =
+    if clean = "" then "unit"
+    else if clean.[0] >= '0' && clean.[0] <= '9' then "_" ^ clean
+    else clean
+  in
+  let abs =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
+  in
+  let rec norm acc = function
+    | [] -> List.rev acc
+    | ("" | ".") :: rest -> norm acc rest
+    | ".." :: rest ->
+        (match acc with _ :: acc' -> norm acc' rest | [] -> norm [] rest)
+    | comp :: rest -> norm (comp :: acc) rest
+  in
+  let canon = "/" ^ String.concat "/" (norm [] (String.split_on_char '/' abs)) in
+  clean ^ "_" ^ String.sub (Digest.to_hex (Digest.string canon)) 0 8
 
 let escape_ascii s =
   let b = Buffer.create (String.length s * 2) in
@@ -1024,7 +1119,7 @@ let collect_regs_in_inst add inst =
   | Va_op { operands; _ } -> List.iter add operands
   | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
 
-let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
+let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -1160,7 +1255,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
           | Some cs ->
               ( cs.return_fallible,
                 cs.return_ty,
-                if has_body cs then fn_label cs else sanitize func )
+                if has_body cs then fn_label_in crate_namespace cs
+                else sanitize func )
           | None -> (false, I64, sanitize func)
         in
         Hashtbl.replace callee_cache func v;
@@ -1375,13 +1471,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   let ctx =
     { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
-  (* same value as fn_label fsig, reusing the sanitized name
-     already computed for label_prefix *)
-  let label =
-    if fsig.fkind = Test_func then Printf.sprintf "_sa_test_%d" fsig.fid
-    else "sa_f_" ^ String.sub ctx.label_prefix 2
-           (String.length ctx.label_prefix - 3)
-  in
+  let label = fn_label_in crate_namespace fsig in
   emit2 ctx "    .globl " (label);
   emit3 ctx "    .type " label ", @function";
   emit2 ctx label ":";
@@ -138273,7 +138363,7 @@ sa_mysql_result_warnings:
   end;
   !tui_needed
 
-let emit_asm ?(link = Static) ?(mode = Whole) m =
+let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace m =
   let inline_plan =
     match Sys.getenv_opt "SA_NO_INLINE" with
     | None | Some "0" -> Some (Inline_asm.prepare m)
@@ -138292,6 +138382,16 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
   let pt_funcs = ref pt0 in
   if mode = Object && link = Dynamic then
     emit_error "--object is static-only (link unit objects with one runtime object)";
+  (match crate_namespace with
+   | Some ns ->
+       if mode <> Object then
+         emit_error "--crate mangling is --object-only (whole/runtime symbols are the program ABI)";
+       if not (valid_crate_namespace ns) then
+         emit_error
+           (Printf.sprintf
+              "invalid crate namespace '%s' (expected [A-Za-z_][A-Za-z0-9_]*)"
+              ns)
+   | None -> ());
   let dynamic = link = Dynamic in
   let buf =
     (* presize from instruction count: the old 16KiB start paid
@@ -138336,10 +138436,12 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
                 if Hashtbl.mem seen lbl then
                   emit_error
                     (Printf.sprintf
-                       "--object: symbol %s defined twice (bare-name alias collision)"
+                       "--object: symbol %s defined twice (symbol/alias collision)"
                        lbl);
                 Hashtbl.replace seen lbl ())
-             [ fn_label fsig; sanitize fsig.fname ])
+             (fn_label_in crate_namespace fsig
+              :: (if is_crate_mangled crate_namespace fsig then []
+                  else [ sanitize fsig.fname ])))
       m.sigs
   end;
   if mode <> Runtime then
@@ -138348,15 +138450,18 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
          if has_body fsig
             && not (mode = Object && fsig.fkind = Test_func)
          then begin
-           emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf;
-           if mode = Object && fsig.fkind <> Test_func then begin
+           emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig texts buf;
+           if mode = Object && fsig.fkind <> Test_func
+              && not (is_crate_mangled crate_namespace fsig) then begin
              (* bare-name alias: extern call sites use the bare name,
                 definitions are sa_f_<name> (komodo 63146 point 3);
-                the defining unit exports both *)
+                the defining unit exports both.  Crate-mangled
+                definitions export no bare alias (BL, above). *)
              let bare = sanitize fsig.fname in
              e (Printf.sprintf "    .globl %s" bare);
              e (Printf.sprintf "    .type %s, @function" bare);
-             e (Printf.sprintf "    .set %s, %s" bare (fn_label fsig))
+             e (Printf.sprintf "    .set %s, %s" bare
+                  (fn_label_in crate_namespace fsig))
            end
          end)
       m.sigs;
@@ -138394,7 +138499,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
               (fun (_slot, fname) ->
                  let lbl =
                    match find_sig m fname with
-                   | Some fs -> fn_label fs
+                   | Some fs -> fn_label_in crate_namespace fs
                    | None -> sanitize fname
                  in
                  e (Printf.sprintf "    .quad %s" lbl))

@@ -108,6 +108,13 @@ type ctx = {
   user_result : bool;
   validate : bool;
   mutable cur_ret : ty;
+  using_global : string list;
+      (* top-level [using] module prefixes in declaration
+         order (BI using static extension) *)
+  using_scopes : string list ref;
+      (* block-scoped [using] prefixes, innermost first;
+         pushed by [Using_stmt], saved/restored at every
+         [rewrite_block] boundary and reset per function *)
 }
 
 type env = (string * ty) list
@@ -194,7 +201,8 @@ let derive_marker_method = function
 let rec ty_mentions_ty_var = function
   | Ty_var _ -> true
   | Array_ty (t, _) | Vec_ty t | Iter_ty t | Slice_ty t | Ref_ty t | Mut_ref_ty t
-  | Box_ty t | Refcell_ty t -> ty_mentions_ty_var t
+  | Box_ty t | Refcell_ty t | Future_ty t | Task_ty t | Rc_ty (_, t) ->
+      ty_mentions_ty_var t
   | Closure_ty (ps, r) ->
       List.exists ty_mentions_ty_var ps || ty_mentions_ty_var r
   | Generic_ty (_, args) -> List.exists ty_mentions_ty_var args
@@ -294,7 +302,7 @@ let derive_instantiation ctx span name mangled fields =
         methods;
       if concrete && methods <> [] then
         ctx.inst_impls :=
-          { itype = mangled; imethods = methods; ispan = span }
+          { itype = mangled; itype_args = []; imethods = methods; ispan = span }
           :: !(ctx.inst_impls)
 
 let derive_enum_instantiation ctx span name mangled variants =
@@ -369,7 +377,7 @@ let derive_enum_instantiation ctx span name mangled variants =
         methods;
       if concrete && methods <> [] then
         ctx.inst_impls :=
-          { itype = mangled; imethods = methods; ispan = span }
+          { itype = mangled; itype_args = []; imethods = methods; ispan = span }
           :: !(ctx.inst_impls)
 
 let rec resolve_ty ctx subst span ty =
@@ -450,8 +458,11 @@ let rec resolve_ty ctx subst span ty =
              name name)
       else ty
   | Vec_ty t -> Vec_ty (resolve_ty ctx subst span t)
+  | Future_ty t -> Future_ty (resolve_ty ctx subst span t)
+  | Task_ty t -> Task_ty (resolve_ty ctx subst span t)
   | Box_ty t -> Box_ty (resolve_ty ctx subst span t)
   | Refcell_ty t -> Refcell_ty (resolve_ty ctx subst span t)
+  | Rc_ty (kind, t) -> Rc_ty (kind, resolve_ty ctx subst span t)
   | Slice_ty t -> Slice_ty (resolve_ty ctx subst span t)
   | Ref_ty t -> Ref_ty (resolve_ty ctx subst span t)
   | Mut_ref_ty t -> Mut_ref_ty (resolve_ty ctx subst span t)
@@ -665,8 +676,16 @@ let rec ov_ty_tag = function
   | Struct_ty name | Enum_ty name ->
       Printf.sprintf "u%d%s" (String.length name) name
   | Vec_ty elem -> "u3Vec_" ^ ov_ty_tag elem
+  | Future_ty elem -> "u6future_" ^ ov_ty_tag elem
+  | Task_ty elem -> "u4Task_" ^ ov_ty_tag elem
   | Box_ty elem -> "u3Box_" ^ ov_ty_tag elem
   | Refcell_ty elem -> "u7RefCell_" ^ ov_ty_tag elem
+  | Rc_ty (kind, elem) ->
+      (match kind with
+       | Rc -> "u2Rc_"
+       | Arc -> "u3Arc_"
+       | Weak -> "u4Weak_")
+      ^ ov_ty_tag elem
   | Slice_ty elem -> "s_" ^ ov_ty_tag elem
   | Ref_ty elem | Mut_ref_ty elem -> "r_" ^ ov_ty_tag elem
   | Iter_ty elem -> "u4Iter_" ^ ov_ty_tag elem
@@ -723,8 +742,12 @@ let rec ov_ty_name = function
   | Struct_ty n -> n
   | Enum_ty n -> n
   | Vec_ty t -> Printf.sprintf "Vec<%s>" (ov_ty_name t)
+  | Future_ty t -> Printf.sprintf "future<%s>" (ov_ty_name t)
+  | Task_ty t -> Printf.sprintf "Task<%s>" (ov_ty_name t)
   | Box_ty t -> Printf.sprintf "Box<%s>" (ov_ty_name t)
   | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (ov_ty_name t)
+  | Rc_ty (kind, t) ->
+      Printf.sprintf "%s<%s>" (rc_kind_name kind) (ov_ty_name t)
   | Iter_ty t -> Printf.sprintf "Iter<%s>" (ov_ty_name t)
   | Slice_ty t -> Printf.sprintf "&[%s]" (ov_ty_name t)
   | Ref_ty t | Mut_ref_ty t -> Printf.sprintf "&%s" (ov_ty_name t)
@@ -936,6 +959,22 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
                    | Some elem -> Some (Refcell_ty elem)
                    | None -> None)
               | _ -> None)
+           else if
+             (tname = "Rc" || tname = "Arc")
+             && not (Hashtbl.mem ctx.gstructs tname)
+             && not (Hashtbl.mem ctx.plain_structs tname)
+             && not (Hashtbl.mem ctx.plain_enums tname)
+           then
+             (match (mname, args) with
+              | "new", [ v ] ->
+                  (match infer_ty ctx subst env v with
+                   | Some elem ->
+                       Some
+                         (Rc_ty
+                            ( (if tname = "Rc" then Rc else Arc),
+                              elem ))
+                   | None -> None)
+              | _ -> None)
            else None)
   | Binary (op, a, b) ->
       (match op with
@@ -951,10 +990,14 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Unary (Not, _) -> Some (Prim Sa_types.I1)
   | Unary (_, e') -> infer_ty ctx subst env e'
   | Borrow e' -> infer_ty ctx subst env e'
+  | Await e' ->
+      (match infer_ty ctx subst env e' with
+       | Some (Future_ty elem) -> Some elem
+       | _ -> None)
   | Deref e' ->
       (match infer_ty ctx subst env e' with
        | Some (Box_ty elem) | Some (Refcell_ty elem)
-       | Some (Ref_ty elem) | Some (Mut_ref_ty elem) -> Some elem
+       | Some (Rc_ty (_, elem)) | Some (Ref_ty elem) | Some (Mut_ref_ty elem) -> Some elem
        | Some Raw_ptr -> None
        | t -> t)
   | Try e' ->
@@ -1135,7 +1178,7 @@ and arm_env ctx _subst env sty (arm : match_arm) : env =
        | None -> env)
   | _ -> env
 
-and infer_method_ty ctx subst env _e recv mname args =
+and infer_method_ty ctx subst env e recv mname args =
   let rty = infer_ty ctx subst env recv in
   match rty with
   | Some ty ->
@@ -1176,7 +1219,13 @@ and infer_method_ty ctx subst env _e recv mname args =
                 (match Hashtbl.find_opt ctx.methods (tname, mname) with
                  | Some (f, _) -> Some f.ret_ty
                  | None when mname = "clone" -> Some ty
-                 | None -> None)
+                 | None ->
+                     (match
+                        resolve_using_ext ctx subst env e.espan recv
+                          mname args
+                      with
+                      | Some (_, f) -> Some f.ret_ty
+                      | None -> None))
             | Vec_ty elem ->
                 (match mname with
                  | "pop" ->
@@ -1206,6 +1255,27 @@ and infer_method_ty ctx subst env _e recv mname args =
                            | None -> None)
                       | _ -> None)
                  | _ -> None)
+            | Rc_ty (kind, elem) ->
+                (match mname with
+                 | "clone" -> Some (Rc_ty (kind, elem))
+                 | "strong_count" | "weak_count" ->
+                     Some (Prim Sa_types.I32)
+                 | "downgrade" when kind <> Weak ->
+                     Some (Rc_ty (Weak, elem))
+                 | "upgrade" when kind = Weak ->
+                     Some
+                       (Enum_ty
+                          (register_opt ctx (Rc_ty (Rc, elem))))
+                 | _ ->
+                     (match elem with
+                      | Struct_ty tname | Enum_ty tname ->
+                          (match
+                             Hashtbl.find_opt ctx.methods
+                               (tname, mname)
+                           with
+                           | Some (f, _) -> Some f.ret_ty
+                           | None -> None)
+                      | _ -> None))
             | Map_ty _ ->
                 (match mname with
                  | "insert" | "clear" -> Some (Prim Sa_types.Void)
@@ -1219,7 +1289,13 @@ and infer_method_ty ctx subst env _e recv mname args =
                      Some (Prim Sa_types.I1)
                  | "len" -> Some (Prim Sa_types.I32)
                  | _ -> None)
-            | _ -> None)))
+            | _ ->
+                (match
+                   resolve_using_ext ctx subst env e.espan recv mname
+                     args
+                 with
+                 | Some (_, f) -> Some f.ret_ty
+                 | None -> None))))
   | None ->
       (match (recv.edesc, mname) with
        | Method_call (vrecv, "pop", []), "unwrap" ->
@@ -1507,6 +1583,16 @@ and unify ctx span fname subst_ref pat aty (a : expr) =
                 "argument to generic function '%s' has type %s, \
                  expected a RefCell"
                 fname (ty_name_of aty)))
+  | Rc_ty (kind, p) ->
+      (match aty with
+       | Rc_ty (akind, at) when akind = kind ->
+           unify ctx span fname subst_ref p at a
+       | _ ->
+           err span
+             (Printf.sprintf
+                "argument to generic function '%s' has type %s, \
+                 expected a %s"
+                fname (ty_name_of aty) (rc_kind_name kind)))
   | Box_ty p ->
       (match aty with
        | Box_ty at -> unify ctx span fname subst_ref p at a
@@ -1547,8 +1633,12 @@ and ty_name_of = function
   | Struct_ty n -> n
   | Enum_ty n -> n
   | Vec_ty t -> Printf.sprintf "Vec<%s>" (ty_name_of t)
+  | Future_ty t -> Printf.sprintf "future<%s>" (ty_name_of t)
+  | Task_ty t -> Printf.sprintf "Task<%s>" (ty_name_of t)
   | Box_ty t -> Printf.sprintf "Box<%s>" (ty_name_of t)
   | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (ty_name_of t)
+  | Rc_ty (kind, t) ->
+      Printf.sprintf "%s<%s>" (rc_kind_name kind) (ty_name_of t)
   | Slice_ty t -> Printf.sprintf "&[%s]" (ty_name_of t)
   | Ref_ty t | Mut_ref_ty t -> Printf.sprintf "&%s" (ty_name_of t)
   | Iter_ty t -> Printf.sprintf "Iter<%s>" (ty_name_of t)
@@ -1614,6 +1704,139 @@ and resolve_overload ctx subst env span name args : func_decl =
            "AmbiguousCall: call to `%s` matches multiple \
             overloads: %s"
            name (ov_candidate_list name winners))
+
+(* [using] static-extension resolution (BI, mirroring the
+   referee DEF-E0 checker): a method call [recv.m(args)]
+   resolves to the [pub] module function [prefix__m] of a
+   [using prefix;] module in scope when its first parameter
+   matches the receiver type and the arity matches exactly
+   (receiver included).  Resolution order is the referee's:
+   inherent impl methods first, then builtin collection /
+   Option / Result methods, then [using] extensions; the
+   first two are guarded here and keep their existing
+   lowering.  Two in-scope modules offering a matching
+   extension is an [AmbiguousCall]; a non-[pub] member
+   never registers.  A borrow-typed first parameter
+   ([v: &Vec<T>], recorded as [pref]) matches an owned or
+   already-borrowed receiver, with the auto-borrow applied
+   by the caller.  Returns the call name (member key for an
+   overload-set member, mangled name for a generic
+   instantiation) and the resolved declaration. *)
+and resolve_using_ext ctx subst env span recv mname args :
+    (string * func_decl) option =
+  let prefixes = !(ctx.using_scopes) @ ctx.using_global in
+  if prefixes = [] then None
+  else
+    match infer_ty ctx subst env recv with
+    | None -> None
+    | Some rty ->
+        let inherent =
+          match rty with
+          | Struct_ty tname | Enum_ty tname ->
+              (match Hashtbl.find_opt ctx.methods (tname, mname) with
+               | Some (_, true) -> true
+               | _ -> mname = "clone")
+          | _ -> false
+        in
+        let builtin =
+          match rty with
+          | Struct_ty _ | Enum_ty _ | Prim _ | Raw_ptr | Ty_var _ ->
+              false
+          | _ ->
+              List.mem mname
+                [ "len"; "push"; "pop"; "insert"; "remove"; "get";
+                  "contains"; "contains_key"; "clear"; "clone";
+                  "iter"; "borrow"; "borrow_mut"; "into_raw";
+                  "is_some"; "is_none"; "is_ok"; "is_err"; "unwrap";
+                  "unwrap_or"; "unwrap_or_else";
+                  "unwrap_or_default"; "copied"; "map"; "and_then";
+                  "rev"; "skip"; "take"; "count"; "sum"; "find";
+                  "max"; "fold"; "collect"; "eq"; "debug"; "hash" ]
+        in
+        if inherent || builtin then None
+        else begin
+          let base_ty =
+            match rty with Ref_ty t -> t | t -> t
+          in
+          let recv_matches (f : func_decl) =
+            match f.params with
+            | [] -> false
+            | p :: _ ->
+                let arity_ok =
+                  if f.is_variadic then
+                    List.length args + 1 >= List.length f.params
+                  else List.length f.params = List.length args + 1
+                in
+                arity_ok
+                && (p.pty = base_ty || p.pty = rty
+                    || (match p.pty with
+                        | Ty_var _ -> true
+                        | _ -> false))
+          in
+          (* Candidate descriptors first, so an ambiguous set
+             errors before any generic instantiation. *)
+          let candidates =
+            List.filter_map
+              (fun prefix ->
+                 let symbol = prefix ^ "__" ^ mname in
+                 match Hashtbl.find_opt ctx.fn_sigs symbol with
+                 | Some f when f.fpub && recv_matches f ->
+                     Some (symbol, `Plain f)
+                 | _ ->
+                     (match Hashtbl.find_opt ctx.ov_sets symbol with
+                      | Some members
+                        when List.exists
+                               (fun (f : func_decl) ->
+                                  f.fpub && recv_matches f)
+                               members ->
+                          Some (symbol, `Overload)
+                      | _ ->
+                          (match Hashtbl.find_opt ctx.gfns symbol with
+                           | Some f when f.fpub && recv_matches f ->
+                               Some (symbol, `Generic)
+                           | _ -> None)))
+              prefixes
+          in
+          let candidates =
+            List.fold_left
+              (fun acc c ->
+                 if List.exists (fun (sym, _) -> sym = fst c) acc
+                 then acc
+                 else acc @ [ c ])
+              [] candidates
+          in
+          match candidates with
+          | [] -> None
+          | [ (symbol, `Plain f) ] -> Some (symbol, f)
+          | [ (symbol, `Overload) ] ->
+              let f =
+                resolve_overload ctx subst env span symbol
+                  (recv :: args)
+              in
+              Some (f.fname, f)
+          | [ (symbol, `Generic) ] ->
+              let call_args = recv :: args in
+              let fake =
+                { edesc = Call (symbol, call_args); espan = span }
+              in
+              let targs =
+                infer_generic_targs ctx subst env fake symbol
+                  call_args
+              in
+              let mangled = instantiate_fn ctx span symbol targs in
+              (match Hashtbl.find_opt ctx.fn_sigs mangled with
+               | Some f -> Some (mangled, f)
+               | None -> None)
+          | _ ->
+              err span
+                (Printf.sprintf
+                   "AmbiguousCall: Ambiguous static extension \
+                    call `%s` for type `%s` (candidates: %s; \
+                    qualify by removing one [using] module)"
+                   mname (ty_name_of base_ty)
+                   (String.concat ", "
+                      (List.map fst candidates)))
+        end
 
 let check_ident ctx env (e : expr) name =
   match List.assoc_opt name env with
@@ -2042,6 +2265,8 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
       mk (Unary (op, rewrite_expr ctx subst env ~expected:None e'))
   | Borrow e' ->
       mk (Borrow (rewrite_expr ctx subst env ~expected:None e'))
+  | Await e' ->
+      mk (Await (rewrite_expr ctx subst env ~expected:None e'))
   | Deref e' ->
       mk (Deref (rewrite_expr ctx subst env ~expected:None e'))
   | Try e' ->
@@ -2152,6 +2377,39 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
 
 and rewrite_method_call ctx subst env (e : expr) recv mname args =
   let mk edesc = { edesc; espan = e.espan } in
+  (* [using] static extension (BI): rewrite to a plain call
+     of the module function with the receiver as first
+     argument, auto-borrowing an owned receiver against a
+     borrow-typed first parameter.  Inherent/builtin
+     methods never reach here (guarded in
+     [resolve_using_ext]). *)
+  match resolve_using_ext ctx subst env e.espan recv mname args with
+  | Some (call_name, f) ->
+      let recv_arg =
+        match f.params with
+        | p :: _ when p.pref ->
+            (match recv.edesc with
+             | Ref _ -> recv
+             | _ ->
+                 (match infer_ty ctx subst env recv with
+                  | Some (Ref_ty _) -> recv
+                  | _ -> { edesc = Ref recv; espan = recv.espan }))
+        | _ -> recv
+      in
+      let all_args = recv_arg :: args in
+      let nfixed = List.length f.params in
+      let args' =
+        List.mapi
+          (fun i a ->
+             let expected =
+               if i < nfixed then Some (List.nth f.params i).pty
+               else None
+             in
+             rewrite_expr ctx subst env ~expected a)
+          all_args
+      in
+      mk (Call (call_name, args'))
+  | None ->
   let recv' = rewrite_expr ctx subst env ~expected:None recv in
   let rty = infer_ty ctx subst env recv' in
   match rty with
@@ -2659,6 +2917,11 @@ and rewrite_arm ctx subst env sty expected (arm : match_arm) : match_arm =
     body = rewrite_block ctx subst env' ~expected arm.body }
 
 and rewrite_block ctx subst env ~expected (b : block) : block =
+  (* Block-scoped [using] (BI): a [Using_stmt] registers
+     for the rest of this block (tail included) and is
+     restored away at the block boundary, mirroring the
+     referee scope chain. *)
+  let saved_scopes = !(ctx.using_scopes) in
   let (stmts', env') =
     List.fold_left
       (fun (acc, env) s ->
@@ -2666,9 +2929,11 @@ and rewrite_block ctx subst env ~expected (b : block) : block =
          (s' :: acc, env'))
       ([], env) b.stmts
   in
-  { stmts = List.rev stmts';
-    tail =
-      Option.map (rewrite_expr ctx subst env' ~expected) b.tail }
+  let tail =
+    Option.map (rewrite_expr ctx subst env' ~expected) b.tail
+  in
+  ctx.using_scopes := saved_scopes;
+  { stmts = List.rev stmts'; tail }
 
 and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
   let mk sdesc = { sdesc; sspan = s.sspan } in
@@ -2702,6 +2967,8 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
       (mk (Expr_stmt (rewrite_expr ctx subst env ~expected:None e)), env)
   | Block_stmt b ->
       (mk (Block_stmt (rewrite_block ctx subst env ~expected:None b)), env)
+  | Arena_block b ->
+      (mk (Arena_block (rewrite_block ctx subst env ~expected:None b)), env)
   | While (cond, body) ->
       ( mk
           (While
@@ -2726,6 +2993,9 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
   | Break -> (s, env)
   | Continue -> (s, env)
   | Handle_fails _ -> (s, env)
+  | Using_stmt prefix ->
+      ctx.using_scopes := prefix :: !(ctx.using_scopes);
+      (s, env)
   | Defer _ ->
       Sla_error.error s.sspan
         "defer survived desugar (internal error)"
@@ -2740,6 +3010,8 @@ let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
   let ret_ty = resolve_ty ctx subst f.fspan f.ret_ty in
   let saved_ret = ctx.cur_ret in
   ctx.cur_ret <- ret_ty;
+  let saved_scopes = !(ctx.using_scopes) in
+  ctx.using_scopes := [];
   let env =
     List.map (fun (p : param) -> (p.pname, p.pty)) params
   in
@@ -2758,6 +3030,7 @@ let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
     else rewrite_block ctx subst env ~expected:(Some ret_ty) f.body
   in
   ctx.cur_ret <- saved_ret;
+  ctx.using_scopes := saved_scopes;
   { f with ftparams = []; params; ret_ty; body }
 
 let process_fn_queue ctx =
@@ -2767,11 +3040,46 @@ let process_fn_queue ctx =
     let template = Hashtbl.find ctx.gfns name in
     let subst = List.combine template.ftparams args in
     let decl = rewrite_func ctx subst template in
-    let decl = { decl with fname = mangled } in
+    let decl = { decl with fname = mangled; fno_mangle = false } in
     ignore span;
     Hashtbl.replace ctx.inst_fns mangled decl;
     Hashtbl.replace ctx.fn_sigs mangled decl
   done
+
+(* Impl/@overload target resolution (BI generic @overload
+   target): a plain target keys methods by its own name; a
+   concrete generic target ([@overload Box2<i32>])
+   instantiates and keys by the mangled instantiation name,
+   which is also the receiver type operator dispatch sees.
+   A generic target with no type arguments stays the loud
+   generic-impl reject at the call site. *)
+let impl_target ctx (im : impl_decl) : string * ty =
+  match im.itype_args with
+  | [] ->
+      if Hashtbl.mem ctx.plain_structs im.itype then
+        (im.itype, Struct_ty im.itype)
+      else if Hashtbl.mem ctx.plain_enums im.itype then
+        (im.itype, Enum_ty im.itype)
+      else
+        err im.ispan
+          (Printf.sprintf
+             "impl target '%s' is not a struct/enum declared \
+              in this program"
+             im.itype)
+  | args ->
+      let args = List.map (resolve_ty ctx [] im.ispan) args in
+      if Hashtbl.mem ctx.gstructs im.itype then
+        let mangled = instantiate_struct ctx im.ispan im.itype args in
+        (mangled, Struct_ty mangled)
+      else if Hashtbl.mem ctx.genums im.itype then
+        let mangled = instantiate_enum ctx im.ispan im.itype args in
+        (mangled, Enum_ty mangled)
+      else
+        err im.ispan
+          (Printf.sprintf
+             "@overload target '%s<...>' is not a generic \
+              struct/enum declared in this program"
+             im.itype)
 
 let make_ctx (prog : program) ~validate =
   let user_option =
@@ -2811,7 +3119,13 @@ let make_ctx (prog : program) ~validate =
       fn_started = Hashtbl.create 8;
       struct_in_progress = Hashtbl.create 8;
       user_option; user_result; validate;
-      cur_ret = Prim Sa_types.Void }
+      cur_ret = Prim Sa_types.Void;
+      using_global =
+        List.filter_map
+          (fun d ->
+             match d with Using (prefix, _) -> Some prefix | _ -> None)
+          prog.decls;
+      using_scopes = ref [] }
   in
   (* Collect templates first so plain declarations can
      instantiate them. *)
@@ -3039,13 +3353,17 @@ let make_ctx (prog : program) ~validate =
              (* @derive marker impl: expanded per instantiation
                 by [derive_instantiation], no methods here. *)
              ()
-           else if Hashtbl.mem ctx.gstructs im.itype then
+           else if
+             im.itype_args = [] && Hashtbl.mem ctx.gstructs im.itype
+           then
              err im.ispan
                (Printf.sprintf
                   "impl for generic struct '%s' is not in the sla \
                    unit 13 subset (generic impls are a later unit)"
                   im.itype)
-           else if Hashtbl.mem ctx.genums im.itype then
+           else if
+             im.itype_args = [] && Hashtbl.mem ctx.genums im.itype
+           then
              err im.ispan
                (Printf.sprintf
                   "impl for generic enum '%s' is not in the sla \
@@ -3053,18 +3371,7 @@ let make_ctx (prog : program) ~validate =
                    later unit; @derive expands per instantiation)"
                   im.itype)
            else begin
-           let self_ty =
-             if Hashtbl.mem ctx.plain_structs im.itype then
-               Struct_ty im.itype
-             else if Hashtbl.mem ctx.plain_enums im.itype then
-               Enum_ty im.itype
-             else
-               err im.ispan
-                 (Printf.sprintf
-                    "impl target '%s' is not a struct/enum declared \
-                     in this program"
-                    im.itype)
-           in
+           let (target_name, self_ty) = impl_target ctx im in
            List.iter
              (fun ((m : func_decl), has_self) ->
                 let params =
@@ -3084,7 +3391,7 @@ let make_ctx (prog : program) ~validate =
                        else params);
                     ret_ty }
                 in
-                Hashtbl.add ctx.methods (im.itype, m.fname)
+                Hashtbl.add ctx.methods (target_name, m.fname)
                   (full, has_self))
              im.imethods
            end
@@ -3152,11 +3459,7 @@ let monomorphize (prog : program) : program =
                 impls in [ctx.inst_impls] replace it. *)
              None
          | Impl im ->
-             let self_ty =
-               if Hashtbl.mem ctx.plain_structs im.itype then
-                 Struct_ty im.itype
-               else Enum_ty im.itype
-             in
+             let (target_name, self_ty) = impl_target ctx im in
              let methods =
                List.map
                  (fun ((m : func_decl), has_self) ->
@@ -3166,7 +3469,11 @@ let monomorphize (prog : program) : program =
                       has_self ))
                  im.imethods
              in
-             Some (Impl { im with imethods = methods })
+             Some
+               (Impl
+                  { im with
+                    itype = target_name; itype_args = [];
+                    imethods = methods })
          | Test t ->
              ctx.cur_ret <- Prim Sa_types.Void;
              Some
@@ -3202,7 +3509,7 @@ let monomorphize (prog : program) : program =
                                  (resolve_ty ctx [] p.mpspan)
                                  p.mpty })
                         m.mparams })
-         | Import _ -> Some d)
+         | Import _ | Using _ -> Some d)
       prog.decls
   in
   process_fn_queue ctx;

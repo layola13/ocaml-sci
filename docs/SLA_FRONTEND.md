@@ -1944,11 +1944,9 @@ report sent 67234.
 
 ## Unit 21 S4d — async/@derive subset (this commit)
 
-`async fn` / `pub async fn` / `async` impl methods parse and
-lower eagerly: the body runs to completion at the call and
-`await e` (only inside an async body, loud error elsewhere)
-is identity.  No suspension, future state machine, executor
-or interleaving semantics are modelled.  `@derive(Clone)` on
+`async fn` / `pub async fn` / `async` impl methods originally
+lowered eagerly in this unit; superseded by BA async below
+(true suspension).  `@derive(Clone)` on
 a struct/enum (optionally `pub`) has the existing builtin
 deep-copy `.clone()` semantics; `@derive(Copy)` is a validated
 marker (primitive/raw-ptr/array/`Option`/`Result`-of-Copy
@@ -2270,3 +2268,207 @@ aliasing (`let r = &x; *r = 9` does not write back to the
 register binding `x` until a call drain; field/index
 borrows write through), referee corpus defer/borrow
 sweep, async defer state machines.
+
+## BA async — true suspension / future state machine / executor
+
+Modelled on the original Zig SLA semantics (sa_plugin_sla
+0679f0f, read as text only).  An `async fn` call constructs a
+future state machine and does not run the body; polling runs
+it until it awaits a pending future (suspend, poll = false)
+or completes (poll = true).  Awaiting a ready future does
+not suspend.  `future::ready(v)` is ready on the first poll,
+`future::pending::<T>()` never becomes ready, and
+`future::defer_ready(v)` is pending on its first poll and
+ready on the second, so N sequential defer_ready awaits
+complete on poll N+1.  `future::join2` completes when both
+children are ready (both polled each time; result read with
+`future::pair_left/right`), `future::select2` completes with
+the first ready side, left polled first (`future::either_side`
+is 1 for left, 2 for right; `either_left/right` read the
+value).  `task::new/poll/is_ready/state/result`: `task::poll`
+returns true only on the transitioning poll, later polls
+return false and keep the result; `task::state` is 0 pending
+/ 1 ready.  `executor::new` takes an array or `Vec<Task<T>>`;
+`executor::poll_one(exec, i)` polls one task,
+`executor::poll_ready_count(exec)` polls each task once and
+counts the ready ones.  `poll::ready/pending/is_ready/
+is_pending/value` is the poll-result surface.  `e.await`
+(prefix `await e` also parses) suspends inside an `async fn`
+and block-on polls in a sync function.  `future<T>` /
+`Task<T>` types and the `sa_std/future.sa` /
+`sa_std/core/task.sa` imports resolve to this runtime.
+
+Implementation (`lib/sla/sla_async.ml`, a whole-program AST
+transform before monomorphization; programs without the
+async surface are unchanged): every future is a runtime
+state struct (kind/stage/value, 16 scalar slots, two child
+futures); each async function becomes a constructor plus one
+poll segment function per suspension point, locals living in
+slots across suspension, so interleaved tasks of one async
+fn keep independent state.
+
+Subset (loud errors outside it): future element types are
+integer/bool/void (plus join2 pair / select2 either);
+async parameters and locals live across an await are scalar,
+future-typed, or scalar-field structs (at most 16 scalar
+slots and 2 child futures); awaits are in statement position
+after hoisting out of plain expressions (not in loop/if
+conditions, short-circuit operands, closures, macros, or
+generic async functions).
+
+BE continuation (on xiaomao-sla 9f5d857c, which also lands
+the BA state machine above plus defer-desugar interplay:
+a `defer` registered before an await snapshots its
+arguments at the defer statement and runs at block exit
+after resume; await inside a deferred call is a loud
+error).  `delay_ms(ms)` is a timer future (`future<i32>`,
+value 0): construction stamps a monotonic deadline
+(`sa_time_instant_ns` + ms), polls before it are pending
+and the first poll at/after it is ready, so `select2` over
+two delays picks the earlier deadline (original
+test_unit_async_await_loop_future).  `thread_sleep(
+Duration::from_millis(n))` / `thread::sleep(...)` block
+via `sa_time_sleep_ms`, including inside an async poll
+segment.  `vec(f1, f2, ...)` builds a `Vec<future<T>>`
+queue, `queue.pop()` is `Option<future<T>>`, and
+`while let Some(task) = queue.pop()` (parser-desugared to
+a match loop; only the `Some(name)` pattern) drains it
+LIFO with block-on awaits in sync code (original
+while-let future queue / rosetta 136); the same drain
+inside an async fn stays a loud error (match-arm await /
+queue local across suspension).  `sa_std/timer.sla` and
+`sa_std/time.sla` imports resolve to this modelled
+surface; other names from those files remain loud
+undefined-function errors.  A user-defined `delay_ms` /
+`thread_sleep` takes precedence over the modelled forms.
+Defcache epoch bumped 1 -> 2 for the semantics change.
+## BC/BF Rc/Arc/Weak/arena (2026-12-24)
+
+`Rc<T>`/`Arc<T>`/`Weak<T>` land with referee count/drop
+semantics (`tests/test_unit_rc_drop_counts.sla`,
+`test_unit_arc_drop_counts.sla`): a 16-byte header
+(strong at +0, weak at +8) precedes the payload; `Rc::new`/
+`Arc::new` start at strong 1, weak 0; `clone()` and the
+static `Rc::clone(&a)`/`Arc::clone(&a)` bump (atomic for
+Arc), `strong_count()`/`weak_count()` and their static
+forms read the header, `downgrade()`/`upgrade()` move
+between strong and weak (upgrade of a dead weak is `None`;
+a Weak does not record whether it came from Rc or Arc, so
+upgrade yields `Rc<T>`). Deref/field/method access goes
+through the payload at +16. Drop elaboration decrements on
+scope exit, inner-block exit, overwrite, callee-parameter
+exit, struct-field and Vec-element drop, and match-binder
+exit (including guard-failure edges); the last strong drop
+releases the payload interior, and the block frees when
+both counts reach zero. Moves do not drop: a by-value
+argument of Rc-containing type (aggregate, Vec, array,
+enum) moves the caller's binding (dropped right after the
+call, later reads are `UseAfterMove`), field extraction
+bumps (clone semantics), and match payload binders
+transfer out of the scrutinee slot. `arena { ... }` blocks
+and `@arena fn` land with the referee F2-A corpus rules:
+arena roots are flat-value only — Rc/Arc/Weak/Box/RefCell/
+map/set/chan/mutex-style interiors are `ArenaUnsafe`,
+returning/storing/passing-by-value/capturing a root is
+`ArenaEscape`, and moving an outside or outer-arena value
+in is `ArenaDomain`; borrowing a root and returning a
+fresh clone is the sanctioned export. Defers inside an
+arena run at arena-block exit. Gates: test_sla 993/0,
+sla_def_cache_test 748/0, native dump-sa -> build-asm ->
+as/ld probes (count precision, holder/vec move, match
+binder tail/guard, loop churn, weak death, arena+defer)
+all rc0. Unproven: referee corpus sweep (spawn-slot Arc
+drop, Rc<dyn Trait>), Arc-origin Weak upgrade atomicity,
+arena goroutine/chan escape shapes beyond the modelled
+unsafe set.
+
+## BT async/Rc tail (2026-12-24)
+
+Union of BE async (true suspension) and BF Rc/Arc/Weak/arena
+on baseline 9f5d857c, plus the remaining tail surface:
+Pin/waker/Box block_on (`stack_alloc`/`PIN_MUT_NEW`/
+`PIN_MUT_GET_MUT`/`FUTURE_READY_POLL_STATE`/`POLL_IS_READY`/
+`POLL_VALUE`/`PTR_NULL`/`RAW_WAKER_NEW`/`WAKER_FROM_RAW`/
+`CONTEXT_FROM_WAKER`/`THREAD_SLEEP_MS`, `Box::new(future)` +
+`*boxed`, `Instant::now().raw_ns()`); generic `async fn`
+monomorphized per call site (turbofish `f::<T>(...)` or
+scalar/struct argument inference); Rc/Arc/Weak/Box
+parameters and locals carried in future slots across await
+and dropped on completion (overwrite drops the old handle,
+a handle return moves out); `trait`/`impl Trait for Type`
+with `Rc<dyn Trait>`/`Box<dyn Trait>`/`&dyn Trait` dispatch
+over a generated fat pointer (tag + data; the concrete
+payload behind `data` is not dropped with the fat pointer,
+and `&self` writes do not persist); `thread::spawn(^|| ...)`
+on a real OS thread (sa_thr_create/join via a generated
+vtable + ffi_wrapper, captures packed behind an Rc) with
+`Arc<Mutex<T>>` lock guards (unlock at guard block exit /
+return). `Rc::into_raw`/`from_raw` (and Box::from_raw) and
+raw handle casts ride the same base bits. Gates:
+test_sla 1033/0, sla_def_cache_test 748/0, native probes
+(block_on_direct, rc_dyn_trait, thread_pool 1/2/4 threads,
+generic async, Rc-across-await counts) exit 42. Unproven:
+go_async_interop, pending-exit RefCell borrow release,
+loop_shared_state globals channel, dyn payload drop,
+Arc-origin Weak upgrade atomicity, SAB path.
+BI using/@overload/struct-update (2026-12-24, referee
+DEF-E0 static extensions + restricted `@overload` block):
+`mod name { ... }` parses (nested modules included; a
+module holds only functions, type aliases inside a module
+stay loud) and registers each function as `prefix__name`
+with its `pub` flag. `using a::b;` at top level registers
+program-wide, inside a block for the rest of that block
+(tail included, restored at the block boundary, reset per
+function). A method call `recv.m(args)` then resolves, in
+the referee order inherent impl method -> builtin
+collection/Option/Result method -> `using` extension, to
+the in-scope module's `pub` function `prefix__m` whose
+first parameter matches the receiver type and whose arity
+matches exactly (receiver included); the call rewrites in
+mono to a plain call with the receiver first, auto-
+borrowing an owned receiver against a borrow-typed first
+parameter (`v: &Vec<T>`), and an already-borrowed receiver
+matches too. Non-`pub` members never register; two
+in-scope modules offering a matching extension is
+`AmbiguousCall: Ambiguous static extension call`.
+Overload sets and generic templates inside a module
+resolve through the same member/instantiation machinery.
+Cross-file modules work through `@import` (the imported
+`mod` decls merge flat, as in the referee). `@overload`
+additionally accepts a concrete generic target
+(`@overload Box2<i32> { fn +(self: Box2<i32>, ...) }`),
+instantiated and keyed by the mangled name; the operator
+set stays the restricted `+ - * /`, bare `overload` stays
+rejected, and a missing operator keeps the numeric
+binary-operation reject. Struct update (`S { f: v, ..base }`)
+already carried the referee diagnostics (duplicate/unknown
+field, wrong base type, missing field); this unit pins
+chained Vec-field, String-field and generic-struct updates
+plus the wrong-base/duplicate rejects. Gates: test_sla
+987/0 (964 + 23 BI cases), native dump-sa -> build-asm ->
+as/ld probes for every using shape above (primitive chain,
+own struct, inherent priority, scoped, literal/enum/Vec
+receivers, borrow auto/explicit, nested module, cross-file)
+all exit with the referee values. Unproven: extension
+calls inside macro bodies (expanded in lowering, after mono
+resolution), `using` of a module whose extension is async,
+primitive `@overload` targets, referee corpus sweep.
+BL crate mangling (2026-12-24): `@no_mangle` is now recorded
+in the AST (`fno_mangle`) instead of being a no-op marker,
+and an `extern`-linkage or `@no_mangle` definition lowers to
+SA `@export name:` (the bare-name ABI surface), while
+ordinary definitions stay `@name:` and are crate-mangled by
+the object emitter (`build-sla --object`, docs/OBJECT_MODE.md
+crate mangling section). Monomorphized instantiations clear
+the flag (their names are already mangled); `@no_mangle` on
+an extern block (prototypes only) is a loud parse error.
+Defcache prev format 3 / epoch 2 (lowering header shape
+changed). Gates: test_sla 970/0 (964 + 6 BL cases),
+sla_def_cache_test 748/0, native three-crate probe
+(alpha/beta/app same-named `helper` + `Box::get`, distinct
+bodies) links with plain ld and runs `alpha=111 beta=222
+app=33` rc0 where the baseline failed multiple definition.
+Unproven: 274-crate whole-link rerun with mangling (each
+unit still carries its import closure; volume unchanged),
+cross-crate calls without `@import`/`@export` now fail at
+link by design.
