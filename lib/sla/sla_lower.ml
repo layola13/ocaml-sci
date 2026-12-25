@@ -215,6 +215,7 @@ type ctx = {
      already declare/define it. *)
   mutable need_mem_free_extern : bool;
   mutable need_str_free_extern : bool;
+  mutable need_str_retain_extern : bool;
   mutable need_str_eq_helper : bool;
   mutable need_str_cmp_helper : bool;
   (* unit 20 slice B: [len] on a raw ptr is a NUL scan through
@@ -513,7 +514,6 @@ let owned_homes : (string, unit) Hashtbl.t = Hashtbl.create 256
    only these release the descriptor; alias Str values (copy /
    field / element / param) never do. *)
 let str_owned_homes : (string, unit) Hashtbl.t = Hashtbl.create 256
-let allow_str_free = ref false
 (* hark sla-size phase 2b: release-glue outlining.  The ASM
    route frees a block only through F4 provenance
    (ocaml-sci lib/release_prov.ml): an alloc root, or a load
@@ -5620,6 +5620,7 @@ and release_helper_name prefix name =
    conservative keeps the loop. *)
 and has_releasable_interior ctx ty =
   let rec go seen = function
+    | Struct_ty "Str" -> true
     | Box_ty _ | Refcell_ty _ | Rc_ty _ | Vec_ty _ | Map_ty _
     | Set_ty _ | Prim Sa_types.Ptr -> true
     | Array_ty (elem, n) -> n > 0 && go seen elem
@@ -5650,6 +5651,7 @@ and has_releasable_interior ctx ty =
 and has_dup_releasable_interior ctx ty =
   let rec go seen = function
     | Rc_ty _ -> true
+    | Struct_ty "Str" -> true
     | Enum_ty name ->
         if List.mem name seen then true
         else
@@ -5769,8 +5771,7 @@ and release_at_raw ctx addr ty =
          | _ :: rest -> rest
          | [] -> [])
   | Struct_ty "Str"
-    when !allow_str_free
-         && (match (struct_layout ctx Sla_error.dummy_span "Str").sl_fields with
+    when (match (struct_layout ctx Sla_error.dummy_span "Str").sl_fields with
           | [ ("ptr", _, 0); ("len", Prim Sa_types.U64, 8) ] -> true
           | _ -> false) ->
       (* Heap leak batch 2: free the owned string descriptor
@@ -5984,6 +5985,10 @@ and release_dup_at ctx addr ty =
 
 and release_dup_at_raw ctx addr ty =
   match ty with
+  | Struct_ty "Str" ->
+      (* Refcount batch: the entry/element copy retained the
+         descriptor, so the duplicated slot decrements. *)
+      release_at ctx addr ty
   | Rc_ty (kind, elem) ->
       (* BC: a deep copy bumped the count for the duplicate
          slot, so the copied-from slot's drop decrements. *)
@@ -6159,10 +6164,7 @@ and release_owned_locals ctx env ~except =
            | Box_ty elem | Refcell_ty elem ->
                release_box_base ctx reg elem
            | Rc_ty (kind, elem) -> rc_drop_base ctx kind reg elem
-           | Struct_ty "Str" when Hashtbl.mem str_owned_homes reg ->
-               allow_str_free := true;
-               release_at ctx reg ty;
-               allow_str_free := false
+           | Struct_ty "Str" -> release_at ctx reg ty
            | Struct_ty _ | Array_ty _ | Vec_ty _ | Map_ty _
            | Set_ty _ ->
                release_at ctx reg ty
@@ -12787,7 +12789,23 @@ and copy_aggregate_raw ctx span dst src ty =
    fixed-array (scalar/string elements only) fields are
    already correct as byte copies.  Enum payloads dispatch on
    the tag: only the active variant's fields are fixed up. *)
+and str_retain_at ctx addr =
+  (* Refcount batch: an aggregate copy of a Str creates one more
+     owning home for the descriptor; retain balances the
+     release_at decref of that home.  Validation inside
+     __sla_str_retain makes view/const/fmt values no-ops. *)
+  let pv = fresh_reg ctx in
+  emit ctx ((pv) ^ " = load " ^ (addr) ^ "+0 as ptr");
+  let lv = fresh_reg ctx in
+  emit ctx ((lv) ^ " = load " ^ (addr) ^ "+8 as u64");
+  ctx.need_str_retain_extern <- true;
+  emit ctx ("call @__sla_str_retain(" ^ (pv) ^ ", " ^ (lv) ^ ")");
+  emit ctx ("!" ^ (pv))
+
 and deep_fixup ctx span dst src ty =
+  (match ty with
+   | Struct_ty "Str" when dst <> src -> str_retain_at ctx dst
+   | _ -> ());
   let rec ty_needs_fixup = function
     | Vec_ty _ | Struct_ty _ | Enum_ty _ | Map_ty _ | Set_ty _
     | Rc_ty _ ->
@@ -24457,7 +24475,7 @@ let lower_program (prog : program) : string =
     in_return = false; loop_frames = [];
       need_print_extern = false; bt_spawn_entries = [];
       bt_need_thr_join = false; need_mem_free_extern = false;
-      need_str_free_extern = false;
+      need_str_free_extern = false; need_str_retain_extern = false;
       need_str_eq_helper = false;
       need_str_cmp_helper = false;
       need_cstr_len_helper = false;
@@ -24741,6 +24759,11 @@ let lower_program (prog : program) : string =
   then
     Buffer.add_string head
       "@extern __sla_str_free(ptr: ptr, len: u64) -> void\n\n";
+  if ctx.need_str_retain_extern
+     && not (Hashtbl.mem ctx.sigs "__sla_str_retain")
+  then
+    Buffer.add_string head
+      "@extern __sla_str_retain(ptr: ptr, len: u64) -> void\n\n";
   if ctx.need_fmt_f64 then
     Buffer.add_string head
       "@extern sa_fmt_f64_shortest_into(v: f64, out: ptr, cap: u64, \

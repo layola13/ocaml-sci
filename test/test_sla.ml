@@ -7229,7 +7229,25 @@ let test_br_heap () =
                    E::B(n) => { acc = acc + n; } } \
          i = i + 1; } \
        println(\"{}\", acc); return 0; }"
-    0 "788890\n"
+    0 "788890\n";
+  expect_run_stdout "heap3 str alias refcount churn recycles"
+    "@import \"sa_std/string.sai\"\n@import \"sa_std/fmt.sai\"\n\
+     struct Str { ptr: u64, len: u64 } struct H { s: Str } \
+     fn mk(s: string) -> Str { let h: u64 = sa_string_from_bytes(STR_PTR(s), STR_LEN(s)); \
+       return Str { ptr: sa_fmt_buffer_data(h) as u64, len: sa_fmt_buffer_len(h) }; } \
+     fn cat(a: Str, b: Str) -> Str { let h: u64 = sa_string_concat(a.ptr as ptr, a.len, b.ptr as ptr, b.len); \
+       return Str { ptr: sa_fmt_buffer_data(h) as u64, len: sa_fmt_buffer_len(h) }; } \
+     fn take(x: Str) -> i64 { return x.len as i64; } \
+     fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 200000 { \
+         let a: Str = cat(mk(\"payload-\"), mk(\"abcdefghijklmnopqrstuvwxyz0123456789\")); \
+         let b: Str = a; let h: H = H { s: b }; \
+         let v: Vec<Str> = Vec::new(); v.push(h.s); v.push(a); \
+         let c: Str = v[0]; acc = acc + c.len as i64 + take(b); \
+         let d: Str = mk(\"x\"); d = a; acc = acc + d.len as i64; \
+         i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "26400000\n"
 
 let () =
   match Array.to_list Sys.argv with

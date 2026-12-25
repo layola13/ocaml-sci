@@ -19679,6 +19679,7 @@ and call_builtin it name args =
   | "sa_fmt_buffer_free" ->
       buffer_free_value it (need 0);
       VInt 0L
+  | "__sla_str_retain" -> VInt 0L
   | "__sla_str_free" ->
       (* Heap leak batch 2: native frees the Str descriptor;
          interp buffers are table-owned, nothing to release. *)

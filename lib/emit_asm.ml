@@ -1943,7 +1943,7 @@ sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64
 sa_pg_bind_f64 sa_pg_bind_bool sa_pg_execute sa_pg_result_rows
 sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null
 sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_f64 sa_pg_cell_bool
-sa_pg_rows_affected sa_mem_free __sla_str_free sa_mem_realloc memcpy memset memmove memcmp
+sa_pg_rows_affected sa_mem_free __sla_str_free __sla_str_retain sa_mem_realloc memcpy memset memmove memcmp
 strlen sa_math_floor sa_math_ceil sa_math_sqrt malloc free realloc mmap
 munmap mprotect sa_math_sin sa_math_cos sa_math_pow sa_math_random
 sa_math_tan sa_math_asin sa_math_acos sa_math_atan sa_math_atan2
@@ -13771,13 +13771,54 @@ sa_json_scanner_free:
     xor eax, eax|};
     e "    ret"
   end;
-  if declared "__sla_str_free" && not (defined "__sla_str_free") then begin
-    (* Heap leak batch 2: free the string descriptor behind a
-       Str {ptr,len} view (ptr = handle+16).  Strict shape
-       validation -- data alignment 8 mod 16, arena range, and
-       [handle]=[handle+8]=[handle+16]=len (sa_string_* layout)
-       -- so view/interior/const Str values and double frees
-       are no-ops and nothing is poisoned on a mismatch. *)
+  if declared "__sla_str_retain" && not (defined "__sla_str_retain")
+  then begin
+    (* Heap refcount batch: Str descriptor refcount lives in the
+       high 32 bits of the base word [handle-8] (low 32 = len,
+       sign bit = interned/shared, never counted).  Creation
+       (sa_string_*/fs/proc alloc) starts at 1; every aggregate
+       copy of a Str (let/field/element/param/return) retains,
+       every release decrements and only the last decref frees.
+       Strict shape validation -- data alignment 8 mod 16, arena
+       range, [handle]=[handle+8]=len, base low32=len -- so
+       view/interior/const/fmt Str values are no-ops both ways
+       and nothing is poisoned on a mismatch. *)
+    e {|__sla_str_retain:
+    test rdi, rdi
+    jz .Lsstr_ret_done
+    mov rax, rdi
+    and eax, 15
+    cmp eax, 8
+    jne .Lsstr_ret_done
+    lea rdi, [rdi-16]
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lsstr_ret_done
+    mov rax, [rdi-8]
+    test rax, rax
+    js .Lsstr_ret_done
+    cmp eax, esi
+    jne .Lsstr_ret_done
+    cmp qword ptr [rdi], rsi
+    jne .Lsstr_ret_done
+    cmp qword ptr [rdi+8], rsi
+    jne .Lsstr_ret_done
+    mov rax, [rdi-8]
+    shr rax, 32
+    test eax, eax
+    jz .Lsstr_ret_done
+    cmp eax, 2147483647
+    jae .Lsstr_ret_done
+    mov rcx, 4294967296
+    add [rdi-8], rcx
+.Lsstr_ret_done:
+    xor eax, eax
+    ret|}
+  end;
+  if declared "__sla_str_free" && not (defined "__sla_str_free")
+  then begin
     e {|__sla_str_free:
     test rdi, rdi
     jz .Lsstr_free_done
@@ -13794,9 +13835,19 @@ sa_json_scanner_free:
     mov rax, [rdi-8]
     test rax, rax
     js .Lsstr_free_done
+    cmp eax, esi
+    jne .Lsstr_free_done
     cmp qword ptr [rdi], rsi
     jne .Lsstr_free_done
     cmp qword ptr [rdi+8], rsi
+    jne .Lsstr_free_done
+    mov rax, [rdi-8]
+    shr rax, 32
+    test eax, eax
+    jz .Lsstr_free_done
+    mov rcx, 4294967296
+    sub [rdi-8], rcx
+    cmp eax, 1
     jne .Lsstr_free_done
     mov qword ptr [rdi+8], -1
     call .Lsa_heap_free_desc
@@ -37757,6 +37808,8 @@ sa_string_code_point_at|}
     test rax, rax
     jz .Lsa_str_alloc_fail
     mov [rax], r11
+    mov rcx, 4294967296
+    or [rax], rcx
     mov [rax+8], r11
     mov [rax+16], r11
     mov byte ptr [rax+r11+24], 0
@@ -39201,6 +39254,8 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     test rax, rax
     jz .Lsa_fs_alloc_fail
     mov [rax], r11
+    mov rcx, 4294967296
+    or [rax], rcx
     mov [rax+8], r11
     mov [rax+16], r11
     mov byte ptr [rax+r11+24], 0
@@ -76471,6 +76526,8 @@ sa_std_process_into_pidfd sa_std_process_abort|}
     test rax, rax
     jz .Lpaf_fail
     mov [rax], r11
+    mov rcx, 4294967296
+    or [rax], rcx
     mov [rax+8], r11
     mov [rax+16], r11
     mov byte ptr [rax+r11+24], 0
