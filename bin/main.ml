@@ -526,6 +526,41 @@ let cache_key opts flags path =
                       | None -> "0:"))
             |> String.concat ","
           in
+          (* Every SA_* switch in the environment is part of the
+             key, not just the hand-listed ones below: emission
+             reads dozens of them (SA_ALLOC_OUTLINE, the --strip
+             density bundle SA_REGALLOC/SA_SLOT_SHARE/SA_IMM32_MOV/
+             SA_FUNCTION_SECTIONS/... which strip_density_reexec
+             injects via env after removing --strip from argv, so
+             flags alone cannot distinguish the tiers), and a
+             hand-maintained list silently goes stale -- a shared
+             cache dir then serves the previous tier's bytes and
+             the new switch looks like it does nothing (alloc
+             outline, 2026-12-25).  SA_PATH/SA_STD_PATH are the
+             only exclusions: they enter normalized above, and
+             raw spellings would defeat that normalization.
+             Irrelevant SA_* vars changing costs a miss, never a
+             wrong hit.  Values are length-prefixed so no value
+             can forge another entry's boundary. *)
+          let sa_env_tag =
+            Unix.environment ()
+            |> Array.to_list
+            |> List.filter_map (fun kv ->
+                   match String.index_opt kv '=' with
+                   | Some i when i > 3
+                                 && String.sub kv 0 3 = "SA_" ->
+                       let k = String.sub kv 0 i in
+                       if k = "SA_PATH" || k = "SA_STD_PATH" then None
+                       else
+                         let v =
+                           String.sub kv (i + 1)
+                             (String.length kv - i - 1) in
+                         Some (Printf.sprintf "%s=%d:%s" k
+                                 (String.length v) v)
+                   | _ -> None)
+            |> List.sort_uniq String.compare
+            |> String.concat ","
+          in
           let tag =
             String.concat "|"
               [ fingerprint;
@@ -556,6 +591,7 @@ let cache_key opts flags path =
                 "sa_std_path=" ^ norm_env_path "SA_STD_PATH";
                 "maxsrc=" ^ env "SA_MAX_SOURCE_BYTES";
                 "heapmb=" ^ env "SA_HEAP_MB";
+                "saenv=" ^ sa_env_tag;
                 "envkeys=" ^ env_tag ]
           in
           (Some (Filename.concat dir
