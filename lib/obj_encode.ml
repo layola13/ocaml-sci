@@ -133,6 +133,17 @@ let check_imm_width width v =
   in
   if not ok then fail "immediate %Ld does not fit %d bits" v width
 
+(* imm field of the 81/f7/69 forms is at most 32 bits; at width 64
+   it is sign-extended, so a value outside i32 would silently
+   truncate or sign-flip (add rax, 2147483648 -> -2147483648).
+   as rejects that shape; fall back instead of misencoding.
+   Widths <= 32 keep check_imm_width semantics (u32 truncation
+   is the architectural meaning there). *)
+let check_imm_sext width v =
+  if width = 64 && not (fits_i32 v) then
+    fail "immediate %Ld does not fit sign-extended 32 bits" v;
+  check_imm_width width v
+
 (* ---------- state ---------- *)
 
 type section = {
@@ -526,7 +537,7 @@ let emit_rm_imm st ~ext ~width ~rm ~v ~legacy_extra =
     emit_rm st ~legacy ~w:(width_w width) ~reg_idx:ext
       ~opcode:(pack1 (0x83)) ~rm ~imm_n:1 ~imm_v:v ~force_rex:false
   else begin
-    check_imm_width width v;
+    check_imm_sext width v;
     emit_rm st ~legacy ~w:(width_w width) ~reg_idx:ext
       ~opcode:(pack1 (0x81)) ~rm ~imm_n:(min 4 (width / 8)) ~imm_v:v
       ~force_rex:false
@@ -734,6 +745,14 @@ let encode_inst st mnem prefix ops =
     | None -> 0
     | Some "lock" ->
         if not (lockable mnem) then fail "lock prefix on %s" mnem;
+        (* lock is only defined with a memory destination (first
+           operand of every lockable family; sole operand of
+           inc/dec/neg/not); a register destination is #UD and
+           as rejects it, so fall back rather than emit it.
+           xchg reg,mem also falls back: safe, as accepts it. *)
+        (match ops with
+         | Mem _ :: _ -> ()
+         | _ -> fail "lock %s without memory destination" mnem);
         pack1 0xf0
     | Some "rep" ->
         (if string_op mnem <> 0 then pack1 0xf3
@@ -773,7 +792,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm; Imm v ] ->
            let width = operand_width rm in
            if width = 0 then fail "test mem,imm without size qualifier";
-           check_imm_width width v;
+           check_imm_sext width v;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:0
              ~opcode:(pack1 (if width = 8 then 0xf6 else 0xf7))
@@ -1001,7 +1020,7 @@ let encode_inst st mnem prefix ops =
                ~opcode:(pack1 (0x6b)) ~rm:src ~imm_n:1 ~imm_v:v
                ~force_rex:(reg_needs_rex d)
            else begin
-             check_imm_width d.rwidth v;
+             check_imm_sext d.rwidth v;
              emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
                ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
                ~opcode:(pack1 (0x69)) ~rm:src
@@ -1102,8 +1121,10 @@ let encode_inst st mnem prefix ops =
         match mnem with
         | "movsd" -> (pack1 0xf2, 0x10, 0x11)
         | "movss" -> (pack1 0xf3, 0x10, 0x11)
-        | "movaps" | "movups" -> (0, 0x28, 0x29)
-        | "movapd" | "movupd" -> (pack1 0x66, 0x28, 0x29)
+        | "movaps" -> (0, 0x28, 0x29)
+        | "movups" -> (0, 0x10, 0x11)
+        | "movapd" -> (pack1 0x66, 0x28, 0x29)
+        | "movupd" -> (pack1 0x66, 0x10, 0x11)
         | "movdqa" -> (pack1 0x66, 0x6f, 0x7f)
         | _ -> (pack1 0xf3, 0x6f, 0x7f)
       in

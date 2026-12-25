@@ -180,6 +180,56 @@ let () =
     (not (encodes (hdr ^ "    jxx f\n    ret\n"))
      && not (encodes (hdr ^ "    setxx al\n    ret\n"))
      && not (encodes (hdr ^ "    cmovxx rax, rcx\n    ret\n")));
+  (* GG audit A1: movups/movupd are the unaligned 0f10/0f11
+     forms, not the aligned movaps/movapd 0f28/0f29 (emit_asm
+     generates movups on unaligned addresses) *)
+  check "movups load is 0f10 not 0f28"
+    (contains (encoded_bytes (hdr ^ "    movups xmm0, [rax]\n    ret\n"))
+       "\x0f\x10\x00"
+     && not (contains (encoded_bytes (hdr ^ "    movups xmm0, [rax]\n    ret\n"))
+               "\x0f\x28\x00"));
+  check "movups store is 0f11"
+    (contains (encoded_bytes (hdr ^ "    movups [rax], xmm0\n    ret\n"))
+       "\x0f\x11\x00");
+  check "movupd load is 660f10 not 660f28"
+    (contains (encoded_bytes (hdr ^ "    movupd xmm0, [rax]\n    ret\n"))
+       "\x66\x0f\x10\x00"
+     && not (contains (encoded_bytes (hdr ^ "    movupd xmm0, [rax]\n    ret\n"))
+               "\x66\x0f\x28\x00"));
+  check "movupd store is 660f11"
+    (contains (encoded_bytes (hdr ^ "    movupd [rax], xmm0\n    ret\n"))
+       "\x66\x0f\x11\x00");
+  check "movaps/movapd stay 0f28/660f28"
+    (contains (encoded_bytes (hdr ^ "    movaps xmm0, [rax]\n    ret\n"))
+       "\x0f\x28\x00"
+     && contains (encoded_bytes (hdr ^ "    movapd xmm0, [rax]\n    ret\n"))
+          "\x66\x0f\x28\x00");
+  (* GG audit A2: width-64 imm32 sign-extended forms (alu/test/
+     imul) must reject immediates outside i32, not truncate *)
+  check "add rax, 2147483648 falls back"
+    (not (encodes (hdr ^ "    add rax, 2147483648\n    ret\n")));
+  check "add rax, i32 bounds encode"
+    (encodes (hdr ^ "    add rax, -2147483648\n    ret\n")
+     && encodes (hdr ^ "    add rax, 2147483647\n    ret\n"));
+  check "cmp qword ptr [rax], 5000000000 falls back"
+    (not (encodes (hdr ^ "    cmp qword ptr [rax], 5000000000\n    ret\n")));
+  check "test rax, 4294967296 falls back"
+    (not (encodes (hdr ^ "    test rax, 4294967296\n    ret\n")));
+  check "imul rax, rbx, 2147483648 falls back"
+    (not (encodes (hdr ^ "    imul rax, rbx, 2147483648\n    ret\n")));
+  check "add eax, 2147483648 still encodes (u32)"
+    (encodes (hdr ^ "    add eax, 2147483648\n    ret\n"));
+  (* GG audit A5: lock requires a memory destination *)
+  check "lock add rax, rcx falls back"
+    (not (encodes (hdr ^ "    lock add rax, rcx\n    ret\n")));
+  check "lock inc rax falls back"
+    (not (encodes (hdr ^ "    lock inc rax\n    ret\n")));
+  check "lock xchg rax, rcx falls back"
+    (not (encodes (hdr ^ "    lock xchg rax, rcx\n    ret\n")));
+  check "lock add [rax], rcx encodes"
+    (encodes (hdr ^ "    lock add [rax], rcx\n    ret\n"));
+  check "lock inc qword ptr [rax] encodes"
+    (encodes (hdr ^ "    lock inc qword ptr [rax]\n    ret\n"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
