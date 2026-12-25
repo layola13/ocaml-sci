@@ -1,0 +1,112 @@
+{"shape": "p001_unk_rtime_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p002_unk_rtime_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p003_unk_rtime_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p004_unk_rtime_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p005_unk_rtime_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p006_unk_rtime_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p007_unk_rtime_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p008_unk_rtime_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p009_unk_wtime_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p010_unk_wtime_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p011_unk_wtime_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p012_unk_wtime_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p013_unk_wtime_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p014_unk_wtime_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p015_unk_wtime_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p016_unk_wtime_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p017_unk_nodelay_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p018_unk_nodelay_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p019_unk_nodelay_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p020_unk_nodelay_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p021_unk_nodelay_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p022_unk_nodelay_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p023_unk_nodelay_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p024_unk_nodelay_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p025_unk_ttl_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p026_unk_ttl_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p027_unk_ttl_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p028_unk_ttl_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p029_unk_ttl_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p030_unk_ttl_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p031_unk_ttl_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p032_unk_ttl_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p033_unk_rcvbuf_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p034_unk_rcvbuf_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p035_unk_rcvbuf_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p036_unk_rcvbuf_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p037_unk_rcvbuf_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p038_unk_rcvbuf_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p039_unk_rcvbuf_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p040_unk_rcvbuf_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p041_unk_sndbuf_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p042_unk_sndbuf_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p043_unk_sndbuf_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p044_unk_sndbuf_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p045_unk_sndbuf_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p046_unk_sndbuf_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p047_unk_sndbuf_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p048_unk_sndbuf_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p049_unk_quickack_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p050_unk_quickack_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p051_unk_quickack_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p052_unk_quickack_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p053_unk_quickack_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p054_unk_quickack_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p055_unk_quickack_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p056_unk_quickack_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p057_unk_deferaccept_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p058_unk_deferaccept_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p059_unk_deferaccept_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p060_unk_deferaccept_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p061_unk_deferaccept_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p062_unk_deferaccept_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p063_unk_deferaccept_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p064_unk_deferaccept_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p065_unk_keepalive_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p066_unk_keepalive_negval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p067_unk_keepalive_hugeval", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p068_unk_keepalive_big32val", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p069_unk_keepalive_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p070_unk_keepalive_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p071_unk_keepalive_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p072_unk_keepalive_hugehandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p073_unk_linger_roundtrip", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p074_unk_linger_neghuge", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p075_unk_linger_default", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p076_unk_linger_nullout1", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p077_unk_linger_nullout2", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p078_unk_linger_neghandle", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p079_unk_kap_small5", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p080_unk_kap_zero", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p081_unk_kap_neg1", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p082_unk_kap_huge62", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p083_unk_kap_bit63", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p084_unk_kap_negvals", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p085_unk_take_error_small5", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p086_unk_take_error_zero", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p087_unk_take_error_neg1", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p088_unk_take_error_huge62", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p089_unk_take_error_bit63", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p090_unk_take_error_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p091_alias_bit63_ttl", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p092_alias_neg_ttl", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p093_cross_ttl_stream_to_listener", "phase": "before", "match": false, "silent": true, "interp": [42, "ok\n", ""], "asm": [42, "bad\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p094_cross_ttl_listener_to_stream", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p095_alias_neg_listener_ttl", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p096_alias_neg5_ttl", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p097_alias_neg5_listener_ttl", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p098_live_rtime_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p099_live_wtime_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p100_live_nodelay_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p101_live_ttl_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p102_live_rcvbuf_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p103_live_sndbuf_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p104_live_quickack_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p105_live_deferaccept_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p106_live_keepalive_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p107_live_linger_roundtrip", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p108_live_kap", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p109_live_take_error", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p110_live_clone_ttl_default", "phase": "before", "match": false, "silent": true, "interp": [42, "ok\n", ""], "asm": [42, "bad\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p111_live_alias_big32_ttl", "phase": "before", "match": false, "silent": false, "interp": [42, "ok\n", ""], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p112_live_ttl_nullout", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
