@@ -11150,10 +11150,10 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
     match Unix.fork () with
     | 0 ->
         (try
-           (match in_r with Some fd -> Unix.close fd | None -> ());
+           (match in_w with Some fd -> Unix.close fd | None -> ());
            (match out_r with Some fd -> Unix.close fd | None -> ());
            (match err_r with Some fd -> Unix.close fd | None -> ());
-           (match in_w with
+           (match in_r with
             | Some fd -> Unix.dup2 fd Unix.stdin
             | None -> ());
            (match out_w with
@@ -11162,7 +11162,7 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
            (match err_w with
             | Some fd -> Unix.dup2 fd Unix.stderr
             | None -> ());
-           (match in_w with Some fd -> if (Obj.magic fd : int) > 2 then Unix.close fd | None -> ());
+           (match in_r with Some fd -> if (Obj.magic fd : int) > 2 then Unix.close fd | None -> ());
            (match out_w with Some fd -> if (Obj.magic fd : int) > 2 then Unix.close fd | None -> ());
            (match err_w with Some fd -> if (Obj.magic fd : int) > 2 then Unix.close fd | None -> ());
            if setsid then ignore (Unix.setsid ())
@@ -11215,7 +11215,7 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
     | p -> p
   in
   (* parent *)
-  (match in_w with Some fd -> Unix.close fd | None -> ());
+  (* pr2: parent keeps in_w as pp_in (bidi stdin) *)
   (match out_w with Some fd -> Unix.close fd | None -> ());
   (match err_w with Some fd -> Unix.close fd | None -> ());
   (match in_r with Some fd -> Unix.close fd | None -> ());

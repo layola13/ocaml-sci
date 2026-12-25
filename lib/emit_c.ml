@@ -37692,13 +37692,13 @@ static SA_UNUSED int32_t sa_cx_proc_spawn_common(
   if (pid == 0) {
     uint64_t i;
     char **child_argv;
-    if (in_p[0] >= 0) close(in_p[0]);
+    if (in_p[1] >= 0) close(in_p[1]);
     if (out_p[0] >= 0) close(out_p[0]);
     if (err_p[0] >= 0) close(err_p[0]);
-    if (in_p[1] >= 0) dup2(in_p[1], 0);
+    if (in_p[0] >= 0) dup2(in_p[0], 0);
     if (out_p[1] >= 0) dup2(out_p[1], 1);
     if (err_p[1] >= 0) dup2(err_p[1], 2);
-    if (in_p[1] > 2) close(in_p[1]);
+    if (in_p[0] > 2) close(in_p[0]);
     if (out_p[1] > 2) close(out_p[1]);
     if (err_p[1] > 2) close(err_p[1]);
     if (o->setsid) {
@@ -37737,7 +37737,7 @@ static SA_UNUSED int32_t sa_cx_proc_spawn_common(
     sa_cx_proc_child_fail(xerr_p[1]);
     _exit(127);
   }
-  if (in_p[1] >= 0) close(in_p[1]);
+  /* pr2: parent keeps in_p[1] as in_fd (bidi stdin) */
   if (out_p[1] >= 0) close(out_p[1]);
   if (err_p[1] >= 0) close(err_p[1]);
   if (in_p[0] >= 0) close(in_p[0]);
@@ -37760,6 +37760,7 @@ static SA_UNUSED int32_t sa_cx_proc_spawn_common(
       }
       while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
       }
+      if (in_p[1] >= 0) close(in_p[1]);
       if (out_p[0] >= 0) close(out_p[0]);
       if (err_p[0] >= 0) close(err_p[0]);
       return rc;
@@ -37913,7 +37914,7 @@ static SA_UNUSED int32_t sa_cx_proc_arm(
     int64_t uid, int has_uid, int64_t gid, int has_gid,
     void *groups_p, int64_t gcount, int has_groups,
     void *chr_p, int64_t chr_len, int has_chr,
-    int create_pidfd, int mode, int finish,
+    int create_pidfd, int mode, int finish, int plain,
     void *out0, void *out1, void *out2, void *out3) {
   char **argv = 0;
   uint64_t argc = 0, h = 0;
@@ -37925,15 +37926,36 @@ static SA_UNUSED int32_t sa_cx_proc_arm(
   int32_t rc;
   sa_cx_proc_opts o;
   sa_cx_proc_ent *e;
+  /* pr2 (92760): interp判定序. plain stream/bidi/capture
+     _cwd reads cwd bytes first (null len>0 loud expected
+     pointer); other families pre-zero outs first (null
+     out loud store); plain run/spawn_cwd validates cwd
+     before the empty-argv 1; ext empty precedes opts. */
+  if (plain && has_cwd && finish >= 2 && finish <= 4
+      && sa_cx_fs_i63(cwd_len) > 0 && !cwd_p) {
+    fprintf(stderr, "error[Runtime]: expected pointer\n");
+    exit(1);
+  }
   if (finish == 4) {
-    if (out0) sa_cx_slot32(out0, 0);
-    if (out1) sa_cx_slot64(out1, 0);
-    if (out2) sa_cx_slot64(out2, 0);
+    if (!out0 || !out1 || !out2) sa_cx_fs_loud_store();
+    sa_cx_slot32(out0, 0);
+    sa_cx_slot64(out1, 0);
+    sa_cx_slot64(out2, 0);
   } else if (finish != 5) {
-    if (out0) sa_cx_slot64(out0, 0);
-    if (finish >= 2 && out1) sa_cx_slot64(out1, 0);
-    if (finish >= 2 && out2) sa_cx_slot64(out2, 0);
-    if (finish == 3 && out3) sa_cx_slot64(out3, 0);
+    if (!out0) sa_cx_fs_loud_store();
+    if (finish >= 2 && (!out1 || !out2)) sa_cx_fs_loud_store();
+    if (finish == 3 && !out3) sa_cx_fs_loud_store();
+    sa_cx_slot64(out0, 0);
+    if (finish >= 2) sa_cx_slot64(out1, 0);
+    if (finish >= 2) sa_cx_slot64(out2, 0);
+    if (finish == 3) sa_cx_slot64(out3, 0);
+  }
+  if (plain && has_cwd && finish <= 1
+      && sa_cx_fs_i63(alen) <= 0) {
+    rc = sa_cx_proc_str(cwd_p, cwd_len, &cwd, &cwd_nul);
+    if (rc != 0) goto done;
+    rc = 1;
+    goto done;
   }
   rc = sa_cx_proc_parse_argv(argv_v, alen, &argv, &argc, &argv_nul);
   if (rc != 0) return rc;
@@ -43968,8 +43990,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     (* process whole-family: one generic spawn arm; the
        ext families differ only in which option tail and
        outs they carry *)
-    let proc_arm_call ~cwd ~arg0 ~pgid ~setsid ~uid ~gid ~groups
-        ~chr ~cpfd ~mode ~finish ~outs =
+    let proc_arm_call ~plain ~cwd ~arg0 ~pgid ~setsid ~uid ~gid
+        ~groups ~chr ~cpfd ~mode ~finish ~outs =
       let has = function
         | Some (_, flag) -> flag
         | None -> "0"
@@ -44000,7 +44022,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         | None -> "(void *)0"
       in
       Printf.sprintf
-        "sa_cx_proc_arm(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %s, %s, %s, %s)"
+        "sa_cx_proc_arm(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %d, %s, %s, %s, %s)"
         (ptr_p 0) (int_p 1) cwd_p cwd_len
         (match cwd with
          | Some (_, _, flag) -> flag
@@ -44029,10 +44051,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         (match chr with
          | Some (_, _, flag) -> flag
          | None -> "0")
-        cpfd mode finish (out 0) (out 1) (out 2) (out 3)
+        cpfd mode finish plain (out 0) (out 1) (out 2) (out 3)
     in
     let proc_simple ~cwd ~mode ~finish ~outs =
-      proc_arm_call ~cwd ~arg0:None ~pgid:None ~setsid:"0"
+      proc_arm_call ~plain:1 ~cwd ~arg0:None ~pgid:None
+        ~setsid:"0"
         ~uid:None ~gid:None ~groups:None ~chr:None ~cpfd:"0"
         ~mode ~finish ~outs
     in
@@ -44063,7 +44086,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                   in
                   found :=
                     Some
-                      (proc_arm_call
+                      (proc_arm_call ~plain:0
                          ~cwd:(Some (2, 3, has_flag 4))
                          ~arg0:(Some (5, 6, has_flag 7))
                          ~pgid:(Some (8, has_flag 9))
@@ -47238,7 +47261,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           in
           Some
             ( [],
-              proc_arm_call ~cwd:(Some (2, 3, has_flag 4))
+              proc_arm_call ~plain:0
+                ~cwd:(Some (2, 3, has_flag 4))
                 ~arg0:(Some (5, 6, has_flag 7))
                 ~pgid:(Some (8, has_flag 9))
                 ~setsid:(has_flag 10)
