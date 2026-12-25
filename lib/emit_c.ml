@@ -33723,8 +33723,10 @@ static SA_UNUSED int32_t sa_cx_net_udp_get_mif4(int64_t h, void *p) {
 static SA_UNUSED int32_t sa_cx_net_opt_get_u32_arm(int64_t h,
                                                    const char *key,
                                                    void *out) {
-  if (out)
-    sa_cx_slot32(out, (uint32_t)sa_cx_net_opt_get(h, key));
+  /* nu2 (94342): mif6 getter null out loud
+     (interp mem_store U32), was silent rc0. */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot32(out, (uint32_t)sa_cx_net_opt_get(h, key));
   return 0;
 }
 /* std_net+net_plain segment three core helpers (IO backbone

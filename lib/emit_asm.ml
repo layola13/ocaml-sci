@@ -46382,6 +46382,15 @@ e ".Lmp_fin_fail1:";
          "sa_std_net_udp_set_send_buffer_size";
          "sa_std_net_udp_send_buffer_size";
          "sa_std_net_udp_take_error";
+         "sa_std_net_udp_set_multicast_loop_v4";
+         "sa_std_net_udp_multicast_loop_v4";
+         "sa_std_net_udp_set_multicast_ttl_v4";
+         "sa_std_net_udp_multicast_ttl_v4";
+         "sa_std_net_udp_set_multicast_loop_v6";
+         "sa_std_net_udp_multicast_loop_v6";
+         "sa_std_net_udp_set_multicast_hops_v6";
+         "sa_std_net_udp_multicast_hops_v6";
+         "sa_std_net_udp_set_only_v6"; "sa_std_net_udp_only_v6";
          "sa_net_tcp_stream_set_read_timeout";
          "sa_net_tcp_stream_set_write_timeout";
          "sa_net_tcp_stream_set_nonblocking";
@@ -46404,13 +46413,16 @@ e ".Lmp_fin_fail1:";
        with magic+kind1 (listener), forged/small/
        stream/udp handles miss instead of the
        .Lsa_net_fd raw-fd heuristic.  Opt side table
-       sa_nl1_opts 4096x144 (key,15 opt vals,valid
-       at +128; ns1 93253 widened from 2 vals for
-       tcp_stream opts, which: 0 ttl 1 onlyv6
+       sa_nl1_opts 4096x192 (key,22 opt vals,valid
+       at +184; ns1 93253 widened from 2 vals for
+       tcp_stream opts, nu2 94342 to 22 for udp
+       opts, which: 0 ttl 1 onlyv6
        2 rtime 3 wtime 4 nodelay 5 rcvbuf 6 sndbuf
        7 linger_on 8 linger_ns 9 quickack
        10 deferaccept 11 keepalive 12 ka_idle
-       13 ka_intvl 14 ka_cnt) keyed by i63 handle
+       13 ka_intvl 14 ka_cnt 15 bcast 16 mloop4
+       17 mttl4 18 mloop6 19 mhops6 20 mif4
+       21 mif6) keyed by i63 handle
        mirrors the
        interpreter net_stream_opts store for any
        handle id (unknown ids included); overflow
@@ -46465,10 +46477,10 @@ e ".Lmp_fin_fail1:";
     e "    mov r8, rax";
     e "    add r8, rdx";
     e "    and r8d, 4095";
-    e "    lea r8, [r8+r8*8]";
-    e "    shl r8, 4";
+    e "    lea r8, [r8+r8*2]";
+    e "    shl r8, 6";
     e "    add r8, rcx";
-    e "    cmp qword ptr [r8+128], 0";
+    e "    cmp qword ptr [r8+184], 0";
     e "    je .Lnl1_og_zero";
     e "    cmp [r8], rdi";
     e "    je .Lnl1_og_hit";
@@ -46495,10 +46507,10 @@ e ".Lmp_fin_fail1:";
     e "    mov r8, rax";
     e "    add r8, r9";
     e "    and r8d, 4095";
-    e "    lea r8, [r8+r8*8]";
-    e "    shl r8, 4";
+    e "    lea r8, [r8+r8*2]";
+    e "    shl r8, 6";
     e "    add r8, rcx";
-    e "    cmp qword ptr [r8+128], 0";
+    e "    cmp qword ptr [r8+184], 0";
     e "    je .Lnl1_os_store";
     e "    cmp [r8], rdi";
     e "    je .Lnl1_os_store";
@@ -46506,22 +46518,22 @@ e ".Lmp_fin_fail1:";
     e "    jmp .Lnl1_os_loop";
     e ".Lnl1_os_home:";
     e "    mov r8, rax";
-    e "    lea r8, [r8+r8*8]";
-    e "    shl r8, 4";
+    e "    lea r8, [r8+r8*2]";
+    e "    shl r8, 6";
     e "    add r8, rcx";
     e ".Lnl1_os_store:";
     e "    cmp [r8], rdi";
     e "    je .Lnl1_os_same";
     e "    xor eax, eax";
     e ".Lnl1_os_zero:";
-    e "    cmp rax, 15";
+    e "    cmp rax, 22";
     e "    jae .Lnl1_os_same";
     e "    mov qword ptr [r8+rax*8+8], 0";
     e "    inc rax";
     e "    jmp .Lnl1_os_zero";
     e ".Lnl1_os_same:";
     e "    mov [r8], rdi";
-    e "    mov qword ptr [r8+128], 1";
+    e "    mov qword ptr [r8+184], 1";
     e "    mov [r8+rsi*8+8], rdx";
     e "    ret";
     (* ns1 (93253): .Lns1_blk rdi=handle -> rax=fd
@@ -48670,19 +48682,10 @@ e ".Lmp_fin_fail1:";
        end)
     [ ("sa_net_tcp_stream_set_nodelay", 8, 6, 1);
       ("sa_net_tcp_stream_set_ttl", 16, 0, 2);
-      ("sa_std_net_udp_set_broadcast", 8, 1, 6);
       ("sa_net_udp_set_broadcast", 8, 1, 6);
-      ("sa_std_net_udp_set_ttl", 16, 0, 2);
       ("sa_net_udp_set_ttl", 16, 0, 2);
-      ("sa_std_net_udp_set_recv_buffer_size", 24, 1, 8);
-      ("sa_std_net_udp_set_send_buffer_size", 32, 1, 7);
-      ("sa_std_net_udp_set_multicast_loop_v4", 120, 0, 34);
       ("sa_net_udp_set_multicast_loop_v4", 120, 0, 34);
-      ("sa_std_net_udp_set_multicast_ttl_v4", 128, 0, 33);
-      ("sa_net_udp_set_multicast_ttl_v4", 128, 0, 33);
-      ("sa_std_net_udp_set_multicast_loop_v6", 136, 41, 35);
-      ("sa_std_net_udp_set_multicast_hops_v6", 144, 41, 36);
-      ("sa_std_net_udp_set_only_v6", 152, 41, 26) ];
+      ("sa_net_udp_set_multicast_ttl_v4", 128, 0, 33) ];
   List.iter
     (fun (nm, off, lvl, opt, which) ->
        if declared nm && not (defined nm) then begin
@@ -48761,6 +48764,52 @@ e ".Lmp_fin_fail1:";
       ("sa_std_net_tcp_stream_set_keepalive", 72, 1, 9, 11);
       ("sa_std_net_tcp_stream_set_read_timeout", 104, -1, 0, 2);
       ("sa_std_net_tcp_stream_set_write_timeout", 112, -1, 0, 3) ];
+  (* nu2 (94342): udp opt setters store the full i64
+     in the side table for any handle id (interp
+     net_stream_opts; old arms rc2 outside the heap
+     range / truncated esi / blk-offset reads), then
+     mirror to a live kind2 udp blk + setsockopt.
+     lvl<0 = timeout store, no sockopt. *)
+  List.iter
+    (fun (nm, off, lvl, opt, which) ->
+       if declared nm && not (defined nm) then begin
+         e (nm ^ ":");
+         e "    sub rsp, 40";
+         e "    mov [rsp], rdi";
+         e "    mov [rsp+8], rsi";
+         e (Printf.sprintf "    mov esi, %d" which);
+         e "    mov rdx, [rsp+8]";
+         e "    call .Lnl1_opt_set";
+         e "    mov rdi, [rsp]";
+         e "    call .Lnu1_udp";
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jl %s" (".Lnu2_optset_done_" ^ nm));
+         e "    mov rcx, [rsp+8]";
+         e (Printf.sprintf "    mov qword ptr [rdx+%d], rcx" off);
+         if lvl >= 0 then begin
+           e "    mov rdi, [rdx]";
+           e (Printf.sprintf "    mov esi, %d" lvl);
+           e (Printf.sprintf "    mov edx, %d" opt);
+           e "    mov rcx, [rsp+8]";
+           e "    mov ecx, ecx";
+           e "    call .Lsa_net_sockopt_int"
+         end;
+         e (".Lnu2_optset_done_" ^ nm ^ ":");
+         e "    xor eax, eax";
+         e "    add rsp, 40";
+         e "    ret"
+       end)
+    [ ("sa_std_net_udp_set_read_timeout", 104, -1, 0, 2);
+      ("sa_std_net_udp_set_write_timeout", 112, -1, 0, 3);
+      ("sa_std_net_udp_set_broadcast", 8, 1, 6, 15);
+      ("sa_std_net_udp_set_ttl", 16, 0, 2, 0);
+      ("sa_std_net_udp_set_recv_buffer_size", 24, 1, 8, 5);
+      ("sa_std_net_udp_set_send_buffer_size", 32, 1, 7, 6);
+      ("sa_std_net_udp_set_multicast_loop_v4", 120, 0, 34, 16);
+      ("sa_std_net_udp_set_multicast_ttl_v4", 128, 0, 33, 17);
+      ("sa_std_net_udp_set_multicast_loop_v6", 136, 41, 35, 18);
+      ("sa_std_net_udp_set_multicast_hops_v6", 144, 41, 36, 19);
+      ("sa_std_net_udp_set_only_v6", 152, 41, 26, 1) ];
   List.iter
     (fun (nm, off) ->
        if declared nm && not (defined nm) then begin
@@ -48784,18 +48833,7 @@ e ".Lmp_fin_fail1:";
          e "    ret"
        end)
     [ ("sa_net_tcp_stream_read_timeout", 104);
-      ("sa_net_tcp_stream_write_timeout", 112);
-      ("sa_std_net_udp_read_timeout", 104);
-      ("sa_std_net_udp_write_timeout", 112);
-      ("sa_std_net_udp_broadcast", 8);
-      ("sa_std_net_udp_ttl", 16);
-      ("sa_std_net_udp_recv_buffer_size", 24);
-      ("sa_std_net_udp_send_buffer_size", 32);
-      ("sa_std_net_udp_multicast_loop_v4", 120);
-      ("sa_std_net_udp_multicast_ttl_v4", 128);
-      ("sa_std_net_udp_multicast_loop_v6", 136);
-      ("sa_std_net_udp_multicast_hops_v6", 144);
-      ("sa_std_net_udp_only_v6", 152) ];
+      ("sa_net_tcp_stream_write_timeout", 112) ];
   List.iter
     (fun (nm, which) ->
        if declared nm && not (defined nm) then begin
@@ -48822,47 +48860,63 @@ e ".Lmp_fin_fail1:";
       ("sa_std_net_tcp_stream_send_buffer_size", 6);
       ("sa_std_net_tcp_stream_quickack", 9);
       ("sa_std_net_tcp_stream_deferaccept", 10);
-      ("sa_std_net_tcp_stream_keepalive", 11) ];
+      ("sa_std_net_tcp_stream_keepalive", 11);
+      ("sa_std_net_udp_read_timeout", 2);
+      ("sa_std_net_udp_write_timeout", 3);
+      ("sa_std_net_udp_broadcast", 15);
+      ("sa_std_net_udp_ttl", 0);
+      ("sa_std_net_udp_recv_buffer_size", 5);
+      ("sa_std_net_udp_send_buffer_size", 6);
+      ("sa_std_net_udp_multicast_loop_v4", 16);
+      ("sa_std_net_udp_multicast_ttl_v4", 17);
+      ("sa_std_net_udp_multicast_loop_v6", 18);
+      ("sa_std_net_udp_multicast_hops_v6", 19);
+      ("sa_std_net_udp_only_v6", 1) ];
+  (* nu2 (94342): multicast_if_v4/v6 side-table
+     (which 20/21); mif4 set null ptr rc6, get null
+     out rc0 (interp mem_copy_in null no-op); mif6
+     get null out loud (interp mem_store U32). *)
   if declared "sa_std_net_udp_set_multicast_if_v4" && not (defined "sa_std_net_udp_set_multicast_if_v4") then begin
     e "sa_std_net_udp_set_multicast_if_v4:";
     e "    sub rsp, 40";
     e "    mov [rsp], rdi";
-    e "    mov [rsp+8], rsi";
-    e "    test rdi, rdi";
-    e "    jz .Lmif4_done";
     e "    test rsi, rsi";
-    e "    jz .Lmif4_done";
+    e "    jz .Lnu2_mif4_null";
     e "    mov eax, [rsi]";
-    e "    mov [rdi+40], eax";
     e "    mov [rsp+16], rax";
+    e "    mov esi, 20";
+    e "    mov rdx, rax";
+    e "    call .Lnl1_opt_set";
     e "    mov rdi, [rsp]";
-    e "    call .Lsa_net_fd";
-    e "    mov rdi, rax";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnu2_mif4_done";
+    e "    mov rcx, [rsp+16]";
+    e "    mov [rdx+40], ecx";
+    e "    mov rdi, [rdx]";
     e "    xor esi, esi";
     e "    mov edx, 32";
-    e "    mov rcx, [rsp+16]";
     e "    call .Lsa_net_sockopt_int";
-    e ".Lmif4_done:";
+    e ".Lnu2_mif4_done:";
     e "    xor eax, eax";
+    e "    add rsp, 40";
+    e "    ret";
+    e ".Lnu2_mif4_null:";
+    e "    mov eax, 6";
     e "    add rsp, 40";
     e "    ret"
   end;
   if declared "sa_std_net_udp_multicast_if_v4" && not (defined "sa_std_net_udp_multicast_if_v4") then begin
     e "sa_std_net_udp_multicast_if_v4:";
     e "    sub rsp, 24";
-    e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
-    e "    test rdi, rdi";
-    e "    jz .Lmif4g_zero";
-    e "    mov eax, [rdi+40]";
+    e "    test rsi, rsi";
+    e "    jz .Lnu2_mif4g_done";
+    e "    mov esi, 20";
+    e "    call .Lnl1_opt_get";
     e "    mov rcx, [rsp+8]";
     e "    mov [rcx], eax";
-    e "    xor eax, eax";
-    e "    add rsp, 24";
-    e "    ret";
-    e ".Lmif4g_zero:";
-    e "    mov rcx, [rsp+8]";
-    e "    mov dword ptr [rcx], 0";
+    e ".Lnu2_mif4g_done:";
     e "    xor eax, eax";
     e "    add rsp, 24";
     e "    ret"
@@ -48872,19 +48926,21 @@ e ".Lmp_fin_fail1:";
     e "    sub rsp, 40";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
-    e "    test rdi, rdi";
-    e "    jz .Lmif6_done";
-    e "    mov eax, esi";
-    e "    mov [rdi+48], eax";
-    e "    mov [rsp+16], rax";
+    e "    mov esi, 21";
+    e "    mov rdx, [rsp+8]";
+    e "    call .Lnl1_opt_set";
     e "    mov rdi, [rsp]";
-    e "    call .Lsa_net_fd";
-    e "    mov rdi, rax";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnu2_mif6_done";
+    e "    mov rcx, [rsp+8]";
+    e "    mov [rdx+48], ecx";
+    e "    mov rdi, [rdx]";
     e "    mov esi, 41";
     e "    mov edx, 33";
-    e "    mov rcx, [rsp+16]";
+    e "    mov ecx, ecx";
     e "    call .Lsa_net_sockopt_int";
-    e ".Lmif6_done:";
+    e ".Lnu2_mif6_done:";
     e "    xor eax, eax";
     e "    add rsp, 40";
     e "    ret"
@@ -48892,19 +48948,13 @@ e ".Lmp_fin_fail1:";
   if declared "sa_std_net_udp_multicast_if_v6" && not (defined "sa_std_net_udp_multicast_if_v6") then begin
     e "sa_std_net_udp_multicast_if_v6:";
     e "    sub rsp, 24";
-    e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
-    e "    test rdi, rdi";
-    e "    jz .Lmif6g_zero";
-    e "    mov eax, [rdi+48]";
+    e "    test rsi, rsi";
+    e "    jz .Lnl1_loud_store";
+    e "    mov esi, 21";
+    e "    call .Lnl1_opt_get";
     e "    mov rcx, [rsp+8]";
     e "    mov [rcx], eax";
-    e "    xor eax, eax";
-    e "    add rsp, 24";
-    e "    ret";
-    e ".Lmif6g_zero:";
-    e "    mov rcx, [rsp+8]";
-    e "    mov dword ptr [rcx], 0";
     e "    xor eax, eax";
     e "    add rsp, 24";
     e "    ret"
@@ -48933,9 +48983,7 @@ e ".Lmp_fin_fail1:";
        end)
     [ "sa_net_tcp_stream_set_read_timeout";
       "sa_net_tcp_stream_set_write_timeout";
-      "sa_std_net_udp_set_read_timeout";
       "sa_net_udp_set_read_timeout";
-      "sa_std_net_udp_set_write_timeout";
       "sa_net_udp_set_write_timeout" ];
   if declared "sa_std_net_tcp_stream_set_linger" && not (defined "sa_std_net_tcp_stream_set_linger") then begin
     e "sa_std_net_tcp_stream_set_linger:";
@@ -49055,18 +49103,29 @@ e ".Lmp_fin_fail1:";
     e "    add rsp, 56";
     e "    ret"
   end;
-  List.iter
-    (fun nm ->
-       if declared nm && not (defined nm) then begin
-         e (nm ^ ":");
-         e "    sub rsp, 24";
-         e "    mov rax, rsi";
-         e "    mov qword ptr [rax], 0";
-         e "    xor eax, eax";
-         e "    add rsp, 24";
-         e "    ret"
-       end)
-    [ "sa_std_net_udp_take_error" ];
+  (* nu2 (94342): udp take_error kind2 check
+     (interp net_udps mem; old arm stored 0 for any
+     handle), miss rc2 slot untouched, null out
+     loud on hit. *)
+  if declared "sa_std_net_udp_take_error" && not (defined "sa_std_net_udp_take_error") then begin
+    e "sa_std_net_udp_take_error:";
+    e "    sub rsp, 24";
+    e "    mov [rsp+8], rsi";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnu2_te_miss";
+    e "    mov rax, [rsp+8]";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
+    e "    mov qword ptr [rax], 0";
+    e "    xor eax, eax";
+    e "    add rsp, 24";
+    e "    ret";
+    e ".Lnu2_te_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 24";
+    e "    ret"
+  end;
   if declared "sa_std_net_tcp_stream_take_error" && not (defined "sa_std_net_tcp_stream_take_error") then begin
     e "sa_std_net_tcp_stream_take_error:";
     e "    test rsi, rsi";
@@ -134840,7 +134899,7 @@ let emit_asm m =
   e "sa_dlsym_cookie: .skip 8";
   e "sa_cb_fn: .skip 128";
   e "sa_cb_arg: .skip 128";
-  e "sa_nl1_opts: .skip 589824";
+  e "sa_nl1_opts: .skip 786432";
   e "sa_chan_tab: .skip 262144";
   e "sa_chan_msgs: .skip 2097152";
   e "sa_chan_msg_next: .skip 8";
