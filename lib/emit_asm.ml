@@ -134120,7 +134120,11 @@ sa_pg_execute:
     ret
     # .Lmy_arena_put: rdi result rsi ptr rdx len -> rax offset or -1
 .Lmy_arena_put:
+    cmp rdx, 65536
+    ja .Lmyap_bad
     mov rax, [rdi+88]
+    cmp rax, 65536
+    ja .Lmyap_bad
     lea rcx, [rax+rdx]
     cmp rcx, 65536
     ja .Lmyap_bad
@@ -134166,6 +134170,8 @@ sa_pg_execute:
     je .Lmypc_bad
     test r8, r8
     jnz .Lmypc_bad
+    cmp rax, [r12+408]
+    ja .Lmypc_bad
     add rcx, rax
     cmp rcx, [r12+408]
     ja .Lmypc_bad
@@ -134181,6 +134187,8 @@ sa_pg_execute:
     je .Lmypc_bad
     test r8, r8
     jnz .Lmypc_bad
+    cmp rax, [r12+408]
+    ja .Lmypc_bad
     lea rdx, [rcx+rax]
     cmp rdx, [r12+408]
     ja .Lmypc_bad
@@ -134195,6 +134203,8 @@ sa_pg_execute:
     je .Lmypc_bad
     test r8, r8
     jnz .Lmypc_bad
+    cmp rax, [r12+408]
+    ja .Lmypc_bad
     add rcx, rax
     cmp rcx, [r12+408]
     ja .Lmypc_bad
@@ -134382,11 +134392,11 @@ sa_pg_execute:
     mov [rsp+32], rax
     mov [rsp+40], r8
     mov rax, [r14+80]
-    shl rax, 15
+    shl rax, 16
     lea rdi, [rip + sa_my_cells]
     add rdi, rax
     mov rax, [r14+32]
-    shl rax, 8
+    shl rax, 9
     add rdi, rax
     mov rax, r15
     shl rax, 4
@@ -134394,6 +134404,8 @@ sa_pg_execute:
     mov [rsp+48], rdi
     cmp qword ptr [rsp+40], 0
     jne .Lmyrr_textnull
+    cmp qword ptr [rsp+32], 65536
+    ja .Lmyrr_proto_free
     mov rax, [rsp+24]
     add rax, [rsp+32]
     cmp rax, [r12+408]
@@ -134435,11 +134447,11 @@ sa_pg_execute:
     cmp r15, [r14+24]
     jae .Lmyrr_row_done
     mov rax, [r14+80]
-    shl rax, 15
+    shl rax, 16
     lea rdi, [rip + sa_my_cells]
     add rdi, rax
     mov rax, [r14+32]
-    shl rax, 8
+    shl rax, 9
     add rdi, rax
     mov rax, r15
     shl rax, 4
@@ -134682,6 +134694,8 @@ sa_pg_execute:
     jnz .Lmydb_bad
     mov [rsp+24], rcx
     mov [rsp+32], rax
+    cmp rax, 65536
+    ja .Lmydb_bad
     lea rax, [rcx+rax]
     cmp rax, [r12+408]
     ja .Lmydb_bad
@@ -136596,6 +136610,26 @@ sa_mysql_connect:
     je .Lmyc_bad22
     cmp qword ptr [rsp+16], 65535
     ja .Lmyc_bad22
+    cmp qword ptr [rsp+24], 0
+    je .Lmyc_bad22
+    cmp qword ptr [rsp+32], 65446
+    ja .Lmyc_bad22
+    cmp qword ptr [rsp+64], 65446
+    ja .Lmyc_bad22
+    mov rax, [rsp+32]
+    add rax, [rsp+64]
+    cmp rax, 65446
+    ja .Lmyc_bad22
+    cmp qword ptr [rsp+64], 0
+    je .Lmyc_dbptr_ok
+    cmp qword ptr [rsp+56], 0
+    je .Lmyc_bad22
+.Lmyc_dbptr_ok:
+    cmp qword ptr [rsp+48], 0
+    je .Lmyc_passptr_ok
+    cmp qword ptr [rsp+40], 0
+    je .Lmyc_bad22
+.Lmyc_passptr_ok:
     mov rdi, [rsp]
     mov rsi, [rsp+8]
     call .Lmy_has_nul
@@ -137961,11 +137995,11 @@ sa_mysql_result_value:
     cmp rax, [r15+24]
     jae .Lmyrv_bad
     mov rax, [r15+80]
-    shl rax, 15
+    shl rax, 16
     lea rcx, [rip + sa_my_cells]
     add rcx, rax
     mov rax, [rsp]
-    shl rax, 8
+    shl rax, 9
     add rcx, rax
     mov rax, [rsp+8]
     shl rax, 4
@@ -138279,7 +138313,7 @@ sa_pg_scratch: .skip 65536
 sa_my_conns: .skip 4096
 sa_my_results: .skip 2048
 sa_my_cols: .skip 22528
-sa_my_cells: .skip 262144
+sa_my_cells: .skip 524288
 sa_my_arena: .skip 524288
 sa_my_stmts: .skip 69632
 sa_my_msg: .skip 262144
