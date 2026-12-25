@@ -4497,18 +4497,52 @@ let lock_timeout_ms_of_env () =
    per process+dir so the import path (which calls the
    prev-pair entry inside its own transaction) cannot
    self-deadlock; lockf locks are per-process, so the depth
-   counter is the correct same-process guard. *)
-let lock_held : (string * int) option ref = ref None
+   counter is the correct same-process guard.  Held locks
+   form a stack keyed by canonical dir: nesting a different
+   dir must not forget the outer entry (the old single slot
+   did, and a later same-dir re-entry then F_ULOCKed the
+   outer transaction's lock), spelling variants of one dir
+   (trailing slash, [/.]) are the same lock, and a forked
+   child inherits the stack value but not the lockf lock,
+   so entries stamped with another pid are dropped. *)
+let lock_stack :
+    (string * int * Unix.file_descr * int) list ref =
+  ref []
+
+let canonical_lock_dir dir =
+  try Unix.realpath dir
+  with _ ->
+    if Filename.is_relative dir then
+      Filename.concat (Sys.getcwd ()) dir
+    else dir
 
 let with_defcache_lock ~dir ~timeout_ms f :
     ('a, fallback_reason) result =
-  match !lock_held with
-  | Some (held_dir, depth) when held_dir = dir ->
-      lock_held := Some (dir, depth + 1);
+  let pid = Unix.getpid () in
+  lock_stack :=
+    List.filter (fun (_, p, _, _) -> p = pid) !lock_stack;
+  let canon =
+    try
+      ensure_dir_p dir;
+      canonical_lock_dir dir
+    with _ -> canonical_lock_dir dir
+  in
+  match
+    List.find_opt (fun (d, _, _, _) -> d = canon) !lock_stack
+  with
+  | Some (_, _, _, _depth) ->
+      let bump delta =
+        lock_stack :=
+          List.map
+            (fun ((d, p, fd, n) as e) ->
+              if d = canon then (d, p, fd, n + delta) else e)
+            !lock_stack
+      in
+      bump 1;
       Fun.protect
-        ~finally:(fun () -> lock_held := Some (dir, depth))
+        ~finally:(fun () -> bump (-1))
         (fun () -> Ok (f ()))
-  | _ -> (
+  | None -> (
       try
         ensure_dir_p dir;
         let path = Filename.concat dir ".defcache.lock" in
@@ -4534,10 +4568,13 @@ let with_defcache_lock ~dir ~timeout_ms f :
           Error Lock_timeout
         end
         else begin
-          lock_held := Some (dir, 1);
+          lock_stack := (canon, pid, fd, 1) :: !lock_stack;
           Fun.protect
             ~finally:(fun () ->
-              lock_held := None;
+              lock_stack :=
+                List.filter
+                  (fun (d, p, _, _) -> not (d = canon && p = pid))
+                  !lock_stack;
               (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
               Unix.close fd)
             (fun () -> Ok (f ()))

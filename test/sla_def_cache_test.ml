@@ -5083,6 +5083,135 @@ let () =
      = ("whole68", Whole_disabled)
      && not (Sys.file_exists lock68_off_dir));
 
+  (* flock mutual-exclusion negatives + mint distribution
+     (xiaomao-side defcache debt): nesting a different dir
+     must not drop the outer lock, spelling variants are
+     one lock, the import path under a foreign-held lock
+     runs whole and writes nothing, and N concurrent cold
+     compiles mint exactly once (rest hit), all outputs
+     byte-equal whole. *)
+  let locknest_a = cache_dir ^ "-locknest-a" in
+  let locknest_b = cache_dir ^ "-locknest-b" in
+  let foreign_can_lock dir =
+    match Unix.fork () with
+    | 0 ->
+        let fd =
+          Unix.openfile
+            (Filename.concat dir ".defcache.lock")
+            [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+        in
+        let got =
+          try
+            Unix.lockf fd Unix.F_TLOCK 0;
+            true
+          with Unix.Unix_error _ -> false
+        in
+        Unix._exit (if got then 0 else 1)
+    | pid -> (
+        match Unix.waitpid [] pid with
+        | _, Unix.WEXITED 0 -> true
+        | _ -> false)
+  in
+  check "flockneg: nested other dir keeps outer exclusion"
+    (with_defcache_lock ~dir:locknest_a ~timeout_ms:1000
+       (fun () ->
+         let inner =
+           with_defcache_lock ~dir:locknest_b ~timeout_ms:1000
+             (fun () -> 7)
+         in
+         let respelled =
+           with_defcache_lock ~dir:(locknest_a ^ "/.")
+             ~timeout_ms:1000 (fun () -> 8)
+         in
+         inner = Ok 7 && respelled = Ok 8
+         && not (foreign_can_lock locknest_a)
+         && foreign_can_lock locknest_b)
+     = Ok true
+     && foreign_can_lock locknest_a);
+  let lockimp_dir = cache_dir ^ "-lockimp" in
+  ensure_dir_p lockimp_dir;
+  (match Unix.fork () with
+   | 0 ->
+       let fd =
+         Unix.openfile
+           (Filename.concat lockimp_dir ".defcache.lock")
+           [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+       in
+       Unix.lockf fd Unix.F_LOCK 0;
+       Unix.sleepf 2.0;
+       Unix._exit 0
+   | pid ->
+       Unix.sleepf 0.2;
+       Unix.putenv "SLA_DEFCACHE_LOCK_TIMEOUT_MS" "200";
+       let wc = ref 0 in
+       let out, oc = run_import ~cache_dir:lockimp_dir wc in
+       Unix.putenv "SLA_DEFCACHE_LOCK_TIMEOUT_MS" "5000";
+       ignore (Unix.waitpid [] pid);
+       check "flockneg: import foreign lock whole, no mint"
+         (out = "SA" && !wc = 1 && oc = Import_store_unavailable
+          && Sys.readdir lockimp_dir = [| ".defcache.lock" |]));
+  let mint_dir = cache_dir ^ "-mintdist" in
+  let mint_n = 6 in
+  let mint_pids =
+    List.init mint_n (fun i ->
+        match Unix.fork () with
+        | 0 ->
+            let out, oc =
+              compile_cached_or_whole ~enabled:true ~dir:mint_dir
+                ~key:"/probe/mintdist.sla" ~source:mid2_v1
+                ~whole:(fun () ->
+                  Sla_frontend.compile_to_sa mid2_v1)
+            in
+            let oc_file =
+              Filename.concat mint_dir
+                (Printf.sprintf "outcome-%d" i)
+            in
+            let oc_ch = open_out_bin oc_file in
+            output_string oc_ch
+              (compile_outcome_name oc ^ "\n" ^ out);
+            close_out oc_ch;
+            Unix._exit 0
+        | pid -> pid)
+  in
+  List.iter (fun pid -> ignore (Unix.waitpid [] pid)) mint_pids;
+  let mint_outcomes =
+    List.init mint_n (fun i ->
+        let ic =
+          open_in_bin
+            (Filename.concat mint_dir
+               (Printf.sprintf "outcome-%d" i))
+        in
+        let d = really_input_string ic (in_channel_length ic) in
+        close_in ic;
+        d)
+  in
+  let mint_whole = Sla_frontend.compile_to_sa mid2_v1 in
+  let count_prefix p =
+    List.length
+      (List.filter
+         (fun d ->
+           String.length d >= String.length p
+           && String.sub d 0 (String.length p) = p)
+         mint_outcomes)
+  in
+  check "mintdist: concurrent cold compiles mint exactly once"
+    (count_prefix "whole_fallback" = 1
+     && count_prefix "cached_no_change" = mint_n - 1
+     && List.for_all
+          (fun d ->
+            let nl = String.index d '\n' in
+            String.sub d (nl + 1) (String.length d - nl - 1)
+            = mint_whole)
+          mint_outcomes
+     && (match
+           load_prev_pair ~dir:mint_dir
+             ~key:"/probe/mintdist.sla"
+         with
+         | Ok pair ->
+             pair.prev_source = mid2_v1
+             && pair.prev_out = mint_whole
+         | Error _ -> false));
+
   (* layer2b-69 profile: split/hash/count text scans on
      400-def source, printed never asserted. *)
   let src69 =
