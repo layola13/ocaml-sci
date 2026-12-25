@@ -499,18 +499,32 @@ constructs or unresolved imports, 0 test-fail.
   `remove(k)` returning whether the element was present,
   `contains_key`, `contains`, `clear`,
   and both `len(m)` and `m.len()` (referee
-  `test_unit_p0_hashmap_len`).  Bare `get`/`copied` values
+  `test_unit_p0_hashmap_len`), plus key iteration
+  `for k in m.keys() { ... }` / `for k in keys(m) { ... }`
+  for maps and sets (an optional `&` borrow marker on
+  either spelling is accepted): the collection is
+  deep-copied into a snapshot at loop entry, so the body
+  may insert/remove/clear the original without affecting
+  the keys visited; hash collections iterate in insertion
+  order, B-tree collections in sorted key order; a string
+  key binding borrows the snapshot bytes (by-value uses
+  copy it), an `i32` key is a per-iteration copy, and
+  `break`/`continue` target the keys loop like any other.
+  Bare `get`/`copied` values
   reject loudly (the generic `Option` surface is not
   modelled for maps), as do bare `remove`,
-  `keys`/`values`, iteration,
+  `keys()`/`keys(m)` as a value, `values` iteration,
+  direct `for k in m` iteration,
   indexing, equality, formatting, string values, and
   map/set parameters, returns, and fields (generic
   annotations are outside the subset).
 - Representation: the Vec home shape (24-byte
   `stack_alloc` home over a heap entry buffer, growth
   max(4, 2*cap)) with entries in insertion order found by
-  linear scan — no iteration surface is exposed, so hash
-  vs B-tree ordering is unobservable.  String keys are
+  linear scan — key iteration snapshots the entries (and
+  sorts the snapshot for B-tree collections), so hash
+  insertion order is the hash iteration order and B-tree
+  iteration is sorted.  String keys are
   copied into fresh heap allocations on insert (a stored
   key never aliases the caller's buffer) and compared
   through `__sla_str_eq`.  Value semantics at every
@@ -524,7 +538,7 @@ constructs or unresolved imports, 0 test-fail.
   268, 269, 273) join Arm A stdout-asserted, referee
   `tests/` map/set cases run verbatim in Arm E (get
   chains, map clear, tailcall get-copied, sets smoke
-  pass; keys/bare-remove/generic-Option cases stay loud);
+  pass; bare-remove/generic-Option cases stay loud);
   full-corpus scan 890/925 pass (unit 9: 880, +10 exactly
   the collection targets), 0 test-failures, 0 regressions.
 - Still loudly rejected: move/borrow parameters
@@ -2018,8 +2032,7 @@ derived `debug` prints insertion order as
 `{"k": v, ...}` / `{"a", ...}` (string keys quoted, `i32`
 keys bare) through a recursive assoc helper over the lowering
 intrinsics `__derive_coll_key_str`/`key_i32`/`val`/
-`contains`/`get` (there is no source-level collection
-iteration).  `Default` is the empty collection; `Copy` over a
+`contains`/`get`.  `Default` is the empty collection; `Copy` over a
 map/set field is loud.  Slice fields `&[T]` derive
 elementwise like `Vec<T>` (debug `[a, b]`), are always
 `Copy` (a non-owning pair), and default to the empty slice;
@@ -2194,14 +2207,84 @@ the contract/assume lines are checker syntax the asm backend
 rejects), native execution of annotated-extern programs,
 root-token linearity.
 
+## Optional chaining `?.` / `??` / `??=` (2026-12-24)
+
+Optional chaining over the builtin `Option<T>` (there is
+no null in SLA; a non-`Option` receiver, a user-declared
+`Option` type, and a bare `None` receiver all reject
+loudly).  Forms: `e?.field`, `e?.method(args)`, `e?.0`,
+`e?.[idx]`, `e?.[lo..hi]`, `e?[idx]`, and the optional
+call `e?.(args)` / `e?(args)` (parsed, then rejected
+loudly: closures are not first-class, so no `Option`
+payload is callable in this subset).  The receiver must
+be a builtin `Option<T>`; the step runs on the unwrapped
+payload, so any payload step the plain language supports
+works (struct fields/methods, Vec/array/slice index,
+Vec/map/set/iterator methods, nested `Option`/`Result`
+methods, generic payloads after instantiation).  Plain
+`.field` / `.method(args)` / `[idx]` steps following a
+`?.` in the same postfix chain are absorbed into the
+chain (`e?.a.b`, `e?.m()[i]`, `om?.get(k).copied()
+.unwrap_or(0)` short-circuit as one chain, the JS
+grouping); a further `?.` starts a fresh chain over the
+previous result (`e?.a?.b`), and a plain step does not
+unwrap an inner `Option` (`e?.inner.v` with
+`inner: Option<_>` rejects; write `e?.inner?.v`).
+A step that already yields an `Option<U>` flattens to
+`Option<U>` rather than `Option<Option<U>>`; any other
+step yields `Option<step type>`, and a void step
+(`o?.shout()`) is a void chain usable as a statement.
+The receiver evaluates once; method arguments and index
+expressions evaluate only on the `Some` edge.
+
+Nullish coalescing `lhs ?? rhs` binds tighter than the
+ternary and looser than every binary operator,
+right-associative.  With `rhs : T` the result is `T`;
+with `rhs : Option<T>` (including `Some(...)`/`None`)
+the result is `Option<T>`; a bare `None` left operand
+takes its type from the right operand or the expected
+type.  `rhs` evaluates only on the `None` edge.
+Nullish assignment `place ??= rhs` over an `Option<T>`
+place (variable, field path, or index) assigns
+`Some(rhs)` / `rhs` only on the `None` edge; chained
+`a ??= b ??= c` and assignment to a chain (`o?.x = v`)
+reject loudly.  Ternary `c ? a : b` (including an
+array-literal then-branch) and try `e?` keep their
+meanings; `e?[idx]` / `e?(args)` are only read as
+optional index/call when no ternary colon follows.
+
+Implementation: parser builds `Opt_chain`/`Nullish`/
+`Nullish_assign` nodes; monomorphization (which knows
+the receiver instantiation and step result type)
+desugars them to a plain `match` over the synthetic
+`Option` enum, so lowering, move tracking, and
+short-circuiting are the match machinery's.  Generic
+templates defer the step check to instantiation.
+Chain/nullish forms inside macro bodies reject loudly
+(macro bodies are not monomorphized).  Gates: test_sla
+904/0 (884 + 20 new), native dump-sa -> build-asm ->
+as/ld probes (field/method/index/slice chains, nesting,
+flattening, void method, `??`/`??=` short-circuit
+prints, map/set/Vec payloads, generic holder) exit 0.
+Unproven: referee corpus equivalence for
+`test_unit_optional_chain` (no corpus locally; the
+referee's exact receiver surface is unverified, this
+subset is the builtin-`Option` reading), optional call
+on a callable payload, chain steps whose result type is
+not statically inferable (unknown field/method, string
+`len()` method, array `len()` method — the plain forms
+reject in this subset too).
+
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at
 unit 17), so further units widen the loudly-rejected
 surface above rather than chasing corpus demos.
 Candidates already pinned by referee `tests/` cases
-that still expect loud rejection in Arm E: map
-`remove` and B-tree `keys`, and optional chaining.
+that still expect loud rejection in Arm E: none of
+optional chaining, map `remove`, or B-tree `keys`
+(all landed 2026-12-24, see the sections above).
 (Plain-`Option` `copied`/`unwrap_or_default` landed
 2026-12-24: test_sla 880/0, native probe
 7,0,0/hi/len=0/11,0.)

@@ -1124,6 +1124,19 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
   | Err_ctor a ->
       let (pre, a', _) = rw a in
       (pre, expr ~span (Err_ctor a'), VOther i64_ty)
+  | Opt_chain (recv, ph, template) ->
+      (* Template runs only on the Some edge: await inside it
+         cannot hoist out, so rewrite it await-free (loud). *)
+      let (pre, recv', _) = rw recv in
+      let (pre2, template', _) =
+        rw_expr ctx mode env ~allow_await:false template
+      in
+      (pre @ pre2, expr ~span (Opt_chain (recv', ph, template')),
+       VOther i64_ty)
+  | Nullish (a, b) ->
+      let (pre, a', _) = rw a in
+      let (pre2, b', _) = rw_expr ctx mode env ~allow_await:false b in
+      (pre @ pre2, expr ~span (Nullish (a', b')), VOther i64_ty)
 
 and rw_assoc ctx mode env ~allow_await span tname member args =
   let rw = rw_expr ctx mode env ~allow_await in
@@ -2020,6 +2033,14 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                     (stmt ~span (Let (name, ann', init'))
                      :: List.rev_append pre acc)
                     rest)
+         | Nullish_assign (place, value) ->
+             let (pre, value', _) =
+               rw_expr ctx mode env ~allow_await:false value
+             in
+             go env
+               (stmt ~span (Nullish_assign (place, value'))
+                :: List.rev_append pre acc)
+               rest
          | Place_assign (place, op, value) ->
              let (pre, value', vv) =
                rw_expr ctx mode env ~allow_await value
@@ -2232,6 +2253,17 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
              in
              let body' = rw_block ctx mode env' body in
              go env (stmt ~span (For (name, lo', hi', body')) :: acc) rest
+         | For_keys (name, recv, body) ->
+             let (_, recv', _) =
+               rw_expr ctx mode env ~allow_await:false recv
+             in
+             let env' =
+               { bname = name; bvty = VOther i64_ty; bloc = LPlain }
+               :: env
+             in
+             let body' = rw_block ctx mode env' body in
+             go env (stmt ~span (For_keys (name, recv', body')) :: acc)
+               rest
          | Break -> go env (stmt ~span Break :: acc) rest
          | Continue -> go env (stmt ~span Continue :: acc) rest
          | Handle_fails kinds ->
@@ -2297,6 +2329,9 @@ let rec contains_await (e : expr) =
       || (match update with Some u -> contains_await u | None -> false)
   | Generic_enum_lit (_, _, _, fields) ->
       List.exists (fun (_, fe) -> contains_await fe) fields
+  | Opt_chain (recv, _, template) ->
+      contains_await recv || contains_await template
+  | Nullish (a, b) -> contains_await a || contains_await b
   | Closure _ -> false
   | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
   | None_ctor -> false
@@ -2309,12 +2344,15 @@ and contains_await_stmt (s : stmt) =
   match s.sdesc with
   | Let (_, _, e) | Expr_stmt e | Defer e -> contains_await e
   | Place_assign (p, _, v) -> contains_await p || contains_await v
+  | Nullish_assign (p, v) -> contains_await p || contains_await v
   | Return (Some e) -> contains_await e
   | Return None | Break | Continue | Handle_fails _ | Using_stmt _ -> false
   | Block_stmt b | Arena_block b -> contains_await_block b
   | While (c, b) -> contains_await c || contains_await_block b
   | For (_, lo, hi, b) ->
       contains_await lo || contains_await hi || contains_await_block b
+  | For_keys (_, recv, b) ->
+      contains_await recv || contains_await_block b
 
 let rec contains_control_stmt (s : stmt) =
   match s.sdesc with
@@ -2398,6 +2436,18 @@ let hoist_awaits ctx (e : expr) : stmt list * expr =
         expr ~span
           (Generic_enum_lit
              (name, targs, v, List.map (fun (f, fe) -> (f, go fe)) fields))
+    | Opt_chain (recv, ph, template) ->
+        if contains_await template then
+          err span
+            "await in an optional-chain step is not in the \
+             async subset";
+        expr ~span (Opt_chain (go recv, ph, template))
+    | Nullish (a, b) ->
+        if contains_await b then
+          err span
+            "await in a nullish-coalescing right operand is \
+             not in the async subset";
+        expr ~span (Nullish (go a, b))
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> e
   in
@@ -2480,6 +2530,8 @@ let idents_of_stmts stmts =
     | Generic_enum_lit (_, _, _, fields) ->
         List.iter (fun (_, fe) -> go_e fe) fields
     | Closure (_, body) -> go_e body
+    | Opt_chain (recv, _, template) -> go_e recv; go_e template
+    | Nullish (a, b) -> go_e a; go_e b
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
     | None_ctor -> ()
   and go_b (b : block) =
@@ -2489,10 +2541,12 @@ let idents_of_stmts stmts =
     match s.sdesc with
     | Let (_, _, e) | Expr_stmt e | Defer e -> go_e e
     | Place_assign (p, _, v) -> go_e p; go_e v
+    | Nullish_assign (p, v) -> go_e p; go_e v
     | Return (Some e) -> go_e e
     | Block_stmt b | Arena_block b -> go_b b
     | While (c, b) -> go_e c; go_b b
     | For (_, lo, hi, b) -> go_e lo; go_e hi; go_b b
+    | For_keys (_, recv, b) -> go_e recv; go_b b
     | Return None | Break | Continue | Handle_fails _ | Using_stmt _ -> ()
   in
   List.iter go_s stmts;
@@ -3453,6 +3507,9 @@ let uses_async_surface (prog : program) =
     | Generic_enum_lit (_, _, _, fields) ->
         List.exists (fun (_, fe) -> expr_uses fe) fields
     | Closure (_, body) -> expr_uses body
+    | Opt_chain (recv, _, template) ->
+        expr_uses recv || expr_uses template
+    | Nullish (a, b) -> expr_uses a || expr_uses b
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> false
   and block_uses (b : block) =
@@ -3464,6 +3521,7 @@ let uses_async_surface (prog : program) =
         (match ann with Some ty -> ty_uses ty | None -> false)
         || expr_uses e
     | Place_assign (p, _, v) -> expr_uses p || expr_uses v
+    | Nullish_assign (p, v) -> expr_uses p || expr_uses v
     | Return (Some e) -> expr_uses e
     | Expr_stmt e -> expr_uses e
     | Defer e -> expr_uses e
@@ -3471,6 +3529,7 @@ let uses_async_surface (prog : program) =
     | While (c, b) -> expr_uses c || block_uses b
     | For (_, lo, hi, b) ->
         expr_uses lo || expr_uses hi || block_uses b
+    | For_keys (_, recv, b) -> expr_uses recv || block_uses b
     | Return None | Break | Continue | Handle_fails _ | Using_stmt _ -> false
   in
   List.exists

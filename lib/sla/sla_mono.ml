@@ -850,6 +850,12 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Call ("panic", _) -> Some (Prim Sa_types.Void)
   | Call ("format", _) -> Some (Prim Sa_types.Ptr)
   | Call ("len", _) -> Some (Prim Sa_types.I32)
+  | Call ("__str_slice", base :: _) -> (
+      match infer_ty ctx subst env base with
+      | Some (Vec_ty e) -> Some (Slice_ty e)
+      | Some (Array_ty (e, _)) -> Some (Slice_ty e)
+      | Some (Slice_ty e) -> Some (Slice_ty e)
+      | _ -> Some (Slice_ty (Prim Sa_types.U8)))
   | Call ("va_next_i32", _) -> Some (Prim Sa_types.I32)
   | Call ("va_next_i64", _) -> Some (Prim Sa_types.I64)
   | Call ("va_next_f64", _) -> Some (Prim Sa_types.F64)
@@ -913,7 +919,7 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
       Some (Enum_ty (instantiate_enum ctx e.espan name targs'))
   | Field (base, fname) ->
       (match infer_ty ctx subst env base with
-       | Some (Struct_ty sname) ->
+       | Some (Ref_ty (Struct_ty sname)) | Some (Struct_ty sname) ->
            (match struct_fields_of ctx sname with
             | Some fields ->
                 (match List.assoc_opt fname fields with
@@ -1052,7 +1058,40 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
       (match infer_ty ctx subst env target with
        | Some (Array_ty (elem, _)) -> Some elem
        | Some (Vec_ty elem) -> Some elem
+       | Some (Slice_ty elem) -> Some elem
        | _ -> None)
+  | Opt_chain (recv, ph, template) ->
+      (* Optional chaining (2026-12-24): the template type
+         over the unwrapped payload, wrapped in [Option]
+         unless it already is one (flattening) or is void. *)
+      (match infer_ty ctx subst env recv with
+       | Some rty -> (
+           match opt_payload_of ctx rty with
+           | Some payload -> (
+               match
+                 infer_ty ctx subst ((ph, payload) :: env) template
+               with
+               | Some (Prim Sa_types.Void) -> Some (Prim Sa_types.Void)
+               | Some t when opt_payload_of ctx t <> None -> Some t
+               | Some t ->
+                   if ctx.user_option then None
+                   else Some (Enum_ty (register_opt ctx t))
+               | None -> None)
+           | None -> None)
+       | None -> None)
+  | Nullish (lhs, rhs) ->
+      (match infer_ty ctx subst env lhs with
+       | Some lty -> (
+           match opt_payload_of ctx lty with
+           | Some payload -> (
+               match rhs.edesc with
+               | None_ctor | Some_ctor _ -> Some lty
+               | _ -> (
+                   match infer_ty ctx subst env rhs with
+                   | Some t when t = lty -> Some lty
+                   | _ -> Some payload))
+           | None -> None)
+       | None -> None)
   | Closure (params, body) ->
       let ptys = closure_param_tys ctx subst env params None in
       let env' =
@@ -1276,10 +1315,24 @@ and infer_method_ty ctx subst env e recv mname args =
                            | Some (f, _) -> Some f.ret_ty
                            | None -> None)
                       | _ -> None))
+            | Array_ty (elem, _) ->
+                (match mname with
+                 | "iter" -> Some (Iter_ty elem)
+                 | _ -> None)
+            | Slice_ty elem ->
+                (match mname with
+                 | "len" -> Some (Prim Sa_types.I32)
+                 | "clone" -> Some (Slice_ty elem)
+                 | _ -> None)
+            | Refcell_ty elem ->
+                (match mname with
+                 | "borrow" | "borrow_mut" -> Some (Ref_ty elem)
+                 | _ -> None)
             | Map_ty _ ->
                 (match mname with
                  | "insert" | "clear" -> Some (Prim Sa_types.Void)
                  | "contains_key" -> Some (Prim Sa_types.I1)
+                 | "clone" -> Some ty
                  | "len" -> Some (Prim Sa_types.I32)
                  | _ -> None)
             | Set_ty _ ->
@@ -1287,6 +1340,7 @@ and infer_method_ty ctx subst env e recv mname args =
                  | "clear" -> Some (Prim Sa_types.Void)
                  | "insert" | "contains" | "remove" ->
                      Some (Prim Sa_types.I1)
+                 | "clone" -> Some ty
                  | "len" -> Some (Prim Sa_types.I32)
                  | _ -> None)
             | _ ->
@@ -2271,6 +2325,10 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
       mk (Deref (rewrite_expr ctx subst env ~expected:None e'))
   | Try e' ->
       mk (Try (rewrite_expr ctx subst env ~expected:None e'))
+  | Opt_chain (recv, ph, template) ->
+      rewrite_opt_chain ctx subst env expected e recv ph template
+  | Nullish (lhs, rhs) ->
+      rewrite_nullish ctx subst env expected e lhs rhs
   | Ref e' ->
       mk (Ref (rewrite_expr ctx subst env ~expected:None e'))
   | Ref_mut e' ->
@@ -2374,6 +2432,270 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
            mk
              (Apply
                 (rewrite_expr ctx subst env ~expected:None callee, args')))
+
+(* Optional chaining / nullish coalescing (2026-12-24):
+   both desugar here, where the receiver's [Option]
+   instantiation and the step's result type are known, to a
+   plain [Match_expr] over the synthetic [Option] enum, so
+   the lowering (aggregate homes, move tracking, short
+   circuiting) is exactly the match machinery's.  The
+   receiver evaluates once as the scrutinee; the step
+   template / right operand sits in one arm only. *)
+and opt_match span scrut opt_name ph some_body none_body =
+  let arm vname bindings body =
+    { pat = { pdesc = PEnum (opt_name, vname, bindings); pspan = span };
+      guard = None; body }
+  in
+  { edesc =
+      Match_expr
+        (scrut, [ arm "Some" [ ph ] some_body; arm "None" [] none_body ]);
+    espan = span }
+
+(* Source-spelling type name for chain diagnostics: the
+   synthetic [Option]/[Result] enum names render back as
+   [Option<T>] / [Result<T, E>]. *)
+and opt_ty_name ctx = function
+  | Enum_ty n -> (
+      match Hashtbl.find_opt ctx.inst_info n with
+      | Some ("Option", [ p ]) ->
+          Printf.sprintf "Option<%s>" (opt_ty_name ctx p)
+      | Some ("Result", [ t; e ]) ->
+          Printf.sprintf "Result<%s, %s>" (opt_ty_name ctx t)
+            (opt_ty_name ctx e)
+      | Some (name, args) ->
+          Printf.sprintf "%s<%s>" name
+            (String.concat ", " (List.map (opt_ty_name ctx) args))
+      | None -> n)
+  | Array_ty (elem, n) ->
+      Printf.sprintf "[%s; %d]" (opt_ty_name ctx elem) n
+  | Vec_ty t -> Printf.sprintf "Vec<%s>" (opt_ty_name ctx t)
+  | Box_ty t -> Printf.sprintf "Box<%s>" (opt_ty_name ctx t)
+  | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (opt_ty_name ctx t)
+  | Slice_ty t -> Printf.sprintf "&[%s]" (opt_ty_name ctx t)
+  | Ref_ty t -> Printf.sprintf "&%s" (opt_ty_name ctx t)
+  | Iter_ty t -> Printf.sprintf "Iter<%s>" (opt_ty_name ctx t)
+  | t -> ty_name_of t
+
+and opt_receiver ctx subst env (e : expr) recv' what =
+  if ctx.user_option then
+    err e.espan
+      (Printf.sprintf
+         "%s needs the builtin Option surface; this program \
+          declares its own type Option (construct and match \
+          it explicitly)"
+         what);
+  match infer_ty ctx subst env recv' with
+  | Some (Enum_ty tname as rty) -> (
+      match opt_payload_of ctx rty with
+      | Some payload -> (tname, payload)
+      | None ->
+          err e.espan
+            (Printf.sprintf
+               "%s requires an Option operand, got %s (there \
+                is no null in sla; wrap the value in \
+                Option<T>)"
+               what (opt_ty_name ctx rty)))
+  | Some rty ->
+      err e.espan
+        (Printf.sprintf
+           "%s requires an Option operand, got %s (there is \
+            no null in sla; wrap the value in Option<T>)"
+           what (opt_ty_name ctx rty))
+  | None ->
+      err e.espan
+        (Printf.sprintf
+           "cannot infer the operand type of %s (annotate \
+            the binding, e.g. let o: Option<int> = ...;)"
+           what)
+
+and rewrite_opt_chain ctx subst env expected (e : expr) recv ph template =
+  (match recv.edesc with
+   | None_ctor ->
+       err e.espan
+         "optional chaining (?.) on a bare None cannot infer \
+          the payload type (annotate the receiver, e.g. let \
+          o: Option<Point> = None; o?.x)"
+   | _ -> ());
+  let recv' = rewrite_expr ctx subst env ~expected:None recv in
+  (* Generic-template validation pass: a receiver whose
+     payload still mentions a type variable (or is not yet
+     inferable) defers to instantiation, like a plain field
+     access on a type variable does. *)
+  let deferred_payload =
+    if not ctx.validate then None
+    else
+      match infer_ty ctx subst env recv' with
+      | Some rty -> (
+          match opt_payload_of ctx rty with
+          | Some payload when ty_mentions_ty_var payload ->
+              Some payload
+          | Some _ -> None
+          | None -> Some (Ty_var "__optchain"))
+      | None -> Some (Ty_var "__optchain")
+  in
+  match deferred_payload with
+  | Some payload ->
+      { edesc =
+          Opt_chain
+            ( recv', ph,
+              rewrite_expr ctx subst ((ph, payload) :: env)
+                ~expected:None template );
+        espan = e.espan }
+  | None ->
+  let (opt_name, payload) =
+    opt_receiver ctx subst env e recv' "optional chaining (?.)"
+  in
+  (match template.edesc with
+   | Apply _ ->
+       err e.espan
+         "optional call ?.() requires a callable Option \
+          payload; closures are not first-class in sla unit \
+          12, so no Option payload is callable in this subset"
+   | _ -> ());
+  let env' = (ph, payload) :: env in
+  (* An expected [Option<U>] hints the template type when
+     the step alone does not determine it. *)
+  let template_expected =
+    match infer_ty ctx subst env' template with
+    | Some _ -> None
+    | None -> (
+        match expected with
+        | Some t -> opt_payload_of ctx t
+        | None -> None)
+  in
+  let template' =
+    rewrite_expr ctx subst env' ~expected:template_expected template
+  in
+  let inner_ty =
+    match infer_ty ctx subst env' template' with
+    | Some t -> t
+    | None -> (
+        match template_expected with
+        | Some t -> t
+        | None ->
+            let step =
+              match template'.edesc with
+              | Field (_, f) -> Printf.sprintf "'.%s'" f
+              | Method_call (_, m, _) -> Printf.sprintf "'.%s()'" m
+              | Index _ -> "'[...]'"
+              | Call ("__str_slice", _) -> "'[lo..hi]'"
+              | _ -> "step"
+            in
+            err e.espan
+              (Printf.sprintf
+                 "cannot infer the result type of optional \
+                  chain step %s on %s; the field, method, or \
+                  index step must exist and have a statically \
+                  known type in this subset (a plain step \
+                  after ?. does not unwrap an inner Option; \
+                  write ?. again)"
+                 step (opt_ty_name ctx payload)))
+  in
+  let tail_block tail = { stmts = []; tail = Some tail } in
+  let none_lit name =
+    { edesc = Enum_lit (name, "None", []); espan = e.espan }
+  in
+  match inner_ty with
+  | Prim Sa_types.Void ->
+      (* A void step ([o?.push(x)]): the chain is a void
+         match, usable as a statement. *)
+      opt_match e.espan recv' opt_name ph
+        { stmts =
+            [ { sdesc = Expr_stmt template'; sspan = e.espan } ];
+          tail = None }
+        { stmts = []; tail = None }
+  | t when opt_payload_of ctx t <> None ->
+      (* Flattening: a step that already yields an [Option]
+         is the chain result, not [Option<Option<_>>]. *)
+      let result_name =
+        match t with Enum_ty n -> n | _ -> opt_name
+      in
+      opt_match e.espan recv' opt_name ph (tail_block template')
+        (tail_block (none_lit result_name))
+  | t ->
+      let result_name = register_opt ctx t in
+      opt_match e.espan recv' opt_name ph
+        (tail_block
+           { edesc =
+               Enum_lit (result_name, "Some", [ ("0", template') ]);
+             espan = e.espan })
+        (tail_block (none_lit result_name))
+
+and rewrite_nullish ctx subst env expected (e : expr) lhs rhs =
+  (* A bare [None]/[Some] left operand takes its [Option]
+     type from the right operand or the expected type:
+     [None ?? p], [let x: i32 = None ?? 5]. *)
+  let lhs_expected =
+    match lhs.edesc with
+    | None_ctor | Some_ctor _ -> (
+        match infer_ty ctx subst env rhs with
+        | Some t when opt_payload_of ctx t <> None -> Some t
+        | Some t -> Some (Enum_ty (register_opt ctx t))
+        | None -> (
+            match expected with
+            | Some t when opt_payload_of ctx t <> None -> Some t
+            | Some t -> Some (Enum_ty (register_opt ctx t))
+            | None -> None))
+    | _ -> None
+  in
+  (match (lhs.edesc, lhs_expected) with
+   | None_ctor, None ->
+       err e.espan
+         "cannot infer the payload type of None on the left \
+          of ?? (annotate the binding, e.g. let x: i32 = \
+          None ?? 5;)"
+   | _ -> ());
+  let lhs' = rewrite_expr ctx subst env ~expected:lhs_expected lhs in
+  let deferred =
+    ctx.validate
+    &&
+    match infer_ty ctx subst env lhs' with
+    | Some lty -> (
+        match opt_payload_of ctx lty with
+        | Some payload -> ty_mentions_ty_var payload
+        | None -> true)
+    | None -> true
+  in
+  if deferred then
+    { edesc =
+        Nullish
+          (lhs', rewrite_expr ctx subst env ~expected:None rhs);
+      espan = e.espan }
+  else
+  let (opt_name, payload) =
+    opt_receiver ctx subst env e lhs' "nullish coalescing (??)"
+  in
+  let lhs_ty = Enum_ty opt_name in
+  (* [rhs : Option<T>] keeps the result an [Option<T>];
+     any other [rhs] is the [T] default.  [Some]/[None]
+     right operands are the [Option] form by construction. *)
+  let option_form =
+    match rhs.edesc with
+    | None_ctor | Some_ctor _ -> true
+    | _ -> (
+        match infer_ty ctx subst env rhs with
+        | Some t -> t = lhs_ty
+        | None -> false)
+  in
+  let rhs' =
+    rewrite_expr ctx subst env
+      ~expected:(Some (if option_form then lhs_ty else payload))
+      rhs
+  in
+  let ph = Printf.sprintf "__sla_nullish#%d" e.espan.Sla_error.start in
+  let some_tail =
+    if option_form then
+      { edesc =
+          Enum_lit
+            ( opt_name, "Some",
+              [ ("0", { edesc = Ident ph; espan = e.espan }) ] );
+        espan = e.espan }
+    else { edesc = Ident ph; espan = e.espan }
+  in
+  opt_match e.espan lhs' opt_name ph
+    { stmts = []; tail = Some some_tail }
+    { stmts = []; tail = Some rhs' }
+
 
 and rewrite_method_call ctx subst env (e : expr) recv mname args =
   let mk edesc = { edesc; espan = e.espan } in
@@ -2955,6 +3277,74 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
       let pty = infer_ty ctx subst env place' in
       let value' = rewrite_expr ctx subst env ~expected:pty value in
       (mk (Place_assign (place', compound, value')), env)
+  | Nullish_assign (place, value) ->
+      (* [place ??= rhs] (2026-12-24): match the place;
+         only the [None] arm evaluates [rhs] and assigns.
+         A field/index place is read once as the scrutinee
+         and addressed again on the [None] edge. *)
+      let place' = rewrite_expr ctx subst env ~expected:None place in
+      let deferred =
+        ctx.validate
+        &&
+        match infer_ty ctx subst env place' with
+        | Some pty -> (
+            match opt_payload_of ctx pty with
+            | Some payload -> ty_mentions_ty_var payload
+            | None -> true)
+        | None -> true
+      in
+      if deferred then
+        ( mk
+            (Nullish_assign
+               ( place',
+                 rewrite_expr ctx subst env ~expected:None value )),
+          env )
+      else
+      let (opt_name, payload) =
+        opt_receiver ctx subst env
+          { edesc = place'.edesc; espan = s.sspan }
+          place' "nullish assignment (??=)"
+      in
+      let place_ty = Enum_ty opt_name in
+      let option_form =
+        match value.edesc with
+        | None_ctor | Some_ctor _ -> true
+        | _ -> (
+            match infer_ty ctx subst env value with
+            | Some t -> t = place_ty
+            | None -> false)
+      in
+      let value' =
+        rewrite_expr ctx subst env
+          ~expected:(Some (if option_form then place_ty else payload))
+          value
+      in
+      let assigned =
+        if option_form then value'
+        else
+          { edesc = Enum_lit (opt_name, "Some", [ ("0", value') ]);
+            espan = s.sspan }
+      in
+      let arm vname bindings body =
+        { pat =
+            { pdesc = PEnum (opt_name, vname, bindings);
+              pspan = s.sspan };
+          guard = None; body }
+      in
+      let match_expr =
+        { edesc =
+            Match_expr
+              ( place',
+                [ arm "Some" [ "_" ] { stmts = []; tail = None };
+                  arm "None" []
+                    { stmts =
+                        [ { sdesc =
+                              Place_assign (place', None, assigned);
+                            sspan = s.sspan } ];
+                      tail = None } ] );
+          espan = s.sspan }
+      in
+      (mk (Expr_stmt match_expr), env)
   | Return v ->
       ( mk
           (Return
@@ -2987,6 +3377,23 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
       ( mk
           (For
              ( name, lo', hi',
+               rewrite_block ctx subst ((name, varty) :: env)
+                 ~expected:None body )),
+        env )
+  | For_keys (name, recv, body) ->
+      let recv' = rewrite_expr ctx subst env ~expected:None recv in
+      let varty =
+        match infer_ty ctx subst env recv' with
+        | Some (Map_ty (_, key)) | Some (Set_ty (_, key)) -> (
+            match !key with
+            | Some Str_key -> Prim Sa_types.Ptr
+            | Some I32_key -> Prim Sa_types.I32
+            | None -> Prim Sa_types.Ptr)
+        | _ -> Prim Sa_types.Ptr
+      in
+      ( mk
+          (For_keys
+             ( name, recv',
                rewrite_block ctx subst ((name, varty) :: env)
                  ~expected:None body )),
         env )

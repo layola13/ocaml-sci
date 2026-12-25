@@ -2866,6 +2866,116 @@ let test_unit10 () =
      println(\"{},{},{} {}\", s.remove(\"a\"), s.remove(\"a\"), \
        s.contains(\"b\"), s.len()); return 0; }"
     0 "true,false,true 1\n";
+  expect_run_stdout "hashmap keys iteration insertion order"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"b\", 2); m.insert(\"a\", 1); m.insert(\"c\", 3); \
+     let out = \"\"; let t: i32 = 0; \
+     for k in m.keys() { out = format(\"{}{}\", out, k); \
+       t = t + m.get(k).copied().unwrap_or_default(); }; \
+     println(\"{},{},{}\", out, t, len(m)); return 0; }"
+    0 "bac,6,3\n";
+  expect_run_stdout "keys free function int map and set"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(3, 30); m.insert(1, 10); m.insert(2, 20); \
+     let t: i32 = 0; let n: i32 = 0; \
+     for k in keys(m) { t = t + k; n = n + 1; }; \
+     let s = HashSet::new(); s.insert(5); s.insert(7); s.insert(5); \
+     let u: i32 = 0; for k in keys(s) { u = u + k; }; \
+     println(\"{},{},{}\", t, n, u); return 0; }"
+    0 "6,3,12\n";
+  expect_run_stdout "btree keys iteration sorted"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"pear\", 3); m.insert(\"apple\", 1); \
+     m.insert(\"fig\", 2); m.insert(\"apple\", 9); \
+     let out = \"\"; \
+     for k in m.keys() { out = format(\"{}{},\", out, k); }; \
+     let s = BTreeSet::new(); s.insert(\"z\"); s.insert(\"m\"); \
+     s.insert(\"a\"); let out2 = \"\"; \
+     for k in keys(s) { out2 = format(\"{}{}\", out2, k); }; \
+     println(\"{}{}\", out, out2); return 0; }"
+    0 "apple,fig,pear,amz\n";
+  expect_run_stdout "keys iteration snapshot mutation"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); m.insert(\"b\", 2); m.insert(\"c\", 3); \
+     let out = \"\"; \
+     for k in m.keys() { out = format(\"{}{}\", out, k); \
+       m.remove(k).unwrap_or_default(); m.insert(\"z\", 26); }; \
+     println(\"{},{},{}\", out, len(m), \
+       m.get(\"z\").copied().unwrap_or_default()); return 0; }"
+    0 "abc,1,26\n";
+  expect_run_stdout "keys iteration break continue empty"
+    "fn main() -> i32 { let s = HashSet::new(); \
+     s.insert(1); s.insert(2); s.insert(3); s.insert(4); \
+     let t: i32 = 0; \
+     for k in s.keys() { if k == 2 { continue; }; \
+       if k == 4 { break; }; t = t + k; }; \
+     let e = HashMap::new(); e.insert(\"x\", 1); e.clear(); \
+     let n: i32 = 0; for k in e.keys() { n = n + len(k) as i32; }; \
+     println(\"{},{}\", t, n); return 0; }"
+    0 "4,0\n";
+  expect_run_stdout "keys iteration nested return shadow"
+    "fn find() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); m.insert(\"b\", 2); \
+     for k in m.keys() { \
+       if str_eq(k, \"b\") { return m.get(k).copied().unwrap_or_default(); }; }; \
+     return 0; } \
+     fn main() -> i32 { let k = 100; let s = HashSet::new(); \
+     s.insert(1); s.insert(2); let t: i32 = 0; \
+     for k in s.keys() { for j in keys(s) { t = t + k * j; }; }; \
+     println(\"{},{},{}\", find(), t, k); return 0; }"
+    0 "2,9,100\n";
+  expect_run_stdout "keys iteration borrow spelling and field"
+    "@derive(Default) struct M { a: HashMap<string, i32> } \
+     fn main() -> i32 { let x = M::default(); \
+     x.a.insert(\"b\", 2); x.a.insert(\"a\", 1); \
+     let out = \"\"; \
+     for k in &x.a.keys() { out = format(\"{}{}\", out, k); }; \
+     let out2 = \"\"; \
+     for k in &keys(x.a) { out2 = format(\"{}{}\", out2, k); }; \
+     println(\"{},{}\", out, out2); return 0; }"
+    0 "ba,ba\n";
+  expect_run_stdout "keys iteration key reuse and assign"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"aa\", 1); m.insert(\"b\", 2); \
+     let t: i32 = 0; \
+     for k in m.keys() { let c = k; t = t + len(c) as i32 + len(k) as i32; \
+       k = \"zz\"; t = t + len(k) as i32; }; \
+     println(\"{}\", t); return 0; }"
+    0 "10\n";
+  expect_run_stdout "keys break continue keeps outer collections"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"b\", 2); m.insert(\"a\", 1); m.insert(\"c\", 3); \
+     let s = HashSet::new(); \
+     s.insert(3); s.insert(1); s.insert(2); s.insert(4); \
+     let u: i32 = 0; \
+     for k in s.keys() { if k == 1 { continue; }; \
+       if k == 4 { break; }; u = u + k; }; \
+     let snap = \"\"; \
+     for k in m.keys() { snap = format(\"{}{}\", snap, k); \
+       m.remove(k).unwrap_or_default(); m.insert(\"z\", 26); }; \
+     println(\"{},{},{},{}\", u, snap, len(m), len(s)); return 0; }"
+    0 "5,bac,1,4\n";
+  expect_sla_error "reject keys bare value"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); let ks = m.keys(); return 0; }"
+    "keys() is not a value";
+  expect_sla_error "reject keys free bare value"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); let ks = keys(m); return 0; }"
+    "keys(m) is not a value";
+  expect_sla_error "reject values iteration"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); let t: i32 = 0; \
+     for v in m.values() { t = t + v; }; return t; }"
+    "for over values";
+  expect_sla_error "reject keys uninferred"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     for k in m.keys() { println(\"{}\", k); }; return 0; }"
+    "not yet inferred";
+  expect_sla_error "reject keys non collection"
+    "fn main() -> i32 { let xs = 3; \
+     for k in xs.keys() { println(\"{}\", k); }; return 0; }"
+    "needs a map or set receiver";
   (* Negatives: outside the unit-10 subset, loudly. *)
   expect_sla_error "reject btreemap int key"
     "fn main() -> i32 { let m = BTreeMap::new(); m.insert(1, 2); \
@@ -7298,6 +7408,167 @@ let test_br_heap () =
        println(\"{}\", acc); return 0; }"
     0 "800000\n"
 
+(* Optional chaining / nullish coalescing / nullish
+   assignment (2026-12-24): [?.] field/method/index steps
+   over a builtin [Option] payload with plain-step
+   absorption and [Option] flattening, [??] with payload or
+   [Option] right operand, [??=] over [Option] places.
+   Short-circuiting is pinned by side-effect prints. *)
+let test_optchain () =
+  expect_run_stdout "optchain field method none defaults"
+    "struct Point { x: i32, y: i32 } \
+     impl Point { fn sum(self) -> i32 { return self.x + self.y; } } \
+     fn main() -> i32 { \
+       let o: Option<Point> = Some(Point { x: 3, y: 4 }); \
+       let n: Option<Point> = None; \
+       println(\"{},{},{},{}\", o?.x ?? 0, n?.x ?? 7, \
+         o?.sum() ?? 0, n?.sum() ?? 9); return 0; }"
+    0 "3,7,7,9\n";
+  expect_run_stdout "optchain absorbed plain steps and nesting"
+    "struct Point { x: i32, y: i32 } \
+     impl Point { \
+       fn scaled(self, k: i32) -> Point { \
+         return Point { x: self.x * k, y: self.y * k }; } } \
+     struct Inner { v: Option<i32> } \
+     struct Outer { inner: Option<Inner> } \
+     fn main() -> i32 { \
+       let o: Option<Point> = Some(Point { x: 3, y: 4 }); \
+       let a: Option<Outer> = \
+         Some(Outer { inner: Some(Inner { v: Some(11) }) }); \
+       let b: Option<Outer> = Some(Outer { inner: None }); \
+       println(\"{},{},{}\", o?.scaled(2).x ?? 0, \
+         a?.inner?.v ?? 0, b?.inner?.v ?? 6); return 0; }"
+    0 "6,11,6\n";
+  expect_run_stdout "optchain index forms and slice"
+    "fn main() -> i32 { \
+       let oa: Option<[i32; 3]> = Some([10, 20, 30]); \
+       let os: Option<string> = Some(\"hello\"); \
+       println(\"{},{},{}\", oa?.[1] ?? 0, oa?[2] ?? 0, \
+         os?.[0..2]?.len() ?? 0); return 0; }"
+    0 "20,30,2\n";
+  expect_run_stdout "optchain flattening option results"
+    "struct Point { x: i32 } \
+     impl Point { fn maybe(self) -> Option<i32> { \
+       if self.x > 0 { return Some(self.x); } return None; } } \
+     fn main() -> i32 { \
+       let o: Option<Point> = Some(Point { x: 3 }); \
+       let n: Option<Point> = None; \
+       let oo: Option<Option<i32>> = Some(Some(21)); \
+       println(\"{},{},{}\", o?.maybe() ?? 0, n?.maybe() ?? 5, \
+         oo?.unwrap() ?? 0); return 0; }"
+    0 "3,5,21\n";
+  expect_run_stdout "optchain void method only on some"
+    "struct Point { x: i32 } \
+     impl Point { fn shout(self) { println(\"shout {}\", self.x); } } \
+     fn main() -> i32 { \
+       let o: Option<Point> = Some(Point { x: 3 }); \
+       let n: Option<Point> = None; \
+       o?.shout(); n?.shout(); return 0; }"
+    0 "shout 3\n";
+  expect_run_stdout "nullish forms and short circuit"
+    "fn side(v: i32) -> i32 { println(\"side {}\", v); return v; } \
+     fn main() -> i32 { \
+       let p: Option<i32> = Some(61); \
+       let q: Option<i32> = p ?? Some(62); \
+       let r: Option<i32> = None ?? p; \
+       let a: Option<i32> = None; \
+       let b: Option<i32> = None; \
+       println(\"{},{},{}\", q ?? 0, r ?? 0, a ?? b ?? 91); \
+       println(\"{}\", a ?? side(71)); \
+       println(\"{}\", p ?? side(72)); return 0; }"
+    0 "61,61,91\nside 71\n71\n61\n";
+  expect_run_stdout "nullish assign places and short circuit"
+    "fn side(v: i32) -> i32 { println(\"side {}\", v); return v; } \
+     struct Wrap { n: Option<i32> } \
+     fn main() -> i32 { \
+       let a: Option<i32> = None; \
+       a ??= 51; a ??= side(99); \
+       let w = Wrap { n: None }; \
+       w.n ??= 8; w.n ??= side(98); \
+       let arr: [Option<i32>; 2] = [Some(11), None]; \
+       arr[1] ??= 13; \
+       println(\"{},{},{}\", a ?? 0, w.n ?? 0, arr[1] ?? 0); \
+       return 0; }"
+    0 "51,8,13\n";
+  expect_run_stdout "optchain ternary and try coexistence"
+    "struct Point { x: i32 } \
+     fn try_inc(o: Option<i32>) -> Option<i32> { \
+       let v = o?; return Some(v + 1); } \
+     fn chain_try(o: Option<Point>) -> Option<i32> { \
+       let v = o?.x?; return Some(v + 1); } \
+     fn main() -> i32 { \
+       let o: Option<Point> = Some(Point { x: 3 }); \
+       let t = true ? [1, 2][0] : 3; \
+       let t2 = false ? o?.x ?? 1 : 2; \
+       println(\"{},{},{},{}\", t, t2, try_inc(Some(1)) ?? 0, \
+         chain_try(o) ?? 0); return 0; }"
+    0 "1,2,2,4\n";
+  expect_run_stdout "optchain generic holder and collections"
+    "struct Holder<T> { v: T } \
+     fn hv<T>(o: Option<Holder<T>>) -> Option<T> { return o?.v; } \
+     fn main() -> i32 { \
+       let h: Option<Holder<i32>> = Some(Holder<i32> { v: 41 }); \
+       let m = HashMap::new(); m.insert(\"a\", 51); \
+       let om: Option<HashMap<string, i32>> = Some(m); \
+       let nm: Option<HashMap<string, i32>> = None; \
+       println(\"{},{},{},{}\", hv(h) ?? 0, om?.len() ?? 0, \
+         om?.get(\"a\").copied().unwrap_or(0) ?? 0, \
+         nm?.len() ?? 61); return 0; }"
+    0 "41,1,51,61\n";
+  expect_run_stdout "optchain receiver once arg short circuit"
+    "struct Point { x: i32 } \
+     impl Point { fn add(self, k: i32) -> i32 { \
+       return self.x + k; } } \
+     fn side(v: i32) -> i32 { println(\"side {}\", v); return v; } \
+     fn make(v: i32) -> Option<Point> { \
+       println(\"make {}\", v); return Some(Point { x: v }); } \
+     fn main() -> i32 { \
+       let n: Option<Point> = None; \
+       println(\"{}\", n?.add(side(31)) ?? 0); \
+       println(\"{}\", make(21)?.x ?? 0); return 0; }"
+    0 "0\nmake 21\n21\n";
+  expect_sla_error "reject optchain non-option receiver"
+    "struct P { x: i32 } fn main() -> i32 { \
+       let p = P { x: 1 }; return p?.x ?? 0; }"
+    "optional chaining (?.) requires an Option operand, got P";
+  expect_sla_error "reject nullish non-option lhs"
+    "fn main() -> i32 { return 5 ?? 6; }"
+    "nullish coalescing (??) requires an Option operand, got i32";
+  expect_sla_error "reject nullish assign non-option place"
+    "fn main() -> i32 { let x = 5; x ??= 6; return x; }"
+    "nullish assignment (??=) requires an Option operand";
+  expect_sla_error "reject optional call non-callable payload"
+    "fn main() -> i32 { let o: Option<i32> = Some(1); \
+       return o?.() ?? 0; }"
+    "optional call ?.() requires a callable Option payload";
+  expect_sla_error "reject optchain unknown field"
+    "struct P { x: i32 } fn main() -> i32 { \
+       let o: Option<P> = Some(P { x: 1 }); return o?.zz ?? 0; }"
+    "cannot infer the result type of optional chain step '.zz'";
+  expect_sla_error "reject assign to optional chain"
+    "struct P { x: i32 } fn main() -> i32 { \
+       let o: Option<P> = Some(P { x: 1 }); o?.x = 2; return 0; }"
+    "assignment target must be";
+  expect_sla_error "reject optchain bare none"
+    "struct P { x: i32 } fn main() -> i32 { return None?.x ?? 0; }"
+    "optional chaining (?.) on a bare None";
+  expect_sla_error "reject optchain user option type"
+    "struct Option<T> { has: bool, v: T } \
+     fn main() -> i32 { let o = Option<i32> { has: true, v: 1 }; \
+       return o?.v ?? 0; }"
+    "needs the builtin Option surface";
+  expect_sla_error "reject plain step over inner option"
+    "struct I { v: Option<i32> } struct O { inner: Option<I> } \
+     fn main() -> i32 { \
+       let o: Option<O> = Some(O { inner: Some(I { v: Some(1) }) }); \
+       return o?.inner.v ?? 0; }"
+    "does not unwrap an inner Option";
+  expect_sla_error "reject chained nullish assign"
+    "fn main() -> i32 { let a: Option<i32> = None; \
+       let b: Option<i32> = None; a ??= b ??= 3; return a ?? 0; }"
+    "expected ';'"
+
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -7336,5 +7607,6 @@ let () =
       test_bf_rcarc_arena ();
       test_bl_mangling ();
       test_br_heap ();
+      test_optchain ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

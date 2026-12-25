@@ -2421,6 +2421,12 @@ let collect_ref_names prog changed_body changed_sig_tys =
     | Sla_ast.Cast (a, ty) ->
         walk_expr a;
         walk_ty ty
+    | Sla_ast.Opt_chain (recv, _ph, template) ->
+        walk_expr recv;
+        walk_expr template
+    | Sla_ast.Nullish (a, b) ->
+        walk_expr a;
+        walk_expr b
     | Sla_ast.Closure (params, body) ->
         List.iter
           (fun (p : Sla_ast.closure_param) ->
@@ -2441,7 +2447,8 @@ let collect_ref_names prog changed_body changed_sig_tys =
         add n;
         (match ty with Some t -> walk_ty t | None -> ());
         walk_expr e
-    | Sla_ast.Place_assign (place, _, e) ->
+    | Sla_ast.Place_assign (place, _, e)
+    | Sla_ast.Nullish_assign (place, e) ->
         walk_expr place;
         walk_expr e
     | Sla_ast.Return (Some e) | Sla_ast.Expr_stmt e -> walk_expr e
@@ -2456,6 +2463,10 @@ let collect_ref_names prog changed_body changed_sig_tys =
         add n;
         walk_expr lo;
         walk_expr hi;
+        walk_block b
+    | Sla_ast.For_keys (n, recv, b) ->
+        add n;
+        walk_expr recv;
         walk_block b
   in
   (match changed_body with
@@ -4187,7 +4198,7 @@ let sla_version = "0.1.0"
    graph-manifest headers carry the plaintext stamp
    [sla=<version>+epoch<n>]; a missing or mismatched stamp
    is refused and re-minted, never reused. *)
-let sla_cache_epoch = 9 (* heap bucket: smallest-sufficient reuse + dyn stack area reuse *)
+let sla_cache_epoch = 10 (* AK optional chaining + AN for-keys AST nodes *)
 
 let sla_cache_tag_of version epoch =
   Printf.sprintf "%s+epoch%d" version epoch

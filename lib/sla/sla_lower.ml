@@ -3387,7 +3387,8 @@ and static_ty ctx env (e : expr) : ty option =
   | Switch_expr _ -> Some (Prim Sa_types.Void)
   | Cast (_, ty) -> Some ty
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
-  | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ | Await _ ->
+  | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ | Await _
+  | Opt_chain _ | Nullish _ ->
       None
 
 (* The primitive type an integer literal should take (unit 16,
@@ -3515,7 +3516,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
   and walk_stmt shadowed (s : stmt) =
     match s.sdesc with
     | Let (n, _, v) -> walk_expr shadowed v; n :: shadowed
-    | Place_assign (p, _, v) ->
+    | Place_assign (p, _, v) | Nullish_assign (p, v) ->
         (match macro_root_ident p with
          | Some n -> mark_place shadowed n
          | None -> ());
@@ -3531,6 +3532,10 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
     | For (n, lo, hi, b) ->
         walk_expr shadowed lo;
         walk_expr shadowed hi;
+        walk_block (n :: shadowed) b;
+        shadowed
+    | For_keys (n, recv, b) ->
+        walk_expr shadowed recv;
         walk_block (n :: shadowed) b;
         shadowed
   and walk_expr shadowed (e : expr) =
@@ -3632,6 +3637,12 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
     | Generic_struct_lit (_, _, fields, update) ->
         List.iter (fun (_, v) -> walk_expr shadowed v) fields;
         (match update with Some b -> walk_expr shadowed b | None -> ())
+    | Opt_chain (recv, ph, template) ->
+        walk_expr shadowed recv;
+        walk_expr (ph :: shadowed) template
+    | Nullish (a, b) ->
+        walk_expr shadowed a;
+        walk_expr shadowed b
     | Some_ctor v | Ok_ctor v | Err_ctor v | Await v -> walk_expr shadowed v
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> ()
@@ -3782,7 +3793,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
       | Let (n, _, v) ->
           let (st, falls) = walk_expr breaks shadowed st v in
           (st, falls, n :: shadowed)
-      | Place_assign (p, _, v) ->
+      | Place_assign (p, _, v) | Nullish_assign (p, v) ->
           let (st, falls) = walk_expr breaks shadowed st p in
           if not falls then (st, false, shadowed)
           else
@@ -3857,6 +3868,27 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
                               cexit = s.cexit && bs.cexit })
                 params;
               (st, true, shadowed)
+      | For_keys (n, recv, b) ->
+          let (st, falls) = walk_expr breaks shadowed st recv in
+          if not falls then (st, false, shadowed)
+          else
+            let brks = ref [] in
+            let (bst, _) =
+              walk_block (Some brks) (n :: shadowed) (copy st) b
+            in
+            List.iter
+              (fun p ->
+                 let s = get st p in
+                 let bs = get bst p in
+                 let bmay =
+                   bs.cmay
+                   || List.exists (fun b2 -> (get b2 p).cmay) !brks
+                 in
+                 Hashtbl.replace st p
+                   { s with cmay = s.cmay || bmay;
+                            cexit = s.cexit && bs.cexit })
+              params;
+            (st, true, shadowed)
     and walk_expr breaks shadowed st (e : expr) =
       let seq st falls f = if falls then f st else (st, false) in
       match e.edesc with
@@ -4043,6 +4075,15 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
           List.fold_left
             (fun (st, falls) (_, v) -> seq st falls (fun st -> walk_expr breaks shadowed st v))
             (st, true) fields
+      | Opt_chain (recv, ph, template) ->
+          let (st, falls) = walk_expr breaks shadowed st recv in
+          if falls then
+            walk_expr breaks (ph :: shadowed) st template
+          else (st, falls)
+      | Nullish (a, b) ->
+          let (st, falls) = walk_expr breaks shadowed st a in
+          if falls then walk_expr breaks shadowed st b
+          else (st, falls)
       | Some_ctor v | Ok_ctor v | Err_ctor v ->
           walk_expr breaks shadowed st v
       | Closure (ps, body) ->
@@ -4125,6 +4166,8 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
         ((n, Macro_subst_ident n') :: env, mk (Let (n', ann, v')))
     | Place_assign (p, op, v) ->
         (env, mk (Place_assign (subst_expr env p, op, subst_expr env v)))
+    | Nullish_assign (p, v) ->
+        (env, mk (Nullish_assign (subst_expr env p, subst_expr env v)))
     | Return (Some e) -> (env, mk (Return (Some (subst_expr env e))))
     | Return None | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> (env, s)
     | Expr_stmt e -> (env, mk (Expr_stmt (subst_expr env e)))
@@ -4140,6 +4183,14 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
           mk
             (For
                ( n', lo', hi',
+                 subst_block ((n, Macro_subst_ident n') :: env) b )) )
+    | For_keys (n, recv, b) ->
+        let recv' = subst_expr env recv in
+        let n' = fresh n in
+        ( env,
+          mk
+            (For_keys
+               ( n', recv',
                  subst_block ((n, Macro_subst_ident n') :: env) b )) )
   and subst_expr env (e : expr) : expr =
     let mk edesc = { edesc; espan = e.espan } in
@@ -4225,6 +4276,12 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
              ( name, targs,
                List.map (fun (f, v) -> (f, subst_expr env v)) fields,
                Option.map (subst_expr env) update ))
+    | Opt_chain (recv, ph, template) ->
+        mk
+          (Opt_chain
+             ( subst_expr env recv, ph,
+               subst_expr ((ph, Macro_subst_ident ph) :: env) template ))
+    | Nullish (a, b) -> mk (Nullish (subst_expr env a, subst_expr env b))
     | Some_ctor v -> mk (Some_ctor (subst_expr env v))
     | Ok_ctor v -> mk (Ok_ctor (subst_expr env v))
     | Err_ctor v -> mk (Err_ctor (subst_expr env v))
@@ -4319,7 +4376,8 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
 let rec mw_root_of_expr (e : expr) : string option =
   match e.edesc with
   | Ident n -> Some n
-  | Field (b, _) | Index (b, _) | Deref b | Ref b | Ref_mut b | Borrow b | Try b ->
+  | Field (b, _) | Index (b, _) | Deref b | Ref b | Ref_mut b | Borrow b | Try b
+  | Opt_chain (b, _, _) | Nullish (b, _) ->
       mw_root_of_expr b
   | _ -> None
 
@@ -4443,6 +4501,12 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
       | Unary (_, a) | Cast (a, _) | Ref a | Ref_mut a | Borrow a | Deref a | Try a
       | Some_ctor a | Ok_ctor a | Err_ctor a ->
           scan_expr shadow a
+      | Opt_chain (recv, ph, template) ->
+          scan_expr shadow recv;
+          scan_expr (ph :: shadow) template
+      | Nullish (a, b) ->
+          scan_expr shadow a;
+          scan_expr shadow b
       | Index (a, i) ->
           scan_expr shadow a;
           scan_expr shadow i
@@ -4479,7 +4543,8 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
                     else ignore n
                 | _ -> ());
                shadow := name :: !shadow
-           | Place_assign (target_e, _, v) ->
+           | Place_assign (target_e, _, v)
+           | Nullish_assign (target_e, v) ->
                if root_is_target !shadow target_e then found := true;
                scan_expr !shadow target_e;
                scan_expr !shadow v
@@ -4493,6 +4558,9 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
            | For (vname, lo, hi, b) ->
                scan_expr !shadow lo;
                scan_expr !shadow hi;
+               scan_block (vname :: !shadow) b
+           | For_keys (vname, recv, b) ->
+               scan_expr !shadow recv;
                scan_block (vname :: !shadow) b
            | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> ())
       b.stmts;
@@ -4647,6 +4715,12 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
     | Unary (_, a) | Cast (a, _) | Ref a | Ref_mut a | Borrow a | Deref a | Try a
     | Some_ctor a | Ok_ctor a | Err_ctor a ->
         scan_expr shadow a
+    | Opt_chain (recv, ph, template) ->
+        scan_expr shadow recv;
+        scan_expr (ph :: shadow) template
+    | Nullish (a, b) ->
+        scan_expr shadow a;
+        scan_expr shadow b
     | Index (a, i) ->
         scan_expr shadow a;
         scan_expr shadow i
@@ -4678,7 +4752,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
               | Some src -> aliases := (name, src) :: !aliases
               | None -> ())
          | _ -> ())
-    | Place_assign (target_e, _, v) ->
+    | Place_assign (target_e, _, v) | Nullish_assign (target_e, v) ->
         (match root_name target_e with
          | Some n when not (List.mem n shadow) -> mark n
          | _ -> ());
@@ -4694,6 +4768,9 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
     | For (vname, lo, hi, b) ->
         scan_expr shadow lo;
         scan_expr shadow hi;
+        scan_block (vname :: shadow) b
+    | For_keys (vname, recv, b) ->
+        scan_expr shadow recv;
         scan_block (vname :: shadow) b
     | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> ()
   in
@@ -6271,7 +6348,8 @@ and expr_root_name (e : expr) : string list =
   match e.edesc with
   | Ident n -> [ n ]
   | Borrow inner | Deref inner | Try inner -> expr_root_name inner
-  | Field (b, _) -> expr_root_name b
+  | Field (b, _) | Opt_chain (b, _, _) | Nullish (b, _) ->
+      expr_root_name b
   | _ -> []
 
 (* Function-exit release (unit 21 S3a L5): the function body
@@ -6706,6 +6784,12 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
          [Ref]; only the frontend type/checker differ. *)
       let (addr, pointee) = ref_value_addr ctx env place in
       (Reg addr, Mut_ref_ty pointee)
+  | Opt_chain _ ->
+      err e.espan
+        "optional chaining (?.) in a macro body is not in          this subset (macro bodies are not monomorphized);          move the chain to the call site"
+  | Nullish _ ->
+      err e.espan
+        "nullish coalescing (??) in a macro body is not in          this subset (macro bodies are not monomorphized);          move it to the call site"
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
   | Await _ ->
       err e.espan "internal: await was not rewritten by the async transform"
@@ -11403,6 +11487,102 @@ and coll_copy_into ctx span dst src (ty : ty) =
   emit ctx ("store " ^ (dst) ^ "+8, " ^ (n) ^ " as u64");
   emit ctx ("store " ^ (dst) ^ "+16, " ^ (n) ^ " as u64")
 
+(* Sort a B-tree snapshot's entries by string key (bubble
+   sort over the snapshot buffer, swapping whole entries):
+   B-tree key iteration is in sorted order, while the
+   snapshot copy preserves insertion order.  Only string
+   keys reach here (B-tree [i32] keys reject at key-type
+   resolution).  Hash snapshots keep insertion order, which
+   is a valid hash iteration order. *)
+and coll_sort_snapshot ctx home is_map key =
+  match key with
+  | I32_key -> ()
+  | Str_key ->
+      let stride = coll_stride is_map key in
+      ctx.need_str_cmp_helper <- true;
+      ctx.need_str_build <- true;
+      let n = vec_load_len ctx home in
+      let buf = vec_load_buf ctx home in
+      let tmp = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = stack_alloc %d" tmp stride);
+      let i = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = 0 as u64" i);
+      let l_icond = fresh_label ctx "KSORT_ICOND" in
+      let l_ibody = fresh_label ctx "KSORT_IBODY" in
+      let l_jcond = fresh_label ctx "KSORT_JCOND" in
+      let l_jbody = fresh_label ctx "KSORT_JBODY" in
+      let l_swap = fresh_label ctx "KSORT_SWAP" in
+      let l_jnext = fresh_label ctx "KSORT_JNEXT" in
+      let l_jdone = fresh_label ctx "KSORT_JDONE" in
+      let l_done = fresh_label ctx "KSORT_DONE" in
+      emit_label ctx l_icond;
+      let imore = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ult %s, %s" imore i n);
+      emit_terminator ctx
+        (Printf.sprintf "br %s -> %s, %s" imore l_ibody l_done);
+      emit_label ctx l_ibody;
+      let j = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = 0 as u64" j);
+      emit_terminator ctx (Printf.sprintf "jmp %s" l_jcond);
+      emit_label ctx l_jcond;
+      let nm1 = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = sub %s, 1" nm1 n);
+      let lim = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = sub %s, %s" lim nm1 i);
+      let jmore = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ult %s, %s" jmore j lim);
+      emit_terminator ctx
+        (Printf.sprintf "br %s -> %s, %s" jmore l_jbody l_jdone);
+      emit_label ctx l_jbody;
+      let off = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = mul %s, %d" off j stride);
+      let ep = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ep buf off);
+      let off2 = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = add %s, %d" off2 off stride);
+      let ep2 = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ep2 buf off2);
+      let kp = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp ep);
+      let kl = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl ep);
+      let kp2 = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp2 ep2);
+      let kl2 = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl2 ep2);
+      let c = fresh_reg ctx in
+      emit ctx
+        (Printf.sprintf "%s = call @__sla_str_cmp(%s, %s, %s, %s)" c
+           (borrow_text kp) kl (borrow_text kp2) kl2);
+      let gt = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = sgt %s, 0" gt c);
+      emit_terminator ctx
+        (Printf.sprintf "br %s -> %s, %s" gt l_swap l_jnext);
+      emit_label ctx l_swap;
+      emit ctx
+        (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" tmp
+           (borrow_text ep) stride);
+      emit ctx
+        (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" ep
+           (borrow_text ep2) stride);
+      emit ctx
+        (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" ep2
+           (borrow_text tmp) stride);
+      emit_terminator ctx (Printf.sprintf "jmp %s" l_jnext);
+      emit_label ctx l_jnext;
+      emit ctx (Printf.sprintf "!%s" ep);
+      emit ctx (Printf.sprintf "!%s" ep2);
+      let jnxt = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = add %s, 1" jnxt j);
+      emit ctx (Printf.sprintf "%s = %s" j jnxt);
+      emit_terminator ctx (Printf.sprintf "jmp %s" l_jcond);
+      emit_label ctx l_jdone;
+      let inxt = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = add %s, 1" inxt i);
+      emit ctx (Printf.sprintf "%s = %s" i inxt);
+      emit_terminator ctx (Printf.sprintf "jmp %s" l_icond);
+      emit_label ctx l_done
+
 (* Lower a map/set-valued expression to its home register
    and type. *)
 and lower_coll_value ctx env (e : expr) : string * ty =
@@ -11998,6 +12178,9 @@ and ensure_ret_view ctx : unit =
         | Apply (callee, args) ->
             union (expr_origins env callee)
               (List.concat_map (expr_origins env) args)
+        | Opt_chain (recv, _, template) ->
+            union (expr_origins env recv) (expr_origins env template)
+        | Nullish (a, b) -> union (expr_origins env a) (expr_origins env b)
         | Binary _ | Unary _ | Cast _ | Await _ -> []
       and block_tail_origins env (b : block) : int list =
         let env = scan_block env b in
@@ -12040,6 +12223,16 @@ and ensure_ret_view ctx : unit =
             ignore (expr_origins env hi);
             let _ = scan_block (bind env vname []) b in
             env
+        | For_keys (vname, recv, b) ->
+            ignore (expr_origins env recv);
+            let _ = scan_block (bind env vname []) b in
+            env
+        | Nullish_assign (target, value) -> (
+            let env = mutate_receiver env value in
+            match root_of target with
+            | Some n ->
+                bind env n (union (lookup env n) (expr_origins env value))
+            | None -> env)
         | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> env
       (* A method call on a place receiver may store its
          arguments into the receiver (push/insert/...), so the
@@ -13073,7 +13266,8 @@ and aggregate_home ctx env (e : expr) : string * ty =
                  have fields in sla unit 7"
                 (ty_name bty)))
   | Struct_lit _ | Enum_lit _ | Call _ | Method_call _
-  | Assoc_call _ | If_expr _ | Match_expr _ | Deref _ | Try _ ->
+  | Assoc_call _ | If_expr _ | Match_expr _ | Deref _ | Try _
+  | Opt_chain _ | Nullish _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (match ty with
        | Struct_ty _ | Enum_ty _ -> (operand_text opnd, ty)
@@ -15571,6 +15765,15 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            coll_copy_into ctx e.espan dst home (Map_ty (kind, keyref));
            (Reg dst, Map_ty (kind, keyref))
        | "clone", _ -> err e.espan "clone takes no arguments"
+       | "keys", _ ->
+           err e.espan
+             "keys() is not a value in the sla subset; iterate \
+              it with 'for k in m.keys()' or 'for k in keys(m)'"
+       | "values", _ ->
+           err e.espan
+             "values() iteration is not in the sla subset (only \
+              key iteration 'for k in m.keys()' / 'for k in \
+              keys(m)')"
        | _ ->
            err e.espan
              (Printf.sprintf
@@ -15579,8 +15782,8 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                  get(k).copied().unwrap_or_default()/\
                  unwrap_or(v), \
                  remove(k).unwrap_or_default()/unwrap_or(v), \
-                 contains_key, clear, len, and \
-                 clone)"
+                 contains_key, clear, len, clone, and key \
+                 iteration 'for k in m.keys()')"
                 (coll_kind_name true kind) mname))
   | Some (Set_ty (kind, keyref)) ->
       let (home, _ty) = lower_coll_value ctx env recv in
@@ -15614,12 +15817,22 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            coll_copy_into ctx e.espan dst home (Set_ty (kind, keyref));
            (Reg dst, Set_ty (kind, keyref))
        | "clone", _ -> err e.espan "clone takes no arguments"
+       | "keys", _ ->
+           err e.espan
+             "keys() is not a value in the sla subset; iterate \
+              it with 'for k in s.keys()' or 'for k in keys(s)'"
+       | "values", _ ->
+           err e.espan
+             "values() iteration is not in the sla subset (only \
+              key iteration 'for k in s.keys()' / 'for k in \
+              keys(s)')"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "%s has no method '%s' in sla unit 10 (the set \
                  method surface is insert, contains, remove, \
-                 clear, len, and clone)"
+                 clear, len, clone, and key iteration 'for k in \
+                 s.keys()')"
                 (coll_kind_name false kind) mname))
   | Some (Vec_ty elem) ->
       let (home, _elem) = lower_vec_value ctx env recv in
@@ -17558,7 +17771,25 @@ and lower_call ctx env ~expected (e : expr) name args =
              (operand_text opnd));
         (Reg r, Prim Sa_types.I64)
     | _ -> err e.espan "__bt_thr_join takes one argument"
-  end else if name = "__str_slice" then begin
+  end else if
+    (name = "keys" || name = "values")
+    && (not (Hashtbl.mem ctx.sigs name))
+    && (match args with
+        | [ a ] -> (
+            match static_ty ctx env a with
+            | Some (Map_ty _) | Some (Set_ty _) -> true
+            | _ -> false)
+        | _ -> false)
+  then
+    err e.espan
+      (if name = "keys" then
+         "keys(m) is not a value in the sla subset; iterate it \
+          with 'for k in keys(m)' or 'for k in m.keys()'"
+       else
+         "values(m) iteration is not in the sla subset (only \
+          key iteration 'for k in keys(m)' / 'for k in \
+          m.keys()')")
+  else if name = "__str_slice" then begin
     (* Substring/slice expression: a (ptr, len) view value;
        against a String expectation the bytes are heap-copied
        into an owned String (substring-to-String), against a
@@ -20484,7 +20715,7 @@ and free_scalar_captures (env : env) (params : closure_param list)
   and walk_stmt bound (s : stmt) =
     match s.sdesc with
     | Let (n, _, v) -> walk_expr bound v; n :: bound
-    | Place_assign (place, _, v) ->
+    | Place_assign (place, _, v) | Nullish_assign (place, v) ->
         walk_expr bound place; walk_expr bound v; bound
     | Return (Some e) -> walk_expr bound e; bound
     | Return None | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> bound
@@ -20493,6 +20724,9 @@ and free_scalar_captures (env : env) (params : closure_param list)
     | While (c, b) -> walk_expr bound c; walk_block bound b; bound
     | For (n, lo, hi, b) ->
         walk_expr bound lo; walk_expr bound hi;
+        walk_block (n :: bound) b; bound
+    | For_keys (n, recv, b) ->
+        walk_expr bound recv;
         walk_block (n :: bound) b; bound
   and walk_expr bound (e : expr) =
     match e.edesc with
@@ -20549,7 +20783,7 @@ and collect_carried env (b : block) : string list =
   and walk_stmt locals (s : stmt) =
     match s.sdesc with
     | Let (n, _, v) -> walk_expr locals v; n :: locals
-    | Place_assign (place, _, v) ->
+    | Place_assign (place, _, v) | Nullish_assign (place, v) ->
         walk_expr locals place;
         walk_expr locals v;
         (match place.edesc with
@@ -20570,6 +20804,9 @@ and collect_carried env (b : block) : string list =
     | While (c, b) -> walk_expr locals c; walk_block locals b; locals
     | For (n, lo, hi, b) ->
         walk_expr locals lo; walk_expr locals hi;
+        walk_block (n :: locals) b; locals
+    | For_keys (n, recv, b) ->
+        walk_expr locals recv;
         walk_block (n :: locals) b; locals
   and walk_expr locals (e : expr) =
     match e.edesc with
@@ -20685,7 +20922,8 @@ and body_has_continue (b : block) : bool =
     | Continue -> true
     | Block_stmt b | Arena_block b -> in_block b
     | Expr_stmt e -> in_expr e
-    | Place_assign (p, _, v) -> in_expr p || in_expr v
+    | Place_assign (p, _, v) | Nullish_assign (p, v) ->
+        in_expr p || in_expr v
     | Let (_, _, v) -> in_expr v
     | Return (Some e) -> in_expr e
     | _ -> false
@@ -21153,6 +21391,12 @@ and arena_check ctx env (b : block) =
           (fun (_, v) -> walk_expr env ~sink ~capture v)
           fields
     | Await inner | Ref_mut inner -> walk_expr env ~sink ~capture inner
+    | Opt_chain (recv, _, template) ->
+        walk_expr env ~sink:false ~capture recv;
+        walk_expr env ~sink:false ~capture template
+    | Nullish (a, b) ->
+        walk_expr env ~sink:false ~capture a;
+        walk_expr env ~sink:false ~capture b
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
     | None_ctor -> ()
   and walk_block env ~capture (b : block) =
@@ -21250,6 +21494,9 @@ and arena_check ctx env (b : block) =
              end else
                walk_expr env ~sink:false ~capture value);
         env
+    | Nullish_assign (_place, value) ->
+        walk_expr env ~sink:false ~capture value;
+        env
     | Return (Some e) ->
         walk_expr env ~sink:false ~capture e;
         env
@@ -21269,6 +21516,12 @@ and arena_check ctx env (b : block) =
         walk_expr env ~sink:false ~capture hi;
         walk_block
           ((name, ("", Prim Sa_types.I32, true)) :: env)
+          ~capture b;
+        env
+    | For_keys (name, recv, b) ->
+        walk_expr env ~sink:false ~capture recv;
+        walk_block
+          ((name, ("", Prim Sa_types.Ptr, true)) :: env)
           ~capture b;
         env
   in
@@ -22507,8 +22760,19 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                    ("store " ^ (home) ^ "+8, " ^ (len) ^ " as u64")
                              | None ->
                                  if text <> old_reg then begin
-                                   emit ctx
-                                     ("!" ^ (old_reg));
+                                   (* A borrow binding (a [^]
+                                      parameter, a for-keys string
+                                      key) does not own the bytes
+                                      its slot points at, so
+                                      rebinding it must not
+                                      release them. *)
+                                   if
+                                     not
+                                       (Hashtbl.mem ctx.borrow_params
+                                          name)
+                                   then
+                                     emit ctx
+                                       (Printf.sprintf "!%s" old_reg);
                                    emit ctx
                                      ((old_reg) ^ " = " ^ (text))
                                  end);
@@ -23228,6 +23492,146 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       end;
       emit_label ctx l_end;
       (env, false)
+  | For_keys (name, recv, body) ->
+      (* Key iteration over a snapshot: the collection is
+         deep-copied at loop entry (the [clone] copy), so the
+         body may insert/remove/clear the original without
+         affecting the keys visited, and a string key binding
+         borrows snapshot bytes that outlive the body.  Hash
+         collections iterate in insertion order (a valid hash
+         order); B-tree collections iterate in sorted key
+         order.  The snapshot home rides in the body
+         environment under an unnameable binding so a [return]
+         inside the body releases it; the normal/break exit
+         releases it at the end label. *)
+      let (is_map, kind, keyref) =
+        match static_ty ctx env recv with
+        | Some (Map_ty (kind, keyref)) -> (true, kind, keyref)
+        | Some (Set_ty (kind, keyref)) -> (false, kind, keyref)
+        | Some ty ->
+            err recv.espan
+              (Printf.sprintf
+                 "for-keys iteration needs a map or set receiver, \
+                  got %s (use 'for k in m.keys()' or 'for k in \
+                  keys(m)')"
+                 (ty_name ty))
+        | None ->
+            err recv.espan
+              "cannot infer the map/set type of this for-keys \
+               receiver (use 'for k in m.keys()' or 'for k in \
+               keys(m)' over a map/set variable)"
+      in
+      let key =
+        match !keyref with
+        | Some k -> k
+        | None ->
+            err recv.espan
+              (Printf.sprintf
+                 "cannot iterate the keys of a %s whose key type \
+                  is not yet inferred in sla unit 10 (insert a \
+                  key first)"
+                 (coll_kind_name is_map kind))
+      in
+      let (home, coll_ty) = lower_coll_value ctx env recv in
+      let snap = vec_home_alloc ctx in
+      coll_copy_into ctx s.sspan snap home coll_ty;
+      if kind = Btree then coll_sort_snapshot ctx snap is_map key;
+      let stride = coll_stride is_map key in
+      let n = vec_load_len ctx snap in
+      let buf = vec_load_buf ctx snap in
+      ctx.reg_counter <- ctx.reg_counter + 1;
+      let slot = Printf.sprintf "%s_keys_slot_%d" name ctx.reg_counter in
+      emit ctx (Printf.sprintf "%s = 0 as u64" slot);
+      ctx.reg_counter <- ctx.reg_counter + 1;
+      let var_reg = Printf.sprintf "%s_%d" name ctx.reg_counter in
+      let var_ty =
+        match key with
+        | Str_key -> Prim Sa_types.Ptr
+        | I32_key -> Prim Sa_types.I32
+      in
+      (match key with
+       | Str_key ->
+           let len_reg = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = 0 as u64" len_reg);
+           emit ctx (Printf.sprintf "%s = 0 as ptr" var_reg);
+           Hashtbl.replace ctx.str_lens var_reg len_reg;
+           Hashtbl.replace ctx.str_durable var_reg true
+       | I32_key -> emit ctx (Printf.sprintf "%s = 0 as i32" var_reg));
+      let carried = collect_carried env body in
+      let env' = pin_carried_strings ctx (pin_env env carried) carried in
+      ctx.reg_counter <- ctx.reg_counter + 1;
+      let snap_name =
+        Printf.sprintf "\000keys_snapshot_%d" ctx.reg_counter
+      in
+      let env' = (snap_name, (snap, coll_ty, true)) :: env' in
+      let l_cond = fresh_label ctx "FKEYS_COND" in
+      let l_body = fresh_label ctx "FKEYS_BODY" in
+      let l_step = fresh_label ctx "FKEYS_STEP" in
+      let l_end = fresh_label ctx "FKEYS_END" in
+      emit_label ctx l_cond;
+      let cmp = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ult %s, %s" cmp slot n);
+      emit_terminator ctx
+        (Printf.sprintf "br %s -> %s, %s" cmp l_body l_end);
+      emit_label ctx l_body;
+      let off = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = mul %s, %d" off slot stride);
+      let ep = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ep buf off);
+      (match key with
+       | Str_key ->
+           let kp = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp ep);
+           emit ctx (Printf.sprintf "%s = %s" var_reg kp);
+           let kl = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl ep);
+           let len_reg =
+             match Hashtbl.find_opt ctx.str_lens var_reg with
+             | Some r -> r
+             | None -> err s.sspan "internal: for-keys len slot"
+           in
+           emit ctx (Printf.sprintf "%s = %s" len_reg kl)
+       | I32_key ->
+           let kv = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+0 as i32" kv ep);
+           emit ctx (Printf.sprintf "%s = %s" var_reg kv));
+      emit ctx (Printf.sprintf "!%s" ep);
+      let body_env = (name, (var_reg, var_ty, true)) :: env' in
+      ctx.loops <- (l_end, l_step) :: ctx.loops;
+      let place_pre_loop = place_snapshot ctx in
+      loop_frame_push ctx env';
+      (* A string key is a borrow of the snapshot, not an
+         owned String: by-value uses in the body copy it and
+         must not mark the binding moved for the next
+         iteration. *)
+      let was_borrow_param = Hashtbl.mem ctx.borrow_params name in
+      if key = Str_key then Hashtbl.replace ctx.borrow_params name ();
+      let (env'', _diverged) = lower_stmts ctx body_env body.stmts in
+      (match body.tail with
+       | Some t ->
+           let (_opnd, _ty) = lower_expr ctx env'' ~expected:None t in
+           ()
+       | None -> ());
+      if key = Str_key && not was_borrow_param then
+        Hashtbl.remove ctx.borrow_params name;
+      if not ctx.diverged then release_loop_locals ctx env'';
+      loop_frame_pop ctx;
+      let place_body = place_snapshot ctx in
+      place_merge ctx place_pre_loop [ (place_body, false) ];
+      ctx.loops <- List.tl ctx.loops;
+      let step_reachable = (not ctx.diverged) || body_has_continue body in
+      if not ctx.diverged then
+        emit_terminator ctx (Printf.sprintf "jmp %s" l_step);
+      if step_reachable then begin
+        emit_label ctx l_step;
+        let nxt = fresh_reg ctx in
+        emit ctx (Printf.sprintf "%s = add %s, 1" nxt slot);
+        emit ctx (Printf.sprintf "%s = %s" slot nxt);
+        emit_terminator ctx (Printf.sprintf "jmp %s" l_cond)
+      end;
+      emit_label ctx l_end;
+      release_at ctx snap coll_ty;
+      (env, false)
   | Break ->
       (match ctx.loops with
        | (l_break, _) :: _ ->
@@ -23244,6 +23648,11 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            emit_terminator ctx ("jmp " ^ (l_cont));
            (env, true)
        | [] -> err s.sspan "continue outside a loop")
+  | Nullish_assign _ ->
+      err s.sspan
+        "nullish assignment (??=) in a macro body is not in \
+         this subset (macro bodies are not monomorphized); \
+         move it to the call site"
 
 (* Unit 21 d23 (DEF-D23): Vec element inference for
    unannotated [Vec::new()] bindings.
@@ -23622,6 +24031,9 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
           (match base with Some b -> walk_expr b | None -> ())
       | Generic_enum_lit (_, _, _, fields) ->
           List.iter (fun (_, fexpr) -> walk_expr fexpr) fields
+      | Opt_chain (recv, _ph, template) ->
+          walk_expr recv; walk_expr template
+      | Nullish (a, b) -> walk_expr a; walk_expr b
       | Some_ctor e' -> walk_expr e'
       | Ok_ctor e' -> walk_expr e'
       | Err_ctor e' -> walk_expr e'
@@ -23677,7 +24089,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
           (match ann with
            | Some t -> tenv_add name t
            | None -> ())
-      | Place_assign (place, _, value) ->
+      | Place_assign (place, _, value) | Nullish_assign (place, value) ->
           walk_expr value;
           (match place.edesc with
            | Index (t, i) -> walk_expr t; walk_expr i
@@ -23704,6 +24116,21 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
             (match static_ty ctx !tenv lo with
              | Some t -> t
              | None -> Prim Sa_types.I64);
+          List.iter walk_stmt b.stmts;
+          (match b.tail with Some t -> walk_expr t | None -> ());
+          tenv := saved_tenv;
+          records := saved_records
+      | For_keys (var, recv, b) ->
+          walk_expr recv;
+          let saved_tenv = !tenv in
+          let saved_records = !records in
+          tenv_add var
+            (match static_ty ctx !tenv recv with
+             | Some (Map_ty (_, key)) | Some (Set_ty (_, key)) -> (
+                 match !key with
+                 | Some I32_key -> Prim Sa_types.I32
+                 | Some Str_key | None -> Prim Sa_types.Ptr)
+             | _ -> Prim Sa_types.Ptr);
           List.iter walk_stmt b.stmts;
           (match b.tail with Some t -> walk_expr t | None -> ());
           tenv := saved_tenv;
