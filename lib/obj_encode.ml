@@ -455,30 +455,56 @@ let emit_rm st ~legacy ~w ~reg_idx ~opcode ~rm ~imm_n ~imm_v ~force_rex =
     w || rex_r || st.rm_rex_x || st.rm_rex_b || force_rex
     || st.rm_force_rex
   in
+  let legacy_len = legacy lsr 32 in
+  let opcode_len = opcode lsr 32 in
   let prefix_len =
-    (legacy lsr 32) + (if has_rex then 1 else 0) + (opcode lsr 32)
+    legacy_len + (if has_rex then 1 else 0) + opcode_len
   in
   if prefix_len > rm_head then fail "instruction prefix exceeds scratch head";
   let scr = st.rm_scratch in
   let start = rm_head - prefix_len in
-  let pos = scratch_put_packed scr start legacy in
+  (* cold17: direct prefix writes for the lengths the hot call
+     sites produce (legacy 0/1, opcode 1/2); scratch_put_packed
+     stays for any other length.  Writes land in
+     [start, rm_head), bounded as in scratch_put_packed. *)
+  let pos =
+    if legacy_len = 0 then start
+    else if legacy_len = 1 then begin
+      Bytes.unsafe_set scr start (Char.unsafe_chr (legacy land 0xff));
+      start + 1
+    end else scratch_put_packed scr start legacy
+  in
   let pos =
     if has_rex then begin
-      Bytes.set scr pos
-        (Char.chr
+      Bytes.unsafe_set scr pos
+        (Char.unsafe_chr
            (0x40 lor (if w then 8 else 0) lor (if rex_r then 4 else 0)
             lor (if st.rm_rex_x then 2 else 0)
             lor (if st.rm_rex_b then 1 else 0)));
       pos + 1
     end else pos
   in
-  let pos = scratch_put_packed scr pos opcode in
+  let pos =
+    if opcode_len = 1 then begin
+      Bytes.unsafe_set scr pos (Char.unsafe_chr (opcode land 0xff));
+      pos + 1
+    end else if opcode_len = 2 then begin
+      Bytes.unsafe_set scr pos (Char.unsafe_chr (opcode land 0xff));
+      Bytes.unsafe_set scr (pos + 1)
+        (Char.unsafe_chr ((opcode lsr 8) land 0xff));
+      pos + 2
+    end else scratch_put_packed scr pos opcode
+  in
   (* pos = rm_head here by construction of prefix_len *)
   let total = prefix_len + st.rm_len + imm_n in
-  ignore (scratch_put_imm scr (pos + st.rm_len) imm_n imm_v);
-  let sec = cur_section st in
+  if imm_n > 0 then
+    ignore (scratch_put_imm scr (pos + st.rm_len) imm_n imm_v);
+  let sec =
+    match st.cur_sec with Some s -> s | None -> cur_section st
+  in
   let plan_off = sec.slen + prefix_len in
-  sec_ensure sec total;
+  if sec.slen + total > Bytes.length sec.sbytes then
+    sec_ensure sec total;
   Bytes.blit scr start sec.sbytes sec.slen total;
   sec.slen <- sec.slen + total;
   if st.rm_reloc_off >= 0 then begin
@@ -490,16 +516,21 @@ let emit_rm st ~legacy ~w ~reg_idx ~opcode ~rm ~imm_n ~imm_v ~force_rex =
   end
 
 let emit_packed st p =
-  let sec = cur_section st in
+  let sec =
+    match st.cur_sec with Some s -> s | None -> cur_section st
+  in
   let n = p lsr 32 in
-  sec_ensure sec n;
+  if sec.slen + n > Bytes.length sec.sbytes then sec_ensure sec n;
   ignore (scratch_put_packed sec.sbytes sec.slen p);
   sec.slen <- sec.slen + n
 
 let emit_packed_imm st p n v =
-  let sec = cur_section st in
+  let sec =
+    match st.cur_sec with Some s -> s | None -> cur_section st
+  in
   let total = (p lsr 32) + n in
-  sec_ensure sec total;
+  if sec.slen + total > Bytes.length sec.sbytes then
+    sec_ensure sec total;
   let pos = scratch_put_packed sec.sbytes sec.slen p in
   ignore (scratch_put_imm sec.sbytes pos n v);
   sec.slen <- sec.slen + total
