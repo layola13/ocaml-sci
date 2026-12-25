@@ -7273,7 +7273,30 @@ let test_br_heap () =
          let h: H = H { n: 9, ..mkh() }; acc = acc + h.s.len as i64; \
          i = i + 1; } \
        println(\"{}\", acc); return 0; }"
-    0 "26500000\n"
+    0 "26500000\n";
+  expect_run_stdout "heap5 string concat churn reuses stack area"
+    "fn mks() -> string { return \"payload-abcdefghijklmnopqrstuvwxyz0123456789\"; } \
+     fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 120000 { let s: string = mks() + mks(); \
+         acc = acc + len(s) as i64; i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "10560000\n";
+  expect_run_stdout "heap6 vec param assign churn recycles"
+    "fn push_n(out: Vec<u8>, n: i64) -> Vec<u8> { \
+       let i: i64 = 0; \
+       while i < n { out.push(65 as u8); i = i + 1; } \
+       return out; } \
+     fn fill(out: Vec<u8>) -> Vec<u8> { \
+       let k: i64 = 0; \
+       while k < 500 { out = push_n(out, 16); k = k + 1; } \
+       return out; } \
+     fn main() -> i32 { let r: i64 = 0; let acc: i64 = 0; \
+       while r < 100 { \
+         let out: Vec<u8> = Vec::new(); \
+         let res: Vec<u8> = fill(out); \
+         acc = acc + res.len() as i64; r = r + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "800000\n"
 
 let () =
   match Array.to_list Sys.argv with

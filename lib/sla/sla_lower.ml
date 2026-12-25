@@ -6315,7 +6315,19 @@ and release_overwritten ctx name old_reg ty =
   if old_reg = "" then ()
   else if place_or_field_moved ctx name then ()
   else if Hashtbl.mem ctx.ref_slots old_reg then ()
-  else if Hashtbl.mem ctx.fn_params name then ()
+  else if Hashtbl.mem ctx.fn_params name then
+    (* Heap bucket batch: a by-value aggregate/Vec/enum
+       parameter's entry-copy home owns its duplicated
+       interiors; overwriting it ([out = f(out)] json-write
+       shape) leaked the old duplicated buffer every
+       assignment.  Release exactly the duplicated interiors,
+       mirroring the exit path in [release_owned_locals]. *)
+    (match ty with
+     | Struct_ty _ | Enum_ty _ | Array_ty _ | Vec_ty _
+     | Map_ty _ | Set_ty _
+       when Hashtbl.mem owned_homes old_reg ->
+         release_dup_at ctx old_reg ty
+     | _ -> ())
   else if Hashtbl.mem ctx.ref_params name then ()
   else
     match ty with
@@ -22360,8 +22372,8 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           vec_store_root_idx ctx old_reg idx;
                           (env, false)
                       | _ ->
-                          let (src, selem) =
-                            lower_vec_value ctx env value
+                          let (src, selem, fresh) =
+                            lower_vec_value_mv ctx env value
                           in
                           if Vec_ty selem <> ty then
                             err s.sspan
@@ -22374,10 +22386,17 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           (* unit 21 S4b-3: release the old
                              buffer (deep) before the copy
                              overwrites the home; a self-copy
-                             is the identity and skips both. *)
+                             is the identity and skips both.
+                             Heap bucket batch: a fresh temporary
+                             source (call/method/branch result)
+                             moves instead of deep-copying --
+                             the copy leaked the temporary's
+                             buffer every iteration (the
+                             [out = f(out)] json-write shape). *)
                           if src <> old_reg then begin
                             release_overwritten ctx name old_reg ty;
-                            vec_copy_into ctx s.sspan old_reg src elem
+                            copy_or_move_vec ctx s.sspan "assign_vec"
+                              old_reg src elem fresh
                           end;
                           (env, false))
                  | Map_ty (kind, keyref) | Set_ty (kind, keyref) ->

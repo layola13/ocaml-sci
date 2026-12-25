@@ -4187,7 +4187,7 @@ let sla_version = "0.1.0"
    graph-manifest headers carry the plaintext stamp
    [sla=<version>+epoch<n>]; a missing or mismatched stamp
    is refused and re-minted, never reused. *)
-let sla_cache_epoch = 8 (* heap temp: temporary home/root release *)
+let sla_cache_epoch = 9 (* heap bucket: smallest-sufficient reuse + dyn stack area reuse *)
 
 let sla_cache_tag_of version epoch =
   Printf.sprintf "%s+epoch%d" version epoch

@@ -1202,6 +1202,12 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
      never reclaimed until epilogue, so a loop stack_alloc
      drifted rsp monotonically and exhausted the stack. *)
   let stack_areas : (string, int) Hashtbl.t = Hashtbl.create 8 in
+  (* Dynamic/oversized stack_alloc dsts: one reusable area per dst
+     per invocation (ptr+cap frame slots), matching interp
+     stack_blocks.  Legacy rsp subtraction per execution drifted
+     rsp in loops (string concat/format buffer: ~85k iterations
+     of an 89B buffer exhausted the 8MiB stack, rc139). *)
+  let dyn_stack_dsts : string list ref = ref [] in
   (* jump_targets is constprop-only (its sole reader is
      Constprop_asm.transform, which returns the body untouched
      when disabled): with SA_NO_CONSTPROP=1 -- the shipping
@@ -1299,7 +1305,12 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
                (match Hashtbl.find_opt stack_areas dst with
                 | Some old when old >= sz -> ()
                 | _ -> Hashtbl.replace stack_areas dst sz)
-           | _ -> ()
+           | _ ->
+               if not (List.mem dst !dyn_stack_dsts) then begin
+                 dyn_stack_dsts := dst :: !dyn_stack_dsts;
+                 alloc_slot (dst ^ "#dynstk_ptr");
+                 alloc_slot (dst ^ "#dynstk_cap")
+               end
          end;
          if not stack && not arena then alloc_dsts := dst :: !alloc_dsts
      | Load { dst; base; _ } | Atomic_load { dst; base; _ } ->
@@ -1478,6 +1489,15 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
   emit ctx "    push rbp";
   emit ctx "    mov rbp, rsp";
   emit_imm ctx "    sub rsp, " frame_size;
+  List.iter
+    (fun dst ->
+       emit ctx
+         ("    mov qword ptr " ^ (info_of (dst ^ "#dynstk_ptr")).slot
+          ^ ", 0");
+       emit ctx
+         ("    mov qword ptr " ^ (info_of (dst ^ "#dynstk_cap")).slot
+          ^ ", 0"))
+    !dyn_stack_dsts;
   List.iteri
     (fun i p ->
        if i < 6 then store_op ctx arg_regs.(i) p.pname
@@ -1604,12 +1624,17 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
               end;
               store_op ctx "rax" dst
           | _ ->
-              (* dynamic / oversized: legacy rsp subtraction, now
-                 zeroed to match interp; loop use still drifts *)
+              (* dynamic / oversized: one reusable area per dst
+                 per invocation (ptr+cap frame slots), matching
+                 interp stack_blocks: reuse when cap suffices
+                 (zero the whole area), otherwise subtract rsp
+                 once for the larger area.  Loop re-execution no
+                 longer drifts rsp. *)
+              let ptr_slot = (info_of (dst ^ "#dynstk_ptr")).slot in
+              let cap_slot = (info_of (dst ^ "#dynstk_cap")).slot in
               (match size with
                | Imm n | Imm_u n ->
                    let sz = ((Int64.to_int n + 15) / 16) * 16 in
-                   emit_imm ctx "    sub rsp, " (max 16 sz);
                    emit_imm ctx "    mov ecx, " (max 16 sz)
                | _ ->
                    load_op ctx "rax" size;
@@ -1620,12 +1645,30 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
                    emit_fresh ctx "    jnz " "stk_nz" l_nz "";
                    emit ctx "    mov eax, 16";
                    emit_fresh ctx "" "stk_nz" l_nz ":";
-                   emit ctx "    sub rsp, rax";
                    emit ctx "    mov rcx, rax");
-              emit ctx "    mov rdi, rsp";
+              emit ctx ("    cmp rcx, " ^ cap_slot);
+              let l_grow = fresh_id ctx in
+              emit_fresh ctx "    ja " "stk_grow" l_grow "";
+              emit ctx ("    mov rax, " ^ ptr_slot);
+              emit ctx "    mov rdi, rax";
+              emit ctx "    mov rdx, rax";
+              emit ctx ("    mov rcx, " ^ cap_slot);
               emit ctx "    xor eax, eax";
               emit ctx "    rep stosb";
+              emit ctx "    mov rax, rdx";
+              let l_done = fresh_id ctx in
+              emit_fresh ctx "    jmp " "stk_done" l_done "";
+              emit_fresh ctx "" "stk_grow" l_grow ":";
+              emit ctx "    sub rsp, rcx";
+              emit ctx ("    mov " ^ ptr_slot ^ ", rsp");
+              emit ctx ("    mov " ^ cap_slot ^ ", rcx");
               emit ctx "    mov rax, rsp";
+              emit ctx "    mov rdi, rax";
+              emit ctx "    mov rdx, rax";
+              emit ctx "    xor eax, eax";
+              emit ctx "    rep stosb";
+              emit ctx "    mov rax, rdx";
+              emit_fresh ctx "" "stk_done" l_done ":";
               store_op ctx "rax" dst)
      | Load { dst; base; offset; ty; is_take } ->
          emit_load ctx dst ty base offset;
@@ -5519,10 +5562,56 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     e {|    mov edi, 2
     mov eax, 1
     syscall
+# heap stats line: cursor/free/desc_free distinguishes trapped
+# free bytes (allocator isolation) from true leaks at exhaustion.
+    lea rsi, [rip + .Lsa_oom_stats]
+    mov edx, 52
+    mov edi, 2
+    mov eax, 1
+    syscall
+    mov rax, [rip + sa_heap_cursor]
+    call .Lsa_oom_num
+    mov rax, [rip + sa_heap_free_bytes]
+    call .Lsa_oom_num
+    mov rax, [rip + sa_desc_free_bytes]
+    call .Lsa_oom_num
+    mov rax, [rip + sa_oom_req]
+    call .Lsa_oom_num
+    mov rax, [rip + sa_stat_core_live]
+    call .Lsa_oom_num
+    mov rax, [rip + sa_stat_desc_live]
+    call .Lsa_oom_num
+    lea rsi, [rip + .Lsa_oom_nl]
+    mov edx, 1
+    mov edi, 2
+    mov eax, 1
+    syscall
     mov edi, r8d
     mov eax, 231
     syscall
     ud2
+.Lsa_oom_num:
+    sub rsp, 40
+    lea rsi, [rsp+39]
+    mov byte ptr [rsi], 32
+    mov rcx, 10
+.Lsa_oom_num_loop:
+    xor edx, edx
+    div rcx
+    add dl, 48
+    dec rsi
+    mov [rsi], dl
+    test rax, rax
+    jnz .Lsa_oom_num_loop
+    lea rdx, [rsp+40]
+    sub rdx, rsi
+    mov edi, 2
+    mov eax, 1
+    syscall
+    add rsp, 40
+    ret
+.Lsa_oom_stats: .ascii "heap cursor/free/desc_free/req/core_live/desc_live: "
+.Lsa_oom_nl: .ascii "\n"
 .Lsa_oom_msg:|};
     e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii msg))
   end;
@@ -5665,8 +5754,11 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     mov r14d, 1
     cmp r12, 134217728
     ja .Lsa_ha_reuse_done
-# exact-class reuse only: taking a larger quarantined block for a
-# small request wastes it and aliases a live-shaped buffer.
+# Smallest-sufficient-class reuse: exact-class-only trapped free
+# bytes in larger classes while the bump cursor exhausted the
+# arena (size-class isolation, whole-harness rc235).  The header
+# and meta record the chosen class, so free returns the block to
+# that same larger class; occupancy is temporary, no conversion.
 .Lsa_ha_reuse_loop:
     cmp r13, 44
     ja .Lsa_ha_reuse_done
@@ -5676,7 +5768,8 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     mov rax, [rdx+r13*8]
     test rax, rax
     jnz .Lsa_ha_reuse_have
-    jmp .Lsa_ha_reuse_done
+    inc r13
+    jmp .Lsa_ha_reuse_loop
 .Lsa_ha_reuse_done:
     mov r12, r10
     mov r13, r11
@@ -5721,6 +5814,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     mov qword ptr [rdx+r13*8], 0
     jmp .Lsa_ha_reuse_done
 .Lsa_ha_have:
+    add [rip + sa_stat_core_live], r12
     lea rcx, [rip + sa_heap]
     mov r8, rax
     sub r8, rcx
@@ -5771,6 +5865,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     je .Lsa_ha_fail0
     mov qword ptr [rip + sa_heap_lock], 0
 .Lsa_ha_fail0:
+    mov [rip + sa_oom_req], rbx
     xor eax, eax
     pop r14
     pop r13
@@ -5888,6 +5983,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     jz .Lsa_hf_meta_set
     lea r8, [r12+129]
 .Lsa_hf_meta_set:
+    sub [rip + sa_stat_core_live], rcx
     mov byte ptr [rax+rdx], r8b
     mov rax, rcx
     mov rdx, 0xFEEE000100000000
@@ -6013,36 +6109,47 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     test r13d, r13d
     jnz .Lsa_da_fail_locked
 .Lsa_da_bucket:
+# Smallest-sufficient bucket: exact-size-only trapped descriptor
+# free bytes in larger buckets at arena exhaustion (same
+# size-class isolation as the core allocator).  r12 becomes the
+# chosen block total, so the header keeps its true size and free
+# returns it to its own bucket.
     mov r13d, 1
-    mov rcx, r12
-    shr rcx, 4
+    mov r9, r12
+    shr r9, 4
+.Lsa_da_bucket_loop:
+    cmp r9, 512
+    ja .Lsa_da_bucket_miss
     lea rdx, [rip + sa_desc_buckets]
-    mov rax, [rdx+rcx*8]
+    mov rax, [rdx+r9*8]
     test rax, rax
-    jz .Lsa_da_bucket_miss
+    jz .Lsa_da_bucket_next
     mov rdx, [rax]
     shr rdx, 32
     cmp edx, 0xDE5C0002
     jne .Lsa_da_bucket_poison
-    cmp dword ptr [rax], r12d
+    mov rdx, r9
+    shl rdx, 4
+    cmp dword ptr [rax], edx
     jne .Lsa_da_bucket_poison
+    mov r12, rdx
     mov rdx, [rax+8]
-    mov rcx, r12
-    shr rcx, 4
     lea r8, [rip + sa_desc_buckets]
-    mov [r8+rcx*8], rdx
+    mov [r8+r9*8], rdx
     sub [rip + sa_desc_free_bytes], r12
     jmp .Lsa_da_have
 .Lsa_da_bucket_poison:
-    mov rcx, r12
-    shr rcx, 4
     lea rdx, [rip + sa_desc_buckets]
-    mov qword ptr [rdx+rcx*8], 0
+    mov qword ptr [rdx+r9*8], 0
+.Lsa_da_bucket_next:
+    inc r9
+    jmp .Lsa_da_bucket_loop
 .Lsa_da_bucket_miss:
     cmp qword ptr [rip + sa_desc_free_bytes], 33554432
     jae .Lsa_da_bump
     jmp .Lsa_da_fail_locked
 .Lsa_da_have:
+    add [rip + sa_stat_desc_live], r12
     mov rcx, r12
     mov rdx, 0xDE5C000100000000
     or rcx, rdx
@@ -6066,6 +6173,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     je .Lsa_da_fail
     mov qword ptr [rip + sa_heap_lock], 0
 .Lsa_da_fail:
+    mov [rip + sa_oom_req], rbx
     xor eax, eax
     jmp .Lsa_da_out
 .Lsa_da_core:
@@ -6150,6 +6258,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     mov [rbx+8], rax
     mov [rdx+rcx*8], rbx
     add [rip + sa_desc_free_bytes], r12
+    sub [rip + sa_stat_desc_live], r12
     cmp qword ptr [rip + sa_heap_mt], 0
     je .Lsa_dft_yes
     mov qword ptr [rip + sa_heap_lock], 0
@@ -139198,6 +139307,9 @@ sa_heap_lock: .quad 0|};
 sa_heap_qlist: .skip 360
 sa_heap_free_bytes: .quad 0
 sa_desc_free_bytes: .quad 0
+sa_oom_req: .quad 0
+sa_stat_core_live: .quad 0
+sa_stat_desc_live: .quad 0
 sa_desc_buckets: .skip 4104
 sa_heap_classes: .quad 32,48,64,96,128,192,256,384,512,768,1024,1536,2048,3072,4096,6144,8192,12288,16384,24576,32768,49152,65536,98304,131072,196608,262144,393216,524288,786432,1048576,1572864,2097152,3145728,4194304,6291456,8388608,12582912,16777216,25165824,33554432,50331648,67108864,100663296,134217728
 sa_std_last_error_state: .quad 0
