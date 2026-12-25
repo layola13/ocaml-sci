@@ -2568,6 +2568,13 @@ and consume_place_expr ctx env (e : expr) how ~record_loop_ident =
           ()
       | Some ty when ty_is_owned ctx e.espan [] ty -> (
           match place_of_expr e with
+          | Some place
+            when Hashtbl.mem ctx.ref_params (place_root place) ->
+              (* 274check: extracting a field from a borrowed
+                 parameter can only copy (the caller still owns
+                 it), so no move is recorded; still reject a
+                 place already moved by a consuming method. *)
+              check_place_read ctx e.espan place
           | Some place -> mark_place_moved ctx env e.espan place how
           | None when place_root_is_index e -> ()
           | None ->
@@ -2580,13 +2587,16 @@ and consume_place_expr ctx env (e : expr) how ~record_loop_ident =
                  e.g. let h = make(); then use h.<field>)")
       | _ -> ())
   | Index _ -> (
-      (* CB: a literal-index owned element passed by value is
-         consumed like a field place; a dynamic index has no
-         static place and stays unmarked. *)
+      (* 274check: index extraction materialises a deep copy
+         at runtime (same as a dynamic index, which was never
+         marked), so a literal index must not mark the element
+         moved either — the collection stays live.  Only check
+         the place was not already moved by a consuming method
+         (into_iter/unwrap keep their own mark_place_moved). *)
       match static_ty ctx env e with
       | Some ty when ty_is_owned ctx e.espan [] ty -> (
           match place_of_expr e with
-          | Some place -> mark_place_moved ctx env e.espan place how
+          | Some place -> check_place_read ctx e.espan place
           | None -> ())
       | _ -> ())
   | Ident name -> (

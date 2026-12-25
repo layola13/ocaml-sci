@@ -6693,6 +6693,34 @@ let test_bq_demos () =
        let x: i32 = vv[0].into_iter().sum(); \
        return x + vv[0].len(); }"
     "UseAfterMove";
+  (* 274check: index extraction copies, collection stays live;
+     borrowed-param field extraction copies, siblings stay live;
+     a place truly moved by into_iter still rejects extraction. *)
+  expect_run "274check index extract then borrow reuse"
+    "fn take(v: Vec<i32>) -> i32 { return v.len(); } \
+     fn peek(v: &Vec<Vec<i32>>) -> i32 { return v[0].len(); } \
+     fn main() -> i32 { let vv: Vec<Vec<i32>> = Vec::new(); \
+       let a: Vec<i32> = Vec::new(); a.push(1); a.push(2); \
+       vv.push(a); let n: i32 = take(vv[0]); \
+       return n + peek(&vv) + vv[0].len(); }"
+    6;
+  expect_run "274check borrow field extract sibling live"
+    "struct Holder { items: Vec<i32>, tag: i32 } \
+     fn take(v: Vec<i32>) -> i32 { return v.len(); } \
+     fn probe(h: &Holder) -> i32 { let n: i32 = take(h.items); \
+       return n + h.tag + h.items.len(); } \
+     fn main() -> i32 { let items: Vec<i32> = Vec::new(); \
+       items.push(1); items.push(2); items.push(3); \
+       let h = Holder { items: items, tag: 4 }; \
+       return probe(&h); }"
+    10;
+  expect_sla_error "274check reject index extract after into_iter"
+    "fn take(v: Vec<i32>) -> i32 { return v.len(); } \
+     fn main() -> i32 { let vv: Vec<Vec<i32>> = Vec::new(); \
+       let a: Vec<i32> = Vec::new(); a.push(1); vv.push(a); \
+       let x: i32 = vv[0].into_iter().sum(); \
+       return x + take(vv[0]); }"
+    "UseAfterMove";
   (* CC: [for x in coll] over array/Vec/slice desugars to
      the range loop with a let-extraction element binding
      (borrow iteration: the collection stays live, owned
