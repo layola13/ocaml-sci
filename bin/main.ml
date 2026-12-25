@@ -604,6 +604,7 @@ let cache_key opts flags path =
                 "inlfall=" ^ env "SA_INLINE_FALLIBLE";
                 "inldepth2=" ^ env "SA_INLINE_DEPTH2";
                 "inlmaxbody=" ^ env "SA_INLINE_MAX_BODY";
+                "inlmaxadded=" ^ env "SA_INLINE_MAX_ADDED";
                 "inlmaxinner=" ^ env "SA_INLINE_MAX_INNER_CALLS";
                 "noconstprop=" ^ env "SA_NO_CONSTPROP";
                 "sa_path=" ^ env "SA_PATH";
