@@ -129857,6 +129857,8 @@ sa_fs_dir_entries_bulk:
 .Lpga_clear:
     cmp qword ptr [rsp+40], 0
     jne .Lpga_proto2
+    cmp qword ptr [rsp+32], 65535
+    ja .Lpga_proto2
     mov qword ptr [rsp+40], 3
     lea rdi, [rip + sa_pg_scratch]
     mov rsi, [rsp+24]
@@ -129882,6 +129884,12 @@ sa_fs_dir_entries_bulk:
     mov rax, [rsp]
     cmp qword ptr [rax+760], 8
     jb .Lpga_proto2
+    mov rax, [rsp+32]
+    add rax, [rsp+16]
+    cmp rax, 65536
+    ja .Lpga_proto2
+    cmp qword ptr [rsp+32], 65536
+    ja .Lpga_proto2
     mov qword ptr [rsp+40], 5
     lea rdi, [rip + sa_pg_scratch]
     mov rsi, [rsp+24]
@@ -129934,6 +129942,8 @@ sa_fs_dir_entries_bulk:
 .Lpga_sasl:
     cmp qword ptr [rsp+40], 0
     jne .Lpga_proto2
+    cmp qword ptr [rsp+16], 483
+    ja .Lpga_proto2
     mov qword ptr [rsp+40], 10
     lea rdi, [rsp+608]
     mov esi, 18
@@ -130033,6 +130043,17 @@ sa_fs_dir_entries_bulk:
     call .Lpg_find_kv
     test rax, rax
     jz .Lpga_proto2
+    cmp rdx, 88
+    ja .Lpga_proto2
+    cmp rdx, 84
+    jbe .Lpga_salt_len_ok
+    cmp rdx, 88
+    jne .Lpga_proto2
+    cmp byte ptr [rax+86], 0x3D
+    jne .Lpga_proto2
+    cmp byte ptr [rax+87], 0x3D
+    jne .Lpga_proto2
+.Lpga_salt_len_ok:
     mov [rsp+1776], rdx
     mov rdi, rax
     mov rsi, rdx
@@ -130083,6 +130104,12 @@ sa_fs_dir_entries_bulk:
     dec rcx
     jmp .Lpga_nonce_cmp
 .Lpga_nonce_ok:
+    mov rax, [rsp+600]
+    add rax, [rsp+1704]
+    add rax, [rsp+3952]
+    add rax, 11
+    cmp rax, 2048
+    ja .Lpga_proto2
     mov rdi, [rsp+24]
     mov rsi, [rsp+32]
     lea rdx, [rsp+1712]
@@ -130227,9 +130254,15 @@ sa_fs_dir_entries_bulk:
 .Lpga_final_v:
     cmp byte ptr [r12+5], 0x3D
     jne .Lpga_proto2
+    cmp rcx, 50
+    ja .Lpga_proto2
     lea rdi, [r12+6]
     mov rsi, rcx
     sub rsi, 6
+    cmp rsi, 44
+    jne .Lpga_proto2
+    cmp byte ptr [r12+49], 0x3D
+    jne .Lpga_proto2
     lea rdx, [rsp+1824]
     call .Lpg_b64_dec
     cmp rax, 32
@@ -131734,10 +131767,26 @@ sa_pg_connect:
     cmp qword ptr [rsp+56], 0
     je .Lpgc_bad1
     cmp qword ptr [rsp+48], 0
-    jne .Lpgc_passptr
+    je .Lpgc_passptr
     cmp qword ptr [rsp+40], 0
-    jne .Lpgc_bad1
+    je .Lpgc_bad1
 .Lpgc_passptr:
+    # credential length guards: bare[512] n=user,r=nonce24 (ulen<=483);
+    # scratch[65536]: startup 68+ulen+dblen, clear plen+1, md5 plen+ulen
+    cmp qword ptr [rsp+32], 483
+    ja .Lpgc_bad1
+    cmp qword ptr [rsp+48], 65535
+    ja .Lpgc_bad1
+    cmp qword ptr [rsp+64], 65468
+    ja .Lpgc_bad1
+    mov rax, [rsp+32]
+    add rax, [rsp+64]
+    cmp rax, 65468
+    ja .Lpgc_bad1
+    mov rax, [rsp+48]
+    add rax, [rsp+32]
+    cmp rax, 65536
+    ja .Lpgc_bad1
     mov rdi, [rsp]
     mov rsi, [rsp+8]
     call .Lpg_has_nul
