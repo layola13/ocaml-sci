@@ -202089,9 +202089,11 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nc1 ca_nullout_live"
-    {|@const OK = utf8:"ok\n"
-@const BAD = utf8:"bad\n"
+  try4_all "nc1 ct_portneg_badhost"
+    {|@const OK = utf8:"ok
+"
+@const BAD = utf8:"bad
+"
 @const LOOP = utf8:"127.0.0.1"
 @const LHOST = utf8:"localhost"
 @const BADIP = utf8:"bad host name!!"
@@ -202152,27 +202154,15 @@ L_E:
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
     store buf+0, 0 as i64
-    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
-    c = call @chk(st, 0)
+    st = call @sa_std_net_tcp_connect_timeout(&BADIP, 15, n1, 5000000000, slot)
+    c = call @chk(st, 6)
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chkne(v, 0)
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
-    v = load slot2+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    lh = load slot+0 as i64
-    port = load slot2+0 as i64
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    st = call @sa_std_net_tcp_connect_timeout_all(&LOOP, 9, port, 5000000000, np)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    done = eq cnt, 4
+    done = eq cnt, 2
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -202203,7 +202193,10 @@ L_D:
     !p
     !port
     return 42|}
-    (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n");
+    (42, "ok
+", "") (42, "ok
+", "") (42, "ok
+", "");
   try4_all "nc1 cd_cross_listener"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
