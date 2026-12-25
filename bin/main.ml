@@ -9,10 +9,15 @@
      sa build-asm <file.sa> [-o out.s] [--link=static|dynamic] [--object|--runtime]
      x86-64 GNU as output (dynamic: opt-in libc entry + dlopen;
      --object/--runtime: separate compilation, docs/OBJECT_MODE.md)
-     sa build-js <file.sa> [-o out.mjs] [--format esm|cjs]
+     sa build-js <file.sla> [-o out.mjs] [--format esm|cjs]
      sa build-ll <file.sa> [-o out.ll]        LLVM IR text (scalar subset)
-     sa build-wasm <file.sa> [-o out.wasm]    WebAssembly binary (subset)
-     sa build-c <file.sa>                     deferred (sci emit_c port)
+     sa build-wasm <file.sla> [-o out.wasm]   WebAssembly binary (subset)
+     sa build-c <file.sla> [-o out.c]         portable C (subset)
+     sa sla <init|lint|build|check|build-js|build-wasm|build-c> ...
+                                              SLA plugin command surface
+                                              (BG CLI subset, sla_cli.ml)
+     sa init [path] / sa lint <file-or-dir>...  aliases of sla init/lint
+     (.sa inputs to build-js/build-wasm/build-c stay deferred stubs)
      sa layout --name N --fields a:u32,b:f64 [--format text|json] [--target 64]
      sa explain <trap-code-or-name>
      sa test <file.sa> [--list] [--filter sub]
@@ -53,10 +58,14 @@ let usage =
   \        --debug: no strip, symbols/DWARF, still in-memory;\n\
   \        SA file only on explicit --dump-sa (alias --keep-sa)\n\
   \        (alias: sa sla build ...; symlink sla -> sa for sla build)\n\
-  \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
+  \  build-js <file.sla|file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
-  \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
-  \  build-c <file.sa> [-o out.c]             deferred\n\
+  \  build-wasm <file.sla> [-o out.wasm]      WebAssembly binary\n\
+  \  build-c <file.sla> [-o out.c]            portable C\n\
+  \  sla <command> [options]                  SLA commands: init, lint,\n\
+  \        build, check, build-js, build-wasm, build-c (sla help)\n\
+  \  init [path]                              scaffold an SLA project\n\
+  \  lint <file-or-dir>... [--strict] [--max-lines <N>]\n\
   \  test <file.sa> [--list] [--filter SUB]   run @test functions\n\
   \  layout --name N --fields a:u32,b:f64     struct layout as #def dict\n\
   \  explain <code-or-name>                    explain a trap code\n\
@@ -2283,20 +2292,6 @@ let do_build_js opts pos =
      exit 1);
   0
 
-let do_build_ll opts pos =
-  let path = file_arg pos "build-ll" in
-  let (m, _gas) = load_and_verify path in
-  let out =
-    match opt_value opts "o" with
-    | Some o -> o
-    | None -> replace_extension path ".ll"
-  in
-  (try write_file out (Emit_llvm.emit_llvm m)
-   with Emit_llvm.Emit_error msg ->
-     Printf.eprintf "error: build-ll: %s\n%!" msg;
-     exit 1);
-  0
-
 let do_build_wasm opts pos =
   let path = file_arg pos "build-wasm" in
   let (m, _gas) = load_and_verify path in
@@ -2317,6 +2312,312 @@ let do_build_c opts pos =
   Printf.eprintf
     "error: build-c is deferred in ocaml-sci (SA->C backend port is phase 4; see docs/MIGRATION.md)\n%!";
   1
+
+let do_build_ll opts pos =
+  let path = file_arg pos "build-ll" in
+  let (m, _gas) = load_and_verify path in
+  let out =
+    match opt_value opts "o" with
+    | Some o -> o
+    | None -> replace_extension path ".ll"
+  in
+  (try write_file out (Emit_llvm.emit_llvm m)
+   with Emit_llvm.Emit_error msg ->
+     Printf.eprintf "error: build-ll: %s\n%!" msg;
+     exit 1);
+  0
+
+(* BG CLI tool surface: [sa sla init|lint|build|check|build-js|
+   build-wasm|build-c] mirroring the referee plugin commands
+   (plugin_commands.zig), plus top-level init/lint aliases and
+   .sla routing for the host build-js/build-wasm/build-c names.
+   The backends live in Sla_cli (scalar/string/struct subset,
+   loud rejection outside it); .sa inputs keep the deferred
+   stub errors. *)
+type sla_build_args = {
+  bfile : string option;
+  bout : string option;
+  bformat : string option;
+  bpackage : string option;
+  bbackend : string;
+  bjson : bool;
+}
+
+let parse_sla_build_args cmd args =
+  let file = ref None and out = ref None and format = ref None in
+  let package = ref None and backend = ref "auto" and json = ref false in
+  let starts_with s pre =
+    String.length s > String.length pre
+    && String.sub s 0 (String.length pre) = pre
+  in
+  let after s pre =
+    String.sub s (String.length pre) (String.length s - String.length pre)
+  in
+  let rec go = function
+    | [] -> `Ok
+    | ("-h" | "--help") :: _ -> `Help
+    | ("-o" | "--out") :: v :: rest -> out := Some v; go rest
+    | x :: rest when starts_with x "--out=" ->
+        out := Some (after x "--out="); go rest
+    | "--format" :: v :: rest -> format := Some v; go rest
+    | x :: rest when starts_with x "--format=" ->
+        format := Some (after x "--format="); go rest
+    | ("-p" | "--package") :: v :: rest -> package := Some v; go rest
+    | x :: rest when starts_with x "--package=" ->
+        package := Some (after x "--package="); go rest
+    | x :: rest when starts_with x "-p=" ->
+        package := Some (after x "-p="); go rest
+    | "--test-backend" :: v :: rest -> set_backend v rest
+    | x :: rest when starts_with x "--test-backend=" ->
+        set_backend (after x "--test-backend=") rest
+    | "--no-cache" :: rest -> go rest
+    | ("--emit-sab" | "--emit-sab-file") :: _ ->
+        Printf.eprintf
+          "error: sla %s --emit-sab is deferred in ocaml-sci (SAB phase 3)\n%!"
+          cmd;
+        `Error
+    | "--json" :: rest -> json := true; go rest
+    | "--error-format=json" :: rest -> json := true; go rest
+    | "--error-format" :: "json" :: rest -> json := true; go rest
+    | x :: _ when String.length x > 0 && x.[0] = '-' ->
+        Printf.eprintf "error: unknown sla %s option: %s\n%!" cmd x;
+        prerr_string (Sla_cli.command_help cmd);
+        `Error
+    | x :: rest ->
+        (match !file with
+         | Some _ ->
+             Printf.eprintf
+               "error: unexpected sla %s argument: %s\n%!" cmd x;
+             prerr_string (Sla_cli.command_help cmd);
+             `Error
+         | None -> file := Some x; go rest)
+  and set_backend v rest =
+    match v with
+    | "auto" | "sab" | "sa" -> backend := v; go rest
+    | _ ->
+        Printf.eprintf
+          "error: unknown --test-backend '%s' (auto|sab|sa)\n%!" v;
+        prerr_string (Sla_cli.command_help cmd);
+        `Error
+  in
+  match go args with
+  | `Ok ->
+      `Ok
+        { bfile = !file; bout = !out; bformat = !format;
+          bpackage = !package; bbackend = !backend; bjson = !json }
+  | `Help -> `Help
+  | `Error -> `Error
+
+(* Workspace entry resolution, skeleton form of the referee's
+   resolveWorkspaceSourcePath: src/main.sla, then main.sla, in the
+   current directory; -p is checked against the sa.mod package
+   name when a manifest is present.  Member-workspace traversal
+   is not implemented. *)
+let resolve_sla_input b =
+  match b.bfile with
+  | Some f -> Some f
+  | None ->
+      let package_ok =
+        match b.bpackage with
+        | None -> true
+        | Some pkg ->
+            if Sys.file_exists "sa.mod" then begin
+              let text = read_file "sa.mod" in
+              let declared =
+                let lines = String.split_on_char '\n' text in
+                List.fold_left
+                  (fun acc line ->
+                     let line = String.trim line in
+                     if String.length line > 8
+                        && String.sub line 0 8 = "package "
+                     then
+                       let rest =
+                         String.trim
+                           (String.sub line 8 (String.length line - 8))
+                       in
+                       let n = String.length rest in
+                       if n >= 2 && rest.[0] = '"'
+                          && rest.[n - 1] = '"'
+                       then Some (String.sub rest 1 (n - 2))
+                       else Some rest
+                     else acc)
+                  None lines
+              in
+              match declared with
+              | Some name when name = pkg -> true
+              | _ ->
+                  Printf.eprintf
+                    "Error: unknown workspace package: %s\n%!" pkg;
+                  false
+            end else begin
+              Printf.eprintf
+                "Error: missing file argument and no workspace source \
+                 could be resolved from the current directory\n%!";
+              false
+            end
+      in
+      if not package_ok then None
+      else if Sys.file_exists "src/main.sla" then Some "src/main.sla"
+      else if Sys.file_exists "main.sla" then Some "main.sla"
+      else begin
+        Printf.eprintf
+          "Error: missing file argument and no workspace source could be \
+           resolved from the current directory\n%!";
+        None
+      end
+
+let do_sla_build_target cmd args =
+  match parse_sla_build_args cmd args with
+  | `Help ->
+      prerr_string (Sla_cli.command_help cmd);
+      0
+  | `Error -> 1
+  | `Ok b ->
+      if b.bbackend = "sab" then begin
+        Printf.eprintf
+          "error: sla %s --test-backend sab is deferred in ocaml-sci \
+           (SAB phase 3); use auto|sa\n%!"
+          cmd;
+        1
+      end else
+        match resolve_sla_input b with
+        | None -> 1
+        | Some path ->
+            if Util.ends_with path ".sa" && cmd <> "build"
+               && cmd <> "check"
+            then begin
+              (* host .sa backends stay deferred stubs *)
+              let (m, _gas) = load_and_verify path in
+              (try
+                 (match cmd with
+                  | "build-js" ->
+                      ignore (Emit_js.emit_js m ~format:`Esm)
+                  | "build-wasm" -> ignore (Emit_wasm.emit_wasm m)
+                  | _ -> ignore (Emit_c.emit_c m));
+                 0
+               with
+               | Emit_js.Emit_error msg
+               | Emit_wasm.Emit_error msg
+               | Emit_c.Emit_error msg ->
+                   Printf.eprintf "error: %s: %s\n%!" cmd msg;
+                   1)
+            end else begin
+              if Sys.getenv_opt "SLA_DEFCACHE" = None then
+                Unix.putenv "SLA_DEFCACHE" "0";
+              let src = read_file path in
+              try
+                let format =
+                  match (cmd, b.bformat) with
+                  | "build-js", (None | Some "esm") -> `Esm
+                  | "build-js", Some "cjs" -> `Cjs
+                  | "build-js", Some other ->
+                      Printf.eprintf
+                        "error: unknown --format '%s' (esm|cjs)\n%!" other;
+                      raise Exit
+                  | _, Some other ->
+                      Printf.eprintf
+                        "error: sla %s has no --format '%s'\n%!" cmd other;
+                      raise Exit
+                  | _ -> `Esm
+                in
+                if cmd = "check" then begin
+                  ignore
+                    (Sla_frontend.compile_to_sa ~filename:path src);
+                  if b.bjson then
+                    Printf.printf
+                      "{\"file\":\"%s\",\"ok\":true}\n%!"
+                      (Trap.json_escape path)
+                  else
+                    Printf.printf
+                      "Sla Compiler: Successfully parsed and verified \
+                       syntax and types of %s.\n%!"
+                      path;
+                  0
+                end else begin
+                  let (out, content) =
+                    match cmd with
+                    | "build" ->
+                        let out =
+                          match b.bout with
+                          | Some o -> o
+                          | None -> replace_sla_extension path ".sa"
+                        in
+                        (out,
+                         Sla_frontend.compile_to_sa ~filename:path src)
+                    | "build-js" ->
+                        let out =
+                          match b.bout with
+                          | Some o -> o
+                          | None ->
+                              replace_sla_extension path
+                                (if format = `Cjs then ".cjs" else ".mjs")
+                        in
+                        (out,
+                         Sla_cli.emit_js ~filename:path ~format src)
+                    | "build-wasm" ->
+                        let out =
+                          match b.bout with
+                          | Some o -> o
+                          | None -> replace_sla_extension path ".wasm"
+                        in
+                        (out, Sla_cli.emit_wasm ~filename:path src)
+                    | _ ->
+                        let out =
+                          match b.bout with
+                          | Some o -> o
+                          | None -> replace_sla_extension path ".c"
+                        in
+                        (out, Sla_cli.emit_c ~filename:path src)
+                  in
+                  write_file out content;
+                  Printf.printf
+                    "Sla Compiler: Successfully compiled %s to %s.\n%!"
+                    path out;
+                  0
+                end
+              with
+              | Exit -> 1
+              | Sla_cli.Unsupported msg ->
+                  Printf.eprintf "error: sla %s: %s\n%!" cmd msg;
+                  1
+              | Sla_error.Error (span, msg) ->
+                  Printf.eprintf "%s\n%!"
+                    (Sla_error.format ~filename:path (span, msg));
+                  1
+              | Trap.Trap_exn r ->
+                  print_trap r;
+                  1
+            end
+
+let do_sla args =
+  match args with
+  | [] ->
+      Printf.eprintf "usage: sa sla <command> [options]\n%!";
+      1
+  | ("help" | "-h" | "--help") :: _ ->
+      prerr_string Sla_cli.sla_help;
+      0
+  | "init" :: rest -> Sla_cli.run_init rest
+  | "lint" :: rest -> Sla_cli.run_lint rest
+  | "build" :: rest ->
+      (* mainline sla build final state wins over BG build->.sa:
+         project/single-file, SA in memory, links an executable;
+         .sa emission stays available via --emit sa / --dump-sa *)
+      let (opts, flags, pos) = split_options rest in
+      do_build opts flags pos
+  | ("build-js" | "build-wasm" | "build-c" | "check") as cmd :: rest ->
+      do_sla_build_target cmd rest
+  | ("skills" | "stability" | "build-exe" | "build-workspace" | "test"
+    | "sab") as cmd :: _ ->
+      Printf.eprintf
+        "error: sla %s is not implemented in ocaml-sci yet (BG CLI \
+         subset: init, lint, build, check, build-js, build-wasm, \
+         build-c)\n%!"
+        cmd;
+      1
+  | cmd :: _ ->
+      Printf.eprintf "Unknown sla command: %s\n%!" cmd;
+      1
 
 let do_sab_disasm _opts pos =
   let path = file_arg pos "sab-disasm" in
@@ -2461,7 +2762,12 @@ let run argv =
       argv
   in
   let argv =
-    match argv with "sla" :: rest -> rest | _ -> argv
+    (* [sa sla build ...] is the mainline sla-build alias; other
+       [sa sla <cmd>] go to the BG CLI namespace (do_sla), so only
+       strip the prefix for build. *)
+    match argv with
+    | "sla" :: ("build" :: _ as rest) -> rest
+    | _ -> argv
   in
   match argv with
   | [] ->
@@ -2475,17 +2781,32 @@ let run argv =
       print_string usage;
       0
   | cmd :: rest ->
-      let (opts, flags, pos) = split_options rest in
       (match cmd with
+       | "sla" -> do_sla rest
+       | "init" -> Sla_cli.run_init rest
+       | "lint" -> Sla_cli.run_lint rest
+       | "build-js" | "build-wasm" | "build-c" ->
+           if List.exists (fun a -> Util.ends_with a ".sa") rest
+              && not (List.exists (fun a -> Util.ends_with a ".sla") rest)
+           then
+             let (opts, _flags, pos) = split_options rest in
+             (match cmd with
+              | "build-js" -> do_build_js opts pos
+              | "build-wasm" -> do_build_wasm opts pos
+              | _ -> do_build_c opts pos)
+           else do_sla_build_target cmd rest
+       | _ ->
+           let (opts, flags, pos) = split_options rest in
+           (match cmd with
        | "check" -> do_check opts flags pos
        | "run" -> do_run opts pos
        | "build-asm" -> do_build_asm opts flags pos
        | "build-sla" -> do_build_sla opts flags pos
        | "build" -> do_build opts flags pos
        | "build-js" -> do_build_js opts pos
-       | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos
        | "build-c" -> do_build_c opts pos
+       | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "sab-disasm" | "sab" -> do_sab_disasm opts pos
        | "layout" -> do_layout opts pos
        | "explain" -> do_explain pos
@@ -2493,7 +2814,7 @@ let run argv =
        | _ ->
            Printf.eprintf "error: unknown command '%s'\n%!" cmd;
            prerr_string usage;
-           2)
+           2))
 
 (* Fn-size guard flags (sci policy: warn 2000 / error 5000 by
    default).  Thresholds must be positive integers with warn <

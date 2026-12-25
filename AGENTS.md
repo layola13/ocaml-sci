@@ -3,6 +3,10 @@
 本工程是 sci（SA 编译器，Zig 实现）的 OCaml 重构。方向已定（2026-12）：
 **只做 x86-64 ASM 目标平台，其他平台（JS/LLVM/WASM/C）暂不处理；
 先保证基础语法与语义正确，再推广到 sa_std 全面覆盖。**
+（2026-12-24 BG CLI 例外：`sa sla build-js/build-wasm/build-c` 的
+SLA 标量/字符串/结构体子集后端与 `lint`/`init` 已落地
+（lib/sla/sla_cli.ml，子集外响亮报错）；SA 级 JS/WASM/C/LLVM
+后端仍 deferred，.sa 输入保持响亮报错。）
 
 ## 编码约定
 
