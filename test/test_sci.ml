@@ -203795,6 +203795,1409 @@ L_D:
     !port
     return 42|} in
      panb1_count t "sa_std_net_udp_bind:" = 1 && panb1_count t "sa_std_net_udp_connect:" = 1 && panb1_count t "sa_std_net_udp_connect_addr:" = 1 && panb1_count t "sa_std_net_udp_send:" = 6 && panb1_count t "sa_std_net_udp_send_to:" = 1 && panb1_count t "sa_std_net_udp_send_to_addr:" = 1 && panb1_count t "sa_std_net_udp_recv:" = 8 && panb1_count t "sa_std_net_udp_recv_from:" = 6 && panb1_count t "sa_std_net_udp_peek:" = 7 && panb1_count t "sa_std_net_udp_peek_from:" = 6 && panb1_count t "sa_std_net_udp_local_addr:" = 3 && panb1_count t "sa_std_net_udp_peer_addr:" = 3 && panb1_count t ".Lnu1_udp:" = 1 && panb1_count t ".Lnu1_addr:" = 1 && panb1_count t "call .Lnu1_udp" = 11 && panb1_count t "call .Lnu1_addr" = 2);
+  (* nu2 (94342): sa_std_net udp opt 31 names
+     (13 set/get pairs incl multicast_if_v4/v6,
+     take_error, join/leave multicast v4/v6);
+     side-table store any handle id, kind2
+     take_error, null shapes.  Probe 116 shapes
+     match21/fork95/silent13 -> match116/fork0/
+     segment silent0. *)
+  try4_all "nu2 unk_bcast_negval"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_set_broadcast(5, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_udp_broadcast(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu2 unk_mloop4_hugeval"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_set_multicast_loop_v4(5, huge62)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_udp_multicast_loop_v4(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4611686018427387904)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu2 unk_onlyv6_roundtrip"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_set_only_v6(5, 77)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_udp_only_v6(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu2 unk_mif4_roundtrip"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_set_multicast_if_v4(5, buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as i64
+    st = call @sa_std_net_udp_multicast_if_v4(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 67305985)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu2 unk_mif6_negval"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_set_multicast_if_v6(5, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 0 as i64
+    st = call @sa_std_net_udp_multicast_if_v6(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu2 unk_take_error_small5"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_take_error(5, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu2 cross_listener_take_error"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_udp_take_error(h2, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu2 cross_onlyv6_udp_to_listener"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_set_only_v6(5, 77)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_listener_only_v6(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu2 live_clone_ttl_default"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_set_ttl(h, 77)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_udp_try_clone(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_ttl(h2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_ttl(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_take_error(h2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 11
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "nu2 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v4(h: u64, p: ptr) -> i32
+@extern sa_std_net_udp_multicast_if_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_if_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_if_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_join_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v4(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_join_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_udp_leave_multicast_v6(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_broadcast(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_broadcast(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_recv_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_recv_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_send_buffer_size(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_send_buffer_size(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_ttl_v4(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_ttl_v4(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_loop_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_loop_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_multicast_hops_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_multicast_hops_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_set_only_v6(h: u64, v: i64) -> i32
+@extern sa_std_net_udp_only_v6(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 67305985 as i64
+    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_set_ttl(h, 77)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_udp_try_clone(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_ttl(h2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_ttl(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_take_error(h2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 11
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|} in
+     panb1_count t "sa_std_net_udp_set_broadcast:" = 2 && panb1_count t "sa_std_net_udp_broadcast:" = 1 && panb1_count t "sa_std_net_udp_set_ttl:" = 2 && panb1_count t "sa_std_net_udp_ttl:" = 1 && panb1_count t "sa_std_net_udp_set_multicast_if_v4:" = 1 && panb1_count t "sa_std_net_udp_multicast_if_v4:" = 1 && panb1_count t "sa_std_net_udp_set_multicast_if_v6:" = 1 && panb1_count t "sa_std_net_udp_multicast_if_v6:" = 1 && panb1_count t "sa_std_net_udp_take_error:" = 1 && panb1_count t "sa_std_net_udp_join_multicast_v4:" = 1 && panb1_count t ".Lnu2_optset_done_" = 22 && panb1_count t ".Lnu2_te_miss:" = 1 && panb1_count t "call .Lnu1_udp" = 14 && panb1_count t "call .Lnl1_opt_set" = 16 && panb1_count t "call .Lnl1_opt_get" = 16 && panb1_count t "sa_nl1_opts: .skip 786432" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
