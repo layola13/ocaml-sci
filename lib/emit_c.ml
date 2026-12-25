@@ -35952,6 +35952,8 @@ static SA_UNUSED int32_t sa_cx_fs_watch_create(void *out) {
 }
 static SA_UNUSED int32_t sa_cx_fd_dup_raw(int64_t fdnum,
                                           void *out) {
+  /* fd1 (92426): null out is the interp loud store */
+  if (!out) sa_cx_fs_loud_store();
   int64_t fd = sa_cx_fs_i63(fdnum);
   int fd2;
   sa_cx_pidfd_ent *pf;
@@ -35974,6 +35976,7 @@ static SA_UNUSED int32_t sa_cx_fd_dup_raw(int64_t fdnum,
 }
 static SA_UNUSED int32_t sa_cx_fd_from_raw(int64_t fdnum,
                                            void *out) {
+  if (!out) sa_cx_fs_loud_store();
   int64_t fd = sa_cx_fs_i63(fdnum);
   uint64_t h;
   sa_cx_pidfd_ent *pf;
@@ -35991,6 +35994,7 @@ static SA_UNUSED int32_t sa_cx_fd_from_raw(int64_t fdnum,
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fd_into_raw(int64_t h, void *out) {
+  if (!out) sa_cx_fs_loud_store();
   sa_cx_fs_ent *e;
   sa_cx_pidfd_ent *pf;
   int fd;
@@ -36020,6 +36024,7 @@ static SA_UNUSED int32_t sa_cx_fd_into_raw(int64_t h, void *out) {
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fd_as_raw(int64_t h, void *out) {
+  if (!out) sa_cx_fs_loud_store();
   sa_cx_fs_ent *e;
   sa_cx_pidfd_ent *pf;
   if (out) sa_cx_slot32(out, -1);
@@ -36049,6 +36054,7 @@ static SA_UNUSED int32_t sa_cx_fd_close_raw(int64_t fdnum) {
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fd_dup(int64_t h, void *out) {
+  if (!out) sa_cx_fs_loud_store();
   sa_cx_fs_ent *e;
   sa_cx_net_fd_ent *ne;
   int fd2;
@@ -36067,7 +36073,8 @@ static SA_UNUSED int32_t sa_cx_fd_is_terminal(int64_t h,
                                               void *out) {
   sa_cx_fs_ent *e = sa_cx_fs_find(h);
   if (!e) return 2;
-  if (out) sa_cx_slot64(out, SA_CX_FS_ISATTY(e->fd) ? 1 : 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, SA_CX_FS_ISATTY(e->fd) ? 1 : 0);
   return 0;
 }
 /* std_net+net_plain segment four core helpers (IO backbone
@@ -37473,8 +37480,8 @@ static SA_UNUSED int32_t sa_cx_proc_wait_common(sa_cx_proc_ent *e,
 #else
   int raw = sa_cx_proc_do_wait(e);
   if (raw < 0) return sa_cx_fs_err();
-  if (out)
-    sa_cx_slot32(out, raw_mode ? raw : sa_cx_proc_exit_code(raw));
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot32(out, raw_mode ? raw : sa_cx_proc_exit_code(raw));
   return 0;
 #endif
 }
@@ -37487,8 +37494,10 @@ static SA_UNUSED int32_t sa_cx_proc_try_wait_common(
   int raw = 0;
   int r = sa_cx_proc_try_wait(e, &raw);
   if (r < 0) return sa_cx_fs_err();
-  if (ready) sa_cx_slot32(ready, r ? 1 : 0);
-  if (r && out)
+  if (!ready) sa_cx_fs_loud_store();
+  sa_cx_slot32(ready, r ? 1 : 0);
+  if (r && !out) sa_cx_fs_loud_store();
+  if (r)
     sa_cx_slot32(out, raw_mode ? raw : sa_cx_proc_exit_code(raw));
   return 0;
 #endif
