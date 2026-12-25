@@ -665,3 +665,27 @@ manifest of units removed from the project) is not pruned,
 so their keys stay reachable; 100-unit seed RSS and the
 expert's exact 1MB/unit-round edit shape not re-measured
 on this shared box.
+
+## all100 fixed-input gate (2026-12-25, expert validation record)
+
+Expert checked db072a1 (pre-generator) and correctly found no
+reusable 100-unit gradient generator/fixed inputs in-repo; the
+synthetic gate added in 83fb033 closed the existence gap but used
+same-length immediate edits only (patch best case) with unpinned
+inputs and no CI wiring.  tools/defcache_gradient.py now:
+deterministic pinned-seed corpus (100 modules, varied sizes,
+const/@export/small-callee/chain), aggregate input SHA-256 pins
+per state (seed 991a5cb4..., k=100 7b2cc0f2...; generator change
+fails loudly), per-unit inputs-<state>.tsv audit manifest, six
+change kinds cycling (same-length imm, length-changing imm,
+const, @export body, small-callee body, added definition),
+cache-on vs fresh empty-cache byte gate at k=1/10/50/100,
+tamper-one-byte restore + safe stat-skip phase, and a reported
+(not gated) default build-asm identity count -- 0/100 here, the
+const-COMDAT regime difference, not an equivalence verdict.
+Wired as the defcache_all100 job in bear-ci (7 matrix jobs).
+Local run: seed 1.45s hot 0.03s k=1 0.08s k=10 0.13s
+k=50 0.43s k=100 0.97s, 100/100 byte-identical every k,
+tamper restored.  Synthetic corpus only: real-unit k=100
+4.10-4.40s / 3s target and default-regime equivalence remain
+open, opt-in unchanged.

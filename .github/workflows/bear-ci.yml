@@ -4,6 +4,7 @@
 #   test_sci shard 0..3  (TEST_SCI_SHARD=i/4, top-level test functions)
 #   def_cache_test       (definition-level incremental cache)
 #   obj_encode_test      (direct .o encoder)
+#   defcache_all100      (fixed-input gradient gate, tools/defcache_gradient.py)
 # Local default is unchanged: without TEST_SCI_SHARD, test_sci runs all.
 name: bear-ci
 
@@ -46,6 +47,9 @@ jobs:
           - suite: obj_encode_test
             shard: ""
             exe: obj_encode_test
+          - suite: defcache_all100
+            shard: ""
+            exe: defcache_all100
     steps:
       - uses: actions/checkout@v4
       - name: Install runtime libraries (best effort)
@@ -68,7 +72,11 @@ jobs:
           set -o pipefail
           if [ -z "$TEST_SCI_SHARD" ]; then unset TEST_SCI_SHARD; fi
           rc=0
-          ./_build/default/test/${{ matrix.exe }}.exe > test-output.log 2>&1 || rc=$?
+          if [ "${{ matrix.suite }}" = "defcache_all100" ]; then
+            python3 tools/defcache_gradient.py --work /tmp/defcache-gradient-ci > test-output.log 2>&1 || rc=$?
+          else
+            ./_build/default/test/${{ matrix.exe }}.exe > test-output.log 2>&1 || rc=$?
+          fi
           cat test-output.log
           grep '^FAIL' test-output.log | while IFS= read -r line; do
             echo "::error::$line"
