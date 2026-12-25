@@ -433,7 +433,27 @@ let test_frontend () =
   expect_run "ref scalar param writeback (unit 21 S2)"
     "fn f(&x: i32) -> i32 { x = 42; return x; } \
      fn main() -> i32 { let x = 1; let r = f(&x); return x + r; }"
-    84
+    84;
+  expect_run "andmut param writeback (frontend only, SA unchanged)"
+    "fn f(r: &mut i32) -> i32 { *r = *r + 1; return *r; } \
+     fn main() -> i32 { let x = 41; let y = f(&mut x); return x + y - 42; }"
+    42;
+  expect_run "andmut local borrow, let stays mutable"
+    "fn main() -> i32 { let x = 40; x = x + 1; let r = &mut x; \
+     *r = *r + 1; return *r; }"
+    42;
+  expect_sla_error "reject double andmut"
+    "fn main() -> i32 { let x = 1; let a = &mut x; let b = &mut x; \
+     return *a + *b; }"
+    "BorrowConflict";
+  expect_sla_error "reject shared plus andmut"
+    "fn main() -> i32 { let x = 1; let a = &x; let b = &mut x; \
+     return *a + *b; }"
+    "BorrowConflict";
+  expect_sla_error "reject frozen original during andmut"
+    "fn main() -> i32 { let x = 1; let a = &mut x; let y = x + 1; \
+     return *a + y; }"
+    "frozen"
 
 (* ------------------------------------------------------------------ *)
 (* Unit 4: @import resolution and format println                      *)

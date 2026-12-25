@@ -193,7 +193,7 @@ let derive_marker_method = function
 
 let rec ty_mentions_ty_var = function
   | Ty_var _ -> true
-  | Array_ty (t, _) | Vec_ty t | Iter_ty t | Slice_ty t | Ref_ty t
+  | Array_ty (t, _) | Vec_ty t | Iter_ty t | Slice_ty t | Ref_ty t | Mut_ref_ty t
   | Box_ty t | Refcell_ty t -> ty_mentions_ty_var t
   | Closure_ty (ps, r) ->
       List.exists ty_mentions_ty_var ps || ty_mentions_ty_var r
@@ -454,6 +454,7 @@ let rec resolve_ty ctx subst span ty =
   | Refcell_ty t -> Refcell_ty (resolve_ty ctx subst span t)
   | Slice_ty t -> Slice_ty (resolve_ty ctx subst span t)
   | Ref_ty t -> Ref_ty (resolve_ty ctx subst span t)
+  | Mut_ref_ty t -> Mut_ref_ty (resolve_ty ctx subst span t)
   | Iter_ty t -> Iter_ty (resolve_ty ctx subst span t)
   | Closure_ty (ps, r) ->
       Closure_ty
@@ -667,7 +668,7 @@ let rec ov_ty_tag = function
   | Box_ty elem -> "u3Box_" ^ ov_ty_tag elem
   | Refcell_ty elem -> "u7RefCell_" ^ ov_ty_tag elem
   | Slice_ty elem -> "s_" ^ ov_ty_tag elem
-  | Ref_ty elem -> "r_" ^ ov_ty_tag elem
+  | Ref_ty elem | Mut_ref_ty elem -> "r_" ^ ov_ty_tag elem
   | Iter_ty elem -> "u4Iter_" ^ ov_ty_tag elem
   | Map_ty (kind, key) ->
       let base = match kind with Hash -> "u7HashMap" | Btree -> "u8BTreeMap" in
@@ -726,7 +727,7 @@ let rec ov_ty_name = function
   | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (ov_ty_name t)
   | Iter_ty t -> Printf.sprintf "Iter<%s>" (ov_ty_name t)
   | Slice_ty t -> Printf.sprintf "&[%s]" (ov_ty_name t)
-  | Ref_ty t -> Printf.sprintf "&%s" (ov_ty_name t)
+  | Ref_ty t | Mut_ref_ty t -> Printf.sprintf "&%s" (ov_ty_name t)
   | Map_ty (Hash, _) -> "HashMap<...>"
   | Map_ty (Btree, _) -> "BTreeMap<...>"
   | Set_ty (Hash, _) -> "HashSet<...>"
@@ -953,7 +954,7 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Deref e' ->
       (match infer_ty ctx subst env e' with
        | Some (Box_ty elem) | Some (Refcell_ty elem)
-       | Some (Ref_ty elem) -> Some elem
+       | Some (Ref_ty elem) | Some (Mut_ref_ty elem) -> Some elem
        | Some Raw_ptr -> None
        | t -> t)
   | Try e' ->
@@ -969,7 +970,7 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
                  | Some (ok_ty, _) -> Some ok_ty
                  | None -> None))
        | None -> None)
-  | Ref e' ->
+  | Ref e' | Ref_mut e' ->
       (match infer_ty ctx subst env e' with
        | Some t -> Some (Ref_ty t)
        | None -> None)
@@ -1155,7 +1156,7 @@ and infer_method_ty ctx subst env _e recv mname args =
             | "unwrap_or_default" -> Some payload
             | "copied" ->
                 (match payload with
-                 | Ref_ty elem -> Some (Enum_ty (register_opt ctx elem))
+                 | Ref_ty elem | Mut_ref_ty elem -> Some (Enum_ty (register_opt ctx elem))
                  | _ -> Some ty)
             | "map" ->
                 (match args with
@@ -1549,7 +1550,7 @@ and ty_name_of = function
   | Box_ty t -> Printf.sprintf "Box<%s>" (ty_name_of t)
   | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (ty_name_of t)
   | Slice_ty t -> Printf.sprintf "&[%s]" (ty_name_of t)
-  | Ref_ty t -> Printf.sprintf "&%s" (ty_name_of t)
+  | Ref_ty t | Mut_ref_ty t -> Printf.sprintf "&%s" (ty_name_of t)
   | Iter_ty t -> Printf.sprintf "Iter<%s>" (ty_name_of t)
   | Map_ty _ -> "HashMap<...>"
   | Set_ty _ -> "HashSet<...>"
@@ -2047,6 +2048,8 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
       mk (Try (rewrite_expr ctx subst env ~expected:None e'))
   | Ref e' ->
       mk (Ref (rewrite_expr ctx subst env ~expected:None e'))
+  | Ref_mut e' ->
+      mk (Ref_mut (rewrite_expr ctx subst env ~expected:None e'))
   | Cast (e', ty) ->
       mk
         (Cast

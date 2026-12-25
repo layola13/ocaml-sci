@@ -84,6 +84,12 @@ type ty =
          S2); parameter parsing unwraps it into a [pref]
          parameter, so it never reaches lowering as a value
          type. *)
+  | Mut_ref_ty of ty
+      (* exclusive borrow type [&mut T] (2026-12-25, user
+         decision: &mut enters the SLA frontend only, SA is
+         not extended).  Lowers to the same SA borrow/pointer
+         representation as [&T]; exclusivity is checked in
+         the frontend (sla_lower active_borrows) only. *)
   | Box_ty of ty
       (* heap box [Box<T>] (unit 21 S2a2): an owning single
          [alloc] block whose payload sits at offset +0 (the
@@ -155,6 +161,11 @@ and expr_desc =
          address of a place, passed to a [&] parameter or an
          extern out-parameter; the callee's writes through it
          are caller-visible and the place is not consumed. *)
+  | Ref_mut of expr
+      (* [&mut place] exclusive borrow (2026-12-25): same SA
+         representation as [Ref]; the frontend rejects a
+         second live borrow (shared or mutable) of an
+         overlapping place in the same scope. *)
   | Borrow of expr
       (* [^place] borrow argument (unit 11); only supported
          in call-argument position against a [^] parameter.
@@ -461,6 +472,7 @@ let rec ty_mangle = function
   | Box_ty elem -> "box_" ^ ty_mangle elem
   | Refcell_ty elem -> "refcell_" ^ ty_mangle elem
   | Ref_ty elem -> "ref_" ^ ty_mangle elem
+  | Mut_ref_ty elem -> "mutref_" ^ ty_mangle elem
   | Iter_ty elem -> "iter_" ^ ty_mangle elem
   | Map_ty (kind, key) ->
       (match kind with Hash -> "hashmap" | Btree -> "btreemap")
@@ -543,7 +555,7 @@ let rec ty_encode = function
                (match kind with Hash -> "h" | Btree -> "b")
                (match k with Str_key -> "s" | I32_key -> "i"))
       | None -> None)
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> None
+  | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ -> None
 
 let ty_decode (s : string) : ty option =
   let n = String.length s in

@@ -392,6 +392,9 @@ and parse_ty_primary ?(sugar_ok = true) st =
   | Sla_lexer.Symbol Sla_lexer.Ampersand ->
       advance st;
       (match kind st with
+       | Sla_lexer.Keyword "mut" ->
+           advance st;
+           Mut_ref_ty (parse_ty ~sugar_ok st)
        | Sla_lexer.Symbol Sla_lexer.L_bracket ->
            (* Slice type [&[T]] / [&[T][owner]] (unit 21 S2),
               or reference-to-array [&[T; N]] (S4c app bodies:
@@ -587,7 +590,11 @@ and parse_unary st =
          is a unary expression so [&*p] / [&**b] nest
          (unit 21 S3a L5). *)
       advance st;
-      { edesc = Ref (parse_unary st); espan = sp }
+      (match kind st with
+       | Sla_lexer.Keyword "mut" ->
+           advance st;
+           { edesc = Ref_mut (parse_unary st); espan = sp }
+       | _ -> { edesc = Ref (parse_unary st); espan = sp })
   | Sla_lexer.Symbol Sla_lexer.Asterisk ->
       (* [*e] dereference (unit 21 S3a L5): binds tighter
          than every binary operator and looser than postfix,
@@ -1794,7 +1801,7 @@ and parse_for st =
       ignore (accept_sym st Sla_lexer.Semicolon);
       let rec unwrap e =
         match e.edesc with
-        | Ref inner -> unwrap inner
+        | Ref inner | Ref_mut inner -> unwrap inner
         | Method_call (recv, ("iter" | "into_iter"), []) ->
             unwrap recv
         | _ -> e
@@ -1898,6 +1905,7 @@ let parse_param_list st =
                   let (pty, pref) =
                     match pty with
                     | Ref_ty t -> (t, true)
+                    | Mut_ref_ty t -> (t, true)
                     | t -> (t, pref0)
                   in
                   params := { pname; pty; pborrow; pref } :: !params;
@@ -3001,6 +3009,7 @@ let desugar_defers (prog : program) : program =
       | Field (t, f) -> Field (c t, f)
       | Cast (a, ty) -> Cast (c a, ty)
       | Ref a -> Ref (c a)
+      | Ref_mut a -> Ref_mut (c a)
       | Borrow a -> Borrow (c a)
       | Deref a -> Deref (c a)
       | Try a -> Try (c a)
@@ -3177,6 +3186,7 @@ let desugar_defers (prog : program) : program =
       | Field (t, f) -> Field (pe t, f)
       | Cast (a, ty) -> Cast (pe a, ty)
       | Ref a -> Ref (pe a)
+      | Ref_mut a -> Ref_mut (pe a)
       | Borrow a -> Borrow (pe a)
       | Deref a -> Deref (pe a)
       | Try a -> Try (pe a)

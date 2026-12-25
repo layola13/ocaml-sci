@@ -96,7 +96,7 @@ let rec supported ctx derive ty =
        | Some I32_key -> kind = Hash
        | Some Str_key -> true
        | None -> false)
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> false
+  | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ -> false
 
 (* The collection key type of a map/set field type;
    [supported] has already rejected unresolved and B-tree
@@ -281,7 +281,7 @@ let rec gen_eq g ty a b : stmt list * expr =
           stmt g (While (lt_len g i a, body)) ]
       in
       (stmts, ident g ok)
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ ->
+  | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ ->
       (* rejected by [supported] before synthesis *)
       ([], expr g (Bool_lit false))
 
@@ -498,7 +498,7 @@ let rec gen_debug g ty a : expr =
         :: g.helpers;
       format_call g "{{{}"
         [ expr g (Assoc_call (g.self_name, helper, [ a; int_lit g 0 ])) ]
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> format_call g "{}" [ a ]
+  | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ -> format_call g "{}" [ a ]
 
 (* Debug rendering in a [format] hole: primitives and strings
    pass through directly (the pre-container shape), aggregates
@@ -744,7 +744,7 @@ let rec gen_hash g ty a : stmt list * expr =
           stmt g (While (lt_len g i a, body)) ]
       in
       (stmts, ident g acc)
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> ([], int_lit g 0)
+  | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ -> ([], int_lit g 0)
 
 (* ---- default ---- *)
 
@@ -781,7 +781,7 @@ let rec gen_default g ty : expr =
   | (Map_ty _ | Set_ty _) as ty ->
       expr g (Assoc_call (coll_name ty, "new", []))
   | Slice_ty _ -> expr g (Call ("__derive_empty_slice", []))
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> int_lit g 0
+  | Iter_ty _ | Ref_ty _ | Mut_ref_ty _ | Closure_ty _ -> int_lit g 0
 
 (* ---- struct / enum synthesis ---- *)
 

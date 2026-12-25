@@ -314,7 +314,7 @@ type ctx = {
      a borrow's scope is its lexical block (the referee's
      B2 control rejects a direct write after an unused
      borrow, so liveness is lexical, not last-use). *)
-  mutable active_borrows : (string * string * int) list;
+  mutable active_borrows : (string * string * int * bool) list; (* name, origin, group, is_mut (&mut, 2026-12-25) *)
   mutable borrow_group_counter : int;
   (* unit 21 S4b-2 (borrow-origin diagnostics, referee
      E_res): view bindings currently in scope as (binding,
@@ -725,7 +725,7 @@ let rec ty_name = function
   | Box_ty elem -> "Box<" ^ ty_name elem ^ ">"
   | Refcell_ty elem -> "RefCell<" ^ ty_name elem ^ ">"
   | Slice_ty elem -> "&[" ^ ty_name elem ^ "]"
-  | Ref_ty elem -> "&" ^ ty_name elem
+  | Ref_ty elem | Mut_ref_ty elem -> "&" ^ ty_name elem
   | Iter_ty elem -> "Iter<" ^ ty_name elem ^ ">"
   | Map_ty (kind, key) ->
       coll_kind_name true kind ^ "<" ^ coll_key_name !key ^ ", i32>"
@@ -785,7 +785,7 @@ let rec box_check_elem span elem =
    parsing, so lowering normalises again at its boundaries. *)
 let norm_param (p : param) : param =
   match p.pty with
-  | Ref_ty t -> { p with pty = t; pref = true }
+  | Ref_ty t | Mut_ref_ty t -> { p with pty = t; pref = true }
   | _ -> p
 
 (* Slice element types in this subset (unit 21 slice S2):
@@ -823,7 +823,7 @@ let check_slice_elem_with span ~declared elem =
       err span
         "slices of slices are not in the sla unit 21 subset \
          (nested slice views are a later slice)"
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err span
         "slices of references are not in the sla unit 21 subset \
          (references cannot be stored)"
@@ -942,7 +942,7 @@ let check_array_elem_ty span elem =
       (* An array of slice views: each slot is the 16-byte
          (ptr, len) pair, like a string element. *)
       check_slice_elem_with span ~declared:(fun _ -> true) inner
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err span
         "arrays of references are not in the sla unit 21 subset \
          (references cannot be stored)"
@@ -1002,7 +1002,7 @@ let scalar_size_align span ty : int * int =
          pair slot, like a string field *)
       check_slice_elem_with span ~declared:(fun _ -> true) elem;
       (16, 8)
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err span
         "reference fields are not in the sla unit 21 subset \
          (references cannot be stored)"
@@ -1117,7 +1117,7 @@ let build_layouts (prog : program) :
           ~declared:(fun name ->
              Hashtbl.mem sdecls name || Hashtbl.mem edecls name)
           inner
-    | Ref_ty _ ->
+    | Ref_ty _ | Mut_ref_ty _ ->
         err span
           "Vec of references is not in the sla unit 21 subset \
            (references cannot be stored)"
@@ -1171,7 +1171,7 @@ let build_layouts (prog : program) :
              Hashtbl.mem sdecls name || Hashtbl.mem edecls name)
           elem;
         (16, 8)
-    | Ref_ty _ ->
+    | Ref_ty _ | Mut_ref_ty _ ->
         err span
           "reference values have no storage layout in sla unit \
            21 (references cannot be struct/enum fields)"
@@ -2939,7 +2939,7 @@ and static_ty ctx env (e : expr) : ty option =
   | Deref e' ->
       (match static_ty ctx env e' with
        | Some (Box_ty elem) | Some (Refcell_ty elem)
-       | Some (Ref_ty elem) -> Some elem
+       | Some (Ref_ty elem) | Some (Mut_ref_ty elem) -> Some elem
        | Some Raw_ptr -> None
        | t -> t)
   | Try e' ->
@@ -2962,7 +2962,7 @@ and static_ty ctx env (e : expr) : ty option =
                  | _ -> None)
             | None -> None)
        | _ -> None)
-  | Ref e' ->
+  | Ref e' | Ref_mut e' ->
       (match static_ty ctx env e' with
        | Some t -> Some (Ref_ty t)
        | None -> None)
@@ -3046,7 +3046,7 @@ and static_ty ctx env (e : expr) : ty option =
                  | Some (Enum_ty tname)
                    when opt_payload_ty ctx tname <> None ->
                      (match Option.get (opt_payload_ty ctx tname) with
-                      | Ref_ty elem -> Some elem
+                      | Ref_ty elem | Mut_ref_ty elem -> Some elem
                       | payload -> Some payload)
                  | _ -> None))
        | Method_call (mrecv, "remove", [ _ ]),
@@ -3089,7 +3089,7 @@ and static_ty ctx env (e : expr) : ty option =
             | "unwrap_or_default" -> Some payload
             | "copied" ->
                 (match payload with
-                 | Ref_ty elem -> Some (Enum_ty (opt_enum_name elem))
+                 | Ref_ty elem | Mut_ref_ty elem -> Some (Enum_ty (opt_enum_name elem))
                  | _ -> Some (Enum_ty tname))
             | "map" ->
                 (match e.edesc with
@@ -3142,7 +3142,7 @@ and static_ty ctx env (e : expr) : ty option =
            (match mname with
             | "len" -> Some (Prim Sa_types.U64)
             | _ -> None)
-       | Some (Ref_ty elem) ->
+       | Some (Ref_ty elem) | Some (Mut_ref_ty elem) ->
            (match mname with
             | "add" | "sub" -> Some (Ref_ty elem)
             | _ -> None)
@@ -3430,7 +3430,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
         shadowed
   and walk_expr shadowed (e : expr) =
     match e.edesc with
-    | Borrow inner | Ref inner ->
+    | Borrow inner | Ref inner | Ref_mut inner ->
         (match macro_root_ident inner with
          | Some n -> mark_place shadowed n
          | None -> ());
@@ -3891,7 +3891,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
       | Binary (_, a, b) ->
           let (st, falls) = walk_expr breaks shadowed st a in
           seq st falls (fun st -> walk_expr breaks shadowed st b)
-      | Unary (_, e') | Cast (e', _) | Ref e' | Deref e' ->
+      | Unary (_, e') | Cast (e', _) | Ref e' | Ref_mut e' | Deref e' ->
           walk_expr breaks shadowed st e'
       | Field (b, _) -> walk_expr breaks shadowed st b
       | Index (t, i) ->
@@ -4094,6 +4094,7 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
                  cases ))
     | Cast (e', ty) -> mk (Cast (subst_expr env e', ty))
     | Ref e' -> mk (Ref (subst_expr env e'))
+    | Ref_mut e' -> mk (Ref_mut (subst_expr env e'))
     | Borrow e' -> mk (Borrow (subst_expr env e'))
     | Deref e' -> mk (Deref (subst_expr env e'))
     | Try e' -> mk (Try (subst_expr env e'))
@@ -4211,7 +4212,7 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
 let rec mw_root_of_expr (e : expr) : string option =
   match e.edesc with
   | Ident n -> Some n
-  | Field (b, _) | Index (b, _) | Deref b | Ref b | Borrow b | Try b ->
+  | Field (b, _) | Index (b, _) | Deref b | Ref b | Ref_mut b | Borrow b | Try b ->
       mw_root_of_expr b
   | _ -> None
 
@@ -4296,7 +4297,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
                List.iter
                  (fun arg ->
                     match arg.edesc with
-                    | Ref inner | Borrow inner ->
+                    | Ref inner | Ref_mut inner | Borrow inner ->
                         if root_is_target shadow inner then found := true
                     | _ -> ())
                  args);
@@ -4332,7 +4333,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
       | Binary (_, a, b) ->
           scan_expr shadow a;
           scan_expr shadow b
-      | Unary (_, a) | Cast (a, _) | Ref a | Borrow a | Deref a | Try a
+      | Unary (_, a) | Cast (a, _) | Ref a | Ref_mut a | Borrow a | Deref a | Try a
       | Some_ctor a | Ok_ctor a | Err_ctor a ->
           scan_expr shadow a
       | Index (a, i) ->
@@ -4362,7 +4363,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
            | Let (name, _, v) ->
                scan_expr !shadow v;
                (match v.edesc with
-                | Ref inner | Borrow inner ->
+                | Ref inner | Ref_mut inner | Borrow inner ->
                     if root_is_target !shadow inner then
                       aliases := name :: !aliases
                 | Ident n ->
@@ -4536,7 +4537,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
     | Binary (_, a, b) ->
         scan_expr shadow a;
         scan_expr shadow b
-    | Unary (_, a) | Cast (a, _) | Ref a | Borrow a | Deref a | Try a
+    | Unary (_, a) | Cast (a, _) | Ref a | Ref_mut a | Borrow a | Deref a | Try a
     | Some_ctor a | Ok_ctor a | Err_ctor a ->
         scan_expr shadow a
     | Index (a, i) ->
@@ -4565,7 +4566,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
         scan_expr shadow v;
         (match v.edesc with
          | Ident src -> aliases := (name, src) :: !aliases
-         | Ref inner | Borrow inner ->
+         | Ref inner | Ref_mut inner | Borrow inner ->
              (match root_name inner with
               | Some src -> aliases := (name, src) :: !aliases
               | None -> ())
@@ -4621,9 +4622,9 @@ let borrow_written_through ctx (name : string) : bool =
 let resolve_borrow_place ctx (place : string) : string =
   let root = place_root place in
   match
-    List.find_opt (fun (v, _, _) -> v = root) ctx.active_borrows
+    List.find_opt (fun (v, _, _, _) -> v = root) ctx.active_borrows
   with
-  | Some (_, origin, _) ->
+  | Some (_, origin, _, _) ->
       origin
       ^ String.sub place (String.length root)
           (String.length place - String.length root)
@@ -4631,9 +4632,9 @@ let resolve_borrow_place ctx (place : string) : string =
 
 let borrow_group_of ctx (name : string) : int option =
   match
-    List.find_opt (fun (v, _, _) -> v = name) ctx.active_borrows
+    List.find_opt (fun (v, _, _, _) -> v = name) ctx.active_borrows
   with
-  | Some (_, _, g) -> Some g
+  | Some (_, _, g, _) -> Some g
   | None -> None
 
 let places_overlap a b = place_is_prefix a b || place_is_prefix b a
@@ -4647,7 +4648,7 @@ let rec place_root_of_expr (e : expr) : string option =
   | Ident name -> Some name
   | Field (base, _) -> place_root_of_expr base
   | Index (target, _) -> place_root_of_expr target
-  | Deref inner | Ref inner | Borrow inner -> place_root_of_expr inner
+  | Deref inner | Ref inner | Ref_mut inner | Borrow inner -> place_root_of_expr inner
   | _ -> None
 
 (* The origin root of a view-producing expression: a view
@@ -4828,12 +4829,12 @@ let is_handle_newtype_ty ctx span (ty : ty) : bool =
    overlapping place when either side is written through in
    its block.  [parent_group] exempts the reborrow parent. *)
 let check_new_local_borrow ctx span (name : string) (origin : string)
-    (parent_group : int option) : unit =
+    (parent_group : int option) (is_mut : bool) : unit =
   let w_new = borrow_written_through ctx name in
   List.iter
-    (fun (v, oplace, g) ->
+    (fun (v, oplace, g, v_mut) ->
        if Some g <> parent_group && places_overlap origin oplace
-          && (w_new || borrow_written_through ctx v)
+          && (is_mut || v_mut || w_new || borrow_written_through ctx v)
        then
          err span
            (Printf.sprintf
@@ -4852,7 +4853,7 @@ let check_new_local_borrow ctx span (name : string) (origin : string)
 let check_write_against_borrows ctx span (place : string)
     (through_group : int option) : unit =
   List.iter
-    (fun (v, oplace, g) ->
+    (fun (v, oplace, g, _v_mut) ->
        if Some g <> through_group && places_overlap place oplace then
          err span
            (Printf.sprintf
@@ -4863,6 +4864,23 @@ let check_write_against_borrows ctx span (place : string)
                write a disjoint field or end the borrow's \
                scope first)"
               place oplace v))
+    ctx.active_borrows
+
+(* &mut freeze (2026-12-25): while an exclusive borrow is live
+   in scope, reading the borrowed place through its original
+   binding is rejected; the borrow binding itself stays
+   usable.  Scope exit restores active_borrows, so the
+   original binding thaws automatically.  let mutability is
+   orthogonal: assignment/rebind is governed by
+   check_write_against_borrows, aliasing exclusivity here. *)
+let check_mut_borrow_frozen ctx span (name : string) : unit =
+  List.iter
+    (fun (v, oplace, _g, v_mut) ->
+       if v_mut && v <> name && place_root oplace = name then
+         err span
+           (Printf.sprintf
+              "borrow conflict (error.BorrowConflict: '%s' is                frozen while exclusive borrow '%s' of '%s' is                live — use the borrow, or end its scope first)"
+              name v oplace))
     ctx.active_borrows
 
 let rec refcell_payload_size ctx span (elem : ty) : int =
@@ -4936,7 +4954,7 @@ and deref_pointer ctx env (e : expr) : string * ty option =
       let (addr, pointee) = deref_pointer ctx env inner in
       (match pointee with
        | Some (Box_ty elem) | Some (Refcell_ty elem)
-       | Some (Ref_ty elem) ->
+       | Some (Ref_ty elem) | Some (Mut_ref_ty elem) ->
            let r = fresh_reg ctx in
            emit ctx ((r) ^ " = load " ^ (addr) ^ "+0 as ptr");
            (r, Some elem)
@@ -4958,7 +4976,7 @@ and deref_pointer ctx env (e : expr) : string * ty option =
   | Borrow inner ->
       let (opnd, ty) = lower_borrow_move ctx env e inner in
       pointer_of_value ctx e.espan opnd ty
-  | Ref place -> 
+  | Ref place | Ref_mut place -> 
       let (addr, pointee) = ref_value_addr ctx env place in
       (addr, Some pointee)
   | _ ->
@@ -4968,7 +4986,7 @@ and deref_pointer ctx env (e : expr) : string * ty option =
 and pointer_of_value ctx span (opnd : operand) (ty : ty)
     : string * ty option =
   match ty with
-  | Box_ty elem | Refcell_ty elem | Ref_ty elem ->
+  | Box_ty elem | Refcell_ty elem | Ref_ty elem | Mut_ref_ty elem ->
       let (base, _mat) = ptr_reg_of ctx opnd in
       (base, Some elem)
   | Raw_ptr ->
@@ -5156,7 +5174,7 @@ and lower_deref ctx env ~expected (e : expr) (inner : expr)
         in
         load_payload_at ctx e.espan addr 0 elem
       end
-  | Ref place ->
+  | Ref place | Ref_mut place ->
       (* [*&place] is the place's own value. *)
       lower_expr ctx env ~expected place
   | _ ->
@@ -5888,6 +5906,7 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
   | String_lit s -> (Imm (string_const ctx s), Prim Sa_types.Ptr)
   | Bool_lit b -> (Imm (if b then "1" else "0"), Prim Sa_types.I1)
   | Ident name ->
+      check_mut_borrow_frozen ctx e.espan name;
       check_view_read ctx e.espan name;
       (match List.assoc_opt name env with
        | Some (reg, ty, _pinned) ->
@@ -6070,6 +6089,11 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
          pointer at type [&pointee]. *)
       let (addr, pointee) = ref_value_addr ctx env place in
       (Reg addr, Ref_ty pointee)
+  | Ref_mut place ->
+      (* [&mut place] (2026-12-25): identical SA value to
+         [Ref]; only the frontend type/checker differ. *)
+      let (addr, pointee) = ref_value_addr ctx env place in
+      (Reg addr, Mut_ref_ty pointee)
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
   | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
       err e.espan "internal: generic construct was not monomorphized"
@@ -7161,7 +7185,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
                err e.espan
                  ("expected a slice value, got " ^ ((ty_name ty)))))
   | Call ("__str_slice", args) -> str_slice_pair ctx env e args
-  | Ref _ ->
+  | Ref _ | Ref_mut _ ->
       err e.espan
         "ref expressions (&x) are only supported as call \
          arguments against & parameters in sla unit 21"
@@ -8034,7 +8058,7 @@ and vec_check_elem ctx span elem =
       err span
         "Vec of Box/RefCell is not in the sla unit 21 subset \
          (Box/RefCell elements are a later slice)"
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err span
         "Vec of references is not in the sla unit 21 subset \
          (references cannot be stored)"
@@ -8061,7 +8085,7 @@ and vec_elem_stride ctx span elem =
   | Iter_ty _ -> err span "internal: vec stride of an iterator element"
   | Slice_ty _ -> 16 (* unit 21 slice S2: ptr+len pair slot *)
   | Box_ty _ | Refcell_ty _ -> err span "internal: vec stride of a Box/RefCell element"
-  | Ref_ty _ -> err span "internal: vec stride of a reference element"
+  | Ref_ty _ | Mut_ref_ty _ -> err span "internal: vec stride of a reference element"
   | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
 
 and vec_home_alloc ctx =
@@ -8135,7 +8159,7 @@ and vec_copy_elem ctx span dst src elem =
       emit ctx ((lv) ^ " = load " ^ (src) ^ "+8 as u64");
       emit ctx ("store " ^ (dst) ^ "+8, " ^ (lv) ^ " as u64")
   | Box_ty _ | Refcell_ty _ -> err span "internal: vec copy of a Box/RefCell element"
-  | Ref_ty _ -> err span "internal: vec copy of a reference element"
+  | Ref_ty _ | Mut_ref_ty _ -> err span "internal: vec copy of a reference element"
   | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
 
 (* Runtime element-copy loop: copy [n] elements of [elem] from
@@ -9266,7 +9290,7 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
       Hashtbl.replace ctx.str_lens result len_result;
       Hashtbl.replace ctx.str_durable result true;
       (Reg result, elem)
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err e.espan
         "Vec of references is not in the sla unit 21 subset \
          (references cannot be stored)"
@@ -9419,7 +9443,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
             ("store " ^ (addr) ^ "+0, " ^ (ptr) ^ " as ptr");
           emit ctx
             ("store " ^ (addr) ^ "+8, " ^ (len) ^ " as u64")
-    | Ref_ty _ ->
+    | Ref_ty _ | Mut_ref_ty _ ->
         err arg.espan
           "Vec of references is not in the sla unit 21 subset \
            (references cannot be stored)"
@@ -9658,7 +9682,7 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
         Some (aggregate_alloc ctx (aggregate_size ctx e.espan elem))
     | Vec_ty _ -> Some (vec_home_alloc ctx)
     | Slice_ty _ -> None (* pair result slots below *)
-    | Ref_ty _ ->
+    | Ref_ty _ | Mut_ref_ty _ ->
         err e.espan
           "Vec of references is not in the sla unit 21 subset \
            (references cannot be stored)"
@@ -9855,7 +9879,7 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
         Some (aggregate_alloc ctx (aggregate_size ctx e.espan elem))
     | Vec_ty _ -> Some (vec_home_alloc ctx)
     | Slice_ty _ -> None (* pair result slots below *)
-    | Ref_ty _ ->
+    | Ref_ty _ | Mut_ref_ty _ ->
         err e.espan
           "Vec of references is not in the sla unit 21 subset \
            (references cannot be stored)"
@@ -10690,7 +10714,7 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
       err span
         "Vec of Box/RefCell is not in the sla unit 21 subset \
          (Box/RefCell elements are a later slice)"
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err span
         "Vec of references is not in the sla unit 21 subset \
          (references cannot be stored)"
@@ -10780,7 +10804,7 @@ and is_str_view_ty ctx span = function
 and is_string_like ctx env (e : expr) =
   match e.edesc with
   | String_lit _ -> true
-  | Ref _ | Borrow _ -> false
+  | Ref _ | Ref_mut _ | Borrow _ -> false
   | _ -> (
       (* A String, a byte slice ([&[u8]] binding/field), or a
          substring/slice expression over bytes coerces to the
@@ -10945,7 +10969,7 @@ and ensure_ret_view ctx : unit =
           match e.edesc with
           | Ident n -> Some n
           | Field (base, _) | Index (base, _) | Deref base
-          | Ref base | Borrow base -> go base
+          | Ref base | Ref_mut base | Borrow base -> go base
           | _ -> None
         in
         go e
@@ -11075,7 +11099,7 @@ and ensure_ret_view ctx : unit =
             |> List.sort_uniq compare
         | Some_ctor inner | Ok_ctor inner | Err_ctor inner
         | Array_repeat (inner, _) | Field (inner, _)
-        | Try inner | Deref inner | Ref inner | Borrow inner ->
+        | Try inner | Deref inner | Ref inner | Ref_mut inner | Borrow inner ->
             expr_origins env inner
         | Array_lit elems ->
             List.concat_map (expr_origins env) elems
@@ -11235,7 +11259,7 @@ and arg_carried_origins ctx env (p : param option) (arg : expr)
     : string list =
   let arg =
     match arg.edesc with
-    | Ref inner | Borrow inner -> inner
+    | Ref inner | Ref_mut inner | Borrow inner -> inner
     | _ -> arg
   in
   let coerced =
@@ -11528,7 +11552,7 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
                | Some t -> aggregate_view_origins ctx env key t
                | None -> [])
             arms)
-  | Try inner | Deref inner | Ref inner | Borrow inner ->
+  | Try inner | Deref inner | Ref inner | Ref_mut inner | Borrow inner ->
       aggregate_view_origins ctx env key inner
   | _ -> []
 
@@ -12276,7 +12300,7 @@ and store_value_at ctx env span home off fty (value : expr) =
       let a = addr_of ctx home off in
       emit ctx ("store " ^ (a) ^ "+0, " ^ (ptr) ^ " as ptr");
       emit ctx ("store " ^ (a) ^ "+8, " ^ (len) ^ " as u64")
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err span
         "reference fields are not in the sla unit 21 subset \
          (references cannot be stored)"
@@ -12486,7 +12510,7 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
                 let (p, _l) = slice_pair_load ctx a in
                 Hashtbl.replace ctx.str_durable p true;
                 (Reg p, fty)
-            | Ref_ty _ ->
+            | Ref_ty _ | Mut_ref_ty _ ->
                 err e.espan
                   "reference fields are not in the sla unit 21 \
                    subset (references cannot be stored)"
@@ -12597,7 +12621,7 @@ and lower_arg ctx env (p : param) arg : string list =
      | Some place -> check_place_read ctx arg.espan place
      | None -> ());
   let p = norm_param p in
-  (* Ref arguments (unit 21 slice S2): a [&] parameter takes a
+  (* Ref arguments | Ref_mut arguments (unit 21 slice S2): a [&] parameter takes a
      [&place] argument, or a [&] parameter of the current
      function passed onward (its slot pointer travels
      unchanged, via [ref_place_addr]); a [&] argument against
@@ -12608,7 +12632,7 @@ and lower_arg ctx env (p : param) arg : string list =
   if p.pref then begin
     let inner =
       match arg.edesc with
-      | Ref inner -> inner
+      | Ref inner | Ref_mut inner -> inner
       | Ident name when Hashtbl.mem ctx.ref_params name -> arg
       | _ ->
           err arg.espan
@@ -12619,7 +12643,7 @@ and lower_arg ctx env (p : param) arg : string list =
     [ ref_place_addr ctx env p inner ]
   end else begin
     (match arg.edesc with
-     | Ref _
+     | Ref _ | Ref_mut _
        when p.pty <> Raw_ptr
             && (match p.pty with Slice_ty _ -> false | _ -> true) ->
          err arg.espan
@@ -12629,12 +12653,12 @@ and lower_arg ctx env (p : param) arg : string list =
      | _ -> ());
   match p.pty with
   | Ty_var _ | Generic_ty _ -> err arg.espan "internal: generic type was not monomorphized"
-  | Ref_ty _ -> err arg.espan "internal: ref type was not normalised"
+  | Ref_ty _ | Mut_ref_ty _ -> err arg.espan "internal: ref type was not normalised"
   | Slice_ty elem ->
       (* [&values] against a [&[T]] parameter: the ref spells
          the slice view of the owner place. *)
       let arg =
-        match arg.edesc with Ref inner -> inner | _ -> arg
+        match arg.edesc with Ref inner | Ref_mut inner -> inner | _ -> arg
       in
       let (ptr, len, eelem) = slice_pair ctx env arg in
       if eelem <> elem then
@@ -12736,7 +12760,7 @@ and lower_arg ctx env (p : param) arg : string list =
       [ borrow_text t; l ]
   | Raw_ptr ->
       (match arg.edesc with
-       | Ref inner ->
+       | Ref inner | Ref_mut inner ->
            (* [&place] for a plain [ptr] parameter (unit 21
               slice S4b-1 G4): the SA extern surface takes
               the place address; see [place_addr_as_ptr]. *)
@@ -12869,7 +12893,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
          if p.pref || p.pborrow then
            let inner =
              match arg.edesc with
-             | Ref inner | Borrow inner -> inner
+             | Ref inner | Ref_mut inner | Borrow inner -> inner
              | _ -> arg
            in
            place_of_expr inner
@@ -12890,7 +12914,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
          if p.pref || p.pborrow then
            let inner =
              match arg.edesc with
-             | Ref inner | Borrow inner -> inner
+             | Ref inner | Ref_mut inner | Borrow inner -> inner
              | _ -> arg
            in
            match place_of_expr inner with
@@ -12974,7 +12998,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
          if not p.pref then []
          else
            match arg.edesc with
-           | Ref inner -> (
+           | Ref inner | Ref_mut inner -> (
                match
                  (place_of_expr inner, static_ty ctx env inner)
                with
@@ -13635,7 +13659,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
          [Option<T>]; a plain copyable payload is the identity
          copy (fresh home, source untouched). *)
       (match payload with
-       | Ref_ty elem ->
+       | Ref_ty elem | Mut_ref_ty elem ->
            let rname = opt_enum_name elem in
            let rel = enum_layout ctx e.espan rname in
            let (_, rdisc, rfields, _) =
@@ -14674,7 +14698,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
               List.iter
                 (fun arg ->
                    match arg.edesc with
-                   | Ref inner -> (
+                   | Ref inner | Ref_mut inner -> (
                        match
                          ( place_of_expr inner,
                            static_ty ctx env inner )
@@ -14943,7 +14967,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
              (Printf.sprintf
                 "ptr/string has no method '%s' in the sla subset \
                  (len is modelled)" mname))
-  | Some (Ref_ty elem) ->
+  | Some (Ref_ty elem) | Some (Mut_ref_ty elem) ->
       (match (mname, args) with
        | ("add" | "sub"), [ karg ] ->
            let (opnd, _ty) = lower_expr ctx env ~expected:None recv in
@@ -15821,7 +15845,7 @@ and lower_raw_ptr_arg ctx env (a : expr) : operand =
          | Prim t when is_integer_ty t -> Some (Reg addr)
          | Array_ty _ -> Some (Reg addr)
          | _ -> None)
-    | Ref place ->
+    | Ref place | Ref_mut place ->
         (* [&arr] as a raw byte base (S4c app bodies:
            [PTR_BYTE_ADD(&arr, 0)] stages bytes through a
            stack array): the array home is the base. *)
@@ -16684,7 +16708,7 @@ and lower_macro_call ctx env ~expected (e : expr) (m : macro_decl) args =
          | Macro_place ->
              let place =
                match arg.edesc with
-               | Borrow inner | Ref inner -> inner
+               | Borrow inner | Ref inner | Ref_mut inner -> inner
                | Ident _ | Field _ | Index _ -> arg
                | Deref _ -> arg
                (* A dereference is a place (unit 21 S3b L4):
@@ -16764,7 +16788,7 @@ and lower_macro_call ctx env ~expected (e : expr) (m : macro_decl) args =
                     | Some (Prim t) when is_integer_ty t ->
                         Some (Prim t)
                     | _ -> None)
-               | Ref _ ->
+               | Ref _ | Ref_mut _ ->
                    (match static_ty ctx env arg with
                     | Some (Ref_ty (Prim t)) when is_integer_ty t ->
                         Some (Prim t)
@@ -16775,7 +16799,7 @@ and lower_macro_call ctx env ~expected (e : expr) (m : macro_decl) args =
               | Some pointee ->
                   let value =
                     match arg.edesc with
-                    | Ref _ -> arg
+                    | Ref _ | Ref_mut _ -> arg
                     | _ -> { edesc = Ref arg; espan = arg.espan }
                   in
                   temp_lets :=
@@ -17552,7 +17576,7 @@ and make_result_slot ctx span result_ty string_buf_size =
         "a branch producing a Box/RefCell is not in the sla \
          unit 21 subset (Box/RefCell branch results are a \
          later slice)"
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err span
         "a branch producing a reference is not in the sla \
          unit 21 subset (references cannot be stored)"
@@ -18075,7 +18099,7 @@ and bind_payload_field ctx env span home fty off bname =
       let (p, _l) = slice_pair_load ctx (addr_of ctx home off) in
       Hashtbl.replace ctx.str_durable p true;
       (bname, (p, fty, false)) :: env
-  | Ref_ty _ ->
+  | Ref_ty _ | Mut_ref_ty _ ->
       err span
         "reference payload fields are not in the sla unit 21 \
          subset (references cannot be stored)"
@@ -19308,29 +19332,36 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          ([&place] binding, a RefCell borrow handle, or a
          plain alias of a borrow) and reject it when it
          overlaps a live borrow with a write on either side *)
-      let register_new_borrow (place_expr : expr) =
+      let register_new_borrow (place_expr : expr) (is_mut : bool) =
         match place_of_expr place_expr with
         | Some place ->
             let parent_group = borrow_group_of ctx (place_root place) in
             let origin = resolve_borrow_place ctx place in
-            check_new_local_borrow ctx s.sspan name origin parent_group;
+            check_new_local_borrow ctx s.sspan name origin parent_group is_mut;
             ctx.borrow_group_counter <- ctx.borrow_group_counter + 1;
             ctx.active_borrows <-
-              (name, origin, ctx.borrow_group_counter)
+              (name, origin, ctx.borrow_group_counter, is_mut)
               :: ctx.active_borrows
         | None -> ()
       in
       (match value.edesc with
-       | Ref inner -> register_new_borrow inner
-       | Method_call (recv, ("borrow" | "borrow_mut"), []) -> (
+       | Ref inner -> register_new_borrow inner false
+       | Ref_mut inner -> register_new_borrow inner true
+       | Method_call (recv, ("borrow" | "borrow_mut" as m), []) -> (
            match ty with
-           | Ref_ty _ -> register_new_borrow recv
+           | Ref_ty _ | Mut_ref_ty _ ->
+               register_new_borrow recv (m = "borrow_mut")
            | _ -> ())
        | Ident src -> (
            match borrow_group_of ctx src with
            | Some g ->
                let origin = resolve_borrow_place ctx src in
-               ctx.active_borrows <- (name, origin, g) :: ctx.active_borrows
+               let src_mut =
+                 match List.find_opt (fun (v, _, _, _) -> v = src) ctx.active_borrows with
+                 | Some (_, _, _, m) -> m
+                 | None -> false
+               in
+               ctx.active_borrows <- (name, origin, g, src_mut) :: ctx.active_borrows
            | None -> ())
        | _ -> ());
       (* Aggregate view tracking: a binding initialized from
@@ -19602,7 +19633,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              end
            in
            ((name, (text, ty, false)) :: env, false)
-       | Ref_ty elem ->
+       | Ref_ty elem | Mut_ref_ty elem ->
            (* Reference binding (unit 21 S3a L5): the binding
               aliases the pointee storage exactly like a [&]
               parameter — scalar/string/slice/Box/RefCell
@@ -19748,18 +19779,20 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          a borrow binding from a fresh [&place] ends the old
          borrow and registers the new one. *)
       (match (place.edesc, value.edesc) with
-       | Ident name, Ref inner
+       | Ident name, (Ref inner | Ref_mut inner)
          when borrow_group_of ctx name <> None && compound = None ->
            ctx.active_borrows <-
-             List.filter (fun (v, _, _) -> v <> name) ctx.active_borrows;
+             List.filter (fun (v, _, _, _) -> v <> name) ctx.active_borrows;
            (match place_of_expr inner with
             | Some p ->
                 let parent_group = borrow_group_of ctx (place_root p) in
                 let origin = resolve_borrow_place ctx p in
-                check_new_local_borrow ctx s.sspan name origin parent_group;
+                check_new_local_borrow ctx s.sspan name origin parent_group
+                  (match value.edesc with Ref_mut _ -> true | _ -> false);
                 ctx.borrow_group_counter <- ctx.borrow_group_counter + 1;
                 ctx.active_borrows <-
-                  (name, origin, ctx.borrow_group_counter)
+                  (name, origin, ctx.borrow_group_counter,
+                   (match value.edesc with Ref_mut _ -> true | _ -> false))
                   :: ctx.active_borrows
             | None -> ())
        | _ -> (
@@ -20427,7 +20460,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                              expected %s"
                             name (ty_name (Slice_ty eelem)) (ty_name ty));
                      ((name, (ptr, ty, false)) :: env, false)
-                 | Ref_ty _ ->
+                 | Ref_ty _ | Mut_ref_ty _ ->
                      err s.sspan
                        (Printf.sprintf
                           "cannot assign to reference binding \
@@ -20704,7 +20737,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              "iterator return values are not in the sla unit \
               20 subset (iterators cannot be returned)"
        | Some e, Slice_ty elem -> lower_slice_return ctx env e elem
-       | Some _, Ref_ty _ ->
+       | Some _, (Ref_ty _ | Mut_ref_ty _) ->
            err s.sspan
              "reference return values are not in the sla unit \
               21 subset (references cannot be returned)"
@@ -20948,7 +20981,7 @@ let vec_arg_is_bare_int_lit (arg : expr) =
 let rec vec_ty_has_var = function
   | Ty_var _ | Generic_ty _ -> true
   | Vec_ty t | Slice_ty t | Iter_ty t | Box_ty t | Refcell_ty t
-  | Ref_ty t | Array_ty (t, _) -> vec_ty_has_var t
+  | Ref_ty t | Mut_ref_ty t | Array_ty (t, _) -> vec_ty_has_var t
   | Closure_ty (ps, r) ->
       List.exists vec_ty_has_var ps || vec_ty_has_var r
   | _ -> false
@@ -21233,7 +21266,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
       | Index (t, i) -> walk_expr t; walk_expr i
       | Field (b, _) -> walk_expr b
       | Cast (e', _) -> walk_expr e'
-      | Ref e' -> walk_expr e'
+      | Ref e' | Ref_mut e' -> walk_expr e'
       | Borrow e' -> walk_expr e'
       | Deref e' -> walk_expr e'
       | Try e' -> walk_expr e'
@@ -21453,7 +21486,7 @@ let lower_func ctx (f : func_decl) =
    | Slice_ty elem -> check_slice_elem ctx f.fspan elem
    | Box_ty elem -> box_check_elem f.fspan elem
    | Refcell_ty elem -> ignore (refcell_payload_size ctx f.fspan elem)
-   | Ref_ty _ ->
+   | Ref_ty _ | Mut_ref_ty _ ->
        err f.fspan
          "reference return values are not in the sla unit 21 \
           subset (references cannot be returned)"
@@ -21470,7 +21503,7 @@ let lower_func ctx (f : func_decl) =
         | Box_ty elem -> box_check_elem f.fspan elem
         | Refcell_ty elem -> ignore (refcell_payload_size ctx f.fspan elem)
         | Slice_ty elem -> check_slice_elem ctx f.fspan elem
-        | Ref_ty _ -> err f.fspan "internal: ref type was not normalised"
+        | Ref_ty _ | Mut_ref_ty _ -> err f.fspan "internal: ref type was not normalised"
         | Map_ty _ | Set_ty _ ->
             ignore (scalar_size_align f.fspan p.pty)
         | Closure_ty _ ->
@@ -21603,7 +21636,7 @@ let lower_func ctx (f : func_decl) =
               | Slice_ty _ ->
                   [ Printf.sprintf "&%s: ptr" p.pname;
                     Printf.sprintf "%s__sla_len: u64" p.pname ]
-              | Ref_ty _ ->
+              | Ref_ty _ | Mut_ref_ty _ ->
                   err f.fspan "internal: ref type was not normalised"
               | Prim t -> [ Printf.sprintf "%s: %s" p.pname (prim_name t) ]
               | Raw_ptr -> [ Printf.sprintf "%s: ptr" p.pname ]
@@ -21690,7 +21723,7 @@ let lower_func ctx (f : func_decl) =
                "extern fn slice parameters are not in the sla \
                 unit 21 subset (the ptr+len pair has no extern \
                 surface)"
-         | Ref_ty _ ->
+         | Ref_ty _ | Mut_ref_ty _ ->
              err f.fspan "internal: ref type was not normalised"
          | Array_ty _ ->
              err f.fspan
