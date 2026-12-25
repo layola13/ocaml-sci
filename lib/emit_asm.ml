@@ -75418,8 +75418,6 @@ end;
     e "    je .Lpsc_c1";
     e "    mov eax, 112";
     e "    syscall";
-    e "    cmp rax, 0";
-    e "    jl .Lpsc_cfail";
     e "    jmp .Lpsc_c2";
     e ".Lpsc_c1:";
     (* pr3 (93038): nonzero pgid recorded only,
@@ -75431,8 +75429,6 @@ end;
     e "    jne .Lpsc_c2";
     e "    mov eax, 112";
     e "    syscall";
-    e "    cmp rax, 0";
-    e "    jl .Lpsc_cfail";
     e ".Lpsc_c2:";
     e "    mov rax, [rsp]";
     e "    cmp qword ptr [rax+120], 0";
