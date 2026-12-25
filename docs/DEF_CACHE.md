@@ -547,8 +547,8 @@ fresh-full byte compare); real-unit curve unchanged.
 
 Not yet closed, not claimed: def-cache emit inlines less
 than default build-asm (gate baseline is def-cache cold, not
-default); parent serial tail/fetch-all-fragments/journal
-growth/eviction; length-changing edits fall back to full
+default); parent serial tail/fetch-all-fragments;
+length-changing edits fall back to full
 merge.  Opt-in only; k=100 3s target still not reached.
 
 ## Racy stat-skip fix (2026-12-24, bear-defcache-expert2)
@@ -585,3 +585,83 @@ recorded .o stat tuple), are not defended.
 def_cache_test 199/0 (adds aged pure stat-skip, coarse-tick
 same-size rewrite reprocess + fresh-encode equality, racy
 hot digest-skip, pre-racy migration, both stores).
+
+## Storage bounds: journal growth, eviction, seed RSS (2026-12-24)
+
+Expert remainder: duck journal growth (25 rounds wall up 7x,
+~1MB/unit, 1.03GB compaction OOM, seed RSS 3.69GB).
+Reproduced locally at 83fb033 on 10 distinct real SLA units,
+seed + 25 rounds changing 1 definition in every unit per
+round, jobs=1: duck file grew a constant 178,769 journal
+bytes per unit-round; live snapshot grew ~107KB per
+unit-round (35.5MB seed -> 56.9MB at the round-20
+compaction).  Mechanisms, all structural, none bounded:
+
+- Content-addressed asm_sections/asm_fragments rows were
+  never evicted; every edit's closure sections/fragments
+  accumulate forever, so live size, journal replay on open,
+  and index builds all grow with total edit history.
+- Both manifest v2 (downgrade) and v5 were journaled whole
+  per unit per round.
+- Duck's journal-outgrows-snapshot compaction rule fired
+  below the explicitly raised 64MiB threshold (round 20
+  above, journal 35.8MB), rewriting the whole snapshot;
+  snapshot_plan materializes every table plus all segment
+  payloads resident, ~2-3x file size RSS, so a 1.03GB
+  cache compacts into OOM.
+- Seed RSS: in-process caches were count-bounded (16384
+  entries at ~100KB/section is not a bound; section +
+  fragment + decoded + digest + encoded-text caches each
+  held the corpus) and batch set Gc.space_overhead=200
+  (heap target 3x live).  Local seed HWM 195MiB at 10 units
+  jobs=1 extrapolates to the expert's 3.69GB at 100 units
+  jobs=2 (not re-run at that scale here: shared box).
+
+Fixes on bear-defcache-storage-20261224 (based 83fb033;
+integrated onto the racy line 2026-12-25 on
+bear-defcache-integrate-20261225):
+
+- Eviction cap at store close: past SA_DEFCACHE_MAX_BYTES
+  (default 384MiB, 0 disables; above the measured 100-module
+  seed working set ~294MB), prune section/fragment rows no
+  stored layout/hot record or in-process cache references,
+  plus stale manifest v1-v4 meta.  Key enumeration reads
+  only persisted index segments (new Duck_db.index_keys_
+  with_len); deletes are chunked keyed batches (journal
+  carries keys only).  Deleting a content-addressed row is
+  correctness-safe (miss + re-emit).  Reclaim forces a
+  one-save compaction when dead bytes are large or the
+  file overshoots cap+16MiB; a reachable working set over
+  cap is kept whole.  File_store mirrors the contract.
+- Explicit journal-compaction thresholds now disable
+  duck's outgrows-snapshot rule (default-threshold users
+  unchanged), so the 64MiB bound actually amortizes.
+- Manifest v2 no longer written (reader kept;
+  SA_DEFCACHE_MANIFEST2=1 restores).  A downgraded binary's
+  envtag differs and forces full emit; stale/absent v2
+  costs changed-set precision only.
+- All in-process caches byte-budgeted at 96MiB wholesale
+  clear; batch space_overhead 200 -> 80 (heap 1.8x live);
+  close drops store caches + full_major before a big save
+  so they do not stack on the compaction peak.
+
+Retest, same 10-unit 25-round bench: journal 151,150
+bytes/unit-round (-15.5%); no round-20 compaction spike,
+round wall flat 0.49-0.61s (was 0.44-0.94 with 1.14-1.52s
+spikes, load differed); seed child maxrss HWM 195 ->
+150MiB.  With cap forced to 40MiB the file peaked at
+57.9MB and compactions dropped it to the 36.3MB reachable
+live set (rounds 16/20/24) instead of growing unbounded.
+def_cache_test 197/0 (new storage probe both stores:
+cap=1 eviction revert/changed byte-identical to fresh,
+manifest2 not written, planted stale v2 pruned); synthetic
+gradient all100 byte-identical 100/100 at k=1/10/50/100.
+
+Not claimed: streaming snapshot_plan (compaction RSS is
+still ~2-3x live file; the cap bounds live, it does not
+make compaction O(1) memory); reachable working set over
+cap still compacts at its size; dead-unit meta (layout/hot/
+manifest of units removed from the project) is not pruned,
+so their keys stay reachable; 100-unit seed RSS and the
+expert's exact 1MB/unit-round edit shape not re-measured
+on this shared box.

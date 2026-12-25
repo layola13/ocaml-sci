@@ -948,6 +948,58 @@ let run_expert2_probe () =
        (fun r -> r.Def_cache.br_reason = "digest-skip"
                  && r.Def_cache.br_stats = None) rs2)
 
+(* Storage bounds: with the eviction cap at 1 byte every close
+   prunes unreachable section/fragment rows; output must stay
+   byte-identical to fresh (pruned key = miss + re-emit), the
+   manifest v2 downgrade row must not be written, and a stale
+   v2 row planted by an older binary must be pruned. *)
+let run_storage_probe () =
+  Unix.putenv "SA_DEFCACHE_MAX_BYTES" "1";
+  let run label (module S : Def_cache.STORE) =
+    let dir = tmpdir ("storage-" ^ label) in
+    let assemble source =
+      Def_cache.assemble_obj (module S) ~dir ~source
+        ~envtag:"storage" ~unit_id:("storage-" ^ label)
+        ~load_source:(fun src -> Compile.load_source src)
+        ~verify:Compile.verify
+    in
+    let fresh source =
+      Def_cache.assemble_obj (module S)
+        ~dir:(tmpdir ("storage-fresh-" ^ label)) ~source
+        ~envtag:"storage" ~unit_id:("storage-" ^ label)
+        ~load_source:(fun src -> Compile.load_source src)
+        ~verify:Compile.verify
+    in
+    let (o1, _) = assemble asm_src_v1 in
+    let (o2, _) = assemble asm_src_v2 in
+    let (back, _) = assemble asm_src_v1 in
+    let (f1, _) = fresh asm_src_v1 in
+    let (f2, _) = fresh asm_src_v2 in
+    check (label ^ " storage evict revert = fresh")
+      (match (o1, back, f1) with
+       | Ok a, Ok b, Ok c -> a = b && b = c
+       | _ -> false);
+    check (label ^ " storage evict changed = fresh")
+      (match (o2, f2) with
+       | Ok a, Ok b -> a = b
+       | _ -> false);
+    let store = S.open_store dir in
+    check (label ^ " storage manifest2 not written")
+      (S.get_meta store ("asm_manifest2:storage-" ^ label) = None);
+    check (label ^ " storage manifest5 written")
+      (S.get_meta store ("asm_manifest5:storage-" ^ label) <> None);
+    S.set_meta store
+      [ ("asm_manifest2:storage-" ^ label, "stale") ];
+    S.close store;
+    let store = S.open_store dir in
+    check (label ^ " storage stale manifest2 pruned")
+      (S.get_meta store ("asm_manifest2:storage-" ^ label) = None);
+    S.close store
+  in
+  run "duck" (module Def_cache.Duck_store);
+  run "file" (module Def_cache.File_store);
+  Unix.putenv "SA_DEFCACHE_MAX_BYTES" "0"
+
 let () =
   (* partition exactness on the synthetic source *)
   let defs = Def_cache.split_definitions src_v1 in
@@ -979,5 +1031,6 @@ let () =
   run_expert_probe ();
   run_p1_probe ();
   run_expert2_probe ();
+  run_storage_probe ();
   Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
   exit (if !failed = 0 then 0 else 1)
