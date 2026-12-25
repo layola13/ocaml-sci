@@ -1172,6 +1172,18 @@ let rec scan_word_pack src hi i shift acc =
     else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
   else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
 
+(* cold13: first-word ident scan fused with mnemonic pack.
+   Caller guarantees ident_start at entry; stops at first
+   non-ident char.  Packed form identical to scan_word_pack. *)
+let rec scan_first_pack src hi i shift acc =
+  if i < hi then
+    let c = String.unsafe_get src i in
+    if is_ident c then
+      scan_first_pack src hi (i + 1) (shift + 8)
+        (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+  else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+
 let rec split_ops_slice src hi start k depth n =
   if n > 8 then raise Bail
   else if k >= hi then [parse_operand_slice src start hi]
@@ -1191,13 +1203,29 @@ let fast_parse_line emit src lo0 hi0 line : bool =
     let hi = skip_ws_bwd src lo hi0 in
     if lo >= hi then true
     else begin
-      let r = fast_labels_end src hi lo 0 in
+      let fallback () =
+        let r = fast_labels_end src hi lo 0 in
+        if r >= hi then (r, r, 0)
+        else let (i, p) = scan_word_pack src hi r 0 0 in (r, i, p)
+      in
+      let (r, i, packed) =
+        if is_ident_start src.[lo] then begin
+          let (i0, p0) = scan_first_pack src hi lo 0 0 in
+          if i0 >= hi || src.[i0] = ' ' || src.[i0] = '\t' then (lo, i0, p0)
+          else if src.[i0] = ':' then begin
+            let r = fast_labels_end src hi (skip_ws_fwd src (i0 + 1) hi) 1 in
+            if r >= hi then (r, r, 0)
+            else let (i, p) = scan_word_pack src hi r 0 0 in (r, i, p)
+          end
+          else fallback ()
+        end
+        else fallback ()
+      in
       if r >= hi then begin
         fast_labels_emit emit src hi lo; true
       end
       else if src.[r] = '.' then raise Bail
       else begin
-        let (i, packed) = scan_word_pack src hi r 0 0 in
         let mnem =
           let hot = hot_mnem_packed packed in
           if hot <> "" then hot
