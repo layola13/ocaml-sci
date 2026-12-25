@@ -1037,9 +1037,11 @@ let core_externs =
     "sa_net_tcp_stream_read_exact";
     "sa_net_tcp_stream_set_nodelay";
     "sa_net_tcp_stream_set_nonblocking";
+    "sa_net_tcp_stream_read_timeout";
     "sa_net_tcp_stream_set_read_timeout";
     "sa_net_tcp_stream_set_ttl";
     "sa_net_tcp_stream_set_write_timeout";
+    "sa_net_tcp_stream_write_timeout";
     "sa_net_tcp_stream_shutdown";
     "sa_net_tcp_stream_write";
     "sa_net_tcp_stream_write_all";
@@ -2212,9 +2214,11 @@ let net_externs =
     "sa_net_tcp_stream_read_exact";
     "sa_net_tcp_stream_set_nodelay";
     "sa_net_tcp_stream_set_nonblocking";
+    "sa_net_tcp_stream_read_timeout";
     "sa_net_tcp_stream_set_read_timeout";
     "sa_net_tcp_stream_set_ttl";
     "sa_net_tcp_stream_set_write_timeout";
+    "sa_net_tcp_stream_write_timeout";
     "sa_net_tcp_stream_shutdown";
     "sa_net_tcp_stream_write";
     "sa_net_tcp_stream_write_all";
@@ -47572,6 +47576,12 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"rtime\", %s)"
                 (int_p 0) (ptr_p 1) )
       | "sa_std_net_tcp_stream_write_timeout" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"wtime\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_net_tcp_stream_read_timeout" when n >= 2 ->
+          Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"rtime\", %s)"
+                (int_p 0) (ptr_p 1) )
+      | "sa_net_tcp_stream_write_timeout" when n >= 2 ->
           Some ([], Printf.sprintf "sa_cx_net_opt_get_arm(%s, \"wtime\", %s)"
                 (int_p 0) (ptr_p 1) )
       | "sa_std_net_tcp_stream_nodelay" when n >= 2 ->

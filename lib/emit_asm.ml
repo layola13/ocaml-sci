@@ -46397,6 +46397,8 @@ e ".Lmp_fin_fail1:";
          "sa_std_net_udp_set_only_v6"; "sa_std_net_udp_only_v6";
          "sa_net_tcp_stream_set_read_timeout";
          "sa_net_tcp_stream_set_write_timeout";
+         "sa_net_tcp_stream_read_timeout";
+         "sa_net_tcp_stream_write_timeout";
          "sa_net_tcp_stream_set_nonblocking";
          "sa_net_tcp_stream_set_nodelay"; "sa_net_tcp_stream_set_ttl";
          "sa_net_udp_set_read_timeout"; "sa_net_udp_set_write_timeout";
@@ -47934,51 +47936,65 @@ e ".Lmp_fin_fail1:";
     e "    xor eax, eax";
     e "    ret"
   end;
+  (* np1 (95030): plain tcp shutdown/close kind
+     check (.Lnt1_str kind0 / .Lnl1_lst kind1,
+     miss 2 / fallible 2), how other->ALL, io 6,
+     close tombstones blk magic and ignores the
+     close syscall error (interp/C); flush above
+     verified always 0. *)
   if declared "sa_net_tcp_stream_shutdown" && not (defined "sa_net_tcp_stream_shutdown") then begin
     e "sa_net_tcp_stream_shutdown:";
     e "    sub rsp, 24";
     e "    mov [rsp+8], rsi";
-    e "    call .Lsa_net_fd";
+    e "    call .Lnt1_str";
+    e "    cmp rax, 0";
+    e "    jl .Lnp1_sh_miss";
     e "    mov rdi, rax";
     e "    mov rsi, [rsp+8]";
     e "    cmp rsi, 2";
-    e "    jbe .Lnsh_ok";
+    e "    jbe .Lnp1_sh_ok";
     e "    mov esi, 2";
-    e ".Lnsh_ok:";
+    e ".Lnp1_sh_ok:";
     e "    mov eax, 48";
     e "    syscall";
     e "    cmp rax, 0";
-    e "    jl .Lnsh_map";
+    e "    jl .Lnp1_sh_err";
     e "    xor eax, eax";
     e "    add rsp, 24";
     e "    ret";
-    e ".Lnsh_map:";
-    e "    call .Lsa_net_map_err";
+    e ".Lnp1_sh_err:";
+    e "    mov eax, 6";
+    e "    add rsp, 24";
+    e "    ret";
+    e ".Lnp1_sh_miss:";
+    e "    mov eax, 2";
     e "    add rsp, 24";
     e "    ret"
   end;
   List.iter
-    (fun nm ->
+    (fun (nm, helper) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
          e "    sub rsp, 24";
-         e "    call .Lsa_net_fd";
+         e (Printf.sprintf "    call %s" helper);
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jl %s" (".Lnp1_cl_miss_" ^ nm));
+         e "    mov dword ptr [rdx+160], 0";
          e "    mov rdi, rax";
          e "    mov eax, 3";
          e "    syscall";
-         e "    cmp rax, 0";
-         e (Printf.sprintf "    jl %s" (".Lclose_" ^ nm));
          e "    xor eax, eax";
          e "    xor edx, edx";
          e "    add rsp, 24";
          e "    ret";
-         e (".Lclose_" ^ nm ^ ":");
-         e "    call .Lsa_net_map_err";
+         e (".Lnp1_cl_miss_" ^ nm ^ ":");
+         e "    mov eax, 2";
          e "    xor edx, edx";
          e "    add rsp, 24";
          e "    ret"
        end)
-    [ "sa_net_tcp_stream_close"; "sa_net_tcp_listener_close" ];
+    [ ("sa_net_tcp_stream_close", ".Lnt1_str");
+      ("sa_net_tcp_listener_close", ".Lnl1_lst") ];
   if declared "sa_net_tcp_listener_bind" && not (defined "sa_net_tcp_listener_bind") then begin
     e "sa_net_tcp_listener_bind:";
     e "    sub rsp, 512";
@@ -48620,20 +48636,30 @@ e ".Lmp_fin_fail1:";
     e "    add rsp, 24";
     e "    ret";
   end;
-  List.iter
-    (fun nm ->
-       if declared nm && not (defined nm) then begin
-         e (nm ^ ":");
-         e "    sub rsp, 24";
-         e "    mov [rsp+8], rsi";
-         e "    call .Lsa_net_fd";
-         e "    mov rdi, rax";
-         e "    mov rsi, [rsp+8]";
-         e "    call .Lsa_net_set_nonblock";
-         e "    add rsp, 24";
-         e "    ret"
-       end)
-    [ "sa_net_tcp_stream_set_nonblocking" ];
+  (* np1 (95030): plain set_nonblocking kind0
+     check miss 2, io 6. *)
+  if declared "sa_net_tcp_stream_set_nonblocking"
+     && not (defined "sa_net_tcp_stream_set_nonblocking") then begin
+    e "sa_net_tcp_stream_set_nonblocking:";
+    e "    sub rsp, 24";
+    e "    mov [rsp+8], rsi";
+    e "    call .Lnt1_str";
+    e "    cmp rax, 0";
+    e "    jl .Lnp1_nb_miss";
+    e "    mov rdi, rax";
+    e "    mov rsi, [rsp+8]";
+    e "    call .Lsa_net_set_nonblock";
+    e "    test rax, rax";
+    e "    jz .Lnp1_nb_done";
+    e "    mov eax, 6";
+    e ".Lnp1_nb_done:";
+    e "    add rsp, 24";
+    e "    ret";
+    e ".Lnp1_nb_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 24";
+    e "    ret"
+  end;
   if declared "sa_std_net_tcp_listener_set_nonblocking" && not (defined "sa_std_net_tcp_listener_set_nonblocking") then begin
     e "sa_std_net_tcp_listener_set_nonblocking:";
     e "    sub rsp, 24";
@@ -48655,38 +48681,6 @@ e ".Lmp_fin_fail1:";
     e "    add rsp, 24";
     e "    ret"
   end;
-  List.iter
-    (fun (nm, off, lvl, opt) ->
-       if declared nm && not (defined nm) then begin
-         e (nm ^ ":");
-         e "    sub rsp, 40";
-         e "    mov [rsp], rdi";
-         e "    mov eax, esi";
-         e "    mov [rsp+16], rax";
-         e "    cmp rdi, 1100000";
-         e (Printf.sprintf "    jb %s" (".Loptset_bad_" ^ nm));
-         e "    cmp rdi, 34000000";
-         e (Printf.sprintf "    jae %s" (".Loptset_bad_" ^ nm));
-         e (Printf.sprintf "    mov qword ptr [rdi+%d], rax" off);
-         e "    mov rdi, [rsp]";
-         e "    call .Lsa_net_fd";
-         e "    mov rdi, rax";
-         e (Printf.sprintf "    mov esi, %d" lvl);
-         e (Printf.sprintf "    mov edx, %d" opt);
-         e "    mov rcx, [rsp+16]";
-         e "    call .Lsa_net_sockopt_int";
-         e (".Loptset_" ^ nm ^ ":");
-         e "    xor eax, eax";
-         e "    add rsp, 40";
-         e "    ret";
-         e (".Loptset_bad_" ^ nm ^ ":");
-         e "    mov eax, 2";
-         e "    add rsp, 40";
-         e "    ret"
-       end)
-    [ ("sa_net_tcp_stream_set_nodelay", 8, 6, 1);
-      ("sa_net_tcp_stream_set_ttl", 16, 0, 2);
-      ];
   List.iter
     (fun (nm, off, lvl, opt, which) ->
        if declared nm && not (defined nm) then begin
@@ -48834,30 +48828,28 @@ e ".Lmp_fin_fail1:";
       ("sa_net_udp_set_ttl", 16, 0, 2, 0, true);
       ("sa_net_udp_set_multicast_loop_v4", 120, 0, 34, 16, false);
       ("sa_net_udp_set_multicast_ttl_v4", 128, 0, 33, 17, false) ];
+  (* np1 (95030): plain timeout getters read the
+     opt side table for any handle id (std mirror,
+     interp/emit_c arms added), null out loud;
+     old blk-offset read segfaulted on forged ids. *)
   List.iter
-    (fun (nm, off) ->
+    (fun (nm, which) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
          e "    sub rsp, 24";
          e "    mov [rsp+8], rsi";
-         e "    mov [rsp], rdi";
-         e "    test rdi, rdi";
-         e (Printf.sprintf "    jz %s" (".Loptget_" ^ nm));
-         e (Printf.sprintf "    mov rax, [rdi+%d]" off);
+         e "    test rsi, rsi";
+         e "    jz .Lnl1_loud_store";
+         e (Printf.sprintf "    mov esi, %d" which);
+         e "    call .Lnl1_opt_get";
          e "    mov rcx, [rsp+8]";
          e "    mov [rcx], rax";
          e "    xor eax, eax";
          e "    add rsp, 24";
-         e "    ret";
-         e (".Loptget_" ^ nm ^ ":");
-         e "    mov rcx, [rsp+8]";
-         e "    mov qword ptr [rcx], 0";
-         e "    xor eax, eax";
-         e "    add rsp, 24";
          e "    ret"
        end)
-    [ ("sa_net_tcp_stream_read_timeout", 104);
-      ("sa_net_tcp_stream_write_timeout", 112) ];
+    [ ("sa_net_tcp_stream_read_timeout", 2);
+      ("sa_net_tcp_stream_write_timeout", 3) ];
   List.iter
     (fun (nm, which) ->
        if declared nm && not (defined nm) then begin
@@ -48983,31 +48975,52 @@ e ".Lmp_fin_fail1:";
     e "    add rsp, 24";
     e "    ret"
   end;
+  (* np1 (95030): plain tcp opt setters check
+     kind0 live stream before the side-table store
+     (interp net_streams mem, miss 2, value not
+     stored), full i64 shared keys rtime/wtime/
+     nodelay/ttl so plain->std and std->plain
+     getter crosses agree, blk mirror + setsockopt
+     for nodelay/ttl.  Old arms range-checked the
+     handle as a raw address and truncated esi. *)
   List.iter
-    (fun nm ->
+    (fun (nm, off, lvl, opt, which) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
          e "    sub rsp, 40";
          e "    mov [rsp], rdi";
          e "    mov [rsp+8], rsi";
-         e "    cmp rdi, 1100000";
-         e (Printf.sprintf "    jb %s" (".Loptstore_bad_" ^ nm));
-         e "    cmp rdi, 34000000";
-         e (Printf.sprintf "    jae %s" (".Loptstore_bad_" ^ nm));
-         e "    mov rax, [rsp+8]";
-         e (Printf.sprintf "    mov [rdi+%d], rax" (if nm = "sa_std_net_tcp_stream_set_read_timeout" || nm = "sa_net_tcp_stream_set_read_timeout" || nm = "sa_std_net_udp_set_read_timeout" || nm = "sa_net_udp_set_read_timeout" then 104 else 112));
-         e (".Loptstore_" ^ nm ^ ":");
+         e "    call .Lnt1_str";
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jl %s" (".Lnp1_optset_miss_" ^ nm));
+         e "    mov [rsp+16], rdx";
+         e "    mov rdi, [rsp]";
+         e (Printf.sprintf "    mov esi, %d" which);
+         e "    mov rdx, [rsp+8]";
+         e "    call .Lnl1_opt_set";
+         e "    mov rdx, [rsp+16]";
+         e "    mov rcx, [rsp+8]";
+         e (Printf.sprintf "    mov qword ptr [rdx+%d], rcx" off);
+         if lvl >= 0 then begin
+           e "    mov rdi, [rdx]";
+           e (Printf.sprintf "    mov esi, %d" lvl);
+           e (Printf.sprintf "    mov edx, %d" opt);
+           e "    mov rcx, [rsp+8]";
+           e "    mov ecx, ecx";
+           e "    call .Lsa_net_sockopt_int"
+         end;
          e "    xor eax, eax";
          e "    add rsp, 40";
          e "    ret";
-         e (".Loptstore_bad_" ^ nm ^ ":");
+         e (".Lnp1_optset_miss_" ^ nm ^ ":");
          e "    mov eax, 2";
          e "    add rsp, 40";
          e "    ret"
        end)
-    [ "sa_net_tcp_stream_set_read_timeout";
-      "sa_net_tcp_stream_set_write_timeout";
-      ];
+    [ ("sa_net_tcp_stream_set_read_timeout", 104, -1, 0, 2);
+      ("sa_net_tcp_stream_set_write_timeout", 112, -1, 0, 3);
+      ("sa_net_tcp_stream_set_nodelay", 8, 6, 1, 4);
+      ("sa_net_tcp_stream_set_ttl", 16, 0, 2, 0) ];
   if declared "sa_std_net_tcp_stream_set_linger" && not (defined "sa_std_net_tcp_stream_set_linger") then begin
     e "sa_std_net_tcp_stream_set_linger:";
     e "    sub rsp, 64";

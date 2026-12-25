@@ -34680,11 +34680,13 @@ and call_builtin it name args =
       let ns = to_int64 (need 1) in
       net_stream_opt_set it sh "wtime" ns;
       VInt 0L
-  | "sa_std_net_tcp_stream_read_timeout" ->
+  | "sa_std_net_tcp_stream_read_timeout"
+  | "sa_net_tcp_stream_read_timeout" ->
       let sh = Int64.to_int (to_int64 (need 0)) in
       mem_store it (need 1) U64 (VInt (net_stream_opt_get it sh "rtime"));
       VInt 0L
-  | "sa_std_net_tcp_stream_write_timeout" ->
+  | "sa_std_net_tcp_stream_write_timeout"
+  | "sa_net_tcp_stream_write_timeout" ->
       let sh = Int64.to_int (to_int64 (need 0)) in
       mem_store it (need 1) U64 (VInt (net_stream_opt_get it sh "wtime"));
       VInt 0L
