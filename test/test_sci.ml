@@ -31847,6 +31847,117 @@ let test_dynamic_link () =
     (Printf.sprintf "rc=%d out=[%s]" rc out)
 
 
+(* vtable RELRO section switch (size census 2026-12-25): a vtable
+   switches the const loop to .data.rel.ro (dynamic/object); plain
+   string consts after it must switch back to .rodata instead of
+   staying in writable RELRO.  Static whole mode keeps every const
+   in .rodata; COMDAT mode keeps strings in .rodata.sa_k_* groups.
+   The regex pointer table in dynamic mode has the same shape:
+   table .data.rel.ro, name strings .rodata, code .text. *)
+let test_vtable_relro_sections () =
+  let src =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n" ^
+    "@const BEFORE = utf8:\"before\\n\"\n" ^
+    "@const VT = vtable { call = @dbl }\n" ^
+    "@const AFTER1 = utf8:\"after1\\n\"\n" ^
+    "@const VT2 = vtable { call = @dbl }\n" ^
+    "@const AFTER2 = utf8:\"after2\\n\"\n" ^
+    "@dbl(&self: ptr) -> i64:\nL_E:\n" ^
+    "    v = load self+0 as i64\n    !self\n    return v\n" ^
+    "@main() -> i32:\nL_E:\n" ^
+    "    call @sa_print_bytes(&AFTER1, 7)\n    return 0\n"
+  in
+  let m = Compile.load_source ~filename:"<vtrelro>" src in
+  ignore (Compile.verify m);
+  (* map label -> section it was emitted into, by scanning the
+     .section/.text directives in order *)
+  let label_sections asm =
+    let cur = ref ".text" in
+    let tbl = Hashtbl.create 16 in
+    List.iter
+      (fun line ->
+         let t = String.trim line in
+         if t = ".text" then cur := ".text"
+         else if String.length t > 9 && String.sub t 0 9 = ".section " then begin
+           let rest = String.sub t 9 (String.length t - 9) in
+           let sec =
+             match String.index_opt rest ',' with
+             | Some i -> String.trim (String.sub rest 0 i)
+             | None -> String.trim rest
+           in
+           cur := sec
+         end else begin
+           match String.index_opt t ':' with
+           | Some i when i > 0 ->
+               let label = String.sub t 0 i in
+               if not (String.contains label ' ')
+                  && not (String.contains label '\t')
+                  && not (String.contains label '"') then
+                 Hashtbl.replace tbl label !cur
+           | _ -> ()
+         end)
+      (String.split_on_char '\n' asm);
+    tbl
+  in
+  let sec_of tbl label =
+    match Hashtbl.find_opt tbl label with Some s -> s | None -> "<missing>"
+  in
+  let expect tag asm vt_sec str_sec =
+    let tbl = label_sections asm in
+    check (tag ^ " VT section") (sec_of tbl "sa_const_VT" = vt_sec);
+    check (tag ^ " VT2 section") (sec_of tbl "sa_const_VT2" = vt_sec);
+    check (tag ^ " BEFORE section") (sec_of tbl "sa_const_BEFORE" = str_sec);
+    check (tag ^ " AFTER1 section") (sec_of tbl "sa_const_AFTER1" = str_sec);
+    check (tag ^ " AFTER2 section") (sec_of tbl "sa_const_AFTER2" = str_sec)
+  in
+  expect "vtrelro object"
+    (Emit_asm.emit_asm ~mode:Emit_asm.Object m) ".data.rel.ro" ".rodata";
+  expect "vtrelro dynamic"
+    (Emit_asm.emit_asm ~link:Emit_asm.Dynamic m) ".data.rel.ro" ".rodata";
+  expect "vtrelro static"
+    (Emit_asm.emit_asm m) ".rodata" ".rodata";
+  Unix.putenv "SA_CONST_COMDAT" "1";
+  let comdat_asm = Emit_asm.emit_asm ~mode:Emit_asm.Object m in
+  Unix.putenv "SA_CONST_COMDAT" "0";
+  let tbl = label_sections comdat_asm in
+  check "vtrelro comdat VT section"
+    (sec_of tbl "sa_const_VT" = ".data.rel.ro");
+  check "vtrelro comdat VT2 section"
+    (sec_of tbl "sa_const_VT2" = ".data.rel.ro");
+  let comdat_strs =
+    Hashtbl.fold
+      (fun label sec acc ->
+         if String.length label > 5 && String.sub label 0 5 = "sa_k_"
+         then sec :: acc else acc)
+      tbl []
+  in
+  check "vtrelro comdat strings in sa_k rodata groups"
+    (List.length comdat_strs = 3
+     && List.for_all
+          (fun s ->
+             String.length s > 13 && String.sub s 0 13 = ".rodata.sa_k_")
+          comdat_strs);
+  (* regex dynamic: posix name table/strings/code sections *)
+  let rx_src =
+    "@extern sa_regex_compile(&pat: ptr, len: u64, flags: u64) -> ptr\n" ^
+    "@const PAT = utf8:\"[[:alpha:]]+\"\n" ^
+    "@main() -> i32:\nL_E:\n" ^
+    "    h = call @sa_regex_compile(&PAT, 12, 0)\n" ^
+    "    c = eq h, 0\n    !h\n    return c\n"
+  in
+  let rm = Compile.load_source ~filename:"<rxrelro>" rx_src in
+  ignore (Compile.verify rm);
+  let rtbl =
+    label_sections (Emit_asm.emit_asm ~link:Emit_asm.Dynamic rm)
+  in
+  check "vtrelro regex table section"
+    (sec_of rtbl ".Lrx_posix_names" = ".data.rel.ro");
+  check "vtrelro regex names section"
+    (sec_of rtbl ".Lrx_pn0" = ".rodata");
+  check "vtrelro regex code section"
+    (sec_of rtbl ".Lrx_eq_bytes" = ".text")
+
+
 (* U5 quic loader: dynamic ASM dlopens the four libraries
    independently (61 symbols all-or-nothing per library), caps
    booleans are real, the first missing library is named with its
@@ -38464,6 +38575,7 @@ let () =
   test_http3_loopback ();
   test_dlcodec ();
   test_dynamic_link ();
+  test_vtable_relro_sections ();
   test_quic_dynamic_loader ();
   test_quic_dynamic_loopback ();
   test_http3_dynamic_loopback ();

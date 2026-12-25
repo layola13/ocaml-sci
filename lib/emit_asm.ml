@@ -22080,7 +22080,10 @@ sa_growvec_free:
     rep movsb
     mov rbx, rdi
     ret|};
-      if dynamic then e "    .section .data.rel.ro";
+      if dynamic then begin
+        e "    .section .data.rel.ro";
+        e "    .p2align 3"
+      end;
       e {|sa_time_weekdays:
     .quad sa_time_wd0
     .quad sa_time_wd1
@@ -88190,7 +88193,16 @@ sa_regex_split_ptr sa_regex_split_len sa_regex_split_free|} then begin
     pop r13
     pop r12
     ret|};
-    if dynamic then e "    .section .data.rel.ro";
+    (* dynamic: pointer table in .data.rel.ro, name strings in
+       .rodata, code back in .text.  Without the switch-backs the
+       strings and ~9.6KB of regex code after the table stayed in
+       writable non-executable .data.rel.ro (same section-switch
+       bug as the const loop, size census 2026-12-25).  Static
+       keeps the historical all-.text layout byte-for-byte. *)
+    if dynamic then begin
+      e "    .section .data.rel.ro";
+      e "    .p2align 3"
+    end;
     e {|.Lrx_posix_names:
     .quad .Lrx_pn0
     .quad 5
@@ -88215,8 +88227,9 @@ sa_regex_split_ptr sa_regex_split_len sa_regex_split_free|} then begin
     .quad .Lrx_pn10
     .quad 5
     .quad .Lrx_pn11
-    .quad 5
-.Lrx_pn0: .ascii "alpha"
+    .quad 5|};
+    if dynamic then e "    .section .rodata";
+    e {|.Lrx_pn0: .ascii "alpha"
 .Lrx_pn1: .ascii "digit"
 .Lrx_pn2: .ascii "alnum"
 .Lrx_pn3: .ascii "upper"
@@ -88227,8 +88240,9 @@ sa_regex_split_ptr sa_regex_split_len sa_regex_split_free|} then begin
 .Lrx_pn8: .ascii "cntrl"
 .Lrx_pn9: .ascii "xdigit"
 .Lrx_pn10: .ascii "graph"
-.Lrx_pn11: .ascii "print"
-
+.Lrx_pn11: .ascii "print"|};
+    if dynamic then e "    .text";
+    e {|
     # .Lrx_eq_bytes: rdi=a rsi=alen rdx=b rcx=blen -> eax 1 eq
 .Lrx_eq_bytes:
     cmp rsi, rcx
@@ -142110,20 +142124,41 @@ sa_memmove_rcx:
        e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii s));
        e "    .byte 0")
     texts;
+  (* Section state for the const loop: starts in .rodata (above).
+     A vtable in dynamic/object mode switches to .data.rel.ro and
+     a COMDAT-aliased const switches to its own .rodata.sa_k_*
+     group; a plain const after either MUST switch back to .rodata.
+     Without the switch-back every string after the first vtable
+     landed in writable .data.rel.ro (size census 2026-12-25:
+     2.35MB of strings in RELRO, .rodata empty in 390/397 units),
+     and a plain const after a COMDAT const would land inside that
+     COMDAT group.  Static whole mode never leaves .rodata, so its
+     output stays byte-for-byte historical. *)
+  let const_in_rodata = ref true in
   List.iter
     (fun c ->
        (* U0 hygiene: function-pointer tables need dynamic relocations
           in PIE mode; .rodata would force TEXTREL.  Static output
           keeps the historical .rodata placement byte-for-byte. *)
-       if (dynamic || mode = Object) && c.ckind = VTable then
+       if (dynamic || mode = Object) && c.ckind = VTable then begin
          e "    .section .data.rel.ro";
+         (* pointer table: 8-align the section (and this vtable;
+            only .quad slots live here, so no padding in practice) *)
+         e "    .p2align 3";
+         const_in_rodata := false
+       end;
        (match Hashtbl.find_opt const_alias c.cname with
         | Some k ->
             e (Printf.sprintf "    .section .rodata.%s,\"aG\",@progbits,%s,comdat" k k);
             e (Printf.sprintf "    .globl %s" k);
             e (Printf.sprintf "    .hidden %s" k);
-            e (Printf.sprintf "%s:" k)
+            e (Printf.sprintf "%s:" k);
+            const_in_rodata := false
         | None ->
+            if not !const_in_rodata && c.ckind <> VTable then begin
+              e "    .section .rodata";
+              const_in_rodata := true
+            end;
        e (Printf.sprintf "sa_const_%s:" (sanitize c.cname)));
        (match c.ckind with
         | VTable ->
