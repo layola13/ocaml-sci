@@ -198683,7 +198683,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "ns1 unk_ttl_nullout"
+  try4_all "ns1 unk_ttl_roundtrip"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -198758,11 +198758,19 @@ L_E:
     i = 0
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
-    st = call @sa_std_net_tcp_stream_ttl(5, np)
+    st = call @sa_std_net_tcp_stream_set_ttl(5, 77)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
-    done = eq cnt, 1
+    st = call @sa_std_net_tcp_stream_ttl(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -198791,7 +198799,7 @@ L_D:
     !p
     !port
     return 42|}
-    (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n");
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
   try4_all "ns1 unk_linger_roundtrip"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
@@ -199022,7 +199030,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "ns1 unk_take_error_nullout"
+  try4_all "ns1 unk_take_error_small5"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -199097,11 +199105,15 @@ L_E:
     i = 0
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
-    st = call @sa_std_net_tcp_stream_take_error(5, np)
+    st = call @sa_std_net_tcp_stream_take_error(5, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
-    done = eq cnt, 1
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -199130,7 +199142,7 @@ L_D:
     !p
     !port
     return 42|}
-    (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n");
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
   try4_all "ns1 alias_neg5_ttl"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
