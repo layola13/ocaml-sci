@@ -32689,7 +32689,10 @@ static SA_UNUSED int32_t sa_cx_net_local_addr(int64_t h, int kind,
 static SA_UNUSED int32_t sa_cx_net_peer_addr(int64_t h, int kind,
                                              void *out) {
   sa_cx_net_fd_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  /* nt1 (93437): null out loud store, mirroring the
+     interpreter pre-store (was silently skipped) */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   e = sa_cx_net_fd_find(h, kind);
   if (!e) return 2;
 #if defined(_WIN32)
@@ -32700,7 +32703,7 @@ static SA_UNUSED int32_t sa_cx_net_peer_addr(int64_t h, int kind,
     socklen_t slen = sizeof ss;
     if (getpeername(e->fd, (struct sockaddr *)&ss, &slen) != 0)
       return 6;
-    if (out) sa_cx_slot64(out, sa_cx_net_addr_of_sockaddr(&ss));
+    sa_cx_slot64(out, sa_cx_net_addr_of_sockaddr(&ss));
     return 0;
   }
 #endif
@@ -32839,7 +32842,10 @@ static SA_UNUSED int32_t sa_cx_net_stream_read(int64_t h, void *buf,
   if (!e) return 2;
   rc = sa_cx_fs_read_into(e->fd, buf, cap, &n);
   if (rc != 0) return 6;
-  if (out) sa_cx_slot64(out, (uint64_t)n);
+  /* nt1 (93437): null out on success is 6 (interp
+     mem_store raise caught by the arm) */
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)n);
   return 0;
 }
 static SA_UNUSED int64_t sa_cx_net_stream_peek(int64_t h, void *buf,
@@ -32852,10 +32858,18 @@ static SA_UNUSED int64_t sa_cx_net_stream_peek(int64_t h, void *buf,
 #if defined(_WIN32)
   return out ? 6 : -6;
 #else
-  if (c < 0 || c > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, c))
+  if (c < 0 || c > SA_CX_DATA_MAX || (buf && !sa_cx_out_ok(buf, c)))
     return out ? 6 : -6;
-  if (c > 0 && !buf) return out ? 6 : -6;
-  n = (long)recv(e->fd, buf, (size_t)c, MSG_PEEK);
+  /* nt1 (93437): null buf peeks into a temp (interp
+     mem_copy_in on null is a no-op, n still returned) */
+  if (c > 0 && !buf) {
+    char *tmp = malloc((size_t)c);
+    if (!tmp) return out ? 6 : -6;
+    n = (long)recv(e->fd, tmp, (size_t)c, MSG_PEEK);
+    free(tmp);
+  } else {
+    n = (long)recv(e->fd, buf, (size_t)c, MSG_PEEK);
+  }
   if (n < 0) return out ? 6 : -6;
   if (out) {
     sa_cx_slot64(out, (uint64_t)n);
@@ -32884,6 +32898,31 @@ static SA_UNUSED int64_t sa_cx_net_stream_write(int64_t h, void *buf,
   }
   return n;
 }
+/* nt1 (93437): std peek/write null out: miss 2, error 6,
+   success 6 (interp mem_store raise caught); the plain
+   forms keep the negative-code/n return via out=0 */
+static SA_UNUSED int32_t sa_cx_net_stream_peek_std(int64_t h,
+                                                   void *buf,
+                                                   int64_t cap,
+                                                   void *out) {
+  uint64_t n = 0;
+  int64_t rc = sa_cx_net_stream_peek(h, buf, cap, &n);
+  if (rc != 0) return (int32_t)rc;
+  if (!out) return 6;
+  sa_cx_slot64(out, n);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_net_stream_write_std(int64_t h,
+                                                    void *buf,
+                                                    int64_t len,
+                                                    void *out) {
+  uint64_t n = 0;
+  int64_t rc = sa_cx_net_stream_write(h, buf, len, &n);
+  if (rc != 0) return (int32_t)rc;
+  if (!out) return 6;
+  sa_cx_slot64(out, n);
+  return 0;
+}
 static SA_UNUSED int32_t sa_cx_net_vectored(int64_t h, void *iovs,
                                             int64_t count,
                                             void *out, int is_read) {
@@ -32892,11 +32931,19 @@ static SA_UNUSED int32_t sa_cx_net_vectored(int64_t h, void *iovs,
   int64_t total = 0;
   int64_t i;
   if (cnt == 0) {
-    if (out) sa_cx_slot64(out, 0);
+    /* nt1 (93437): count0 pre-store is loud on null out
+       (interp mem_store outside the try) */
+    sa_cx_guard_store_out(out);
+    sa_cx_slot64(out, 0);
     return 1;
   }
   e = sa_cx_net_fd_find(h, 2);
   if (!e) return 2;
+  if (cnt < 0) {
+    if (!out) return 6;
+    sa_cx_slot64(out, 0);
+    return 0;
+  }
   if (!iovs) return 6;
   if (cnt > SA_CX_DATA_MAX / 16) return 6;
   iovs = sa_cx_stage(iovs, cnt * 16);
@@ -32913,6 +32960,9 @@ static SA_UNUSED int32_t sa_cx_net_vectored(int64_t h, void *iovs,
       if (sa_cx_fs_i63((int64_t)blen) > SA_CX_DATA_MAX) return 6;
       rc = sa_cx_fs_read_into(e->fd, buf, (int64_t)blen, &n);
       if (rc != 0) return 6;
+      /* nt1 (93437): iov null buf with blen > 0 is 6
+         after consuming (interp mem_copy_in raise) */
+      if (!buf && sa_cx_fs_i63((int64_t)blen) > 0) return 6;
       total += n;
       if (n < sa_cx_fs_i63((int64_t)blen)) break;
     } else {
@@ -32922,7 +32972,8 @@ static SA_UNUSED int32_t sa_cx_net_vectored(int64_t h, void *iovs,
                    ? sa_cx_fs_i63((int64_t)blen) : 0;
     }
   }
-  if (out) sa_cx_slot64(out, (uint64_t)total);
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)total);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_try_clone(int64_t h, int kind,
@@ -33011,6 +33062,9 @@ static SA_UNUSED int32_t sa_cx_net_send_file(int64_t sh, int64_t fh,
   e = sa_cx_net_fd_find(sh, 2);
   fe = sa_cx_fs_find(fh);
   if (!e || !fe) return 2;
+  /* nt1 (93437): negative offset is EINVAL 1 (interp
+     lseek raise), sent 0 / outo offset already stored */
+  if (offset < 0) return 1;
   orig = SA_CX_FS_LSEEK(fe->fd, 0, SEEK_CUR);
   if (orig < 0) {
     rc = 6;
@@ -47335,10 +47389,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some ([], Printf.sprintf "sa_cx_net_stream_read(%s, %s, %s, %s)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
       | "sa_std_net_tcp_stream_peek" when n >= 4 ->
-          Some ([], Printf.sprintf "sa_cx_net_stream_peek(%s, %s, %s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_stream_peek_std(%s, %s, %s, %s)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
       | "sa_std_net_tcp_stream_write" when n >= 4 ->
-          Some ([], Printf.sprintf "sa_cx_net_stream_write(%s, %s, %s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_stream_write_std(%s, %s, %s, %s)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
       | "sa_std_net_tcp_stream_read_vectored" when n >= 4 ->
           Some ([], Printf.sprintf "sa_cx_net_vectored(%s, %s, %s, %s, 1)"
