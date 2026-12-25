@@ -33900,6 +33900,10 @@ static SA_UNUSED uint64_t sa_cx_net_unix_addr_of_sockaddr(
       (uint64_t)((const char *)un->sun_path - (const char *)un);
   uint64_t plen;
   uint64_t len;
+  /* nz1 (95432): non-unix peer/local (cross udp handle)
+     is unnamed kind0, interp net_unix_of_sockaddr */
+  if (un->sun_family != AF_UNIX)
+    return sa_cx_net_uaddr_add(0, "", 0);
   if ((uint64_t)slen <= off) return sa_cx_net_uaddr_add(0, "", 0);
   plen = (uint64_t)slen - off;
   if (plen > sizeof un->sun_path) plen = sizeof un->sun_path;
@@ -34125,7 +34129,9 @@ static SA_UNUSED int32_t sa_cx_net_unix_peer_cred(void *op,
 }
 static SA_UNUSED int32_t sa_cx_net_unix_datagram_unbound(
     void *out) {
-  if (out) sa_cx_slot64(out, 0);
+  /* nz1 (95432): null out loud, interp mem_store first */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
 #if defined(_WIN32)
   return 6;
 #else
@@ -34165,7 +34171,8 @@ static SA_UNUSED int32_t sa_cx_net_unix_datagram_bind_path(
   int32_t err;
   char *path;
   int32_t rc;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   path = sa_cx_fs_path(p, plen, &err);
   if (!path) return err;
   rc = sa_cx_net_unix_datagram_bind_common(path[0] ? 1 : 0, path,
@@ -34176,7 +34183,8 @@ static SA_UNUSED int32_t sa_cx_net_unix_datagram_bind_path(
 static SA_UNUSED int32_t sa_cx_net_unix_datagram_bind_addr(
     int64_t ah, void *out) {
   sa_cx_net_uaddr_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   e = sa_cx_net_uaddr_find(ah);
   if (!e) return 2;
   return sa_cx_net_unix_datagram_bind_common(e->kind, e->bytes,
@@ -34254,7 +34262,10 @@ static SA_UNUSED int32_t sa_cx_net_unix_datagram_send_common(
     n = (long)sendto(e->fd, buf ? buf : (void *)"", (size_t)l, 0,
                      (struct sockaddr *)&un, slen);
     if (n < 0) return 6;
-    if (out) sa_cx_slot64(out, (uint64_t)n);
+    /* nz1 (95432): null out is 6 after the send lands
+       (interp mem_store raises, caught by the arm) */
+    if (!out) return 6;
+    sa_cx_slot64(out, (uint64_t)n);
     return 0;
   }
 #endif
@@ -34289,7 +34300,12 @@ static SA_UNUSED int32_t sa_cx_net_unix_datagram_recv_from(
   sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
   int64_t c = sa_cx_fs_i63(cap);
   if (!e) return 2;
-  if (c < 0 || c > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, c)) return 6;
+  /* nz1 (95432): cap neg/>DATA_MAX 6 with outs untouched;
+     recv into scratch so cap>alloc and null buf mirror
+     interp (block grows / mem_copy_in null is a no-op,
+     datagram consumed, outs stored); null out/outa is 6
+     after the recv, in interp store order */
+  if (c < 0 || c > SA_CX_DATA_MAX) return 6;
 #if defined(_WIN32)
   (void)buf; (void)out; (void)outa; (void)peek;
   return 6;
@@ -34297,25 +34313,19 @@ static SA_UNUSED int32_t sa_cx_net_unix_datagram_recv_from(
   {
     struct sockaddr_un un;
     socklen_t slen = sizeof un;
-    char scratch[64];
-    void *dst = buf;
-    uint64_t want =
-        (uint64_t)(c > 1073741824LL ? 1073741824LL : c);
+    char *scratch = malloc(c ? (size_t)c : 1);
     long n;
-    if (!dst) {
-      /* the interpreter copy-in fails after the recv, so the
-         datagram is consumed and neither out is written */
-      dst = scratch;
-      if (want > sizeof scratch) want = sizeof scratch;
-    }
-    n = (long)recvfrom(e->fd, dst, (size_t)want,
+    if (!scratch) return 6;
+    n = (long)recvfrom(e->fd, scratch, (size_t)c,
                        peek ? MSG_PEEK : 0,
                        (struct sockaddr *)&un, &slen);
-    if (n < 0) return 6;
-    if (!buf && n > 0) return 6;
-    if (out) sa_cx_slot64(out, (uint64_t)n);
-    if (outa)
-      sa_cx_slot64(outa, sa_cx_net_unix_addr_of_sockaddr(&un, slen));
+    if (n < 0) { free(scratch); return 6; }
+    if (buf && n > 0) memcpy(buf, scratch, (size_t)n);
+    free(scratch);
+    if (!out) return 6;
+    sa_cx_slot64(out, (uint64_t)n);
+    if (!outa) return 6;
+    sa_cx_slot64(outa, sa_cx_net_unix_addr_of_sockaddr(&un, slen));
     return 0;
   }
 #endif

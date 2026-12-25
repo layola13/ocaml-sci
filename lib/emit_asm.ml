@@ -46428,7 +46428,28 @@ e ".Lmp_fin_fail1:";
          "sa_std_net_unix_stream_set_passcred";
          "sa_std_net_unix_stream_passcred";
          "sa_std_net_unix_stream_set_mark";
-         "sa_std_net_unix_stream_peer_cred" ]
+         "sa_std_net_unix_stream_peer_cred";
+         (* nz1 (95432): unix datagram guard reuses
+            .Lnu1_udp kind2/.Lnua_blk/.Lnl1_loud_store *)
+         "sa_std_net_unix_datagram_unbound";
+         "sa_std_net_unix_datagram_bind";
+         "sa_std_net_unix_datagram_bind_addr";
+         "sa_std_net_unix_datagram_pair";
+         "sa_std_net_unix_datagram_connect";
+         "sa_std_net_unix_datagram_connect_addr";
+         "sa_std_net_unix_datagram_try_clone";
+         "sa_std_net_unix_datagram_from_raw_fd";
+         "sa_std_net_unix_datagram_local_addr";
+         "sa_std_net_unix_datagram_peer_addr";
+         "sa_std_net_unix_datagram_set_passcred";
+         "sa_std_net_unix_datagram_passcred";
+         "sa_std_net_unix_datagram_set_mark";
+         "sa_std_net_unix_datagram_shutdown";
+         "sa_std_net_unix_datagram_send_to";
+         "sa_std_net_unix_datagram_send_to_addr";
+         "sa_std_net_unix_datagram_recv_from";
+         "sa_std_net_unix_datagram_peek_from";
+         "sa_std_net_unix_datagram_peer_cred" ]
   then begin
     (* nl1 (93133): tcp_listener guard helpers.
        .Lnl1_lst rdi=handle -> rax=fd rdx=blk, miss
@@ -74396,6 +74417,12 @@ end;
     e "    sub rsp, 40";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
+    (* nz1 (95432): non-unix sockaddr (cross udp
+       local/recv) is unnamed kind0, and abstract is
+       kind1 with leading NUL (interp/emit_c), was
+       kind2 stripped *)
+    e "    cmp word ptr [rdi], 1";
+    e "    jne .Lnusta_unnamed";
     e "    cmp rsi, 2";
     e "    jbe .Lnusta_unnamed";
     e "    cmp byte ptr [rdi+2], 0";
@@ -74420,11 +74447,11 @@ end;
     e "    add rsp, 40";
     e "    ret";
     e ".Lnusta_abstract:";
-    e "    mov rdi, 2";
+    e "    mov rdi, 1";
     e "    mov rsi, [rsp]";
-    e "    add rsi, 3";
+    e "    add rsi, 2";
     e "    mov rdx, [rsp+8]";
-    e "    sub rdx, 3";
+    e "    sub rdx, 2";
     e "    call .Lsa_net_unix_new_addr";
     e "    add rsp, 40";
     e "    ret";
@@ -74561,8 +74588,8 @@ end;
     e "    add rsp, 40";
     e "    ret"
   end;
-  (* ny1 (95307): guard=true for unix listen/connect
-     (datagram_bind keeps the old arm, next segment):
+  (* ny1 (95307) + nz1 (95432): guard=true for unix
+     listen/connect/datagram_bind:
      null out loud (interp mem_store first), plen i63
      (neg/huge62 -> empty path: listen autobinds,
      connect EINVAL), plen>107 -> 6 (was 105 cap,
@@ -74645,10 +74672,11 @@ end;
          end
        end)
     [ ("sa_std_net_unix_listen", 1, 0, true);
-      ("sa_std_net_unix_datagram_bind", 2, 0, false);
+      ("sa_std_net_unix_datagram_bind", 2, 0, true);
       ("sa_std_net_unix_connect", 1, 1, true) ];
-  (* ny1 (95307): guard=true for listen_addr/
-     connect_addr: null out loud, addr handle via
+  (* ny1 (95307) + nz1 (95432): guard=true for
+     listen_addr/connect_addr/datagram_bind_addr:
+     null out loud, addr handle via
      .Lnua_blk (forged/cross-class/freed miss2, was
      raw build_sa deref), addr bytes over the
      sockaddr cap -> 6 (pathname>107, abstract>106) *)
@@ -74716,7 +74744,7 @@ end;
          end
        end)
     [ ("sa_std_net_unix_listen_addr", 1, 0, true);
-      ("sa_std_net_unix_datagram_bind_addr", 2, 0, false);
+      ("sa_std_net_unix_datagram_bind_addr", 2, 0, true);
       ("sa_std_net_unix_connect_addr", 1, 1, true) ];
   List.iter
     (fun (nm, with_addr) ->
@@ -74793,10 +74821,8 @@ end;
        end)
     [ ("sa_std_net_unix_accept", false);
       ("sa_std_net_unix_accept_addr", true) ];
-  (* ny1 (95307): stream pair null outs loud;
-     datagram pair stamps kind2 only (ops next
-     segment) so cross-class stream/listener arms
-     miss it instead of reading a kind0 blk *)
+  (* ny1 (95307) + nz1 (95432): pair null outs loud,
+     datagram pair stamps kind2 *)
   List.iter
     (fun (nm, typ) ->
        if declared nm && not (defined nm) then begin
@@ -74804,12 +74830,10 @@ end;
          e "    sub rsp, 64";
          e "    mov [rsp], rdi";
          e "    mov [rsp+8], rsi";
-         if typ = 1 then begin
-           e "    test rdi, rdi";
-           e "    jz .Lnl1_loud_store";
-           e "    test rsi, rsi";
-           e "    jz .Lnl1_loud_store"
-         end;
+         e "    test rdi, rdi";
+         e "    jz .Lnl1_loud_store";
+         e "    test rsi, rsi";
+         e "    jz .Lnl1_loud_store";
          e "    mov rax, rdi";
          e "    mov qword ptr [rax], 0";
          e "    mov rax, rsi";
@@ -74859,6 +74883,8 @@ end;
     e "sa_std_net_unix_datagram_unbound:";
     e "    sub rsp, 24";
     e "    mov [rsp], rdi";
+    e "    test rdi, rdi";
+    e "    jz .Lnl1_loud_store";
     e "    mov rax, rdi";
     e "    mov qword ptr [rax], 0";
     e "    mov edi, 1";
@@ -74923,10 +74949,11 @@ end;
        end)
     [ ("sa_std_net_unix_addr_from_abstract_name", 2);
       ("sa_std_net_unix_addr_from_pathname", 1) ];
-  (* ny1 (95307): val 1=listener (.Lnl1_lst) /
-     2=stream (.Lnt1_str) / 0=datagram old arm;
-     null out loud, miss2, getsockname/getpeername
-     failure 6 (interp/emit_c, was map_err) *)
+  (* ny1 (95307) + nz1 (95432): val 1=listener
+     (.Lnl1_lst) / 2=stream (.Lnt1_str) / 3=datagram
+     (.Lnu1_udp kind2, cross udp accepted as in
+     interp net_udps); null out loud, miss2,
+     getsockname/getpeername failure 6 *)
   List.iter
     (fun (nm, sys, val_) ->
        if declared nm && not (defined nm) then begin
@@ -74953,7 +74980,10 @@ end;
            e (Printf.sprintf "    jl %sb" (".Lulocal_" ^ nm));
            e "    mov rdi, rax"
          end else begin
-           e "    call .Lsa_net_fd";
+           e "    mov rdi, [rsp]";
+           e "    call .Lnu1_udp";
+           e "    cmp rax, 0";
+           e (Printf.sprintf "    jl %sb" (".Lulocal_" ^ nm));
            e "    mov rdi, rax"
          end;
          e "    lea rsi, [rsp+128]";
@@ -74986,10 +75016,11 @@ end;
     [ ("sa_std_net_unix_listener_local_addr", 51, 1);
       ("sa_std_net_unix_stream_local_addr", 51, 2);
       ("sa_std_net_unix_stream_peer_addr", 52, 2);
-      ("sa_std_net_unix_datagram_local_addr", 51, 0);
-      ("sa_std_net_unix_datagram_peer_addr", 52, 0) ];
-  (* ny1 (95307): clone val 1=listener/2=stream/
-     0=datagram old; null out loud, kind-validated
+      ("sa_std_net_unix_datagram_local_addr", 51, 3);
+      ("sa_std_net_unix_datagram_peer_addr", 52, 3) ];
+  (* ny1 (95307) + nz1 (95432): clone val
+     1=listener/2=stream/3=datagram; null out loud,
+     kind-validated
      blk (rdx) into clone_sock so alias-bit63 and
      cross-class handles miss2 instead of dup'ing
      an arbitrary fd; dup failure 6 *)
@@ -75019,8 +75050,11 @@ end;
            e (Printf.sprintf "    jl %s" (".Luclone_" ^ nm));
            e "    mov rdi, rdx"
          end else begin
-           e "    test rdi, rdi";
-           e (Printf.sprintf "    jz %s" (".Luclone_" ^ nm))
+           e "    mov rdi, [rsp]";
+           e "    call .Lnu1_udp";
+           e "    cmp rax, 0";
+           e (Printf.sprintf "    jl %s" (".Luclone_" ^ nm));
+           e "    mov rdi, rdx"
          end;
          e "    call .Lsa_net_clone_sock";
          e "    test rax, rax";
@@ -75041,31 +75075,23 @@ end;
        end)
     [ ("sa_std_net_unix_listener_try_clone", 1);
       ("sa_std_net_unix_stream_try_clone", 2);
-      ("sa_std_net_unix_datagram_try_clone", 0) ];
-  (* ny1 (95307): from_raw_fd kind stamp (listener1/
-     stream0/datagram2); listener/stream null out
+      ("sa_std_net_unix_datagram_try_clone", 3) ];
+  (* ny1 (95307) + nz1 (95432): from_raw_fd kind
+     stamp (listener1/stream0/datagram2); null out
      loud + fd i63 (huge62 negative miss2, bit63
-     fd0; was edi truncation) *)
+     fd0; was edi truncation for datagram) *)
   List.iter
     (fun (nm, kind) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
-         if kind <> 2 then begin
-           e "    test rsi, rsi";
-           e "    jz .Lnl1_loud_store"
-         end;
+         e "    test rsi, rsi";
+         e "    jz .Lnl1_loud_store";
          e "    mov rax, rsi";
          e "    mov qword ptr [rax], 0";
-         if kind <> 2 then begin
-           e "    shl rdi, 1";
-           e "    sar rdi, 1";
-           e "    cmp rdi, 0";
-           e (Printf.sprintf "    jl %s" (".Luraw_" ^ nm))
-         end else begin
-           e "    cmp edi, 0";
-           e (Printf.sprintf "    jl %s" (".Luraw_" ^ nm));
-           e "    mov edi, edi"
-         end;
+         e "    shl rdi, 1";
+         e "    sar rdi, 1";
+         e "    cmp rdi, 0";
+         e (Printf.sprintf "    jl %s" (".Luraw_" ^ nm));
          e "    call .Lsa_net_new_sock";
          e "    test rax, rax";
          e (Printf.sprintf "    jz %se" (".Luraw_" ^ nm));
@@ -75095,7 +75121,10 @@ end;
   if List.exists (fun n -> declared n && not (defined n))
        [ "sa_std_net_unix_stream_set_passcred";
          "sa_std_net_unix_stream_passcred";
-         "sa_std_net_unix_stream_set_mark" ] then begin
+         "sa_std_net_unix_stream_set_mark";
+         "sa_std_net_unix_datagram_set_passcred";
+         "sa_std_net_unix_datagram_passcred";
+         "sa_std_net_unix_datagram_set_mark" ] then begin
   e ".Lny1_opt_get:";
   e "    shl rdi, 1";
   e "    sar rdi, 1";
@@ -75172,115 +75201,36 @@ end;
          e "    ret"
        end)
     [ ("sa_std_net_unix_stream_set_passcred", 0);
-      ("sa_std_net_unix_stream_set_mark", 1) ];
-  if declared "sa_std_net_unix_stream_passcred"
-     && not (defined "sa_std_net_unix_stream_passcred") then begin
-    e "sa_std_net_unix_stream_passcred:";
-    e "    sub rsp, 24";
-    e "    mov [rsp], rsi";
-    e "    test rsi, rsi";
-    e "    jz .Lnl1_loud_store";
-    e "    xor esi, esi";
-    e "    call .Lny1_opt_get";
-    e "    mov rcx, [rsp]";
-    e "    mov [rcx], rax";
-    e "    xor eax, eax";
-    e "    add rsp, 24";
-    e "    ret"
-  end;
-  (* datagram passcred/mark: old blk arm, next segment *)
-  List.iter
-    (fun (nm, off) ->
-       if declared nm && not (defined nm) then begin
-         e (nm ^ ":");
-         e "    sub rsp, 40";
-         e "    mov [rsp], rdi";
-         e "    mov eax, esi";
-         e "    mov [rsp+16], rax";
-         e "    test rdi, rdi";
-         e (Printf.sprintf "    jz %s" (".Lupassset_" ^ nm));
-         e (Printf.sprintf "    mov qword ptr [rdi+%d], rax" off);
-         e "    mov rdi, [rsp]";
-         e "    call .Lsa_net_fd";
-         e "    mov rdi, rax";
-         e "    mov esi, 1";
-         e (Printf.sprintf "    mov edx, %d" (if off = 144 then 16 else 20));
-         e "    mov rcx, [rsp+16]";
-         e "    call .Lsa_net_sockopt_int";
-         e (".Lupassset_" ^ nm ^ ":");
-         e "    xor eax, eax";
-         e "    add rsp, 40";
-         e "    ret"
-       end)
-    [ ("sa_std_net_unix_datagram_set_passcred", 144);
-      ("sa_std_net_unix_datagram_set_mark", 152) ];
+      ("sa_std_net_unix_stream_set_mark", 1);
+      ("sa_std_net_unix_datagram_set_passcred", 0);
+      ("sa_std_net_unix_datagram_set_mark", 1) ];
   List.iter
     (fun nm ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
-         e "    test rdi, rdi";
-         e (Printf.sprintf "    jz %s" (".Lupassget_" ^ nm));
-         e "    mov rax, [rdi+144]";
-         e "    mov [rsi], rax";
+         e "    sub rsp, 24";
+         e "    mov [rsp], rsi";
+         e "    test rsi, rsi";
+         e "    jz .Lnl1_loud_store";
+         e "    xor esi, esi";
+         e "    call .Lny1_opt_get";
+         e "    mov rcx, [rsp]";
+         e "    mov [rcx], rax";
          e "    xor eax, eax";
-         e "    ret";
-         e (".Lupassget_" ^ nm ^ ":");
-         e "    mov qword ptr [rsi], 0";
-         e "    xor eax, eax";
+         e "    add rsp, 24";
          e "    ret"
        end)
-    [ "sa_std_net_unix_datagram_passcred" ];
+    [ "sa_std_net_unix_stream_passcred";
+      "sa_std_net_unix_datagram_passcred" ];
+  (* ny1 (95307) + nz1 (95432): stream/datagram
+     peer_cred answers process ids for any handle
+     (interp/emit_c, no handle check); null outs
+     loud (was SO_PEERCRED on the raw-fd heuristic,
+     zeros on failure) *)
   List.iter
     (fun nm ->
        if declared nm && not (defined nm) then begin
-         e (nm ^ ":");
-         e "    sub rsp, 64";
-         e "    mov [rsp], rdi";
-         e "    mov [rsp+8], rsi";
-         e "    mov [rsp+16], rdx";
-         e "    mov [rsp+24], rcx";
-         e "    mov rax, rsi";
-         e "    mov qword ptr [rax], 0";
-         e "    mov rax, rdx";
-         e "    mov qword ptr [rax], 0";
-         e "    mov rax, rcx";
-         e "    mov qword ptr [rax], 0";
-         e "    call .Lsa_net_fd";
-         e "    mov rdi, rax";
-         e "    mov esi, 1";
-         e "    mov edx, 17";
-         e "    lea r10, [rsp+32]";
-         e "    lea r8, [rsp+48]";
-         e "    mov qword ptr [rsp+48], 12";
-         e "    mov eax, 55";
-         e "    syscall";
-         e "    cmp rax, 0";
-         e (Printf.sprintf "    jl %s" (".Lupeercred_" ^ nm));
-         e "    mov rcx, [rsp+8]";
-         e "    mov eax, [rsp+32]";
-         e "    mov [rcx], rax";
-         e "    mov rcx, [rsp+16]";
-         e "    mov eax, [rsp+36]";
-         e "    mov [rcx], rax";
-         e "    mov rcx, [rsp+24]";
-         e "    mov eax, [rsp+40]";
-         e "    mov [rcx], rax";
-         e "    xor eax, eax";
-         e "    add rsp, 64";
-         e "    ret";
-         e (".Lupeercred_" ^ nm ^ ":");
-         e "    xor eax, eax";
-         e "    add rsp, 64";
-         e "    ret"
-       end)
-    [ "sa_std_net_unix_datagram_peer_cred" ];
-  (* ny1 (95307): stream peer_cred answers process
-     ids for any handle (interp/emit_c, no handle
-     check); null outs loud (was SO_PEERCRED on the
-     raw-fd heuristic, zeros on failure) *)
-  if declared "sa_std_net_unix_stream_peer_cred"
-     && not (defined "sa_std_net_unix_stream_peer_cred") then begin
-    e "sa_std_net_unix_stream_peer_cred:";
+    e (nm ^ ":");
     e "    sub rsp, 40";
     e "    mov [rsp], rsi";
     e "    mov [rsp+8], rdx";
@@ -75306,15 +75256,55 @@ end;
     e "    xor eax, eax";
     e "    add rsp, 40";
     e "    ret"
-  end;
+       end)
+    [ "sa_std_net_unix_stream_peer_cred";
+      "sa_std_net_unix_datagram_peer_cred" ];
+  (* nz1 (95432): datagram connect/connect_addr/
+     shutdown/send_to/send_to_addr/recv_from/
+     peek_from guard: kind2 blk validate .Lnu1_udp
+     (forged/small/cross stream/listener/tcp/addr
+     miss2, cross udp accepted as interp net_udps,
+     was .Lsa_net_fd raw-fd heuristic), plen/len/cap/
+     how i63, addr via .Lnua_blk + sockaddr cap,
+     path null/NUL shapes, send/recv io failure 6
+     with out slots untouched (interp catch-all, was
+     map_err + pre-zeroed outs), null out 6 after a
+     successful send/recv in interp store order,
+     null buf recv discards into scratch (interp
+     mem_copy_in null no-op) *)
   if declared "sa_std_net_unix_datagram_connect" && not (defined "sa_std_net_unix_datagram_connect") then begin
     e "sa_std_net_unix_datagram_connect:";
     e "    sub rsp, 512";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
-    e "    cmp qword ptr [rsp+16], 105";
-    e "    ja .Ludgco_err6";
+    e "    mov rdi, [rsp]";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnz1co_miss";
+    e "    mov [rsp+24], rax";
+    e "    mov rax, [rsp+16]";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    mov [rsp+16], rax";
+    e "    cmp rax, 0";
+    e "    jle .Lnz1co_empty";
+    e "    cmp rax, 107";
+    e "    ja .Lnz1co_err6";
+    e "    cmp qword ptr [rsp+8], 0";
+    e "    je .Lnz1co_err6";
+    e "    xor ecx, ecx";
+    e ".Lnz1co_scan:";
+    e "    cmp rcx, [rsp+16]";
+    e "    jae .Lnz1co_copy";
+    e "    mov rax, [rsp+8]";
+    e "    cmp byte ptr [rax+rcx], 0";
+    e "    je .Lnz1co_nul";
+    e "    inc rcx";
+    e "    jmp .Lnz1co_scan";
+    e ".Lnz1co_empty:";
+    e "    mov qword ptr [rsp+16], 0";
+    e ".Lnz1co_copy:";
     e "    mov word ptr [rsp+128], 1";
     e "    mov rcx, [rsp+16]";
     e "    mov rsi, [rsp+8]";
@@ -75322,24 +75312,30 @@ end;
     e "    cld";
     e "    rep movsb";
     e "    mov byte ptr [rdi], 0";
-    e "    mov rdi, [rsp]";
-    e "    call .Lsa_net_fd";
-    e "    mov rdi, rax";
+    e "    mov rdi, [rsp+24]";
     e "    lea rsi, [rsp+128]";
     e "    mov rdx, [rsp+16]";
     e "    add rdx, 2";
     e "    mov eax, 42";
     e "    syscall";
     e "    cmp rax, 0";
-    e "    jl .Ludgco_map";
+    e "    jl .Lnz1co_map";
     e "    xor eax, eax";
     e "    add rsp, 512";
     e "    ret";
-    e ".Ludgco_map:";
+    e ".Lnz1co_map:";
     e "    call .Lsa_net_map_err";
     e "    add rsp, 512";
     e "    ret";
-    e ".Ludgco_err6:";
+    e ".Lnz1co_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 512";
+    e "    ret";
+    e ".Lnz1co_nul:";
+    e "    mov eax, 3";
+    e "    add rsp, 512";
+    e "    ret";
+    e ".Lnz1co_err6:";
     e "    mov eax, 6";
     e "    add rsp, 512";
     e "    ret"
@@ -75349,53 +75345,88 @@ end;
     e "    sub rsp, 512";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
-    e "    test rsi, rsi";
-    e "    jz .Ludgca_bad";
+    e "    mov rdi, [rsp]";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnz1ca_miss";
+    e "    mov [rsp+24], rax";
+    e "    mov rdi, [rsp+8]";
+    e "    call .Lnua_blk";
+    e "    test rax, rax";
+    e "    jz .Lnz1ca_miss";
+    e "    mov [rsp+8], rax";
+    e "    cmp qword ptr [rax], 2";
+    e "    je .Lnz1ca_abs";
+    e "    cmp qword ptr [rax+8], 107";
+    e "    ja .Lnz1ca_err6";
+    e "    jmp .Lnz1ca_go";
+    e ".Lnz1ca_abs:";
+    e "    cmp qword ptr [rax+8], 106";
+    e "    ja .Lnz1ca_err6";
+    e ".Lnz1ca_go:";
     e "    mov rdi, [rsp+8]";
     e "    lea rsi, [rsp+128]";
     e "    call .Lsa_net_unix_build_sa";
     e "    mov [rsp+16], rax";
-    e "    mov rdi, [rsp]";
-    e "    call .Lsa_net_fd";
-    e "    mov rdi, rax";
+    e "    mov rdi, [rsp+24]";
     e "    lea rsi, [rsp+128]";
     e "    mov rdx, [rsp+16]";
     e "    mov eax, 42";
     e "    syscall";
     e "    cmp rax, 0";
-    e "    jl .Ludgca_map";
+    e "    jl .Lnz1ca_map";
     e "    xor eax, eax";
     e "    add rsp, 512";
     e "    ret";
-    e ".Ludgca_map:";
+    e ".Lnz1ca_map:";
     e "    call .Lsa_net_map_err";
     e "    add rsp, 512";
     e "    ret";
-    e ".Ludgca_bad:";
+    e ".Lnz1ca_miss:";
     e "    mov eax, 2";
+    e "    add rsp, 512";
+    e "    ret";
+    e ".Lnz1ca_err6:";
+    e "    mov eax, 6";
     e "    add rsp, 512";
     e "    ret"
   end;
   if declared "sa_std_net_unix_datagram_shutdown" && not (defined "sa_std_net_unix_datagram_shutdown") then begin
     e "sa_std_net_unix_datagram_shutdown:";
     e "    sub rsp, 24";
-    e "    mov [rsp+8], rsi";
-    e "    call .Lsa_net_fd";
+    e "    mov [rsp], rsi";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnz1sh_miss";
     e "    mov rdi, rax";
-    e "    mov rsi, [rsp+8]";
-    e "    cmp rsi, 2";
-    e "    jbe .Ludgsh_ok";
+    e "    mov rax, [rsp]";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    cmp rax, 0";
+    e "    je .Lnz1sh_rd";
+    e "    cmp rax, 1";
+    e "    je .Lnz1sh_wr";
     e "    mov esi, 2";
-    e ".Ludgsh_ok:";
+    e "    jmp .Lnz1sh_go";
+    e ".Lnz1sh_rd:";
+    e "    xor esi, esi";
+    e "    jmp .Lnz1sh_go";
+    e ".Lnz1sh_wr:";
+    e "    mov esi, 1";
+    e ".Lnz1sh_go:";
     e "    mov eax, 48";
     e "    syscall";
     e "    cmp rax, 0";
-    e "    jl .Ludgsh_map";
+    e "    jl .Lnz1sh_err6";
     e "    xor eax, eax";
     e "    add rsp, 24";
     e "    ret";
-    e ".Ludgsh_map:";
-    e "    call .Lsa_net_map_err";
+    e ".Lnz1sh_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 24";
+    e "    ret";
+    e ".Lnz1sh_err6:";
+    e "    mov eax, 6";
     e "    add rsp, 24";
     e "    ret"
   end;
@@ -75408,10 +75439,45 @@ end;
     e "    mov [rsp+24], rcx";
     e "    mov [rsp+32], r8";
     e "    mov [rsp+40], r9";
-    e "    mov rax, r9";
-    e "    mov qword ptr [rax], 0";
-    e "    cmp qword ptr [rsp+32], 105";
-    e "    ja .Ludgst_err6";
+    e "    mov rdi, [rsp]";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnz1st_miss";
+    e "    mov [rsp+48], rax";
+    e "    mov rax, [rsp+32]";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    mov [rsp+32], rax";
+    e "    cmp rax, 0";
+    e "    jle .Lnz1st_empty";
+    e "    cmp rax, 107";
+    e "    ja .Lnz1st_err6";
+    e "    cmp qword ptr [rsp+24], 0";
+    e "    je .Lnz1st_err6";
+    e "    xor ecx, ecx";
+    e ".Lnz1st_scan:";
+    e "    cmp rcx, [rsp+32]";
+    e "    jae .Lnz1st_len";
+    e "    mov rax, [rsp+24]";
+    e "    cmp byte ptr [rax+rcx], 0";
+    e "    je .Lnz1st_err6";
+    e "    inc rcx";
+    e "    jmp .Lnz1st_scan";
+    e ".Lnz1st_empty:";
+    e "    mov qword ptr [rsp+32], 0";
+    e ".Lnz1st_len:";
+    e "    mov rax, [rsp+16]";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    mov [rsp+16], rax";
+    e "    cmp rax, 0";
+    e "    jl .Lnz1st_err6";
+    e "    je .Lnz1st_copy";
+    e "    cmp rax, 1073741824";
+    e "    ja .Lnz1st_err6";
+    e "    cmp qword ptr [rsp+8], 0";
+    e "    je .Lnz1st_err6";
+    e ".Lnz1st_copy:";
     e "    mov word ptr [rsp+128], 1";
     e "    mov rcx, [rsp+32]";
     e "    mov rsi, [rsp+24]";
@@ -75419,9 +75485,7 @@ end;
     e "    cld";
     e "    rep movsb";
     e "    mov byte ptr [rdi], 0";
-    e "    mov rdi, [rsp]";
-    e "    call .Lsa_net_fd";
-    e "    mov rdi, rax";
+    e "    mov rdi, [rsp+48]";
     e "    mov rsi, [rsp+8]";
     e "    mov rdx, [rsp+16]";
     e "    xor r10d, r10d";
@@ -75431,17 +75495,19 @@ end;
     e "    mov eax, 44";
     e "    syscall";
     e "    cmp rax, 0";
-    e "    jl .Ludgst_map";
+    e "    jl .Lnz1st_err6";
+    e "    cmp qword ptr [rsp+40], 0";
+    e "    je .Lnz1st_err6";
     e "    mov rcx, [rsp+40]";
     e "    mov [rcx], rax";
     e "    xor eax, eax";
     e "    add rsp, 512";
     e "    ret";
-    e ".Ludgst_map:";
-    e "    call .Lsa_net_map_err";
+    e ".Lnz1st_miss:";
+    e "    mov eax, 2";
     e "    add rsp, 512";
     e "    ret";
-    e ".Ludgst_err6:";
+    e ".Lnz1st_err6:";
     e "    mov eax, 6";
     e "    add rsp, 512";
     e "    ret"
@@ -75454,17 +75520,42 @@ end;
     e "    mov [rsp+16], rdx";
     e "    mov [rsp+24], rcx";
     e "    mov [rsp+32], r8";
-    e "    mov rax, r8";
-    e "    mov qword ptr [rax], 0";
-    e "    test rcx, rcx";
-    e "    jz .Ludgsta_bad";
+    e "    mov rdi, [rsp]";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnz1sta_miss";
+    e "    mov [rsp+48], rax";
+    e "    mov rdi, [rsp+24]";
+    e "    call .Lnua_blk";
+    e "    test rax, rax";
+    e "    jz .Lnz1sta_miss";
+    e "    mov [rsp+24], rax";
+    e "    cmp qword ptr [rax], 2";
+    e "    je .Lnz1sta_abs";
+    e "    cmp qword ptr [rax+8], 107";
+    e "    ja .Lnz1sta_err6";
+    e "    jmp .Lnz1sta_len";
+    e ".Lnz1sta_abs:";
+    e "    cmp qword ptr [rax+8], 106";
+    e "    ja .Lnz1sta_err6";
+    e ".Lnz1sta_len:";
+    e "    mov rax, [rsp+16]";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    mov [rsp+16], rax";
+    e "    cmp rax, 0";
+    e "    jl .Lnz1sta_err6";
+    e "    je .Lnz1sta_go";
+    e "    cmp rax, 1073741824";
+    e "    ja .Lnz1sta_err6";
+    e "    cmp qword ptr [rsp+8], 0";
+    e "    je .Lnz1sta_err6";
+    e ".Lnz1sta_go:";
     e "    mov rdi, [rsp+24]";
     e "    lea rsi, [rsp+128]";
     e "    call .Lsa_net_unix_build_sa";
     e "    mov [rsp+40], rax";
-    e "    mov rdi, [rsp]";
-    e "    call .Lsa_net_fd";
-    e "    mov rdi, rax";
+    e "    mov rdi, [rsp+48]";
     e "    mov rsi, [rsp+8]";
     e "    mov rdx, [rsp+16]";
     e "    xor r10d, r10d";
@@ -75473,18 +75564,20 @@ end;
     e "    mov eax, 44";
     e "    syscall";
     e "    cmp rax, 0";
-    e "    jl .Ludgsta_map";
+    e "    jl .Lnz1sta_err6";
+    e "    cmp qword ptr [rsp+32], 0";
+    e "    je .Lnz1sta_err6";
     e "    mov rcx, [rsp+32]";
     e "    mov [rcx], rax";
     e "    xor eax, eax";
     e "    add rsp, 512";
     e "    ret";
-    e ".Ludgsta_map:";
-    e "    call .Lsa_net_map_err";
+    e ".Lnz1sta_miss:";
+    e "    mov eax, 2";
     e "    add rsp, 512";
     e "    ret";
-    e ".Ludgsta_bad:";
-    e "    mov eax, 2";
+    e ".Lnz1sta_err6:";
+    e "    mov eax, 6";
     e "    add rsp, 512";
     e "    ret"
   end;
@@ -75498,13 +75591,33 @@ end;
          e "    mov [rsp+16], rdx";
          e "    mov [rsp+24], rcx";
          e "    mov [rsp+32], r8";
-         e "    mov rax, rcx";
-         e "    mov qword ptr [rax], 0";
-         e "    mov rax, r8";
-         e "    mov qword ptr [rax], 0";
-         e "    call .Lsa_net_fd";
-         e "    mov rdi, rax";
-         e "    mov rsi, [rsp+8]";
+         e "    mov rdi, [rsp]";
+         e "    call .Lnu1_udp";
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jl %smiss" (".Lnz1rx_" ^ nm));
+         e "    mov [rsp+40], rax";
+         e "    mov rax, [rsp+16]";
+         e "    shl rax, 1";
+         e "    sar rax, 1";
+         e "    mov [rsp+16], rax";
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jl %serr6" (".Lnz1rx_" ^ nm));
+         e "    cmp rax, 1073741824";
+         e (Printf.sprintf "    ja %serr6" (".Lnz1rx_" ^ nm));
+         e "    mov rax, [rsp+8]";
+         e "    mov [rsp+56], rax";
+         e "    test rax, rax";
+         e (Printf.sprintf "    jnz %sgo" (".Lnz1rx_" ^ nm));
+         e "    cmp qword ptr [rsp+16], 0";
+         e (Printf.sprintf "    je %sgo" (".Lnz1rx_" ^ nm));
+         e "    mov r11, [rsp+16]";
+         e "    call .Lsa_net_alloc";
+         e "    test rax, rax";
+         e (Printf.sprintf "    jz %serr6" (".Lnz1rx_" ^ nm));
+         e "    mov [rsp+56], rax";
+         e (".Lnz1rx_" ^ nm ^ "go:");
+         e "    mov rdi, [rsp+40]";
+         e "    mov rsi, [rsp+56]";
          e "    mov rdx, [rsp+16]";
          e (Printf.sprintf "    mov r10d, %d" flags);
          e "    lea r8, [rsp+128]";
@@ -75513,21 +75626,31 @@ end;
          e "    mov eax, 45";
          e "    syscall";
          e "    cmp rax, 0";
-         e (Printf.sprintf "    jl %s" (".Ludgrx_" ^ nm));
-         e "    mov [rsp+40], rax";
+         e (Printf.sprintf "    jl %serr6" (".Lnz1rx_" ^ nm));
+         e "    mov [rsp+48], rax";
          e "    lea rdi, [rsp+128]";
          e "    mov rsi, [rsp+120]";
          e "    call .Lsa_net_unix_sa_to_addr";
-         e "    mov rcx, [rsp+32]";
-         e "    mov [rcx], rax";
+         e "    mov [rsp+64], rax";
+         e "    cmp qword ptr [rsp+24], 0";
+         e (Printf.sprintf "    je %serr6" (".Lnz1rx_" ^ nm));
          e "    mov rcx, [rsp+24]";
-         e "    mov rax, [rsp+40]";
+         e "    mov rax, [rsp+48]";
+         e "    mov [rcx], rax";
+         e "    cmp qword ptr [rsp+32], 0";
+         e (Printf.sprintf "    je %serr6" (".Lnz1rx_" ^ nm));
+         e "    mov rcx, [rsp+32]";
+         e "    mov rax, [rsp+64]";
          e "    mov [rcx], rax";
          e "    xor eax, eax";
          e "    add rsp, 512";
          e "    ret";
-         e (".Ludgrx_" ^ nm ^ ":");
-         e "    call .Lsa_net_map_err";
+         e (".Lnz1rx_" ^ nm ^ "miss:");
+         e "    mov eax, 2";
+         e "    add rsp, 512";
+         e "    ret";
+         e (".Lnz1rx_" ^ nm ^ "err6:");
+         e "    mov eax, 6";
          e "    add rsp, 512";
          e "    ret"
        end)
