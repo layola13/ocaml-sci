@@ -6099,6 +6099,39 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
                (* ch1 (89183): chan null pointer loud *)
                "sa_chan_make"; "sa_chan_send"; "sa_chan_recv";
                "sa_chan_len"; "sa_chan_cap"; "sa_chan_select";
+               (* nl1 (93133): net listener/stream/udp
+                  null out loud via shared helpers *)
+               "sa_std_net_tcp_listen"; "sa_std_net_tcp_accept";
+               "sa_std_net_tcp_accept_addr";
+               "sa_std_net_tcp_listener_local_addr";
+               "sa_std_net_tcp_stream_local_addr";
+               "sa_std_net_udp_local_addr";
+               "sa_std_net_tcp_listener_try_clone";
+               "sa_std_net_tcp_stream_try_clone";
+               "sa_std_net_udp_try_clone";
+               "sa_std_net_tcp_listener_from_raw_fd";
+               "sa_std_net_tcp_stream_from_raw_fd";
+               "sa_std_net_udp_from_raw_fd";
+               "sa_std_net_tcp_listener_ttl";
+               "sa_std_net_tcp_listener_only_v6";
+               "sa_std_net_tcp_stream_ttl";
+               "sa_std_net_tcp_stream_nodelay";
+               "sa_std_net_tcp_stream_read_timeout";
+               "sa_std_net_tcp_stream_write_timeout";
+               "sa_std_net_tcp_stream_recv_buffer_size";
+               "sa_std_net_tcp_stream_send_buffer_size";
+               "sa_std_net_tcp_stream_quickack";
+               "sa_std_net_tcp_stream_deferaccept";
+               "sa_std_net_tcp_stream_keepalive";
+               "sa_std_net_tcp_stream_linger";
+               "sa_std_net_udp_ttl"; "sa_std_net_udp_broadcast";
+               "sa_std_net_udp_read_timeout";
+               "sa_std_net_udp_write_timeout";
+               "sa_std_net_udp_recv_buffer_size";
+               "sa_std_net_udp_send_buffer_size";
+               "sa_std_net_tcp_listener_take_error";
+               "sa_std_net_tcp_stream_take_error";
+               "sa_std_net_udp_take_error";
                (* sy1 (89311): sync null out loud *)
                "sa_sync_mutex_new"; "sa_sync_waitgroup_new";
                "sa_sync_rwlock_new"; "sa_sync_once_new";
@@ -32581,11 +32614,16 @@ static SA_UNUSED char *sa_cx_net_host(void *p, int64_t hlen,
 }
 static SA_UNUSED int32_t sa_cx_net_listen(void *hp, int64_t hlen,
                                           int64_t port,
-                                          void *out, void *outp) {
+                                          void *out, void *outp,
+                                          int has_outp) {
   int32_t err;
   char *host;
   sa_cx_net_addr na;
-  if (out) sa_cx_slot64(out, 0);
+  /* nl1 (93133): null out/outp loud store, resolve
+     failure 6, mirroring the interpreter */
+  sa_cx_guard_store_out(out);
+  if (has_outp) sa_cx_guard_store_out(outp);
+  sa_cx_slot64(out, 0);
   if (outp) sa_cx_slot32(outp, 0);
   host = sa_cx_net_host(hp, hlen, &err);
   if (!host) return err;
@@ -32595,7 +32633,7 @@ static SA_UNUSED int32_t sa_cx_net_listen(void *hp, int64_t hlen,
     na.v6 = 0;
   } else if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
     free(host);
-    return 3;
+    return 6;
   }
   free(host);
 #if defined(_WIN32)
@@ -32626,16 +32664,18 @@ static SA_UNUSED int32_t sa_cx_net_listen(void *hp, int64_t hlen,
         bound = ntohs(((struct sockaddr_in *)&ss)->sin_port);
     }
     h = sa_cx_net_fd_add(fd, 1);
-    if (out) sa_cx_slot64(out, h);
+    sa_cx_slot64(out, h);
     if (outp) sa_cx_slot32(outp, (uint32_t)bound);
     return 0;
   }
 #endif
 }
 static SA_UNUSED int32_t sa_cx_net_accept(int64_t lh, void *out,
-                                          void *outa) {
+                                          void *outa, int has_outa) {
   sa_cx_net_fd_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  if (has_outa) sa_cx_guard_store_out(outa);
+  sa_cx_slot64(out, 0);
   if (outa) sa_cx_slot64(outa, 0);
   e = sa_cx_net_fd_find(lh, 1);
   if (!e) return 2;
@@ -32649,7 +32689,7 @@ static SA_UNUSED int32_t sa_cx_net_accept(int64_t lh, void *out,
     uint64_t h;
     if (fd < 0) return sa_cx_fs_err();
     h = sa_cx_net_fd_add(fd, 2);
-    if (out) sa_cx_slot64(out, h);
+    sa_cx_slot64(out, h);
     if (outa) sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&ss));
     return 0;
   }
@@ -32658,7 +32698,8 @@ static SA_UNUSED int32_t sa_cx_net_accept(int64_t lh, void *out,
 static SA_UNUSED int32_t sa_cx_net_local_addr(int64_t h, int kind,
                                               void *out) {
   sa_cx_net_fd_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   e = sa_cx_net_fd_find(h, kind);
   if (!e) return 2;
 #if defined(_WIN32)
@@ -32669,7 +32710,7 @@ static SA_UNUSED int32_t sa_cx_net_local_addr(int64_t h, int kind,
     socklen_t slen = sizeof ss;
     if (getsockname(e->fd, (struct sockaddr *)&ss, &slen) != 0)
       return 6;
-    if (out) sa_cx_slot64(out, sa_cx_net_addr_of_sockaddr(&ss));
+    sa_cx_slot64(out, sa_cx_net_addr_of_sockaddr(&ss));
     return 0;
   }
 #endif
@@ -32918,7 +32959,8 @@ static SA_UNUSED int32_t sa_cx_net_try_clone(int64_t h, int kind,
   sa_cx_net_fd_ent *e;
   int fd2;
   uint64_t nh;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   e = sa_cx_net_fd_find(h, kind);
   if (!e) return 2;
 #if defined(_WIN32)
@@ -32927,7 +32969,7 @@ static SA_UNUSED int32_t sa_cx_net_try_clone(int64_t h, int kind,
   fd2 = dup(e->fd);
   if (fd2 < 0) return 6;
   nh = sa_cx_net_fd_add(fd2, kind);
-  if (out) sa_cx_slot64(out, nh);
+  sa_cx_slot64(out, nh);
   return 0;
 #endif
 }
@@ -32935,10 +32977,11 @@ static SA_UNUSED int32_t sa_cx_net_from_raw_fd(int64_t fdnum,
                                                int kind,
                                                void *out) {
   uint64_t h;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   if (sa_cx_fs_i63(fdnum) < 0) return 2;
   h = sa_cx_net_fd_add((int)sa_cx_fs_i63(fdnum), kind);
-  if (out) sa_cx_slot64(out, h);
+  sa_cx_slot64(out, h);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_set_nonblocking(int64_t h,
@@ -32970,13 +33013,15 @@ static SA_UNUSED int32_t sa_cx_net_opt_set_arm(int64_t h,
 static SA_UNUSED int32_t sa_cx_net_opt_get_arm(int64_t h,
                                                const char *key,
                                                void *out) {
-  if (out) sa_cx_slot64(out, (uint64_t)sa_cx_net_opt_get(h, key));
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, (uint64_t)sa_cx_net_opt_get(h, key));
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_take_error(int64_t h, int kind,
                                               void *out) {
   if (kind != 0 && !sa_cx_net_fd_find(h, kind)) return 2;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_send_file(int64_t sh, int64_t fh,
@@ -33033,7 +33078,7 @@ static SA_UNUSED struct sa_fallible sa_cx_net_fallible(
 static SA_UNUSED struct sa_fallible sa_cx_net_bind_fallible(
     void *hp, int64_t hlen, int64_t port) {
   uint64_t h = 0;
-  int32_t rc = sa_cx_net_listen(hp, hlen, port, &h, 0);
+  int32_t rc = sa_cx_net_listen(hp, hlen, port, &h, 0, 0);
   return sa_cx_net_fallible(rc, rc == 0 ? h : 0);
 }
 static SA_UNUSED struct sa_fallible sa_cx_net_connect_fallible(
@@ -33045,7 +33090,7 @@ static SA_UNUSED struct sa_fallible sa_cx_net_connect_fallible(
 static SA_UNUSED struct sa_fallible sa_cx_net_accept_fallible(
     int64_t lh) {
   uint64_t h = 0;
-  int32_t rc = sa_cx_net_accept(lh, &h, 0);
+  int32_t rc = sa_cx_net_accept(lh, &h, 0, 0);
   return sa_cx_net_fallible(rc, rc == 0 ? h : 0);
 }
 static SA_UNUSED struct sa_fallible sa_cx_net_local_fallible(
@@ -47286,13 +47331,13 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       (* std_net+net_plain segment one (IO backbone
          cut 1/4, tcp both generations) *)
       | "sa_std_net_tcp_listen" when n >= 5 ->
-          Some ([], Printf.sprintf "sa_cx_net_listen(%s, %s, %s, %s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_listen(%s, %s, %s, %s, %s, 1)"
                 (ptr_p 0) (int_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
       | "sa_std_net_tcp_accept" when n >= 2 ->
-          Some ([], Printf.sprintf "sa_cx_net_accept(%s, %s, 0)"
+          Some ([], Printf.sprintf "sa_cx_net_accept(%s, %s, 0, 0)"
                 (int_p 0) (ptr_p 1) )
       | "sa_std_net_tcp_accept_addr" when n >= 3 ->
-          Some ([], Printf.sprintf "sa_cx_net_accept(%s, %s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_accept(%s, %s, %s, 1)"
                 (int_p 0) (ptr_p 1) (ptr_p 2) )
       | "sa_std_net_tcp_listener_local_addr" when n >= 2 ->
           Some ([], Printf.sprintf "sa_cx_net_local_addr(%s, 1, %s)"

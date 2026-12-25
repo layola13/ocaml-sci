@@ -43149,16 +43149,19 @@ e ".Lmp_fin_fail1:";
     e ".Lnfd_zero:";
     e "    mov rax, -1";
     e "    ret";
-    (* .Lsa_net_new_sock: rdi=fd -> rax=block160|0 *)
+    (* .Lsa_net_new_sock: rdi=fd -> rax=block176|0
+       (nl1 93133: +160 magic, +168 kind, 1=listener) *)
     e ".Lsa_net_new_sock:";
     e "    sub rsp, 24";
     e "    mov [rsp], rdi";
-    e "    mov r11, 160";
+    e "    mov r11, 176";
     e "    call .Lsa_net_alloc";
     e "    test rax, rax";
     e "    jz .Lnns_done";
     e "    mov rcx, [rsp]";
     e "    mov [rax], rcx";
+    e "    mov dword ptr [rax+160], 1313616129";
+    e "    mov qword ptr [rax+168], 0";
     e ".Lnns_done:";
     e "    add rsp, 24";
     e "    ret";
@@ -43175,12 +43178,12 @@ e ".Lmp_fin_fail1:";
     e "    cmp rax, 0";
     e "    jl .Lncs_done0";
     e "    mov [rsp+8], rax";
-    e "    mov r11, 160";
+    e "    mov r11, 176";
     e "    call .Lsa_net_alloc";
     e "    test rax, rax";
     e "    jz .Lncs_done0";
     e "    mov [rsp+16], rax";
-    e "    mov rcx, 160";
+    e "    mov rcx, 176";
     e "    mov rsi, [rsp]";
     e "    mov rdi, rax";
     e "    cld";
@@ -46368,6 +46371,113 @@ e ".Lmp_fin_fail1:";
          "sa_std_net_socket_getsockopt_int";
          "sa_std_net_tcp_stream_send_file" ]
   then begin
+    (* nl1 (93133): tcp_listener guard helpers.
+       .Lnl1_lst rdi=handle -> rax=fd rdx=blk, miss
+       rax=-1: i63 handle must be a heap sock blk
+       with magic+kind1 (listener), forged/small/
+       stream/udp handles miss instead of the
+       .Lsa_net_fd raw-fd heuristic.  Opt side table
+       sa_nl1_opts 4096x32 (key,ttl,onlyv6,valid)
+       keyed by bit63-cleared handle mirrors the
+       interpreter net_stream_opts store for any
+       handle id (unknown ids included); overflow
+       probes 64 then overwrites the home slot. *)
+    e ".Lnl1_msg_store: .ascii \"error[Runtime]: store to non-pointer\\n\"";
+    e ".Lnl1_loud_store:";
+    e "    lea rsi, [rip + .Lnl1_msg_store]";
+    e "    mov edx, 37";
+    e "    mov eax, 1";
+    e "    mov edi, 2";
+    e "    syscall";
+    e "    mov eax, 231";
+    e "    mov edi, 1";
+    e "    syscall";
+    e "    ud2";
+    e ".Lnl1_lst:";
+    e "    shl rdi, 1";
+    e "    sar rdi, 1";
+    e "    lea rax, [rip + sa_heap]";
+    e "    cmp rdi, rax";
+    e "    jl .Lnl1_lst_miss";
+    e "    mov rcx, [rip + sa_heap_cursor]";
+    e "    add rcx, rax";
+    e "    cmp rdi, rcx";
+    e "    jge .Lnl1_lst_miss";
+    e "    sub rcx, rdi";
+    e "    cmp rcx, 176";
+    e "    jl .Lnl1_lst_miss";
+    e "    cmp dword ptr [rdi+160], 1313616129";
+    e "    jne .Lnl1_lst_miss";
+    e "    cmp qword ptr [rdi+168], 1";
+    e "    jne .Lnl1_lst_miss";
+    e "    mov rax, [rdi]";
+    e "    mov rdx, rdi";
+    e "    ret";
+    e ".Lnl1_lst_miss:";
+    e "    mov rax, -1";
+    e "    xor edx, edx";
+    e "    ret";
+    (* .Lnl1_opt_get: rdi=handle esi=which -> rax *)
+    e ".Lnl1_opt_get:";
+    e "    shl rdi, 1";
+    e "    shr rdi, 1";
+    e "    mov rax, rdi";
+    e "    shr rax, 4";
+    e "    and eax, 4095";
+    e "    lea rcx, [rip + sa_nl1_opts]";
+    e "    xor edx, edx";
+    e ".Lnl1_og_loop:";
+    e "    cmp rdx, 64";
+    e "    jae .Lnl1_og_zero";
+    e "    mov r8, rax";
+    e "    add r8, rdx";
+    e "    and r8d, 4095";
+    e "    shl r8, 5";
+    e "    add r8, rcx";
+    e "    cmp qword ptr [r8+24], 0";
+    e "    je .Lnl1_og_zero";
+    e "    cmp [r8], rdi";
+    e "    je .Lnl1_og_hit";
+    e "    inc rdx";
+    e "    jmp .Lnl1_og_loop";
+    e ".Lnl1_og_hit:";
+    e "    mov rax, [r8+rsi*8+8]";
+    e "    ret";
+    e ".Lnl1_og_zero:";
+    e "    xor eax, eax";
+    e "    ret";
+    (* .Lnl1_opt_set: rdi=handle esi=which rdx=val *)
+    e ".Lnl1_opt_set:";
+    e "    shl rdi, 1";
+    e "    shr rdi, 1";
+    e "    mov rax, rdi";
+    e "    shr rax, 4";
+    e "    and eax, 4095";
+    e "    lea rcx, [rip + sa_nl1_opts]";
+    e "    xor r9d, r9d";
+    e ".Lnl1_os_loop:";
+    e "    cmp r9, 64";
+    e "    jae .Lnl1_os_home";
+    e "    mov r8, rax";
+    e "    add r8, r9";
+    e "    and r8d, 4095";
+    e "    shl r8, 5";
+    e "    add r8, rcx";
+    e "    cmp qword ptr [r8+24], 0";
+    e "    je .Lnl1_os_store";
+    e "    cmp [r8], rdi";
+    e "    je .Lnl1_os_store";
+    e "    inc r9";
+    e "    jmp .Lnl1_os_loop";
+    e ".Lnl1_os_home:";
+    e "    mov r8, rax";
+    e "    shl r8, 5";
+    e "    add r8, rcx";
+    e ".Lnl1_os_store:";
+    e "    mov [r8], rdi";
+    e "    mov qword ptr [r8+24], 1";
+    e "    mov [r8+rsi*8+8], rdx";
+    e "    ret";
     (* .Lsa_net_build_sa: rdi=addrblk rsi=out -> rax=len *)
     e ".Lsa_net_build_sa:";
     e "    sub rsp, 40";
@@ -46632,14 +46742,28 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp+24], rcx";
     e "    mov [rsp+32], r8";
     e "    mov rax, rcx";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
     e "    mov qword ptr [rax], 0";
     e "    mov rax, r8";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
     e "    mov dword ptr [rax], 0";
     e "    mov qword ptr [rsp+40], -1";
-    e "    cmp rdx, 65535";
+    e "    and qword ptr [rsp+16], 65535";
+    e "    mov rax, [rsp+8]";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    mov [rsp+8], rax";
+    e "    cmp rax, 0";
+    e "    jg .Lntlis_hlen";
+    e "    mov qword ptr [rsp+8], 0";
+    e "    jmp .Lntlis_any";
+    e ".Lntlis_hlen:";
+    e "    cmp rax, 1073741824";
     e "    ja .Lntlis_err6";
-    e "    cmp qword ptr [rsp+8], 0";
-    e "    je .Lntlis_any";
+    e "    cmp qword ptr [rsp], 0";
+    e "    je .Lntlis_err6";
     e "    cmp qword ptr [rsp+8], 9";
     e "    jne .Lntlis_resolve";
     e "    mov rcx, [rsp]";
@@ -46725,6 +46849,7 @@ e ".Lmp_fin_fail1:";
     e "    call .Lsa_net_new_sock";
     e "    test rax, rax";
     e "    jz .Lntlis_err6close";
+    e "    mov qword ptr [rax+168], 1";
     e "    mov rcx, [rsp+24]";
     e "    mov [rcx], rax";
     e "    xor eax, eax";
@@ -46761,8 +46886,12 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
     e "    mov rax, rsi";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
     e "    mov qword ptr [rax], 0";
-    e "    call .Lsa_net_fd";
+    e "    call .Lnl1_lst";
+    e "    cmp rax, 0";
+    e "    jl .Lntacc_miss";
     e "    mov rdi, rax";
     e "    xor esi, esi";
     e "    xor edx, edx";
@@ -46780,6 +46909,10 @@ e ".Lmp_fin_fail1:";
     e "    mov rcx, [rsp+8]";
     e "    mov [rcx], rax";
     e "    xor eax, eax";
+    e "    add rsp, 40";
+    e "    ret";
+    e ".Lntacc_miss:";
+    e "    mov eax, 2";
     e "    add rsp, 40";
     e "    ret";
     e ".Lntacc_map:";
@@ -46801,10 +46934,17 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
     e "    mov rax, rsi";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
     e "    mov qword ptr [rax], 0";
     e "    mov rax, rdx";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
     e "    mov qword ptr [rax], 0";
-    e "    call .Lsa_net_fd";
+    e "    mov rdi, [rsp]";
+    e "    call .Lnl1_lst";
+    e "    cmp rax, 0";
+    e "    jl .Lntacca_miss";
     e "    mov rdi, rax";
     e "    lea rsi, [rsp+128]";
     e "    lea rdx, [rsp+120]";
@@ -46830,6 +46970,10 @@ e ".Lmp_fin_fail1:";
     e "    xor eax, eax";
     e "    add rsp, 512";
     e "    ret";
+    e ".Lntacca_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 512";
+    e "    ret";
     e ".Lntacca_map:";
     e "    call .Lsa_net_map_err";
     e "    add rsp, 512";
@@ -46848,8 +46992,12 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
     e "    mov rax, rsi";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
     e "    mov qword ptr [rax], 0";
-    e "    call .Lsa_net_fd";
+    e "    call .Lnl1_lst";
+    e "    cmp rax, 0";
+    e "    jl .Lntlla_miss";
     e "    mov rdi, rax";
     e "    lea rsi, [rsp+128]";
     e "    lea rdx, [rsp+120]";
@@ -46868,8 +47016,12 @@ e ".Lmp_fin_fail1:";
     e "    xor eax, eax";
     e "    add rsp, 512";
     e "    ret";
+    e ".Lntlla_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 512";
+    e "    ret";
     e ".Lntlla_map:";
-    e "    call .Lsa_net_map_err";
+    e "    mov eax, 6";
     e "    add rsp, 512";
     e "    ret";
     e ".Lntlla_err6:";
@@ -47818,8 +47970,48 @@ e ".Lmp_fin_fail1:";
          e "    add rsp, 40";
          e "    ret"
        end)
-    [ "sa_std_net_tcp_stream_try_clone";
-      "sa_std_net_tcp_listener_try_clone" ];
+    [ "sa_std_net_tcp_stream_try_clone" ];
+  if declared "sa_std_net_tcp_listener_try_clone" && not (defined "sa_std_net_tcp_listener_try_clone") then begin
+    e "sa_std_net_tcp_listener_try_clone:";
+    e "    sub rsp, 40";
+    e "    mov [rsp], rdi";
+    e "    mov [rsp+8], rsi";
+    e "    mov rax, rsi";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
+    e "    mov qword ptr [rax], 0";
+    e "    call .Lnl1_lst";
+    e "    cmp rax, 0";
+    e "    jl .Lnl1_clone_miss";
+    e "    mov rdi, rax";
+    e "    mov eax, 32";
+    e "    syscall";
+    e "    cmp rax, 0";
+    e "    jl .Lnl1_clone_err6";
+    e "    mov [rsp+16], rax";
+    e "    mov rdi, rax";
+    e "    call .Lsa_net_new_sock";
+    e "    test rax, rax";
+    e "    jz .Lnl1_clone_err6close";
+    e "    mov qword ptr [rax+168], 1";
+    e "    mov rcx, [rsp+8]";
+    e "    mov [rcx], rax";
+    e "    xor eax, eax";
+    e "    add rsp, 40";
+    e "    ret";
+    e ".Lnl1_clone_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 40";
+    e "    ret";
+    e ".Lnl1_clone_err6close:";
+    e "    mov rdi, [rsp+16]";
+    e "    mov eax, 3";
+    e "    syscall";
+    e ".Lnl1_clone_err6:";
+    e "    mov eax, 6";
+    e "    add rsp, 40";
+    e "    ret"
+  end;
   List.iter
     (fun nm ->
        if declared nm && not (defined nm) then begin
@@ -47843,8 +48035,38 @@ e ".Lmp_fin_fail1:";
          e "    mov eax, 6";
          e "    ret"
        end)
-    [ "sa_std_net_tcp_stream_from_raw_fd";
-      "sa_std_net_tcp_listener_from_raw_fd" ];
+    [ "sa_std_net_tcp_stream_from_raw_fd" ];
+  if declared "sa_std_net_tcp_listener_from_raw_fd" && not (defined "sa_std_net_tcp_listener_from_raw_fd") then begin
+    e "sa_std_net_tcp_listener_from_raw_fd:";
+    e "    sub rsp, 24";
+    e "    mov [rsp+8], rsi";
+    e "    mov rax, rsi";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
+    e "    mov qword ptr [rax], 0";
+    e "    shl rdi, 1";
+    e "    sar rdi, 1";
+    e "    cmp rdi, 0";
+    e "    jl .Lnl1_rawfd_miss";
+    e "    mov edi, edi";
+    e "    call .Lsa_net_new_sock";
+    e "    test rax, rax";
+    e "    jz .Lnl1_rawfd_err6";
+    e "    mov qword ptr [rax+168], 1";
+    e "    mov rcx, [rsp+8]";
+    e "    mov [rcx], rax";
+    e "    xor eax, eax";
+    e "    add rsp, 24";
+    e "    ret";
+    e ".Lnl1_rawfd_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 24";
+    e "    ret";
+    e ".Lnl1_rawfd_err6:";
+    e "    mov eax, 6";
+    e "    add rsp, 24";
+    e "    ret"
+  end;
   List.iter
     (fun nm ->
        if declared nm && not (defined nm) then begin
@@ -47859,8 +48081,28 @@ e ".Lmp_fin_fail1:";
          e "    ret"
        end)
     [ "sa_std_net_tcp_stream_set_nonblocking";
-      "sa_std_net_tcp_listener_set_nonblocking";
       "sa_net_tcp_stream_set_nonblocking" ];
+  if declared "sa_std_net_tcp_listener_set_nonblocking" && not (defined "sa_std_net_tcp_listener_set_nonblocking") then begin
+    e "sa_std_net_tcp_listener_set_nonblocking:";
+    e "    sub rsp, 24";
+    e "    mov [rsp+8], rsi";
+    e "    call .Lnl1_lst";
+    e "    cmp rax, 0";
+    e "    jl .Lnl1_snb_miss";
+    e "    mov rdi, rax";
+    e "    mov rsi, [rsp+8]";
+    e "    call .Lsa_net_set_nonblock";
+    e "    test rax, rax";
+    e "    jz .Lnl1_snb_done";
+    e "    mov eax, 6";
+    e ".Lnl1_snb_done:";
+    e "    add rsp, 24";
+    e "    ret";
+    e ".Lnl1_snb_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 24";
+    e "    ret"
+  end;
   List.iter
     (fun (nm, off, lvl, opt) ->
        if declared nm && not (defined nm) then begin
@@ -47899,10 +48141,6 @@ e ".Lmp_fin_fail1:";
       ("sa_std_net_tcp_stream_set_quickack", 56, 6, 12);
       ("sa_std_net_tcp_stream_set_deferaccept", 64, 6, 26);
       ("sa_std_net_tcp_stream_set_keepalive", 72, 1, 9);
-      ("sa_std_net_tcp_listener_set_ttl", 16, 0, 2);
-      ("sa_std_net_tcp_listener_set_reuseaddr", 120, 1, 2);
-      ("sa_std_net_tcp_listener_set_reuseport", 128, 1, 15);
-      ("sa_std_net_tcp_listener_set_only_v6", 136, 41, 26);
       ("sa_std_net_udp_set_broadcast", 8, 1, 6);
       ("sa_net_udp_set_broadcast", 8, 1, 6);
       ("sa_std_net_udp_set_ttl", 16, 0, 2);
@@ -47916,6 +48154,40 @@ e ".Lmp_fin_fail1:";
       ("sa_std_net_udp_set_multicast_loop_v6", 136, 41, 35);
       ("sa_std_net_udp_set_multicast_hops_v6", 144, 41, 36);
       ("sa_std_net_udp_set_only_v6", 152, 41, 26) ];
+  List.iter
+    (fun (nm, off, lvl, opt, which) ->
+       if declared nm && not (defined nm) then begin
+         e (nm ^ ":");
+         e "    sub rsp, 40";
+         e "    mov [rsp], rdi";
+         e "    mov [rsp+8], rsi";
+         if which >= 0 then begin
+           e (Printf.sprintf "    mov esi, %d" which);
+           e "    mov rdx, [rsp+8]";
+           e "    call .Lnl1_opt_set"
+         end;
+         e "    mov rdi, [rsp]";
+         e "    call .Lnl1_lst";
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jl %s" (".Lnl1_optset_done_" ^ nm));
+         e "    mov rcx, [rsp+8]";
+         e "    mov eax, ecx";
+         e (Printf.sprintf "    mov qword ptr [rdx+%d], rax" off);
+         e "    mov rdi, [rdx]";
+         e (Printf.sprintf "    mov esi, %d" lvl);
+         e (Printf.sprintf "    mov edx, %d" opt);
+         e "    mov rcx, [rsp+8]";
+         e "    mov ecx, ecx";
+         e "    call .Lsa_net_sockopt_int";
+         e (".Lnl1_optset_done_" ^ nm ^ ":");
+         e "    xor eax, eax";
+         e "    add rsp, 40";
+         e "    ret"
+       end)
+    [ ("sa_std_net_tcp_listener_set_ttl", 16, 0, 2, 0);
+      ("sa_std_net_tcp_listener_set_only_v6", 136, 41, 26, 1);
+      ("sa_std_net_tcp_listener_set_reuseaddr", 120, 1, 2, -1);
+      ("sa_std_net_tcp_listener_set_reuseport", 128, 1, 15, -1) ];
   List.iter
     (fun (nm, off) ->
        if declared nm && not (defined nm) then begin
@@ -47949,8 +48221,6 @@ e ".Lmp_fin_fail1:";
       ("sa_std_net_tcp_stream_quickack", 56);
       ("sa_std_net_tcp_stream_deferaccept", 64);
       ("sa_std_net_tcp_stream_keepalive", 72);
-      ("sa_std_net_tcp_listener_ttl", 16);
-      ("sa_std_net_tcp_listener_only_v6", 136);
       ("sa_std_net_udp_read_timeout", 104);
       ("sa_std_net_udp_write_timeout", 112);
       ("sa_std_net_udp_broadcast", 8);
@@ -47962,6 +48232,24 @@ e ".Lmp_fin_fail1:";
       ("sa_std_net_udp_multicast_loop_v6", 136);
       ("sa_std_net_udp_multicast_hops_v6", 144);
       ("sa_std_net_udp_only_v6", 152) ];
+  List.iter
+    (fun (nm, which) ->
+       if declared nm && not (defined nm) then begin
+         e (nm ^ ":");
+         e "    sub rsp, 24";
+         e "    mov [rsp+8], rsi";
+         e "    test rsi, rsi";
+         e "    jz .Lnl1_loud_store";
+         e (Printf.sprintf "    mov esi, %d" which);
+         e "    call .Lnl1_opt_get";
+         e "    mov rcx, [rsp+8]";
+         e "    mov [rcx], rax";
+         e "    xor eax, eax";
+         e "    add rsp, 24";
+         e "    ret"
+       end)
+    [ ("sa_std_net_tcp_listener_ttl", 0);
+      ("sa_std_net_tcp_listener_only_v6", 1) ];
   if declared "sa_std_net_udp_set_multicast_if_v4" && not (defined "sa_std_net_udp_set_multicast_if_v4") then begin
     e "sa_std_net_udp_set_multicast_if_v4:";
     e "    sub rsp, 40";
@@ -48183,8 +48471,26 @@ e ".Lmp_fin_fail1:";
          e "    ret"
        end)
     [ "sa_std_net_tcp_stream_take_error";
-      "sa_std_net_tcp_listener_take_error";
       "sa_std_net_udp_take_error" ];
+  if declared "sa_std_net_tcp_listener_take_error" && not (defined "sa_std_net_tcp_listener_take_error") then begin
+    e "sa_std_net_tcp_listener_take_error:";
+    e "    sub rsp, 24";
+    e "    mov [rsp+8], rsi";
+    e "    call .Lnl1_lst";
+    e "    cmp rax, 0";
+    e "    jl .Lnl1_te_miss";
+    e "    mov rax, [rsp+8]";
+    e "    test rax, rax";
+    e "    jz .Lnl1_loud_store";
+    e "    mov qword ptr [rax], 0";
+    e "    xor eax, eax";
+    e "    add rsp, 24";
+    e "    ret";
+    e ".Lnl1_te_miss:";
+    e "    mov eax, 2";
+    e "    add rsp, 24";
+    e "    ret"
+  end;
   if declared "sa_std_net_socket_setsockopt" && not (defined "sa_std_net_socket_setsockopt") then begin
     e "sa_std_net_socket_setsockopt:";
     e "    sub rsp, 48";
@@ -133691,6 +133997,7 @@ let emit_asm m =
   e "sa_dlsym_cookie: .skip 8";
   e "sa_cb_fn: .skip 128";
   e "sa_cb_arg: .skip 128";
+  e "sa_nl1_opts: .skip 131072";
   e "sa_chan_tab: .skip 262144";
   e "sa_chan_msgs: .skip 2097152";
   e "sa_chan_msg_next: .skip 8";
