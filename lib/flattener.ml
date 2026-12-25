@@ -2345,10 +2345,14 @@ let classify_direct ctx ln t =
    classify_fast line, so no per-call ref/closure allocation. *)
 let rec intern_hash_go t i b h =
   if i >= b then h
-  else intern_hash_go t (i + 1) b ((h * 33) lxor Char.code t.[i])
+  else
+    intern_hash_go t (i + 1) b
+      ((h * 33) lxor Char.code (String.unsafe_get t i))
 
 let rec intern_eq_go x t a len j =
-  j >= len || (x.[j] = t.[a + j] && intern_eq_go x t a len (j + 1))
+  j >= len
+  || (String.unsafe_get x j = String.unsafe_get t (a + j)
+      && intern_eq_go x t a len (j + 1))
 
 let rec intern_find t a len = function
   | [] -> None
@@ -2399,10 +2403,18 @@ let cf_gate_hit gate t a b =
 let cf_is_ws c = c = ' ' || c = '\t' || c = '\r'
 
 let rec cf_skip_ws t n i =
-  if i < n && cf_is_ws t.[i] then cf_skip_ws t n (i + 1) else i
+  if i < n && cf_is_ws (String.unsafe_get t i) then cf_skip_ws t n (i + 1)
+  else i
 
 let rec cf_ident_end_go t n j =
-  if j < n && Util.is_ident_char t.[j] then cf_ident_end_go t n (j + 1)
+  if j < n then
+    let c = String.unsafe_get t j in
+    if
+      (c >= 'A' && c <= 'Z')
+      || (c >= 'a' && c <= 'z')
+      || c = '_' || (c >= '0' && c <= '9')
+    then cf_ident_end_go t n (j + 1)
+    else j
   else j
 
 let cf_ident_end t n i =
@@ -2523,8 +2535,57 @@ let cf_base_offset ctx gate t n i =
         end
         else Some (base, 0L, j)
 
-(* trailing [as|to ty] at [j]: (ty_name option, ok) *)
-let cf_ty_suffix ctx gate t n j =
+(* Primitive type by slice dispatch: the common [as u64] /
+   [as ptr] suffix needs no intern + parse_ty (String.trim
+   alloc + nominal scan + string match) per line.  Anything
+   else (aliases, blob_handle, unknown names) falls back to
+   intern + parse_ty, trap text/order unchanged. *)
+let cf_prim_ty_slice t a b =
+  let g i = String.unsafe_get t (a + i) in
+  match b - a with
+  | 2 -> (
+      match (g 0, g 1) with
+      | 'u', '8' -> Some U8
+      | 'i', '8' -> Some I8
+      | 'i', '1' -> Some I1
+      | _ -> None)
+  | 3 -> (
+      match (g 0, g 1, g 2) with
+      | 'u', '6', '4' -> Some U64
+      | 'u', '3', '2' -> Some U32
+      | 'u', '1', '6' -> Some U16
+      | 'i', '6', '4' -> Some I64
+      | 'i', '3', '2' -> Some I32
+      | 'i', '1', '6' -> Some I16
+      | 'f', '6', '4' -> Some F64
+      | 'f', '3', '2' -> Some F32
+      | 'p', 't', 'r' -> Some Ptr
+      | _ -> None)
+  | 4 -> (
+      match (g 0, g 1, g 2, g 3) with
+      | 'v', 'o', 'i', 'd' -> Some Void
+      | 'v', '1', '2', '8' -> Some V128
+      | 'b', 'o', 'o', 'l' -> Some I1
+      | _ -> None)
+  | 6
+    when g 0 = 's' && g 1 = 't' && g 2 = 'r' && g 3 = 'i' && g 4 = 'n'
+         && g 5 = 'g' ->
+      Some Ptr
+  | _ -> None
+
+let cf_parse_ty_slice ctx ln t a b =
+  match cf_prim_ty_slice t a b with
+  | Some ty -> ty
+  | None ->
+      parse_ty (intern_slice ctx t a b) ~file:ln.file ~lineno:ln.lineno
+
+(* trailing [as|to ty] at [j]: (prim_type option, ok).
+   [validate]=false checks shape/gate only and does not
+   intern or parse: the plain-assign caller discards the
+   type name and the slow path does not validate it.
+   [validate]=true parses (trapping on unknown names, as
+   the callers' parse_ty did) via slice dispatch. *)
+let cf_ty_suffix ~validate ctx gate ln t n j =
   let j = cf_skip_ws t n j in
   if j >= n then (None, true)
   else
@@ -2537,7 +2598,9 @@ let cf_ty_suffix ctx gate t n j =
         let ts = cf_skip_ws t n k in
         (match cf_ident_end t n ts with
          | Some te when cf_at_end t n te && not (cf_gate_hit gate t ts te) ->
-             (Some (intern_slice ctx t ts te), true)
+             ( (if validate then Some (cf_parse_ty_slice ctx ln t ts te)
+                else None),
+               true )
          | _ -> (None, false))
     | _ -> (None, false)
 
@@ -2583,7 +2646,9 @@ let cf_callee_args ctx gate t n i =
   | _ -> None
 
 let rec cf_word_eq t a b w j =
-  j >= b - a || (t.[a + j] = w.[j] && cf_word_eq t a b w (j + 1))
+  j >= b - a
+  || (String.unsafe_get t (a + j) = String.unsafe_get w j
+      && cf_word_eq t a b w (j + 1))
 
 let cf_word_is t a b w =
   b - a = String.length w && cf_word_eq t a b w 0
@@ -2614,8 +2679,9 @@ let cf_borrow ctx gate ln t n dst mut j =
 let cf_assign_value ctx gate ln t n dst i =
   match cf_operand ctx gate t n i with
   | Some (v, j) ->
-      let (ty_opt, ok) = cf_ty_suffix ctx gate t n j in
-      ignore ty_opt;
+      let (_ty_opt, ok) =
+        cf_ty_suffix ~validate:false ctx gate ln t n j
+      in
       if ok then begin
         append_inst ctx ln (Assign { dst; src = v }) t;
         true
@@ -2678,10 +2744,7 @@ let classify_fast ctx ln t a b =
                                  | Some ty_end
                                    when cf_at_end t n ty_end
                                         && not (cf_gate_hit gate t ty_start ty_end) ->
-                                     ( Some
-                                         (intern_slice ctx t ty_start
-                                            ty_end),
-                                       true )
+                                     (Some (ty_start, ty_end), true)
                                  | _ -> (None, false))
                             | _ -> (None, false)
                         in
@@ -2701,10 +2764,10 @@ let classify_fast ctx ln t a b =
                                trap, so order is unobservable *)
                             let target_ty =
                               match ty_opt with
-                              | Some ty ->
+                              | Some (ty_start, ty_end) ->
                                   Some
-                                    (parse_ty ty ~file:ln.file
-                                       ~lineno:ln.lineno)
+                                    (cf_parse_ty_slice ctx ln t ty_start
+                                       ty_end)
                               | None -> None
                             in
                             let (a, b, c) =
@@ -2742,14 +2805,14 @@ let classify_fast ctx ln t a b =
                     | "load" | "take" ->
                         (match cf_base_offset ctx gate t n arg with
                          | Some (base, offset, j) ->
-                             let (ty_opt, ok) = cf_ty_suffix ctx gate t n j in
+                             let (ty_opt, ok) =
+                               cf_ty_suffix ~validate:true ctx gate ln t n j
+                             in
                              if not ok then false
                              else begin
                                let ty =
                                  match ty_opt with
-                                 | Some tn ->
-                                     parse_ty tn ~file:ln.file
-                                       ~lineno:ln.lineno
+                                 | Some ty -> ty
                                  | None -> I64
                                in
                                append_inst ctx ln
@@ -2949,17 +3012,9 @@ let classify_fast ctx ln t a b =
                 in
                 match vres with
                 | Some (value, e) ->
-                    let (ty_opt, ok) = cf_ty_suffix ctx gate t n e in
+                    let (ty, ok) = cf_ty_suffix ~validate:true ctx gate ln t n e in
                     if not ok then false
                     else begin
-                      let ty =
-                        match ty_opt with
-                        | Some tn ->
-                            Some
-                              (parse_ty tn ~file:ln.file
-                                 ~lineno:ln.lineno)
-                        | None -> None
-                      in
                       append_inst ctx ln
                         (Store { base; offset; value; ty; move }) t;
                       true

@@ -34785,6 +34785,26 @@ let test_thr_s2 () =
   asm_run "sa_thr s2 cond nowait signal asm" nowait
 
 
+(* cold5: classify_fast ty-suffix slice dispatch must match
+   parse_ty exactly, including aliases; unknown names trap
+   Unsupported_type on load/store/op, while plain assign
+   keeps the slow path's no-validation rule. *)
+let test_cf_ty_slice_dispatch () =
+  expect_ok "cf ty load/store/op prims"
+    ("@main() -> i32:\n    b = stack_alloc 8\n    store b+0, 1 as i8\n\
+      v = load b+0 as u64\n    w = add v, 1 as i64\n\
+      p = load b+0 as ptr\n    !p\n    q = load b+0 as bool\n\
+      r = load b+0 as string\n    !r\n    !q\n    !w\n    !v\n    !b\n    return 0\n");
+  expect_trap "cf ty load unknown"
+    ("@main() -> i32:\n    b = alloc 8\n    v = load b+0 as nosuchty\n\
+      return 0\n")
+    Trap.Unsupported_type;
+  expect_trap "cf ty op unknown"
+    ("@main() -> i32:\n    v = add 1, 2 as nosuchty\n    return 0\n")
+    Trap.Unsupported_type;
+  expect_ok "cf ty assign unvalidated"
+    ("@main() -> i32:\n    v = 1 as nosuchty\n    return 0\n")
+
 let () =
   test_tui_pty ();
   test_shaped_profile ();
@@ -34935,5 +34955,6 @@ let () =
   test_quic_dynamic_loopback ();
   test_http3_dynamic_loopback ();
   test_fn_size_and_oom ();
+  test_cf_ty_slice_dispatch ();
   Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed !skipped;
   if !failed > 0 then exit 1
