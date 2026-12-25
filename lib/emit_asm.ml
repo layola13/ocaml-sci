@@ -148,6 +148,11 @@ type fnctx = {
      2=hot (loop sites in small functions keep inline),
      3=loop (all loop sites keep inline) *)
   alloc_outline : int;
+  (* SA_CLEAR_OUTLINE: same tier encoding as alloc_outline;
+     outlines only the zero-fill sequences that stay inline
+     (alloc fast-path zeroing + full contiguous stack_alloc
+     32/48/64) to a shared clear helper *)
+  clear_outline : int;
   flush_elide : bool;
   modify_inline : bool;
   (* slot cache: SA register whose current value is known to be in
@@ -2096,7 +2101,7 @@ let move_elide (fsig : func_sig) (insts : instruction array) lo hi =
   done;
   if !changed then Some (!arr, 0, Array.length !arr) else None
 
-let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~clear_outline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -2936,7 +2941,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
     end
   end;
   let ctx =
-    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; clear_outline; flush_elide; modify_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -2999,6 +3004,33 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
     end
   in
   let zlabels = lazy (try Some (cov_labels insts lo hi) with Cov_abort -> None) in
+  (* SA_CLEAR_OUTLINE tier predicate for the instruction at
+     index [j]: 1 outlines every remaining inline zero-fill,
+     2 (hot) keeps loop sites in small functions inline,
+     3 (loop) keeps every loop site inline -- the same
+     retention shape as SA_ALLOC_OUTLINE, applied to the
+     clear sequence only, so alloc_outline=loop +
+     clear_outline=1 keeps the alloc fast path inline but
+     shares its zeroing, and clear_outline=loop keeps hot
+     zeroing inline too.  The helper preserves every GPR
+     (rax = payload/area ptr in and out), flags and xmm15,
+     clobbering only xmm0 exactly like the inline sequence;
+     sa_regalloc models the call accordingly. *)
+  let clear_outline_this j =
+    match ctx.clear_outline with
+    | 0 -> false
+    | 1 -> true
+    | mode ->
+        let in_loop =
+          Array.length loop_bonus_at <> 0
+          && loop_bonus_at.(j - lo) > 0 in
+        if mode = 3 then not in_loop
+        else not (in_loop && n_insts <= 64)
+  in
+  let clear_call suffix =
+    "    call " ^ (if ctx.object_mode then "sa" else ".Lsa")
+    ^ "_clear_outline" ^ suffix
+  in
   let i = ref lo in
   while !i < hi do
     let inst = insts.(!i) in
@@ -3117,7 +3149,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
          in
          let l_done = fresh_id ctx in
          let zero_fixed cls =
-           if not nozero then begin
+           if not nozero then
+             if clear_outline_this !i then
+               emit ctx (clear_call (string_of_int cls))
+             else begin
              (* payload is 16-aligned on both paths (bump aligns
                 the cursor, freelist pop validates alignment), so
                 zero in 16B movaps stores: half the stores of the
@@ -3128,10 +3163,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
                else
                  emit_imm_sfx ctx "    movaps [rax+" (k * 16) "], xmm0"
              done
-           end
+             end
          in
          let zero_dyn () =
-           if not nozero then begin
+           if not nozero then
+             if clear_outline_this !i then
+               (* r11 already holds the size class 32/64/128 *)
+               emit ctx (clear_call "_dyn")
+             else begin
              let l_zero = fresh_id ctx in
              let l_zero64 = fresh_id ctx in
              emit ctx "    xorps xmm0, xmm0";
@@ -3400,7 +3439,17 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
               let n_need = ref 0 in
               for k = 0 to sz / 8 - 1 do if need k then incr n_need done;
               emit_imm_sfx ctx "    lea rax, [rbp" (-off) "]";
-              if sz <= 64 || (skip <> None && !n_need <= 8) then
+              if clear_outline_this !i
+                 && (sz = 32 || sz = 48 || sz = 64)
+                 && !n_need = sz / 8 then
+                (* full contiguous zero-fill only: sparse
+                   zero-elide patterns stay inline (a call
+                   would cost more than the surviving stores,
+                   and the helper writes the whole area);
+                   sz 16 stays inline too (one movups after
+                   regalloc beats a 5B call) *)
+                emit ctx (clear_call (string_of_int sz))
+              else if sz <= 64 || (skip <> None && !n_need <= 8) then
                 for k = 0 to sz / 8 - 1 do
                   if need k then
                   emit3 ctx "    mov qword ptr [rax"
@@ -141548,6 +141597,27 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     | Some "loop" -> 3
     | _ -> 0
   in
+  (* SA_CLEAR_OUTLINE=1|all|hot|loop (same tiers): outline
+     only the zero-fill sequences that remain inline -- the
+     alloc fast path's movaps clear (when SA_ALLOC_OUTLINE
+     keeps the site inline: off/loop/hot retention) and full
+     contiguous stack_alloc 32/48/64 -- to one shared clear
+     helper.  Independent of SA_ALLOC_OUTLINE so the tiers
+     compose: alloc=loop+clear=1 is the intermediate size
+     tier (fast path inline, zeroing shared); alloc=1
+     already shares alloc zeroing inside its helper, so
+     clear then only covers stack areas.  Opt-in probe
+     (2026-12-25 size census: movaps clear is 6.6% of
+     pooled strip .text, 5.9% under alloc=loop, ~0% under
+     alloc=1); default off, default emission
+     byte-identical, not in the --strip bundle. *)
+  let clear_outline =
+    match Sys.getenv_opt "SA_CLEAR_OUTLINE" with
+    | Some ("1" | "all") -> 1
+    | Some "hot" -> 2
+    | Some "loop" -> 3
+    | _ -> 0
+  in
   let flush_elide =
     match Sys.getenv_opt "SA_NO_FLUSH_ELIDE" with
     | None | Some "0" -> true
@@ -141778,6 +141848,50 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     mov edi, 235
     jmp .Lsa_oom_die|}
     end;
+    if (clear_outline <> 0 && mode = Whole) || mode = Runtime then begin
+      (* Shared clear-outline helper (SA_CLEAR_OUTLINE):
+         rax = ptr (heap payload, 16-aligned, or stack area,
+         alignment not assumed -- movups), entry encodes the
+         byte count 32/48/64/128, _dyn reads the alloc size
+         class from r11.  Preserves every GPR (rax in/out),
+         flags and xmm15; clobbers only xmm0, exactly the
+         inline sequence's footprint, so pins and the
+         regalloc forwarding facts survive the call
+         (sa_regalloc models these targets specially).
+         Runtime mode always emits it (plus global aliases
+         below) so --object units can outline against any
+         runtime build, like the alloc-outline helper. *)
+      e {|.Lsa_clear_outline_dyn:
+    cmp r11, 32
+    je .Lsa_clear_outline32
+    cmp r11, 64
+    je .Lsa_clear_outline64
+    jmp .Lsa_clear_outline128
+.Lsa_clear_outline128:
+    xorps xmm0, xmm0
+    movups [rax+112], xmm0
+    movups [rax+96], xmm0
+    movups [rax+80], xmm0
+    movups [rax+64], xmm0
+.Lsa_clear_outline64:
+    xorps xmm0, xmm0
+    movups [rax+48], xmm0
+    movups [rax+32], xmm0
+    movups [rax+16], xmm0
+    movups [rax], xmm0
+    ret
+.Lsa_clear_outline48:
+    xorps xmm0, xmm0
+    movups [rax+32], xmm0
+    movups [rax+16], xmm0
+    movups [rax], xmm0
+    ret
+.Lsa_clear_outline32:
+    xorps xmm0, xmm0
+    movups [rax+16], xmm0
+    movups [rax], xmm0
+    ret|}
+    end;
     if mode = Runtime then begin
       (* heap helpers as true global symbols for unit objects *)
       e "    .text";
@@ -141820,6 +141934,14 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
                       Printf.sprintf "sa_alloc_outline%d%s_die" cls sfx)
                    [ ""; "_nozero"; "_arena"; "_arena_nozero" ])
               [ 32; 64; 128 ]);
+      List.iter
+        (fun n ->
+           e (Printf.sprintf "    .globl %s" n);
+           e (Printf.sprintf "%s:" n);
+           e (Printf.sprintf "    jmp .L%s" n))
+        [ "sa_clear_outline32"; "sa_clear_outline48";
+          "sa_clear_outline64"; "sa_clear_outline128";
+          "sa_clear_outline_dyn" ];
       e {|    .globl sa_memmove_rcx
 sa_memmove_rcx:
     cmp rdi, rsi
@@ -142007,7 +142129,7 @@ sa_memmove_rcx:
              Sys.getenv_opt "SA_RET_VOID" <> Some "0"
              && fsig.fkind = Normal && fsig.return_ty = Sa_types.Void
              && not fsig.return_fallible && fsig.fname <> "main";
-           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~clear_outline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
              (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
              let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in

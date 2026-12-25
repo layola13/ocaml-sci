@@ -22218,6 +22218,34 @@ let test_alloc_bump_inline () =
      in
      report "alloc outline asm" (ocode = 0 && oout = "ok\n")
        (Printf.sprintf "code=%d out=[%s]" ocode oout);
+     (* clear outline (size probe 2026-12-25): SA_CLEAR_OUTLINE=1
+        keeps the alloc fast path inline but shares its movaps
+        zero-fill (and full stack_alloc 32/48/64) in one helper;
+        semantics unchanged, default emission untouched. *)
+     Unix.putenv "SA_CLEAR_OUTLINE" "1";
+     let casm = Emit_asm.emit_asm bm in
+     Unix.putenv "SA_CLEAR_OUTLINE" "";
+     report "clear outline asm text"
+       (Util.contains casm "call .Lsa_clear_outline128"
+        && Util.contains casm ".Lsa_clear_outline_dyn:"
+        && Util.contains casm "sa_heap_freelist+16"
+        && not (Util.contains casm "movaps [rax+112], xmm0"))
+       "clear helper/call not emitted or fast path lost";
+     let csp = Filename.concat bdir "clear.s" in
+     let cop = Filename.concat bdir "clear.o" in
+     let cbp = Filename.concat bdir "clear" in
+     let oc = open_out csp in output_string oc casm; close_out oc;
+     let ccode = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          cop csp cbp cop cbp cbp) in
+     let cout =
+       try let ic = open_in (cbp ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "clear outline asm" (ccode = 0 && cout = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" ccode cout);
      (* poisoned freelist (asm only): UAF write overwrites the
         safe-linked fd; the next pop decodes garbage into the
         head, the alloc after must fail inline validation, fall
