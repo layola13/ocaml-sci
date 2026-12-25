@@ -32736,10 +32736,20 @@ static SA_UNUSED int32_t sa_cx_net_connect(void *hp, int64_t hlen,
   int32_t err;
   char *host;
   sa_cx_net_addr na;
-  if (out) sa_cx_slot64(out, 0);
+  /* nc1 (93578): null out loud store first, host
+     failure (null/NUL/oversize) 6, empty host is
+     ::1 (interp getaddrinfo ""), port wraps 16-bit
+     in sockaddr like the interpreter */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   host = sa_cx_net_host(hp, hlen, &err);
-  if (!host) return err;
-  if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
+  if (!host) return 6;
+  if (host[0] == 0) {
+    memset(&na, 0, sizeof na);
+    na.ip[15] = 1;
+    na.port = sa_cx_fs_i63(port);
+    na.v6 = 1;
+  } else if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
     free(host);
     return 6;
   }
@@ -32756,9 +32766,13 @@ static SA_UNUSED int sa_cx_net_connect_timeout(
 #else
   struct sockaddr_storage ss;
   socklen_t slen;
-  int fd = socket(na->v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
+  int fd;
   int flags;
   int ok = 0;
+  /* nc1 (93578): interp Unix.select raises EINVAL at
+     timeout_s >= 2^31, arm maps to 3 even when live */
+  if (timeout_ns >= 2147483648000000000LL) return 0;
+  fd = socket(na->v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
   if (fd < 0) return 0;
   flags = fcntl(fd, F_GETFL, 0);
   fcntl(fd, F_SETFL, flags | O_NONBLOCK);
@@ -32801,18 +32815,25 @@ static SA_UNUSED int32_t sa_cx_net_connect_timeout_arm(
   char *host;
   sa_cx_net_addr na;
   uint64_t h;
-  if (out) sa_cx_slot64(out, 0);
+  /* nc1 (93578): null out loud, empty host ::1 */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   if (sa_cx_fs_i63(port) > 65535) return 1;
   if (timeout_ns == 0) return 1;
   host = sa_cx_net_host(hp, hlen, &err);
   if (!host) return 6;
-  if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
+  if (host[0] == 0) {
+    memset(&na, 0, sizeof na);
+    na.ip[15] = 1;
+    na.port = sa_cx_fs_i63(port);
+    na.v6 = 1;
+  } else if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
     free(host);
     return 6;
   }
   free(host);
   if (!sa_cx_net_connect_timeout(&na, timeout_ns, &h)) return 3;
-  if (out) sa_cx_slot64(out, h);
+  sa_cx_slot64(out, h);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_connect_timeout_addr_arm(
@@ -32820,7 +32841,9 @@ static SA_UNUSED int32_t sa_cx_net_connect_timeout_addr_arm(
   sa_cx_net_addr_ent *e;
   sa_cx_net_addr na;
   uint64_t h;
-  if (out) sa_cx_slot64(out, 0);
+  /* nc1 (93578): null out loud store first */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   if (timeout_ns == 0) return 1;
   e = sa_cx_net_addr_find(ah);
   if (!e) return 2;
@@ -32830,7 +32853,7 @@ static SA_UNUSED int32_t sa_cx_net_connect_timeout_addr_arm(
   na.v6 = e->v6;
   na.scope = e->scope;
   if (!sa_cx_net_connect_timeout(&na, timeout_ns, &h)) return 3;
-  if (out) sa_cx_slot64(out, h);
+  sa_cx_slot64(out, h);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_stream_read(int64_t h, void *buf,
