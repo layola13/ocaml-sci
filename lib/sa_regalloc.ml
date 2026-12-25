@@ -50,6 +50,11 @@ let timed name f =
     r
   end
 let loop1_iters = ref 0 and loop1_changed = ref 0 and loop2_iters = ref 0 and loop2_changed = ref 0
+(* phase accounting (83993 step 0, timing mode only): per-phase changed
+   counts, rbp bail count, R2-skip eligibility (promote unchanged and
+   loop1 converged).  Production path untouched. *)
+let phase_changed : (string, int) Hashtbl.t = Hashtbl.create 16
+let bail_count = ref 0 and opt_calls = ref 0 and r2_eligible = ref 0
 let p_t0 = ref 0.
 let p_mark name =
   if timing then begin
@@ -65,6 +70,8 @@ let promote_changed = ref 0 and promote_calls = ref 0 and retarget_cand = ref 0 
 let () = if timing then at_exit (fun () ->
   Printf.eprintf "PSTATS ns=%d ns2=%d nsmax=%d order=%d assigned=%d\n" !p_ns !p_ns2 !p_nsmax !p_order !p_assigned;
   Printf.eprintf "LOOPS loop1 iters=%d changed=%d loop2 iters=%d changed=%d promote_changed=%d/%d retarget_cand=%d done=%d reg_dead=%d\n" !loop1_iters !loop1_changed !loop2_iters !loop2_changed !promote_changed !promote_calls !retarget_cand !retarget_done !reg_dead;
+  Printf.eprintf "PHASE opt_calls=%d bail=%d r2_eligible=%d\n" !opt_calls !bail_count !r2_eligible;
+  Hashtbl.iter (fun k v -> Printf.eprintf "CHANGED %s %d\n" k v) phase_changed;
   Hashtbl.iter (fun k v -> Printf.eprintf "TIMING %s %.3fs calls=%d\n" k v (Hashtbl.find t_calls k)) t_acc)
 
 let areas : (int * int) list ref = ref []
@@ -146,7 +153,7 @@ let regs_of o =
 type opinfo = { o_regs : int; o_slot : int; o_slot_exact : int;
                 o_slot_tail : int; o_fam : int; o_sz : int;
                 o_mem : bool; o_size : int; o_qword : bool;
-                o_zero_off : int }
+                o_zero_off : int; o_rbp_ok : bool }
 (* rename registers of the families in [sub] (family -> family) *)
 let rename_regs (o : string) (x : opinfo) (sub : int array) (sub_mask : int) =
   if x.o_fam >= 0 then
@@ -176,74 +183,194 @@ type kind = K_ok | K_call | K_end | K_jmp of string | K_jcc of string | K_unk | 
 (* rw cache: the label set of one function never changes during
    [optimize] (labels are never added or dropped), and every [ins]
    is created fresh by parsing or rewriting within one call, so the
-   cached (reads, writes, kind) stays valid for the ins lifetime *)
-type ins = { op : string; ops : string array; mutable raw : string option;
+   cached (reads, writes, kind) stays valid for the ins lifetime.
+   [raw_span] packs (offset, length) of the original line inside
+   [raw_text] (the whole function text, shared, never copied per
+   line); -1 means the ins was rewritten and renders from op/ops. *)
+type ins = { op : string; ops : string array;
+             mutable raw_text : string; mutable raw_span : int;
              mutable rw_cache : (int * int * kind) option;
              mutable info : opinfo array option }
 type line = Lab of string * string | Ins of ins | Raw of string
 
-let trim = String.trim
+(* Intern pool for op and operand strings, keyed by byte bounds in
+   the source text so a hit allocates nothing.  Operands repeat
+   heavily (big.sa: ~1.41M occurrences, ~2.6k distinct), so sharing
+   one string per distinct operand removes most parse allocation
+   and the young-heap copying of those strings in later passes.
+   Strings are immutable and nothing compares them physically, so
+   sharing is unobservable.  Reset alongside the opinfo memo in
+   [optimize] once it grows past a cap. *)
+let intern_buckets : string list array ref = ref (Array.make 16384 [])
+let intern_count = ref 0
 
-let split_ops s =
-  (* split on top-level commas, trimming each operand by index *)
-  let n = String.length s in
-  let acc = ref [] and depth = ref 0 and start = ref 0 in
+let intern_hash_bounds (s : string) lo hi =
+  let h = ref (5381 + (hi - lo)) in
+  for i = lo to hi - 1 do
+    h := (!h * 33) lxor Char.code s.[i]
+  done;
+  !h
+
+let intern_grow () =
+  let old = !intern_buckets in
+  let nb = Array.make (2 * Array.length old) [] in
+  let mask = Array.length nb - 1 in
+  Array.iter
+    (List.iter
+       (fun s ->
+          let b = intern_hash_bounds s 0 (String.length s) land mask in
+          nb.(b) <- s :: nb.(b)))
+    old;
+  intern_buckets := nb
+
+let intern_bounds (s : string) lo hi =
+  let len = hi - lo in
+  let buckets = !intern_buckets in
+  let b = intern_hash_bounds s lo hi land (Array.length buckets - 1) in
+  let rec find = function
+    | [] -> None
+    | x :: rest ->
+        if String.length x = len
+           && (let rec eq k = k >= len || (x.[k] = s.[lo + k] && eq (k + 1)) in
+               eq 0)
+        then Some x
+        else find rest
+  in
+  match find buckets.(b) with
+  | Some x -> x
+  | None ->
+      let x = String.sub s lo len in
+      buckets.(b) <- x :: buckets.(b);
+      incr intern_count;
+      if !intern_count > 2 * Array.length buckets then intern_grow ();
+      x
+
+(* segment bounds scratch for [split_ops_bounds]; reused across
+   lines (parsing is single-threaded and non-reentrant), so the
+   common 1-2 operand split allocates only the result array *)
+let seg_scratch : int array ref = ref (Array.make 16 0)
+
+let split_ops_bounds (s : string) lo hi =
+  (* split on top-level commas, trimming each operand by index;
+     empty segments are skipped, exactly as the old list version *)
+  let nseg = ref 0 and depth = ref 0 and start = ref lo in
   let push stop =
     let i = ref !start and j = ref stop in
-    while !i < !j && (s.[!i] = ' ' || s.[!i] = '	') do incr i done;
-    while !j > !i && (s.[!j - 1] = ' ' || s.[!j - 1] = '	') do decr j done;
-    if !j > !i then acc := String.sub s !i (!j - !i) :: !acc
+    while !i < !j && (s.[!i] = ' ' || s.[!i] = '\t') do incr i done;
+    while !j > !i && (s.[!j - 1] = ' ' || s.[!j - 1] = '\t') do decr j done;
+    if !j > !i then begin
+      if 2 * (!nseg + 1) > Array.length !seg_scratch then begin
+        let nb = Array.make (2 * Array.length !seg_scratch) 0 in
+        Array.blit !seg_scratch 0 nb 0 (2 * !nseg);
+        seg_scratch := nb
+      end;
+      !seg_scratch.(2 * !nseg) <- !i;
+      !seg_scratch.(2 * !nseg + 1) <- !j;
+      incr nseg
+    end
   in
-  for i = 0 to n - 1 do
+  for i = lo to hi - 1 do
     match s.[i] with
     | '[' -> incr depth
     | ']' -> decr depth
     | ',' when !depth = 0 -> push i; start := i + 1
     | _ -> ()
   done;
-  push n;
-  Array.of_list (List.rev !acc)
+  push hi;
+  Array.init !nseg
+    (fun k -> intern_bounds s !seg_scratch.(2 * k) !seg_scratch.(2 * k + 1))
 
-let parse_line (l : string) : line =
-  let n0 = String.length l in
-  let i0 = ref 0 and i1 = ref n0 in
-  while !i0 < !i1 && (l.[!i0] = ' ' || l.[!i0] = '	' || l.[!i0] = '
-') do incr i0 done;
-  while !i1 > !i0 && (l.[!i1 - 1] = ' ' || l.[!i1 - 1] = '	' || l.[!i1 - 1] = '
-') do decr i1 done;
+(* Parse one line given by bounds [ls, le) in [text].  Classification
+   is identical to the old per-line-string version: blank/comment,
+   label (ends ':' with no space), directive ('.'), any '"' makes it
+   raw, otherwise an instruction up to the first '#'. *)
+let parse_bounds (text : string) ls le : line =
+  let i0 = ref ls and i1 = ref le in
+  while !i0 < !i1 && (text.[!i0] = ' ' || text.[!i0] = '\t' || text.[!i0] = '\n')
+  do incr i0 done;
+  while !i1 > !i0
+        && (text.[!i1 - 1] = ' ' || text.[!i1 - 1] = '\t' || text.[!i1 - 1] = '\n')
+  do decr i1 done;
   let n = !i1 - !i0 in
-  if n = 0 || l.[!i0] = '#' then Raw l
-  else if l.[!i1 - 1] = ':'
-          && (match String.index_from_opt l !i0 ' ' with
-              | Some i -> i >= !i1 | None -> true) then
-    Lab (String.sub l !i0 (n - 1), l)
-  else if l.[!i0] = '.' then Raw l
-  else if (match String.index_from_opt l !i0 '"' with
-           | Some i -> i < !i1 | None -> false) then Raw l
+  if n = 0 || text.[!i0] = '#' then Raw (String.sub text ls (le - ls))
   else begin
-    let stop = match String.index_from_opt l !i0 '#' with
-      | Some i when i < !i1 -> i | _ -> !i1 in
-    let stop = ref stop in
-    while !stop > !i0 && l.[!stop - 1] = ' ' do decr stop done;
-    match String.index_from_opt l !i0 ' ' with
-    | Some i when i < !stop ->
-        let op = String.sub l !i0 (i - !i0) in
-        let rest = String.sub l (i + 1) (!stop - i - 1) in
-        Ins { op; ops = split_ops rest; raw = Some l; rw_cache = None; info = None }
-    | _ ->
-        Ins { op = String.sub l !i0 (!stop - !i0); ops = [||]; raw = Some l;
-              rw_cache = None; info = None }
+    (* one bounded scan for the three markers the classification
+       needs; unbounded index searches would run past the line *)
+    let first_space = ref (-1) and first_hash = ref (-1) in
+    let has_quote = ref false in
+    for i = !i0 to !i1 - 1 do
+      match text.[i] with
+      | ' ' -> if !first_space < 0 then first_space := i
+      | '#' -> if !first_hash < 0 then first_hash := i
+      | '"' -> has_quote := true
+      | _ -> ()
+    done;
+    if text.[!i1 - 1] = ':' && !first_space < 0 then
+      Lab (String.sub text !i0 (n - 1), String.sub text ls (le - ls))
+    else if text.[!i0] = '.' then Raw (String.sub text ls (le - ls))
+    else if !has_quote then Raw (String.sub text ls (le - ls))
+    else begin
+      let stop = ref (if !first_hash >= 0 then !first_hash else !i1) in
+      while !stop > !i0 && text.[!stop - 1] = ' ' do decr stop done;
+      let raw_span = (ls lsl 32) lor (le - ls) in
+      if !first_space >= 0 && !first_space < !stop then
+        Ins { op = intern_bounds text !i0 !first_space;
+              ops = split_ops_bounds text (!first_space + 1) !stop;
+              raw_text = text; raw_span; rw_cache = None; info = None }
+      else
+        Ins { op = intern_bounds text !i0 !stop; ops = [||];
+              raw_text = text; raw_span; rw_cache = None; info = None }
+    end
+  end
+
+(* Split [text] into lines and parse each in place, building the
+   result array directly: no split list, no per-line strings for
+   instructions, no intermediate operand lists.  Line semantics
+   match the old split_on_char + drop-trailing-empty version,
+   including empty text yielding one empty raw line. *)
+let parse_text (text : string) : line array =
+  let n = String.length text in
+  if n = 0 then [| parse_bounds text 0 0 |]
+  else begin
+    (* exact line count first (C memchr per line) so the result
+       array is allocated once at final size: an over-allocated
+       growable array plus a trimming copy measurably inflates the
+       major heap and the GC slices charged to later passes *)
+    let cnt = ref 0 and pos = ref 0 in
+    while !pos < n do
+      incr cnt;
+      match String.index_from_opt text !pos '\n' with
+      | Some i -> pos := i + 1
+      | None -> pos := n
+    done;
+    let arr = Array.make !cnt (Raw "") in
+    let idx = ref 0 in
+    pos := 0;
+    while !pos < n do
+      let le =
+        match String.index_from_opt text !pos '\n' with
+        | Some i -> i
+        | None -> n
+      in
+      arr.(!idx) <- parse_bounds text !pos le;
+      incr idx;
+      pos := le + 1
+    done;
+    arr
   end
 
 let render = function
   | Lab (_, l) -> l
   | Raw l -> l
-  | Ins { raw = Some l; _ } -> l
-  | Ins { op; ops; raw = None; _ } ->
+  | Ins ins when ins.raw_span >= 0 ->
+      String.sub ins.raw_text (ins.raw_span lsr 32)
+        (ins.raw_span land 0xffffffff)
+  | Ins { op; ops; _ } ->
       if Array.length ops = 0 then "    " ^ op
       else "    " ^ op ^ " " ^ String.concat ", " (Array.to_list ops)
 
-let mk op ops = Ins { op; ops; raw = None; rw_cache = None; info = None }
+let mk op ops =
+  Ins { op; ops; raw_text = ""; raw_span = -1; rw_cache = None; info = None }
 
 (* ---------- slots ---------- *)
 
@@ -292,8 +419,38 @@ let starts p s =
   String.length s >= m &&
   (let rec go k = k >= m || (s.[k] = p.[k] && go (k + 1)) in go 0)
 
+(* per-operand frame-pointer predicate, verbatim from the old
+   [rbp_ok] scan in [optimize]: any "bp" substring is suspect
+   unless it is a single [rbp-N] slot reference, or no rbp-family
+   register is mentioned outside that slot reference.  Computed
+   once per distinct operand (opinfo memo) instead of once per
+   occurrence; the substring quirks are load-bearing -- a symbol
+   like [bp_handler] bails: '_' splits idents in [regs_of], so
+   the bp token hits the rbp family. *)
+let rbp_operand_ok (o : string) (regs : int) (slot : int) : bool =
+  match find_sub o "bp" with
+  | None -> true
+  | Some _ ->
+      (match find_sub o "[rbp-" with
+       | Some i ->
+           let j = ref (i + 5) and n = String.length o in
+           while !j < n && o.[!j] >= '0' && o.[!j] <= '9' do incr j done;
+           !j < n && o.[!j] = ']' && !j > i + 5
+           && find_sub (String.sub o 0 i) "bp" = None
+           && find_sub (String.sub o (!j + 1) (n - !j - 1)) "bp" = None
+       | None -> false)
+      || (regs land bit f_rbp = 0
+          || (slot >= 0
+              && (let i = Option.get (find_sub o "[rbp-") in
+                  regs_of (String.sub o 0 i) land bit f_rbp = 0
+                  && (let j = String.index_from o i ']' in
+                      regs_of (String.sub o (j + 1) (String.length o - j - 1))
+                      land bit f_rbp = 0))))
+
 let compute_opinfo (o : string) : opinfo =
   let n = String.length o in
+  let regs = regs_of o in
+  let slot = (match slot_in o with Some v -> v | None -> -1) in
   let slot_tail =
     match String.index_opt o '[' with
     | Some i when n >= i + 7 && o.[n - 1] = ']'
@@ -307,8 +464,8 @@ let compute_opinfo (o : string) : opinfo =
     | _ -> -1
   in
   let (fam, sz) = match reg_of o with Some (f, k) -> (f, k) | None -> (-1, -1) in
-  { o_regs = regs_of o;
-    o_slot = (match slot_in o with Some v -> v | None -> -1);
+  { o_regs = regs;
+    o_slot = slot;
     o_slot_exact = (match slot_exact o with Some v -> v | None -> -1);
     o_slot_tail = slot_tail;
     o_fam = fam; o_sz = sz;
@@ -325,7 +482,8 @@ let compute_opinfo (o : string) : opinfo =
        else if starts "qword ptr [rax+" o && n > 0 && o.[n - 1] = ']' then
          (match int_of_string_opt (String.sub o 15 (n - 16)) with
           | Some k -> k | None -> -1)
-       else -1) }
+       else -1);
+    o_rbp_ok = rbp_operand_ok o regs slot }
 
 let opinfo_memo : (string, opinfo) Hashtbl.t = Hashtbl.create 1024
 let opinfo_of o =
@@ -351,7 +509,7 @@ let reg_opinfo =
     Array.init 4 (fun z ->
       { o_regs = bit f; o_slot = -1; o_slot_exact = -1; o_slot_tail = -1;
         o_fam = f; o_sz = z; o_mem = false; o_size = -1; o_qword = false;
-        o_zero_off = -1 }))
+        o_zero_off = -1; o_rbp_ok = (f <> f_rbp) }))
 
 (* ---------- register effects ---------- *)
 
@@ -777,7 +935,7 @@ let reg_pass labels (a : line array) =
                       | None -> ())
                  ops;
                if !ch then begin
-                 let ni = Ins { op; ops = nops; raw = None; rw_cache = None; info = None } in
+                 let ni = Ins { op; ops = nops; raw_text = ""; raw_span = -1; rw_cache = None; info = None } in
                  out.(i) <- ni; ni
                end else l
              end else l
@@ -1123,7 +1281,7 @@ let promote_pass cand (a : line array) =
                         changed := true
                 done;
                 if !changed then begin
-                  ins.raw <- None; ins.rw_cache <- None;
+                  ins.raw_text <- ""; ins.raw_span <- -1; ins.rw_cache <- None;
                   any_changed := true
                 end
             | _ -> ()
@@ -1138,17 +1296,18 @@ let promote_pass cand (a : line array) =
   end
 
 let optimize (text : string) : string =
+  if timing then incr opt_calls;
   if Hashtbl.length opinfo_memo > 262144 then begin
     Hashtbl.reset regs_memo; Hashtbl.reset slot_memo;
     Hashtbl.reset slot_exact_memo; Hashtbl.reset full64_memo;
     Hashtbl.reset opinfo_memo
   end;
+  if !intern_count > 262144 then begin
+    intern_buckets := Array.make 16384 []; intern_count := 0
+  end;
   let t_parse0 = if timing then Unix.gettimeofday () else 0. in
-  let lines = String.split_on_char '\n' text in
   let trailing_nl = String.length text > 0 && text.[String.length text - 1] = '\n' in
-  let a = Array.of_list (List.map parse_line lines) in
-  let a = if trailing_nl && Array.length a > 0
-          then Array.sub a 0 (Array.length a - 1) else a in
+  let a = parse_text text in
   let t_rbp0 = if timing then Unix.gettimeofday () else 0. in
   (if timing then begin
      let dt = t_rbp0 -. t_parse0 in
@@ -1161,35 +1320,18 @@ let optimize (text : string) : string =
   let rbp_ok = function
     | Ins { op = ("push" | "pop"); ops = [| "rbp" |]; _ } -> true
     | Ins { op = "mov"; ops = [| "rbp"; "rsp" |]; _ } -> true
-    | Ins ({ ops; _ } as ins) ->
-        let info = info_of ins in
-        let ok = ref true in
-        Array.iteri
-          (fun k o ->
-             if not (match find_sub o "bp" with
-             | None -> true
-             | Some _ ->
-                 (* fast path: a single [rbp-N] and no other bp *)
-                 (match find_sub o "[rbp-" with
-                  | Some i ->
-                      let j = ref (i + 5) and n = String.length o in
-                      while !j < n && o.[!j] >= '0' && o.[!j] <= '9' do incr j done;
-                      !j < n && o.[!j] = ']' && !j > i + 5
-                      && find_sub (String.sub o 0 i) "bp" = None
-                      && find_sub (String.sub o (!j + 1) (n - !j - 1)) "bp" = None
-                  | None -> false)
-                 || (info.(k).o_regs land bit f_rbp = 0
-                     || (info.(k).o_slot >= 0
-                         && (let i = Option.get (find_sub o "[rbp-") in
-                             regs_of (String.sub o 0 i) land bit f_rbp = 0
-                             && (let j = String.index_from o i ']' in
-                                 regs_of (String.sub o (j + 1) (String.length o - j - 1)) land bit f_rbp = 0)))))
-             then ok := false)
-          ops;
-        !ok
+    | Ins ins -> Array.for_all (fun x -> x.o_rbp_ok) (info_of ins)
     | _ -> true
   in
+  (if timing then begin
+     let t0 = Unix.gettimeofday () in
+     Array.iter (function Ins ins -> ignore (info_of ins) | _ -> ()) a;
+     let dt = Unix.gettimeofday () -. t0 in
+     Hashtbl.replace t_acc "rbp-info" (dt +. (try Hashtbl.find t_acc "rbp-info" with Not_found -> 0.));
+     Hashtbl.replace t_calls "rbp-info" (1 + (try Hashtbl.find t_calls "rbp-info" with Not_found -> 0))
+   end);
   let rbp_all_ok = Array.for_all rbp_ok a in
+  if timing && not rbp_all_ok then incr bail_count;
   (if timing then begin
      let dt = Unix.gettimeofday () -. t_rbp0 in
      Hashtbl.replace t_acc "rbp+info" (dt +. (try Hashtbl.find t_acc "rbp+info" with Not_found -> 0.));
@@ -1202,28 +1344,41 @@ let optimize (text : string) : string =
      their own index. *)
   let labels = Hashtbl.create 64 in
   Array.iter (function Lab (n, _) -> Hashtbl.replace labels n () | _ -> ()) a;
-  let a = timed "zero" (fun () -> zero_pass labels a) in
-  let cand = timed "cand" (fun () -> make_cand a) in
-  let a = timed "dse" (fun () -> dse_pass cand (timed "fwd" (fun () -> fwd_pass cand labels a))) in
-  let a = ref a in
-  (* a pass that rewrites or drops a line returns a physically
-     different element (or a shorter array); an iteration that
-     changes nothing would repeat identically, so stop there *)
   let same_lines (x : line array) (y : line array) =
     Array.length x = Array.length y
     && (let rec go i = i >= Array.length x || (x.(i) == y.(i) && go (i + 1)) in go 0)
   in
+  let run name f x =
+    let r = timed name (fun () -> f x) in
+    if timing && not (same_lines x r) then
+      Hashtbl.replace phase_changed name
+        (1 + (try Hashtbl.find phase_changed name with Not_found -> 0));
+    r
+  in
+  let a = run "zero" (zero_pass labels) a in
+  let cand = timed "cand" (fun () -> make_cand a) in
+  let a = run "fwd-pre" (fwd_pass cand labels) a in
+  let a = run "dse-pre" (dse_pass cand) a in
+  let a = ref a in
+  (* a pass that rewrites or drops a line returns a physically
+     different element (or a shorter array); an iteration that
+     changes nothing would repeat identically, so stop there *)
   let iter = ref 0 and changed = ref true in
   while !iter < 2 && !changed do
     incr iter; incr loop1_iters;
     let before = !a in
-    a := timed "reg" (fun () -> reg_pass labels !a);
-    a := timed "dse" (fun () -> dse_pass cand (timed "fwd" (fun () -> fwd_pass cand labels !a)));
-    a := timed "retarget" (fun () -> retarget_pass !a);
+    a := run "reg-l1" (reg_pass labels) !a;
+    a := run "fwd-l1" (fwd_pass cand labels) !a;
+    a := run "dse-l1" (dse_pass cand) !a;
+    a := run "retarget-l1" retarget_pass !a;
     changed := not (same_lines before !a);
     if !changed then incr loop1_changed
   done;
-  (let before = !a in a := timed "promote" (fun () -> promote_pass cand !a); incr promote_calls; if not (same_lines before !a) then incr promote_changed);
+  let loop1_converged = not !changed in
+  (let pc0 = !promote_changed in
+   a := timed "promote" (fun () -> promote_pass cand !a);
+   incr promote_calls;
+   if timing && !promote_changed = pc0 && loop1_converged then incr r2_eligible);
   (* promote's per-function structures (accesses, liveness/conflict
      arrays, hashes) die here, but the rewritten lines stay young;
      without this, the next passes' allocations trigger repeated
@@ -1236,8 +1391,8 @@ let optimize (text : string) : string =
   while !iter < 2 && !changed do
     incr iter; incr loop2_iters;
     let before = !a in
-    a := timed "reg" (fun () -> reg_pass labels !a);
-    a := timed "retarget" (fun () -> retarget_pass !a);
+    a := run "reg-l2" (reg_pass labels) !a;
+    a := run "retarget-l2" retarget_pass !a;
     changed := not (same_lines before !a);
     if !changed then incr loop2_changed
   done;
@@ -1246,8 +1401,11 @@ let optimize (text : string) : string =
   Array.iter
     (fun l ->
        (match l with
-        | Lab (_, l) | Raw l | Ins { raw = Some l; _ } -> Buffer.add_string b l
-        | Ins { op; ops; raw = None; _ } ->
+        | Lab (_, l) | Raw l -> Buffer.add_string b l
+        | Ins ins when ins.raw_span >= 0 ->
+            Buffer.add_substring b ins.raw_text (ins.raw_span lsr 32)
+              (ins.raw_span land 0xffffffff)
+        | Ins { op; ops; _ } ->
             Buffer.add_string b "    "; Buffer.add_string b op;
             Array.iteri
               (fun k o ->
