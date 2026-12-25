@@ -710,10 +710,32 @@ let pack_slice src lo hi =
       lor (Char.code (String.unsafe_get src (lo + 2)) lsl 16)
       lor (Char.code (String.unsafe_get src (lo + 3)) lsl 24)
       lor (Char.code (String.unsafe_get src (lo + 4)) lsl 32)
-      lor (Char.code (String.unsafe_get src (lo + 5)) lsl 48)
+      lor (Char.code (String.unsafe_get src (lo + 5)) lsl 40)
   | _ -> 0
 let hot_mnem src lo hi =
   match pack_slice src lo hi with
+  | 844424937893741 -> "mov"
+  | 844424936514924 -> "lea"
+  | 1125901725884771 -> "call"
+  | 844424936711265 -> "add"
+  | 844424937500003 -> "cmp"
+  | 844424937500010 -> "jmp"
+  | 844424937236595 -> "shl"
+  | 1125901860562292 -> "test"
+  | 1125901726477673 -> "imul"
+  | 1407892334210925 -> "movzx"
+  | 1125901659239792 -> "push"
+  | 844424937500528 -> "pop"
+  | 844424937760114 -> "ret"
+  | 844424936584563 -> "sub"
+  | 844424936713825 -> "and"
+  | 844424937631608 -> "xor"
+  | 1125901810429805 -> "movq"
+  | 1815716239404909 -> "movabs"
+  | _ -> ""
+
+let hot_mnem_packed p =
+  match p with
   | 844424937893741 -> "mov"
   | 844424936514924 -> "lea"
   | 1125901725884771 -> "call"
@@ -1138,6 +1160,18 @@ let rec scan_word_go src hi i =
   if i < hi && src.[i] <> ' ' && src.[i] <> '\t'
   then scan_word_go src hi (i + 1) else i
 
+(* cold11: pack mnemonic bytes while scanning the word, so
+   hot_mnem need not reread them via pack_slice.  Packed form
+   identical to pack_slice; words longer than 6 pack to 0. *)
+let rec scan_word_pack src hi i shift acc =
+  if i < hi then
+    let c = String.unsafe_get src i in
+    if c <> ' ' && c <> '\t' then
+      scan_word_pack src hi (i + 1) (shift + 8)
+        (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+  else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+
 let rec split_ops_slice src hi start k depth n =
   if n > 8 then raise Bail
   else if k >= hi then [parse_operand_slice src start hi]
@@ -1163,9 +1197,9 @@ let fast_parse_line emit src lo0 hi0 line : bool =
       end
       else if src.[r] = '.' then raise Bail
       else begin
-        let i = scan_word_go src hi r in
+        let (i, packed) = scan_word_pack src hi r 0 0 in
         let mnem =
-          let hot = hot_mnem src r i in
+          let hot = hot_mnem_packed packed in
           if hot <> "" then hot
           else slice_table_find "" mnem_slice_table src r i
         in
