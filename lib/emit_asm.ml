@@ -38905,12 +38905,17 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
   if declared "sa_fs_file_close" && not (defined "sa_fs_file_close") then begin
     e {|sa_fs_file_close:
     call .Lsa_fs_fd
+    cmp rax, 2
+    jbe .Lfclose_bad
     mov rdi, rax
     mov eax, 3
     syscall
     cmp rax, 0
     jl .Lfclose_map
     xor eax, eax
+    ret
+.Lfclose_bad:
+    mov eax, 2
     ret
 .Lfclose_map:
     jmp .Lsa_fs_map_err|}
@@ -39360,8 +39365,8 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e {|sa_std_fs_file_from_raw_fd:
     mov rax, rsi
     mov qword ptr [rax], 0
-    cmp edi, 0
-    jl .Lsffrf_bad
+    cmp rdi, 2147483647
+    ja .Lsffrf_bad
     mov rax, rdi
     add rax, 1000000
     mov [rsi], rax
@@ -39594,11 +39599,14 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
   end;
   if declared "sa_std_close" && not (defined "sa_std_close") then begin
     e {|sa_std_close:
-    cmp rdi, 1100000
-    jb .Lsfsc_orig
-    cmp rdi, 34000000
-    jae .Lsfsc_orig
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-8
+    ja .Lsfsc_orig
     mov rdi, [rdi]
+    cmp rdi, 2
+    jbe .Lsfsc_bad
     mov eax, 3
     syscall
     cmp rax, 0
@@ -39613,6 +39621,8 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     cmp rdi, 1000000
     jb .Lsfsc_close
     sub rdi, 1000000
+    cmp rdi, 2
+    jbe .Lsfsc_bad
 .Lsfsc_close:
     mov eax, 3
     syscall
@@ -40306,10 +40316,11 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     ret
 .Lfdxr_raw:
     mov rax, [rsp]
-    cmp rax, 1100000
-    jb .Lfdxr_fsdec
-    cmp rax, 34000000
-    jae .Lfdxr_fsdec
+    lea rcx, [rip + sa_heap]
+    mov rdx, rax
+    sub rdx, rcx
+    cmp rdx, SA_HEAP_BYTES-8
+    ja .Lfdxr_fsdec
     mov rax, [rax]
     mov [rsp], rax
     jmp .Lfdxr_fdok
@@ -40350,10 +40361,11 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     ja .Lfd_dup_raw
     dec rdi
 .Lfd_dup_raw:
-    cmp rdi, 1100000
-    jb .Lfd_dup_fsdec
-    cmp rdi, 34000000
-    jae .Lfd_dup_fsdec
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-8
+    ja .Lfd_dup_fsdec
     mov rdi, [rdi]
     jmp .Lfd_dup_fdok
 .Lfd_dup_fsdec:
@@ -40384,8 +40396,8 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e {|sa_std_fd_dup_raw:
     mov rax, rsi
     mov qword ptr [rax], 0
-    cmp edi, 0
-    jl .Lfd_dupr_bad
+    cmp rdi, 2147483647
+    ja .Lfd_dupr_bad
     mov eax, 32
     syscall
     cmp rax, 0
@@ -40406,8 +40418,8 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e {|sa_std_fd_from_raw:
     mov rax, rsi
     mov qword ptr [rax], 0
-    cmp edi, 0
-    jl .Lfd_fromr_bad
+    cmp rdi, 2147483647
+    ja .Lfd_fromr_bad
     mov rax, rdi
     add rax, 1000000
     mov [rsi], rax
@@ -40436,12 +40448,12 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     add rsp, 16
     ret
 .Lfd_into_raw:
-    mov rcx, [rsp+8]
     mov rax, [rsp]
-    cmp rax, 1100000
-    jb .Lfd_into_fsdec
-    cmp rax, 34000000
-    jae .Lfd_into_fsdec
+    lea rcx, [rip + sa_heap]
+    mov rdx, rax
+    sub rdx, rcx
+    cmp rdx, SA_HEAP_BYTES-8
+    ja .Lfd_into_fsdec
     mov rax, [rax]
     jmp .Lfd_into_fdok
 .Lfd_into_fsdec:
@@ -40449,6 +40461,16 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     jb .Lfd_into_fdok
     sub rax, 1000000
 .Lfd_into_fdok:
+    mov [rsp], rax
+    mov rdi, rax
+    mov esi, 1
+    xor edx, edx
+    mov eax, 72
+    syscall
+    cmp rax, 0
+    jl .Lfd_into_bad
+    mov rcx, [rsp+8]
+    mov rax, [rsp]
     mov [rcx], rax
     xor eax, eax
     add rsp, 16
@@ -40460,8 +40482,8 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
   end;
   if declared "sa_std_fd_close_raw" && not (defined "sa_std_fd_close_raw") then begin
     e {|sa_std_fd_close_raw:
-    cmp edi, 0
-    jl .Lfd_close_bad
+    cmp rdi, 2147483647
+    ja .Lfd_close_bad
     mov eax, 3
     syscall
     xor eax, eax
@@ -40481,10 +40503,11 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     ja .Lfd_term_fd
     dec rdi
 .Lfd_term_fd:
-    cmp rdi, 1100000
-    jb .Lfd_term_fsdec
-    cmp rdi, 34000000
-    jae .Lfd_term_fsdec
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-8
+    ja .Lfd_term_fsdec
     mov rdi, [rdi]
     jmp .Lfd_term_fdok
 .Lfd_term_fsdec:
@@ -42121,15 +42144,33 @@ sa_fs_read_file_view|}
     ret|}
   end;
   if declared "sa_std_fs_metadata_free" && not (defined "sa_std_fs_metadata_free") then begin
-    e "sa_std_fs_metadata_free:";
-    e "    xor eax, eax";
-    e "    ret"
+    e {|sa_std_fs_metadata_free:
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-272
+    ja .Lsfmfree_done
+    cmp qword ptr [rdi], 256
+    jne .Lsfmfree_done
+    mov qword ptr [rdi+8], -1
+.Lsfmfree_done:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_fs_metadata_free" && not (defined "sa_fs_metadata_free") then begin
-    e "sa_fs_metadata_free:";
-    e "    xor eax, eax";
-    e "    xor edx, edx";
-    e "    ret"
+    e {|sa_fs_metadata_free:
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-272
+    ja .Lfmeta_free_done
+    cmp qword ptr [rdi], 256
+    jne .Lfmeta_free_done
+    mov qword ptr [rdi+8], -1
+.Lfmeta_free_done:
+    xor eax, eax
+    xor edx, edx
+    ret|}
   end;
   List.iter
     (fun (nm, kind, a1, a2) ->
@@ -42138,8 +42179,15 @@ sa_fs_read_file_view|}
          (match kind with
           | 0 -> (* type check: a1 = S_IFMT constant *)
               e (nm ^ ":");
-              e "    test rdi, rdi";
-              e (Printf.sprintf "    jz %szero" lp);
+              e "    lea rcx, [rip + sa_heap]";
+              e "    mov rax, rdi";
+              e "    sub rax, rcx";
+              e "    cmp rax, SA_HEAP_BYTES-272";
+              e (Printf.sprintf "    ja %szero" lp);
+              e "    cmp qword ptr [rdi], 256";
+              e (Printf.sprintf "    jne %szero" lp);
+              e "    cmp qword ptr [rdi+8], 256";
+              e (Printf.sprintf "    jne %szero" lp);
               e "    mov eax, [rdi+40]";
               e "    and eax, 61440";
               e (Printf.sprintf "    cmp eax, %d" a1);
@@ -42151,8 +42199,15 @@ sa_fs_read_file_view|}
               e "    ret"
           | 1 -> (* u64 field at stat offset a1 *)
               e (nm ^ ":");
-              e "    test rdi, rdi";
-              e (Printf.sprintf "    jz %szero" lp);
+              e "    lea rcx, [rip + sa_heap]";
+              e "    mov rax, rdi";
+              e "    sub rax, rcx";
+              e "    cmp rax, SA_HEAP_BYTES-272";
+              e (Printf.sprintf "    ja %szero" lp);
+              e "    cmp qword ptr [rdi], 256";
+              e (Printf.sprintf "    jne %szero" lp);
+              e "    cmp qword ptr [rdi+8], 256";
+              e (Printf.sprintf "    jne %szero" lp);
               e (Printf.sprintf "    mov rax, [rdi+%d]" (16 + a1));
               e "    ret";
               e (lp ^ "zero:");
@@ -42160,8 +42215,15 @@ sa_fs_read_file_view|}
               e "    ret"
           | 2 -> (* u32 field at stat offset a1 *)
               e (nm ^ ":");
-              e "    test rdi, rdi";
-              e (Printf.sprintf "    jz %szero" lp);
+              e "    lea rcx, [rip + sa_heap]";
+              e "    mov rax, rdi";
+              e "    sub rax, rcx";
+              e "    cmp rax, SA_HEAP_BYTES-272";
+              e (Printf.sprintf "    ja %szero" lp);
+              e "    cmp qword ptr [rdi], 256";
+              e (Printf.sprintf "    jne %szero" lp);
+              e "    cmp qword ptr [rdi+8], 256";
+              e (Printf.sprintf "    jne %szero" lp);
               e (Printf.sprintf "    mov eax, [rdi+%d]" (16 + a1));
               e "    ret";
               e (lp ^ "zero:");
@@ -42169,8 +42231,15 @@ sa_fs_read_file_view|}
               e "    ret"
           | 3 -> (* perm mode *)
               e (nm ^ ":");
-              e "    test rdi, rdi";
-              e (Printf.sprintf "    jz %szero" lp);
+              e "    lea rcx, [rip + sa_heap]";
+              e "    mov rax, rdi";
+              e "    sub rax, rcx";
+              e "    cmp rax, SA_HEAP_BYTES-272";
+              e (Printf.sprintf "    ja %szero" lp);
+              e "    cmp qword ptr [rdi], 256";
+              e (Printf.sprintf "    jne %szero" lp);
+              e "    cmp qword ptr [rdi+8], 256";
+              e (Printf.sprintf "    jne %szero" lp);
               e "    mov eax, [rdi+40]";
               e "    and eax, 4095";
               e "    ret";
@@ -42183,8 +42252,15 @@ sa_fs_read_file_view|}
               e "    ret"
           | 5 -> (* ms from sec a1 / nsec a2 *)
               e (nm ^ ":");
-              e "    test rdi, rdi";
-              e (Printf.sprintf "    jz %szero" lp);
+              e "    lea rcx, [rip + sa_heap]";
+              e "    mov rax, rdi";
+              e "    sub rax, rcx";
+              e "    cmp rax, SA_HEAP_BYTES-272";
+              e (Printf.sprintf "    ja %szero" lp);
+              e "    cmp qword ptr [rdi], 256";
+              e (Printf.sprintf "    jne %szero" lp);
+              e "    cmp qword ptr [rdi+8], 256";
+              e (Printf.sprintf "    jne %szero" lp);
               e (Printf.sprintf "    mov rax, [rdi+%d]" (16 + a1));
               e "    imul rax, rax, 1000";
               e (Printf.sprintf "    mov rcx, [rdi+%d]" (16 + a2));
