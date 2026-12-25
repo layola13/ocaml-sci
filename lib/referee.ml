@@ -2106,6 +2106,7 @@ let verify module_ =
   stat_join_diff_rows := 0;
   tm_clone := 0.0; tm_join := 0.0; tm_process := 0.0;
   let profile = Sys.getenv_opt "SA_PROFILE" <> None in
+  prof_cached := profile;
   let t_pre = if profile then Unix.gettimeofday () else 0.0 in
   let callees = precheck_calls module_ in
   (* verify-body clock starts after precheck: the old single t0

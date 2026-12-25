@@ -2371,6 +2371,35 @@ let cf_operand ctx gate t n i =
         cf_operand_scan t n hex (if hex then i0 + 2 else i0) 0
       in
       if digits = 0 then None
+      else if
+        (* float literal: digits '.' digits [eE[+-]digits], or
+           digits eE[+-]digits; strict form only, else fallback.
+           Slow path: parse_value_atom float_of_string. *)
+        (not hex)
+        && j < n
+        && (t.[j] = '.' || t.[j] = 'e' || t.[j] = 'E')
+      then begin
+        let k = ref j in
+        let ok = ref true in
+        if t.[!k] = '.' then begin
+          incr k;
+          let d0 = !k in
+          while !k < n && t.[!k] >= '0' && t.[!k] <= '9' do incr k done;
+          if !k = d0 then ok := false
+        end;
+        if !ok && !k < n && (t.[!k] = 'e' || t.[!k] = 'E') then begin
+          incr k;
+          if !k < n && (t.[!k] = '-' || t.[!k] = '+') then incr k;
+          let d0 = !k in
+          while !k < n && t.[!k] >= '0' && t.[!k] <= '9' do incr k done;
+          if !k = d0 then ok := false
+        end;
+        if not !ok then None
+        else
+          match float_of_string_opt (String.sub t i (!k - i)) with
+          | Some v -> Some (Float_lit v, !k)
+          | None -> None
+      end
       else
         match parse_int_slice_exact t i j with
         | Some v -> Some (Imm v, j)
@@ -2495,33 +2524,53 @@ let cf_borrow ctx gate ln t n dst mut j =
       true
   | _ -> false
 
-let classify_fast ctx ln t =
-  let n = String.length t in
+(* plain assign value: operand [as|to ty] at end.  Slow path
+   parse_value strips the cast suffix and ignores the type name
+   (no validation); gate-hit on the type token falls back so
+   fold_defs semantics are preserved.  This is the dominant
+   miss shape in generated SA (dst = 0 as u64). *)
+let cf_assign_value ctx gate ln t n dst i =
+  match cf_operand ctx gate t n i with
+  | Some (v, j) ->
+      let (ty_opt, ok) = cf_ty_suffix ctx gate t n j in
+      ignore ty_opt;
+      if ok then begin
+        append_inst ctx ln (Assign { dst; src = v }) t;
+        true
+      end
+      else false
+  | None -> false
+
+(* Parse in place over t[a..b): the trimmed bounds of ln.text,
+   so the common generated line needs no trim copy.  raw_text
+   is ln.text, matching the slow path. *)
+let classify_fast ctx ln t a b =
+  let n = b in
   let gate =
     if Hashtbl.length ctx.defs = 0 then None else Some (def_gate ctx)
   in
-  if n = 0 then false
-  else if t.[0] = '!' || t.[0] = '^' || t.[0] = '?' then begin
-    let i = cf_skip_ws t n 1 in
+  if a >= b then false
+  else if t.[a] = '!' || t.[a] = '^' || t.[a] = '?' then begin
+    let i = cf_skip_ws t n (a + 1) in
     match cf_ident_end t n i with
     | Some j when cf_at_end t n j && not (cf_gate_hit gate t i j) ->
         let reg = intern_slice ctx t i j in
         append_inst ctx ln
-          (if t.[0] = '!' then Release reg
-           else if t.[0] = '^' then Move_inst reg
+          (if t.[a] = '!' then Release reg
+           else if t.[a] = '^' then Move_inst reg
            else Try_bare reg)
           t;
         true
     | _ -> false
   end
   else
-    match cf_ident_end t n 0 with
+    match cf_ident_end t n a with
     | None -> false
     | Some w1_end ->
         let i = cf_skip_ws t n w1_end in
-        if i < n && t.[i] = '=' && not (cf_gate_hit gate t 0 w1_end) then begin
+        if i < n && t.[i] = '=' && not (cf_gate_hit gate t a w1_end) then begin
           (* assignment: dst = ... *)
-          let dst = intern_slice ctx t 0 w1_end in
+          let dst = intern_slice ctx t a w1_end in
           let rhs = cf_skip_ws t n (i + 1) in
           match cf_ident_end t n rhs with
           | Some op_end ->
@@ -2676,13 +2725,8 @@ let classify_fast ctx ln t =
                     | _ when Util.starts_with op_name "atomic_rmw_" ->
                         false
                     | _ ->
-                        (* plain assign dst = ident/int *)
-                        (match cf_operand ctx gate t n rhs with
-                         | Some (v, j) when cf_at_end t n j ->
-                             append_inst ctx ln
-                               (Assign { dst; src = v }) t;
-                             true
-                         | _ -> false)))
+                        (* plain assign dst = operand [as ty] *)
+                        cf_assign_value ctx gate ln t n dst rhs))
           | None ->
               if cf_is_mut_at t n rhs
               then cf_borrow ctx gate ln t n dst true (cf_skip_ws t n (rhs + 4))
@@ -2721,14 +2765,88 @@ let classify_fast ctx ln t =
                        t;
                      true
                  | _ -> false)
-              else
-                (match cf_operand ctx gate t n rhs with
-                 | Some (v, j) when cf_at_end t n j ->
-                     append_inst ctx ln (Assign { dst; src = v }) t;
-                     true
-                 | _ -> false)
+              else cf_assign_value ctx gate ln t n dst rhs
         end
-        else if cf_word_is t 0 w1_end "store" && not (cf_gate_hit gate t 0 w1_end)
+        else if
+          (cf_word_is t a w1_end "panic"
+           || cf_word_is t a w1_end "panic_msg")
+          && not (cf_gate_hit gate t a w1_end)
+        then begin
+          (* panic(code) / panic code / panic_msg(code,msg,len);
+             strict operands only, else slow classify_direct *)
+          let is_msg = w1_end = 9 in
+          let arg =
+            if i < n && t.[i] = '(' then cf_skip_ws t n (i + 1) else i
+          in
+          let paren = i < n && t.[i] = '(' in
+          let code_ok = function
+            | Reg _ | Const_ref _ | Imm _ | Imm_u _ -> true
+            | _ -> false
+          in
+          match cf_operand ctx gate t n arg with
+          | Some (code, j) when code_ok code ->
+              let j = cf_skip_ws t n j in
+              if not is_msg then
+                if paren && j < n && t.[j] = ')' && cf_at_end t n (j + 1)
+                then begin
+                  append_inst ctx ln (Panic code) t; true
+                end
+                else if (not paren) && cf_at_end t n j then begin
+                  append_inst ctx ln (Panic code) t; true
+                end
+                else false
+              else if paren && j < n && t.[j] = ',' then
+                (match cf_operand ctx gate t n (cf_skip_ws t n (j + 1)) with
+                 | Some (msg, j2) ->
+                     let j2 = cf_skip_ws t n j2 in
+                     if j2 < n && t.[j2] = ',' then
+                       (match
+                          cf_operand ctx gate t n (cf_skip_ws t n (j2 + 1))
+                        with
+                        | Some (len, j3) ->
+                            let j3 = cf_skip_ws t n j3 in
+                            if j3 < n && t.[j3] = ')'
+                               && cf_at_end t n (j3 + 1)
+                            then begin
+                              append_inst ctx ln
+                                (Panic_msg
+                                   { code; msg = Some msg; len = Some len })
+                                t;
+                              true
+                            end
+                            else false
+                        | None -> false)
+                     else false
+                 | None -> false)
+              else if paren && j < n && t.[j] = ')' && cf_at_end t n (j + 1)
+              then begin
+                append_inst ctx ln
+                  (Panic_msg { code; msg = None; len = None }) t;
+                true
+              end
+              else false
+          | _ -> false
+        end
+        else if
+          (cf_word_is t a w1_end "memcpy"
+           || cf_word_is t a w1_end "memmove"
+           || cf_word_is t a w1_end "memset")
+          && not (cf_gate_hit gate t a w1_end)
+        then begin
+          (* memcpy/memmove/memset dst, src/val, n: strict operands *)
+          match cf_operands ctx gate t n [] i with
+          | Some ([ x; y; z ], j) when cf_at_end t n j ->
+              append_inst ctx ln
+                (if cf_word_is t a w1_end "memcpy" then
+                   Memcpy { dst = x; src = y; n = z }
+                 else if cf_word_is t a w1_end "memmove" then
+                   Memmove { dst = x; src = y; n = z }
+                 else Memset { dst = x; val_byte = y; n = z })
+                t;
+              true
+          | _ -> false
+        end
+        else if cf_word_is t a w1_end "store" && not (cf_gate_hit gate t a w1_end)
         then begin
           match cf_base_offset ctx gate t n i with
           | Some (base, offset, j) ->
@@ -2769,7 +2887,7 @@ let classify_fast ctx ln t =
               else false
           | None -> false
         end
-        else if cf_word_is t 0 w1_end "call" && not (cf_gate_hit gate t 0 w1_end)
+        else if cf_word_is t a w1_end "call" && not (cf_gate_hit gate t a w1_end)
         then begin
           match cf_callee_args ctx gate t n i with
           | Some (func, args) ->
@@ -2778,7 +2896,7 @@ let classify_fast ctx ln t =
               true
           | None -> false
         end
-        else if cf_word_is t 0 w1_end "return" || cf_word_is t 0 w1_end "ret" then begin
+        else if cf_word_is t a w1_end "return" || cf_word_is t a w1_end "ret" then begin
           if i >= n then begin
             append_inst ctx ln (Return None) t;
             true
@@ -2790,14 +2908,14 @@ let classify_fast ctx ln t =
                 true
             | _ -> false
         end
-        else if cf_word_is t 0 w1_end "jmp" then begin
+        else if cf_word_is t a w1_end "jmp" then begin
           match cf_ident_end t n i with
           | Some j when cf_at_end t n j && not (cf_gate_hit gate t i j) ->
               append_inst ctx ln (Jmp (intern_slice ctx t i j)) t;
               true
           | _ -> false
         end
-        else if cf_word_is t 0 w1_end "br" then begin
+        else if cf_word_is t a w1_end "br" then begin
           match cf_ident_end t n i with
           | Some cond_end when not (cf_gate_hit gate t i cond_end) ->
               let j = cf_skip_ws t n cond_end in
@@ -2831,7 +2949,22 @@ let classify_fast ctx ln t =
         else false
 
 let rec classify_line ctx ln =
-  let t = Util.strip_comment_trim ln.text in
+  let (fa, fb) = Util.strip_comment_trim_bounds ln.text in
+  let fast_done =
+    fa < fb
+    && (Util.is_ident_start ln.text.[fa]
+        || ln.text.[fa] = '!' || ln.text.[fa] = '^'
+        || ln.text.[fa] = '?')
+    && classify_fast ctx ln ln.text fa fb
+  in
+  if fast_done then begin
+    if ctx.expand_prof then ctx.fast_hit <- ctx.fast_hit + 1
+  end
+  else
+  let t =
+    if fa = 0 && fb = String.length ln.text then ln.text
+    else String.sub ln.text fa (fb - fa)
+  in
   if t = "" then ()
   else if t.[0] = '#' && Util.starts_with t "#loc" then begin
     let rest = String.trim (String.sub t 4 (String.length t - 4)) in
@@ -3117,9 +3250,6 @@ let rec classify_line ctx ln =
         ~msg:"unterminated native escape ($ ... $)" ();
     let inner = String.sub t 1 (String.length t - 2) in
     append_inst ctx ln (Native (String.trim inner)) ln.text
-  end
-  else if classify_fast ctx ln t then begin
-    if ctx.expand_prof then ctx.fast_hit <- ctx.fast_hit + 1
   end
   else begin
     if ctx.expand_prof then begin
