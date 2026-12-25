@@ -624,12 +624,12 @@ exception Bail
    these run per instruction/operand on the direct-.o path. *)
 let rec slice_hash_go src hi i h =
   if i >= hi then h
-  else slice_hash_go src hi (i + 1) ((h * 33) lxor Char.code src.[i])
+  else slice_hash_go src hi (i + 1) ((h * 33) lxor Char.code (String.unsafe_get src i))
 
 let slice_hash src lo hi = slice_hash_go src hi lo 5381
 
 let rec slice_eq_go src lo s n i =
-  i >= n || (src.[lo + i] = s.[i] && slice_eq_go src lo s n (i + 1))
+  i >= n || (String.unsafe_get src (lo + i) = String.unsafe_get s i && slice_eq_go src lo s n (i + 1))
 
 let slice_eq src lo hi s =
   let n = String.length s in
@@ -839,15 +839,15 @@ let hot_reg_operand src lo hi =
 let is_ws c = c = ' ' || c = '\t' || c = '\r'
 
 let rec skip_ws_fwd src i hi =
-  if i < hi && is_ws src.[i] then skip_ws_fwd src (i + 1) hi else i
+  if i < hi && is_ws (String.unsafe_get src i) then skip_ws_fwd src (i + 1) hi else i
 
 let rec skip_ws_bwd src lo i =
-  if i > lo && is_ws src.[i - 1] then skip_ws_bwd src lo (i - 1) else i
+  if i > lo && is_ws (String.unsafe_get src (i - 1)) then skip_ws_bwd src lo (i - 1) else i
 
 let rec parse_hex64_go src hi k acc =
   if k >= hi then acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     let d =
       if c >= '0' && c <= '9' then Char.code c - 48
       else if c >= 'a' && c <= 'f' then Char.code c - 87
@@ -862,7 +862,7 @@ let rec parse_hex64_go src hi k acc =
 let rec parse_hex_go src hi k acc =
   if k >= hi then Int64.of_int acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     let d =
       if c >= '0' && c <= '9' then Char.code c - 48
       else if c >= 'a' && c <= 'f' then Char.code c - 87
@@ -877,7 +877,7 @@ let rec parse_hex_go src hi k acc =
 let rec parse_dec64_go src hi k acc =
   if k >= hi then acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     if c < '0' || c > '9' then raise Bail
     else parse_dec64_go src hi (k + 1)
            (Int64.add (Int64.mul acc 10L)
@@ -887,7 +887,7 @@ let rec parse_dec64_go src hi k acc =
 let rec parse_dec_go src hi k acc =
   if k >= hi then Int64.of_int acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     if c < '0' || c > '9' then raise Bail
     else if acc > (max_int - 9) / 10 then
       parse_dec64_go src hi k (Int64.of_int acc)
@@ -900,8 +900,8 @@ let rec parse_dec_go src hi k acc =
    [Some] box per immediate was pure waste. *)
 let parse_imm_body src hi i neg =
   if i >= hi then raise Bail
-  else if i + 1 < hi && src.[i] = '0'
-          && (src.[i + 1] = 'x' || src.[i + 1] = 'X') then begin
+  else if i + 1 < hi && String.unsafe_get src i = '0'
+          && (String.unsafe_get src (i + 1) = 'x' || String.unsafe_get src (i + 1) = 'X') then begin
     (* generic path uses Int64.of_string_opt, whose overflow
        behaviour we do not mirror: bail on long hex *)
     if hi - (i + 2) = 0 || hi - (i + 2) > 15 then raise Bail;
@@ -916,8 +916,8 @@ let parse_imm_body src hi i neg =
 
 let parse_imm_slice src lo hi : int64 =
   if lo >= hi then raise Bail
-  else if src.[lo] = '-' then parse_imm_body src hi (lo + 1) true
-  else if src.[lo] = '+' then parse_imm_body src hi (lo + 1) false
+  else if String.unsafe_get src lo = '-' then parse_imm_body src hi (lo + 1) true
+  else if String.unsafe_get src lo = '+' then parse_imm_body src hi (lo + 1) false
   else parse_imm_body src hi lo false
 
 (* Native-int immediate (AR encode): immediates/displacements on
@@ -932,7 +932,7 @@ let imm_int_cap = 1 lsl 40
 let rec parse_dec_int_go src hi k acc =
   if k >= hi then acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     if c < '0' || c > '9' then raise Bail
     else if acc > imm_int_cap / 10 then raise Bail
     else parse_dec_int_go src hi (k + 1) (acc * 10 + Char.code c - 48)
@@ -941,7 +941,7 @@ let rec parse_dec_int_go src hi k acc =
 let rec parse_hex_int_go src hi k acc =
   if k >= hi then acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     let d =
       if c >= '0' && c <= '9' then Char.code c - 48
       else if c >= 'a' && c <= 'f' then Char.code c - 87
@@ -956,14 +956,14 @@ let rec parse_hex_int_go src hi k acc =
 let parse_imm_slice_int src lo hi : int =
   if lo >= hi then raise Bail;
   let (neg, i) =
-    if src.[lo] = '-' then (true, lo + 1)
-    else if src.[lo] = '+' then (false, lo + 1)
+    if String.unsafe_get src lo = '-' then (true, lo + 1)
+    else if String.unsafe_get src lo = '+' then (false, lo + 1)
     else (false, lo)
   in
   if i >= hi then raise Bail;
   let v =
-    if i + 1 < hi && src.[i] = '0'
-       && (src.[i + 1] = 'x' || src.[i + 1] = 'X') then begin
+    if i + 1 < hi && String.unsafe_get src i = '0'
+       && (String.unsafe_get src (i + 1) = 'x' || String.unsafe_get src (i + 1) = 'X') then begin
       if hi - (i + 2) = 0 then raise Bail;
       parse_hex_int_go src hi (i + 2) 0
     end else parse_dec_int_go src hi i 0
@@ -971,19 +971,19 @@ let parse_imm_slice_int src lo hi : int =
   if neg then -v else v
 
 let rec scan_ident src i hi =
-  if i < hi && is_ident src.[i] then scan_ident src (i + 1) hi else i
+  if i < hi && is_ident (String.unsafe_get src i) then scan_ident src (i + 1) hi else i
 
 let rec scan_digits src i hi =
-  if i < hi && src.[i] >= '0' && src.[i] <= '9'
+  if i < hi && String.unsafe_get src i >= '0' && String.unsafe_get src i <= '9'
   then scan_digits src (i + 1) hi else i
 
 let rec skip_sp_slice src hi i =
-  if i < hi && (src.[i] = ' ' || src.[i] = '\t')
+  if i < hi && (String.unsafe_get src i = ' ' || String.unsafe_get src i = '\t')
   then skip_sp_slice src hi (i + 1) else i
 
 let rec scale_value_go src de k acc =
   if k >= de then acc
-  else scale_value_go src de (k + 1) (acc * 10 + Char.code src.[k] - 48)
+  else scale_value_go src de (k + 1) (acc * 10 + Char.code (String.unsafe_get src k) - 48)
 
 let rec parse_mem_terms src hi width i sign first base index disp
     rip_label label =
@@ -996,7 +996,7 @@ let rec parse_mem_terms src hi width i sign first base index disp
       else begin
         let i = skip_sp_slice src hi i in
         if i >= hi then raise Bail;
-        match src.[i] with
+        match String.unsafe_get src i with
         | '+' -> (skip_sp_slice src hi (i + 1), 1)
         | '-' -> (skip_sp_slice src hi (i + 1), -1)
         | _ -> raise Bail
@@ -1142,7 +1142,7 @@ let rec split_ops_slice src hi start k depth n =
   if n > 8 then raise Bail
   else if k >= hi then [parse_operand_slice src start hi]
   else
-    match src.[k] with
+    match String.unsafe_get src k with
     | '#' | '"' -> raise Bail
     | '[' -> split_ops_slice src hi start (k + 1) (depth + 1) n
     | ']' -> split_ops_slice src hi start (k + 1) (depth - 1) n
