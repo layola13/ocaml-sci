@@ -773,8 +773,8 @@ let reg_r13 = Hashtbl.find reg_table "r13"
 let reg_r14 = Hashtbl.find reg_table "r14"
 let reg_r15 = Hashtbl.find reg_table "r15"
 
-let hot_reg src lo hi =
-  match pack_slice src lo hi with
+let hot_reg_packed p =
+  match p with
   | 844424938021234 -> reg_rax (* rax *)
   | 844424938021746 -> reg_rcx (* rcx *)
   | 844424938022002 -> reg_rdx (* rdx *)
@@ -792,6 +792,8 @@ let hot_reg src lo hi =
   | 844424933552498 -> reg_r14 (* r14 *)
   | 844424933618034 -> reg_r15 (* r15 *)
   | _ -> no_reg
+
+let hot_reg src lo hi = hot_reg_packed (pack_slice src lo hi)
 
 let op_rax = Hashtbl.find reg_operand_table "rax"
 let op_rcx = Hashtbl.find reg_operand_table "rcx"
@@ -1002,6 +1004,31 @@ let rec scan_digits src i hi =
   if i < hi && String.unsafe_get src i >= '0' && String.unsafe_get src i <= '9'
   then scan_digits src (i + 1) hi else i
 
+(* cold15: mem-term scans fused with their consumers.  The ident
+   scan packs bytes as it goes (packed form identical to
+   pack_slice, 0 outside length 2..6) so the rip test and
+   hot_reg need no reread; the digit scan accumulates the value
+   with parse_dec_int_go's exact cap/Bail behaviour, so a
+   displacement is read once instead of scan_digits +
+   parse_imm_slice_int rescanning it. *)
+let rec scan_ident_pack src hi i shift acc =
+  if i < hi then
+    let c = String.unsafe_get src i in
+    if is_ident c then
+      scan_ident_pack src hi (i + 1) (shift + 8)
+        (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+  else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+
+let rec scan_digits_value src hi i acc =
+  if i < hi then
+    let c = String.unsafe_get src i in
+    if c >= '0' && c <= '9' then begin
+      if acc > imm_int_cap / 10 then raise Bail;
+      scan_digits_value src hi (i + 1) (acc * 10 + Char.code c - 48)
+    end else (i, acc)
+  else (i, acc)
+
 let rec skip_sp_slice src hi i =
   if i < hi && (String.unsafe_get src i = ' ' || String.unsafe_get src i = '\t')
   then skip_sp_slice src hi (i + 1) else i
@@ -1029,7 +1056,7 @@ let rec parse_mem_terms src hi width i sign first base index disp
     in
     if i >= hi then raise Bail;
     if is_ident_start src.[i] then begin
-      let name_hi = scan_ident src i hi in
+      let (name_hi, name_packed) = scan_ident_pack src hi i 0 0 in
       let j = skip_sp_slice src hi name_hi in
       let (scale, j) =
         if j < hi && src.[j] = '*' then begin
@@ -1039,13 +1066,13 @@ let rec parse_mem_terms src hi width i sign first base index disp
           (scale_value_go src de ds 0, de)
         end else (1, j)
       in
-      if slice_eq src i name_hi "rip" then begin
+      if name_packed = 844424937498994 (* rip *) then begin
         if scale <> 1 || sign <> 1 then raise Bail;
         parse_mem_terms src hi width j sign false base index disp
           (Some "") label
       end else
         let r =
-          let hot = hot_reg src i name_hi in
+          let hot = hot_reg_packed name_packed in
           if hot != no_reg then hot
           else slice_table_find no_reg reg_slice_table src i name_hi
         in
@@ -1072,9 +1099,8 @@ let rec parse_mem_terms src hi width i sign first base index disp
             else raise Bail
         end
     end else begin
-      let de = scan_digits src i hi in
+      let (de, v) = scan_digits_value src hi i 0 in
       if de = i then raise Bail;
-      let v = parse_imm_slice_int src i de in
       let disp = if sign = 1 then disp + v else disp - v in
       if disp > imm_int_cap || disp < -imm_int_cap then raise Bail;
       parse_mem_terms src hi width de sign false base index
