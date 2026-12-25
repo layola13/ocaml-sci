@@ -4419,8 +4419,10 @@ let rec ensure_dir_p dir =
    alone (same executable size/mtime, same switches) must
    change the envtag so pairs/entries minted by the older
    compiler are refused and re-minted, never false-hit.
-   Keep in sync with the [ocaml-sci <v>] string in bin/main. *)
-let sla_version = "0.1.0"
+   Single source (AL): the literal lives only in
+   [Compiler_version] (lib/compiler_version.ml); bin/main
+   derives its banner from the same constant. *)
+let sla_version = Compiler_version.version
 
 (* Cache epoch (bear 90994 alignment, muse 91006/91008):
    [sla_version] alone is a static string that may not move
@@ -4433,12 +4435,12 @@ let sla_version = "0.1.0"
    graph-manifest headers carry the plaintext stamp
    [sla=<version>+epoch<n>]; a missing or mismatched stamp
    is refused and re-minted, never reused. *)
-let sla_cache_epoch = 13 (* AZ wholink: object-mode weak symbols + emit-runtime *)
+let sla_cache_epoch = Compiler_version.cache_epoch
 
 let sla_cache_tag_of version epoch =
-  Printf.sprintf "%s+epoch%d" version epoch
+  Compiler_version.cache_tag_of ~version ~epoch
 
-let sla_cache_tag = sla_cache_tag_of sla_version sla_cache_epoch
+let sla_cache_tag = Compiler_version.cache_tag
 
 (* Layer 2b step 68 (BEAR alignment): envtag + transaction
    lock.  [envtag_sla] digests the build fingerprint (SLA

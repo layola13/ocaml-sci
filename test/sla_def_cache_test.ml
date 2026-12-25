@@ -5990,6 +5990,43 @@ let () =
     | Some n -> String.length n
     | None -> 0);
 
+  (* AL: version + cache epoch single source.  The literal
+     lives only in [Compiler_version]; defcache aliases and
+     every label/stamp derive from it, the epoch is the
+     mainline epoch (13 at AL merge, never reset), and the
+     environment cannot override the version. *)
+  check "al-single-source: defcache aliases derive"
+    (sla_version = Compiler_version.version
+     && sla_cache_epoch = Compiler_version.cache_epoch
+     && sla_cache_epoch >= 13
+     && sla_cache_tag = Compiler_version.cache_tag
+     && sla_cache_tag_of sla_version sla_cache_epoch
+        = Compiler_version.cache_tag);
+  check "al-single-source: labels and stamp derive"
+    (Compiler_version.sla_version_label
+       = "sla_version=" ^ Compiler_version.version
+     && Compiler_version.sla_epoch_label
+        = "sla_epoch="
+          ^ string_of_int Compiler_version.cache_epoch
+     && Compiler_version.sa_version_label
+        = "sa_version=" ^ Compiler_version.version
+     && Compiler_version.sa_epoch_label
+        = "sa_epoch="
+          ^ string_of_int Compiler_version.cache_epoch
+     && Compiler_version.sla_cache_stamp
+        = "sla=" ^ Compiler_version.cache_tag
+     && Compiler_version.version_string
+        = "ocaml-sci " ^ Compiler_version.version);
+  check "al-single-source: env cannot override version"
+    (let before = envtag_sla () in
+     Unix.putenv "SLA_VERSION" "999.0.0-al-env";
+     Unix.putenv "SA_VERSION" "999.0.0-al-env";
+     Unix.putenv "SLA_EPOCH" "999";
+     Unix.putenv "SLA_CACHE_EPOCH" "999";
+     envtag_sla () = before
+     && sla_version = Compiler_version.version
+     && sla_cache_epoch = Compiler_version.cache_epoch);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

@@ -26,7 +26,10 @@
 
    Global flag: --json (structured TrapReport JSON on stderr). *)
 
-let version_string = "ocaml-sci 0.1.0"
+(* Derived from the single source [Compiler_version]
+   (lib/compiler_version.ml); never hard-code the version
+   here. *)
+let version_string = Compiler_version.version_string
 
 let usage =
   "usage: sa <command> [options]\n\
@@ -581,6 +584,12 @@ let cache_key opts flags path =
           let tag =
             String.concat "|"
               [ fingerprint;
+                (* AL: plaintext backend labels from the single
+                   source, after the fingerprint and before the
+                   switch list, so a version/epoch change
+                   rekeys backend cache entries. *)
+                Compiler_version.sa_version_label;
+                Compiler_version.sa_epoch_label;
                 (match opt_value opts "link" with
                  | Some v -> v | None -> "static");
                 String.concat "," flags;

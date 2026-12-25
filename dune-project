@@ -4,9 +4,13 @@
 
 (generate_opam_files false)
 
+;; No (version ...) here on purpose: the compiler version has a
+;; single source of truth in lib/compiler_version.ml (AL);
+;; a second literal here would drift from the envtag /
+;; cache-key version.  Release packaging stamps its version
+;; from that constant.
 (package
  (name ocaml-sci)
- (version 0.1.0)
  (synopsis "OCaml refactor of the SA (safe asm) compiler core (sci)")
  (description
   "A from-scratch OCaml implementation of the SA toolchain core: the
