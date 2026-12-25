@@ -191642,6 +191642,1478 @@ L_D:
      && panb1_count t "jz .Lsf_loud_store" = 8
      && panb1_count t "sa_std_fs_canonicalize:" = 1
      && panb1_count t "sa_std_close:" = 1);
+  (* fd1 (92426): sa_std_fd seven names plus
+     sa_std_pidfd six names guard.  ASM fd arms
+     accepted 1..3 stdio and unknown raw fds,
+     dereferenced descriptor-range handles
+     (2000000 SIGSEGV), dup/from_raw never
+     registered in the ff1 table, into_raw never
+     invalidated, is_terminal miss returned 0,
+     raw fd sign judged on edi truncation, null
+     out SIGSEGV; pidfd arms dereferenced the
+     descriptor window, polled raw fds on miss
+     (wait miss 0 zeroed the slot, neg hung),
+     kill swallowed ESRCH.  emit_c null out
+     silently skipped.  Direction interp: i63,
+     ff1 table registration + into tombstone,
+     heap-range pidfd/proc blk validation, miss
+     2 slots untouched, null out loud store
+     (wait/try null err6 via catch-all), ESRCH
+     err6, OCaml negative signal constants
+     -1..-19 mapped.  Probe 158 shapes
+     match49/fork109/silent80 -> match157/
+     fork1 (close-stdout print error form)/
+     segment silent0.  Pin shapes are
+     devnull/miss/spawn forms. *)
+  try4_all "fd1 as_raw forged descriptor"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_as_raw(2000000, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fd1 into live devnull"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_fs_open_read(&PF, 9, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkge(v, 1000000)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_into_raw(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    fdv = load slot+0 as i64
+    c = call @chkge(fdv, 3)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_as_raw(h, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fd_close_raw(fdv)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fd_close_raw(fdv)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fd1 as_raw live bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    i = 0
+    store slot+0, 777 as i64
+    st = call @sa_std_fs_open_read(&PF, 9, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkge(v, 1000000)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    i = add h63, h
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_as_raw(i, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkge(v, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chkle(v, 1000)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fd1 from_raw 9999 register"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_from_raw(9999, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkge(v, 1000000)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_as_raw(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 9999)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_as_raw(h, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fd1 dup_raw 2p31 trunc"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    i = 2147483648
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_dup_raw(i, slot)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fd1 term miss null out"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_fd_is_terminal(424242, np)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fd1 pidfd wait miss slot"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_pidfd_wait(0, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fd1 pidfd wait true"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    hp = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_pidfd(hp, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_pidfd_wait(pf, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_pidfd_wait_raw(pf, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_pidfd_try_wait(pf, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_pidfd_try_wait_raw(pf, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fd1 pidfd send neg sig"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store argv+0, &SLEEPP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    hp = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_pidfd(hp, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot+0 as i64
+    st = call @sa_std_pidfd_send_signal(pf, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_pidfd_wait_raw(pf, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "fd1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"/dev/null"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_fs_file_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_close(h: u64) -> i32
+@extern sa_std_fd_dup_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_from_raw(fd: i64, out: ptr) -> i32
+@extern sa_std_fd_into_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_close_raw(fd: i64) -> i32
+@extern sa_std_fd_is_terminal(h: u64, out: ptr) -> i32
+@extern sa_std_fd_as_raw(h: u64, out: ptr) -> i32
+@extern sa_std_fd_dup(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_kill(h: u64) -> i32
+@extern sa_std_pidfd_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_pidfd_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    hp = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_fd_as_raw(2000000, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !hp
+    !fdv
+    return 42|} in
+     panb1_count t "call .Lfd_blk" = 4
+     && panb1_count t "call .Lpfd_blk" = 6
+     && panb1_count t "call .Lsa_file_lookup" = 7
+     && panb1_count t "call .Lsa_file_register" = 4
+     && panb1_count t "jz .Lsf_loud_store" = 6
+     && panb1_count t ".Lpfd_sigtab:" = 1
+     && panb1_count t "sa_std_fd_dup_raw:" = 1
+     && panb1_count t "sa_std_pidfd_wait:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
