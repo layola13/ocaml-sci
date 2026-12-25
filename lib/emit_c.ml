@@ -6084,7 +6084,11 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
     if
       List.exists
         (fun s ->
-           List.mem s.fname
+           (* nl1 (93133): net helpers reference
+              sa_cx_guard_store_out (null out loud) *)
+           String.starts_with ~prefix:"sa_std_net_" s.fname
+           || String.starts_with ~prefix:"sa_net_" s.fname
+           || List.mem s.fname
              [ "sa_global_u64_get"; "sa_global_u64_set_once";
                "sa_global_u64_add"; "sa_global_bytes_get";
                (* id1 (88842): idmap/idset null slot loud *)
@@ -6099,39 +6103,6 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
                (* ch1 (89183): chan null pointer loud *)
                "sa_chan_make"; "sa_chan_send"; "sa_chan_recv";
                "sa_chan_len"; "sa_chan_cap"; "sa_chan_select";
-               (* nl1 (93133): net listener/stream/udp
-                  null out loud via shared helpers *)
-               "sa_std_net_tcp_listen"; "sa_std_net_tcp_accept";
-               "sa_std_net_tcp_accept_addr";
-               "sa_std_net_tcp_listener_local_addr";
-               "sa_std_net_tcp_stream_local_addr";
-               "sa_std_net_udp_local_addr";
-               "sa_std_net_tcp_listener_try_clone";
-               "sa_std_net_tcp_stream_try_clone";
-               "sa_std_net_udp_try_clone";
-               "sa_std_net_tcp_listener_from_raw_fd";
-               "sa_std_net_tcp_stream_from_raw_fd";
-               "sa_std_net_udp_from_raw_fd";
-               "sa_std_net_tcp_listener_ttl";
-               "sa_std_net_tcp_listener_only_v6";
-               "sa_std_net_tcp_stream_ttl";
-               "sa_std_net_tcp_stream_nodelay";
-               "sa_std_net_tcp_stream_read_timeout";
-               "sa_std_net_tcp_stream_write_timeout";
-               "sa_std_net_tcp_stream_recv_buffer_size";
-               "sa_std_net_tcp_stream_send_buffer_size";
-               "sa_std_net_tcp_stream_quickack";
-               "sa_std_net_tcp_stream_deferaccept";
-               "sa_std_net_tcp_stream_keepalive";
-               "sa_std_net_tcp_stream_linger";
-               "sa_std_net_udp_ttl"; "sa_std_net_udp_broadcast";
-               "sa_std_net_udp_read_timeout";
-               "sa_std_net_udp_write_timeout";
-               "sa_std_net_udp_recv_buffer_size";
-               "sa_std_net_udp_send_buffer_size";
-               "sa_std_net_tcp_listener_take_error";
-               "sa_std_net_tcp_stream_take_error";
-               "sa_std_net_udp_take_error";
                (* sy1 (89311): sync null out loud *)
                "sa_sync_mutex_new"; "sa_sync_waitgroup_new";
                "sa_sync_rwlock_new"; "sa_sync_once_new";

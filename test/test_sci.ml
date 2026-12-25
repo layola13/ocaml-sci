@@ -197311,6 +197311,1136 @@ L_D:
      && panb1_count t "call .Lsa_proc_spawn_common" = 26
      && panb1_count t ".Lpsc_grpgo:" = 1
      && panb1_count t ".Lsa_proc_exec_ext:" = 0);
+  (* nl1 (93133): sa_std_net tcp_listener 14
+     names; ASM sock blk magic/kind validator +
+     opt side table (unknown handle ids store
+     ttl/only_v6 like the interpreter), null out
+     loud, listen port u16/hlen i63, emit_c null
+     loud order + listen resolve failure 6.
+     Probe 131 shapes match49/fork82/silent48 ->
+     match131/fork0/segment silent0. *)
+  try4_all "nl1 listen_neglen"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, n1, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    port = load slot2+0 as i64
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nl1 listen_nope"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listen(&NOPE, 15, 0, slot, slot2)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nl1 unk_ttl_small5"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listener_ttl(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nl1 opt_unk_ttl_roundtrip"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listener_set_ttl(5, 77)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_listener_ttl(5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nl1 unk_take_error_small5"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listener_take_error(5, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nl1 unk_set_reuseaddr_small5"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listener_set_reuseaddr(5, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nl1 from_raw_fd_huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listener_from_raw_fd(huge62, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nl1 live_clone_ttl_default"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    port = load slot2+0 as i64
+    st = call @sa_std_net_tcp_listener_set_ttl(h, 77)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_listener_try_clone(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    st = call @sa_std_net_tcp_listener_ttl(h2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_listener_ttl(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nl1 live_accept"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    port = load slot2+0 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 9, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_accept(h, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "nl1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const EMPTY = utf8:""
+@const NOPE = utf8:"999.999.999.999"
+@const V6LOOP = utf8:"::1"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_nonblocking(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseaddr(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_reuseport(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_set_only_v6(h: u64, en: i64) -> i32
+@extern sa_std_net_tcp_listener_only_v6(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_listener_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_take_error(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_fd_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    port = load slot2+0 as i64
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|} in
+     panb1_count t "sa_std_net_tcp_listener_ttl:" = 1
+     && panb1_count t "call .Lnl1_lst" = 10
+     && panb1_count t ".Lnl1_loud_store:" = 1
+     && panb1_count t "sa_nl1_opts" = 3);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
