@@ -611,6 +611,17 @@ and parse_postfix st =
                { edesc = Int_lit (lexeme, None); espan = sp }
              in
              loop { edesc = Index (e, idx); espan = sp }
+         | Sla_lexer.Keyword "await" ->
+             (* Postfix [e.await] (demos long tail): the eager
+                async subset runs an [async fn] body to
+                completion at the call, so the operand is
+                already the awaited value and [.await] is
+                identity, exactly like prefix [await e].
+                This is the sync-bridge idiom of the original
+                demos ([compute().await] in a plain [fn]);
+                no suspension is modelled. *)
+             advance st;
+             loop e
          | _ ->
         let field = expect_ident st "a field or method name" in
         (* Turbofish method call [recv.m<T>(args)] (S4c app
