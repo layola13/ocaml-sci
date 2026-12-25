@@ -36420,10 +36420,9 @@ static SA_UNUSED int32_t sa_cx_net_addr_reverse(
   len = strlen(he->h_name);
   sa_cx_slot64(out_len, len);
   if (c < 0 || len > (uint64_t)c) return sa_cx_finish_std(9);
-  if (len) {
-    if (!buf) return sa_cx_finish_std(1);
-    memcpy(buf, he->h_name, (size_t)len);
-  }
+  /* ob1 (95757): null buf is the interpreter
+     mem_copy_in no-op shape (0, olen set), was 1 */
+  if (len && buf) memcpy(buf, he->h_name, (size_t)len);
   return sa_cx_finish_std(0);
 #endif
 }
@@ -36433,15 +36432,26 @@ static SA_UNUSED int32_t sa_cx_net_to_addr_first(
   char *host;
   sa_cx_net_addr na;
   int64_t p = sa_cx_fs_i63(port);
-  if (out) sa_cx_slot64(out, 0);
+  /* ob1 (95757): null out loud (interp mem_store),
+     empty host resolves to :: (interp getaddrinfo
+     "" shape); was silent skip / resolve fail 6 */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   if (p < 0 || p > 65535) return 1;
   host = sa_cx_net_host(hp, hlen, &err);
   if (!host) return 6;
-  if (!sa_cx_net_resolve(host, p, &na)) { free(host); return 6; }
+  if (host[0] == 0) {
+    memset(&na, 0, sizeof na);
+    na.port = p;
+    na.v6 = 1;
+  } else if (!sa_cx_net_resolve(host, p, &na)) {
+    free(host);
+    return 6;
+  }
   {
     uint64_t h = sa_cx_net_addr_add(na.ip, na.port, na.v6,
                                     na.scope, host);
-    if (out) sa_cx_slot64(out, h);
+    sa_cx_slot64(out, h);
   }
   free(host);
   return 0;
@@ -36472,13 +36482,21 @@ static SA_UNUSED int32_t sa_cx_net_to_addr_list(
   uint64_t n = 0;
   int64_t p = sa_cx_fs_i63(port);
   uint64_t h;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   if (p < 0 || p > 65535) return 1;
   host = sa_cx_net_host(hp, hlen, &err);
   if (!host) return 6;
   {
     sa_cx_net_addr na;
-    if (sa_cx_net_resolve(host, p, &na)) {
+    if (host[0] == 0) {
+      memset(&na, 0, sizeof na);
+      na.port = p;
+      na.v6 = 1;
+      addrs = malloc(sizeof(sa_cx_net_addr));
+      addrs[0] = na;
+      n = 1;
+    } else if (sa_cx_net_resolve(host, p, &na)) {
       addrs = malloc(sizeof(sa_cx_net_addr));
       addrs[0] = na;
       n = 1;
@@ -36513,7 +36531,7 @@ static SA_UNUSED int32_t sa_cx_net_to_addr_list(
   sa_cx_net_alists[sa_cx_net_alists_n].n = n;
   sa_cx_net_alists[sa_cx_net_alists_n].idx = 0;
   sa_cx_net_alists_n++;
-  if (out) sa_cx_slot64(out, h);
+  sa_cx_slot64(out, h);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_alist_next(
@@ -36521,18 +36539,22 @@ static SA_UNUSED int32_t sa_cx_net_alist_next(
   sa_cx_net_alist_ent *e = sa_cx_net_alist_find(lh);
   sa_cx_net_addr *na;
   if (!e) return 2;
+  /* ob1 (95757): null outs loud on a live list
+     (interp mem_store), miss stays plain 2 */
+  sa_cx_guard_store_out(out_has);
+  sa_cx_guard_store_out(out);
   if (e->idx >= e->n) {
-    if (out_has) sa_cx_slot64(out_has, 0);
-    if (out) sa_cx_slot64(out, 0);
+    sa_cx_slot64(out_has, 0);
+    sa_cx_slot64(out, 0);
     return 0;
   }
   na = &e->addrs[e->idx];
   e->idx++;
-  if (out_has) sa_cx_slot64(out_has, 1);
+  sa_cx_slot64(out_has, 1);
   {
     uint64_t h = sa_cx_net_addr_add(na->ip, na->port, na->v6,
                                     na->scope, "");
-    if (out) sa_cx_slot64(out, h);
+    sa_cx_slot64(out, h);
   }
   return 0;
 }
@@ -36540,7 +36562,8 @@ static SA_UNUSED int32_t sa_cx_net_alist_remaining(
     int64_t lh, void *out) {
   sa_cx_net_alist_ent *e = sa_cx_net_alist_find(lh);
   if (!e) return 2;
-  if (out) sa_cx_slot64(out, e->n - e->idx);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, e->n - e->idx);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_alist_reset(int64_t lh) {
@@ -36699,6 +36722,8 @@ static SA_UNUSED int32_t sa_cx_net_setsockopt(
   int64_t op = sa_cx_fs_i63(opt);
   int64_t len = sa_cx_fs_i63(vlen);
   char key[48];
+  /* ob1 (95757): 1 MiB cap, was unbounded memcpy */
+  if (len > 1048576LL) return 6;
   if (len > 0 && !buf) return 6;
   if (len < 0) len = 0;
   snprintf(key, sizeof key, "%lld:%lld", (long long)lv,
@@ -36716,11 +36741,13 @@ static SA_UNUSED int32_t sa_cx_net_getsockopt(
       sa_cx_fs_i63(h), sa_cx_fs_i63(level), sa_cx_fs_i63(opt));
   uint64_t len = e ? e->len : 0;
   int64_t c = sa_cx_fs_i63(cap);
+  /* ob1 (95757): null out_len loud (interp) */
+  sa_cx_guard_store_out(out_len);
   if (c > 0 && len > 0 && buf) {
     uint64_t n = (uint64_t)c < len ? (uint64_t)c : len;
     memcpy(buf, e->data, (size_t)n);
   }
-  if (out_len) sa_cx_slot64(out_len, len);
+  sa_cx_slot64(out_len, len);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_setsockopt_int(
@@ -36742,7 +36769,8 @@ static SA_UNUSED int32_t sa_cx_net_getsockopt_int(
     v = (uint32_t)e->data[0] | ((uint32_t)e->data[1] << 8)
         | ((uint32_t)e->data[2] << 16)
         | ((uint32_t)e->data[3] << 24);
-  if (out) sa_cx_slot32(out, (int32_t)v);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot32(out, (int32_t)v);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_hostname(
@@ -36750,7 +36778,10 @@ static SA_UNUSED int32_t sa_cx_net_hostname(
   char name[256];
   uint64_t len;
   int64_t c = sa_cx_fs_i63(cap);
-  if (out_len) sa_cx_slot64(out_len, 0);
+  /* ob1 (95757): null out_len loud (interp
+     mem_store), null buf mem_copy_in no-op */
+  sa_cx_guard_store_out(out_len);
+  sa_cx_slot64(out_len, 0);
   name[0] = 0;
 #if !defined(_WIN32)
   if (gethostname(name, sizeof name) != 0) name[0] = 0;
@@ -36758,11 +36789,8 @@ static SA_UNUSED int32_t sa_cx_net_hostname(
 #endif
   len = strlen(name);
   if (c < 0 || len > (uint64_t)c) return 9;
-  if (len) {
-    if (!buf) return 1;
-    memcpy(buf, name, (size_t)len);
-  }
-  if (out_len) sa_cx_slot64(out_len, len);
+  if (len && buf) memcpy(buf, name, (size_t)len);
+  sa_cx_slot64(out_len, len);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_net_ifaddrs_json(void *out) {
@@ -37126,7 +37154,8 @@ static SA_UNUSED int32_t sa_cx_net_raw_socket(
   int64_t d = sa_cx_fs_i63(dom);
   int64_t t = sa_cx_fs_i63(typ);
   int64_t pr = sa_cx_fs_i63(proto);
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   if (!(d == 2 || d == 10)) return 1;
   if (!(t == 3 || t == 2)) return 1;
   if (pr < 0 || pr > 255) return 1;
@@ -37141,8 +37170,7 @@ static SA_UNUSED int32_t sa_cx_net_raw_socket(
 #endif
     fd = socket(d == 2 ? AF_INET : AF_INET6, ty, (int)pr);
     if (fd < 0) return sa_cx_fs_err();
-    if (out) sa_cx_slot64(out, sa_cx_net_fd_add(fd, 3));
-    else sa_cx_net_fd_add(fd, 3);
+    sa_cx_slot64(out, sa_cx_net_fd_add(fd, 3));
     return 0;
   }
 #endif

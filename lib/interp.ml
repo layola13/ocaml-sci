@@ -33863,6 +33863,11 @@ and call_builtin it name args =
       let level = Int64.to_int (to_int64 (need 1)) in
       let opt = Int64.to_int (to_int64 (need 2)) in
       let vlen = Int64.to_int (to_int64 (need 4)) in
+      (* ob1 (95757): 1 MiB cap like the oa1 addr
+         production arms; was an unbounded zero-grow
+         copy (emit_c over-read / ASM kernel EINVAL) *)
+      if vlen > 1048576 then VInt 6L
+      else
       (try
          let data = bytes_of_ptr it (need 3) vlen in
          let key = Printf.sprintf "%d:%d" level opt in
