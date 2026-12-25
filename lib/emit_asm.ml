@@ -364,12 +364,15 @@ let emit_imm_sfx ctx prefix n suffix =
   Buffer.add_char ctx.buf '\n'
 
 let slot_op ctx name =
-  match Hashtbl.find_opt ctx.reg_info name with
-  | Some info when info.slot <> "" -> info.slot
-  | _ ->
+  (* find+exception: the hit path (every operand) avoids the
+     Some allocation find_opt pays per probe (cold6) *)
+  match (try (Hashtbl.find ctx.reg_info name).slot
+         with Not_found -> "") with
+  | "" ->
       (* should not happen after the collection pass *)
       emit2 ctx "    # WARNING: unallocated slot for " (name);
       "[rbp0]"
+  | slot -> slot
 let status_slot_name r = r ^ "\000status"
 
 let text_label ctx s =
@@ -380,13 +383,41 @@ let text_label ctx s =
       Hashtbl.replace ctx.texts s l;
       l
 
+(* fused mov prefix/suffix for the finite reg set load/store use:
+   5 Buffer pieces -> 3 per call, text byte-identical (cold6) *)
+let mov_reg_prefix = function
+  | "rax" -> "    mov rax, "
+  | "rcx" -> "    mov rcx, "
+  | "rdx" -> "    mov rdx, "
+  | "rsi" -> "    mov rsi, "
+  | "rdi" -> "    mov rdi, "
+  | "r8" -> "    mov r8, "
+  | "r9" -> "    mov r9, "
+  | _ -> ""
+
+let mov_reg_suffix = function
+  | "rax" -> ", rax\n"
+  | "rcx" -> ", rcx\n"
+  | "rdx" -> ", rdx\n"
+  | "rsi" -> ", rsi\n"
+  | "rdi" -> ", rdi\n"
+  | "r8" -> ", r8\n"
+  | "r9" -> ", r9\n"
+  | _ -> ""
+
 let emit_mov_slot ctx reg name =
   let slot = slot_op ctx name in
-  Buffer.add_string ctx.buf "    mov ";
-  Buffer.add_string ctx.buf reg;
-  Buffer.add_string ctx.buf ", ";
-  Buffer.add_string ctx.buf slot;
-  Buffer.add_char ctx.buf '\n'
+  match mov_reg_prefix reg with
+  | "" ->
+      Buffer.add_string ctx.buf "    mov ";
+      Buffer.add_string ctx.buf reg;
+      Buffer.add_string ctx.buf ", ";
+      Buffer.add_string ctx.buf slot;
+      Buffer.add_char ctx.buf '\n'
+  | prefix ->
+      Buffer.add_string ctx.buf prefix;
+      Buffer.add_string ctx.buf slot;
+      Buffer.add_char ctx.buf '\n'
 
 let emit_mov_imm ctx reg n =
   Buffer.add_string ctx.buf "    mov ";
@@ -431,11 +462,17 @@ let store_op ctx reg dst =
   if reg = "rax" then ctx.rax_cache <- Some dst
   else if ctx.rax_cache = Some dst then ctx.rax_cache <- None;
   let slot = slot_op ctx dst in
-  Buffer.add_string ctx.buf "    mov ";
-  Buffer.add_string ctx.buf slot;
-  Buffer.add_string ctx.buf ", ";
-  Buffer.add_string ctx.buf reg;
-  Buffer.add_char ctx.buf '\n'
+  match mov_reg_suffix reg with
+  | "" ->
+      Buffer.add_string ctx.buf "    mov ";
+      Buffer.add_string ctx.buf slot;
+      Buffer.add_string ctx.buf ", ";
+      Buffer.add_string ctx.buf reg;
+      Buffer.add_char ctx.buf '\n'
+  | suffix ->
+      Buffer.add_string ctx.buf "    mov ";
+      Buffer.add_string ctx.buf slot;
+      Buffer.add_string ctx.buf suffix
 
 (* peephole helpers: imm32 folding is only sound when sign-extending
    the imm32 reproduces the full 64-bit value *)
@@ -1156,9 +1193,10 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
     Hashtbl.create (max 64 (min 8192 n_insts))
   in
   let info_of name =
-    match Hashtbl.find_opt reg_info name with
-    | Some info -> info
-    | None ->
+    (* hit path via find: no Some allocation per probe (cold6);
+       Not_found only on first sight of a register *)
+    try Hashtbl.find reg_info name
+    with Not_found ->
         let info =
           { slot = ""; ty = I64; defs = 0; uses = 0; br_uses = 0;
             hinted = false }
@@ -1183,8 +1221,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
   in
   let set_ty n t = (info_of n).ty <- t in
   let ty_of_reg n =
-    match Hashtbl.find_opt reg_info n with
-    | Some info -> info.ty | None -> I64
+    try (Hashtbl.find reg_info n).ty with Not_found -> I64
   in
   let value_ty_of = function
     | Reg r -> ty_of_reg r
@@ -1204,6 +1241,10 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
      so a second Br would read an uninitialized slot
      (string_of_int neg-flag bug, 2026-12-18). *)
   let bump_def r = let i = info_of r in i.defs <- i.defs + 1 in
+  (* cold6: fused count+type prescan reuses the def probe's
+     record for the ty write, saving one hash probe per def *)
+  let bump_def_info r =
+    let i = info_of r in i.defs <- i.defs + 1; i in
   let use r = let i = info_of r in i.uses <- i.uses + 1 in
   let usev = function Reg r -> use r | _ -> () in
   let bump_br r = let i = info_of r in i.br_uses <- i.br_uses + 1 in
@@ -1309,7 +1350,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
     collect_regs_in_inst alloc_slot inst;
     (match inst.body with
      | Alloc { dst; size; stack; arena; _ } ->
-         bump_def dst; usev size;
+         let di = bump_def_info dst in usev size;
          if stack then begin
            match size with
            | Imm n | Imm_u n
@@ -1325,29 +1366,77 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
                  alloc_slot (dst ^ "#dynstk_cap")
                end
          end;
-         if not stack && not arena then alloc_dsts := dst :: !alloc_dsts
-     | Load { dst; base; _ } | Atomic_load { dst; base; _ } ->
-         bump_def dst; use base
-     | Atomic_rmw { dst; base; value; _ } ->
-         bump_def dst; use base; usev value
-     | Borrow { dst; src; _ } -> bump_def dst; use src
-     | Assign { dst; src } -> bump_def dst; usev src
-     | Op { dst; a; b; c; _ } ->
-         bump_def dst; usev a; Option.iter usev b; Option.iter usev c
-     | Ptr_add { dst; base; off; _ } -> bump_def dst; use base; usev off
-     | Try_op { dst; src; _ } -> bump_def dst; use src
+         if not stack && not arena then alloc_dsts := dst :: !alloc_dsts;
+         di.ty <- Ptr
+     | Load { dst; base; ty; _ } | Atomic_load { dst; base; ty; _ } ->
+         let di = bump_def_info dst in use base; di.ty <- ty
+     | Atomic_rmw { dst; base; value; ty; _ } ->
+         let di = bump_def_info dst in
+         use base; usev value;
+         di.ty <- (match ty with Some t -> t | None -> U64)
+     | Borrow { dst; src; _ } ->
+         let di = bump_def_info dst in use src;
+         di.ty <- (if const_label_opt src <> None then Ptr
+                   else ty_of_reg src)
+     | Assign { dst; src } ->
+         let di = bump_def_info dst in usev src;
+         if not di.hinted then di.ty <- value_ty_of src
+     | Op { dst; op; a; b; c; target_ty; _ } ->
+         let di = bump_def_info dst in
+         usev a; Option.iter usev b; Option.iter usev c;
+         di.ty <-
+           (if op_is_float op && not (op_is_compare op) then
+              (match op with
+               | Op_fptrunc -> F32
+               | Op_fpext -> F64
+               | Op_sitofp | Op_uitofp ->
+                   (match target_ty with Some t -> t | None -> F64)
+               | Op_fptosi -> I64
+               | Op_bitcast ->
+                   (match target_ty with
+                    | Some t -> t | None -> value_ty_of a)
+               | _ -> F64)
+            else if op_is_compare op then I1
+            else if op_is_conversion op then
+              (match target_ty with Some t -> t | None -> value_ty_of a)
+            else value_ty_of a)
+     | Ptr_add { dst; base; off; _ } ->
+         let di = bump_def_info dst in use base; usev off; di.ty <- Ptr
+     | Try_op { dst; src; _ } ->
+         let di = bump_def_info dst in use src;
+         di.ty <-
+           (match !fallible_payload with
+            | Some t ->
+                (match Hashtbl.find_opt t src with
+                 | Some t -> t | None -> I64)
+            | None -> I64)
      | Raw_cast { dst; src; _ } | Assume_safe { dst; src; _ }
-     | Assume_borrow { dst; src; _ } -> bump_def dst; use src
+     | Assume_borrow { dst; src; _ } ->
+         let di = bump_def_info dst in use src; di.ty <- Ptr
      | Rdtsc dst -> bump_def dst
-     | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
-         bump_def dst;
-         (match ok with Some o -> bump_def o | None -> ());
-         use base; usev expected; usev new_value
-     | Call { dst; args; _ } ->
-         (match dst with Some d -> bump_def d | None -> ());
+     | Cmpxchg { dst; ok; base; expected; new_value; ty; _ } ->
+         let di = bump_def_info dst in
+         (match ok with
+          | Some o -> let oi = bump_def_info o in oi.ty <- I1
+          | None -> ());
+         use base; usev expected; usev new_value;
+         di.ty <- (match ty with Some t -> t | None -> U64)
+     | Call { dst; func; args; _ } ->
+         (match dst with
+          | Some d ->
+              let di = bump_def_info d in
+              let (fallible, ret_ty, _label) = callee_info func in
+              di.ty <- ret_ty;
+              if fallible then begin
+                Hashtbl.replace (fallible_payload_tbl ()) d ret_ty;
+                status_cands := d :: !status_cands
+              end
+          | None -> ());
          List.iter (fun a -> usev a.aval) args
      | Call_indirect { dst; fn; args; _ } ->
-         (match dst with Some d -> bump_def d | None -> ());
+         (match dst with
+          | Some d -> let di = bump_def_info d in di.ty <- I64
+          | None -> ());
          usev fn; List.iter (fun a -> usev a.aval) args
      | Store { base; value; _ } | Atomic_store { base; value; _ } ->
          use base; usev value
@@ -1372,56 +1461,6 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop m fsig te
      | Jmp l -> mark_target l
      | Release _ | Move_inst _ | Label _ | Fence _
      | Early_return | Return None | Native _ -> ());
-    match inst.body with
-    | Alloc { dst; _ } -> set_ty dst Ptr
-    | Load { dst; ty; _ } -> set_ty dst ty
-    | Atomic_load { dst; ty; _ } -> set_ty dst ty
-    | Cmpxchg { dst; ok; ty; _ } ->
-        set_ty dst (match ty with Some t -> t | None -> U64);
-        (match ok with Some o -> set_ty o I1 | None -> ())
-    | Atomic_rmw { dst; ty; _ } ->
-        set_ty dst (match ty with Some t -> t | None -> U64)
-    | Borrow { dst; src; _ } ->
-        set_ty dst (if const_label_opt src <> None then Ptr else ty_of_reg src)
-    | Assign { dst; src } ->
-        if not (info_of dst).hinted
-        then set_ty dst (value_ty_of src)
-    | Op { dst; op; a; target_ty; _ } ->
-        let rt =
-          if op_is_float op && not (op_is_compare op) then
-            (match op with
-             | Op_fptrunc -> F32
-             | Op_fpext -> F64
-             | Op_sitofp | Op_uitofp ->
-                 (match target_ty with Some t -> t | None -> F64)
-             | Op_fptosi -> I64
-             | Op_bitcast -> (match target_ty with Some t -> t | None -> value_ty_of a)
-             | _ -> F64)
-          else if op_is_compare op then I1
-          else if op_is_conversion op then
-            (match target_ty with Some t -> t | None -> value_ty_of a)
-          else value_ty_of a
-        in
-        set_ty dst rt
-    | Ptr_add { dst; _ } -> set_ty dst Ptr
-    | Call { dst = Some d; func; _ } ->
-        let (fallible, ret_ty, _label) = callee_info func in
-        set_ty d ret_ty;
-        if fallible then begin
-          Hashtbl.replace (fallible_payload_tbl ()) d ret_ty;
-          status_cands := d :: !status_cands
-        end
-    | Call_indirect { dst = Some d; _ } -> set_ty d I64
-    | Try_op { dst; src; _ } ->
-        set_ty dst
-          (match !fallible_payload with
-           | Some t ->
-               (match Hashtbl.find_opt t src with
-                | Some t -> t | None -> I64)
-           | None -> I64)
-    | Raw_cast { dst; _ } | Assume_safe { dst; _ } | Assume_borrow { dst; _ } ->
-        set_ty dst Ptr
-    | _ -> ()
   done;
   List.iter
     (fun d -> alloc_slot (status_slot_name d))
