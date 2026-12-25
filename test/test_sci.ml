@@ -210131,6 +210131,1356 @@ L_D:
     !port
     return 42|} in
      panb1_count t "sa_net_udp_bind:" = 1 && panb1_count t "sa_net_udp_connect:" = 1 && panb1_count t "sa_net_udp_send:" = 6 && panb1_count t "sa_net_udp_recv:" = 7 && panb1_count t "sa_net_udp_peek:" = 7 && panb1_count t "sa_net_udp_send_to:" = 1 && panb1_count t "sa_net_udp_recv_from:" = 8 && panb1_count t "sa_net_udp_peek_from:" = 8 && panb1_count t "sa_net_udp_local_addr:" = 1 && panb1_count t ".Lnu5io_miss_" = 6 && panb1_count t ".Lnu5st_miss:" = 1 && panb1_count t ".Lnu5rx_miss_" = 4 && panb1_count t ".Lnu5cn_miss:" = 1 && panb1_count t ".Lnula_miss:" = 1 && panb1_count t "call .Lnu1_udp" = 35);
+  (* np1 (95030): plain sa_net_tcp opt/timeout/
+     close/shutdown/flush 11 names; ASM setter
+     kind0 check miss2 + side-table shared keys,
+     getter side-table null-out loud (interp/emit_c
+     arms added), shutdown/nb kind0 io6, close
+     kind0/1 tombstone ignoring close error,
+     flush verified always 0.  Probe 125 shapes
+     match46/fork79/silent51 -> match125/fork0/
+     segment silent0. *)
+  try4_all "np1 sr_live_cross_get"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 9, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_net_tcp_stream_set_read_timeout(h, 12345)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_stream_read_timeout(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 12345)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "np1 nd_cross_listener"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 9, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_net_tcp_stream_set_nodelay(lh, 12345)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_stream_nodelay(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "np1 tl_fullwidth_huge"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 9, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_net_tcp_stream_set_ttl(h, huge62)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_stream_ttl(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, huge62)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "np1 gr_unk_after_std_set"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_stream_set_read_timeout(424242, 9999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_net_tcp_stream_read_timeout(424242, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 9999)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "np1 gw_null_out"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 9, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_net_tcp_stream_write_timeout(h, np)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n");
+  try4_all "np1 nb_cross_udp"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    uh = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_net_tcp_stream_set_nonblocking(uh, 1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "np1 sh_cross_listener"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 9, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_net_tcp_stream_shutdown(lh, 1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "np1 fl_unk_huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_net_tcp_stream_flush(huge62)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "np1 sc_fromraw_invalid"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_stream_from_raw_fd(999999, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    t = call @sa_net_tcp_stream_close(h)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_net_tcp_stream_set_nonblocking(h, 1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "np1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_set_nonblocking(h: u64, v: i64) -> i32
+@extern sa_net_tcp_stream_shutdown(h: u64, how: i64) -> i32
+@extern sa_net_tcp_stream_flush(h: u64) -> i32
+@extern sa_net_tcp_stream_close(h: u64) -> u64
+@extern sa_net_tcp_listener_close(h: u64) -> u64
+@extern sa_std_net_tcp_stream_set_read_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_set_write_timeout(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_read_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write_timeout(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_nodelay(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_nodelay(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_set_ttl(h: u64, v: i64) -> i32
+@extern sa_std_net_tcp_stream_ttl(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_read(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    uh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    s3 = alloc 64
+    s4 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store s3+0, 999 as i64
+    store s4+0, 111 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 9, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_tcp_accept(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_net_tcp_stream_set_read_timeout(h, 12345)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_tcp_stream_read_timeout(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 12345)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !s3
+    !s4
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !uh
+    !t
+    !v
+    !buf
+    !port
+    return 42
+|} in
+     panb1_count t "sa_net_tcp_stream_set_read_timeout:" = 2 && panb1_count t "sa_net_tcp_stream_set_write_timeout:" = 2 && panb1_count t "sa_net_tcp_stream_read_timeout:" = 1 && panb1_count t "sa_net_tcp_stream_write_timeout:" = 1 && panb1_count t "sa_net_tcp_stream_set_nodelay:" = 2 && panb1_count t "sa_net_tcp_stream_set_ttl:" = 2 && panb1_count t "sa_net_tcp_stream_set_nonblocking:" = 1 && panb1_count t "sa_net_tcp_stream_shutdown:" = 1 && panb1_count t "sa_net_tcp_stream_flush:" = 1 && panb1_count t "sa_net_tcp_stream_close:" = 2 && panb1_count t "sa_net_tcp_listener_close:" = 2 && panb1_count t ".Lnp1_optset_miss_" = 8 && panb1_count t ".Lnp1_cl_miss_" = 4 && panb1_count t ".Lnp1_sh_miss:" = 1 && panb1_count t ".Lnp1_nb_miss:" = 1 && panb1_count t "call .Lnt1_str" = 10 && panb1_count t "call .Lnl1_lst" = 3 && panb1_count t "call .Lnl1_opt_set" = 8 && panb1_count t "call .Lnl1_opt_get" = 6);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
