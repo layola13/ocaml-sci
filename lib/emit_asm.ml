@@ -75092,6 +75092,10 @@ end;
      Side table sa_ny1_opts 4096x32 (key, passcred,
      mark, valid) keyed by i63 handle, probe 64
      then overwrite home (4096 live-table cap). *)
+  if List.exists (fun n -> declared n && not (defined n))
+       [ "sa_std_net_unix_stream_set_passcred";
+         "sa_std_net_unix_stream_passcred";
+         "sa_std_net_unix_stream_set_mark" ] then begin
   e ".Lny1_opt_get:";
   e "    shl rdi, 1";
   e "    sar rdi, 1";
@@ -75155,7 +75159,8 @@ end;
   e "    mov [r8], rdi";
   e "    mov qword ptr [r8+24], 1";
   e "    mov [r8+rsi*8+8], rdx";
-  e "    ret";
+  e "    ret"
+  end;
   List.iter
     (fun (nm, which) ->
        if declared nm && not (defined nm) then begin

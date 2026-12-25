@@ -212715,6 +212715,1333 @@ L_D:
     return 42
 |} in
      panb1_count t ".Lnua_blk:" = 1 && panb1_count t "call .Lnua_blk" = 7 && panb1_count t "1145130581" = 2 && panb1_count t "sa_net_unix_addr_kind:" = 1 && panb1_count t "sa_net_unix_addr_is_unnamed:" = 1 && panb1_count t "sa_net_unix_addr_path_ptr:" = 2 && panb1_count t "sa_net_unix_addr_path_len:" = 2 && panb1_count t "sa_net_unix_addr_abstract_ptr:" = 2 && panb1_count t "sa_net_unix_addr_abstract_len:" = 2 && panb1_count t "sa_net_unix_addr_free:" = 1);
+  (* ny1 (95307): sa_std_net unix listener/stream
+     18 names; ASM kind1/kind0 sock blk validators
+     + addr blk + loud null out + i63 path/fd +
+     passcred/mark side table + peer_cred process
+     ids, emit_c null-out loud, interp zero change.
+     Probe 217 shapes match79/fork138/silent87 ->
+     match217/fork0/segment silent0. *)
+  try4_all "ny1 ac_cross_unixstream"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_pair(slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    h2 = load slot2+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkne(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_accept(h, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ny1 la_after_free"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 6, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    fr = call @sa_net_unix_addr_free(h)
+    fv = ? fr
+    c = call @chk(fv, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_unix_listen_addr(h, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ny1 stream_clone_live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_pair(slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    h2 = load slot2+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkne(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_stream_try_clone(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    t = load slot+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_stream_peer_addr(t, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ny1 stream_local_cross_tcplistener"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    c = call @chkne(lh, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_stream_local_addr(lh, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ny1 pc_clone_default"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_pair(slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    h2 = load slot2+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkne(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_stream_set_passcred(h, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_unix_stream_try_clone(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    t = load slot+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_stream_passcred(t, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ny1 pc_unk_roundtrip"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_stream_set_passcred(424242, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_net_unix_stream_passcred(424242, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ny1 cred_small5"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_stream_peer_cred(5, slot, slot2, slot3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load slot3+0 as i64
+    c = call @chkne(v, 999)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ny1 li_neglen"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_listen(&P1, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ny1 cn_nulpath"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_connect(&ANUL, 13, slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "ny1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/ny1a.sock"
+@const MISS = utf8:"/tmp/ny1-miss-xyz.sock"
+@const ABS1 = utf8:"ny1abs"
+@const ANUL = hex:"\x2f\x74\x6d\x70\x2f\x6e\x79\x31\x6e\x75\x6c\x00\x78"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listen_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_accept_addr(h: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_connect_addr(a: u64, out: ptr) -> i32
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_listener_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_try_clone(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_from_raw_fd(fd: i64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_passcred(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_passcred(h: u64, out: ptr) -> i32
+@extern sa_std_net_unix_stream_set_mark(h: u64, v: i64) -> i32
+@extern sa_std_net_unix_stream_peer_cred(h: u64, op: ptr, ou: ptr, og: ptr) -> i32
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 6, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_listen_addr(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    c = call @chkne(lh, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_listener_try_clone(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_connect_addr(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot3+0, 999 as i64
+    st = call @sa_std_net_unix_accept(h2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !slot3
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !port
+    !big
+    return 42
+|} in
+     panb1_count t ".Lny1_opt_get:" = 1 && panb1_count t ".Lny1_opt_set:" = 1 && panb1_count t "call .Lny1_opt_set" = 2 && panb1_count t "call .Lny1_opt_get" = 1 && panb1_count t "sa_ny1_opts: .skip 131072" = 1 && panb1_count t "sa_std_net_unix_listen:" = 2 && panb1_count t "sa_std_net_unix_accept:" = 2 && panb1_count t "sa_std_net_unix_stream_peer_cred:" = 1 && panb1_count t "call .Lnl1_lst" = 4 && panb1_count t "call .Lnt1_str" = 3 && panb1_count t "call .Lnua_blk" = 5 && panb1_count t "jz .Lnl1_loud_store" = 23);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
