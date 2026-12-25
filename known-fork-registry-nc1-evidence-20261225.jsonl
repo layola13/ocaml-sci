@@ -113,3 +113,118 @@
 {"shape": "p113_ct_host_len2g", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
 {"shape": "p114_ct_refused_tmohuge", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
 {"shape": "p115_cn_badhost_portbig", "phase": "before", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p001_cn_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p002_cn_localhost_refused", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p003_cn_refused", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p004_cn_port0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p005_cn_port_neg1", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p006_cn_port_neg65535", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p007_cn_port_p65536", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p008_cn_port_p65537", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p009_cn_port_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p010_cn_port_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p011_cn_port_big32", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p012_cn_live_port_p65536", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p013_cn_live_port_big32", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p014_cn_live_port_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p015_cn_host_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p016_cn_host_null_len0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p017_cn_host_len0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p018_cn_host_lenneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p019_cn_host_lenhuge", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p020_cn_host_lenbit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p021_cn_host_trunc5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p022_cn_host_badip", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p023_cn_host_nulbyte", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p024_cn_nullout_live", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p025_cn_nullout_refused", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p026_cn_nullout_badhost", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p027_ct_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p028_ct_refused", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p029_ct_tmo0_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p030_ct_tmo0_badhost", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p031_ct_tmoneg_refused", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p032_ct_tmobit63_refused", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p033_ct_tmohuge_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p034_ct_port_neg1", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p035_ct_port_p65536", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p036_ct_port_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p037_ct_port_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p038_ct_port_big32", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p039_ct_live_port_p65536", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p040_ct_live_port_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p041_ct_host_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p042_ct_host_len0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p043_ct_host_lenneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p044_ct_host_lenhuge", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p045_ct_host_lenbit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p046_ct_host_badip", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p047_ct_host_nulbyte", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p048_ct_nullout_live", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p049_ct_nullout_tmo0", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p050_ct_nullout_portbig", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p051_ca_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p052_ca_refused", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p053_ca_tmo0_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p054_ca_tmo0_badhost", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p055_ca_tmoneg_refused", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p056_ca_tmobit63_refused", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p057_ca_tmohuge_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p058_ca_port_neg1", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p059_ca_port_p65536", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p060_ca_port_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p061_ca_port_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p062_ca_port_big32", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p063_ca_live_port_p65536", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p064_ca_live_port_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p065_ca_host_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p066_ca_host_len0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p067_ca_host_lenneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p068_ca_host_lenhuge", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p069_ca_host_lenbit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p070_ca_host_badip", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p071_ca_host_nulbyte", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p072_ca_nullout_live", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p073_ca_nullout_tmo0", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p074_ca_nullout_portbig", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p075_cd_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p076_cd_live_tmo0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p077_cd_live_tmohuge", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p078_cd_alias_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p079_cd_alias_big32", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p080_cd_unk_zero", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p081_cd_unk_zero_tmo0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p082_cd_unk_zero_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p083_cd_unk_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p084_cd_unk_small5_tmo0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p085_cd_unk_small5_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p086_cd_unk_neg1", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p087_cd_unk_neg1_tmo0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p088_cd_unk_neg1_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p089_cd_unk_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p090_cd_unk_huge62_tmo0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p091_cd_unk_huge62_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p092_cd_unk_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p093_cd_unk_bit63_tmo0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p094_cd_unk_bit63_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p095_cd_unk_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p096_cd_unk_fdalias_tmo0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p097_cd_unk_fdalias_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p098_cd_cross_listener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p099_cd_cross_stream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p100_cd_nullout_live", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p101_cd_nullout_unk", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p102_cd_nullout_tmo0", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p103_cn_host_empty_live6", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p104_ct_host_empty_live6", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p105_ct_live_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p106_ca_live_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p107_cd_live_tmoneg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p108_ct_live_tmobit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p109_cd_unk_tmohuge", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p110_ct_portneg_badhost", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p111_ct_tmo0_portbig", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p112_cn_host_len2g", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p113_ct_host_len2g", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p114_ct_refused_tmohuge", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p115_cn_badhost_portbig", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
