@@ -148387,7 +148387,7 @@ L_E:
      in
      panb1_count t ".Lbb_find:" = 1
      && panb1_count t "call .Lbb_find" = 6
-     && panb1_count t "cmp rcx, 4096" = 2
+     && panb1_count t "cmp rcx, 4096" = 3
      && panb1_count t "cmp r12, 1073741824" = 1
      && panb1_count t "sa_bb_tab: .skip 131072" = 1);
   (* KF-NBR-01 sa_env guards (88739,
@@ -171142,7 +171142,7 @@ L_D:
     return 42|} in
      panb1_count t ".Lne1_loud_store:" = 1
      && panb1_count t "jz .Lne1_loud_store" = 3
-     && panb1_count t "shl rdi, 1" = 5
+     && panb1_count t "shl rdi, 1" = 6
      && panb1_count t "cmp rdi, 111" = 1
      && panb1_count t "cmp qword ptr [rsp+8], 1073741824" = 3
      && panb1_count t "jl .Lnecname_trunc" = 1);
@@ -212714,7 +212714,7 @@ L_D:
     !port
     return 42
 |} in
-     panb1_count t ".Lnua_blk:" = 1 && panb1_count t "call .Lnua_blk" = 7 && panb1_count t "1145130581" = 2 && panb1_count t "sa_net_unix_addr_kind:" = 1 && panb1_count t "sa_net_unix_addr_is_unnamed:" = 1 && panb1_count t "sa_net_unix_addr_path_ptr:" = 1 && panb1_count t "sa_net_unix_addr_path_len:" = 1 && panb1_count t "sa_net_unix_addr_abstract_ptr:" = 1 && panb1_count t "sa_net_unix_addr_abstract_len:" = 1 && panb1_count t "sa_net_unix_addr_free:" = 1);
+     panb1_count t ".Lnua_blk:" = 1 && panb1_count t "call .Lnua_blk" = 7 && panb1_count t "1145130581" = 2 && panb1_count t "sa_net_unix_addr_kind:" = 1 && panb1_count t "sa_net_unix_addr_is_unnamed:" = 1 && panb1_count t "sa_net_unix_addr_path_ptr:" = 2 && panb1_count t "sa_net_unix_addr_path_len:" = 2 && panb1_count t "sa_net_unix_addr_abstract_ptr:" = 2 && panb1_count t "sa_net_unix_addr_abstract_len:" = 2 && panb1_count t "sa_net_unix_addr_free:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
