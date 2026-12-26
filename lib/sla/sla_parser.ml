@@ -19,9 +19,16 @@ open Sla_ast
 type state = {
   toks : Sla_lexer.token array;
   mutable pos : int;
-  struct_names : string list;
-  enum_names : string list;
-  generic_fn_names : string list;
+  (* cold36: name registries as hash sets, not lists.  The
+     seed is the union surface of the whole import graph
+     (duplicates included), so [List.mem] over it made every
+     type/name probe a linear string-compare scan; set
+     membership is the same predicate.  Built once per
+     [parse_program] from seed + own surface (duplicates
+     collapse); never mutated during the parse. *)
+  struct_names : (string, unit) Hashtbl.t;
+  enum_names : (string, unit) Hashtbl.t;
+  generic_fn_names : (string, unit) Hashtbl.t;
   (* type parameters of the generic declaration currently
      being parsed (unit 13); empty outside one *)
   mutable tparams : string list;
@@ -33,7 +40,10 @@ type state = {
   (* (enum, variant, payload kind) from the token pre-scan;
      a fieldless variant must not swallow a following [{]
      (e.g. an [if] block after [e == E::A]). *)
-  variant_kinds : (string * string * [ `Unit | `Struct | `Tuple ]) list;
+  (* cold36: keyed by (enum, variant); built add-if-absent
+     seed-first so the first entry wins, exactly the old
+     [List.find_opt] over [seed @ own] semantics *)
+  variant_kinds : (string * string, [ `Unit | `Struct | `Tuple ]) Hashtbl.t;
   (* macro names declared so far in this file (unit 21 S3a);
      a second declaration of one name is a Redeclaration.
      Cross-file duplicates (imports splice several files into
@@ -213,8 +223,8 @@ and parse_ty_primary ?(sugar_ok = true) st =
       advance st;
       (match kind st with
        | Sla_lexer.Ident name
-         when List.mem name st.struct_names
-              || List.mem name st.enum_names ->
+         when Hashtbl.mem st.struct_names name
+              || Hashtbl.mem st.enum_names name ->
            advance st;
            if accept_sym st Sla_lexer.Less_than then begin
              ignore (parse_ty_args ~sugar_ok st);
@@ -227,7 +237,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
               only *<declared struct/enum> / ptr is in the \
               face8 subset)")
   | Sla_lexer.Ident ("Box" as name)
-    when not (List.mem name st.struct_names) ->
+    when not (Hashtbl.mem st.struct_names name) ->
       (* Builtin [Box<T>] (unit 21 S2a2); a user-declared
          generic struct named [Box] keeps the generic-struct
          route below. *)
@@ -243,7 +253,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
              "bare 'Box' without an element type is not in the \
               sla unit 21 subset (write Box<T>)")
   | Sla_lexer.Ident (("RefCell" | "Cell") as name)
-    when not (List.mem name st.struct_names) ->
+    when not (Hashtbl.mem st.struct_names name) ->
       (* Builtin [RefCell<T>] (unit 21 S3a L5); a user-declared
          generic struct named [RefCell] keeps the
          generic-struct route below. *)
@@ -259,7 +269,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
              "bare 'RefCell' without an element type is not in \
               the sla unit 21 subset (write RefCell<T>)")
   | Sla_lexer.Ident (("Rc" | "Arc" | "Weak") as name)
-    when not (List.mem name st.struct_names) ->
+    when not (Hashtbl.mem st.struct_names name) ->
       (* Builtin [Rc<T>] / [Arc<T>] / [Weak<T>] (BC line);
          a user-declared generic struct with one of these
          names keeps the generic-struct route below. *)
@@ -282,7 +292,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
                  the sla subset (write %s<T>)"
                 name name))
   | Sla_lexer.Ident "Slice"
-    when not (List.mem "Slice" st.struct_names) ->
+    when not (Hashtbl.mem st.struct_names "Slice") ->
       (* Builtin [Slice<T>] (S4c app bodies): the sa_std app
          surface spelling of the unit-21 slice type [&[T]];
          a user-declared generic struct named [Slice] keeps
@@ -300,8 +310,8 @@ and parse_ty_primary ?(sugar_ok = true) st =
               the sla subset (write Slice<T>)")
   | Sla_lexer.Ident
       (("HashMap" | "BTreeMap" | "HashSet" | "BTreeSet") as name)
-    when not (List.mem name st.struct_names)
-         && not (List.mem name st.enum_names) ->
+    when not (Hashtbl.mem st.struct_names name)
+         && not (Hashtbl.mem st.enum_names name) ->
       (* Builtin collection types (unit 21 S4d field derive):
          [HashMap<K, i32>] / [BTreeMap<K, i32>] /
          [HashSet<K>] / [BTreeSet<K>] with [K] = [string] /
@@ -366,8 +376,8 @@ and parse_ty_primary ?(sugar_ok = true) st =
                 (if is_map then name ^ "<string, i32>"
                  else name ^ "<string>")))
   | Sla_lexer.Ident (("future" | "Task") as name)
-    when not (List.mem name st.struct_names)
-         && not (List.mem name st.enum_names) ->
+    when not (Hashtbl.mem st.struct_names name)
+         && not (Hashtbl.mem st.enum_names name) ->
       (* [future<T>] / [Task<T>] (BA async) *)
       advance st;
       (match kind st with
@@ -390,7 +400,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
       let tname = expect_ident st "a trait name after 'dyn'" in
       Struct_ty ("__BtDyn_" ^ tname)
   | Sla_lexer.Ident "Chan"
-    when not (List.mem "Chan" st.struct_names) ->
+    when not (Hashtbl.mem st.struct_names "Chan") ->
       (* face4: [Chan<T>] goroutine channel; [Sla_async]
          rewrites it to the [u64] runtime handle. *)
       advance st;
@@ -420,7 +430,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
            expect_sym st Sla_lexer.R_paren "')' after parenthesised type";
            first)
   | Sla_lexer.Ident "Mutex"
-    when not (List.mem "Mutex" st.struct_names) ->
+    when not (Hashtbl.mem st.struct_names "Mutex") ->
       (* BT: [Mutex<T>] (thread pool), modelled by Sla_async
          as a generated struct over sa_sync_mutex_*. *)
       advance st;
@@ -463,8 +473,8 @@ and parse_ty_primary ?(sugar_ok = true) st =
              (match kind st with
               | Sla_lexer.Symbol Sla_lexer.Less_than ->
                   if
-                    List.mem name st.struct_names
-                    || List.mem name st.enum_names
+                    Hashtbl.mem st.struct_names name
+                    || Hashtbl.mem st.enum_names name
                     || name = "Option" || name = "Result"
                   then begin
                     advance st;
@@ -476,8 +486,8 @@ and parse_ty_primary ?(sugar_ok = true) st =
                     unsupported st
                       (Printf.sprintf "generic types (%s<...>)" name)
               | _ ->
-                  if List.mem name st.struct_names then Struct_ty name
-                  else if List.mem name st.enum_names then Enum_ty name
+                  if Hashtbl.mem st.struct_names name then Struct_ty name
+                  else if Hashtbl.mem st.enum_names name then Enum_ty name
                   else if name = "Option" || name = "Result" then
                     err st
                       (Printf.sprintf
@@ -1198,7 +1208,7 @@ and parse_primary st =
                       Result::Err(v))"
                      member))
        | Sla_lexer.Symbol Sla_lexer.Double_colon
-         when List.mem name st.generic_fn_names
+         when Hashtbl.mem st.generic_fn_names name
               && (match st.toks.(min (st.pos + 2) (Array.length st.toks - 1)).Sla_lexer.kind with
                   | Sla_lexer.Symbol Sla_lexer.Less_than -> true
                   | _ -> false) ->
@@ -1218,14 +1228,12 @@ and parse_primary st =
            advance st;
            advance st;
            let member = expect_ident st "a variant or associated function name" in
-           if List.mem name st.enum_names then begin
+           if Hashtbl.mem st.enum_names name then begin
              let vkind : [ `Unit | `Struct | `Tuple | `Unknown ] =
                match
-                 List.find_opt
-                   (fun (en, vn, _) -> en = name && vn = member)
-                   st.variant_kinds
+                 Hashtbl.find_opt st.variant_kinds (name, member)
                with
-               | Some (_, _, k) -> (k :> [ `Unit | `Struct | `Tuple | `Unknown ])
+               | Some k -> (k :> [ `Unit | `Struct | `Tuple | `Unknown ])
                | None -> `Unknown
              in
              match (vkind, kind st) with
@@ -1272,13 +1280,13 @@ and parse_primary st =
              expect_sym st Sla_lexer.R_paren "')'";
              { edesc = Assoc_call (name, member, args); espan = sp }
            end
-       | Sla_lexer.Symbol Sla_lexer.L_brace when List.mem name st.struct_names ->
+       | Sla_lexer.Symbol Sla_lexer.L_brace when Hashtbl.mem st.struct_names name ->
            advance st;
            let (fields, update) = parse_field_inits st ~allow_update:true in
            { edesc = Struct_lit (name, fields, update); espan = sp }
        | Sla_lexer.Symbol Sla_lexer.Less_than
-         when List.mem name st.struct_names
-              || List.mem name st.enum_names ->
+         when Hashtbl.mem st.struct_names name
+              || Hashtbl.mem st.enum_names name ->
            (* [Box<int> { v: 5 }] generic struct literal (unit
               13), [E<int>::A(5)] generic enum literal (unit 21
               S4d), or [Box<int>::default()] /
@@ -1295,13 +1303,11 @@ and parse_primary st =
                expect_ident st "a variant or associated function name"
              in
              let vkind : [ `Unit | `Struct | `Tuple | `Unknown ] =
-               if List.mem name st.enum_names then
+               if Hashtbl.mem st.enum_names name then
                  match
-                   List.find_opt
-                     (fun (en, vn, _) -> en = name && vn = member)
-                     st.variant_kinds
+                   Hashtbl.find_opt st.variant_kinds (name, member)
                  with
-                 | Some (_, _, k) ->
+                 | Some k ->
                      (k :> [ `Unit | `Struct | `Tuple | `Unknown ])
                  | None -> `Unknown
                else `Unknown
@@ -1309,7 +1315,7 @@ and parse_primary st =
              match (vkind, kind st) with
              | (`Struct | `Tuple | `Unknown),
                Sla_lexer.Symbol Sla_lexer.L_brace
-               when List.mem name st.enum_names ->
+               when Hashtbl.mem st.enum_names name ->
                  let (fields, _) =
                    parse_field_inits st ~allow_update:false
                  in
@@ -1353,7 +1359,7 @@ and parse_primary st =
                        ( name ^ "<" ^ String.concat ";" encoded ^ ">",
                          member, args );
                    espan = sp }
-           end else if List.mem name st.enum_names then
+           end else if Hashtbl.mem st.enum_names name then
              err st
                (Printf.sprintf
                   "generic enum literal needs a variant (write \
@@ -1367,7 +1373,7 @@ and parse_primary st =
                espan = sp }
            end
        | Sla_lexer.Symbol Sla_lexer.Less_than
-         when List.mem name st.generic_fn_names ->
+         when Hashtbl.mem st.generic_fn_names name ->
            (* [id<int>(5)] explicit generic call (unit 13) *)
            advance st;
            advance st;
@@ -1633,7 +1639,7 @@ and parse_pattern st =
       advance st;
       (match kind st with
        | Sla_lexer.Symbol Sla_lexer.Less_than
-         when List.mem name st.enum_names ->
+         when Hashtbl.mem st.enum_names name ->
            (* [E<int>::A(v)] generic enum pattern (unit 21
               S4d); the plain [E::A(v)] spelling below resolves
               against the scrutinee type in monomorphization. *)
@@ -4025,8 +4031,7 @@ type type_surface =
    (the referee's defect #1 shape), so the surface must be
    collected across the whole import graph before any file in
    it is parsed. *)
-let scan_type_surface toks =
-  let toks = Array.of_list toks in
+let scan_type_surface_array toks =
   let struct_names = ref [] in
   let enum_names = ref [] in
   let generic_fn_names = ref [] in
@@ -4121,6 +4126,8 @@ let scan_type_surface toks =
        | _ -> ())
     toks;
   (!struct_names, !enum_names, !generic_fn_names, !variant_kinds)
+
+let scan_type_surface toks = scan_type_surface_array (Array.of_list toks)
 
 (* Defer desugar (BD borrow/drop/defer unit), mirroring the
    referee src/defer_desugar.zig shape for shape.  Runs at the
@@ -4438,21 +4445,48 @@ let parse_program ?seed ?(seed_complete = false) toks =
   let toks = Array.of_list toks in
   let (own_structs, own_enums, own_generic_fns, own_variants) =
     if seed_complete then ([], [], [], [])
-    else scan_type_surface (Array.to_list toks)
+    else scan_type_surface_array toks
   in
   let (seed_structs, seed_enums, seed_generic_fns, seed_variants) =
     match seed with
     | Some s -> s
     | None -> ([], [], [], [])
   in
+  (* cold36: build the hash registries.  Seed entries go in
+     first; for [variant_kinds] add-if-absent keeps the
+     seed's first entry for a duplicated (enum, variant),
+     matching [List.find_opt] over [seed @ own].  Name sets
+     dedup the seed's repeated names as a side effect. *)
+  let name_set seed own =
+    let t =
+      Hashtbl.create
+        (max 16 (min 2048 (List.length seed + List.length own)))
+    in
+    List.iter (fun n -> Hashtbl.replace t n ()) seed;
+    List.iter (fun n -> Hashtbl.replace t n ()) own;
+    t
+  in
+  let variant_kinds =
+    let t =
+      Hashtbl.create
+        (max 16
+           (min 2048 (List.length seed_variants + List.length own_variants)))
+    in
+    let add (en, vn, k) =
+      if not (Hashtbl.mem t (en, vn)) then Hashtbl.add t (en, vn) k
+    in
+    List.iter add seed_variants;
+    List.iter add own_variants;
+    t
+  in
   let st =
     { toks; pos = 0;
-      struct_names = seed_structs @ own_structs;
-      enum_names = seed_enums @ own_enums;
-      generic_fn_names = seed_generic_fns @ own_generic_fns;
+      struct_names = name_set seed_structs own_structs;
+      enum_names = name_set seed_enums own_enums;
+      generic_fn_names = name_set seed_generic_fns own_generic_fns;
       tparams = [];
       slice_origin = None;
-      variant_kinds = seed_variants @ own_variants;
+      variant_kinds;
       macro_names = [];
       in_async = false;
       sublanguages = [];

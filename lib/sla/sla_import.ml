@@ -13009,10 +13009,34 @@ let expand_source ?(decl_target = Sla_decl_target.Native) ~dir src
   in
   let root_toks = walk ~dir src in
   let seed =
-    List.fold_left
-      (fun (s1, e1, g1, v1) (s2, e2, g2, v2) ->
-         (s1 @ s2, e1 @ e2, g1 @ g2, v1 @ v2))
-      ([], [], [], []) !surfaces
+    let (structs, enums, generic_fns, variants) =
+      List.fold_left
+        (fun (s1, e1, g1, v1) (s2, e2, g2, v2) ->
+           (s1 @ s2, e1 @ e2, g1 @ g2, v1 @ v2))
+        ([], [], [], []) !surfaces
+    in
+    (* cold36: dedup the union seed once, keeping first
+       occurrences.  The same name declared (or surface-
+       scanned) in many files otherwise rides into every
+       file's parse; membership and the variant first-hit
+       kind are unchanged, and each seeded parse builds its
+       hash registries from the shorter list. *)
+    let dedup key xs =
+      let seen = Hashtbl.create 256 in
+      List.filter
+        (fun x ->
+           let k = key x in
+           if Hashtbl.mem seen k then false
+           else begin
+             Hashtbl.add seen k ();
+             true
+           end)
+        xs
+    in
+    ( dedup (fun n -> n) structs,
+      dedup (fun n -> n) enums,
+      dedup (fun n -> n) generic_fns,
+      dedup (fun (en, vn, _) -> (en, vn)) variants )
   in
   (* Phase two: seeded parse + splice. *)
   let spliced = Hashtbl.create 16 in
