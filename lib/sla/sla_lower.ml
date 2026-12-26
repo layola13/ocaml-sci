@@ -120,6 +120,8 @@ type ctx = {
   (* string literal content -> const name (without [&]) *)
   consts : (string, string) Hashtbl.t;
   mutable const_order : string list;
+  (* Cached ptr operand text and decimal byte length for literals. *)
+  mutable const_len_texts : (string * string) list;
   (* ptr operand text ([&SLA_STR_n]) -> (byte length, content) *)
   str_info : (string, int * string) Hashtbl.t;
   (* string ptr operand text -> length operand text (immediate
@@ -1404,15 +1406,17 @@ let string_const ctx content =
       let name =
         "SLA_STR_" ^ string_of_int (Hashtbl.length ctx.consts + 1)
       in
+      let ptr = "&" ^ name in
+      let len = String.length content in
+      let len_text = string_of_int len in
       Hashtbl.add ctx.consts content name;
       ctx.const_order <- name :: ctx.const_order;
-      Hashtbl.replace ctx.str_info ("&" ^ name)
-        (String.length content, content);
-      Hashtbl.replace ctx.str_lens ("&" ^ name)
-        (string_of_int (String.length content));
-      Hashtbl.replace ctx.str_maxlen ("&" ^ name) (String.length content);
-      Hashtbl.replace ctx.str_durable ("&" ^ name) true;
-      "&" ^ name
+      ctx.const_len_texts <- (ptr, len_text) :: ctx.const_len_texts;
+      Hashtbl.replace ctx.str_info ptr (len, content);
+      Hashtbl.replace ctx.str_lens ptr len_text;
+      Hashtbl.replace ctx.str_maxlen ptr len;
+      Hashtbl.replace ctx.str_durable ptr true;
+      ptr
 
 (* Call-argument text for a string ptr operand at a [&ptr]
    parameter: [&SLA_STR_n] consts already carry the borrow
@@ -24549,12 +24553,11 @@ let lower_func_body ctx (f : func_decl) =
      durable across functions. *)
   Hashtbl.clear ctx.str_durable;
   Hashtbl.clear ctx.str_lens;
-  Hashtbl.iter
-    (fun content name ->
-       Hashtbl.replace ctx.str_durable ("&" ^ name) true;
-       Hashtbl.replace ctx.str_lens ("&" ^ name)
-         (string_of_int (String.length content)))
-    ctx.consts;
+  List.iter
+    (fun (ptr, len_text) ->
+       Hashtbl.replace ctx.str_durable ptr true;
+       Hashtbl.replace ctx.str_lens ptr len_text)
+    ctx.const_len_texts;
   ctx.cur_ret_origin <- f.ret_borrow_origin;
   ctx.in_return <- false;
   ctx.loop_frames <- [];
@@ -25288,12 +25291,11 @@ let lower_test ctx (t : test_decl) =
      durable across functions. *)
   Hashtbl.clear ctx.str_durable;
   Hashtbl.clear ctx.str_lens;
-  Hashtbl.iter
-    (fun content name ->
-       Hashtbl.replace ctx.str_durable ("&" ^ name) true;
-       Hashtbl.replace ctx.str_lens ("&" ^ name)
-         (string_of_int (String.length content)))
-    ctx.consts;
+  List.iter
+    (fun (ptr, len_text) ->
+       Hashtbl.replace ctx.str_durable ptr true;
+       Hashtbl.replace ctx.str_lens ptr len_text)
+    ctx.const_len_texts;
   ctx.cur_ret_origin <- None;
   ctx.in_return <- false;
   ctx.loop_frames <- [];
@@ -25554,7 +25556,8 @@ let lower_program (prog : program) : string =
       cur_fname = ""; diverged = false;
       cur_fcaps = None; cur_ffails = None;
       cap_used = Hashtbl.create 4; contract_regs = [];
-      consts = Hashtbl.create (max 16 (ndecls / 2)); const_order = [];
+      consts = Hashtbl.create (max 16 (ndecls / 2));
+      const_order = []; const_len_texts = [];
       str_info = Hashtbl.create (max 16 (ndecls / 2));
     str_lens = Hashtbl.create 16;
     str_len_slots = Hashtbl.create 16;
