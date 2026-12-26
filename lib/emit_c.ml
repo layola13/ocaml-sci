@@ -57317,17 +57317,7 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false,
-                          (* segment90 shadow: the http
-                             combo groups count span
-                             coverage/exactness but do not
-                             cut until their dual is
-                             zero-diff *)
-                          not
-                            (List.mem g.pg_name
-                               [ "http_client";
-                                 "http_server";
-                                 "shared_json" ]) )
+                          g.pg_ws_prefix, false, true )
                   | None ->
                       (* misaligned entry inside an uncut
                          family keeps its piece span, as
@@ -57437,7 +57427,12 @@ let blocklist_analyze_families ~extra_roots
               segment87 shared group cut after its own
               shadow dual (corpus span_exact =
               span_covered 60269 incl. shared piece
-              17248, zero diff; shapes occ 0).
+              17248, zero diff; shapes occ 0); the
+              segment90 http combo groups
+              (http_client/http_server/shared_json) cut
+              after their shadow dual (corpus
+              span_exact = span_covered 62457 incl.
+              piece 2188, zero diff; shapes occ 0).
               Entries with no home keep the classifier
               span. *)
            let (unit_lo, unit_hi) =
