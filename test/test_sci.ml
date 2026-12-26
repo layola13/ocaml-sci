@@ -219009,6 +219009,1181 @@ L_D:
     return 42
 |} in
      panb1_count t ".Lob1_so_find:" = 1 && panb1_count t "call .Lob1_so_find" = 2 && panb1_count t "call .Lob1_so_slot" = 2 && panb1_count t "sa_ob1_sockopts: .skip 49152" = 1 && panb1_count t ".Lob1_poll_fd:" = 1 && panb1_count t "call .Lob1_poll_fd" = 1 && panb1_count t ".Lob1_alist:" = 1 && panb1_count t "call .Lob1_alist" = 4 && panb1_count t ".Lob1rev_line:" = 1);
+  (* oc1 (95964): sa_std_tls config7+supported3+
+     status2+buffer6=18 names, face shrunk by probe
+     (status/buffer 8 names 44 shapes all match,
+     already guarded); 10 names guarded: interp
+     handle i63 full compare + 1MiB len cap (bit63
+     alias / sname len uncapped / cafile over1m
+     silent), ASM config_free clears magic + len
+     cap unsigned (free-then-set live, neg len
+     SIGSEGV), emit_c mirrors config7+supported3
+     (was weak stub sentinel) incl PEM validate.
+     Probe 144 shapes match44/fork100/silent91 ->
+     match144/fork0/segment silent0. *)
+  try4_all "oc1 cfg_free_live_then_set"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_client_config_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_server_name(h, &HOSTN, 11)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_add_ca_file(h, &CAPATH, 10)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_add_ca_memory(h, &PEM, 63)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_insecure_no_verification(h, 1)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_verify_self_signed(h, 1)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oc1 sname_h_bit63flip"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    t = add h, h63
+    st = call @sa_std_tls_client_config_set_server_name(t, &HOSTN, 11)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oc1 sname_len_neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_client_config_set_server_name(h, &HOSTN, n1)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_server_name(h, &HOSTN, 11)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oc1 cafile_len_over1m"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_client_config_add_ca_file(h, hb, 1048577)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oc1 camem_live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_client_config_add_ca_memory(h, &PEM, 63)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_add_ca_memory(h, &PEM, 63)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oc1 camem_len_huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_client_config_add_ca_memory(h, &PEM, huge62)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oc1 flag_vss_h_plus32"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    t = add h, 4294967296
+    st = call @sa_std_tls_client_config_set_verify_self_signed(t, 1)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oc1 sup_client_live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    store slot+0, n1 as i64
+    st = call @sa_std_tls_client_supported(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    v = and v, 4294967295
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+4 as i64
+    v = and v, 255
+    c = call @chk(v, 255)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oc1 buf_client_cross_cfg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chkne(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    v = call @sa_std_tls_client_buffer_len(h2)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    bp = call @sa_std_tls_client_buffer_data(h2)
+    c = call @chk(bp, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_buffer_free(h2)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_server_name(h2, &HOSTN, 11)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "oc1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const HOSTN = utf8:"example.com"
+@const CAPATH = utf8:"/etc/hosts"
+@const RELPATH = utf8:"etc/hosts"
+@const GARBAGE = utf8:"not a pem at all"
+@const PEM = utf8:"-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_free(h: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(h: u64, p: ptr, len: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_config_set_verify_self_signed(h: u64, v: i64) -> i32
+@extern sa_std_tls_client_supported(out: ptr) -> i32
+@extern sa_std_tls_server_supported(out: ptr) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_client_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_client_buffer_len(h: u64) -> u64
+@extern sa_std_tls_client_buffer_free(h: u64) -> i32
+@extern sa_std_tls_server_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@extern sa_std_tls_server_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_client_config_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_server_name(h, &HOSTN, 11)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_add_ca_file(h, &CAPATH, 10)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_add_ca_memory(h, &PEM, 63)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_insecure_no_verification(h, 1)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_verify_self_signed(h, 1)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|} in
+     panb1_count t ".Ltcfgfree_done:" = 1 && panb1_count t "cmp r14, 1048576" = 3 && panb1_count t "call .Ltl_cfg_valid" = 6 && panb1_count t "sa_std_tls_client_config_free:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
