@@ -55297,16 +55297,34 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
        output_char oc '\n';
        close_out oc
    | _ -> ());
-  (* segment80 knife 3: shrink verdict defaults to the
-     block list; SA_EMIT_C_BLOCKLIST=0 escapes to the
-     pure text verdict for one version *)
-  let text =
-    if not shrink then text
-    else if Sys.getenv_opt "SA_EMIT_C_BLOCKLIST" = Some "0" then
-      shrink_c ~extra_roots text
-    else shrink_c_blocklist ~extra_roots text blocks
+  (* segment80 knife 3 + segment81 knife 4: shrink
+     verdict and constpool attribution default to the
+     block list; SA_EMIT_C_BLOCKLIST=0 escapes both
+     back to the pure text method for one version,
+     independently of SA_EMIT_C_CONSTPOOL=0 (pool off,
+     list shrink stays) and SA_EMIT_C_SHRINK=0 (pool
+     attribution over the full registered blocks) *)
+  let blocklist_on =
+    Sys.getenv_opt "SA_EMIT_C_BLOCKLIST" <> Some "0"
   in
-  if constpool then constpool_c text else text
+  let (text, map) =
+    if not blocklist_on then
+      ( (if shrink then shrink_c ~extra_roots text else text),
+        None )
+    else if not shrink then
+      (text, Some [ (0, 0, String.length text) ])
+    else
+      let (shrunk, map) =
+        shrink_c_blocklist_map ~extra_roots text blocks
+      in
+      (shrunk, Some map)
+  in
+  if not constpool then text
+  else
+    match map with
+    | Some map ->
+        (constpool_c_blocklist ~map blocks text).cpr_output
+    | None -> constpool_c text
 
 (* Segment77 (97813): shrink and the constant pool are
    the default.  Only the exact value "0" of
