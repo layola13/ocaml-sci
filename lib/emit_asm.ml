@@ -151,6 +151,7 @@ type fnctx = {
   flush_elide : bool;
   modify_inline : bool;
   tick_dec_mem : bool;
+  word_copy : bool;
   (* slot cache: SA register whose current value is known to be in
      rax (write-through: slots always hold the value too).
      Invalidated at labels (join points) and after calls that do
@@ -2097,7 +2098,7 @@ let move_elide (fsig : func_sig) (insts : instruction array) lo hi =
   done;
   if !changed then Some (!arr, 0, Array.length !arr) else None
 
-let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~alloc_st_mode ~pure_callees m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -2937,7 +2938,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
     end
   end;
   let ctx =
-    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; tick_dec_mem; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; tick_dec_mem; word_copy; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -3022,6 +3023,100 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
        the single jg to the ok label, falling through to the
        call.  Gross strip shape was mov/sub/mov/test/jg
        (7+4+7+3+2=23B); fused is dec-mem/jg (7+2=9B). *)
+    (* Word-copy fusion: >=12 interleaved load/store word pairs,
+       same src/dst base regs, offsets stepping +-8 with a fixed
+       dst-src delta.  Every temp must be dead outside the run
+       (defs=uses=occurrences, no br use) because no temp slot
+       is written.  The shared helper loops in the original
+       direction one word at a time, preserving overlap
+       semantics exactly; it clobbers rax/rcx/rdx/r8 only. *)
+    let word_copy_fused =
+      ctx.word_copy &&
+      (match inst.body with
+       | Load { dst = t0; base = src; offset = o0; ty = I64;
+                is_take = false } ->
+           let temps = Hashtbl.create 16 in
+           let dst0 =
+             match (if !i + 1 < hi then Some insts.(!i + 1).body
+                    else None) with
+             | Some (Store { base = d; _ }) -> d
+             | _ -> ""
+           in
+           let rec scan j n step delta =
+             if j + 1 < hi then
+               match (insts.(j).body, insts.(j + 1).body) with
+               | (Load { dst = t; base = s2; offset = o; ty = I64;
+                         is_take = false },
+                  Store { base = d2; offset = o2; value = Reg t2;
+                          ty = Some I64; _ })
+                 when s2 = src && d2 = dst0 && t = t2 && t <> src && t <> dst0
+                      && o = Int64.add o0 (Int64.mul (Int64.of_int n) step)
+                      && (match delta with
+                          | None -> true
+                          | Some dl -> Int64.sub o2 o = dl) ->
+                   let dl = match delta with
+                     | None -> Int64.sub o2 o | Some dl -> dl in
+                   Hashtbl.replace temps t
+                     (1 + (try Hashtbl.find temps t with Not_found -> 0));
+                   scan (j + 2) (n + 1) step (Some dl)
+               | _ -> (j, n, delta)
+             else (j, n, delta)
+           in
+           (* direction from the second pair's offset *)
+           let step_opt =
+             if !i + 3 < hi then
+               match insts.(!i + 2).body with
+               | Load { offset = o1; _ } ->
+                   let d = Int64.sub o1 o0 in
+                   if d = 8L || d = -8L then Some d else None
+               | _ -> None
+             else None
+           in
+           (match step_opt with
+            | None -> false
+            | Some step ->
+                (* dst base from first store *)
+                (match (if !i + 1 < hi then Some insts.(!i + 1).body
+                        else None) with
+                 | Some (Store { base = dst; _ }) when dst <> t0 ->
+                     let (j, n, delta) = scan !i 0 step None in
+                     let delta = match delta with
+                       | Some d -> d | None -> 0L in
+                     if n >= 12
+                        && not (Hashtbl.mem temps src)
+                        && not (Hashtbl.mem temps dst)
+                        && not (Hashtbl.mem ctx.fallible_regs src)
+                        && not (Hashtbl.mem ctx.fallible_regs dst)
+                        && Int64.abs o0 < 1073741824L
+                        && Int64.abs (Int64.add o0 delta) < 1073741824L
+                        && Hashtbl.fold
+                             (fun t occ ok ->
+                                ok && (match Hashtbl.find_opt reg_info t with
+                                       | Some info ->
+                                           info.defs = occ
+                                           && info.uses = occ
+                                           && info.br_uses = 0
+                                       | None -> false))
+                             temps true
+                     then begin
+                       load_op ctx "rax" (Reg src);
+                       load_op ctx "rcx" (Reg dst);
+                       if o0 <> 0L then
+                         emit3 ctx "    add rax, " (Int64.to_string o0) "";
+                       let doff = Int64.add o0 delta in
+                       if doff <> 0L then
+                         emit3 ctx "    add rcx, " (Int64.to_string doff) "";
+                       emit3 ctx "    mov edx, " (string_of_int n) "";
+                       emit ctx
+                         (if step > 0L then "    call .Lsa_word_copy_fwd"
+                          else "    call .Lsa_word_copy_rev");
+                       ctx.rax_cache <- None;
+                       i := j;
+                       true
+                     end else false
+                 | _ -> false))
+       | _ -> false)
+    in
     let tick_fused =
       ctx.tick_dec_mem && !i + 5 < hi &&
       (match (insts.(!i).body, insts.(!i + 1).body,
@@ -3060,7 +3155,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
        | _ -> false)
     in
     let fused =
-      tick_fused ||
+      word_copy_fused || tick_fused ||
       (match inst.body with
       | Op { dst; op; a; b = Some bv; _ }
         when is_int_compare op
@@ -141660,6 +141755,22 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?dce m =
     | Some "0" -> false
     | _ -> true
   in
+  (* Word-copy fusion (komodo size line, 2026-12-26): long runs
+     of interleaved load src+off / store dst+off word pairs
+     (frontend field-by-field copy; audit pool ~4.96MB over
+     8,087 segments, a 257-word segment 3,514B fwd and rev)
+     fuse to one call to a shared direction-preserving loop.
+     Not memcpy: the loop reads and writes one word at a time
+     in the original order, so overlapping src/dst behave
+     exactly as the unrolled sequence (fwd stays fwd, rev
+     stays rev).  Helper contract: rax=src rcx=dst edx=words,
+     clobbers rax/rcx/rdx/r8 only, pins preserved.
+     SA_WORD_COPY=0 restores the plain sequence for A/B. *)
+  let word_copy =
+    match Sys.getenv_opt "SA_WORD_COPY" with
+    | Some "0" -> false
+    | _ -> true
+  in
   let alloc_st_mode =
     match Sys.getenv_opt "SA_NO_ALLOC_ST_INLINE" with
     | Some v when v <> "0" -> Alloc_st_off
@@ -141700,6 +141811,104 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?dce m =
     e (Printf.sprintf "    .equ SA_HEAP_BYTES, %d"
          (heap_bytes_of_env ()));
   e "    .text";
+  (* Shared word-copy helpers, emitted once per unit only when a
+     >=12-pair run exists in the module (pre-scan is approximate:
+     a run crossing a function boundary only costs the ~40B
+     helper).  rax=src rcx=dst edx=words; one word at a time in
+     the named direction, so overlap matches the unrolled
+     sequence; clobbers rax/rcx/rdx/r8, pins preserved. *)
+  if word_copy then begin
+    let a = m.insts in
+    let na = Array.length a in
+    let rec run j n src dst step delta =
+      if j + 1 < na then
+        match (a.(j).body, a.(j + 1).body) with
+        | (Load { dst = t; base = s2; offset = o; ty = I64;
+                  is_take = false },
+           Store { base = d2; offset = o2; value = Reg t2;
+                   ty = Some I64; _ })
+          when t = t2 && (n = 0 || (s2 = src && d2 = dst
+                    && Int64.sub o2 o = delta)) ->
+            if n = 0 then run (j + 2) 1 s2 d2 0L (Int64.sub o2 o)
+            else if n = 1 then
+              let st = Int64.sub o (match a.(j - 2).body with
+                                    | Load { offset = po; _ } -> po
+                                    | _ -> o) in
+              if st = 8L || st = -8L then run (j + 2) 2 src dst st delta
+              else n
+            else
+              let po = match a.(j - 2).body with
+                | Load { offset = po; _ } -> po | _ -> o in
+              if Int64.sub o po = step then run (j + 2) (n + 1) src dst step delta
+              else n
+        | _ -> n
+      else n
+    in
+    let rec any j =
+      j < na && (run j 0 "" "" 0L 0L >= 12 || any (j + 1))
+    in
+    if any 0 then begin
+      (* 4-word unroll, still load/store interleaved per word in
+         the original direction, so overlap order is unchanged *)
+      e ".Lsa_word_copy_fwd:";
+      e "    cmp edx, 4";
+      e "    jb .Lsa_wc_fwd_tail";
+      e ".Lsa_wc_fwd4:";
+      e "    mov r8, [rax]";
+      e "    mov [rcx], r8";
+      e "    mov r8, [rax + 8]";
+      e "    mov [rcx + 8], r8";
+      e "    mov r8, [rax + 16]";
+      e "    mov [rcx + 16], r8";
+      e "    mov r8, [rax + 24]";
+      e "    mov [rcx + 24], r8";
+      e "    add rax, 32";
+      e "    add rcx, 32";
+      e "    sub edx, 4";
+      e "    cmp edx, 4";
+      e "    jae .Lsa_wc_fwd4";
+      e ".Lsa_wc_fwd_tail:";
+      e "    test edx, edx";
+      e "    je .Lsa_wc_ret";
+      e ".Lsa_wc_fwd1:";
+      e "    mov r8, [rax]";
+      e "    mov [rcx], r8";
+      e "    add rax, 8";
+      e "    add rcx, 8";
+      e "    dec edx";
+      e "    jne .Lsa_wc_fwd1";
+      e ".Lsa_wc_ret:";
+      e "    ret";
+      e ".Lsa_word_copy_rev:";
+      e "    cmp edx, 4";
+      e "    jb .Lsa_wc_rev_tail";
+      e ".Lsa_wc_rev4:";
+      e "    mov r8, [rax]";
+      e "    mov [rcx], r8";
+      e "    mov r8, [rax - 8]";
+      e "    mov [rcx - 8], r8";
+      e "    mov r8, [rax - 16]";
+      e "    mov [rcx - 16], r8";
+      e "    mov r8, [rax - 24]";
+      e "    mov [rcx - 24], r8";
+      e "    sub rax, 32";
+      e "    sub rcx, 32";
+      e "    sub edx, 4";
+      e "    cmp edx, 4";
+      e "    jae .Lsa_wc_rev4";
+      e ".Lsa_wc_rev_tail:";
+      e "    test edx, edx";
+      e "    je .Lsa_wc_ret";
+      e ".Lsa_wc_rev1:";
+      e "    mov r8, [rax]";
+      e "    mov [rcx], r8";
+      e "    sub rax, 8";
+      e "    sub rcx, 8";
+      e "    dec edx";
+      e "    jne .Lsa_wc_rev1";
+      e "    ret"
+    end
+  end;
   let tui_needed = ref false in
   if mode <> Object then begin
     e "sa_text_begin:";
@@ -142115,7 +142324,7 @@ sa_memmove_rcx:
              Sys.getenv_opt "SA_RET_VOID" <> Some "0"
              && fsig.fkind = Normal && fsig.return_ty = Sa_types.Void
              && not fsig.return_fallible && fsig.fname <> "main";
-           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~alloc_st_mode ~pure_callees m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
              (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
              let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in

@@ -22514,6 +22514,114 @@ let test_tick_dec_mem () =
      Unix.putenv "SA_TICK_DEC_MEM" "";
      report "tick dec-mem asm" false (Printexc.to_string e))
 
+(* Word-copy fusion (komodo size line, 2026-12-26): >=12
+   interleaved load/store word pairs fuse to the shared
+   direction-preserving helper.  Fwd overlap dst=src+8 must
+   smear the first word exactly like the unrolled sequence;
+   rev copy must land every word; a temp live after the run
+   must not fuse. *)
+let test_word_copy () =
+  let fns =
+    "@wcopy_fwd(dst: i64, src: i64) -> i64:\nL_ENTRY:\n    v0 = load src+0 as i64\n    store dst+0, v0 as i64\n    v1 = load src+8 as i64\n    store dst+8, v1 as i64\n    v2 = load src+16 as i64\n    store dst+16, v2 as i64\n    v3 = load src+24 as i64\n    store dst+24, v3 as i64\n    v4 = load src+32 as i64\n    store dst+32, v4 as i64\n    v5 = load src+40 as i64\n    store dst+40, v5 as i64\n    v6 = load src+48 as i64\n    store dst+48, v6 as i64\n    v7 = load src+56 as i64\n    store dst+56, v7 as i64\n    v8 = load src+64 as i64\n    store dst+64, v8 as i64\n    v9 = load src+72 as i64\n    store dst+72, v9 as i64\n    v10 = load src+80 as i64\n    store dst+80, v10 as i64\n    v11 = load src+88 as i64\n    store dst+88, v11 as i64\n    v12 = load src+96 as i64\n    store dst+96, v12 as i64\n    v13 = load src+104 as i64\n    store dst+104, v13 as i64\n    v14 = load src+112 as i64\n    store dst+112, v14 as i64\n    v15 = load src+120 as i64\n    store dst+120, v15 as i64\n    v16 = load src+128 as i64\n    store dst+128, v16 as i64\n    v17 = load src+136 as i64\n    store dst+136, v17 as i64\n    v18 = load src+144 as i64\n    store dst+144, v18 as i64\n    v19 = load src+152 as i64\n    store dst+152, v19 as i64\n    return 0\n@wcopy_rev(dst: i64, src: i64) -> i64:\nL_ENTRY:\n    v19 = load src+152 as i64\n    store dst+152, v19 as i64\n    v18 = load src+144 as i64\n    store dst+144, v18 as i64\n    v17 = load src+136 as i64\n    store dst+136, v17 as i64\n    v16 = load src+128 as i64\n    store dst+128, v16 as i64\n    v15 = load src+120 as i64\n    store dst+120, v15 as i64\n    v14 = load src+112 as i64\n    store dst+112, v14 as i64\n    v13 = load src+104 as i64\n    store dst+104, v13 as i64\n    v12 = load src+96 as i64\n    store dst+96, v12 as i64\n    v11 = load src+88 as i64\n    store dst+88, v11 as i64\n    v10 = load src+80 as i64\n    store dst+80, v10 as i64\n    v9 = load src+72 as i64\n    store dst+72, v9 as i64\n    v8 = load src+64 as i64\n    store dst+64, v8 as i64\n    v7 = load src+56 as i64\n    store dst+56, v7 as i64\n    v6 = load src+48 as i64\n    store dst+48, v6 as i64\n    v5 = load src+40 as i64\n    store dst+40, v5 as i64\n    v4 = load src+32 as i64\n    store dst+32, v4 as i64\n    v3 = load src+24 as i64\n    store dst+24, v3 as i64\n    v2 = load src+16 as i64\n    store dst+16, v2 as i64\n    v1 = load src+8 as i64\n    store dst+8, v1 as i64\n    v0 = load src+0 as i64\n    store dst+0, v0 as i64\n    return 0\n"
+  in
+  let src =
+    prog
+      (fns
+       ^ "@ffi_wrapper main() -> i32:\n\
+          L_ENTRY:\n\
+          \    src = alloc 512\n\
+          \    dst = alloc 512\n\
+          \    store src+0, 11 as i64\n\
+          \    store src+8, 22 as i64\n\
+          \    store src+152, 99 as i64\n\
+          \    r = call @wcopy_fwd(dst, src)\n\
+          \    a = load dst+152 as i64\n\
+          \    r2 = call @wcopy_rev(dst, src)\n\
+          \    b = load dst+8 as i64\n\
+          \    shifted = add src, 8\n\
+          \    r3 = call @wcopy_fwd(shifted, src)\n\
+          \    c = load src+152 as i64\n\
+          \    ok1 = eq a, 99\n\
+          \    ok2 = eq b, 22\n\
+          \    ok3 = eq c, 11\n\
+          \    ok = and ok1, ok2\n\
+          \    ok = and ok, ok3\n\
+          \    br ok -> L_Y, L_N\n\
+          L_Y:\n\
+          \    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n\
+          L_N:\n\
+          \    return 1\n")
+  in
+  expect_run "word-copy interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "word-copy asm text"
+       (Util.contains asm "call .Lsa_word_copy_fwd"
+        && Util.contains asm "call .Lsa_word_copy_rev")
+       "shared copy helper call not emitted";
+     Unix.putenv "SA_WORD_COPY" "0";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_WORD_COPY" "";
+     report "word-copy SA_WORD_COPY=0"
+       (not (Util.contains asm_off "call .Lsa_word_copy"))
+       "SA_WORD_COPY=0 did not restore plain sequence";
+     let live_src =
+       prog
+         ("@wcopy_live(dst: i64, src: i64) -> i64:\nL_ENTRY:\n    v0 = load src+0 as i64\n    store dst+0, v0 as i64\n    v1 = load src+8 as i64\n    store dst+8, v1 as i64\n    v2 = load src+16 as i64\n    store dst+16, v2 as i64\n    v3 = load src+24 as i64\n    store dst+24, v3 as i64\n    v4 = load src+32 as i64\n    store dst+32, v4 as i64\n    v5 = load src+40 as i64\n    store dst+40, v5 as i64\n    v6 = load src+48 as i64\n    store dst+48, v6 as i64\n    v7 = load src+56 as i64\n    store dst+56, v7 as i64\n    v8 = load src+64 as i64\n    store dst+64, v8 as i64\n    v9 = load src+72 as i64\n    store dst+72, v9 as i64\n    v10 = load src+80 as i64\n    store dst+80, v10 as i64\n    v11 = load src+88 as i64\n    store dst+88, v11 as i64\n    v12 = load src+96 as i64\n    store dst+96, v12 as i64\n    v13 = load src+104 as i64\n    store dst+104, v13 as i64\n    v14 = load src+112 as i64\n    store dst+112, v14 as i64\n    v15 = load src+120 as i64\n    store dst+120, v15 as i64\n    v16 = load src+128 as i64\n    store dst+128, v16 as i64\n    v17 = load src+136 as i64\n    store dst+136, v17 as i64\n    v18 = load src+144 as i64\n    store dst+144, v18 as i64\n    v19 = load src+152 as i64\n    store dst+152, v19 as i64\n    return v0\n"
+          ^ "@ffi_wrapper main() -> i32:\n\
+             L_ENTRY:\n\
+             \    src = alloc 512\n\
+             \    dst = alloc 512\n\
+             \    store src+0, 7 as i64\n\
+             \    r = call @wcopy_live(dst, src)\n\
+             \    ok = eq r, 7\n\
+             \    br ok -> L_Y, L_N\n\
+             L_Y:\n\
+             \    call @sa_print_bytes(&OK_MSG, 3)\n\
+             \    return 0\n\
+             L_N:\n\
+             \    return 1\n")
+     in
+     let lm = Compile.load_source ~filename:"<test>" live_src in
+     ignore (Compile.verify lm);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let lasm = Emit_asm.emit_asm lm in
+     Unix.putenv "SA_NO_INLINE" "0";
+     (* v0 is live (returned): its pair stays plain and only
+        the remaining 19 dead-temp pairs fuse *)
+     report "word-copy live temp head not fused"
+       (Util.contains lasm "mov edx, 19")
+       "live-temp head fused or tail run missed";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_wcopy_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "wcopy.s" in
+     let opath = Filename.concat dir "wcopy.o" in
+     let bpath = Filename.concat dir "wcopy" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "word-copy asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_WORD_COPY" "";
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "word-copy asm" false (Printexc.to_string e))
+
 let test_alloc_free_slim () =
   let src =
     prog
@@ -38652,6 +38760,7 @@ let () =
   test_heap_mt_lazy ();
   test_alloc_bump_inline ();
   test_tick_dec_mem ();
+  test_word_copy ();
   test_alloc_free_slim ();
   test_wide_compare ();
   test_wide_scan ();
