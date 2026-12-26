@@ -8872,6 +8872,24 @@ let test_face1_parser () =
     "fn f<T:>(x: T) -> T { return x; } \
      fn main() -> i32 { return 0; }"
     "a bound name";
+  (* Face2 bound locks beyond face1 A3: enum declarations take
+     the same discarded bound, the bound name is never
+     validated (undeclared names pass, as in the original Zig
+     parser.zig:1164), and multi-bounds stay rejected. *)
+  expect_run_stdout "generic bound enum accepted"
+    "enum E<T: Clone> { A(T), B } \
+     fn main() -> i32 { let e = E<int>::A(3); \
+     let r = match e { E::A(v) => { v }, E::B => { 0 }, }; \
+     println(\"{}\", r); return 0; }"
+    0 "3\n";
+  expect_run_stdout "generic bound undeclared name unvalidated"
+    "fn id<T: NoSuchTraitXYZ>(x: T) -> T { return x; } \
+     fn main() -> i32 { println(\"{}\", id(7)); return 0; }"
+    0 "7\n";
+  expect_sla_error "reject generic multi-bound"
+    "fn id<T: Clone + Debug>(x: T) -> T { return x; } \
+     fn main() -> i32 { return 0; }"
+    "'>' after type parameters";
   check "face1 dot union member parses"
     (try
        ignore
