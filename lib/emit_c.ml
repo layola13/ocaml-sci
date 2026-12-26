@@ -4757,6 +4757,27 @@ type family_span = {
   fs_ws_prefix : int;
 }
 
+(* Segment86 (98753): standalone piece groups.  The
+   segment85 per-definition piece split extends to
+   further big emission literals outside the need_*
+   families (bounded increment: core/probe/string,
+   72761B in 174 pieces) without extending the
+   segment83 family registration to them: a piece
+   group declares no defined names, verdict class or
+   reference table, so those entries' names, verdict
+   and references stay classifier-derived (disclosed
+   residue); only the chunk span moves source-side,
+   under the same per-entry exact-match guard as
+   segment85.  [pg_ws_prefix] plays the [fs_ws_prefix]
+   role for the group's first piece. *)
+type piece_group = {
+  pg_name : string;
+  pg_start : int;
+  pg_stop : int;
+  pg_pieces : family_piece list;
+  pg_ws_prefix : int;
+}
+
 let need_registry_decl : family_decl =
   { fam_name = "need_registry";
     fam_droppable_names =
@@ -5000,8 +5021,9 @@ let need_fast_decl : family_decl =
       ];
     fam_unnamed_refs = ["sa_packed16"; "sa_packed32"; "sa_packed64"] }
 
-let emit_c_full_blocks_families (m : module_)
-    : string * block_entry list * family_span list =
+let emit_c_full_blocks_pieces (m : module_)
+    : string * block_entry list * family_span list
+      * piece_group list =
   (* synthesize declarations for called-but-undeclared sys intrinsics *)
   let m =
     let called = ref [] in
@@ -5047,12 +5069,14 @@ let emit_c_full_blocks_families (m : module_)
      time; [emit] itself is unchanged, so bytes are
      identical with or without the recording *)
   let families83 : family_span list ref = ref [] in
+  let piece_groups86 : piece_group list ref = ref [] in
   (* segment85: emit a family as per-definition pieces,
      recording each piece span; concatenation of the
      pieces plus the trailing newline [emit] added is
-     byte-identical to the former single literal *)
-  let emit_family_pieces (decl : family_decl)
-      (pieces : string list) =
+     byte-identical to the former single literal.
+     Segment86 shares the recording with standalone
+     piece groups ([emit_pieces]). *)
+  let emit_pieces_record (pieces : string list) =
     let start = Buffer.length buf in
     let is_ws c =
       c = ' ' || c = '\t' || c = '\n' || c = '\r'
@@ -5085,11 +5109,28 @@ let emit_c_full_blocks_families (m : module_)
     in
     let spans = go [] pieces in
     Buffer.add_char buf '\n';
+    (start, Buffer.length buf, spans, prefix)
+  in
+  let emit_family_pieces (decl : family_decl)
+      (pieces : string list) =
+    let (start, stop, spans, prefix) =
+      emit_pieces_record pieces
+    in
     families83 :=
       { fs_decl = decl; fs_start = start;
-        fs_stop = Buffer.length buf; fs_pieces = spans;
+        fs_stop = stop; fs_pieces = spans;
         fs_ws_prefix = prefix }
       :: !families83
+  in
+  let emit_pieces (name : string) (pieces : string list) =
+    let (start, stop, spans, prefix) =
+      emit_pieces_record pieces
+    in
+    piece_groups86 :=
+      { pg_name = name; pg_start = start;
+        pg_stop = stop; pg_pieces = spans;
+        pg_ws_prefix = prefix }
+      :: !piece_groups86
   in
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
@@ -8893,11 +8934,13 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
   let core_present =
     List.exists (fun s -> List.mem s.fname core_externs) externs
   in
-  if core_present then begin
-    emit
-      {|static char **sa_fmt_bufs SA_UNUSED;
-static uint64_t *sa_fmt_lens SA_UNUSED;
-static uint64_t sa_fmt_n SA_UNUSED;
+  if core_present then emit_pieces "core"
+    [ {|static char **sa_fmt_bufs SA_UNUSED;|};
+    {|
+static uint64_t *sa_fmt_lens SA_UNUSED;|};
+    {|
+static uint64_t sa_fmt_n SA_UNUSED;|};
+    {|
 static SA_UNUSED uint64_t sa_fmt_new_impl(const char *data, uint64_t len) {
   if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101);
   data = (const char *)sa_cx_stage(data, (int64_t)len);
@@ -8908,68 +8951,79 @@ static SA_UNUSED uint64_t sa_fmt_new_impl(const char *data, uint64_t len) {
   sa_fmt_bufs[sa_fmt_n] = copy;
   sa_fmt_lens[sa_fmt_n] = len;
   return ++sa_fmt_n;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_fmt_new(const char *data, uint64_t len) {
   uint64_t r;
   sa_cx_glock();
   r = sa_fmt_new_impl(data, len);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED int sa_fmt_valid_impl(uint64_t h) {
   return h >= 1 && h <= sa_fmt_n && sa_fmt_bufs[h - 1] != 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_fmt_valid(uint64_t h) {
   int r;
   sa_cx_glock();
   r = sa_fmt_valid_impl(h);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED void *sa_fmt_data_impl(uint64_t h) {
   if (!sa_fmt_valid(h)) return (void *)0;
   sa_reg_add(sa_fmt_bufs[h - 1], sa_fmt_lens[h - 1]);
   return (void *)sa_fmt_bufs[h - 1];
-}
+}|};
+    {|
 static SA_UNUSED void * sa_fmt_data(uint64_t h) {
   void * r;
   sa_cx_glock();
   r = sa_fmt_data_impl(h);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED uint64_t sa_fmt_len_impl(uint64_t h) {
   return sa_fmt_valid(h) ? sa_fmt_lens[h - 1] : 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_fmt_len(uint64_t h) {
   uint64_t r;
   sa_cx_glock();
   r = sa_fmt_len_impl(h);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED int32_t sa_fmt_free_impl(uint64_t h) {
   if (sa_fmt_valid(h)) { sa_reg_remove(sa_fmt_bufs[h - 1]); free(sa_fmt_bufs[h - 1]); sa_fmt_bufs[h - 1] = 0; sa_fmt_lens[h - 1] = 0; }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_fmt_free(uint64_t h) {
   int32_t r;
   sa_cx_glock();
   r = sa_fmt_free_impl(h);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED int32_t sa_fmt_into(const char *data, uint64_t len, void *out, int64_t cap, void *out_len) {
   if (out_len) sa_cx_slot64(out_len, len);
   uint64_t n = cap <= 0 ? 0 : ((uint64_t)cap < len ? (uint64_t)cap : len);
   if (out && n) sa_cx_out_copy(out, data, (int64_t)n);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_fmt_f64_text(double v, int64_t prec, uint64_t *out_len) {
   /* Mirror interpreter Printf "%.*f" prec v: OCaml takes abs of a
      negative precision (C would treat it as omitted, i.e. 6), and
@@ -8983,19 +9037,22 @@ static SA_UNUSED char *sa_fmt_f64_text(double v, int64_t prec, uint64_t *out_len
   snprintf(buf, (size_t)need + 1, "%.*f", p, v);
   *out_len = (uint64_t)need;
   return buf;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_fmt_f64_handle(double v, int64_t prec) {
   uint64_t len; char *text = sa_fmt_f64_text(v, prec, &len);
   uint64_t h = sa_fmt_new(text, len);
   free(text);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_fmt_f64_into_cap(double v, int64_t prec, void *out, int64_t cap, void *out_len) {
   uint64_t len; char *text = sa_fmt_f64_text(v, prec, &len);
   int32_t rc = sa_fmt_into(text, len, out, cap, out_len);
   free(text);
   return rc;
-}
+}|};
+    {|
 static SA_UNUSED int sa_fmt_shortest(char *buf, size_t cap, double v) {
   /* Mirror the interpreter f64_shortest_text byte for byte: shortest
      round-trip digits via %.*e, fixed for -4 <= exp10 < 16 else
@@ -9043,22 +9100,28 @@ static SA_UNUSED int sa_fmt_shortest(char *buf, size_t cap, double v) {
   for (int i = 0; i < m; i++) if (body[i] == '.' || body[i] == 'e') has_dot = 1;
   return snprintf(buf, cap, "%s%s%s", (bits >> 63) ? "-" : "", body,
                   has_dot ? "" : ".0");
-}
-static uint64_t *sa_mod_keys SA_UNUSED;
-static uint64_t *sa_mod_vals SA_UNUSED;
-static uint64_t sa_mod_n SA_UNUSED;
+}|};
+    {|
+static uint64_t *sa_mod_keys SA_UNUSED;|};
+    {|
+static uint64_t *sa_mod_vals SA_UNUSED;|};
+    {|
+static uint64_t sa_mod_n SA_UNUSED;|};
+    {|
 static SA_UNUSED uint64_t sa_cx_modstate_get_impl(uint64_t key) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) return sa_mod_vals[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_modstate_get(uint64_t key) {
   uint64_t r;
   sa_cx_glock();
   r = sa_cx_modstate_get_impl(key);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED int32_t sa_cx_modstate_set_impl(uint64_t key, uint64_t val) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
@@ -9069,7 +9132,8 @@ static SA_UNUSED int32_t sa_cx_modstate_set_impl(uint64_t key, uint64_t val) {
   sa_mod_vals[sa_mod_n] = val;
   sa_mod_n++;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
   int32_t r;
   sa_cx_glock();
@@ -9077,8 +9141,7 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
   sa_cx_gunlock();
   return r;
 }
-|}
-  end;
+|} ];
   let thr_present =
     List.exists
       (fun s ->
@@ -15681,7 +15744,8 @@ static SA_UNUSED sa_cx_jval *sa_cx_jassoc(sa_cx_jval *obj,
   return 0;
 }
 |};
-  if probe_present then emit {|/* D-class whole-family core helpers (muse 60582, no split): constant
+  if probe_present then emit_pieces "probe"
+    [ {|/* D-class whole-family core helpers (muse 60582, no split): constant
    producers, packed/unpacked settings and the buffer data/len/free
    arms of all eight probe families, mirrored from lib/interp.ml.
    Handles come from the shared fs_next counter (base 1000000,
@@ -15694,16 +15758,20 @@ typedef struct {
   int fam;
   char *data;
   uint64_t len;
-} sa_probe_ent;
-static sa_probe_ent *sa_probe_ents SA_UNUSED;
-static uint64_t sa_probe_n SA_UNUSED;
+} sa_probe_ent;|};
+    {|
+static sa_probe_ent *sa_probe_ents SA_UNUSED;|};
+    {|
+static uint64_t sa_probe_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_probe_ent *sa_cx_probe_find(int fam, uint64_t h) {
   for (uint64_t i = 0; i < sa_probe_n; i++)
     if (sa_probe_ents[i].h == h && sa_probe_ents[i].fam == fam &&
         sa_probe_ents[i].data)
       return &sa_probe_ents[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_probe_new(int fam, const char *data,
                                           uint64_t len) {
   sa_probe_ents = realloc(sa_probe_ents,
@@ -15717,7 +15785,8 @@ static SA_UNUSED uint64_t sa_cx_probe_new(int fam, const char *data,
   sa_probe_ents[sa_probe_n].len = len;
   sa_probe_n++;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_probe_const(int fam, const char *text,
                                            void *out) {
   if (!out) return -22;
@@ -15726,23 +15795,27 @@ static SA_UNUSED int32_t sa_cx_probe_const(int fam, const char *text,
   while (text[len]) len++;
   sa_cx_slot64(out, sa_cx_probe_new(fam, text, len));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_probe_version(void *out) {
   if (!out) return -22;
   sa_cx_slot64(out, 0);
   return -22;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_probe_data(int fam, uint64_t h) {
   if ((int64_t)h < 0) return (void *)0;
   sa_probe_ent *e = sa_cx_probe_find(fam, h);
   if (e && e->data) sa_reg_add(e->data, e->len);
   return e ? (void *)e->data : (void *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_probe_len(int fam, uint64_t h) {
   if ((int64_t)h < 0) return 0;
   sa_probe_ent *e = sa_cx_probe_find(fam, h);
   return e ? e->len : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_probe_free(int fam, uint64_t h) {
   /* fam 7 is ssh: its free arm returns 2 on any miss (h=0 too);
      the other seven return 0 for h=0 and -22 on miss */
@@ -15755,7 +15828,8 @@ static SA_UNUSED int32_t sa_cx_probe_free(int fam, uint64_t h) {
   e->data = 0;
   e->len = 0;
   return 0;
-}
+}|};
+    {|
 
 /* oc1 (95964): tls client config + supported mirror of
    lib/interp.ml.  Handles from the shared fs_next counter,
@@ -15774,20 +15848,25 @@ typedef struct {
   uint64_t ca_n;
   int insecure;
   int verify_ss;
-} sa_oc1_cfg;
-static sa_oc1_cfg *sa_oc1_cfgs SA_UNUSED;
-static uint64_t sa_oc1_cfg_n SA_UNUSED;
+} sa_oc1_cfg;|};
+    {|
+static sa_oc1_cfg *sa_oc1_cfgs SA_UNUSED;|};
+    {|
+static uint64_t sa_oc1_cfg_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_oc1_cfg *sa_cx_oc1_find(uint64_t h) {
   for (uint64_t i = 0; i < sa_oc1_cfg_n; i++)
     if (sa_oc1_cfgs[i].h == h && sa_oc1_cfgs[i].live)
       return &sa_oc1_cfgs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_oc1_dup(const void *p, uint64_t len) {
   char *copy = malloc(len ? (size_t)len : 1);
   if (copy && len) memcpy(copy, p, (size_t)len);
   return copy;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oc1_cfg_new(void *out) {
   if (!out) return -22;
   sa_cx_slot64(out, 0);
@@ -15806,12 +15885,14 @@ static SA_UNUSED int32_t sa_cx_oc1_cfg_new(void *out) {
   c->verify_ss = 0;
   sa_cx_slot64(out, c->h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oc1_cfg_free(uint64_t h) {
   sa_oc1_cfg *c = sa_cx_oc1_find(h);
   if (c) c->live = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oc1_set_name(uint64_t h, const void *p,
                                             uint64_t len) {
   sa_oc1_cfg *c = sa_cx_oc1_find(h);
@@ -15829,7 +15910,8 @@ static SA_UNUSED int32_t sa_cx_oc1_set_name(uint64_t h, const void *p,
   c->name = copy;
   c->name_len = len;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_oc1_b64val(unsigned char ch) {
   if (ch >= 'A' && ch <= 'Z') return ch - 'A';
   if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
@@ -15837,7 +15919,8 @@ static SA_UNUSED int sa_cx_oc1_b64val(unsigned char ch) {
   if (ch == '+') return 62;
   if (ch == '/') return 63;
   return -1;
-}
+}|};
+    {|
 /* mirror of interp tls_pem_validate */
 static SA_UNUSED int sa_cx_oc1_pem_valid(const unsigned char *s,
                                          uint64_t n) {
@@ -15913,7 +15996,8 @@ static SA_UNUSED int sa_cx_oc1_pem_valid(const unsigned char *s,
     count++;
     pos = e + el;
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oc1_add_ca(uint64_t h, const void *p,
                                            uint64_t len, int memory) {
   sa_oc1_cfg *c = sa_cx_oc1_find(h);
@@ -15932,7 +16016,8 @@ static SA_UNUSED int32_t sa_cx_oc1_add_ca(uint64_t h, const void *p,
   c->ca_lens[c->ca_n] = len;
   c->ca_n++;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oc1_set_flag(uint64_t h, int64_t v,
                                             int which) {
   sa_oc1_cfg *c = sa_cx_oc1_find(h);
@@ -15940,12 +16025,14 @@ static SA_UNUSED int32_t sa_cx_oc1_set_flag(uint64_t h, int64_t v,
   if (which) c->verify_ss = v != 0;
   else c->insecure = v != 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oc1_supported(void *out) {
   if (!out) return -22;
   sa_cx_slot32(out, 1);
   return 0;
-}
+}|};
+    {|
 /* oe1 (96344): tls client/server session IO guard mirror of
    lib/interp.ml.  No live session exists on this side (the
    handshake is the registered live residual), so connect
@@ -15984,20 +16071,24 @@ static SA_UNUSED int32_t sa_cx_oe1_connect(const void *host,
   if ((int64_t)port_or_fd <= 0 || port_or_fd > 65535)
     return -22;
   return -5;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oe1_rw(void *out) {
   if (!out) return -22;
   sa_cx_slot64(out, 0);
   return -22;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oe1_close(uint64_t h) {
   return h == 0 ? 0 : -22;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oe1_peer(uint64_t h, void *out) {
   if (!out) return -22;
   sa_cx_slot64(out, 0);
   return h == 0 ? -22 : -1;
-}
+}|};
+    {|
 
 /* of1 (96457): tls shaped guard mirror of lib/interp.ml.
    No live session on this side (handshake is the registered
@@ -16051,16 +16142,19 @@ static SA_UNUSED int32_t sa_cx_of1_connect(const void *host,
   if ((int64_t)port_or_fd <= 0 || port_or_fd > 65535)
     return -22;
   return -5;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_of1_json(void *out) {
   if (!out) return -22;
   sa_cx_slot64(out, 0);
   return -22;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_of1_hello(void *out) {
   if (!out) return -22;
   return -22;
-}
+}|};
+    {|
 
 /* og1 (96597): ssh client guard mirror of lib/interp.ml.
    No live session on this side (dial/handshake/auth/exec/
@@ -16075,7 +16169,8 @@ static SA_UNUSED int32_t sa_cx_og1_supported(void *out) {
   if (!out) return 1;
   sa_cx_slot32(out, 3);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_og1_connect(const void *host,
                                            uint64_t host_len,
                                            uint64_t port,
@@ -16086,8 +16181,10 @@ static SA_UNUSED int32_t sa_cx_og1_connect(const void *host,
   if (!host || host_len == 0 || host_len > 255) return 1;
   if (port < 1 || port > 65535) return 1;
   return 7;
-}
-static SA_UNUSED int32_t sa_cx_og1_bad(void) { return 2; }
+}|};
+    {|
+static SA_UNUSED int32_t sa_cx_og1_bad(void) { return 2; }|};
+    {|
 /* oh1 (96743): ssh server guard mirror of lib/interp.ml.
    No live bind/session on this side (listen/accept/
    handshake/auth/channel io are the registered live
@@ -16112,13 +16209,16 @@ static SA_UNUSED int32_t sa_cx_oh1_listen(const void *addr,
       port > 65535 || (addr_len > 0 && !addr))
     return 1;
   return 6;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oh1_accept(void *out) {
   if (!out) return 1;
   sa_cx_slot64(out, 0);
   return 2;
-}
-static SA_UNUSED int32_t sa_cx_oh1_bad(void) { return 2; }
+}|};
+    {|
+static SA_UNUSED int32_t sa_cx_oh1_bad(void) { return 2; }|};
+    {|
 /* oi1 (97341): ws client 8 + tls add_ca guard mirror of
    lib/interp.ml.  No live ws session on this side (the
    handshake/frame io is the registered live residual):
@@ -16136,7 +16236,8 @@ static SA_UNUSED int32_t sa_cx_oi1_supported(void *out) {
   if (!out) return -22;
   sa_cx_slot32(out, 1);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oi1_connect(const void *url,
                                            uint64_t len,
                                            void *out) {
@@ -16147,7 +16248,8 @@ static SA_UNUSED int32_t sa_cx_oi1_connect(const void *url,
         (len >= 6 && memcmp(url, "wss://", 6) == 0)))
     return -22;
   return -5;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oi1_add_ca(const void *path,
                                           uint64_t len,
                                           int tls) {
@@ -16196,15 +16298,18 @@ static SA_UNUSED int32_t sa_cx_oi1_add_ca(const void *path,
   }
   fclose(f);
   return -5;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_oi1_recv(void *out_op,
                                         void *out_buf) {
   if (!out_op || !out_buf) return -22;
   sa_cx_slot32(out_op, 0);
   sa_cx_slot64(out_buf, 0);
   return -22;
-}
-static SA_UNUSED int32_t sa_cx_oi1_bad(void) { return -22; }
+}|};
+    {|
+static SA_UNUSED int32_t sa_cx_oi1_bad(void) { return -22; }|};
+    {|
 /* OCaml int_of_string_opt on a 63-bit int: optional sign, 0x/0o/0b
    prefixes, underscores after the first digit (repeating/trailing ok),
    no surrounding whitespace; overflow rejects */
@@ -16254,7 +16359,8 @@ static SA_UNUSED int sa_cx_ocaml_int(const char *s, uint64_t n,
   if (acc > limit) return 0;
   *out = neg ? -(int64_t)acc : (int64_t)acc;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_jnumber(sa_cx_jval *v, uint32_t *out) {
   if (v->jk == 2) {
     if (v->ji >= 0 && v->ji <= 4294967295LL) {
@@ -16277,7 +16383,8 @@ static SA_UNUSED int sa_cx_jnumber(sa_cx_jval *v, uint32_t *out) {
     return 0;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_probe_packed(void *json, uint64_t jlen,
                                             void *out) {
   if (!out) return -22;
@@ -16404,7 +16511,8 @@ static SA_UNUSED int32_t sa_cx_probe_packed(void *json, uint64_t jlen,
   if (bad) return -22;
   sa_cx_slot64(out, sa_cx_probe_new(3, (const char *)packed, plen));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
                                               void *out) {
   if (!out) return -22;
@@ -16478,7 +16586,7 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
   free(text);
   return 0;
 }
-|};
+|} ];
   let multipart_present =
     List.exists (fun s -> List.mem s.fname multipart_externs) externs
   in
@@ -29773,7 +29881,8 @@ static SA_UNUSED uint64_t sa_cx_cr_buf_length(uint64_t h) {
   return e ? (uint64_t)e->len : 0;
 }
 |};
-  if string_present then emit {|/* F-class string-group whole-family core helpers (muse 61117
+  if string_present then emit_pieces "string"
+    [ {|/* F-class string-group whole-family core helpers (muse 61117
    order 4): the 73 remaining string/str/bytes_buffer/growvec/
    idmap/idset/global/num names plus sa_fmt_buffer_write_to
    mirrored from lib/interp.ml (buf_length already landed with
@@ -29796,12 +29905,14 @@ typedef struct {
   const unsigned char *p;
   int64_t n;
   int bad;
-} sa_cx_st_slice;
+} sa_cx_st_slice;|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_i63(int64_t v) {
   int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
   if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
   return r;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_st_slice sa_cx_st_in(void *p, int64_t len) {
   sa_cx_st_slice s;
   len = sa_cx_st_i63(len);
@@ -29809,10 +29920,12 @@ static SA_UNUSED sa_cx_st_slice sa_cx_st_in(void *p, int64_t len) {
   s.p = (const unsigned char *)(s.bad ? p : sa_cx_stage(p, len));
   s.n = len > 0 ? len : 0;
   return s;
-}
+}|};
+    {|
 static SA_UNUSED unsigned char sa_cx_st_fold(unsigned char c) {
   return c >= 65 && c <= 90 ? (unsigned char)(c + 32) : c;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_st_scalar(const unsigned char *s, int64_t n,
                                      int64_t i, int64_t *cp) {
   unsigned char b0, b1, b2, b3;
@@ -29844,14 +29957,16 @@ static SA_UNUSED int sa_cx_st_scalar(const unsigned char *s, int64_t n,
   *cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) |
         ((b2 & 0x3F) << 6) | (b3 & 0x3F);
   return 4;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_is_ascii(void *p, int64_t len) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
   int64_t i;
   if (s.bad) return 0;
   for (i = 0; i < s.n; i++) if (s.p[i] > 0x7F) return 0;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_eq_fold(void *a, int64_t alen,
                                            void *b, int64_t blen) {
   sa_cx_st_slice x = sa_cx_st_in(a, alen);
@@ -29861,7 +29976,8 @@ static SA_UNUSED int32_t sa_cx_st_eq_fold(void *a, int64_t alen,
   for (i = 0; i < x.n; i++)
     if (sa_cx_st_fold(x.p[i]) != sa_cx_st_fold(y.p[i])) return 0;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_utf8_count(void *p, int64_t len) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
   int64_t i = 0, acc = 0, cp;
@@ -29874,7 +29990,8 @@ static SA_UNUSED uint64_t sa_cx_st_utf8_count(void *p, int64_t len) {
     acc++;
   }
   return (uint64_t)acc;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_utf8_validate(void *p, int64_t len) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
   int64_t i = 0, cp;
@@ -29886,7 +30003,8 @@ static SA_UNUSED int32_t sa_cx_st_utf8_validate(void *p, int64_t len) {
     i += w;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_utf8_char_at(void *p, int64_t len,
                                                int64_t cidx, void *out) {
   sa_cx_st_slice s;
@@ -29907,7 +30025,8 @@ static SA_UNUSED int32_t sa_cx_st_utf8_char_at(void *p, int64_t len,
     cur++;
   }
   return 3;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_utf8_char_at_byte(void *p, int64_t len,
                                                      int64_t bidx, void *out,
                                                      void *outw) {
@@ -29926,7 +30045,8 @@ static SA_UNUSED int32_t sa_cx_st_utf8_char_at_byte(void *p, int64_t len,
     return 0;
   }
   return bidx >= s.n || bidx < 0 ? 3 : 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_utf8_lossy_next(void *p, int64_t len,
                                                   int64_t bidx, void *out,
                                                   void *outw) {
@@ -29959,7 +30079,8 @@ static SA_UNUSED int32_t sa_cx_st_utf8_lossy_next(void *p, int64_t len,
   sa_cx_slot64(out, 65533);
   sa_cx_slot64(outw, (uint64_t)w);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_utf8_char_range_at(void *p, int64_t len,
                                                      int64_t cidx, void *out,
                                                      void *outw) {
@@ -29983,18 +30104,21 @@ static SA_UNUSED int32_t sa_cx_st_utf8_char_range_at(void *p, int64_t len,
     cur++;
   }
   return 3;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_st_is_ws(unsigned char c) {
   return c == ' ' || c == '\t' || c == '\n' || c == '\r' ||
          c == 11 || c == 12;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_trim_start(void *p, int64_t len) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
   int64_t i = 0;
   if (s.bad) return 0;
   while (i < s.n && sa_cx_st_is_ws(s.p[i])) i++;
   return (uint64_t)i;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_trim_end(void *p, int64_t len) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
   int64_t e;
@@ -30002,10 +30126,12 @@ static SA_UNUSED uint64_t sa_cx_st_trim_end(void *p, int64_t len) {
   e = s.n;
   while (e > 0 && sa_cx_st_is_ws(s.p[e - 1])) e--;
   return (uint64_t)e;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_fmt_of(const unsigned char *p, int64_t n) {
   return sa_fmt_new((const char *)p, (uint64_t)n);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_concat(void *a, int64_t alen,
                                           void *b, int64_t blen) {
   sa_cx_st_slice x = sa_cx_st_in(a, alen);
@@ -30021,11 +30147,13 @@ static SA_UNUSED uint64_t sa_cx_st_concat(void *a, int64_t alen,
   h = sa_fmt_new(buf, (uint64_t)(x.n + y.n));
   free(buf);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_from_char_code(uint64_t code) {
   char c = (char)(code & 0xFF);
   return sa_fmt_new(&c, 1);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_index_of_impl(sa_cx_st_slice hay,
                                                 sa_cx_st_slice ndl,
                                                 int64_t from, int fold) {
@@ -30046,7 +30174,8 @@ static SA_UNUSED int64_t sa_cx_st_index_of_impl(sa_cx_st_slice hay,
     if (j >= ndl.n) return i;
   }
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_index_of(void *h, int64_t hlen, void *n,
                                            int64_t nlen, int64_t from,
                                            int fold) {
@@ -30056,7 +30185,8 @@ static SA_UNUSED int64_t sa_cx_st_index_of(void *h, int64_t hlen, void *n,
   ndl = sa_cx_st_in(n, nlen);
   if (ndl.bad) return -1;
   return sa_cx_st_index_of_impl(hay, ndl, sa_cx_st_i63(from), fold);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_index_rel(void *h, int64_t hlen, void *n,
                                             int64_t nlen, int64_t from,
                                             uint64_t fold) {
@@ -30070,7 +30200,8 @@ static SA_UNUSED int64_t sa_cx_st_index_rel(void *h, int64_t hlen, void *n,
   if (ndl.bad) return -1;
   r = sa_cx_st_index_of_impl(hay, ndl, from, fold != 0);
   return r < 0 ? -1 : r - from;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_last_index_of(void *h, int64_t hlen,
                                                 void *n, int64_t nlen,
                                                 int64_t from) {
@@ -30088,7 +30219,8 @@ static SA_UNUSED int64_t sa_cx_st_last_index_of(void *h, int64_t hlen,
   for (i = max_i; i >= 0; i--)
     if (memcmp(hay.p + i, ndl.p, (size_t)ndl.n) == 0) return i;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_last_byte(void *h, int64_t hlen,
                                             int64_t from, uint64_t byte) {
   sa_cx_st_slice hay = sa_cx_st_in(h, hlen);
@@ -30099,7 +30231,8 @@ static SA_UNUSED int64_t sa_cx_st_last_byte(void *h, int64_t hlen,
   for (i = endpos - 1; i >= 0; i--)
     if (hay.p[i] == (unsigned char)(byte & 0xFF)) return i;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_index_byte(void *h, int64_t hlen,
                                              int64_t from, uint64_t byte) {
   sa_cx_st_slice hay;
@@ -30111,7 +30244,8 @@ static SA_UNUSED int64_t sa_cx_st_index_byte(void *h, int64_t hlen,
   for (i = from; i < hay.n; i++)
     if (hay.p[i] == (unsigned char)(byte & 0xFF)) return i - from;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_starts_with(void *h, int64_t hlen,
                                               void *n, int64_t nlen) {
   sa_cx_st_slice hay = sa_cx_st_in(h, hlen);
@@ -30121,7 +30255,8 @@ static SA_UNUSED int32_t sa_cx_st_starts_with(void *h, int64_t hlen,
   if (ndl.bad) return 0;
   return ndl.n <= hay.n &&
          (ndl.n == 0 || memcmp(hay.p, ndl.p, (size_t)ndl.n) == 0);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_ends_with(void *h, int64_t hlen,
                                             void *n, int64_t nlen) {
   sa_cx_st_slice hay = sa_cx_st_in(h, hlen);
@@ -30132,7 +30267,8 @@ static SA_UNUSED int32_t sa_cx_st_ends_with(void *h, int64_t hlen,
   return ndl.n <= hay.n &&
          (ndl.n == 0 ||
           memcmp(hay.p + (hay.n - ndl.n), ndl.p, (size_t)ndl.n) == 0);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_case(void *p, int64_t len, int upper) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
   char *buf;
@@ -30152,7 +30288,8 @@ static SA_UNUSED uint64_t sa_cx_st_case(void *p, int64_t len, int upper) {
   h = sa_fmt_new(buf, (uint64_t)s.n);
   free(buf);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_repeat(void *p, int64_t len,
                                           int64_t count) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
@@ -30170,7 +30307,8 @@ static SA_UNUSED uint64_t sa_cx_st_repeat(void *p, int64_t len,
   h = sa_fmt_new(buf, (uint64_t)total);
   free(buf);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_pad(void *p, int64_t len, int64_t target,
                                        void *pad, int64_t plen, int start) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
@@ -30196,7 +30334,8 @@ static SA_UNUSED uint64_t sa_cx_st_pad(void *p, int64_t len, int64_t target,
   h = sa_fmt_new(buf, (uint64_t)target);
   free(buf);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_replace(void *h, int64_t hlen, void *n,
                                            int64_t nlen, void *r,
                                            int64_t rlen, uint64_t all) {
@@ -30252,7 +30391,8 @@ static SA_UNUSED uint64_t sa_cx_st_replace(void *h, int64_t hlen, void *n,
   fh = sa_fmt_new(buf, (uint64_t)out);
   free(buf);
   return fh;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_code_point_at(void *p, int64_t len,
                                                 int64_t idx) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
@@ -30260,7 +30400,8 @@ static SA_UNUSED int64_t sa_cx_st_code_point_at(void *p, int64_t len,
   idx = sa_cx_st_i63(idx);
   if (idx < 0 || idx >= s.n) return -1;
   return s.p[idx];
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_from_code_point(int64_t code) {
   char buf[4];
   int64_t cp = sa_cx_st_i63(code);
@@ -30287,28 +30428,34 @@ static SA_UNUSED uint64_t sa_cx_st_from_code_point(int64_t code) {
     n = 4;
   }
   return sa_fmt_new(buf, (uint64_t)n);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_from_bytes(void *p, int64_t len) {
   sa_cx_st_slice s = sa_cx_st_in(p, len);
   if (s.bad) return 0;
   return sa_cx_st_fmt_of(s.p, s.n);
-}
+}|};
+    {|
 /* bytes_buffer table over the shared fs_next counter */
 typedef struct {
   uint64_t h;
   char *data;
   int64_t len;
   int dead;
-} sa_cx_st_bbuf;
-static sa_cx_st_bbuf *sa_cx_st_bbufs SA_UNUSED;
-static uint64_t sa_cx_st_bbufs_n SA_UNUSED;
+} sa_cx_st_bbuf;|};
+    {|
+static sa_cx_st_bbuf *sa_cx_st_bbufs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_st_bbufs_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_st_bbuf *sa_cx_st_bbuf_find(uint64_t h) {
   uint64_t i;
   for (i = 0; i < sa_cx_st_bbufs_n; i++)
     if (sa_cx_st_bbufs[i].h == h && !sa_cx_st_bbufs[i].dead)
       return &sa_cx_st_bbufs[i];
   return (sa_cx_st_bbuf *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_bbuf_new(void) {
   uint64_t h = sa_fs_alloc();
   sa_cx_st_bbuf *e;
@@ -30320,7 +30467,8 @@ static SA_UNUSED uint64_t sa_cx_st_bbuf_new(void) {
   e->len = 0;
   e->dead = 0;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_bbuf_append(uint64_t h, void *d,
                                               int64_t len) {
   sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
@@ -30335,33 +30483,39 @@ static SA_UNUSED int32_t sa_cx_st_bbuf_append(uint64_t h, void *d,
   e->data = nd;
   e->len += s.n;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_bbuf_append_byte(uint64_t h, uint64_t b) {
   char c = (char)(b & 0xFF);
   return sa_cx_st_bbuf_append(h, &c, 1);
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_st_bbuf_data(uint64_t h) {
   sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
   if (e && e->len > 0) sa_reg_add(e->data, (uint64_t)e->len);
   return e && e->len > 0 ? (void *)e->data : (void *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_bbuf_len(uint64_t h) {
   sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
   return e ? (uint64_t)e->len : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_bbuf_clear(uint64_t h) {
   sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
   if (!e) return 2;
   e->data = (char *)malloc(1);
   e->len = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_bbuf_free(uint64_t h) {
   sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
   if (!e) return 2;
   e->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_fmt_write_to(uint64_t bh, uint64_t wh) {
   uint64_t h = (uint64_t)sa_cx_st_i63((int64_t)bh);
   void *data;
@@ -30376,14 +30530,16 @@ static SA_UNUSED int32_t sa_cx_st_fmt_write_to(uint64_t bh, uint64_t wh) {
   if (len && fwrite(data, 1, (size_t)len, f) != (size_t)len) return 6;
   fflush(f);
   return 0;
-}
+}|};
+    {|
 /* growvec: struct {data,len,cap,rsv} at offsets 0/8/16/24 */
 typedef struct {
   void *data;
   uint64_t len;
   uint64_t cap;
   uint64_t rsv;
-} sa_cx_st_gv;
+} sa_cx_st_gv;|};
+    {|
 static SA_UNUSED void *sa_cx_st_gv_new(int64_t elem_size, int64_t max_elems) {
   int64_t eff_max, raw, pages, rsv;
   sa_cx_st_gv *gv;
@@ -30412,7 +30568,8 @@ static SA_UNUSED void *sa_cx_st_gv_new(int64_t elem_size, int64_t max_elems) {
   gv->cap = (uint64_t)eff_max;
   gv->rsv = (uint64_t)rsv;
   return (void *)gv;
-}
+}|};
+    {|
 /* gv1 (89059): null gv is the interp bad-pointer
    Runtime text per name, a freed gv (rsv poisoned
    to -1 by free, header retained like ASM) is
@@ -30428,26 +30585,32 @@ static SA_UNUSED sa_cx_st_gv *sa_cx_st_gv_check(void *gvp,
   }
   if (gv->rsv == (uint64_t)-1) sa_panic(105);
   return gv;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_gv_len(void *gv) {
   return sa_cx_st_gv_check(gv, "sa_growvec_len")->len;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_gv_reserved(void *gv) {
   return sa_cx_st_gv_check(gv, "sa_growvec_reserved")->rsv;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_gv_capacity(void *gv) {
   return sa_cx_st_gv_check(gv, "sa_growvec_capacity")->cap;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_gv_is_empty(void *gv) {
   return sa_cx_st_gv_check(gv, "sa_growvec_is_empty")->len == 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_st_gv_data_ptr(void *gv) {
   sa_cx_st_gv *g = (sa_cx_st_gv *)gv;
   if (!g) sa_cx_guard_loud("load from non-pointer");
   if (g->rsv == (uint64_t)-1) sa_panic(105);
   if (g->data) sa_reg_add(g->data, g->rsv);
   return g->data;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_st_gv_push(void *gvp, uint64_t value,
                                         int64_t elem_size) {
   sa_cx_st_gv *gv = sa_cx_st_gv_check(gvp, "sa_growvec_push");
@@ -30480,7 +30643,8 @@ static SA_UNUSED void *sa_cx_st_gv_push(void *gvp, uint64_t value,
   }
   gv->len++;
   return gvp;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_st_gv_extend(void *gvp, void *slice,
                                           int64_t elem_size) {
   sa_cx_st_gv *gv = (sa_cx_st_gv *)gvp;
@@ -30511,7 +30675,8 @@ static SA_UNUSED void *sa_cx_st_gv_extend(void *gvp, void *slice,
     gv->len = (uint64_t)needed;
   }
   return gvp;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_gv_free(void *gvp) {
   sa_cx_st_gv *gv = (sa_cx_st_gv *)gvp;
   /* gv1 (89059): null free is a no-op, double
@@ -30526,42 +30691,52 @@ static SA_UNUSED int32_t sa_cx_st_gv_free(void *gvp) {
     gv->rsv = (uint64_t)-1;
   }
   return 0;
-}
+}|};
+    {|
 /* idmap/idset tables over the shared next_handle counter */
 typedef struct {
   uint64_t k;
   char *v;
   int64_t vlen;
   int dead;
-} sa_cx_st_kv;
+} sa_cx_st_kv;|};
+    {|
 typedef struct {
   uint64_t h;
   int dead;
   sa_cx_st_kv *e;
   uint64_t n;
-} sa_cx_st_map;
-static sa_cx_st_map *sa_cx_st_maps SA_UNUSED;
-static uint64_t sa_cx_st_maps_n SA_UNUSED;
-static sa_cx_st_map *sa_cx_st_sets SA_UNUSED;
-static uint64_t sa_cx_st_sets_n SA_UNUSED;
+} sa_cx_st_map;|};
+    {|
+static sa_cx_st_map *sa_cx_st_maps SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_st_maps_n SA_UNUSED;|};
+    {|
+static sa_cx_st_map *sa_cx_st_sets SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_st_sets_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_st_map *sa_cx_st_map_find(sa_cx_st_map *tab,
                                                   uint64_t tn, uint64_t h) {
   uint64_t i;
   for (i = 0; i < tn; i++)
     if (tab[i].h == h && !tab[i].dead) return &tab[i];
   return (sa_cx_st_map *)0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_st_kv *sa_cx_st_kv_find(sa_cx_st_map *m, uint64_t k) {
   uint64_t i;
   for (i = 0; i < m->n; i++)
     if (m->e[i].k == k && !m->e[i].dead) return &m->e[i];
   return (sa_cx_st_kv *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_st_map_count(sa_cx_st_map *m) {
   uint64_t i, c = 0;
   for (i = 0; i < m->n; i++) if (!m->e[i].dead) c++;
   return c;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_map_new(sa_cx_st_map **tab, uint64_t *tn,
                                           void *out) {
   uint64_t h = sa_nh_alloc();
@@ -30576,16 +30751,20 @@ static SA_UNUSED int32_t sa_cx_st_map_new(sa_cx_st_map **tab, uint64_t *tn,
   sa_cx_guard_store_out(out);
   sa_cx_slot64(out, h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_new(void *out) {
   return sa_cx_st_map_new(&sa_cx_st_maps, &sa_cx_st_maps_n, out);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idset_new(void *out) {
   return sa_cx_st_map_new(&sa_cx_st_sets, &sa_cx_st_sets_n, out);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_h63(uint64_t h) {
   return sa_cx_st_i63((int64_t)h);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_free(uint64_t h) {
   sa_cx_st_map *m;
   if (sa_cx_st_h63(h) == 0) return 1;
@@ -30594,7 +30773,8 @@ static SA_UNUSED int32_t sa_cx_st_idmap_free(uint64_t h) {
   if (!m) return 3;
   m->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idset_free(uint64_t h) {
   sa_cx_st_map *m;
   if (sa_cx_st_h63(h) == 0) return 1;
@@ -30603,7 +30783,8 @@ static SA_UNUSED int32_t sa_cx_st_idset_free(uint64_t h) {
   if (!m) return 3;
   m->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_set(uint64_t h, uint64_t k, void *v,
                                             int64_t vlen) {
   sa_cx_st_map *m;
@@ -30627,14 +30808,16 @@ static SA_UNUSED int32_t sa_cx_st_idmap_set(uint64_t h, uint64_t k, void *v,
   if (s.n) memcpy(e->v, s.p, (size_t)s.n);
   e->vlen = s.n;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_set_u64(uint64_t h, uint64_t k,
                                                 uint64_t v) {
   unsigned char b[8];
   int i;
   for (i = 0; i < 8; i++) b[i] = (unsigned char)(v >> (8 * i));
   return sa_cx_st_idmap_set(h, k, b, 8);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_copy_out(const char *v, int64_t vlen,
                                            void *out, int64_t cap,
                                            void *olen) {
@@ -30645,7 +30828,8 @@ static SA_UNUSED int32_t sa_cx_st_copy_out(const char *v, int64_t vlen,
   to_copy = cap < vlen ? cap : vlen;
   if (to_copy > 0 && out) sa_cx_out_copy(out, v, to_copy);
   return cap < vlen ? 9 : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_get(uint64_t h, uint64_t k, void *out,
                                             int64_t cap, void *olen) {
   sa_cx_st_map *m;
@@ -30661,7 +30845,8 @@ static SA_UNUSED int32_t sa_cx_st_idmap_get(uint64_t h, uint64_t k, void *out,
     return 3;
   }
   return sa_cx_st_copy_out(e->v, e->vlen, out, cap, olen);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_get_u64(uint64_t h, uint64_t k,
                                                 void *out) {
   sa_cx_st_map *m;
@@ -30679,7 +30864,8 @@ static SA_UNUSED int32_t sa_cx_st_idmap_get_u64(uint64_t h, uint64_t k,
   for (i = 0; i < 8; i++) v |= (uint64_t)(unsigned char)e->v[i] << (8 * i);
   sa_cx_slot64(out, v);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_map_has(sa_cx_st_map *tab, uint64_t tn,
                                           uint64_t h, uint64_t k, void *out) {
   sa_cx_st_map *m;
@@ -30689,15 +30875,18 @@ static SA_UNUSED int32_t sa_cx_st_map_has(sa_cx_st_map *tab, uint64_t tn,
   sa_cx_guard_store_out(out);
   sa_cx_slot64(out, sa_cx_st_kv_find(m, k) ? 1 : 0);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_has(uint64_t h, uint64_t k,
                                             void *out) {
   return sa_cx_st_map_has(sa_cx_st_maps, sa_cx_st_maps_n, h, k, out);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idset_has(uint64_t h, uint64_t k,
                                             void *out) {
   return sa_cx_st_map_has(sa_cx_st_sets, sa_cx_st_sets_n, h, k, out);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_map_remove(sa_cx_st_map *tab, uint64_t tn,
                                              uint64_t h, uint64_t k) {
   sa_cx_st_map *m;
@@ -30709,13 +30898,16 @@ static SA_UNUSED int32_t sa_cx_st_map_remove(sa_cx_st_map *tab, uint64_t tn,
   if (!e) return 3;
   e->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_remove(uint64_t h, uint64_t k) {
   return sa_cx_st_map_remove(sa_cx_st_maps, sa_cx_st_maps_n, h, k);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idset_remove(uint64_t h, uint64_t k) {
   return sa_cx_st_map_remove(sa_cx_st_sets, sa_cx_st_sets_n, h, k);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_map_len(sa_cx_st_map *tab, uint64_t tn,
                                           uint64_t h, void *out) {
   sa_cx_st_map *m;
@@ -30725,13 +30917,16 @@ static SA_UNUSED int32_t sa_cx_st_map_len(sa_cx_st_map *tab, uint64_t tn,
   sa_cx_guard_store_out(out);
   sa_cx_slot64(out, sa_cx_st_map_count(m));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_len(uint64_t h, void *out) {
   return sa_cx_st_map_len(sa_cx_st_maps, sa_cx_st_maps_n, h, out);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idset_len(uint64_t h, void *out) {
   return sa_cx_st_map_len(sa_cx_st_sets, sa_cx_st_sets_n, h, out);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_map_clear(sa_cx_st_map *tab, uint64_t tn,
                                             uint64_t h) {
   sa_cx_st_map *m;
@@ -30741,13 +30936,16 @@ static SA_UNUSED int32_t sa_cx_st_map_clear(sa_cx_st_map *tab, uint64_t tn,
   if (!m) return 3;
   for (i = 0; i < m->n; i++) m->e[i].dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idmap_clear(uint64_t h) {
   return sa_cx_st_map_clear(sa_cx_st_maps, sa_cx_st_maps_n, h);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idset_clear(uint64_t h) {
   return sa_cx_st_map_clear(sa_cx_st_sets, sa_cx_st_sets_n, h);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_idset_add(uint64_t h, uint64_t k) {
   sa_cx_st_map *m;
   sa_cx_st_kv *e;
@@ -30766,7 +30964,8 @@ static SA_UNUSED int32_t sa_cx_st_idset_add(uint64_t h, uint64_t k) {
     e->dead = 0;
   }
   return 0;
-}
+}|};
+    {|
 /* globals keyed by byte string */
 typedef struct {
   char *k;
@@ -30774,11 +30973,16 @@ typedef struct {
   uint64_t v;
   char *bv;
   int64_t bvlen;
-} sa_cx_st_global;
-static sa_cx_st_global *sa_cx_st_globals_u64 SA_UNUSED;
-static uint64_t sa_cx_st_globals_u64_n SA_UNUSED;
-static sa_cx_st_global *sa_cx_st_globals_bytes SA_UNUSED;
-static uint64_t sa_cx_st_globals_bytes_n SA_UNUSED;
+} sa_cx_st_global;|};
+    {|
+static sa_cx_st_global *sa_cx_st_globals_u64 SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_st_globals_u64_n SA_UNUSED;|};
+    {|
+static sa_cx_st_global *sa_cx_st_globals_bytes SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_st_globals_bytes_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_st_global *sa_cx_st_global_find(
     sa_cx_st_global *tab, uint64_t tn, sa_cx_st_slice key) {
   uint64_t i;
@@ -30787,7 +30991,8 @@ static SA_UNUSED sa_cx_st_global *sa_cx_st_global_find(
         (key.n == 0 || memcmp(tab[i].k, key.p, (size_t)key.n) == 0))
       return &tab[i];
   return (sa_cx_st_global *)0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_st_global *sa_cx_st_global_ensure(
     sa_cx_st_global **tab, uint64_t *tn, sa_cx_st_slice key) {
   sa_cx_st_global *g = sa_cx_st_global_find(*tab, *tn, key);
@@ -30802,7 +31007,8 @@ static SA_UNUSED sa_cx_st_global *sa_cx_st_global_ensure(
   g->bv = (char *)0;
   g->bvlen = 0;
   return g;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_global_u64_add(void *k, int64_t klen,
                                                  uint64_t delta, void *out) {
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
@@ -30814,7 +31020,8 @@ static SA_UNUSED int32_t sa_cx_st_global_u64_add(void *k, int64_t klen,
   g->v += delta;
   sa_cx_slot64(out, g->v);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_global_u64_set(void *k, int64_t klen,
                                                  uint64_t v) {
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
@@ -30824,7 +31031,8 @@ static SA_UNUSED int32_t sa_cx_st_global_u64_set(void *k, int64_t klen,
                              &sa_cx_st_globals_u64_n, key);
   g->v = v;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_global_u64_set_once(void *k, int64_t klen,
                                                       uint64_t v, void *out) {
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
@@ -30842,7 +31050,8 @@ static SA_UNUSED int32_t sa_cx_st_global_u64_set_once(void *k, int64_t klen,
     sa_cx_slot64(out, 0);
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_global_u64_get(void *k, int64_t klen,
                                                  void *out) {
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
@@ -30857,7 +31066,8 @@ static SA_UNUSED int32_t sa_cx_st_global_u64_get(void *k, int64_t klen,
   }
   sa_cx_slot64(out, g->v);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_global_bytes_set(void *k, int64_t klen,
                                                    void *v, int64_t vlen) {
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
@@ -30872,7 +31082,8 @@ static SA_UNUSED int32_t sa_cx_st_global_bytes_set(void *k, int64_t klen,
   if (val.n) memcpy(g->bv, val.p, (size_t)val.n);
   g->bvlen = val.n;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_st_global_bytes_get(void *k, int64_t klen,
                                                    void *out, int64_t cap,
                                                    void *olen) {
@@ -30887,7 +31098,8 @@ static SA_UNUSED int32_t sa_cx_st_global_bytes_get(void *k, int64_t klen,
     return 3;
   }
   return sa_cx_st_copy_out(g->bv, g->bvlen, out, cap, olen);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
   int overflow;
   if (op == 0) {
@@ -30911,7 +31123,7 @@ static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
   if (op == 1) return (int64_t)((uint64_t)a - (uint64_t)b);
   return (int64_t)((uint64_t)a * (uint64_t)b);
 }
-|};
+|} ];
   if env_present then emit {|/* F-class env/os whole-family core helpers (muse 61117 order 5):
    all 32 env/os names mirrored from lib/interp.ml.  The
    interpreter env_overrides table layers over the real environ:
@@ -54230,7 +54442,14 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
    | None -> ());
   close_seg79 Bk_main false "main" [ "main" ] false true;
   (Buffer.contents buf, List.rev !blocks79,
-   List.rev !families83)
+   List.rev !families83, List.rev !piece_groups86)
+
+let emit_c_full_blocks_families (m : module_)
+    : string * block_entry list * family_span list =
+  let (text, blocks, families, _) =
+    emit_c_full_blocks_pieces m
+  in
+  (text, blocks, families)
 
 let emit_c_full_blocks (m : module_) : string * block_entry list =
   let (text, blocks, _) = emit_c_full_blocks_families m in
@@ -55402,13 +55621,25 @@ type bl_analysis = {
   bla_span_missing : int;
   bla_span_from_family : int;
   bla_span_fallback : int;
+  (* segment86 (98753): the span counters above total
+     family-aligned and piece-group entries;
+     [bla_span_piece_covered] is the piece-group part
+     of [bla_span_covered], [bla_span_from_source]
+     totals entries whose span is read from the source
+     registration (family + piece group) and
+     [bla_span_piece_from_source] is its piece-group
+     part (0 while piece groups are shadow only) *)
+  bla_span_piece_covered : int;
+  bla_span_from_source : int;
+  bla_span_piece_from_source : int;
   bla_span_examples : string list;
   (* (chunk_start, source_lo, source_hi) for entries
      whose emission segment reads the source span *)
   bla_span_map : (int * int * int) list;
 }
 
-let blocklist_analyze_families ~extra_roots (text : string)
+let blocklist_analyze_families ~extra_roots
+    ?(piece_groups : piece_group list = []) (text : string)
     (blocks : block_entry list)
     (families : family_span list) : bl_analysis =
   let n = String.length text in
@@ -55455,6 +55686,9 @@ let blocklist_analyze_families ~extra_roots (text : string)
   let span_missing = ref 0 in
   let span_from_family = ref 0 in
   let span_fallback = ref 0 in
+  let span_piece_covered = ref 0 in
+  let span_from_source = ref 0 in
+  let span_piece_from_source = ref 0 in
   let span_examples = ref [] in
   let span_map = ref [] in
   let coarse_chunks = ref 0 in
@@ -55578,14 +55812,38 @@ let blocklist_analyze_families ~extra_roots (text : string)
            let fam_home =
              family_aligned_home text families pos entry
            in
-           (* segment85 shadow: source piece span vs
-              classifier chunk span for this aligned
-              entry; verdict spans unchanged while
-              shadow only *)
-           let span_source =
+           (* segment85 shadow + segment86 extension:
+              source piece span vs classifier chunk span
+              for this entry, when it is family-aligned
+              or its first non-whitespace byte lies in a
+              standalone piece group; verdict spans
+              unchanged for piece-group entries while
+              [piece_cut] is false (shadow only) *)
+           let piece_cut = false in
+           let span_home =
              match fam_home with
-             | None -> None
              | Some f ->
+                 Some
+                   ( f.fs_decl.fam_name, f.fs_pieces,
+                     f.fs_ws_prefix, true )
+             | None ->
+                 (match
+                    List.find_opt
+                      (fun g ->
+                         pos >= g.pg_start
+                         && pos < g.pg_stop)
+                      piece_groups
+                  with
+                  | Some g ->
+                      Some
+                        ( g.pg_name, g.pg_pieces,
+                          g.pg_ws_prefix, false )
+                  | None -> None)
+           in
+           let span_source =
+             match span_home with
+             | None -> `No_home
+             | Some (label, pieces, ws_prefix, is_family) ->
                  let rec find first = function
                    | [] -> None
                    | p :: rest ->
@@ -55594,20 +55852,21 @@ let blocklist_analyze_families ~extra_roots (text : string)
                        then Some (first, p)
                        else find false rest
                  in
-                 (match find true f.fs_pieces with
+                 (match find true pieces with
                   | None ->
                       incr span_missing;
                       if List.length !span_examples < 5 then
                         span_examples :=
                           Printf.sprintf "%s:%s:no-piece"
-                            f.fs_decl.fam_name entry.bname
+                            label entry.bname
                           :: !span_examples;
-                      None
+                      `Missing is_family
                   | Some (first, p) ->
                       incr span_covered;
+                      if not is_family then
+                        incr span_piece_covered;
                       let lo =
-                        if first then
-                          p.fp_start - f.fs_ws_prefix
+                        if first then p.fp_start - ws_prefix
                         else p.fp_start
                       in
                       let hi = p.fp_core_stop in
@@ -55635,7 +55894,7 @@ let blocklist_analyze_families ~extra_roots (text : string)
                           span_examples :=
                             Printf.sprintf
                               "%s:%s:ws-diff:[%d,%d)!=[%d,%d)"
-                              f.fs_decl.fam_name entry.bname
+                              label entry.bname
                               lo hi c.sc_start c.sc_stop
                             :: !span_examples
                       end
@@ -55645,29 +55904,37 @@ let blocklist_analyze_families ~extra_roots (text : string)
                           span_examples :=
                             Printf.sprintf
                               "%s:%s:mismatch:[%d,%d)!=[%d,%d)"
-                              f.fs_decl.fam_name entry.bname
+                              label entry.bname
                               lo hi c.sc_start c.sc_stop
                             :: !span_examples
                       end;
-                      Some (lo, hi))
+                      `Source (is_family, lo, hi))
            in
-           (* segment85 cut: a family-aligned entry's
-              verdict-unit span, fine-entry span and
-              emission segment read the source piece
+           (* segment85 cut + segment86 extension: an
+              entry with a source piece registration
+              reads its verdict-unit span, fine-entry
+              span and emission segment from that
               registration, guarded per entry: only an
               exact source/chunk span match is taken
               from the source; ws-diff, mismatch or a
               missing piece keeps the classifier chunk
               span and is counted -- a stale piece split
               falls back, never silently mis-cuts.
-              Shadow dual before the cut: span_exact =
-              span_covered (1274 shapes, 38095 corpus),
-              ws_diff/mismatch/missing all zero. *)
+              Family entries cut at segment85 (shadow
+              dual: span_exact = span_covered, 1274
+              shapes / 38095 corpus, zero diff);
+              piece-group entries cut only once
+              [piece_cut] is set after their own shadow
+              dual.  Entries with no home keep the
+              classifier span. *)
            let (unit_lo, unit_hi) =
-             match (fam_home, span_source) with
-             | Some _, Some (lo, hi)
-               when lo = c.sc_start && hi = c.sc_stop ->
-                 incr span_from_family;
+             match span_source with
+             | `Source (is_family, lo, hi)
+               when lo = c.sc_start && hi = c.sc_stop
+                    && (is_family || piece_cut) ->
+                 incr span_from_source;
+                 if is_family then incr span_from_family
+                 else incr span_piece_from_source;
                  span_map :=
                    (c.sc_start, lo, hi) :: !span_map;
                  (match !fine_entries with
@@ -55677,10 +55944,15 @@ let blocklist_analyze_families ~extra_roots (text : string)
                         :: rest
                   | [] -> ());
                  (lo, hi)
-             | Some _, _ ->
+             | `Source (is_family, _, _)
+               when is_family || piece_cut ->
                  incr span_fallback;
                  (entry.bstart, entry.bstop)
-             | None, _ -> (entry.bstart, entry.bstop)
+             | `Missing is_family
+               when is_family || piece_cut ->
+                 incr span_fallback;
+                 (entry.bstart, entry.bstop)
+             | _ -> (entry.bstart, entry.bstop)
            in
            (* segment84 cut: a family-aligned entry's
               verdict-unit reference list reads the
@@ -56049,6 +56321,9 @@ let blocklist_analyze_families ~extra_roots (text : string)
     bla_span_missing = !span_missing;
     bla_span_from_family = !span_from_family;
     bla_span_fallback = !span_fallback;
+    bla_span_piece_covered = !span_piece_covered;
+    bla_span_from_source = !span_from_source;
+    bla_span_piece_from_source = !span_piece_from_source;
     bla_span_examples = List.rev !span_examples;
     bla_span_map = List.rev !span_map }
 
@@ -56386,12 +56661,14 @@ let collision_measure ~extra_roots (text : string)
     col_retained_bytes = r_bytes;
     col_examples = examples }
 
-let blocklist_dual_families ~extra_roots (text : string)
+let blocklist_dual_families ~extra_roots
+    ?(piece_groups : piece_group list = []) (text : string)
     (blocks : block_entry list)
     (families : family_span list) : dual_result =
   let n = String.length text in
   let a =
-    blocklist_analyze_families ~extra_roots text blocks families
+    blocklist_analyze_families ~extra_roots ~piece_groups
+      text blocks families
   in
   let chunks = a.bla_chunks in
   let reachable = a.bla_text_reachable in
@@ -56567,7 +56844,10 @@ let blocklist_dual_families ~extra_roots (text : string)
        \"span_covered\":%d,\"span_exact\":%d,\
        \"span_ws_diff\":%d,\"span_mismatch\":%d,\
        \"span_missing\":%d,\"span_from_family\":%d,\
-       \"span_fallback\":%d,\"span_examples\":[%s],\
+       \"span_fallback\":%d,\"span_piece_covered\":%d,\
+       \"span_from_source\":%d,\
+       \"span_piece_from_source\":%d,\
+       \"span_examples\":[%s],\
        \"ref_examples\":[%s],\
        \"fam_examples\":[%s]}"
       n (List.length blocks) (Array.length units)
@@ -56608,7 +56888,8 @@ let blocklist_dual_families ~extra_roots (text : string)
       a.bla_ref_fallback a.bla_span_covered a.bla_span_exact
       a.bla_span_ws_diff a.bla_span_mismatch
       a.bla_span_missing a.bla_span_from_family
-      a.bla_span_fallback
+      a.bla_span_fallback a.bla_span_piece_covered
+      a.bla_span_from_source a.bla_span_piece_from_source
       (String.concat ","
          (List.map (Printf.sprintf "%S") a.bla_span_examples))
       (String.concat ","
@@ -56634,12 +56915,14 @@ let blocklist_dual ~extra_roots (text : string)
    take their block's verdict), replicating the text
    verdict's trailing-newline attachment byte for byte. *)
 let shrink_c_blocklist_map_fine_families ~extra_roots
+    ?(piece_groups : piece_group list = [])
     (text : string) (blocks : block_entry list)
     (families : family_span list)
     : string * (int * int * int) list * block_entry list
       * family_result =
   let a =
-    blocklist_analyze_families ~extra_roots text blocks families
+    blocklist_analyze_families ~extra_roots ~piece_groups
+      text blocks families
   in
   let fine_by_start : (int, int) Hashtbl.t = Hashtbl.create 64 in
   let chunk_by_start : (int, int) Hashtbl.t = Hashtbl.create 1024 in
@@ -57117,12 +57400,13 @@ type constpool_dual_result = {
 
 (* shadow dual on the canonical scope: the block-list
    shrunk text, text-method pool vs list-method pool *)
-let constpool_dual_families ~extra_roots (text : string)
+let constpool_dual_families ~extra_roots
+    ?(piece_groups : piece_group list = []) (text : string)
     (blocks : block_entry list)
     (families : family_span list) : constpool_dual_result =
   let (shrunk, map, fine, fam) =
-    shrink_c_blocklist_map_fine_families ~extra_roots text
-      blocks families
+    shrink_c_blocklist_map_fine_families ~extra_roots
+      ~piece_groups text blocks families
   in
   let by_text =
     constpool_gen ~classify:(fun _ _ -> `Fine) shrunk
@@ -57154,7 +57438,9 @@ let constpool_dual ~extra_roots (text : string)
   constpool_dual_families ~extra_roots text blocks []
 
 let emit_c_opt ~shrink ~constpool (m : module_) : string =
-  let (text, blocks, families) = emit_c_full_blocks_families m in
+  let (text, blocks, families, piece_groups) =
+    emit_c_full_blocks_pieces m
+  in
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -57174,13 +57460,15 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
   (match Sys.getenv_opt "SA_EMIT_C_BLOCKLIST_REPORT" with
    | Some path when path <> "" ->
        let dr =
-         blocklist_dual_families ~extra_roots text blocks families
+         blocklist_dual_families ~extra_roots ~piece_groups
+           text blocks families
        in
        (* segment81: constpool shadow dual merged into
           the report line; read-only, canonical scope
           (block-list shrunk text) in every mode *)
        let cp =
-         constpool_dual_families ~extra_roots text blocks families
+         constpool_dual_families ~extra_roots ~piece_groups
+           text blocks families
        in
        let st = cp.cpd_stats in
        let json =
@@ -57227,15 +57515,15 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
           ( [ (0, 0, String.length text) ],
             (if constpool then
                let a =
-                 blocklist_analyze_families ~extra_roots text
-                   blocks families
+                 blocklist_analyze_families ~extra_roots
+                   ~piece_groups text blocks families
                in
                (a.bla_fine_entries, a.bla_family.fr_aligned_starts)
              else ([], []))) )
     else
       let (shrunk, map, fine, fam) =
-        shrink_c_blocklist_map_fine_families ~extra_roots text
-          blocks families
+        shrink_c_blocklist_map_fine_families ~extra_roots
+          ~piece_groups text blocks families
       in
       (shrunk, Some (map, (fine, fam.fr_aligned_starts)))
   in
