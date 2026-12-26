@@ -152,6 +152,7 @@ type fnctx = {
   modify_inline : bool;
   tick_dec_mem : bool;
   word_copy : bool;
+  exn_check : bool;
   (* slot cache: SA register whose current value is known to be in
      rax (write-through: slots always hold the value too).
      Invalidated at labels (join points) and after calls that do
@@ -2098,7 +2099,7 @@ let move_elide (fsig : func_sig) (insts : instruction array) lo hi =
   done;
   if !changed then Some (!arr, 0, Array.length !arr) else None
 
-let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~alloc_st_mode ~pure_callees m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -2938,7 +2939,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
     end
   end;
   let ctx =
-    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; tick_dec_mem; word_copy; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; tick_dec_mem; word_copy; exn_check; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -3117,6 +3118,32 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
                  | _ -> false))
        | _ -> false)
     in
+    let exn_fused =
+      ctx.exn_check && !i + 3 < hi &&
+      (match (insts.(!i).body, insts.(!i + 1).body,
+              insts.(!i + 2).body, insts.(!i + 3).body) with
+       | (Load { dst = flag; base; offset = 24L; ty = I64;
+                 is_take = false },
+          Br { cond; then_label = lex; else_label = lok },
+          Label lex2,
+          (Jmp _ | Return _))
+         when cond = flag && lex = lex2 && lex <> lok
+              && base <> flag
+              && not (Hashtbl.mem ctx.fallible_regs base)
+              && (match Hashtbl.find_opt reg_info flag with
+                  | Some info ->
+                      info.defs = 1 && info.uses = 0
+                      && info.br_uses = 1
+                  | None -> false) ->
+           branch_merge_pins ctx;
+           load_op ctx "rax" (Reg base);
+           emit ctx "    cmp qword ptr [rax + 24], 0";
+           emit_cond_jump "e" lok lex (!i + 2);
+           ctx.rax_cache <- None;
+           i := !i + 2;
+           true
+       | _ -> false)
+    in
     let tick_fused =
       ctx.tick_dec_mem && !i + 5 < hi &&
       (match (insts.(!i).body, insts.(!i + 1).body,
@@ -3155,7 +3182,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
        | _ -> false)
     in
     let fused =
-      word_copy_fused || tick_fused ||
+      word_copy_fused || exn_fused || tick_fused ||
       (match inst.body with
       | Op { dst; op; a; b = Some bv; _ }
         when is_int_compare op
@@ -141771,6 +141798,21 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?dce m =
     | Some "0" -> false
     | _ -> true
   in
+  (* Exn-check fusion (komodo size line, 2026-12-26 audit:
+     210,886 sites, 2,943,895B gross): frontend check_exn shape
+     flag=load bounce+24 / br flag -> EXN,OK / EXN: jmp|return.
+     flag is dead after the br (defs=1 uses=0 br_uses=1), so the
+     load+slot-copy+test (4+3+3B strip) fuse to cmp qword
+     [base+24],0 (5B) + je OK, falling through to the EXN tail
+     which emits normally.  cmp reads the full word, so any
+     nonzero flag raises exactly as the load/test did; flags are
+     consumed by the je and no SA value carries them.
+     SA_EXN_CHECK=0 restores the plain sequence for A/B. *)
+  let exn_check =
+    match Sys.getenv_opt "SA_EXN_CHECK" with
+    | Some "0" -> false
+    | _ -> true
+  in
   let alloc_st_mode =
     match Sys.getenv_opt "SA_NO_ALLOC_ST_INLINE" with
     | Some v when v <> "0" -> Alloc_st_off
@@ -142324,7 +142366,7 @@ sa_memmove_rcx:
              Sys.getenv_opt "SA_RET_VOID" <> Some "0"
              && fsig.fkind = Normal && fsig.return_ty = Sa_types.Void
              && not fsig.return_fallible && fsig.fname <> "main";
-           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~alloc_st_mode ~pure_callees m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
              (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
              let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in

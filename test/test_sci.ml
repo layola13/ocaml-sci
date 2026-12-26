@@ -22622,6 +22622,69 @@ let test_word_copy () =
      Unix.putenv "SA_NO_INLINE" "0";
      report "word-copy asm" false (Printexc.to_string e))
 
+let test_exn_check () =
+  let src =
+    prog
+      ("@check_ret(bounce: i64) -> i64:\nL_ENTRY:\n    flag = load bounce+24 as i64\n    br flag -> L_EXN, L_OK\nL_EXN:\n    return 1\nL_OK:\n    return 0\n"
+       ^ "@check_jmp(bounce: i64) -> i64:\nL_ENTRY:\n    flag = load bounce+24 as i64\n    br flag -> L_EXN, L_OK\nL_EXN:\n    jmp L_HANDLER\nL_OK:\n    return 0\nL_HANDLER:\n    return 2\n"
+       ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    buf = alloc 256\n    store buf+24, 0 as i64\n    r = call @check_ret(buf)\n    store buf+24, 7 as i64\n    r2 = call @check_ret(buf)\n    r3 = call @check_jmp(buf)\n    store buf+24, 0 as i64\n    r4 = call @check_jmp(buf)\n    ok1 = eq r, 0\n    ok2 = eq r2, 1\n    ok3 = eq r3, 2\n    ok4 = eq r4, 0\n    ok = and ok1, ok2\n    ok = and ok, ok3\n    ok = and ok, ok4\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    return 1\n")
+  in
+  expect_run "exn-check interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "exn-check asm text"
+       (Util.contains asm "cmp qword ptr ["
+        && Util.contains asm "+ 24], 0")
+       "cmp-mem exn check not emitted";
+     Unix.putenv "SA_EXN_CHECK" "0";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_EXN_CHECK" "";
+     report "exn-check SA_EXN_CHECK=0"
+       (not (Util.contains asm_off "+ 24], 0"))
+       "SA_EXN_CHECK=0 did not restore plain sequence";
+     (* live flag: returned after the check, must not fuse *)
+     let live_src =
+       prog
+         ("@check_live(bounce: i64) -> i64:\nL_ENTRY:\n    flag = load bounce+24 as i64\n    br flag -> L_EXN, L_OK\nL_EXN:\n    return flag\nL_OK:\n    return flag\n"
+          ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    buf = alloc 256\n    store buf+24, 5 as i64\n    r = call @check_live(buf)\n    ok = eq r, 5\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    return 1\n")
+     in
+     let lm = Compile.load_source ~filename:"<test>" live_src in
+     ignore (Compile.verify lm);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let lasm = Emit_asm.emit_asm lm in
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "exn-check live flag not fused"
+       (not (Util.contains lasm "+ 24], 0"))
+       "live flag fused";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_exn_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "exn.s" in
+     let opath = Filename.concat dir "exn.o" in
+     let bpath = Filename.concat dir "exn" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "exn-check asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_EXN_CHECK" "";
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "exn-check asm" false (Printexc.to_string e))
+
 let test_alloc_free_slim () =
   let src =
     prog
@@ -38761,6 +38824,7 @@ let () =
   test_alloc_bump_inline ();
   test_tick_dec_mem ();
   test_word_copy ();
+  test_exn_check ();
   test_alloc_free_slim ();
   test_wide_compare ();
   test_wide_scan ();
