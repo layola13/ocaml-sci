@@ -34576,6 +34576,27 @@ let exn_throw =
   | Some "0" -> false
   | _ -> true
 
+(* exn-catch-helper (js71 audit, A/B default off;
+   SA_JS_EXN_CATCH=1 enables): the js69 dispatch catch
+   [catch(e){if(e!==$X)throw e;$p=0}] (2,138 sites on
+   the js70 connect 3,323,797 B) ->
+   [catch(e){$p=$A(e)}] with prepended
+   [function $A(e){if(e!==$X)throw e;return 0}].
+   Semantics identical: sentinel returns 0 into [$p],
+   every other thrown value (incl. falsy host throws)
+   rethrows unchanged; the helper runs only on the
+   exception path, normal dispatch is untouched.
+   Measured on js70 connect ($A picked from the unused
+   $<letter> pool by text sim, brotli-best): raw
+   -29,890 B / gzip9 -1,189 B / brotli11 -201 B,
+   three口径-negative.
+   Guard: [$A] already used in body or runtime aborts
+   to the long catch form. *)
+let exn_catch =
+  match Sys.getenv_opt "SA_JS_EXN_CATCH" with
+  | Some "1" -> true
+  | _ -> false
+
 let exn_throw_body body =
   if not exn_throw then body
   else begin
@@ -34592,7 +34613,8 @@ let exn_throw_body body =
       contains "`" body
       || List.exists
            (fun sub -> contains sub runtime || contains sub body)
-           [ "eval("; "new Function"; "globalThis["; "$E"; "$X" ]
+           ([ "eval("; "new Function"; "globalThis["; "$E"; "$X" ]
+            @ if exn_catch then [ "$A" ] else [])
       || List.exists
            (fun sub -> contains sub body)
            [ "try{"; "catch"; "while(" ]
@@ -34633,7 +34655,10 @@ let exn_throw_body body =
           if !j < n && body.[!j] = '\n' then incr j;
           if !j < n && body.[!j] = '}' then begin
             Buffer.add_string out
-              "default:$z($p)}}catch(e){if(e!==$X)throw e;$p=0}";
+              (if exn_catch then
+                 "default:$z($p)}}catch(e){$p=$A(e)}"
+               else
+                 "default:$z($p)}}catch(e){if(e!==$X)throw e;$p=0}");
             i := !j + 1;
             incr defaults;
             prev_sig := '}'
@@ -34739,6 +34764,9 @@ let exn_throw_body body =
       then body
       else
         "const $X={};function $E(x){if($L1(x))throw $X}"
+        ^ (if exn_catch then
+             "function $A(e){if(e!==$X)throw e;return 0}"
+           else "")
         ^ Buffer.contents out
     end
   end
