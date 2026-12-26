@@ -32453,8 +32453,10 @@ let true_bang0 =
   | Some "0" -> false
   | _ -> true
 
-(* semi-brace-rest (js57 audit, A/B opt-in
-   SA_JS_SEMI_BRACE=1): remaining [;}] -> [}] (312 sites
+(* semi-brace-rest (js57 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 both modes;
+   SA_JS_SEMI_BRACE=0 disables): remaining [;}] -> [}] (312 sites
    on connect after break-semi/default-semi, nearly all
    [return X;}]; dropping the semicolon before [}] is
    pure ASI).  Simulated on the js56 connect
@@ -32480,8 +32482,8 @@ let true_bang0 =
    dynamic surface/template/regex shape aborts. *)
 let semi_brace =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let comma_break_body body =
   if
