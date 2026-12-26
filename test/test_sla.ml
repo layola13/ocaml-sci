@@ -548,7 +548,53 @@ let test_frontend () =
     "BorrowConflict";
   expect_run "distinct constant-index andmut places"
     "fn main() -> i32 { let a = [1, 2]; let p = &mut a[0]; let q = &mut a[1]; *p = 3; *q = 4; return *p + *q; }"
-    7
+    7;
+  (* &mut unified rule (2026-12-26, user): &mut is a parameter
+     only and must not escape the call; direct or wrapped
+     (struct/generic/container) return of a mutable borrow is
+     rejected, never silently downgraded.  These lock the
+     escape rejections that already existed in lowering. *)
+  expect_run "andmut let annotation stays local"
+    "fn main() -> i32 { let x = 40; let r: &mut i32 = &mut x; \
+     *r = *r + 2; return *r; }"
+    42;
+  expect_sla_error "reject andmut direct return"
+    "fn f(r: &mut i32) -> &mut i32 { return r; } \
+     fn main() -> i32 { let x = 1; let s = f(&mut x); return *s; }"
+    "references cannot be returned";
+  expect_sla_error "reject andmut downgrade return"
+    "fn f(r: &mut i32) -> &i32 { return &*r; } \
+     fn main() -> i32 { let x = 1; return *f(&mut x); }"
+    "references cannot be returned";
+  expect_sla_error "reject andmut generic return"
+    "fn id<T>(v: T) -> T { return v; } \
+     fn main() -> i32 { let x = 1; let s = id(&mut x); return *s; }"
+    "references cannot be returned";
+  expect_sla_error "reject andmut struct field"
+    "struct S { r: &mut i32 } \
+     fn main() -> i32 { let x = 1; let s = S { r: &mut x }; \
+     return *s.r; }"
+    "cannot be struct/enum fields";
+  expect_sla_error "reject andmut enum field"
+    "enum E { V(&mut i32), N } \
+     fn main() -> i32 { let x = 1; let e = E::V(&mut x); return 0; }"
+    "cannot be struct/enum fields";
+  expect_sla_error "reject andmut option return"
+    "fn f(r: &mut i32) -> Option<&mut i32> { return Some(r); } \
+     fn main() -> i32 { let x = 1; let o = f(&mut x); return 0; }"
+    "cannot be struct/enum fields";
+  expect_sla_error "reject andmut result return"
+    "fn f(r: &mut i32) -> Result<&mut i32, i32> { return Ok(r); } \
+     fn main() -> i32 { let x = 1; let o = f(&mut x); return 0; }"
+    "cannot be struct/enum fields";
+  expect_sla_error "reject andmut vec store"
+    "fn main() -> i32 { let x = 1; let v: Vec<&mut i32> = Vec::new(); \
+     v.push(&mut x); return *v[0]; }"
+    "Vec of references";
+  expect_sla_error "reject andmut box store"
+    "fn main() -> i32 { let x = 1; let b = Box::new(&mut x); \
+     return **b; }"
+    "Box<&i32>"
 
 (* ------------------------------------------------------------------ *)
 (* Unit 4: @import resolution and format println                      *)
