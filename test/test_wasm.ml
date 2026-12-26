@@ -2056,5 +2056,54 @@ L_NO:
      ^ "console.log(rc+':'+rs.length+':'+rs[0].status+':'"
      ^ "+JSON.stringify(rs[0].body))")
     "42:1:200:\"data: first\\n\\n\"";
+  (* Cluster 16: glue slimming -- default-host faces only for
+     externs the module imports. *)
+  let glue_has glue sub =
+    let n = String.length glue and m = String.length sub in
+    let rec go i = i + m <= n
+      && (String.sub glue i m = sub || go (i + 1)) in
+    m = 0 || go 0 in
+  let glue_of src = Emit_wasm.emit_glue (Flattener.parse_string src) in
+  let g0 = glue_of {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|} in
+  report "glue slim no-extern drops default host"
+    (String.length g0 < 6000
+     && not (glue_has g0 "saDefaultHost")
+     && not (glue_has g0 "saSha256")
+     && glue_has g0 "defaultHostExterns = []")
+    (Printf.sprintf "glue %d bytes" (String.length g0));
+  let g1 = glue_of {|
+@const ABS = utf8:"/a/b"
+@extern npm_isabs(&p: ptr, p_len: u64) -> u32
+@main() -> i32:
+L_ENTRY:
+    r = call @npm_isabs(&ABS, 4)
+    return r
+|} in
+  report "glue slim npm-only face"
+    (glue_has g1 "npm_isabs:"
+     && not (glue_has g1 "fd_open:")
+     && not (glue_has g1 "sa_http_client_req_send:")
+     && not (glue_has g1 "saSha256")
+     && String.length g1 < 12000)
+    (Printf.sprintf "glue %d bytes" (String.length g1));
+  let g2 = glue_of {|
+@const ALG = utf8:"sha256"
+@extern hash_new(&alg: ptr, alg_len: u64) -> blob_handle
+@extern hash_digest(self: blob_handle) -> blob_handle
+@main() -> i32:
+L_ENTRY:
+    h = call @hash_new(&ALG, 6)
+    d = call @hash_digest(h)
+    return 42
+|} in
+  report "glue slim hash keeps sha256 only"
+    (glue_has g2 "saSha256" && glue_has g2 "hash_digest:"
+     && not (glue_has g2 "fd_open:")
+     && not (glue_has g2 "npm_totalmem:"))
+    (Printf.sprintf "glue %d bytes" (String.length g2));
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
