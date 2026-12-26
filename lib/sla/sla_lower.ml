@@ -2405,11 +2405,34 @@ let mark_string_moved ctx name reg how =
    later arm, and intersect the arm states at the join; a
    diverging arm (return/panic) does not reach the join and
    drops out of the merge. *)
-let moved_snapshot ctx = Hashtbl.copy ctx.str_moved
+(* Branch snapshots are read-only (restore/merge only
+   iter/fold/mem/find_opt them), so an empty table snapshots
+   to a shared empty sentinel instead of a full-capacity
+   Hashtbl.copy (bucket array sized by the function's peak,
+   clear never shrinks it); restoring an empty snapshot onto
+   an already-empty table skips the clear+iter.  One sentinel
+   per concrete table type (value restriction); the sentinels
+   must never be mutated. *)
+let empty_str_pair_tbl : (string, string * string) Hashtbl.t =
+  Hashtbl.create 1
 
-let moved_restore ctx snap =
-  Hashtbl.clear ctx.str_moved;
-  Hashtbl.iter (Hashtbl.replace ctx.str_moved) snap
+let empty_str_tbl : (string, string) Hashtbl.t = Hashtbl.create 1
+
+let empty_pair_unit_tbl : (string * string, unit) Hashtbl.t =
+  Hashtbl.create 1
+
+let snapshot_table empty tbl =
+  if Hashtbl.length tbl = 0 then empty else Hashtbl.copy tbl
+
+let restore_table dst snap =
+  if Hashtbl.length snap = 0 && Hashtbl.length dst = 0 then ()
+  else (
+    Hashtbl.clear dst;
+    Hashtbl.iter (Hashtbl.replace dst) snap)
+
+let moved_snapshot ctx = snapshot_table empty_str_pair_tbl ctx.str_moved
+
+let moved_restore ctx snap = restore_table ctx.str_moved snap
 
 let moved_merge ctx pre arms =
   (* [arms]: (state, diverges) per arm that was lowered.
@@ -2810,17 +2833,14 @@ and check_field_read ctx _env (e : expr) =
   | _ -> ()
 
 and place_snapshot ctx =
-  ( Hashtbl.copy ctx.place_moved,
-    Hashtbl.copy ctx.view_invalidated,
-    Hashtbl.copy ctx.pair_writeback )
+  ( snapshot_table empty_str_tbl ctx.place_moved,
+    snapshot_table empty_pair_unit_tbl ctx.view_invalidated,
+    snapshot_table empty_str_pair_tbl ctx.pair_writeback )
 
 and place_restore ctx (snap, view_snap, pair_snap) =
-  Hashtbl.clear ctx.place_moved;
-  Hashtbl.iter (Hashtbl.replace ctx.place_moved) snap;
-  Hashtbl.clear ctx.view_invalidated;
-  Hashtbl.iter (Hashtbl.replace ctx.view_invalidated) view_snap;
-  Hashtbl.clear ctx.pair_writeback;
-  Hashtbl.iter (Hashtbl.replace ctx.pair_writeback) pair_snap
+  restore_table ctx.place_moved snap;
+  restore_table ctx.view_invalidated view_snap;
+  restore_table ctx.pair_writeback pair_snap
 
 (* Branch merge for field places: unlike String bindings, a
    field moved on any reaching path counts as moved after the
