@@ -32406,8 +32406,22 @@ let break_semi =
   | Some "0" -> false
   | _ -> true
 
+(* default-semi (js51 audit, A/B default off;
+   SA_JS_DEFAULT_SEMI=1 enables): [default:$z($p);}] ->
+   [default:$z($p)}] (2,138 sites on connect, the dispatch
+   trap tail of every function; dropping the semicolon
+   before [}] is pure ASI, same as break-semi).  On the
+   js50 connect (3,734,064 B) simulated raw -2,138 B /
+   gzip9 -38 B / brotli11 -130 B (it反涨 +362 B on the
+   js49 base, before break-semi landed).  Same guards as
+   comma/break above. *)
+let default_semi =
+  match Sys.getenv_opt "SA_JS_DEFAULT_SEMI" with
+  | Some "1" -> true
+  | _ -> false
+
 let comma_break_body body =
-  if not (comma_space || break_semi) then body
+  if not (comma_space || break_semi || default_semi) then body
   else begin
     let n = String.length body in
     let contains sub s =
@@ -32483,6 +32497,24 @@ let comma_break_body body =
           Buffer.add_char out ',';
           i := !i + 2;
           prev_sig := ','
+        end
+        else if
+          default_semi && c = 'd' && !i + 17 <= n
+          && String.sub body !i 17 = "default:$z($p);\n}"
+          && (not (is_ident !prev_sig)) && !prev_sig <> '.'
+        then begin
+          Buffer.add_string out "default:$z($p)}";
+          i := !i + 17;
+          prev_sig := '}'
+        end
+        else if
+          default_semi && c = 'd' && !i + 16 <= n
+          && String.sub body !i 16 = "default:$z($p);}"
+          && (not (is_ident !prev_sig)) && !prev_sig <> '.'
+        then begin
+          Buffer.add_string out "default:$z($p)}";
+          i := !i + 16;
+          prev_sig := '}'
         end
         else if c = '"' || c = '\'' then begin
           let start = !i in
