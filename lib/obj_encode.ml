@@ -2139,7 +2139,7 @@ let new_state ?(src_len = 0) () =
   { sections = Hashtbl.create 8; sec_order = []; cur = ".text";
     cur_sec = None; cur_no_inst = false;
     text_hint = min 8388608 (src_len / 4);
-    labels = Hashtbl.create (max 256 (min 65536 (src_len / 256)));
+    labels = Hashtbl.create (max 256 (min 524288 (src_len / 256)));
     label_order = [];
     globals = Hashtbl.create 64; weaks = Hashtbl.create 64;
     types = Hashtbl.create 64;
