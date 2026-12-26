@@ -545,6 +545,38 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   alreadyMissing=gone.txt
   modAbort=delete-external-modified modDeleted=mod.txt
   excludedTruncated=2:true lsKeys=0。
+- **跨标签页协调（cluster 44）**：两标签页同授权目录/
+  OPFS 根各持私有 overlay，此前他页 flush 只以冲突
+  形式被发现。`api.fsInstallCrossTab({id?,channel?|
+  channelName?,BroadcastChannel?,locks?,lockName?,
+  requireLock?,autoCheck?,onExternal?,onError?})`
+  加入 BroadcastChannel（缺省 `sa-wasm-fs`，无
+  BroadcastChannel 响亮 throw，Node/非浏览器注入
+  channel/构造器；channel 有 unref 时调用不阻
+  Node 退出）；句柄 `flushExclusive({authorized?,
+  opfs?,force?,confirmDeletes?})` 在 Web Lock
+  （`navigator.locks`，缺省名 `sa-wasm-fs-flush`）
+  内串行 flush 两作用域（OPFS 先行分区 paths，
+  授权 flush 不再代写 OPFS 误标作用域；空作用域
+  不通知），成功后按作用域广播
+  `{type:"sa-wasm-fs-flushed",id,scope,paths}`；
+  `announce(scope,result|paths)` 手工广播锁外
+  flush。接收方忽略自 id 与异类/畸形消息，缺省
+  自动 `fsCheckExternal` 后把 `(message,check)` 交
+  `onExternal`——是否 `fsReloadExternal`（dirty
+  安全）由消费方决定，本面不自动重载/覆盖。无
+  Web Locks 时 `requireLock:true` 响亮拒绝，否则
+  无锁运行且 `stats().unlockedFlushes` 计数披露
+  不冒充独占；接收错误走 `onError`/stats 不崩页；
+  `uninstall()` 摘监听、自建 channel 关闭。面在
+  懒 chunk；实测同 e2e37 形 wasm 2610B 不变、主
+  glue 27531→**27829B**、chunk 61085→**66447B**；
+  test_wasm **231/231**（228 不退化 +3）；Chrome
+  159 真 OPFS+真 BroadcastChannel+真
+  navigator.locks：main=42 flushed=notes/hello.txt
+  locked=1 sent=1 scope=opfs paths=notes/hello.txt
+  external=notes/hello.txt received=1 checks=1
+  reloaded=notes/hello.txt back=hello-web lsKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

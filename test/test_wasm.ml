@@ -5225,6 +5225,140 @@ L_ENTRY:
      ^ "+cap0.attentionTruncated+','"
      ^ "+cap0.attentionTotal+','+bad.join('|'))")
     "3,4,4,0,keep.txt,aaa.txt|bbb.txt,keep.txt|old,2,2,4,2,0,4,4,true|true|true";
+  (* Cluster 44: cross-tab coordination.  Two tabs share
+     one authorized dir; tab A flushExclusive under a Web
+     Lock announces on BroadcastChannel, tab B auto-checks
+     external changes and reloads dirty-safe.  Missing
+     BroadcastChannel / requireLock without locks are
+     loud; unlocked fallback is counted, not claimed. *)
+  let xt44_src = {|
+@const PK = utf8:"keep.txt"
+@const LONG = utf8:"back-long"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@write_keep_long() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&PK, 8, &LONG, 9)
+    return st
+|} in
+  let fake_bc_js =
+    "const bus={subs:new Set()};"
+    ^ "class FakeBC{constructor(n){this.name=n;"
+    ^ "this._ls=new Set();bus.subs.add(this)}"
+    ^ "postMessage(m){for(const o of bus.subs)"
+    ^ "if(o!==this&&o.name===this.name)"
+    ^ "for(const f of o._ls)"
+    ^ "queueMicrotask(()=>f({data:m}))}"
+    ^ "addEventListener(t,f){this._ls.add(f)}"
+    ^ "removeEventListener(t,f){this._ls.delete(f)}"
+    ^ "close(){bus.subs.delete(this)}}"
+    ^ "const tick=()=>new Promise(r=>setTimeout(r,20));"
+  in
+  check_glue "xt44 cross-tab announce auto-check reload"
+    xt44_src
+    (shim_js ^ fake_handle_js ^ fake_bc_js
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const mk=async(root)=>{"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:root,"
+     ^ "indexedDB:mkIdb()});"
+     ^ "await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir});return api};"
+     ^ "const api1=await mk('xt44a');"
+     ^ "const api2=await mk('xt44b');"
+     ^ "let got=null;"
+     ^ "const ct2=await api2.fsInstallCrossTab("
+     ^ "{id:'tab-b',BroadcastChannel:FakeBC,"
+     ^ "onExternal:(m,c)=>{got={m,c}}});"
+     ^ "const lockNames=[];"
+     ^ "let chain=Promise.resolve();"
+     ^ "const locks={request:(n,cb)=>{lockNames.push(n);"
+     ^ "const run=chain.then(cb);"
+     ^ "chain=run.catch(()=>{});return run}};"
+     ^ "const ct1=await api1.fsInstallCrossTab("
+     ^ "{id:'tab-a',BroadcastChannel:FakeBC,locks});"
+     ^ "api1.instance.exports.write_keep_long();"
+     ^ "const res=await ct1.flushExclusive();"
+     ^ "await tick();"
+     ^ "const rl=await api2.fsReloadExternal({});"
+     ^ "const ov=await api2.fsOverlayFiles("
+     ^ "{paths:['keep.txt']});"
+     ^ "console.log(res.authorized.map(e=>e.path).join('|')+','"
+     ^ "+lockNames.join('|')+','"
+     ^ "+ct1.stats().lockedFlushes+','"
+     ^ "+ct1.stats().sent+','+ct1.stats().received+','"
+     ^ "+got.m.scope+','+got.m.paths.join('|')+','"
+     ^ "+got.c.externalChanges.map(x=>x.path).join('|')"
+     ^ "+','+ct2.stats().received+','"
+     ^ "+ct2.stats().checks+','"
+     ^ "+rl.reloaded.map(r=>r.path).join('|')+','"
+     ^ "+new TextDecoder().decode(ov['keep.txt']))")
+    "keep.txt,sa-wasm-fs-flush,1,1,0,authorized,keep.txt,keep.txt,1,1,keep.txt,back-long";
+  check_glue "xt44 missing channel require-lock unlocked"
+    xt44_src
+    (shim_js ^ fake_handle_js ^ fake_bc_js
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'xt44c',"
+     ^ "indexedDB:mkIdb()});"
+     ^ "await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir});"
+     ^ "let e1='';try{await api.fsInstallCrossTab("
+     ^ "{BroadcastChannel:null})}catch(e){e1=e.message}"
+     ^ "let e2='';try{await api.fsInstallCrossTab("
+     ^ "{channel:{}})}catch(e){e2=e.message}"
+     ^ "const ct=await api.fsInstallCrossTab("
+     ^ "{id:'tab-c',BroadcastChannel:FakeBC,"
+     ^ "locks:null,requireLock:true});"
+     ^ "let e3='';try{await ct.flushExclusive()}"
+     ^ "catch(e){e3=e.message}"
+     ^ "const ct2=await api.fsInstallCrossTab("
+     ^ "{id:'tab-d',BroadcastChannel:FakeBC,locks:null});"
+     ^ "api.instance.exports.write_keep_long();"
+     ^ "const res=await ct2.flushExclusive();"
+     ^ "console.log(e1.includes('needs BroadcastChannel')"
+     ^ "+','+e2.includes('postMessage')+','"
+     ^ "+e3.includes('requireLock')+','"
+     ^ "+ct.stats().errors+','"
+     ^ "+res.authorized.map(e=>e.path).join('|')+','"
+     ^ "+ct2.stats().unlockedFlushes+','"
+     ^ "+ct2.stats().lockedFlushes)")
+    "true,true,true,1,keep.txt,1,0";
+  check_glue "xt44 foreign ignored onerror uninstall"
+    xt44_src
+    (shim_js ^ fake_handle_js ^ fake_bc_js
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'xt44e',"
+     ^ "indexedDB:mkIdb()});"
+     ^ "await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir});"
+     ^ "let errs=0;"
+     ^ "const ct=await api.fsInstallCrossTab("
+     ^ "{id:'tab-e',BroadcastChannel:FakeBC,"
+     ^ "autoCheck:false,"
+     ^ "onExternal:()=>{throw new Error('boom')},"
+     ^ "onError:()=>{errs++}});"
+     ^ "const raw=new FakeBC('sa-wasm-fs');"
+     ^ "raw.postMessage({type:'other',id:'x'});"
+     ^ "raw.postMessage({type:'sa-wasm-fs-flushed',"
+     ^ "id:'tab-e',scope:'authorized',paths:[]});"
+     ^ "raw.postMessage({type:'sa-wasm-fs-flushed',"
+     ^ "id:'tab-z',scope:'authorized',"
+     ^ "paths:['keep.txt']});"
+     ^ "await tick();"
+     ^ "const s1=ct.stats();"
+     ^ "ct.uninstall();"
+     ^ "raw.postMessage({type:'sa-wasm-fs-flushed',"
+     ^ "id:'tab-z',scope:'authorized',paths:[]});"
+     ^ "await tick();"
+     ^ "const s2=ct.stats();"
+     ^ "console.log(s1.received+','+s1.ignored+','"
+     ^ "+s1.errors+','+errs+','+s1.checks+','"
+     ^ "+s2.received+','+s2.ignored)")
+    "1,2,1,1,0,1,2";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
