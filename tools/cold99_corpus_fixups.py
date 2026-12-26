@@ -108,7 +108,13 @@ def rewrite_calls(body, name, arg_index, new_name, param):
             break
         depth, j = 1, m.end()
         while j < len(body) and depth > 0:
-            if body[j] == "(":
+            if body[j] == '"':
+                j += 1
+                while j < len(body) and body[j] != '"':
+                    if body[j] == "\\":
+                        j += 1
+                    j += 1
+            elif body[j] == "(":
                 depth += 1
             elif body[j] == ")":
                 depth -= 1
@@ -170,12 +176,24 @@ def json_readonly(text):
         m = re.search(r"fn " + name + r"\(([^)]*)\)([^{]*)\{", text)
         if not m or f"{param}: {ty}" not in m.group(1):
             continue
-        # Brace-match the body.
+        # Brace-match the body, string/comment aware (json
+        # writers contain "{" / "}" literals).
         depth, j = 1, m.end()
         while j < len(text) and depth > 0:
-            if text[j] == "{":
+            c = text[j]
+            if c == '"':
+                j += 1
+                while j < len(text) and text[j] != '"':
+                    if text[j] == "\\":
+                        j += 1
+                    j += 1
+            elif c == "/" and text[j:j + 2] == "//":
+                while j < len(text) and text[j] != "\n":
+                    j += 1
+                continue
+            elif c == "{":
                 depth += 1
-            elif text[j] == "}":
+            elif c == "}":
                 depth -= 1
             j += 1
         body = text[m.end():j - 1]
