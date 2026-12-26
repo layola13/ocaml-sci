@@ -54447,22 +54447,31 @@ let shrink_c ~extra_roots (text : string) : string =
     chunks;
   Buffer.contents buf
 
-(* Segment79 knife 2 (muse 98037): dual-run comparison.
-   The block-list verdict (fine blocks judged by their
-   registration, coarse blocks subdivided by the text
-   classifier, unregistered gaps as Untagged roots,
-   [extra_roots] registered explicitly by the caller --
-   the segment78 probe gap) is closed over the same
-   reference relation and compared byte-wise with the
-   text verdict of [shrink_analyze].  Read-only: the
-   result is a report, never an output change.  Diff
-   classes: [text_only] bytes the list would drop but
-   the text keeps (the dangerous direction), [list_only]
-   bytes the list keeps but the text drops (conservative
-   direction), each split by block kind; plus fine-block
-   name/droppable agreement against the overlapping text
-   chunks, so a wrong registration shows up even when
-   the closure happens to agree. *)
+(* Segment79 knife 2 (muse 98037) dual-run comparison,
+   segment80 knife 3 (muse 98175): the block-list verdict
+   is the default shrink verdict.  Fine blocks are judged
+   by their registration (names/droppable/root), coarse
+   blocks (header/runtime_prelude/per-extern core/weak)
+   still delegate to the text chunk classifier,
+   unregistered gaps are Untagged roots, and
+   [extra_roots] are registered explicitly by the caller
+   (the segment78 probe gap, closed in segment79).
+   [blocklist_analyze] closes the list verdict over the
+   same reference relation the text verdict uses;
+   [blocklist_dual] compares the two byte-wise for the
+   report (text_only = list drops, text keeps, the
+   dangerous direction; list_only = list keeps more, the
+   conservative direction; whitespace attachment split
+   out as ws fields), and [shrink_c_blocklist] emits by the
+   list verdict.  Emission keeps whole text-chunk spans
+   (a chunk carries the previous chunk's trailing
+   newline), so the whitespace attachment of the text
+   verdict is replicated exactly and the default output
+   stays byte-identical to the segment79 text verdict
+   wherever the non-whitespace verdicts agree (dual-run
+   evidence: text_only/list_only 0 on eleven shapes and
+   the 478 corpus).  SA_EMIT_C_BLOCKLIST=0 escapes back
+   to the pure text verdict for one version. *)
 type dual_result = {
   dr_json : string;
   dr_text_only : int;
@@ -54474,18 +54483,29 @@ type dual_result = {
   dr_units : int;
 }
 
-let blocklist_dual ~extra_roots (text : string)
-    (blocks : block_entry list) : dual_result =
+(* units: (start, stop, names, droppable, root, refs,
+   kind, fine, chunk_names, chunk_droppable_any) *)
+type bl_analysis = {
+  bla_chunks : shrink_chunk array;
+  bla_text_reachable : bool array;
+  bla_units :
+    (int * int * string list * bool * bool * string list
+     * block_kind * bool * string list * bool) array;
+  bla_reach : bool array;
+  bla_gap_bytes : int;
+  bla_straddle : int;
+  bla_coarse_chunks : int;
+  bla_ambig_chunks : int;
+  bla_ambig_bytes : int;
+  bla_name_mismatch : int;
+  bla_name_examples : string list;
+  bla_drop_mismatch : int;
+}
+
+let blocklist_analyze ~extra_roots (text : string)
+    (blocks : block_entry list) : bl_analysis =
   let n = String.length text in
   let (chunks, reachable) = shrink_analyze ~extra_roots text in
-  let text_keep = Array.make n false in
-  Array.iteri
-    (fun idx c ->
-       if (not c.sc_droppable) || reachable.(idx) then
-         for k = c.sc_start to c.sc_stop - 1 do
-           text_keep.(k) <- true
-         done)
-    chunks;
   (* gap bytes: not covered by any registered block *)
   let covered = Array.make n false in
   List.iter
@@ -54667,6 +54687,40 @@ let blocklist_dual ~extra_roots (text : string)
         drain ()
   in
   drain ();
+  { bla_chunks = chunks; bla_text_reachable = reachable;
+    bla_units = units; bla_reach = reach;
+    bla_gap_bytes = !gap_bytes; bla_straddle = !straddle;
+    bla_coarse_chunks = !coarse_chunks;
+    bla_ambig_chunks = !ambig_chunks;
+    bla_ambig_bytes = !ambig_bytes;
+    bla_name_mismatch = !name_mismatch;
+    bla_name_examples = !name_examples;
+    bla_drop_mismatch = !drop_mismatch }
+
+let blocklist_dual ~extra_roots (text : string)
+    (blocks : block_entry list) : dual_result =
+  let n = String.length text in
+  let a = blocklist_analyze ~extra_roots text blocks in
+  let chunks = a.bla_chunks in
+  let reachable = a.bla_text_reachable in
+  let units = a.bla_units in
+  let reach = a.bla_reach in
+  let gap_bytes = ref a.bla_gap_bytes in
+  let straddle = ref a.bla_straddle in
+  let coarse_chunks = ref a.bla_coarse_chunks in
+  let ambig_chunks = ref a.bla_ambig_chunks in
+  let ambig_bytes = ref a.bla_ambig_bytes in
+  let name_mismatch = ref a.bla_name_mismatch in
+  let name_examples = ref a.bla_name_examples in
+  let drop_mismatch = ref a.bla_drop_mismatch in
+  let text_keep = Array.make n false in
+  Array.iteri
+    (fun idx c ->
+       if (not c.sc_droppable) || reachable.(idx) then
+         for k = c.sc_start to c.sc_stop - 1 do
+           text_keep.(k) <- true
+         done)
+    chunks;
   let list_keep = Array.make n false in
   Array.iteri
     (fun idx (lo, hi, _, droppable, _, _, _, _, _, _) ->
@@ -54776,6 +54830,59 @@ let blocklist_dual ~extra_roots (text : string)
     dr_drop_mismatch = !drop_mismatch; dr_gap_bytes = !gap_bytes;
     dr_blocks = List.length blocks; dr_units = Array.length units }
 
+
+(* Segment80 knife 3 (98175): emit by the block-list
+   verdict.  Whole text-chunk spans are kept or dropped
+   by the verdict of the unit the chunk belongs to
+   (coarse/gap chunks are their own unit, fine chunks
+   take their block's verdict), replicating the text
+   verdict's trailing-newline attachment byte for byte. *)
+let shrink_c_blocklist ~extra_roots (text : string)
+    (blocks : block_entry list) : string =
+  let a = blocklist_analyze ~extra_roots text blocks in
+  let fine_by_start : (int, int) Hashtbl.t = Hashtbl.create 64 in
+  let chunk_by_start : (int, int) Hashtbl.t = Hashtbl.create 1024 in
+  Array.iteri
+    (fun idx (lo, _, _, _, _, _, _, fine, _, _) ->
+       if fine then Hashtbl.replace fine_by_start lo idx
+       else Hashtbl.replace chunk_by_start lo idx)
+    a.bla_units;
+  let block_at pos =
+    List.find_opt (fun b -> pos >= b.bstart && pos < b.bstop) blocks
+  in
+  let chunk_pos c =
+    let rec go i =
+      if i < c.sc_stop
+         && (text.[i] = ' ' || text.[i] = '\t' || text.[i] = '\n'
+             || text.[i] = '\r')
+      then go (i + 1)
+      else i
+    in
+    go c.sc_start
+  in
+  let buf = Buffer.create (String.length text) in
+  Array.iter
+    (fun c ->
+       let unit_idx =
+         match block_at (chunk_pos c) with
+         | Some b when not b.bcoarse ->
+             Hashtbl.find_opt fine_by_start b.bstart
+         | _ -> Hashtbl.find_opt chunk_by_start c.sc_start
+       in
+       let keep =
+         match unit_idx with
+         | Some idx ->
+             let (_, _, _, droppable, _, _, _, _, _, _) =
+               a.bla_units.(idx)
+             in
+             (not droppable) || a.bla_reach.(idx)
+         | None -> true (* unassigned: conservative root *)
+       in
+       if keep then
+         Buffer.add_substring buf text c.sc_start
+           (c.sc_stop - c.sc_start))
+    a.bla_chunks;
+  Buffer.contents buf
 
 (* Segment77 constant pool (muse 97813): duplicate string
    literals are pooled as object-like macros
@@ -55003,7 +55110,15 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
        output_char oc '\n';
        close_out oc
    | _ -> ());
-  let text = if shrink then shrink_c ~extra_roots text else text in
+  (* segment80 knife 3: shrink verdict defaults to the
+     block list; SA_EMIT_C_BLOCKLIST=0 escapes to the
+     pure text verdict for one version *)
+  let text =
+    if not shrink then text
+    else if Sys.getenv_opt "SA_EMIT_C_BLOCKLIST" = Some "0" then
+      shrink_c ~extra_roots text
+    else shrink_c_blocklist ~extra_roots text blocks
+  in
   if constpool then constpool_c text else text
 
 (* Segment77 (97813): shrink and the constant pool are
