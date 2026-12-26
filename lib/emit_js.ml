@@ -34983,6 +34983,184 @@ let const1_body body =
     end
   end
 
+(* exn-check dedupe (js73 audit, A/B default off;
+   SA_JS_EXN_DEDUPE=1 enables): consecutive identical
+   [$E(x);$E(x);] exn-flag checks (3,499 adjacent pairs /
+   6,708 redundant sites in 384 runs on the js72 connect
+   3,269,201 B) collapse to one.  [$E] is a pure flag
+   load: if the first check throws the rest are
+   unreachable, if it passes the flag is clear and no
+   intervening statement can set it, so repeats are
+   no-ops.  Final-text sim: raw -40,248 B / gzip9
+   -2,993 B / brotli11 -702 B, three口径-negative.
+   Same guards as const1: strings/comments skipped
+   verbatim, dynamic surface/template/regex shape
+   aborts to the unchanged body.  Runs outermost, after
+   const1, on final body text (needs js69 [$E] sites;
+   with SA_JS_EXN_THROW=0 there are none and the pass
+   is a no-op). *)
+let exn_dedupe =
+  match Sys.getenv_opt "SA_JS_EXN_DEDUPE" with
+  | Some "1" -> true
+  | _ -> false
+
+let exn_dedupe_body body =
+  if not exn_dedupe then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      (* end position + arg of the last emitted [$E(x);]
+         site; a repeat starting exactly there with the
+         same arg is dropped *)
+      let last_end = ref (-1) in
+      let last_arg = ref "" in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        let site =
+          if
+            c = '$' && !i + 3 < n && body.[!i + 1] = 'E'
+            && body.[!i + 2] = '('
+            && (not (is_ident !prev_sig))
+            && !prev_sig <> '.'
+          then begin
+            let j = ref (!i + 3) in
+            if
+              !j < n && is_ident body.[!j]
+              && not
+                   (body.[!j] >= '0' && body.[!j] <= '9')
+            then begin
+              while !j < n && is_ident body.[!j] do
+                incr j
+              done;
+              if
+                !j + 1 < n && body.[!j] = ')'
+                && body.[!j + 1] = ';'
+              then
+                Some
+                  ( String.sub body (!i + 3) (!j - (!i + 3)),
+                    !j + 2 )
+              else None
+            end
+            else None
+          end
+          else None
+        in
+        match site with
+        | Some (arg, e) ->
+            (* repeats may be separated by whitespace only
+               (join_body runs later); anything else between
+               is a statement that could set the flag *)
+            let gap_ws =
+              !last_end >= 0 && !last_end <= !i
+              &&
+              let rec go k =
+                k >= !i
+                || ((body.[k] = ' ' || body.[k] = '\n'
+                     || body.[k] = '\t')
+                    && go (k + 1))
+              in
+              go !last_end
+            in
+            if gap_ws && !last_arg = arg then
+              (* redundant repeat: drop, keep last_end
+                 tracking the run *)
+              last_end := e
+            else begin
+              Buffer.add_substring out body !i (e - !i);
+              last_end := e;
+              last_arg := arg
+            end;
+            i := e;
+            prev_sig := ';'
+        | None ->
+            if c = '"' || c = '\'' then begin
+              let start = !i in
+              incr i;
+              let closed = ref false in
+              while (not !closed) && !i < n do
+                let d = body.[!i] in
+                incr i;
+                if d = '\\' && !i < n then incr i
+                else if d = c then closed := true
+                else if d = '\n' then abort := true
+              done;
+              if not !closed then abort := true;
+              Buffer.add_substring out body start
+                (!i - start);
+              prev_sig := c
+            end
+            else if
+              c = '/' && !i + 1 < n
+              && (body.[!i + 1] = '/'
+                  || body.[!i + 1] = '*')
+            then begin
+              let start = !i in
+              if body.[!i + 1] = '/' then begin
+                while !i < n && body.[!i] <> '\n' do
+                  incr i
+                done
+              end
+              else begin
+                i := !i + 2;
+                let closed = ref false in
+                while (not !closed) && !i + 1 < n do
+                  if
+                    body.[!i] = '*'
+                    && body.[!i + 1] = '/'
+                  then begin
+                    i := !i + 2;
+                    closed := true
+                  end
+                  else incr i
+                done;
+                if not !closed then abort := true
+              end;
+              Buffer.add_substring out body start
+                (!i - start)
+            end
+            else if c = '/' then begin
+              if
+                not
+                  (is_ident !prev_sig || !prev_sig = ')'
+                   || !prev_sig = ']')
+              then abort := true;
+              Buffer.add_char out c;
+              prev_sig := c;
+              incr i
+            end
+            else begin
+              Buffer.add_char out c;
+              if c <> ' ' && c <> '\n' && c <> '\t' then
+                prev_sig := c;
+              incr i
+            end
+      done;
+      if !abort then body else Buffer.contents out
+    end
+  end
+
 (* Dispatch-CFG liveness for a dead temp [x] assigned at
    [pos] and used up to [span_end] (js54, shared by
    cmp-inline js55 and temp-inline): safe iff [x] is not
@@ -43620,7 +43798,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    const1_body
+    exn_dedupe_body
+      (const1_body
       (exn_throw_body
       (refcount_cmp_body
       (bang_paren_body
@@ -43630,7 +43809,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
