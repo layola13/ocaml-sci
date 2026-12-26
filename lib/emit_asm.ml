@@ -98,9 +98,50 @@ let heap_bytes_of_env () =
                     ("SA_HEAP_MB must be an integer in 4..8192, got "
                      ^ v)))
 
+(* Crate namespace (framed build-obj-stdin, xiaomao 274 units):
+   when set, defined/cross-unit SA symbols are mangled by
+   namespace so same-named functions in different crates link
+   together.  B scheme (agreed with xiaomao): the frame's crate
+   field IS the frontend-derived namespace (build-sla
+   crate_namespace_of_path: clean ^ "_" ^ md5(entry path) hex
+   first 8, e.g. alpha_146fb623); the backend uses it verbatim
+   and does NOT hash -- it cannot recompute the entry-path hash
+   from a crate name, and hashing here made framed .o symbols
+   differ from build-sla .o symbols.  Shape is exactly
+   sa_f_<len><namespace>_<fn> (e.g. sa_f_14alpha_146fb623_dist2).
+   Only symbol-illegal '-' / '.' fold to '_' so a raw --crate
+   override still emits a valid label; a clean namespace
+   contains neither, so build-sla equivalence is exact.
+   Reserved names stay unmangled: main (runtime entry contract
+   sa_f_main), __sla_* helpers (COMDAT-shared across units by
+   design) and ocaml_* runtime siblings (synthesized call sites
+   name them bare).  Set per emit_asm call; None (every legacy
+   caller) is byte-identical to before. *)
+let current_namespace : string option ref = ref None
+
+let namespace_prefix ns =
+  let b = Buffer.create (String.length ns + 8) in
+  String.iter
+    (fun c ->
+       match c with
+       | '-' | '.' -> Buffer.add_char b '_'
+       | c -> Buffer.add_char b c)
+    ns;
+  Printf.sprintf "%d%s_" (String.length ns) (Buffer.contents b)
+
+let reserved_unmangled n =
+  n = "main"
+  || (String.length n > 6 && String.sub n 0 6 = "__sla_")
+  || (String.length n > 6 && String.sub n 0 6 = "ocaml_")
+
 let fn_label fsig =
   if fsig.fkind = Test_func then Printf.sprintf "_sa_test_%d" fsig.fid
-  else Printf.sprintf "sa_f_%s" (sanitize fsig.fname)
+  else
+    match !current_namespace with
+    | Some crate when not (reserved_unmangled fsig.fname) ->
+        Printf.sprintf "sa_f_%s%s" (namespace_prefix crate)
+          (sanitize fsig.fname)
+    | _ -> Printf.sprintf "sa_f_%s" (sanitize fsig.fname)
 
 let escape_ascii s =
   let b = Buffer.create (String.length s * 2) in
@@ -195,7 +236,11 @@ let const_alias : (string, string) Hashtbl.t = Hashtbl.create 64
 let const_sym n =
   match Hashtbl.find_opt const_alias n with
   | Some l -> l
-  | None -> "sa_const_" ^ sanitize n
+  | None ->
+      (match !current_namespace with
+       | Some crate ->
+           "sa_const_" ^ namespace_prefix crate ^ sanitize n
+       | None -> "sa_const_" ^ sanitize n)
 
 let const_ref_label ctx n =
   let tbl =
@@ -2967,11 +3012,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
-  let label =
-    if fsig.fkind = Test_func then Printf.sprintf "_sa_test_%d" fsig.fid
-    else "sa_f_" ^ String.sub ctx.label_prefix 2
-           (String.length ctx.label_prefix - 3)
-  in
+  let label = fn_label fsig in
   emit2 ctx "    .globl " (label);
   emit3 ctx "    .type " label ", @function";
   emit2 ctx label ":";
@@ -141515,7 +141556,8 @@ type capture_info = {
    every non-def-cache caller is byte-identical. *)
 let emit_asm ?(link = Static) ?(mode = Whole) ?only_funcs ?capture
     ?(hash_text_labels = false) ?pure_callees_override
-    ?recursive_override ?est_override m =
+    ?recursive_override ?est_override ?namespace m =
+  current_namespace := namespace;
   text_hash_labels := hash_text_labels;
   let inline_plan =
     match Sys.getenv_opt "SA_NO_INLINE" with
@@ -141659,7 +141701,9 @@ sa_memmove_rcx:
                        lbl);
                 Hashtbl.replace seen lbl ())
              (fn_label fsig
-              :: (if fsig.fkind = Exported || fsig.fkind = Ffi_wrapper
+              :: (if namespace = None
+                     && (fsig.fkind = Exported
+                         || fsig.fkind = Ffi_wrapper)
                   then [ sanitize fsig.fname ] else [])))
       m.sigs
   end;
@@ -141849,7 +141893,7 @@ sa_memmove_rcx:
              Buffer.truncate buf ra_start;
              Buffer.add_string buf (Sa_regalloc.optimize txt)
            end;
-           if mode = Object
+           if mode = Object && namespace = None
              && (fsig.fkind = Exported || fsig.fkind = Ffi_wrapper)
            then begin
              (* bare-name alias escape hatch (muse 78808): only a
@@ -141997,7 +142041,7 @@ sa_memmove_rcx:
             e (Printf.sprintf "    .hidden %s" k);
             e (Printf.sprintf "%s:" k)
         | None ->
-       e (Printf.sprintf "sa_const_%s:" (sanitize c.cname)));
+       e (Printf.sprintf "%s:" (const_sym c.cname)));
        (match c.ckind with
         | VTable ->
             List.iter
