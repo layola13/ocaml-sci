@@ -222,7 +222,7 @@ let () =
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n    q = alloc 8\n"
      ^ "    store p+0, 5 as i64\n    a = load q+0 as i64\n"
      ^ "    d = sub q, p\n    s = add a, d\n    return s\n")
-    "console.log(e.f().toString())" "8";
+    "console.log(e.f().toString())" "16";
   check_run "widths sign/zero extend"
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
      ^ "    store p+0, -1 as i8\n    a = load p+0 as i8\n"
@@ -291,7 +291,7 @@ let () =
      ^ "const r=e.f();const after=e.memory.buffer.byteLength;"
      ^ "const view=new DataView(e.memory.buffer);"
      ^ "console.log(before+','+after+','+r.toString()+','"
-     ^ "+view.getBigInt64(1024,true).toString())")
+     ^ "+view.getBigInt64(1032,true).toString())")
     "65536,262144,77,77";
   check_run "bigint untag large"
     ("@f(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n"
@@ -421,7 +421,7 @@ let () =
      ^ "    a = load p+0 as u8\n    b = load p+4 as u8\n"
      ^ "    q = alloc 8\n    d = sub q, p\n"
      ^ "    s = add a, b\n    t = add s, d\n    return t\n")
-    "console.log(e.f().toString())" "223";
+    "console.log(e.f().toString())" "231";
   check_run "large static const heap disjoint"
     (let big = String.make 5000 'A' in
      "@const BIG = utf8:\"" ^ big ^ "\"\n"
@@ -605,10 +605,10 @@ let () =
      ^ "    v = call_indirect p(&p)\n    return v\n")
     "e.main(4294968320n)";
   check_err "call_indirect ambiguous signature loud"
-    ("@export a(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
-     ^ "@export b(x: f64) -> f64:\nL_ENTRY:\n    return x\n"
+    ("@export a(x: i32) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@export b(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
      ^ "@main(p: ptr) -> i64:\nL_ENTRY:\n"
-     ^ "    v = call_indirect p(&p)\n    return v\n");
+     ^ "    v = call_indirect p(41)\n    return v\n");
   check_run "memory maximum 16384 pages declared"
     "@f() -> i64:\nL_ENTRY:\n    return 0\n"
     ("let over;try{over=e.memory.grow(16384)}catch(err){over='throw'}"
@@ -1310,6 +1310,97 @@ let () =
     ("@main() -> i32:\nL_ENTRY:\n    big8 = 4294967288 as u64\n"
      ^ "    m = trunc big8 as i32\n    k = 2 as i64\n"
      ^ "    s = shr m, k\n    ok = eq s, -2\n    return ok\n")
+    "console.log(e.main())" "1";
+  (* Cluster 12: call_indirect inference + f32 load/store *)
+  check_run "call_indirect arg prim narrows ambiguity"
+    ("@export a(x: i64) -> i64:\nL_ENTRY:\n    r = add x, 1\n    return r\n"
+     ^ "@export b(x: f64) -> f64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    c = alloc 16\n"
+     ^ "    store c+0, 0 as i64\n    store c+8, 0 as i64\n"
+     ^ "    arg = 41 as i64\n"
+     ^ "    v = call_indirect c(arg)\n    return v\n")
+    "console.log(e.main().toString())" "42";
+  check_run "call_indirect vtable taken narrows"
+    ("@const VT = vtable { f = @impl }\n"
+     ^ "@impl(&self: ptr, x: f64) -> f64:\nL_ENTRY:\n"
+     ^ "    r = fadd x, x\n    return r\n"
+     ^ "@other(&self: ptr, x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    vt = &VT\n"
+     ^ "    slot = load vt+0 as ptr\n"
+     ^ "    data = alloc 8\n"
+     ^ "    three = 3 as i32\n    xf = sitofp three as f64\n"
+     ^ "    v = call_indirect slot(&data, xf)\n"
+     ^ "    six = 6 as i32\n    sf = sitofp six as f64\n"
+     ^ "    ok = fcmp_eq v, sf\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "f32 store load roundtrip demote promote"
+    ("@main() -> i32:\nL_ENTRY:\n    buf = alloc 8\n"
+     ^ "    seven = 7 as i32\n    f = sitofp seven as f32\n"
+     ^ "    store buf+0, f as f32\n"
+     ^ "    g = load buf+0 as f32\n"
+     ^ "    i = bitcast g as i32\n"
+     ^ "    ok = eq i, 1088421888\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "call_indirect vtable provenance two results"
+    ("@const VT_C = vtable { invoke = @cb_code }\n"
+     ^ "@const VT_V = vtable { invoke = @cb_val }\n"
+     ^ "@cb_code(x: i64) -> i64:\nL_ENTRY:\n    !x\n    return 0\n"
+     ^ "@cb_val(x: i64) -> f64:\nL_ENTRY:\n"
+     ^ "    three = 3 as i32\n    two_i = 2 as i32\n"
+     ^ "    three_f = sitofp three as f64\n"
+     ^ "    two_f = sitofp two_i as f64\n"
+     ^ "    h = fdiv three_f, two_f\n    !x\n    return h\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n"
+     ^ "    t_c = &VT_C\n    fp_c = load t_c + 0 as ptr\n"
+     ^ "    t_v = &VT_V\n    fp_v = load t_v + 0 as ptr\n"
+     ^ "    z = 0 as i64\n"
+     ^ "    code = call_indirect fp_c(z)\n"
+     ^ "    v = call_indirect fp_v(z)\n"
+     ^ "    three = 3 as i32\n    two_i = 2 as i32\n"
+     ^ "    three_f = sitofp three as f64\n"
+     ^ "    two_f = sitofp two_i as f64\n"
+     ^ "    expect = fdiv three_f, two_f\n"
+     ^ "    ok_c = eq code, 0\n    ok_v = fcmp_eq v, expect\n"
+     ^ "    ok = and ok_c, ok_v\n"
+     ^ "    !t_c\n    !fp_c\n    !t_v\n    !fp_v\n    !z\n"
+     ^ "    !code\n    !v\n    !three\n    !two_i\n"
+     ^ "    !three_f\n    !two_f\n    !expect\n"
+     ^ "    !ok_c\n    !ok_v\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "native empty asm template nop"
+    ("@main() -> i32:\nL_ENTRY:\n    value = alloc 4\n"
+     ^ "    store value+0, 7 as i32\n"
+     ^ "    $call void asm sideeffect \"\", \"\"()$\n"
+     ^ "    result = load value+0 as i32\n"
+     ^ "    ok = eq result, 7\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "register reused u64 then eq i1 read"
+    ("@main() -> i32:\nL_ENTRY:\n    ok = 0 as u64\n"
+     ^ "    value = 5 as u64\n    ok = eq value, 5\n"
+     ^ "    br ok -> L_OK, L_ERR\n"
+     ^ "L_OK:\n    return 1\nL_ERR:\n    return 0\n")
+    "console.log(e.main())" "1";
+  check_run "call_indirect i32 result sign widen sle"
+    ("@const VT = vtable { cmp = @cmpfn }\n"
+     ^ "@cmpfn(&lhs: ptr, &rhs: ptr) -> i32:\nL_ENTRY:\n"
+     ^ "    return -1\n"
+     ^ "@other(&lhs: ptr, &rhs: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    return 0\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    vt = &VT\n"
+     ^ "    fp = load vt+0 as ptr\n"
+     ^ "    a = alloc 8\n    b = alloc 8\n"
+     ^ "    cmp = call_indirect fp(&a, &b)\n"
+     ^ "    should = sle cmp, 0\n    return should\n")
+    "console.log(e.main())" "1";
+  check_run "builtin realloc growth zero tail"
+    ("@extern realloc(^p: ptr, size: u64) -> ptr\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    p = alloc 16\n"
+     ^ "    store p+0, 42 as i64\n    store p+8, 7 as i64\n"
+     ^ "    q = call @realloc(^p, 64)\n"
+     ^ "    a = load q+0 as i64\n    b = load q+8 as i64\n"
+     ^ "    c = load q+56 as i64\n"
+     ^ "    s = add a, b\n    s2 = add s, c\n"
+     ^ "    ok = eq s2, 49\n    return ok\n")
     "console.log(e.main())" "1";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

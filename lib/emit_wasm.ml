@@ -235,6 +235,7 @@ let load_op = function
   | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr | Sa_types.Blob_handle ->
       Some (0x29, true)
   | Sa_types.F64 -> Some (0x2b, true)
+  | Sa_types.F32 -> Some (0x2a, true)
   | _ -> None
 
 let store_op = function
@@ -243,13 +244,16 @@ let store_op = function
   | Sa_types.I32 | Sa_types.U32 -> Some 0x36
   | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr | Sa_types.Blob_handle -> Some 0x37
   | Sa_types.F64 -> Some 0x39
+  | Sa_types.F32 -> Some 0x38
   | _ -> None
 
 let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     (index_of : (string, int) Hashtbl.t)
     (const_addr : (string, int) Hashtbl.t)
-    (indirect : bool -> int -> string option ->
-                int * wty list * wty list * bool)
+    (indirect : bool -> wty option list -> string option ->
+                string option ->
+                int * wty list * wty list * bool *
+                Sa_types.prim_type option)
     (table_size : int) (try_table_form : bool)
     (sg : func_sig) : Buffer.t =
   let body = Buffer.create 256 in
@@ -261,7 +265,14 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
   let slot_key nm w =
     nm ^ "\x00" ^ (match w with I32 -> "i32" | I64 -> "i64" | F64 -> "f64")
   in
+  (* Cluster 12: last-definition width per register (textual
+     order).  A name reused at u64 then i1 (eq result) must
+     read the i32 slot, not the stale i64 slot.  declare is
+     called at definition sites (and read-miss fallback);
+     operand widths are snapshotted before dst declare. *)
+  let last_width : (string, wty) Hashtbl.t = Hashtbl.create 32 in
   let declare nm w =
+    Hashtbl.replace last_width nm w;
     match Hashtbl.find_opt locals (slot_key nm w) with
     | Some (i, _) -> i
     | None ->
@@ -276,6 +287,12 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
      and f32 rounding/bitcast. *)
   let prim_ty : (string, Sa_types.prim_type) Hashtbl.t =
     Hashtbl.create 32 in
+  (* Cluster 12: vtable provenance, textual order like prim_ty.
+     reg -> (const name, slot offset option): [t = &VT] then
+     [fp = load t+0 as ptr] gives fp the slot target, which
+     pins the call_indirect signature exactly. *)
+  let prov : (string, string * int64 option) Hashtbl.t =
+    Hashtbl.create 16 in
   let set_prim n t = Hashtbl.replace prim_ty n t in
   let prim_of_reg n =
     match Hashtbl.find_opt prim_ty n with
@@ -289,12 +306,15 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                       set_prim p.pname p.pty) sg.params;
   let n_params = !next_local in
   let type_of_reg nm =
-    match find_slot nm I64, find_slot nm I32, find_slot nm F64 with
-    | Some _, _, _ -> I64
-    | None, Some _, _ -> I32
-    | None, None, Some _ -> F64
-    | None, None, None ->
-        err ("undefined register " ^ nm ^ " in " ^ sg.fname)
+    match Hashtbl.find_opt last_width nm with
+    | Some w when find_slot nm w <> None -> w
+    | _ ->
+        (match find_slot nm I64, find_slot nm I32, find_slot nm F64 with
+         | Some _, _, _ -> I64
+         | None, Some _, _ -> I32
+         | None, None, Some _ -> F64
+         | None, None, None ->
+             err ("undefined register " ^ nm ^ " in " ^ sg.fname))
   in
   let emit_value w = function
     | Reg nm ->
@@ -383,11 +403,14 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     | Some (op, signed) ->
         if offset < 0L || offset > 4294967295L then
           err "load offset out of i32 range";
-        let di = declare dst (if op = 0x2b then F64 else I64) in
+        let di = declare dst
+            (if op = 0x2b || op = 0x2a then F64 else I64) in
         emit_checked_base (Reg base);
         Buffer.add_char body (Char.chr op);
         uleb body 0; uleb body (Int64.to_int offset);
-        if op <> 0x29 && op <> 0x2b then
+        (* f32 held promoted in f64 slot (cluster 12) *)
+        if op = 0x2a then Buffer.add_char body '\xbb'
+        else if op <> 0x29 && op <> 0x2b then
           Buffer.add_char body (if signed then '\xac' else '\xad');
         Buffer.add_char body '\x21'; uleb body di
   in
@@ -399,7 +422,11 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         if offset < 0L || offset > 4294967295L then
           err "store offset out of i32 range";
         emit_checked_base (Reg base);
-        if op = 0x39 then emit_value F64 value
+        if op = 0x38 then begin
+          emit_value F64 value;
+          Buffer.add_char body '\xb6' (* f64.demote_f32 *)
+        end
+        else if op = 0x39 then emit_value F64 value
         else if op = 0x37 then emit_value I64 value
         else begin
           emit_value (value_width value) value;
@@ -503,6 +530,13 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     match inst with
     | Label _ -> ()
     | Assign { dst; src } ->
+        (match src with
+         | Const_ref c -> Hashtbl.replace prov dst (c, None)
+         | Reg r ->
+             (match Hashtbl.find_opt prov r with
+              | Some p -> Hashtbl.replace prov dst p
+              | None -> Hashtbl.remove prov dst)
+         | _ -> Hashtbl.remove prov dst);
         set_prim dst (prim_of_value src);
         let w = value_width src in
         let di = declare dst w in
@@ -832,8 +866,34 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
            (cluster 6), else inferred uniquely from same-arity
            defined/extern functions (see emit_wasm_stage);
            ambiguity without a carried sig fails loudly. *)
-        let (type_idx, param_wtys, result_wtys, fallible) =
-          indirect (dst <> None) (List.length args) carried_sig in
+        let arg_hints =
+          List.map (fun arg ->
+              match arg.aval with
+              | Imm _ | Imm_u _ -> None
+              | Reg r when not (Hashtbl.mem prim_ty r) -> None
+              | v -> wty_of_prim (prim_of_value v)) args in
+        let prov_target =
+          match (match fn with
+                 | Reg r -> Hashtbl.find_opt prov r
+                 | _ -> None) with
+          | Some (cname, Some offset)
+            when Int64.rem offset 8L = 0L ->
+              let slot = Int64.to_int (Int64.div offset 8L) in
+              (match List.find_opt (fun c -> c.cname = cname) m.consts with
+               | Some c when slot < List.length c.vtable_slots ->
+                   Some (snd (List.nth c.vtable_slots slot))
+               | _ -> None)
+          | _ -> None in
+        let (type_idx, param_wtys, result_wtys, fallible, result_prim) =
+          indirect (dst <> None) arg_hints prov_target carried_sig in
+        (match dst, result_prim, result_wtys with
+         | Some d, Some prim, _ -> set_prim d prim
+         | Some d, None, [ I32 ] -> set_prim d Sa_types.I32
+         | Some d, None, [ I64; I32 ] -> set_prim d Sa_types.I32
+         | Some d, None, [ F64 ] -> set_prim d Sa_types.F64
+         | Some d, None, [ I64; F64 ] -> set_prim d Sa_types.F64
+         | Some d, None, _ -> set_prim d Sa_types.I64
+         | None, _, _ -> ());
         List.iter2 (fun arg w -> emit_value w arg.aval) args param_wtys;
         let code = declare "$closure_code" I64 in
         emit_checked_base fn;
@@ -1014,8 +1074,11 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         b 0x23; uleb body 0; ls pt;
         emit_value I64 size; ls sz;
         lg sz; imm64 0L; b 0x53; trap_if ();
-        (* new = heap + align8(size), i64 checked vs i32 space *)
-        lg pt; b 0xad; lg sz; imm64 7L; b 0x7c;
+        (* new = heap + 8 + align8(size), i64 checked vs i32
+           space.  Cluster 12: 8-byte size header at heap ptr,
+           object at ptr+8, so realloc knows the old size and
+           can zero-fill the growth tail like interp. *)
+        lg pt; b 0xad; imm64 8L; b 0x7c; lg sz; imm64 7L; b 0x7c;
         imm64 (-8L); b 0x83; b 0x7c; ls nw;
         lg nw; imm64 4294967296L; b 0x55; trap_if ();
         (* grow if new > memory.size * 65536 *)
@@ -1026,8 +1089,13 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         b 0x40; b 0x00; b 0x41; sleb64 body (-1L); b 0x46; trap_if ();
         b 0x0b;
         lg nw; b 0xa7; b 0x24; uleb body 0;
-        lg pt; b 0xad; ls di
+        lg pt; lg sz; b 0x37; uleb body 0; uleb body 0;
+        lg pt; b 0xad; imm64 8L; b 0x7c; ls di
     | Load { dst; base; offset; ty; _ } ->
+        (match Hashtbl.find_opt prov base with
+         | Some (c, None) when ty = Sa_types.Ptr ->
+             Hashtbl.replace prov dst (c, Some offset)
+         | _ -> Hashtbl.remove prov dst);
         emit_load_at dst ty base offset
     | Store { base; offset; value; ty; _ } ->
         let ty = match ty with Some t -> t
@@ -1147,6 +1215,11 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         b 0xfc; uleb body 11; b 0x00
     | Borrow { dst; src; _ } | Raw_cast { dst; src }
     | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
+        if Hashtbl.mem const_addr src then
+          Hashtbl.replace prov dst (src, None)
+        else (match Hashtbl.find_opt prov src with
+              | Some p -> Hashtbl.replace prov dst p
+              | None -> Hashtbl.remove prov dst);
         let di = declare dst I64 in
         if Hashtbl.mem const_addr src then
           emit_value I64 (Const_ref src)
@@ -1182,6 +1255,20 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
           b_ 0x23; uleb body 4; b_ 0x08; uleb body 0
         end else b_ 0x00;
         b_ 0x0b
+    | Native text ->
+        (* empty asm template is a no-op, mirroring interp/ASM;
+           non-empty inline asm stays loud (cluster 12) *)
+        let trimmed = String.trim text in
+        let empty_template =
+          trimmed = ""
+          || (try
+                let i = String.index trimmed '"' in
+                let j = String.index_from trimmed (i + 1) '"' in
+                j = i + 1
+              with Not_found -> false) in
+        if not empty_template then
+          err ("native inline asm outside wasm cluster 12 in "
+               ^ sg.fname)
     | other ->
         err ("instruction " ^ inst_kind_name (kind_tag other)
              ^ " outside wasm cluster 1 in " ^ sg.fname)
@@ -2267,6 +2354,151 @@ L_ENTRY:
     seq2 = add seq, 1
     store c+0, seq2 as i64
     return 0
+@memcpy(dst: ptr, src: ptr, n: u64) -> ptr:
+L_ENTRY:
+    memcpy dst, src, n
+    return dst
+@realloc(p: ptr, size: u64) -> ptr:
+L_ENTRY:
+    br_null p -> L_ALLOC, L_COPY
+L_ALLOC:
+    q = alloc size
+    memset q, 0, size
+    return q
+L_COPY:
+    hdr = sub p, 8
+    old = load hdr+0 as u64
+    big = ugt old, size
+    br big -> L_SHRINK, L_GROW
+L_SHRINK:
+    q2 = alloc size
+    memcpy q2, p, size
+    return q2
+L_GROW:
+    q3 = alloc size
+    memcpy q3, p, old
+    tail = add q3, old
+    tlen = sub size, old
+    memset tail, 0, tlen
+    return q3
+@sa_mem_free(p: ptr) -> void:
+L_ENTRY:
+    return
+@sa_time_sleep_ns(ns: u64) -> i32:
+L_ENTRY:
+    return 0
+@mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr:
+L_ENTRY:
+    badfd = ne fd, -1
+    br badfd -> L_FAIL, L_OK
+L_OK:
+    badaddr = ne addr, 0
+    br badaddr -> L_FAIL, L_ALLOC
+L_ALLOC:
+    q = alloc len
+    memset q, 0, len
+    return q
+L_FAIL:
+    return -1
+@munmap(addr: ptr, len: u64) -> i32:
+L_ENTRY:
+    return 0
+@sa_fmt_u64(value: u64, base: u32) -> u64:
+L_ENTRY:
+    buf = alloc 48
+    data = add buf, 16
+    is16 = eq base, 16
+    br is16 -> L_HEX, L_DEC
+L_HEX:
+    b = 16 as u64
+    jmp L_CONV
+L_DEC:
+    b2 = 10 as u64
+    jmp L_CONV2
+L_CONV:
+    pos = 32 as i64
+    v = add value, 0
+    jmp L_LOOP
+L_CONV2:
+    pos2 = 32 as i64
+    v2 = add value, 0
+    b3 = add b2, 0
+    jmp L_LOOP2
+L_LOOP:
+    d = rem v, b
+    q = div v, b
+    pos3 = sub pos, 1
+    isdig = slt d, 10
+    br isdig -> L_DIG, L_ALPHA
+L_DIG:
+    ch = add d, 48
+    jmp L_STORE
+L_ALPHA:
+    ch2 = add d, 87
+    jmp L_STORE2
+L_STORE:
+    dst = add data, pos3
+    store dst+0, ch as u8
+    done = eq q, 0
+    br done -> L_FIN, L_NEXT
+L_STORE2:
+    dst2 = add data, pos3
+    store dst2+0, ch2 as u8
+    done2 = eq q, 0
+    br done2 -> L_FIN2, L_NEXT2
+L_NEXT:
+    pos = add pos3, 0
+    v = add q, 0
+    jmp L_LOOP
+L_NEXT2:
+    pos = add pos3, 0
+    v = add q, 0
+    jmp L_LOOP
+L_FIN:
+    len = sub 32, pos3
+    store buf+0, data as u64
+    store buf+8, len as u64
+    srcp = add data, pos3
+    memcpy data, srcp, len
+    return buf
+L_FIN2:
+    len2 = sub 32, pos3
+    store buf+0, data as u64
+    store buf+8, len2 as u64
+    srcp2 = add data, pos3
+    memcpy data, srcp2, len2
+    return buf
+L_LOOP2:
+    d3 = rem v2, b3
+    q3 = div v2, b3
+    pos4 = sub pos2, 1
+    ch3 = add d3, 48
+    dst3 = add data, pos4
+    store dst3+0, ch3 as u8
+    done3 = eq q3, 0
+    br done3 -> L_FIN3, L_NEXT3
+L_NEXT3:
+    pos2 = add pos4, 0
+    v2 = add q3, 0
+    jmp L_LOOP2
+L_FIN3:
+    len3 = sub 32, pos4
+    store buf+0, data as u64
+    store buf+8, len3 as u64
+    srcp3 = add data, pos4
+    memcpy data, srcp3, len3
+    return buf
+@sa_fmt_buffer_data(buffer: u64) -> ptr:
+L_ENTRY:
+    p = load buffer+0 as u64
+    return p
+@sa_fmt_buffer_len(buffer: u64) -> u64:
+L_ENTRY:
+    n = load buffer+8 as u64
+    return n
+@sa_fmt_buffer_free(buffer: u64) -> i32:
+L_ENTRY:
+    return 0
 |}
 
 let thread_runtime_deps = function
@@ -3197,21 +3429,33 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
          else [ wty_of_name result_text ]) in
     (params, results, fallible)
   in
-  let indirect _has_dst nargs carried =
+  (* Cluster 12: without a carried sig, narrow same-arity
+     candidates by (a) address-taken set (vtable slot targets
+     are the only in-module closure code_index sources besides
+     host makeClosure), (b) call-site arg prim types (float
+     arg only fits float param, ptr/i64 arg only i64, narrow
+     int fits i32/i64, immediate fits any int), (c) dst shape
+     (dst present needs a result).  A unique surviving wasm
+     type wins; anything else stays loud. *)
+  let address_taken =
+    List.concat_map (fun c -> List.map snd c.vtable_slots) m.consts in
+  let indirect has_dst arg_hints prov_target carried =
+    let nargs = List.length arg_hints in
     let candidates =
       List.filter (fun sg -> List.length sg.params = nargs)
         (externs @ defined) in
-    let keys =
+    let keys_of cands =
       List.fold_left (fun acc sg ->
           let k = sig_wasm_key sg in
-          if List.mem k acc then acc else k :: acc) [] candidates in
-    let finish (params, results) fallible =
+          if List.mem k acc then acc else k :: acc) [] cands in
+    let keys = keys_of candidates in
+    let finish (params, results) fallible prim =
       let rec find i = function
         | [] -> types := !types @ [ (params, results) ];
                 List.length !types - 1
         | k :: _ when k = (params, results) -> i
         | _ :: rest -> find (i + 1) rest
-      in (find 0 !types, params, results, fallible) in
+      in (find 0 !types, params, results, fallible, prim) in
     match carried with
     | Some s ->
         let (params, results, fallible) = parse_carried s in
@@ -3222,25 +3466,75 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
         if keys <> [] && not (List.mem (params, results) keys) then
           err ("call_indirect carried_sig matches no candidate \
                 signature: " ^ s);
-        finish (params, results) fallible
+        let prim =
+          match List.filter (fun sg ->
+              sig_wasm_key sg = (params, results)) candidates with
+          | sg :: rest
+            when List.for_all (fun x -> x.return_ty = sg.return_ty) rest ->
+              Some sg.return_ty
+          | _ -> None in
+        finish (params, results) fallible prim
     | None ->
-        (match keys with
-         | [ (params, results) ] ->
+        let hint_ok sg =
+          List.for_all2 (fun hint p ->
+              match hint, wty_of_prim p.pty with
+              | None, Some (I32 | I64) -> true
+              | None, _ -> false
+              | Some F64, Some F64 -> true
+              | Some I64, Some I64 -> true
+              | Some I32, Some (I32 | I64) -> true
+              | _ -> false) arg_hints sg.params in
+        let dst_ok sg =
+          if has_dst then sg.return_ty <> Sa_types.Void
+                          || sg.return_fallible
+          else true in
+        let taken =
+          List.filter (fun sg -> List.mem sg.fname address_taken)
+            candidates in
+        let proven =
+          match prov_target with
+          | Some name ->
+              List.filter (fun sg -> sg.fname = name) candidates
+          | None -> [] in
+        let narrowings =
+          [ proven;
+            List.filter (fun sg -> hint_ok sg && dst_ok sg) taken;
+            List.filter (fun sg -> hint_ok sg && dst_ok sg) candidates;
+            List.filter dst_ok taken;
+            List.filter dst_ok candidates ] in
+        let rec pick = function
+          | [] -> None
+          | cands :: rest ->
+              (match keys_of cands with
+               | [ key ] -> Some (key, cands)
+               | _ -> pick rest) in
+        (match pick narrowings with
+         | Some ((params, results), cands) ->
              let fallible =
                List.for_all (fun sg ->
                    sig_wasm_key sg <> (params, results)
-                   || sg.return_fallible) candidates
+                   || sg.return_fallible) cands
                && List.exists (fun sg ->
                       sig_wasm_key sg = (params, results)
-                      && sg.return_fallible) candidates in
-             finish (params, results) fallible
-         | [] -> err (Printf.sprintf
-                        "call_indirect arity %d has no candidate \
-                         signature" nargs)
-         | _ -> err (Printf.sprintf
-                       "call_indirect arity %d signature ambiguous \
-                        (%d types); add a carried_sig"
-                       nargs (List.length keys)))
+                      && sg.return_fallible) cands in
+             let prim =
+               match List.filter (fun sg ->
+                   sig_wasm_key sg = (params, results)) cands with
+               | sg :: rest
+                 when List.for_all (fun x -> x.return_ty = sg.return_ty)
+                        rest -> Some sg.return_ty
+               | _ -> None in
+             finish (params, results) fallible prim
+         | None ->
+             if keys = [] then
+               err (Printf.sprintf
+                      "call_indirect arity %d has no candidate \
+                       signature" nargs)
+             else
+               err (Printf.sprintf
+                      "call_indirect arity %d signature ambiguous \
+                       (%d types); add a carried_sig"
+                      nargs (List.length keys)))
   in
   let table_size = n_imports + List.length defined in
   (* Static consts: packed data from 1024, 8-aligned each;
