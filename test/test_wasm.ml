@@ -4493,6 +4493,198 @@ L_ENTRY:
      ^ "+conf.deletedDirs.join('|')+','"
      ^ "+root._map.has('freshdir')+','+store.size)")
     "freshdir,old/new.txt:external-added-parent-deleted,0,freshdir|old,true,freshdir|old,false,0";
+  (* Cluster 41 (lion 98834 follow-up probes): abort
+     partial-flush state + retry convergence, exclusion
+     by name at any depth, local-local folded pair and
+     tombstone-vs-external folded classification with
+     delete guard, resurrected consumer contract. *)
+  let lion41_src = {|
+@const PK = utf8:"keep.txt"
+@const BACK = utf8:"back"
+@const PA = utf8:"aaa.txt"
+@const AAA = utf8:"aaa"
+@const ND = utf8:"newdir"
+@const PC = utf8:"Collide.txt"
+@const PL = utf8:"collide.txt"
+@const LOC = utf8:"local"
+@const OLD = utf8:"old"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_mkdir_p(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_remove_dir(&path: ptr, path_len: u64) -> i32
+@setup_partial() -> i32:
+L_ENTRY:
+    a = call @sa_fs_write_file(&PK, 8, &BACK, 4)
+    b = call @sa_fs_write_file(&PA, 7, &AAA, 3)
+    c = call @sa_fs_mkdir_p(&ND, 6)
+    d = call @sa_fs_write_file(&PC, 11, &LOC, 5)
+    s1 = add a, b
+    s2 = add s1, c
+    s3 = add s2, d
+    return s3
+@write_pair() -> i32:
+L_ENTRY:
+    a = call @sa_fs_write_file(&PC, 11, &LOC, 5)
+    b = call @sa_fs_write_file(&PL, 11, &LOC, 5)
+    s1 = add a, b
+    return s1
+@remove_upper() -> i32:
+L_ENTRY:
+    st = call @sa_fs_remove_file(&PC, 11)
+    return st
+@remove_lower() -> i32:
+L_ENTRY:
+    st = call @sa_fs_remove_file(&PL, 11)
+    return st
+@resurrect() -> i32:
+L_ENTRY:
+    a = call @sa_fs_remove_file(&PK, 8)
+    b = call @sa_fs_write_file(&PK, 8, &BACK, 4)
+    c = call @sa_fs_remove_dir(&OLD, 3)
+    d = call @sa_fs_mkdir_p(&OLD, 3)
+    s1 = add a, b
+    s2 = add s1, c
+    s3 = add s2, d
+    return s3
+|} in
+  check_glue "lion41 abort partial retry convergence"
+    lion41_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion41a',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.setup_partial();"
+     ^ "const ogf=dir.getFileHandle.bind(dir);"
+     ^ "let racedOnce=false;"
+     ^ "dir.getFileHandle=async(n,o)=>{"
+     ^ "if(n==='Collide.txt'&&o&&o.create&&!racedOnce"
+     ^ "&&!dir._map.has(n)){racedOnce=true;"
+     ^ "dir._map.set(n,mkFile(n,'raced'))}"
+     ^ "return ogf(n,o)};"
+     ^ "let e=null;try{await api.fsFlushAuthorized()}"
+     ^ "catch(x){e=x}"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:new EventTarget(),document:null});"
+     ^ "const d=af.dirty();"
+     ^ "dir._map.delete('Collide.txt');"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "const d2=af.dirty();"
+     ^ "console.log(e.conflicts[0].reason+','"
+     ^ "+e.flushed.map(f=>f.path).join('|')+','"
+     ^ "+e.createdDirs.join('|')+','"
+     ^ "+e.created.join('|')+','"
+     ^ "+d.total+','+d.authorized.dirty.join('|')+','"
+     ^ "+d.authorized.created.join('|')+','"
+     ^ "+d.authorized.createdDirs.length+','"
+     ^ "+fl.created.join('|')+','"
+     ^ "+fl.skippedClean.join('|')+','"
+     ^ "+fl[0].emptyAdoptionPossible+','"
+     ^ "+dir._map.get('keep.txt')._get()+','"
+     ^ "+dir._map.get('aaa.txt')._get()+','"
+     ^ "+dir._map.get('Collide.txt')._get()+','"
+     ^ "+dir._map.has('newdir')+','+d2.total)")
+    "external-added,keep.txt|aaa.txt,newdir,aaa.txt,1,,Collide.txt,0,Collide.txt,keep.txt|aaa.txt,true,back,aaa,local,true,0";
+  check_glue "lion41 exclusion by name any depth"
+    lion41_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const sub=mkDir('sub',["
+     ^ "['.git',mkDir('.git',[['x',mkFile('x','x')]])],"
+     ^ "['node_modules',mkDir('node_modules',"
+     ^ "[['y',mkFile('y','y')]])],"
+     ^ "['real.txt',mkFile('real.txt','real')]]);"
+     ^ "const dir=mkDir('proj',["
+     ^ "['keep.txt',mkFile('keep.txt','keep')],"
+     ^ "['sub',sub]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion41b',indexedDB:idb});"
+     ^ "const info=await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir});"
+     ^ "sub._map.get('.git')._map.set('new',"
+     ^ "mkFile('new','n'));"
+     ^ "sub._map.get('node_modules')._map.set('new2',"
+     ^ "mkFile('new2','n'));"
+     ^ "sub._map.set('fresh.txt',mkFile('fresh.txt','f'));"
+     ^ "dir._map.set('.git',mkDir('.git',"
+     ^ "[['top',mkFile('top','t')]]));"
+     ^ "const chk=await api.fsCheckExternal();"
+     ^ "console.log(info.files.map(f=>f.path).join('|')+','"
+     ^ "+info.skipped.map(x=>x.path+':'+x.reason).join('|')"
+     ^ "+','+chk.scanned+','+chk.excluded+','"
+     ^ "+chk.addedExternal.map(a=>a.path).join('|')+','"
+     ^ "+chk.conflicts.length)")
+    "keep.txt|sub/real.txt,sub/.git:excluded|sub/node_modules:excluded,4,3,sub/fresh.txt,0";
+  check_glue "lion41 local pair tombstone folded delete"
+    lion41_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion41c',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.write_pair();"
+     ^ "let e1='';try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){e1=e.conflicts[0].reason+'|'"
+     ^ "+e.conflicts[0].collidesWith}"
+     ^ "const neither=!dir._map.has('Collide.txt')"
+     ^ "&&!dir._map.has('collide.txt');"
+     ^ "api.instance.exports.remove_lower();"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "const idb2=mkIdb();"
+     ^ "const dir2=mkDir('proj2',["
+     ^ "['Collide.txt',mkFile('Collide.txt','orig')]]);"
+     ^ "const api2=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion41d',indexedDB:idb2});"
+     ^ "await api2.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir2});"
+     ^ "api2.instance.exports.remove_upper();"
+     ^ "dir2._map.set('collide.txt',"
+     ^ "mkFile('collide.txt','ext'));"
+     ^ "const chk=await api2.fsCheckExternal();"
+     ^ "let e2='';try{await api2.fsFlushAuthorized("
+     ^ "{confirmDeletes:true})}"
+     ^ "catch(e){e2=e.conflicts[0].reason+'|'"
+     ^ "+e.conflicts[0].foldedName}"
+     ^ "const both=dir2._map.has('Collide.txt')"
+     ^ "&&dir2._map.has('collide.txt');"
+     ^ "dir2._map.delete('collide.txt');"
+     ^ "const conf=await api2.fsFlushAuthorized("
+     ^ "{confirmDeletes:true});"
+     ^ "console.log(e1+','+neither+','"
+     ^ "+fl.created.join('|')+','"
+     ^ "+chk.conflicts.map(c=>c.path+':'+c.reason+'|'"
+     ^ "+c.foldedWith).join(';')+','+e2+','+both+','"
+     ^ "+conf.deleted.join('|')+','"
+     ^ "+dir2._map.has('Collide.txt'))")
+    "local-folded-duplicate|Collide.txt,true,Collide.txt,collide.txt:external-added-folded|Collide.txt,delete-folded-sibling|collide.txt,true,Collide.txt,false";
+  check_glue "lion41 resurrected consumer contract"
+    lion41_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',["
+     ^ "['keep.txt',mkFile('keep.txt','keep')],"
+     ^ "['old',mkDir('old',[])]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion41e',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.resurrect();"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:new EventTarget(),document:null});"
+     ^ "const d=af.dirty();"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "const d2=af.dirty();"
+     ^ "console.log(Array.isArray(d.authorized.resurrected)"
+     ^ "+','+d.authorized.resurrected.join('|')+','"
+     ^ "+Array.isArray(fl.resurrected)+','"
+     ^ "+fl.resurrected.join('|')+','"
+     ^ "+fl.find(f=>f.path==='keep.txt').resurrected+','"
+     ^ "+fl.pendingDeletes.length+','"
+     ^ "+d2.authorized.resurrected.length+','+d2.total)")
+    "true,keep.txt|old,true,keep.txt|old,true,0,0,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;

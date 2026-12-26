@@ -7346,6 +7346,11 @@ function saDefaultHost(ctx) {
           " must be positive, got " + v);
     return caps;
   };
+  // Exclusion matches the entry NAME at any depth
+  // (cluster 41): nested sub/.git, sub/node_modules
+  // etc. are excluded in preload, OPFS load and the
+  // external scan alike; {excludeNames} replaces the
+  // name set, {includeExcluded:true} disables it.
   const authExclude = (options = {}) => new Set(
     options.includeExcluded ? []
     : (options.excludeNames
@@ -7765,6 +7770,32 @@ function saDefaultHost(ctx) {
         externalSize: null,
         foldedName: ext.type === "folded" ? ext.name : null });
     }
+    // Cluster 41 (lion 98834): a tombstone whose folded
+    // sibling appeared externally must not confirm-delete:
+    // removeEntry(exact) on a case-insensitive volume
+    // could remove the folded file instead.  Preflight
+    // before any write; force does not override -- rename
+    // or remove the folded sibling first.
+    if (options.confirmDeletes) {
+      for (const norm of pendingDeletes) {
+        let parent = null;
+        try { parent = await parentHandle(norm, false); }
+        catch (e) {}
+        if (!parent || !parent.dir.values) continue;
+        try {
+          for await (const entry of parent.dir.values()) {
+            if (entry.name !== parent.name
+                && foldPathKey(entry.name)
+                   === foldPathKey(parent.name))
+              conflicts.push({ path: norm,
+                reason: "delete-folded-sibling",
+                baseSize: null, localSize: null,
+                externalSize: null,
+                foldedName: entry.name });
+          }
+        } catch (e) {}
+      }
+    }
     if (conflicts.length) {
       const e = new Error("sa-wasm: authorized flush " +
         "conflict: " + conflicts.map((c) => c.path + " (" +
@@ -7778,7 +7809,8 @@ function saDefaultHost(ctx) {
     }
     const flushed = [];
     const resurrectedPaths = [];
-    const writeBack = async (norm, handle, bytes, isNew) => {
+    const writeBack = async (norm, handle, bytes, isNew,
+        emptyAdoptionPossible) => {
       if (!await authPerm(handle, true))
         throw new Error("sa-wasm: readwrite permission " +
           "denied flushing " + norm);
@@ -7797,6 +7829,13 @@ function saDefaultHost(ctx) {
       const entry = isNew
         ? { path: norm, size: bytes.length, created: true }
         : { path: norm, size: bytes.length };
+      // Cluster 41: a created file whose pre-write size
+      // was 0 may have adopted an external empty file
+      // from the final TOCTOU instant; attribution is
+      // unknowable, so say so on the entry instead of
+      // silently claiming a fresh create.
+      if (emptyAdoptionPossible)
+        entry.emptyAdoptionPossible = true;
       if (authResurrected.has(norm)) {
         entry.resurrected = true;
         authResurrected.delete(norm);
@@ -7823,6 +7862,8 @@ function saDefaultHost(ctx) {
             : "external-added-" + ext.type,
           foldedName: ext.type === "folded" ? ext.name : null }];
         e.flushed = flushed;
+        e.createdDirs = createdDirPaths.slice();
+        e.resurrected = resurrectedPaths.slice();
         throw e;
       }
       const parent = await parentHandle(norm, true);
@@ -7853,6 +7894,9 @@ function saDefaultHost(ctx) {
             : "external-added-" + ext.type,
           foldedName: ext.type === "folded" ? ext.name : null }];
         e.flushed = flushed;
+        e.createdDirs = createdDirPaths.slice();
+        e.created = createdPaths.slice();
+        e.resurrected = resurrectedPaths.slice();
         throw e;
       }
       const parent = await parentHandle(c.path, true);
@@ -7862,8 +7906,8 @@ function saDefaultHost(ctx) {
           "getFileHandle on parent)");
       const handle = await parent.dir.getFileHandle(
         parent.name, { create: true });
+      let preSize = null;
       if (!options.force && handle.getFile) {
-        let preSize = null;
         try {
           preSize = (await handle.getFile()).size ?? null;
         } catch (e) {}
@@ -7879,10 +7923,14 @@ function saDefaultHost(ctx) {
             localSize: c.bytes.length,
             externalSize: preSize }];
           e.flushed = flushed;
+          e.createdDirs = createdDirPaths.slice();
+          e.created = createdPaths.slice();
+          e.resurrected = resurrectedPaths.slice();
           throw e;
         }
       }
-      await writeBack(c.path, handle, c.bytes, true);
+      await writeBack(c.path, handle, c.bytes, true,
+        !options.force && preSize === 0);
       if (opfsOnly) opfsPaths.add(c.path);
       createdPaths.push(c.path);
       await authPersist(fsPrefix + "file|" + c.path, handle,
@@ -8031,6 +8079,7 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: maxScanEntries must be " +
         "positive, got " + maxScan);
     let scanned = 0;
+    let excluded = 0;
     const inOnly = (norm) => !only || norm === only
       || norm.startsWith(only + "/");
     // Cluster 40: collision is folded (case/Unicode
@@ -8086,9 +8135,16 @@ function saDefaultHost(ctx) {
       if (!handle.values) return;
       for await (const entry of handle.values()) {
         // Excluded entries are neither descended nor
-        // counted (cluster 40): a huge .git must not
-        // eat the scan bound for real entries.
-        if (exclude.has(entry.name)) continue;
+        // counted in scanned (cluster 40): a huge .git
+        // must not eat the scan bound for real entries.
+        // Matching is by entry NAME at any depth
+        // (cluster 41): a nested sub/.git or
+        // sub/node_modules is excluded too, not only
+        // top-level ones.  Excluded entries still cost
+        // one values() step each at their parent level
+        // (unbounded excluded siblings = linear parent
+        // walk), tallied in `excluded` for visibility.
+        if (exclude.has(entry.name)) { excluded++; continue; }
         if (++scanned > maxScan)
           throw new Error("sa-wasm: external scan over " +
             "maxScanEntries " + maxScan + " under " +
@@ -8149,12 +8205,12 @@ function saDefaultHost(ctx) {
         && !rows.length)
       throw new Error("sa-wasm: no authorized handles " +
         "for " + only);
-    return { rows, added, addedDirs, scanned };
+    return { rows, added, addedDirs, scanned, excluded };
   };
   ctx.fsCheckExternal = async (arg) => {
     const options = typeof arg === "string"
       ? { path: arg } : (arg || {});
-    const { rows, added, addedDirs, scanned } =
+    const { rows, added, addedDirs, scanned, excluded } =
       await authExternalScan(options);
     const view = (r) => ({ path: r.path, opfs: r.opfs,
       dirty: r.dirty, deleted: r.deleted,
@@ -8172,6 +8228,7 @@ function saDefaultHost(ctx) {
     return {
       checked: rows.length,
       scanned,
+      excluded,
       conflicts: rows.filter((r) => r.external
         && (r.dirty || r.deleted)).map(view)
         .concat(added.filter((a) => a.collidesLocal)
