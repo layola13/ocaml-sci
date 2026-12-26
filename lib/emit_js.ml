@@ -30897,6 +30897,66 @@ let prune_runtime body =
       done;
       !ok
     in
+    (* Helper-string pruning (startup parse/size, A/B opt-in
+       SA_JS_PRUNE_HELPERS=1, default off): the [__*_HELPER]
+       consts are pure string-array literals ([...].join) for
+       subprocess helpers; when no kept chunk or body token
+       references one, its ~1-45 KB of string data is dead
+       parse/init weight (connect census 2026-12-26: all 7
+       helpers unreferenced, 96,484 B of 4,645,884 B).
+       Prunable only in the exact pure shape: declaration
+       line [const NAME = \[], then string-literal lines,
+       then the closing [].join("\n");] line, then only
+       blank/comment lines -- any other shape is kept. *)
+    let prune_helpers =
+      match Sys.getenv_opt "SA_JS_PRUNE_HELPERS" with
+      | Some "1" -> true
+      | _ -> false
+    in
+    let pure_helper ci name =
+      let suffix = "_HELPER" in
+      let ln = String.length name and ls = String.length suffix in
+      if ln <= ls || String.sub name (ln - ls) ls <> suffix then false
+      else begin
+        let first = fst starts.(ci) in
+        let last =
+          if ci + 1 < nchunks then fst starts.(ci + 1)
+          else Array.length lines
+        in
+        let decl = "const " ^ name ^ " = [\n" in
+        if lines.(first) <> decl then false
+        else begin
+          let state = ref 0 in
+          (* 0 = in array, 1 = after closing join *)
+          let ok = ref true in
+          for k = first + 1 to last - 1 do
+            let line = lines.(k) in
+            if !state = 0 then begin
+              if line = "].join(\"\\n\");\n" then state := 1
+              else begin
+                let j = ref 0 in
+                while
+                  !j < String.length line
+                  && (line.[!j] = ' ' || line.[!j] = '\t')
+                do
+                  incr j
+                done;
+                if
+                  !j >= String.length line || line.[!j] <> '"'
+                then ok := false
+              end
+            end
+            else if
+              line <> "\n"
+              && not
+                   (String.length line >= 2
+                    && line.[0] = '/' && line.[1] = '/')
+            then ok := false
+          done;
+          !ok && !state = 1
+        end
+      end
+    in
     let texts = Array.init nchunks chunk_text in
     let tokens = Array.map scan_tokens texts in
     let by_name = Hashtbl.create 2048 in
@@ -30912,8 +30972,12 @@ let prune_runtime body =
       end
     in
     Array.iteri
-      (fun ci (_, (is_fn, _)) ->
-        if (not is_fn) || not (pure_function ci) then keep ci)
+      (fun ci (_, (is_fn, name)) ->
+        if
+          ((not is_fn)
+           && not (prune_helpers && pure_helper ci name))
+          || (is_fn && not (pure_function ci))
+        then keep ci)
       starts;
     List.iter (fun t -> Queue.add t queue) (scan_tokens body);
     while not (Queue.is_empty queue) do
