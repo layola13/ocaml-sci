@@ -3931,6 +3931,74 @@ L_NO:
      ^ "+loud.includes('disk full')+','+handle._get()+','"
      ^ "+af.stats().errors)")
     "1,true,true,hello-v2!,2";
+  (* Cluster 36: periodic auto-flush + dirty summary +
+     beforeunload guard.  Injected fake timer ticks flush
+     OPFS dirty data without any page event; dirty()
+     reports the path before and clean after; the guard
+     preventDefaults only while dirty; bad intervalMs
+     rejects loud; uninstall clears the timer. *)
+  check_glue "auto-flush interval dirty guard"
+    webfs_src
+    (shim_js ^ fake_handle_js
+     ^ "const hello=mkFile('hello.txt','hello-XXX');"
+     ^ "const notes=mkDir('notes',[['hello.txt',hello]]);"
+     ^ "const root=mkDir('',[['notes',notes]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'autoflush3'});"
+     ^ "await api.fsOpfsLoad({opfsRoot:root});"
+     ^ "const tgt=new EventTarget();"
+     ^ "let tick=null;let cleared=0;"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:tgt,document:null,intervalMs:1000,"
+     ^ "warnOnUnload:true,"
+     ^ "setInterval:(f,ms)=>{tick=f;return 7},"
+     ^ "clearInterval:(id)=>{if(id===7)cleared++}});"
+     ^ "const clean0=af.dirty().total;"
+     ^ "api.instance.exports.write_it();"
+     ^ "const d=af.dirty();"
+     ^ "let prevented=0;"
+     ^ "const ev=new Event('beforeunload');"
+     ^ "ev.preventDefault=()=>{prevented++};"
+     ^ "tgt.dispatchEvent(ev);"
+     ^ "tick();"
+     ^ "await new Promise((r)=>setTimeout(r,50));"
+     ^ "const after=hello._get();"
+     ^ "const clean1=af.dirty().total;"
+     ^ "let prevented2=0;"
+     ^ "const ev2=new Event('beforeunload');"
+     ^ "ev2.preventDefault=()=>{prevented2++};"
+     ^ "tgt.dispatchEvent(ev2);"
+     ^ "let bad='';try{await api.fsInstallAutoFlush("
+     ^ "{target:tgt,document:null,intervalMs:0})}"
+     ^ "catch(e){bad=e.message}"
+     ^ "af.uninstall();"
+     ^ "console.log(clean0+','+d.total+','"
+     ^ "+d.opfs.dirty.join('|')+','+prevented+','+after+','"
+     ^ "+clean1+','+prevented2+','"
+     ^ "+bad.includes('intervalMs')+','+cleared+','"
+     ^ "+af.stats().intervalTicks)")
+    "0,1,notes/hello.txt,1,hello-web,0,0,true,1,1";
+  check_glue "auto-flush dirty authorized created"
+    auth_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const handle=mkFile('hello.txt','hello-web');"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'autoflush4',indexedDB:idb});"
+     ^ "await api.fsAuthorizeFile("
+     ^ "{picker:async()=>[handle],path:'notes/hello.txt'});"
+     ^ "const tgt=new EventTarget();"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:tgt,document:null});"
+     ^ "const clean0=af.dirty().total;"
+     ^ "api.instance.exports.write_v2();"
+     ^ "const d=af.dirty();"
+     ^ "await af.flushNow();"
+     ^ "console.log(clean0+','+d.total+','"
+     ^ "+d.authorized.dirty.join('|')+','"
+     ^ "+d.opfs.dirty.length+','+af.dirty().total+','"
+     ^ "+handle._get())")
+    "0,1,notes/hello.txt,0,0,hello-v2!";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
