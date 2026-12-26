@@ -53850,9 +53850,22 @@ let shrink_c ~extra_roots (text : string) : string =
              | Some _ -> true
              | None -> false
            in
+           let body_ids =
+             List.filter_map
+               (function `Id x -> Some x | `Paste -> None)
+               !toks
+           in
+           let droppable_def =
+             has_brace && !templates <> []
+             && List.mem "static" body_ids
+             && not (List.mem "SA_WEAK" body_ids)
+             && not (List.mem "SA_CORE_LINK" body_ids)
+             && not (List.mem "constructor" body_ids)
+           in
            if !templates <> [] || has_brace then
              paste_macros :=
-               (mname, params, !templates) :: !paste_macros);
+               (mname, params, !templates, droppable_def)
+               :: !paste_macros);
       i := !i + 7
     end
     else incr i
@@ -53899,7 +53912,7 @@ let shrink_c ~extra_roots (text : string) : string =
          is dropped with it (ta1 shape: sa_cx_tk_detach) *)
       match read_ident !j n with
       | Some (name, after) ->
-          List.exists (fun (m, _, _) -> m = name) !paste_macros
+          List.exists (fun (m, _, _, _) -> m = name) !paste_macros
           && (let p = skip_ws after n in
               p < n && clean.[p] = '(')
       | None -> false
@@ -54149,100 +54162,144 @@ let shrink_c ~extra_roots (text : string) : string =
       let all_names =
         Array.fold_left (fun acc c -> c.sc_names @ acc) [] chunks
       in
-      Array.map
-        (fun c ->
-           let first = skip_ws c.sc_start c.sc_stop in
-           if first < c.sc_stop && clean.[first] = '#' then c
-           else begin
-             let extra = ref [] in
-             List.iter
-               (fun (mname, params, templates) ->
-                  let k = ref c.sc_start in
-                  while !k < c.sc_stop do
-                    if is_id_start clean.[!k] then begin
-                      match read_ident !k c.sc_stop with
-                      | Some (name, j) ->
-                          k := j;
-                          if name = mname then begin
-                            let paren = skip_ws j c.sc_stop in
-                            if paren < c.sc_stop
-                               && clean.[paren] = '('
-                            then begin
-                              let depth = ref 0 in
-                              let close = ref (-1) in
-                              let t = ref paren in
-                              while !close < 0 && !t < c.sc_stop do
-                                (match clean.[!t] with
-                                 | '(' -> incr depth
-                                 | ')' ->
-                                     decr depth;
-                                     if !depth = 0 then close := !t
-                                 | _ -> ());
-                                incr t
-                              done;
-                              if !close >= 0 then begin
-                                let args =
-                                  if !close = paren + 1 then []
-                                  else split_top (paren + 1) !close
-                                in
-                                if List.length args
-                                   <> List.length params
-                                then extra := all_names @ !extra
-                                else begin
-                                  let arg_ids =
-                                    List.map
-                                      (fun (lo, hi) ->
-                                         single_ident lo hi)
-                                      args
+      let any_fallback = ref false in
+      let per_chunk =
+        Array.map
+          (fun c ->
+             let first = skip_ws c.sc_start c.sc_stop in
+             if first < c.sc_stop && clean.[first] = '#' then
+               (c, [], [])
+             else begin
+               let extra = ref [] in
+               let invocation_names = ref [] in
+               let first_name =
+                 match read_ident first c.sc_stop with
+                 | Some (name, _) -> Some name
+                 | None -> None
+               in
+               List.iter
+                 (fun (mname, params, templates, droppable_def) ->
+                    let k = ref c.sc_start in
+                    while !k < c.sc_stop do
+                      if is_id_start clean.[!k] then begin
+                        match read_ident !k c.sc_stop with
+                        | Some (name, j) ->
+                            k := j;
+                            if name = mname then begin
+                              let paren = skip_ws j c.sc_stop in
+                              if paren < c.sc_stop
+                                 && clean.[paren] = '('
+                              then begin
+                                let depth = ref 0 in
+                                let close = ref (-1) in
+                                let t = ref paren in
+                                while !close < 0 && !t < c.sc_stop do
+                                  (match clean.[!t] with
+                                   | '(' -> incr depth
+                                   | ')' ->
+                                       decr depth;
+                                       if !depth = 0 then close := !t
+                                   | _ -> ());
+                                  incr t
+                                done;
+                                if !close >= 0 then begin
+                                  let args =
+                                    if !close = paren + 1 then []
+                                    else split_top (paren + 1) !close
                                   in
-                                  List.iter
-                                    (fun parts ->
-                                       let buf = Buffer.create 32 in
-                                       let ok = ref true in
-                                       List.iter
-                                         (fun part ->
-                                            let rec find idx = function
-                                              | [] -> None
-                                              | p :: r ->
-                                                  if p = part
-                                                  then Some idx
-                                                  else find (idx + 1) r
-                                            in
-                                            match find 0 params with
-                                            | None ->
-                                                Buffer.add_string
-                                                  buf part
-                                            | Some idx ->
-                                                (match
-                                                   List.nth_opt
-                                                     arg_ids idx
-                                                 with
-                                                 | Some (Some v) ->
-                                                     Buffer.add_string
-                                                       buf v
-                                                 | _ -> ok := false))
-                                         parts;
-                                       if !ok then
-                                         extra :=
-                                           Buffer.contents buf
-                                           :: !extra
-                                       else
-                                         extra :=
-                                           all_names @ !extra)
-                                    templates
+                                  if List.length args
+                                     <> List.length params
+                                  then begin
+                                    any_fallback := true;
+                                    extra := all_names @ !extra
+                                  end
+                                  else begin
+                                    let arg_ids =
+                                      List.map
+                                        (fun (lo, hi) ->
+                                           single_ident lo hi)
+                                        args
+                                    in
+                                    let syn = ref [] in
+                                    let syn_ok = ref true in
+                                    List.iter
+                                      (fun parts ->
+                                         let buf = Buffer.create 32 in
+                                         let ok = ref true in
+                                         List.iter
+                                           (fun part ->
+                                              let rec find idx = function
+                                                | [] -> None
+                                                | p :: r ->
+                                                    if p = part
+                                                    then Some idx
+                                                    else find (idx + 1) r
+                                              in
+                                              match find 0 params with
+                                              | None ->
+                                                  Buffer.add_string
+                                                    buf part
+                                              | Some idx ->
+                                                  (match
+                                                     List.nth_opt
+                                                       arg_ids idx
+                                                   with
+                                                   | Some (Some v) ->
+                                                       Buffer.add_string
+                                                         buf v
+                                                   | _ -> ok := false))
+                                           parts;
+                                         if !ok then
+                                           syn :=
+                                             Buffer.contents buf
+                                             :: !syn
+                                         else begin
+                                           syn_ok := false;
+                                           any_fallback := true;
+                                           extra :=
+                                             all_names @ !extra
+                                         end)
+                                      templates;
+                                    extra := !syn @ !extra;
+                                    (* a chunk that is exactly a
+                                       static definition-generating
+                                       macro invocation defines the
+                                       pasted names and is droppable
+                                       like a static function: unused
+                                       wrappers and their impls both
+                                       drop, used ones stay via the
+                                       pasted-name references *)
+                                    if droppable_def && !syn_ok
+                                       && first_name = Some mname
+                                       && skip_ws (!close + 1)
+                                            c.sc_stop
+                                          >= c.sc_stop
+                                    then
+                                      invocation_names := !syn
+                                  end
                                 end
                               end
                             end
-                          end
-                      | None -> incr k
-                    end
-                    else incr k
-                  done)
-               !paste_macros;
-             if !extra = [] then c
-             else { c with sc_refs = !extra @ c.sc_refs }
-           end)
-        chunks
+                        | None -> incr k
+                      end
+                      else incr k
+                    done)
+                 !paste_macros;
+               (c, !extra, !invocation_names)
+             end)
+          chunks
+      in
+      Array.map
+        (fun (c, extra, invocation_names) ->
+           let c =
+             if extra = [] then c
+             else { c with sc_refs = extra @ c.sc_refs }
+           in
+           if invocation_names <> [] && not !any_fallback then
+             { c with sc_names = invocation_names;
+                      sc_droppable = true; sc_root = false }
+           else c)
+        per_chunk
     end
   in
   let by_name : (string, int list) Hashtbl.t = Hashtbl.create 1024 in

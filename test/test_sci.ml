@@ -73639,10 +73639,14 @@ L_BAD:
     in
     ln = 0 || go 0
   in
+  (* text-shape pins inspect the full emission; the
+     shrink/constpool default (segment77) drops
+     unreachable chunks these pins name, and is pinned
+     separately by the shrink77 checks *)
   let emit_src src =
     let m = Compile.load_source ~filename:"<c-test>" src in
     ignore (Compile.verify m);
-    Emit_c.emit_c m
+    Emit_c.emit_c_full m
   in
   let ord_c = emit_src (prelude ^ atomic_ordering_src) in
   check "emit_c atomic ordering words"
@@ -227989,32 +227993,65 @@ L_E:
      Util.contains dflt "SA_CX_TK_WRAP1(int32_t, detach"
      && Util.contains dflt "sa_cx_tk_detach_impl"
      && shrink77_run_default "shrink77_detach" src = (0, ""));
-  (* shrink77 constpool (97813): macro pool, =0 escape. *)
-  let shrink77_detach_src =
-    {|@extern sa_task_detach(handle: u64) -> i32
+  check "shrink77 unused_wrapper_dropped"
+    (let src =
+       {|@extern sa_task_detach(handle: u64) -> i32
 @main() -> i32:
 L_E:
     r = call @sa_task_detach(0)
     !r
     return 0
 |}
+     in
+     let m = shrink76_load src in
+     let dflt = Emit_c.emit_c m in
+     Util.contains dflt "SA_CX_TK_WRAP1(int32_t, detach"
+     && not (Util.contains dflt "SA_CX_TK_WRAP2(int32_t, monitor")
+     && not (Util.contains dflt "sa_cx_tk_monitor_impl")
+     && String.length dflt * 3
+        < String.length (Emit_c.emit_c_full m));
+  (* shrink77 constpool (97813): macro pool, =0 escape. *)
+  let shrink77_pool_src =
+    {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fgets(buf: ptr, size: i32, stream: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@const P = utf8:"/etc/hostname"
+@const M = utf8:"r"
+@main() -> i32:
+L_E:
+    f = call @fopen(&P, &M)
+    z = eq f, 0
+    br z -> L_N, L_Y
+L_Y:
+    !z
+    buf = alloc 64
+    r = call @fgets(buf, 64, f)
+    !r
+    !buf
+    c = call @fclose(f)
+    !c
+    return 0
+L_N:
+    !z
+    return 1
+|}
   in
-  check "shrink77 pool_detach_bytes_down"
-    (let m = shrink76_load shrink77_detach_src in
+  check "shrink77 pool_fgets_bytes_down"
+    (let m = shrink76_load shrink77_pool_src in
      let pooled =
        Emit_c.emit_c_opt ~shrink:true ~constpool:true m
      in
      let unpooled =
        Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      in
-     Util.contains pooled "#define SA_CPOOL_0 \"store to non-pointer\""
-     && not (Util.contains pooled "sa_cx_guard_loud(\"store")
+     Util.contains pooled "#define SA_CPOOL_0 \"fgets: buffer too small\""
+     && not (Util.contains pooled "sa_cx_guard_loud(\"fgets: buffer too small\")")
      && String.length pooled < String.length unpooled);
   check "shrink77 pool_run_eq"
-    (shrink77_run_default "shrink77_pool_detach"
-       shrink77_detach_src = (0, ""));
+    (shrink77_run_default "shrink77_pool_fgets"
+       shrink77_pool_src = (0, ""));
   check "shrink77 pool_off_eq_shrink_only"
-    (let m = shrink76_load shrink77_detach_src in
+    (let m = shrink76_load shrink77_pool_src in
      Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && not
@@ -228022,14 +228059,14 @@ L_E:
              (Emit_c.emit_c_opt ~shrink:true ~constpool:false m)
              "SA_CPOOL_"));
   check "shrink77 pool_env0_escape"
-    (let m = shrink76_load shrink77_detach_src in
+    (let m = shrink76_load shrink77_pool_src in
      Unix.putenv "SA_EMIT_C_SHRINK" "1";
      Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
      let esc = Emit_c.emit_c m in
      Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
      esc = Emit_c.emit_c_opt ~shrink:true ~constpool:false m);
   check "shrink77 pool_both_escape_eq_full"
-    (let m = shrink76_load shrink77_detach_src in
+    (let m = shrink76_load shrink77_pool_src in
      Unix.putenv "SA_EMIT_C_SHRINK" "0";
      Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
      let esc = Emit_c.emit_c m in
@@ -228041,7 +228078,7 @@ L_E:
      Emit_c.emit_c_opt ~shrink:true ~constpool:true m
      = Emit_c.emit_c_opt ~shrink:true ~constpool:false m);
   check "shrink77 pool_explicit_ignores_env0"
-    (let m = shrink76_load shrink77_detach_src in
+    (let m = shrink76_load shrink77_pool_src in
      Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
      let on =
        Emit_c.emit_c_opt ~shrink:true ~constpool:true m
