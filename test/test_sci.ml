@@ -16684,9 +16684,11 @@ let test_tls_server_emit_c_weak () =
        report "tls server emit_c 1302 mtls weak-stub" false "cc failed"
      else begin
        let outpath = Filename.concat dir "srv.out" in
-       (* tcp listen/accept are mirrored, tls_server is weak-stub:
-          a bare connect unblocks accept, then tls accept stub
-          fails loudly and the program prints err, rc 1 *)
+       (* tcp listen/accept are mirrored; od1 (96235) mirrors
+          tls server ctx/accept guard (accept live ctx -5, no
+          diagnostic), read/write/close stay weak-stub: a bare
+          connect unblocks accept, then the program prints err,
+          rc 1 *)
        let rc =
          Sys.command
            (Printf.sprintf
@@ -16700,8 +16702,9 @@ let test_tls_server_emit_c_weak () =
        close_in ic;
        report "tls server emit_c 1302 mtls weak-stub"
          (rc = 1
-          && contains out
-               "unimplemented extern sa_std_tls_server_accept"
+          && not
+               (contains out
+                  "unimplemented extern sa_std_tls_server_accept")
           && contains out "err\n")
          (Printf.sprintf "rc=%d out=[%s]" rc out)
      end
