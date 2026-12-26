@@ -228676,7 +228676,8 @@ L_ENTRY:
      let decl =
        { Emit_c.fam_name = "need_synth";
          fam_droppable_names = [ "foo"; "bar"; "qux" ];
-         fam_root_names = []; fam_unnamed_root = true }
+         fam_root_names = []; fam_unnamed_root = true;
+         fam_refs = []; fam_unnamed_refs = [] }
      in
      let fam =
        { Emit_c.fs_decl = decl; fs_start = 0; fs_stop = 80 }
@@ -228758,7 +228759,8 @@ L_ENTRY:
        { Emit_c.fs_decl =
            { Emit_c.fam_name = "need_synth";
              fam_droppable_names = [ "f" ];
-             fam_root_names = []; fam_unnamed_root = true };
+             fam_root_names = []; fam_unnamed_root = true;
+         fam_refs = []; fam_unnamed_refs = [] };
          fs_start = 0; fs_stop = len }
      in
      let r_aligned =

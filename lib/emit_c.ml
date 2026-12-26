@@ -4693,12 +4693,35 @@ let block_kind_name = function
    declared roots.  What the family anchors is the
    defined-name set and the droppable/root verdict;
    chunk spans and reference lists still come from
-   the text classifier, disclosed as such. *)
+   the text classifier, disclosed as such.
+
+   Segment84 (98591): the family also declares, on the
+   source side, its reference table: [fam_refs] maps
+   each droppable defined name to the sa_*/SA_*
+   identifiers its definition(s) reference (union over
+   conditional variants of one name), and
+   [fam_unnamed_refs] is the union over the family's
+   unnamed entries (struct types and the like).  The
+   table is authored here next to the emission
+   literals, never derived from the classifier at run
+   time; [blocklist_analyze_families] shadow-checks it
+   against the classifier reference lists (name-group
+   union equality on sa_*/SA_* edges, plus any
+   closure-relevant reference -- a classifier reference
+   naming a verdict unit -- missing from the table).
+   Non-sa_*/SA_* identifiers (keywords, locals, libc
+   names) carry no verdict-unit edge in the generated
+   text (unit names are sa_*/main/sys_argc/_getpid;
+   the closure-missing counter guards exactly that),
+   so they are not part of the declared table.  Chunk
+   spans still come from the text classifier. *)
 type family_decl = {
   fam_name : string;
   fam_droppable_names : string list;
   fam_root_names : string list;
   fam_unnamed_root : bool;
+  fam_refs : (string * string list) list;
+  fam_unnamed_refs : string list;
 }
 
 type family_span = {
@@ -4741,7 +4764,88 @@ let need_registry_decl : family_decl =
         "sa_derived_ptr"; "sa_reg_lookup_impl"; "sa_reg_lookup";
         "sa_reg_alloc_impl"; "sa_reg_alloc"; "sa_reg_free_impl";
         "sa_reg_free" ];
-    fam_root_names = []; fam_unnamed_root = true }
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_reg_tab", ["SA_UNUSED"; "sa_reg_ent"; "sa_reg_tab"]);
+        ("sa_reg_cap", ["SA_UNUSED"; "sa_reg_cap"]);
+        ("sa_reg_n", ["SA_UNUSED"; "sa_reg_n"]);
+        ("sa_reg_ready", ["SA_UNUSED"; "sa_reg_ready"]);
+        ("sa_reg_init", ["sa_reg_init"]);
+        ("sa_reg_hash", ["SA_INLINE"; "sa_reg_hash"]);
+        ("sa_reg_grow", ["SA_UNUSED"; "sa_reg_cap"; "sa_reg_ent"; "sa_reg_grow"; "sa_reg_hash"; "sa_reg_n"; "sa_reg_tab"]);
+        ("sa_reg_exact", ["SA_INLINE"; "SA_UNUSED"; "sa_reg_cap"; "sa_reg_exact"; "sa_reg_hash"; "sa_reg_tab"]);
+        ("sa_reg_ptab", ["SA_UNUSED"; "sa_reg_page_ent"; "sa_reg_ptab"]);
+        ("sa_reg_pcap", ["SA_UNUSED"; "sa_reg_pcap"]);
+        ("sa_reg_pn", ["SA_UNUSED"; "sa_reg_pn"]);
+        ("sa_reg_large", ["SA_UNUSED"; "sa_reg_ent"; "sa_reg_large"]);
+        ("sa_reg_large_n", ["SA_UNUSED"; "sa_reg_large_n"]);
+        ("sa_reg_large_cap", ["SA_UNUSED"; "sa_reg_large_cap"]);
+        ("sa_reg_gen", ["SA_UNUSED"; "sa_reg_gen"]);
+        ("sa_reg_memo_base", ["SA_UNUSED"; "sa_reg_memo_base"]);
+        ("sa_reg_memo_size", ["SA_UNUSED"; "sa_reg_memo_size"]);
+        ("sa_reg_memo_gen", ["SA_UNUSED"; "sa_reg_memo_gen"]);
+        ("sa_reg_gen_bump", ["SA_INLINE"; "SA_UNUSED"; "sa_reg_gen"; "sa_reg_gen_bump"]);
+        ("sa_reg_memo_stamp", ["SA_INLINE"; "SA_UNUSED"; "sa_reg_gen"; "sa_reg_memo_gen"; "sa_reg_memo_stamp"]);
+        ("sa_reg_memo_const", ["SA_UNUSED"; "sa_reg_memo_const"]);
+        ("sa_reg_memo_invalidate", ["SA_INLINE"; "sa_reg_memo_base"; "sa_reg_memo_const"; "sa_reg_memo_invalidate"; "sa_reg_memo_size"]);
+        ("sa_cx_inbound_fast", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_inbound_fast"; "sa_reg_gen"; "sa_reg_memo_base"; "sa_reg_memo_const"; "sa_reg_memo_gen"; "sa_reg_memo_size"]);
+        ("sa_const_tab", ["SA_UNUSED"; "sa_const_ent"; "sa_const_tab"]);
+        ("sa_const_cap", ["SA_UNUSED"; "sa_const_cap"]);
+        ("sa_const_n", ["SA_UNUSED"; "sa_const_n"]);
+        ("sa_const_size", ["SA_UNUSED"; "sa_const_cap"; "sa_const_size"; "sa_const_tab"; "sa_reg_hash"]);
+        ("sa_const_add_impl", ["SA_UNUSED"; "sa_const_add_impl"; "sa_const_cap"; "sa_const_ent"; "sa_const_n"; "sa_const_tab"; "sa_reg_gen_bump"; "sa_reg_hash"]);
+        ("sa_const_add", ["SA_UNUSED"; "sa_const_add"; "sa_const_add_impl"; "sa_cx_glock"; "sa_cx_gunlock"]);
+        ("sa_cx_exact_inbound", ["SA_INLINE"; "SA_UNUSED"; "sa_const_n"; "sa_const_size"; "sa_cx_exact_inbound"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_reg_exact"]);
+        ("sa_shadow_tab", ["SA_UNUSED"; "sa_shadow_ent"; "sa_shadow_tab"]);
+        ("sa_shadow_cap", ["SA_UNUSED"; "sa_shadow_cap"]);
+        ("sa_shadow_n", ["SA_UNUSED"; "sa_shadow_n"]);
+        ("sa_shadow_live", ["SA_UNUSED"; "sa_shadow_live"]);
+        ("sa_shadow_find", ["SA_UNUSED"; "sa_reg_hash"; "sa_shadow_cap"; "sa_shadow_ent"; "sa_shadow_find"; "sa_shadow_tab"]);
+        ("sa_shadow_grow", ["SA_UNUSED"; "sa_reg_hash"; "sa_shadow_cap"; "sa_shadow_ent"; "sa_shadow_grow"; "sa_shadow_n"; "sa_shadow_tab"]);
+        ("sa_shadow_ensure", ["SA_UNUSED"; "sa_const_size"; "sa_panic"; "sa_reg_hash"; "sa_shadow_cap"; "sa_shadow_ensure"; "sa_shadow_ent"; "sa_shadow_find"; "sa_shadow_grow"; "sa_shadow_live"; "sa_shadow_n"; "sa_shadow_tab"]);
+        ("sa_shadow_drop", ["SA_UNUSED"; "sa_shadow_drop"; "sa_shadow_ent"; "sa_shadow_find"; "sa_shadow_live"]);
+        ("sa_raw_memcpy", ["SA_UNUSED"; "sa_raw_memcpy"]);
+        ("sa_raw_memset", ["SA_UNUSED"; "sa_raw_memset"]);
+        ("sa_raw_memmove", ["SA_UNUSED"; "sa_raw_memmove"]);
+        ("sa_shadow_write_impl", ["SA_UNUSED"; "sa_const_size"; "sa_raw_memcpy"; "sa_shadow_ensure"; "sa_shadow_ent"; "sa_shadow_write_impl"]);
+        ("sa_shadow_write", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_shadow_write"; "sa_shadow_write_impl"]);
+        ("sa_shadow_read_impl", ["SA_UNUSED"; "sa_const_size"; "sa_raw_memcpy"; "sa_shadow_ent"; "sa_shadow_find"; "sa_shadow_read_impl"]);
+        ("sa_shadow_read", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_shadow_read"; "sa_shadow_read_impl"]);
+        ("sa_shadow_memset_impl", ["SA_UNUSED"; "sa_const_size"; "sa_raw_memset"; "sa_shadow_ensure"; "sa_shadow_ent"; "sa_shadow_memset_impl"]);
+        ("sa_shadow_memset", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_shadow_memset"; "sa_shadow_memset_impl"]);
+        ("sa_reg_page_hash", ["SA_INLINE"; "sa_reg_page_hash"]);
+        ("sa_reg_page_grow", ["SA_UNUSED"; "sa_reg_page_ent"; "sa_reg_page_grow"; "sa_reg_page_hash"; "sa_reg_pcap"; "sa_reg_pn"; "sa_reg_ptab"]);
+        ("sa_reg_page_add", ["SA_UNUSED"; "sa_reg_page_add"; "sa_reg_page_grow"; "sa_reg_page_hash"; "sa_reg_pcap"; "sa_reg_pn"; "sa_reg_ptab"]);
+        ("sa_reg_page_remove", ["SA_UNUSED"; "sa_reg_page_hash"; "sa_reg_page_remove"; "sa_reg_pcap"; "sa_reg_ptab"]);
+        ("sa_reg_large_add", ["SA_UNUSED"; "sa_reg_ent"; "sa_reg_large"; "sa_reg_large_add"; "sa_reg_large_cap"; "sa_reg_large_n"]);
+        ("sa_reg_large_remove", ["SA_UNUSED"; "sa_reg_large"; "sa_reg_large_n"; "sa_reg_large_remove"]);
+        ("sa_reg_interval_add", ["SA_REG_LARGE_MIN"; "SA_REG_PAGE_SHIFT"; "SA_UNUSED"; "sa_reg_interval_add"; "sa_reg_large_add"; "sa_reg_page_add"]);
+        ("sa_reg_interval_remove", ["SA_REG_LARGE_MIN"; "SA_REG_PAGE_SHIFT"; "SA_UNUSED"; "sa_reg_interval_remove"; "sa_reg_large_remove"; "sa_reg_page_remove"]);
+        ("sa_reg_interior_ex", ["SA_REG_PAGE_SHIFT"; "SA_UNUSED"; "sa_const_size"; "sa_reg_interior_ex"; "sa_reg_large"; "sa_reg_large_n"; "sa_reg_memo_base"; "sa_reg_memo_const"; "sa_reg_memo_size"; "sa_reg_memo_stamp"; "sa_reg_page_hash"; "sa_reg_pcap"; "sa_reg_ptab"]);
+        ("sa_derived_tab", ["SA_UNUSED"; "sa_derived_ent"; "sa_derived_tab"]);
+        ("sa_derived_cap", ["SA_UNUSED"; "sa_derived_cap"]);
+        ("sa_derived_n", ["SA_UNUSED"; "sa_derived_n"]);
+        ("sa_derived_find", ["SA_UNUSED"; "sa_derived_cap"; "sa_derived_ent"; "sa_derived_find"; "sa_derived_tab"; "sa_reg_hash"]);
+        ("sa_derived_insert", ["SA_UNUSED"; "sa_derived_cap"; "sa_derived_ent"; "sa_derived_find"; "sa_derived_insert"; "sa_derived_n"; "sa_derived_tab"; "sa_panic"; "sa_reg_hash"]);
+        ("sa_derived_check", ["SA_UNUSED"; "sa_derived_check"; "sa_derived_ent"; "sa_derived_find"; "sa_panic"; "sa_reg_exact"]);
+        ("sa_reg_add_impl", ["SA_UNUSED"; "sa_reg_add_impl"; "sa_reg_cap"; "sa_reg_exact"; "sa_reg_gen_bump"; "sa_reg_grow"; "sa_reg_hash"; "sa_reg_interval_add"; "sa_reg_interval_remove"; "sa_reg_memo_base"; "sa_reg_memo_invalidate"; "sa_reg_memo_size"; "sa_reg_n"; "sa_reg_tab"]);
+        ("sa_reg_add", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_reg_add"; "sa_reg_add_impl"]);
+        ("sa_reg_remove_impl", ["SA_UNUSED"; "sa_reg_cap"; "sa_reg_exact"; "sa_reg_gen_bump"; "sa_reg_hash"; "sa_reg_interval_remove"; "sa_reg_memo_base"; "sa_reg_memo_const"; "sa_reg_memo_invalidate"; "sa_reg_memo_size"; "sa_reg_remove_impl"; "sa_reg_tab"; "sa_shadow_drop"]);
+        ("sa_reg_remove", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_reg_remove"; "sa_reg_remove_impl"]);
+        ("sa_reg_lookup_raw", ["SA_UNUSED"; "sa_const_size"; "sa_reg_exact"; "sa_reg_gen"; "sa_reg_init"; "sa_reg_interior_ex"; "sa_reg_lookup_raw"; "sa_reg_memo_base"; "sa_reg_memo_const"; "sa_reg_memo_gen"; "sa_reg_memo_size"; "sa_reg_memo_stamp"; "sa_reg_ready"]);
+        ("sa_reg_lookup_ex_impl", ["SA_UNUSED"; "sa_derived_check"; "sa_reg_lookup_ex_impl"; "sa_reg_lookup_raw"]);
+        ("sa_reg_lookup_ex", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_reg_lookup_ex"; "sa_reg_lookup_ex_impl"]);
+        ("sa_derived_ptr_impl", ["SA_INLINE"; "SA_UNUSED"; "sa_derived_ent"; "sa_derived_find"; "sa_derived_insert"; "sa_derived_ptr_impl"; "sa_reg_lookup_raw"]);
+        ("sa_derived_ptr", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_derived_ptr"; "sa_derived_ptr_impl"]);
+        ("sa_reg_lookup_impl", ["SA_UNUSED"; "sa_reg_lookup_ex"; "sa_reg_lookup_impl"]);
+        ("sa_reg_lookup", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_reg_lookup"; "sa_reg_lookup_impl"]);
+        ("sa_reg_alloc_impl", ["SA_INLINE"; "SA_REG_PAGE_SHIFT"; "SA_UNUSED"; "sa_next_page"; "sa_reg_add"; "sa_reg_alloc_impl"; "sa_reg_cap"; "sa_reg_gen_bump"; "sa_reg_hash"; "sa_reg_memo_base"; "sa_reg_memo_const"; "sa_reg_memo_invalidate"; "sa_reg_memo_size"; "sa_reg_memo_stamp"; "sa_reg_n"; "sa_reg_page_hash"; "sa_reg_pcap"; "sa_reg_pn"; "sa_reg_ptab"; "sa_reg_tab"]);
+        ("sa_reg_alloc", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_panic"; "sa_reg_alloc"; "sa_reg_alloc_impl"]);
+        ("sa_reg_free_impl", ["SA_INLINE"; "SA_REG_PAGE_SHIFT"; "SA_UNUSED"; "sa_reg_cap"; "sa_reg_free_impl"; "sa_reg_gen_bump"; "sa_reg_hash"; "sa_reg_memo_base"; "sa_reg_memo_const"; "sa_reg_memo_invalidate"; "sa_reg_memo_size"; "sa_reg_page_hash"; "sa_reg_pcap"; "sa_reg_ptab"; "sa_reg_remove"; "sa_reg_tab"; "sa_shadow_cap"; "sa_shadow_live"; "sa_shadow_tab"]);
+        ("sa_reg_free", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_reg_free"; "sa_reg_free_impl"]);
+      ];
+    fam_unnamed_refs = ["sa_const_ent"; "sa_derived_ent"; "sa_reg_ent"; "sa_reg_page_ent"; "sa_shadow_ent"] }
 
 let need_frame_decl : family_decl =
   { fam_name = "need_frame";
@@ -4749,7 +4853,18 @@ let need_frame_decl : family_decl =
       [ "sa_reg_frame_tab"; "sa_reg_frame_n";
         "sa_reg_frame_cap"; "sa_reg_frame_mark";
         "sa_reg_frame_pop"; "sa_reg_stack_check"; "sa_reg_stack" ];
-    fam_root_names = []; fam_unnamed_root = true }
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_reg_frame_tab", ["SA_UNUSED"; "sa_reg_frame_tab"]);
+        ("sa_reg_frame_n", ["SA_UNUSED"; "sa_reg_frame_n"]);
+        ("sa_reg_frame_cap", ["SA_UNUSED"; "sa_reg_frame_cap"]);
+        ("sa_reg_frame_mark", ["SA_UNUSED"; "sa_reg_frame_mark"; "sa_reg_frame_n"]);
+        ("sa_reg_frame_pop", ["SA_UNUSED"; "sa_reg_frame_n"; "sa_reg_frame_pop"; "sa_reg_frame_tab"; "sa_reg_remove"]);
+        ("sa_reg_stack_check", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_panic"; "sa_reg_stack_check"]);
+        ("sa_reg_stack", ["SA_UNUSED"; "sa_reg_add"; "sa_reg_frame_cap"; "sa_reg_frame_n"; "sa_reg_frame_tab"; "sa_reg_memo_base"; "sa_reg_memo_const"; "sa_reg_memo_size"; "sa_reg_memo_stamp"; "sa_reg_stack"]);
+      ];
+    fam_unnamed_refs = [] }
 
 let need_stage_decl : family_decl =
   { fam_name = "need_stage";
@@ -4757,7 +4872,17 @@ let need_stage_decl : family_decl =
       [ "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next";
         "sa_cx_stage_slow_impl"; "sa_cx_stage_slow";
         "sa_cx_stage" ];
-    fam_root_names = []; fam_unnamed_root = true }
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_stage_buf", ["SA_UNUSED"; "sa_stage_buf"]);
+        ("sa_stage_cap", ["SA_UNUSED"; "sa_stage_cap"]);
+        ("sa_stage_next", ["SA_UNUSED"; "sa_stage_next"]);
+        ("sa_cx_stage_slow_impl", ["SA_UNUSED"; "sa_const_size"; "sa_cx_stage_slow_impl"; "sa_reg_lookup_ex"; "sa_shadow_find"; "sa_shadow_live"; "sa_shadow_read"; "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next"]);
+        ("sa_cx_stage_slow", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_stage_slow"; "sa_cx_stage_slow_impl"]);
+        ("sa_cx_stage", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_exact_inbound"; "sa_cx_inbound_fast"; "sa_cx_stage"; "sa_cx_stage_slow"]);
+      ];
+    fam_unnamed_refs = [] }
 
 let need_out_decl : family_decl =
   { fam_name = "need_out";
@@ -4771,7 +4896,32 @@ let need_out_decl : family_decl =
         "sa_cx_out_end_slow_impl"; "sa_cx_out_end_slow";
         "sa_cx_out_end"; "sa_cx_slot64"; "sa_cx_slot32";
         "sa_cx_slot8"; "sa_cx_slotf64"; "sa_cx_slotptr" ];
-    fam_root_names = []; fam_unnamed_root = true }
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_out_ok_slow", ["SA_UNUSED"; "sa_cx_out_ok_slow"; "sa_reg_lookup"]);
+        ("sa_cx_out_ok", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_exact_inbound"; "sa_cx_inbound_fast"; "sa_cx_out_ok"; "sa_cx_out_ok_slow"]);
+        ("sa_cx_overlap", ["SA_UNUSED"; "sa_cx_overlap"]);
+        ("sa_cx_alias_snapshot", ["SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_raw_memcpy"]);
+        ("sa_cx_out_copy_slow_impl", ["SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_out_copy_slow_impl"; "sa_cx_overlap"; "sa_cx_stage"; "sa_raw_memmove"; "sa_reg_lookup_ex"; "sa_shadow_write"]);
+        ("sa_cx_out_copy_slow", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_out_copy_slow"; "sa_cx_out_copy_slow_impl"]);
+        ("sa_cx_out_copy", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_exact_inbound"; "sa_cx_inbound_fast"; "sa_cx_out_copy"; "sa_cx_out_copy_slow"; "sa_cx_overlap"; "sa_raw_memmove"]);
+        ("sa_cx_out_zero_slow_impl", ["SA_UNUSED"; "sa_cx_out_zero_slow_impl"; "sa_raw_memset"; "sa_reg_lookup_ex"; "sa_shadow_memset"]);
+        ("sa_cx_out_zero_slow", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_out_zero_slow"; "sa_cx_out_zero_slow_impl"]);
+        ("sa_cx_out_zero", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_exact_inbound"; "sa_cx_inbound_fast"; "sa_cx_out_zero"; "sa_cx_out_zero_slow"; "sa_raw_memset"]);
+        ("sa_cx_out_begin_slow_impl", ["SA_UNUSED"; "sa_const_size"; "sa_cx_out_begin_slow_impl"; "sa_raw_memcpy"; "sa_reg_lookup_ex"; "sa_shadow_ensure"; "sa_shadow_ent"]);
+        ("sa_cx_out_begin_slow", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_out_begin_slow"; "sa_cx_out_begin_slow_impl"]);
+        ("sa_cx_out_begin", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_exact_inbound"; "sa_cx_inbound_fast"; "sa_cx_out_begin"; "sa_cx_out_begin_slow"]);
+        ("sa_cx_out_end_slow_impl", ["SA_UNUSED"; "sa_const_size"; "sa_cx_out_end_slow_impl"; "sa_raw_memcpy"; "sa_reg_lookup_ex"]);
+        ("sa_cx_out_end_slow", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_out_end_slow"; "sa_cx_out_end_slow_impl"]);
+        ("sa_cx_out_end", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_out_end"; "sa_cx_out_end_slow"]);
+        ("sa_cx_slot64", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"]);
+        ("sa_cx_slot32", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot32"]);
+        ("sa_cx_slot8", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot8"]);
+        ("sa_cx_slotf64", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slotf64"]);
+        ("sa_cx_slotptr", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slotptr"]);
+      ];
+    fam_unnamed_refs = [] }
 
 let need_checked_decl : family_decl =
   { fam_name = "need_checked";
@@ -4785,14 +4935,43 @@ let need_checked_decl : family_decl =
         "sa_cx_cmpxchg_slack"; "sa_cx_memcpy_dst_impl";
         "sa_cx_memcpy_dst"; "sa_cx_memset_dst_impl";
         "sa_cx_memset_dst" ];
-    fam_root_names = []; fam_unnamed_root = true }
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_load_bits_impl", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_load_bits_impl"; "sa_panic"; "sa_raw_memcpy"; "sa_reg_lookup_ex"; "sa_shadow_read"]);
+        ("sa_cx_load_bits", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_load_bits"; "sa_cx_load_bits_impl"]);
+        ("sa_cx_atomic_load_bits_impl", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_const_size"; "sa_cx_atomic_load_bits_impl"; "sa_cx_load_bits"; "sa_panic"; "sa_reg_lookup_ex"]);
+        ("sa_cx_atomic_load_bits", ["SA_UNUSED"; "sa_cx_atomic_load_bits"; "sa_cx_atomic_load_bits_impl"; "sa_cx_glock"; "sa_cx_gunlock"]);
+        ("sa_cx_resolve", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_resolve"; "sa_panic"; "sa_reg_lookup_ex"]);
+        ("sa_cx_store_bits_impl", ["SA_UNUSED"; "sa_cx_resolve"; "sa_cx_store_bits_impl"; "sa_raw_memcpy"; "sa_shadow_write"]);
+        ("sa_cx_store_bits", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_store_bits"; "sa_cx_store_bits_impl"]);
+        ("sa_cx_atomic_store_bits_impl", ["SA_UNUSED"; "sa_const_size"; "sa_cx_atomic_store_bits_impl"; "sa_cx_resolve"; "sa_shadow_write"]);
+        ("sa_cx_atomic_store_bits", ["SA_UNUSED"; "sa_cx_atomic_store_bits"; "sa_cx_atomic_store_bits_impl"; "sa_cx_glock"; "sa_cx_gunlock"]);
+        ("sa_cx_rmw_slack_impl", ["SA_UNUSED"; "sa_const_size"; "sa_cx_resolve"; "sa_cx_rmw_slack_impl"; "sa_sext"; "sa_shadow_read"; "sa_shadow_write"]);
+        ("sa_cx_rmw_slack", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_rmw_slack"; "sa_cx_rmw_slack_impl"]);
+        ("sa_cx_cmpxchg_slack_impl", ["SA_UNUSED"; "sa_const_size"; "sa_cx_cmpxchg_slack_impl"; "sa_cx_resolve"; "sa_sext"; "sa_shadow_read"; "sa_shadow_write"]);
+        ("sa_cx_cmpxchg_slack", ["SA_UNUSED"; "sa_cx_cmpxchg_slack"; "sa_cx_cmpxchg_slack_impl"; "sa_cx_glock"; "sa_cx_gunlock"]);
+        ("sa_cx_memcpy_dst_impl", ["SA_UNUSED"; "sa_cx_memcpy_dst_impl"; "sa_cx_resolve"; "sa_panic"; "sa_raw_memcpy"; "sa_raw_memmove"; "sa_shadow_ent"; "sa_shadow_find"; "sa_shadow_write"]);
+        ("sa_cx_memcpy_dst", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_memcpy_dst"; "sa_cx_memcpy_dst_impl"]);
+        ("sa_cx_memset_dst_impl", ["SA_UNUSED"; "sa_cx_memset_dst_impl"; "sa_cx_resolve"; "sa_raw_memset"; "sa_shadow_memset"]);
+        ("sa_cx_memset_dst", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_memset_dst"; "sa_cx_memset_dst_impl"]);
+      ];
+    fam_unnamed_refs = [] }
 
 let need_fast_decl : family_decl =
   { fam_name = "need_fast";
     fam_droppable_names =
       [ "sa_cx_load_fast"; "sa_cx_store_fast";
         "sa_cx_atomic_load_fast"; "sa_cx_atomic_store_fast" ];
-    fam_root_names = []; fam_unnamed_root = true }
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_load_fast", ["SA_INLINE"; "sa_cx_inbound_fast"; "sa_cx_load_bits"; "sa_cx_load_fast"; "sa_packed16"; "sa_packed32"; "sa_packed64"]);
+        ("sa_cx_store_fast", ["SA_INLINE"; "sa_cx_inbound_fast"; "sa_cx_store_bits"; "sa_cx_store_fast"; "sa_packed16"; "sa_packed32"; "sa_packed64"]);
+        ("sa_cx_atomic_load_fast", ["SA_INLINE"; "sa_cx_atomic_load_bits"; "sa_cx_atomic_load_fast"; "sa_cx_inbound_fast"]);
+        ("sa_cx_atomic_store_fast", ["SA_INLINE"; "sa_cx_atomic_store_bits"; "sa_cx_atomic_store_fast"; "sa_cx_inbound_fast"]);
+      ];
+    fam_unnamed_refs = ["sa_packed16"; "sa_packed32"; "sa_packed64"] }
 
 let emit_c_full_blocks_families (m : module_)
     : string * block_entry list * family_span list =
@@ -54921,6 +55100,41 @@ type bl_analysis = {
   bla_fam_new_anchored : int;
   bla_fam_verdict_from_family : int;
   bla_family : family_result;
+  (* segment84 (98591): source-side family reference
+     table shadow accounting.  [bla_ref_covered] counts
+     family-aligned entries whose reference list the
+     declared table covers (named: union of the entry
+     names' declared refs; unnamed: the family's
+     declared unnamed union); [bla_ref_from_family]
+     counts entries whose verdict-unit reference list
+     is actually read from the table (0 while shadow
+     only).  Group missing/extra compare, per
+     (family, defined name) resp. per family unnamed
+     group, the union of classifier sa_*/SA_* edges
+     against the declared table.
+     [bla_ref_closure_missing] counts per-entry
+     classifier references naming a verdict unit that
+     the table lacks (the dangerous direction, any
+     identifier shape); [bla_ref_closure_extra_entry]
+     counts per-entry table edges naming a verdict
+     unit absent from that entry's classifier list
+     (conditional-variant union effect, expected
+     nonzero only where variants differ).
+     [bla_ref_decl_missing] counts aligned entry names
+     with no table row. *)
+  bla_ref_covered : int;
+  bla_ref_named : int;
+  bla_ref_unnamed : int;
+  bla_ref_from_family : int;
+  bla_ref_edges_source : int;
+  bla_ref_edges_text_sa : int;
+  bla_ref_group_missing : int;
+  bla_ref_group_extra : int;
+  bla_ref_group_mismatch : int;
+  bla_ref_closure_missing : int;
+  bla_ref_closure_extra_entry : int;
+  bla_ref_decl_missing : int;
+  bla_ref_examples : string list;
 }
 
 let blocklist_analyze_families ~extra_roots (text : string)
@@ -54953,6 +55167,14 @@ let blocklist_analyze_families ~extra_roots (text : string)
   let fine_anchored82 = ref 0 in
   let fam_new_anchored = ref 0 in
   let fam_verdict_from_family = ref 0 in
+  (* segment84: (family decl, entry names, source refs,
+     classifier refs) per family-aligned entry *)
+  let ref_track :
+      (family_decl * string list * string list * string list)
+      list ref =
+    ref []
+  in
+  let ref_decl_missing = ref 0 in
   let coarse_chunks = ref 0 in
   let ambig_chunks = ref 0 in
   let ambig_bytes = ref 0 in
@@ -55074,9 +55296,25 @@ let blocklist_analyze_families ~extra_roots (text : string)
              family_aligned_home text families pos entry
            in
            (match fam_home with
-            | Some _ ->
+            | Some f ->
                 incr fam_verdict_from_family;
-                if not anchored82 then incr fam_new_anchored
+                if not anchored82 then incr fam_new_anchored;
+                let decl = f.fs_decl in
+                let source_refs =
+                  if entry.bnames = [] then decl.fam_unnamed_refs
+                  else
+                    List.concat_map
+                      (fun nm ->
+                         match List.assoc_opt nm decl.fam_refs with
+                         | Some rr -> rr
+                         | None ->
+                             incr ref_decl_missing;
+                             [])
+                      entry.bnames
+                in
+                ref_track :=
+                  (decl, entry.bnames, source_refs, entry.bdeps)
+                  :: !ref_track
             | None -> ());
            if anchored82 || fam_home <> None then
              incr fine_anchored
@@ -55216,6 +55454,138 @@ let blocklist_analyze_families ~extra_roots (text : string)
         drain ()
   in
   drain ();
+  (* segment84 shadow accounting over [ref_track] *)
+  let sort_uniq l = List.sort_uniq String.compare l in
+  let is_sa_edge nm =
+    (String.length nm >= 3 && String.sub nm 0 3 = "sa_")
+    || (String.length nm >= 3 && String.sub nm 0 3 = "SA_")
+  in
+  let unit_name_set : (string, unit) Hashtbl.t =
+    Hashtbl.create 1024
+  in
+  Array.iter
+    (fun (_, _, names, _, _, _, _, _, _, _) ->
+       List.iter
+         (fun nm -> Hashtbl.replace unit_name_set nm ())
+         names)
+    units;
+  let ref_covered = List.length !ref_track in
+  let ref_named =
+    List.length
+      (List.filter (fun (_, names, _, _) -> names <> []) !ref_track)
+  in
+  let ref_edges_source =
+    List.fold_left
+      (fun acc (_, _, src, _) -> acc + List.length (sort_uniq src))
+      0 !ref_track
+  in
+  let ref_edges_text_sa =
+    List.fold_left
+      (fun acc (_, _, _, txt) ->
+         acc
+         + List.length
+             (sort_uniq (List.filter is_sa_edge txt)))
+      0 !ref_track
+  in
+  let ref_closure_missing = ref 0 in
+  let ref_closure_extra_entry = ref 0 in
+  let ref_examples = ref [] in
+  let ref_example msg =
+    if List.length !ref_examples < 5 then
+      ref_examples := msg :: !ref_examples
+  in
+  List.iter
+    (fun (decl, names, src, txt) ->
+       let src_set = sort_uniq src in
+       List.iter
+         (fun nm ->
+            if Hashtbl.mem unit_name_set nm
+               && not (List.mem nm src_set)
+            then begin
+              incr ref_closure_missing;
+              ref_example
+                (Printf.sprintf "%s:%s:closure-missing:%s"
+                   decl.fam_name
+                   (String.concat "," names) nm)
+            end)
+         (sort_uniq txt);
+       List.iter
+         (fun nm ->
+            if Hashtbl.mem unit_name_set nm
+               && not (List.mem nm txt)
+            then incr ref_closure_extra_entry)
+         src_set)
+    !ref_track;
+  (* name-group union comparison on sa_*/SA_* edges *)
+  let groups :
+      (string, string list * string list) Hashtbl.t =
+    Hashtbl.create 256
+  in
+  List.iter
+    (fun (decl, names, src, txt) ->
+       let txt_sa = List.filter is_sa_edge txt in
+       let keys =
+         if names = [] then [ decl.fam_name ^ ":<unnamed>" ]
+         else List.map (fun nm -> decl.fam_name ^ ":" ^ nm) names
+       in
+       List.iter
+         (fun key ->
+            let (prev_src, prev_txt) =
+              match Hashtbl.find_opt groups key with
+              | Some v -> v
+              | None -> ([], [])
+            in
+            (* a multi-name entry's classifier edges belong
+               to the entry, not to each name singly; the
+               declared side is the per-name row, so for
+               multi-name entries compare against the union
+               row set by keying source per name and text
+               per entry -- segment84 families have no
+               multi-name entries (probe), and a future one
+               would surface here as group mismatch, not
+               silently pass *)
+            let row =
+              if names = [] then decl.fam_unnamed_refs
+              else
+                match
+                  List.assoc_opt
+                    (String.sub key
+                       (String.length decl.fam_name + 1)
+                       (String.length key
+                        - String.length decl.fam_name - 1))
+                    decl.fam_refs
+                with
+                | Some rr -> rr
+                | None -> []
+            in
+            ignore src;
+            Hashtbl.replace groups key
+              (row @ prev_src, txt_sa @ prev_txt))
+         keys)
+    !ref_track;
+  let ref_group_missing = ref 0 in
+  let ref_group_extra = ref 0 in
+  let ref_group_mismatch = ref 0 in
+  Hashtbl.iter
+    (fun key (src, txt) ->
+       let src_set = sort_uniq src in
+       let txt_set = sort_uniq txt in
+       let missing =
+         List.filter (fun nm -> not (List.mem nm src_set)) txt_set
+       in
+       let extra =
+         List.filter (fun nm -> not (List.mem nm txt_set)) src_set
+       in
+       ref_group_missing := !ref_group_missing + List.length missing;
+       ref_group_extra := !ref_group_extra + List.length extra;
+       if missing <> [] || extra <> [] then begin
+         incr ref_group_mismatch;
+         ref_example
+           (Printf.sprintf "%s:group-missing:[%s]:extra:[%s]" key
+              (String.concat "," missing)
+              (String.concat "," extra))
+       end)
+    groups;
   { bla_chunks = chunks; bla_text_reachable = reachable;
     bla_units = units; bla_reach = reach;
     bla_gap_bytes = !gap_bytes; bla_straddle = !straddle;
@@ -55232,7 +55602,20 @@ let blocklist_analyze_families ~extra_roots (text : string)
     bla_fam_new_anchored = !fam_new_anchored;
     bla_fam_verdict_from_family = !fam_verdict_from_family;
     bla_family =
-      family_align text families (List.rev !fine_entries) }
+      family_align text families (List.rev !fine_entries);
+    bla_ref_covered = ref_covered;
+    bla_ref_named = ref_named;
+    bla_ref_unnamed = ref_covered - ref_named;
+    bla_ref_from_family = 0;
+    bla_ref_edges_source = ref_edges_source;
+    bla_ref_edges_text_sa = ref_edges_text_sa;
+    bla_ref_group_missing = !ref_group_missing;
+    bla_ref_group_extra = !ref_group_extra;
+    bla_ref_group_mismatch = !ref_group_mismatch;
+    bla_ref_closure_missing = !ref_closure_missing;
+    bla_ref_closure_extra_entry = !ref_closure_extra_entry;
+    bla_ref_decl_missing = !ref_decl_missing;
+    bla_ref_examples = List.rev !ref_examples }
 
 let blocklist_analyze ~extra_roots (text : string)
     (blocks : block_entry list) : bl_analysis =
@@ -55738,6 +56121,14 @@ let blocklist_dual_families ~extra_roots (text : string)
        \"fam_straddle\":%d,\"fam_declared_missing\":%d,\
        \"fine_anchored82\":%d,\"fam_new_anchored\":%d,\
        \"fam_verdict_from_family\":%d,\
+       \"ref_covered\":%d,\"ref_named\":%d,\
+       \"ref_unnamed\":%d,\"ref_from_family\":%d,\
+       \"ref_edges_source\":%d,\"ref_edges_text_sa\":%d,\
+       \"ref_group_missing\":%d,\"ref_group_extra\":%d,\
+       \"ref_group_mismatch\":%d,\
+       \"ref_closure_missing\":%d,\
+       \"ref_closure_extra_entry\":%d,\
+       \"ref_decl_missing\":%d,\"ref_examples\":[%s],\
        \"fam_examples\":[%s]}"
       n (List.length blocks) (Array.length units)
       (Array.length chunks) !gap_bytes !straddle !coarse_chunks
@@ -55768,7 +56159,14 @@ let blocklist_dual_families ~extra_roots (text : string)
       a.bla_family.fr_verdict_mismatch a.bla_family.fr_straddle
       a.bla_family.fr_declared_missing
       a.bla_fine_anchored82 a.bla_fam_new_anchored
-      a.bla_fam_verdict_from_family
+      a.bla_fam_verdict_from_family a.bla_ref_covered
+      a.bla_ref_named a.bla_ref_unnamed a.bla_ref_from_family
+      a.bla_ref_edges_source a.bla_ref_edges_text_sa
+      a.bla_ref_group_missing a.bla_ref_group_extra
+      a.bla_ref_group_mismatch a.bla_ref_closure_missing
+      a.bla_ref_closure_extra_entry a.bla_ref_decl_missing
+      (String.concat ","
+         (List.map (Printf.sprintf "%S") a.bla_ref_examples))
       (String.concat ","
          (List.map (Printf.sprintf "%S")
             a.bla_family.fr_examples))
