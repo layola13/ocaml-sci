@@ -1,0 +1,3629 @@
+diff --git a/crates/acp/src/acp.sla b/crates/acp/src/acp.sla
+--- a/crates/acp/src/acp.sla
++++ b/crates/acp/src/acp.sla
+@@ -4608,8 +4608,8 @@
+     i = 0;
+     while i < len(hunk.chunks) {
+         swapped.push(AcTpChunk {
+-            old_lines: hunk.chunks[i].new_lines,
+-            new_lines: hunk.chunks[i].old_lines,
++            old_lines: ac_clone_strs(&hunk.chunks[i].new_lines),
++            new_lines: ac_clone_strs(&hunk.chunks[i].old_lines),
+             change_context: hunk.chunks[i].change_context,
+             end_of_file: hunk.chunks[i].end_of_file,
+         });
+@@ -5103,6 +5103,51 @@
+         models: c.models, modes: c.modes,
+         default_model: c.default_model, default_mode: c.default_mode,
+         commands: c.commands, skills: c.skills,
++    };
++}
++fn ac_config_catalog_snapshot(c: &AcCatalog) -> AcCatalog {
++    let models: Vec<AcCatalogModel> = Vec::new();
++    let i: i64 = 0;
++    while i < len(c.models) {
++        models.push(AcCatalogModel {
++            provider_id: c.models[i].provider_id,
++            provider_name: c.models[i].provider_name,
++            model_id: c.models[i].model_id,
++            model_name: c.models[i].model_name,
++            variants: ac_clone_strs(&c.models[i].variants),
++        });
++        i = i + 1;
++    }
++    let modes: Vec<AcCatalogMode> = Vec::new();
++    i = 0;
++    while i < len(c.modes) {
++        modes.push(AcCatalogMode {
++            mode_id: c.modes[i].mode_id,
++            mode_name: c.modes[i].mode_name,
++            mode_description: c.modes[i].mode_description,
++        });
++        i = i + 1;
++    }
++    let commands: Vec<AcPair> = Vec::new();
++    i = 0;
++    while i < len(c.commands) {
++        commands.push(AcPair {
++            first: c.commands[i].first, second: c.commands[i].second,
++        });
++        i = i + 1;
++    }
++    let skills: Vec<AcPair> = Vec::new();
++    i = 0;
++    while i < len(c.skills) {
++        skills.push(AcPair {
++            first: c.skills[i].first, second: c.skills[i].second,
++        });
++        i = i + 1;
++    }
++    return AcCatalog {
++        models: models, modes: modes,
++        default_model: c.default_model, default_mode: c.default_mode,
++        commands: commands, skills: skills,
+     };
+ }
+ enum AcCatalogResult { Ok(i64), Err(AcRpcError) }
+@@ -6087,10 +6132,34 @@
+     let session_id: Str = server.sessions[sidx].id;
+     let aidx: i64 = ac_attach(server, session_id, cwd, additional);
+     ac_log_push(server, 2, session_id);
+-    ac_queue_attach_updates(server, aidx, &server.catalog_store[cidx]);
++    let commands: Vec<AcPair> = Vec::new();
++    let ci: i64 = 0;
++    while ci < len(server.catalog_store[cidx].commands) {
++        commands.push(AcPair {
++            first: server.catalog_store[cidx].commands[ci].first,
++            second: server.catalog_store[cidx].commands[ci].second,
++        });
++        ci = ci + 1;
++    }
++    let skills: Vec<AcPair> = Vec::new();
++    let si: i64 = 0;
++    while si < len(server.catalog_store[cidx].skills) {
++        skills.push(AcPair {
++            first: server.catalog_store[cidx].skills[si].first,
++            second: server.catalog_store[cidx].skills[si].second,
++        });
++        si = si + 1;
++    }
++    let catalog_snapshot: AcCatalog = AcCatalog {
++        models: Vec::new(), modes: Vec::new(),
++        default_model: None, default_mode: None,
++        commands: commands, skills: skills,
++    };
++    ac_queue_attach_updates(server, aidx, &catalog_snapshot);
+     let fields: Vec<JsonTField> = Vec::new();
+     ac_pf_str(&fields, "sessionId", session_id);
+-    ac_pf_arr(&fields, "configOptions", ac_config_options_of(&server, aidx, &server.catalog_store[cidx]));
++    let config_catalog: AcCatalog = ac_clone_catalog(&server.catalog_store[cidx]);
++    ac_pf_arr(&fields, "configOptions", ac_config_options_of(&server, aidx, &config_catalog));
+     return AcResult::Ok(ac_obj(fields));
+ }
+ struct AcExisting {
+@@ -6188,9 +6257,67 @@
+         }
+         i = i + 1;
+     }
+-    ac_queue_attach_updates(server, aidx, &server.catalog_store[cidx]);
++    let attach_commands: Vec<AcPair> = Vec::new();
++    let attach_ci: i64 = 0;
++    while attach_ci < len(server.catalog_store[cidx].commands) {
++        attach_commands.push(AcPair {
++            first: server.catalog_store[cidx].commands[attach_ci].first,
++            second: server.catalog_store[cidx].commands[attach_ci].second,
++        });
++        attach_ci = attach_ci + 1;
++    }
++    let attach_skills: Vec<AcPair> = Vec::new();
++    let attach_si: i64 = 0;
++    while attach_si < len(server.catalog_store[cidx].skills) {
++        attach_skills.push(AcPair {
++            first: server.catalog_store[cidx].skills[attach_si].first,
++            second: server.catalog_store[cidx].skills[attach_si].second,
++        });
++        attach_si = attach_si + 1;
++    }
++    let attach_catalog_snapshot: AcCatalog = AcCatalog {
++        models: Vec::new(), modes: Vec::new(),
++        default_model: None, default_mode: None,
++        commands: attach_commands, skills: attach_skills,
++    };
++    ac_queue_attach_updates(server, aidx, &attach_catalog_snapshot);
++    let config_models: Vec<AcCatalogModel> = Vec::new();
++    let config_model_i: i64 = 0;
++    while config_model_i < len(server.catalog_store[cidx].models) {
++        let source_model: AcCatalogModel = server.catalog_store[cidx].models[config_model_i];
++        let config_variants: Vec<Str> = Vec::new();
++        let config_variant_i: i64 = 0;
++        while config_variant_i < len(source_model.variants) {
++            config_variants.push(source_model.variants[config_variant_i]);
++            config_variant_i = config_variant_i + 1;
++        }
++        config_models.push(AcCatalogModel {
++            provider_id: source_model.provider_id,
++            provider_name: source_model.provider_name,
++            model_id: source_model.model_id,
++            model_name: source_model.model_name,
++            variants: config_variants,
++        });
++        config_model_i = config_model_i + 1;
++    }
++    let config_modes: Vec<AcCatalogMode> = Vec::new();
++    let config_mode_i: i64 = 0;
++    while config_mode_i < len(server.catalog_store[cidx].modes) {
++        config_modes.push(AcCatalogMode {
++            mode_id: server.catalog_store[cidx].modes[config_mode_i].mode_id,
++            mode_name: server.catalog_store[cidx].modes[config_mode_i].mode_name,
++            mode_description: server.catalog_store[cidx].modes[config_mode_i].mode_description,
++        });
++        config_mode_i = config_mode_i + 1;
++    }
++    let config_catalog: AcCatalog = AcCatalog {
++        models: config_models, modes: config_modes,
++        default_model: server.catalog_store[cidx].default_model,
++        default_mode: server.catalog_store[cidx].default_mode,
++        commands: Vec::new(), skills: Vec::new(),
++    };
+     let fields: Vec<JsonTField> = ac_fields1(ac_field("configOptions",
+-        ac_jarr(ac_config_options_of(&server, aidx, &server.catalog_store[cidx]))));
++        ac_jarr(ac_config_options_of(&server, aidx, &config_catalog))));
+     return AcResult::Ok(ac_obj(fields));
+ }
+ fn ac_sink_update(server: &AcServer, update: JsonT) {
+@@ -6221,9 +6348,33 @@
+         server.sessions[existing.session_idx].id,
+         server.sessions[existing.session_idx].directory,
+         existing.additional);
+-    ac_queue_attach_updates(server, aidx, &server.catalog_store[cidx]);
++    let attach_commands: Vec<AcPair> = Vec::new();
++    let attach_ci: i64 = 0;
++    while attach_ci < len(server.catalog_store[cidx].commands) {
++        attach_commands.push(AcPair {
++            first: server.catalog_store[cidx].commands[attach_ci].first,
++            second: server.catalog_store[cidx].commands[attach_ci].second,
++        });
++        attach_ci = attach_ci + 1;
++    }
++    let attach_skills: Vec<AcPair> = Vec::new();
++    let attach_si: i64 = 0;
++    while attach_si < len(server.catalog_store[cidx].skills) {
++        attach_skills.push(AcPair {
++            first: server.catalog_store[cidx].skills[attach_si].first,
++            second: server.catalog_store[cidx].skills[attach_si].second,
++        });
++        attach_si = attach_si + 1;
++    }
++    let attach_catalog_snapshot: AcCatalog = AcCatalog {
++        models: Vec::new(), modes: Vec::new(),
++        default_model: None, default_mode: None,
++        commands: attach_commands, skills: attach_skills,
++    };
++    ac_queue_attach_updates(server, aidx, &attach_catalog_snapshot);
++    let config_catalog: AcCatalog = ac_clone_catalog(&server.catalog_store[cidx]);
+     let fields: Vec<JsonTField> = ac_fields1(ac_field("configOptions",
+-        ac_jarr(ac_config_options_of(&server, aidx, &server.catalog_store[cidx]))));
++        ac_jarr(ac_config_options_of(&server, aidx, &config_catalog))));
+     return AcResult::Ok(ac_obj(fields));
+ }
+ fn ac_fork_title(title: Option<Str>) -> Option<Str> {
+@@ -6343,10 +6494,34 @@
+     };
+     let aidx: i64 = ac_attach(server, forked_id,
+         server.sessions[fidx].directory, additional);
+-    ac_queue_attach_updates(server, aidx, &server.catalog_store[cidx]);
++    let attach_commands: Vec<AcPair> = Vec::new();
++    let attach_ci: i64 = 0;
++    while attach_ci < len(server.catalog_store[cidx].commands) {
++        attach_commands.push(AcPair {
++            first: server.catalog_store[cidx].commands[attach_ci].first,
++            second: server.catalog_store[cidx].commands[attach_ci].second,
++        });
++        attach_ci = attach_ci + 1;
++    }
++    let attach_skills: Vec<AcPair> = Vec::new();
++    let attach_si: i64 = 0;
++    while attach_si < len(server.catalog_store[cidx].skills) {
++        attach_skills.push(AcPair {
++            first: server.catalog_store[cidx].skills[attach_si].first,
++            second: server.catalog_store[cidx].skills[attach_si].second,
++        });
++        attach_si = attach_si + 1;
++    }
++    let attach_catalog_snapshot: AcCatalog = AcCatalog {
++        models: Vec::new(), modes: Vec::new(),
++        default_model: None, default_mode: None,
++        commands: attach_commands, skills: attach_skills,
++    };
++    ac_queue_attach_updates(server, aidx, &attach_catalog_snapshot);
+     let fields: Vec<JsonTField> = Vec::new();
+     ac_pf_str(&fields, "sessionId", forked_id);
+-    ac_pf_arr(&fields, "configOptions", ac_config_options_of(&server, aidx, &server.catalog_store[cidx]));
++    let config_catalog_snapshot: AcCatalog = ac_config_catalog_snapshot(&server.catalog_store[cidx]);
++    ac_pf_arr(&fields, "configOptions", ac_config_options_of(&server, aidx, &config_catalog_snapshot));
+     return AcResult::Ok(ac_obj(fields));
+ }
+ fn ac_fork_session(server: &AcServer, params: &JsonT) -> AcResult {
+@@ -6692,8 +6867,8 @@
+     return ac_set_mode_run(server, aidx, mode);
+ }
+ fn ac_set_mode_try(server: &AcServer, aidx: i64, mode: Str, cidx: i64, out: &AcResult) -> bool {
+-    let attempt: AcResult =
+-        ac_set_mode_attempt(server, aidx, mode, &server.catalog_store[cidx]);
++    let catalog: AcCatalog = server.catalog_store[cidx];
++    let attempt: AcResult = ac_set_mode_attempt(server, aidx, mode, &catalog);
+     match attempt {
+         AcResult::Ok(_) => { out = attempt; return true; },
+         AcResult::Err(_) => { return false; }
+@@ -6717,7 +6892,8 @@
+         AcCatalogResult::Ok(c) => { c },
+         AcCatalogResult::Err(e) => { return ac_result_err(&e); }
+     };
+-    return ac_set_mode_attempt(server, aidx, mode, &server.catalog_store[cidx]);
++    let catalog: AcCatalog = server.catalog_store[cidx];
++    return ac_set_mode_attempt(server, aidx, mode, &catalog);
+ }
+ fn ac_set_mode_attempt(server: &AcServer, aidx: i64, mode: Str, catalog: &AcCatalog) -> AcResult {
+     if len(catalog.modes) > 0 {
+@@ -6886,11 +7062,13 @@
+     return ac_config_err(false, ac_unknown_config_option(config_id));
+ }
+ fn ac_set_config_try(server: &AcServer, aidx: i64, config_id: Str, value: Str, cidx: i64, out: &AcResult) -> bool {
++    let catalog_snapshot: AcCatalog =
++        ac_config_catalog_snapshot(&server.catalog_store[cidx]);
+     let attempt: AcConfigAttempt =
+         ac_set_config_attempt(server, aidx, config_id, value,
+-                              &server.catalog_store[cidx]);
++                              &catalog_snapshot);
+     if attempt.ok {
+-        out = ac_config_reply(server, aidx, &server.catalog_store[cidx]);
++        out = ac_config_reply(server, aidx, &catalog_snapshot);
+         return true;
+     };
+     if !attempt.retryable {
+@@ -6917,11 +7095,13 @@
+         AcCatalogResult::Ok(c) => { c },
+         AcCatalogResult::Err(e) => { return ac_result_err(&e); }
+     };
++    let catalog_snapshot: AcCatalog =
++        ac_config_catalog_snapshot(&server.catalog_store[cidx]);
+     let attempt: AcConfigAttempt =
+         ac_set_config_attempt(server, aidx, config_id, value,
+-                              &server.catalog_store[cidx]);
++                              &catalog_snapshot);
+     if attempt.ok {
+-        return ac_config_reply(server, aidx, &server.catalog_store[cidx]);
++        return ac_config_reply(server, aidx, &catalog_snapshot);
+     };
+     return ac_result_err(&attempt.error);
+ }
+diff --git a/crates/agent/src/agent.sla b/crates/agent/src/agent.sla
+--- a/crates/agent/src/agent.sla
++++ b/crates/agent/src/agent.sla
+@@ -1114,7 +1114,8 @@
+     while read < len(agents) {
+         if !ag_eq(agents[read].id, id) {
+             if write != read {
+-                ag_clone_info_into(agents, write, &agents[read]);
++                let info_snapshot: AgInfo = ag_clone_info(&agents[read]);
++                ag_clone_info_into(agents, write, &info_snapshot);
+             };
+             write = write + 1;
+         };
+diff --git a/crates/ai_async_tools/src/ai_async_tools.sla b/crates/ai_async_tools/src/ai_async_tools.sla
+--- a/crates/ai_async_tools/src/ai_async_tools.sla
++++ b/crates/ai_async_tools/src/ai_async_tools.sla
+@@ -572,34 +572,18 @@
+     let i: u64 = 0;
+     while i < xs.len() {
+         if !str_equal(xs[i].key, ys[i].key) { return false; };
+-        if !at_json_equal(xs[i].value, ys[i].value) { return false; };
++        let x_value: JsonT = xs[i].value;
++        xs[i].value = JsonT::JNull;
++        let y_value: JsonT = ys[i].value;
++        ys[i].value = JsonT::JNull;
++        if !at_json_equal(x_value, y_value) { return false; };
+         i = i + 1;
+     };
+     return true;
+ }
+ 
+ fn at_part_equal(a: AtPart, b: AtPart) -> bool {
+-    if at_part_kind(a) != at_part_kind(b) { return false; };
+-    let kind: i64 = at_part_kind(a);
+-    if kind == 0 {
+-        return str_equal(at_part_text(a), at_part_text(b));
+-    };
+-    if kind == 1 {
+-        let ca: AtToolCall = at_part_call(a);
+-        let cb: AtToolCall = at_part_call(b);
+-        if !str_equal(ca.id, cb.id) { return false; };
+-        if !str_equal(ca.name, cb.name) { return false; };
+-        if ca.native_async != cb.native_async { return false; };
+-        if !at_opt_str_equal(ca.native_item_id, cb.native_item_id) { return false; };
+-        return at_json_equal(ca.input, cb.input);
+-    };
+-    let ra: AtToolResult = at_part_result(a);
+-    let rb: AtToolResult = at_part_result(b);
+-    if !str_equal(ra.id, rb.id) { return false; };
+-    if !str_equal(ra.name, rb.name) { return false; };
+-    if !str_equal(ra.result_type, rb.result_type) { return false; };
+-    if ra.running != rb.running { return false; };
+-    return at_json_equal(ra.result, rb.result);
++    return at_part_equal_ref(&a, &b);
+ }
+ 
+ fn at_opt_str_equal(a: Option<Str>, b: Option<Str>) -> bool {
+diff --git a/crates/ai_http_runtime/src/ai_http_runtime.sla b/crates/ai_http_runtime/src/ai_http_runtime.sla
+--- a/crates/ai_http_runtime/src/ai_http_runtime.sla
++++ b/crates/ai_http_runtime/src/ai_http_runtime.sla
+@@ -407,7 +407,7 @@
+             k = k + 1;
+         }
+         let merged_value: JsonT = if old_idx >= 0 {
+-            hr_merge_value(acc[old_idx].value, value)
++            hr_merge_value(json_t_clone(&acc[old_idx].value), value)
+         } else { value };
+         let rest: Vec<JsonTField> = hr_remove_assoc(acc, key);
+         let next: Vec<JsonTField> = Vec::new();
+diff --git a/crates/ai_loop/src/ai_loop.sla b/crates/ai_loop/src/ai_loop.sla
+--- a/crates/ai_loop/src/ai_loop.sla
++++ b/crates/ai_loop/src/ai_loop.sla
+@@ -579,7 +579,7 @@
+     while i < len(fields) {
+         let found: i64 = al_p_field_index(&out, fields[i].key);
+         if found >= 0 {
+-            out[found] = JsonTField { key: out[found].key, value: fields[i].value };
++            out[found] = JsonTField { key: out[found].key, value: json_t_clone(&fields[i].value) };
+         } else {
+             out.push(fields[i]);
+         };
+@@ -951,6 +951,12 @@
+     return JsonT::JNull;
+ }
+ 
++fn al_call_copy(c: &AlToolCall) -> AlToolCall {
++    return al_call_make(c.id, c.name, c.namespace_has, c.namespace,
++        al_call_input(c), c.provider_executed_has, c.provider_executed,
++        al_call_native_has(c), al_call_native(c));
++}
++
+ fn al_call2j(c: &AlToolCall) -> JsonT {
+     let items: Vec<JsonT> = Vec::new();
+     items = al_push_json(items, JsonT::JString(c.id));
+@@ -1208,7 +1214,7 @@
+     let out: Vec<AlToolCall> = Vec::new();
+     let i: i64 = 0;
+     while i < len(parts) {
+-        if parts[i].kind == 1 { out = al_push_call(out, parts[i].call); };
++        if parts[i].kind == 1 { out = al_push_call(out, al_call_copy(&parts[i].call)); };
+         i = i + 1;
+     }
+     return out;
+diff --git a/crates/ai_media_outcomes/src/ai_media_outcomes.sla b/crates/ai_media_outcomes/src/ai_media_outcomes.sla
+--- a/crates/ai_media_outcomes/src/ai_media_outcomes.sla
++++ b/crates/ai_media_outcomes/src/ai_media_outcomes.sla
+@@ -352,7 +352,9 @@
+             j = j + 1;
+         }
+         if found >= 0 {
+-            out[found] = JsonEPair { key: out[found].key, value: fields[i].value };
++            let replacement: JsonE = fields[i].value;
++            fields[i].value = JsonE::Null;
++            out[found] = JsonEPair { key: out[found].key, value: replacement };
+         } else {
+             out.push(fields[i]);
+         };
+diff --git a/crates/api_with/src/api_with.sla b/crates/api_with/src/api_with.sla
+--- a/crates/api_with/src/api_with.sla
++++ b/crates/api_with/src/api_with.sla
+@@ -1581,11 +1581,13 @@
+     let tools: Vec<ToolEntry> = Vec::new();
+     let i: i64 = 0;
+     while i < len(defs) {
++        let schema_t: JsonT = aw_jsong_to_t(&defs[i].schema);
++        let schema: JsonG = aw_t_to_jsong(&schema_t);
+         tools = aw_push_entry(tools, ToolEntry {
+             is_ns: false,
+             name: defs[i].name,
+             description: defs[i].description,
+-            schema: defs[i].schema,
++            schema: schema,
+             tools: Vec::new(),
+         });
+         i = i + 1;
+diff --git a/crates/compaction/src/compaction.sla b/crates/compaction/src/compaction.sla
+--- a/crates/compaction/src/compaction.sla
++++ b/crates/compaction/src/compaction.sla
+@@ -1591,10 +1591,16 @@
+                         cp_s(")")));
+             parts.push(call);
+             if pool.contents[c].n[6] == 2 {
++                let indices: Vec<i64> = Vec::new();
++                let k: i64 = 0;
++                while k < len(pool.contents[c].state_content) {
++                    indices.push(pool.contents[c].state_content[k]);
++                    k = k + 1;
++                }
+                 parts.push(str_cat(cp_s("[Tool result]: "),
+                     cp_truncate_tool_output(
+                         cp_serialize_tool_content(
+-                            pool, &pool.contents[c].state_content))));
++                            pool, &indices))));
+             } else if pool.contents[c].n[6] == 3 {
+                 parts.push(str_cat(cp_s("[Tool error]: "),
+                                    pool.contents[c].s[6]));
+@@ -3146,8 +3152,13 @@
+                 if level >= 2 {
+                     parts.push(cp_s("[Tool result omitted]"));
+                 } else {
+-                    let output: Str = cp_serialize_tool_content(
+-                        pool, &pool.contents[c].state_content);
++                    let indices: Vec<i64> = Vec::new();
++                    let k: i64 = 0;
++                    while k < len(pool.contents[c].state_content) {
++                        indices.push(pool.contents[c].state_content[k]);
++                        k = k + 1;
++                    }
++                    let output: Str = cp_serialize_tool_content(pool, &indices);
+                     if level >= 1 { output = cp_clip(output); };
+                     parts.push(str_cat(cp_s("[Tool result]: "),
+                                        output));
+@@ -3874,9 +3885,21 @@
+                                     mj_pool_add_field_list(pool,
+                                                            empty);
+                                 pool.contents[c].n[17] = 1;
++                                let state_content_snapshot: Vec<i64> =
++                                    Vec::new();
++                                let state_content_i: i64 = 0;
++                                while state_content_i
++                                    < len(pool.contents[c].state_content) {
++                                    state_content_snapshot.push(
++                                        pool.contents[c]
++                                            .state_content[state_content_i]);
++                                    state_content_i = state_content_i + 1;
++                                }
+                                 cp_native_tool_result_content(
+                                     pool, &pf,
+-                                    &pool.contents[c].state_content);
++                                    &state_content_snapshot);
++                                pool.contents[c].state_content =
++                                    state_content_snapshot;
+                                 out.push(c);
+                             },
+                             None => { }
+diff --git a/crates/compaction_exec/src/compaction_exec.sla b/crates/compaction_exec/src/compaction_exec.sla
+--- a/crates/compaction_exec/src/compaction_exec.sla
++++ b/crates/compaction_exec/src/compaction_exec.sla
+@@ -1442,7 +1442,8 @@
+     dst.time_archived = src.time_archived;
+     let di: i64 = ce_session_msgs_ensure(d9, dst);
+     if src.msgs_idx >= 0 {
+-        ce_session_msgs_set(d9, di, &d9.session_msgs[src.msgs_idx]);
++        let copied: Vec<CeMessage> = ce_clone_msgs(&d9.session_msgs[src.msgs_idx]);
++        d9.session_msgs[di] = copied;
+     } else {
+         d9.session_msgs[di] = Vec::new();
+     };
+diff --git a/crates/config_load/src/config_load.sla b/crates/config_load/src/config_load.sla
+--- a/crates/config_load/src/config_load.sla
++++ b/crates/config_load/src/config_load.sla
+@@ -1832,7 +1832,8 @@
+     let k: Str = cfg_s(key);
+     let idx: i64 = cl_assoc_index(fields, k);
+     if idx >= 0 {
+-        cl_nf_value(diags, path, k, code, fields, &fields[idx].value);
++        let value: JsonT = json_t_clone(&fields[idx].value);
++        cl_nf_value(diags, path, k, code, fields, &value);
+     };
+ }
+ 
+@@ -3119,8 +3120,8 @@
+                   provider_npm: Option<Str>,
+                   kept: &Vec<JsonTField>, i: i64) -> void {
+     if cl_eq(kept[i].key, "models") {
+-        cl_mp_kept_one_value(work, provider_npm, kept, i,
+-                             &kept[i].value);
++        let value: JsonT = json_t_clone(&kept[i].value);
++        cl_mp_kept_one_value(work, provider_npm, kept, i, &value);
+     } else {
+         cl_fx_push_field_at(work, kept, i);
+     };
+@@ -3179,7 +3180,8 @@
+ fn cl_mp_azure_one(mapped: &Vec<JsonTField>,
+                    work: &Vec<JsonTField>, i: i64) -> void {
+     if cl_eq(work[i].key, "env") {
+-        cl_mp_azure_env_value(mapped, work, i, &work[i].value);
++        let value: JsonT = json_t_clone(&work[i].value);
++        cl_mp_azure_env_value(mapped, work, i, &value);
+     } else {
+         cl_fx_push_field_at(mapped, work, i);
+     };
+@@ -3244,8 +3246,8 @@
+ fn cl_mp_google_model(new_models: &Vec<JsonTField>,
+                        models: &Vec<JsonTField>, j: i64,
+                        package_name: Str) -> void {
+-    cl_mp_google_model_value(new_models, models, j, package_name,
+-                             &models[j].value);
++    let value: JsonT = json_t_clone(&models[j].value);
++    cl_mp_google_model_value(new_models, models, j, package_name, &value);
+ }
+ 
+ fn cl_mp_google_model_value(new_models: &Vec<JsonTField>,
+@@ -3303,8 +3305,8 @@
+                     without: &Vec<JsonTField>, i: i64,
+                     package_name: Str) -> void {
+     if cl_eq(without[i].key, "models") {
+-        cl_mp_google_one_value(mapped, without, i, package_name,
+-                               &without[i].value);
++        let value: JsonT = json_t_clone(&without[i].value);
++        cl_mp_google_one_value(mapped, without, i, package_name, &value);
+     } else {
+         cl_fx_push_field_at(mapped, without, i);
+     };
+@@ -3474,8 +3476,8 @@
+ fn cl_tp_valid_one(diags: &Vec<CfgDiagnostic>,
+                    entries: &Vec<JsonTField>, i: i64,
+                    valid: &Vec<JsonTField>) -> void {
+-    cl_tp_valid_one_value(diags, entries, i, valid,
+-                          &entries[i].value);
++    let value: JsonT = json_t_clone(&entries[i].value);
++    cl_tp_valid_one_value(diags, entries, i, valid, &value);
+ }
+ 
+ fn cl_tp_valid_one_value(diags: &Vec<CfgDiagnostic>,
+@@ -4465,7 +4467,8 @@
+     cl_nps_plugins(fields, diags);
+     let idx: i64 = cl_assoc_index(fields, cfg_s("skills"));
+     if idx >= 0 {
+-        cl_nps_skills_value(diags, fields, &fields[idx].value);
++        let skills: JsonT = json_t_clone(&fields[idx].value);
++        cl_nps_skills_value(diags, fields, &skills);
+     };
+ }
+ 
+@@ -5077,7 +5080,8 @@
+ fn cl_nae_cmd_one(state: &ClNormState,
+                   entries: &Vec<JsonTField>, i: i64,
+                   out: &Vec<JsonTField>) -> void {
+-    cl_nae_cmd_value(state, entries, i, out, &entries[i].value);
++    let value: JsonT = json_t_clone(&entries[i].value);
++    cl_nae_cmd_value(state, entries, i, out, &value);
+ }
+ 
+ fn cl_nae_cmd_value(state: &ClNormState,
+@@ -5113,11 +5117,13 @@
+                          state: &ClNormState) -> void {
+     let aidx: i64 = cl_assoc_index(fields, cfg_s("agents"));
+     if aidx >= 0 {
+-        cl_nae_agents_value(fields, state, &fields[aidx].value);
++        let agents: JsonT = json_t_clone(&fields[aidx].value);
++        cl_nae_agents_value(fields, state, &agents);
+     };
+     let cidx: i64 = cl_assoc_index(fields, cfg_s("commands"));
+     if cidx >= 0 {
+-        cl_nae_commands_value(fields, state, &fields[cidx].value);
++        let commands: JsonT = json_t_clone(&fields[cidx].value);
++        cl_nae_commands_value(fields, state, &commands);
+     };
+ }
+ 
+@@ -5361,8 +5367,8 @@
+                        experimental_policies: &Vec<JsonT>) -> bool {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("experimental"));
+     if idx < 0 { return false; };
+-    return cl_np2_exp_value(fields, diags, &fields[idx].value,
+-                            experimental_policies);
++    let value: JsonT = json_t_clone(&fields[idx].value);
++    return cl_np2_exp_value(fields, diags, &value, experimental_policies);
+ }
+ 
+ fn cl_norm_policies(fields: &Vec<JsonTField>,
+@@ -5657,7 +5663,8 @@
+                              diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("compaction"));
+     if idx >= 0 {
+-        cl_ncl_value(fields, diags, &fields[idx].value);
++        let value: JsonT = json_t_clone(&fields[idx].value);
++        cl_ncl_value(fields, diags, &value);
+     };
+ }
+ 
+@@ -5788,7 +5795,8 @@
+ fn cl_noauth_inplace(server: &Vec<JsonTField>) -> void {
+     let idx: i64 = cl_assoc_index(server, cfg_s("oauth"));
+     if idx >= 0 {
+-        cl_noauth_value(server, &server[idx].value);
++        let oauth: JsonT = json_t_clone(&server[idx].value);
++        cl_noauth_value(server, &oauth);
+     };
+ }
+ 
+@@ -6202,7 +6210,8 @@
+                diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("mcp"));
+     if idx >= 0 {
+-        cl_nm_value(fields, diags, &fields[idx].value);
++        let value: JsonT = json_t_clone(&fields[idx].value);
++        cl_nm_value(fields, diags, &value);
+     } else {
+         cl_nm_no_mcp(fields, diags);
+     };
+@@ -6597,18 +6606,21 @@
+                                 diags: &Vec<CfgDiagnostic>) -> void {
+     let eidx: i64 = cl_assoc_index(fields, cfg_s("experimental"));
+     if eidx >= 0 {
+-        cl_new_exp_value(fields, diags, &fields[eidx].value);
++        let value: JsonT = json_t_clone(&fields[eidx].value);
++        cl_new_exp_value(fields, diags, &value);
+     };
+     let widx: i64 = cl_assoc_index(fields, cfg_s("watcher"));
+     if widx >= 0 {
+-        cl_new_watcher_value(diags, fields, &fields[widx].value);
++        let value: JsonT = json_t_clone(&fields[widx].value);
++        cl_new_watcher_value(diags, fields, &value);
+     };
+     cl_new_check_obj(fields, diags, "identities");
+     cl_new_check_skills(fields, diags);
+     cl_new_check_obj(fields, diags, "mcp");
+     let cidx: i64 = cl_assoc_index(fields, cfg_s("compaction"));
+     if cidx >= 0 {
+-        cl_new_comp_value(fields, diags, &fields[cidx].value);
++        let value: JsonT = json_t_clone(&fields[cidx].value);
++        cl_new_comp_value(fields, diags, &value);
+     };
+ }
+ 
+@@ -6735,7 +6747,8 @@
+                diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("media"));
+     if idx >= 0 {
+-        cl_na_media_value(fields, diags, &fields[idx].value);
++        let media: JsonT = json_t_clone(&fields[idx].value);
++        cl_na_media_value(fields, diags, &media);
+     };
+ }
+ 
+@@ -6776,7 +6789,8 @@
+                      diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("tool_output"));
+     if idx >= 0 {
+-        cl_na_tool_value(fields, diags, &fields[idx].value);
++        let tool_output: JsonT = json_t_clone(&fields[idx].value);
++        cl_na_tool_value(fields, diags, &tool_output);
+     };
+ }
+ 
+@@ -6810,7 +6824,8 @@
+                    diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("websearch"));
+     if idx >= 0 {
+-        cl_na_ws_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_na_ws_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -6852,7 +6867,8 @@
+                   diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("worktree"));
+     if idx >= 0 {
+-        cl_na_wt_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_na_wt_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -6928,7 +6944,8 @@
+     let idx: i64 = cl_assoc_index(fields, cfg_s("warming"));
+     if idx < 0 { return; };
+     if cl_is_bool(&fields[idx].value) { return; };
+-    cl_na_warm_value(fields, diags, &fields[idx].value);
++    let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++    cl_na_warm_value(fields, diags, &ownership_snapshot);
+ }
+ 
+ fn cl_na_warm_value(fields: &Vec<JsonTField>,
+@@ -6973,7 +6990,8 @@
+                     diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("enterprise"));
+     if idx >= 0 {
+-        cl_na_ent_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_na_ent_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -7111,7 +7129,8 @@
+                    diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("commands"));
+     if idx >= 0 {
+-        cl_nes_commands_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_nes_commands_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -7177,7 +7196,8 @@
+                   diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("plugins"));
+     if idx >= 0 {
+-        cl_nes_plugins_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_nes_plugins_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -7232,7 +7252,8 @@
+                      diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("identities"));
+     if idx >= 0 {
+-        cl_nes_identities_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_nes_identities_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -7293,7 +7314,8 @@
+                      diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("references"));
+     if idx >= 0 {
+-        cl_nes_references_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_nes_references_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -7471,7 +7493,8 @@
+                              diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("experimental"));
+     if idx >= 0 {
+-        cl_nde_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_nde_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -7490,7 +7513,8 @@
+ 
+ fn cl_nda_perm_one(items: &Vec<JsonT>, j: i64,
+                    mapped: &Vec<JsonT>) -> void {
+-    cl_nda_perm_value(items, j, mapped, &items[j]);
++    let item: JsonT = json_t_clone(&items[j]);
++    cl_nda_perm_value(items, j, mapped, &item);
+ }
+ 
+ fn cl_nda_perm_value(items: &Vec<JsonT>, j: i64,
+@@ -7508,7 +7532,8 @@
+ fn cl_nda_permissions(ef: &Vec<JsonTField>) -> void {
+     let pidx: i64 = cl_assoc_index(ef, cfg_s("permissions"));
+     if pidx < 0 { return; };
+-    cl_nda_perm_items(ef, &ef[pidx].value);
++    let permissions: JsonT = json_t_clone(&ef[pidx].value);
++    cl_nda_perm_items(ef, &permissions);
+ }
+ 
+ fn cl_nda_perm_items(ef: &Vec<JsonTField>, value: &JsonT) -> void {
+@@ -7562,7 +7587,8 @@
+ fn cl_nda_one(diags: &Vec<CfgDiagnostic>,
+               entries: &Vec<JsonTField>, i: i64,
+               out: &Vec<JsonTField>) -> void {
+-    cl_nda_one_value(diags, entries, i, out, &entries[i].value);
++    let entry: JsonT = json_t_clone(&entries[i].value);
++    cl_nda_one_value(diags, entries, i, out, &entry);
+ }
+ 
+ fn cl_nda_one_value(diags: &Vec<CfgDiagnostic>,
+@@ -7601,7 +7627,8 @@
+                        diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("agents"));
+     if idx >= 0 {
+-        cl_nda_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_nda_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -7783,7 +7810,8 @@
+                  fields: &Vec<JsonTField>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("variants"));
+     if idx >= 0 {
+-        cl_mv_value(diags, path, &fields[idx].value, fields);
++        let variants: JsonT = json_t_clone(&fields[idx].value);
++        cl_mv_value(diags, path, &variants, fields);
+     };
+ }
+ 
+@@ -7813,7 +7841,8 @@
+                  fields: &Vec<JsonTField>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("limit"));
+     if idx >= 0 {
+-        cl_ml_value(diags, path, &fields[idx].value, fields);
++        let limit: JsonT = json_t_clone(&fields[idx].value);
++        cl_ml_value(diags, path, &limit, fields);
+     };
+ }
+ 
+@@ -7894,7 +7923,8 @@
+                  ef: &Vec<JsonTField>) -> void {
+     let midx: i64 = cl_assoc_index(ef, cfg_s("models"));
+     if midx >= 0 {
+-        cl_ndp_models_value(diags, name, &ef[midx].value, ef);
++        let models: JsonT = json_t_clone(&ef[midx].value);
++        cl_ndp_models_value(diags, name, &models, ef);
+     };
+ }
+ 
+@@ -7928,7 +7958,8 @@
+ fn cl_ndp_one(diags: &Vec<CfgDiagnostic>,
+               entries: &Vec<JsonTField>, i: i64,
+               out: &Vec<JsonTField>) -> void {
+-    cl_ndp_one_value(diags, entries, i, out, &entries[i].value);
++    let provider: JsonT = json_t_clone(&entries[i].value);
++    cl_ndp_one_value(diags, entries, i, out, &provider);
+ }
+ 
+ fn cl_ndp_one_value(diags: &Vec<CfgDiagnostic>,
+@@ -7967,7 +7998,8 @@
+                           diags: &Vec<CfgDiagnostic>) -> void {
+     let idx: i64 = cl_assoc_index(fields, cfg_s("providers"));
+     if idx >= 0 {
+-        cl_ndp_value(fields, diags, &fields[idx].value);
++        let ownership_snapshot: JsonT = json_t_clone(&fields[idx].value);
++        cl_ndp_value(fields, diags, &ownership_snapshot);
+     };
+ }
+ 
+@@ -8546,10 +8578,9 @@
+                               managed: &Vec<ClEntry>, i: i64,
+                               managed_settings: &Vec<ClEntry>) -> void {
+     if managed[i].kind == 0 {
+-        cfg_info_push_empty(&r.infos);
++        let info: CfgInfo = cfg_clone_info(&r.infos[managed[i].info_idx]);
++        r.infos.push(info);
+         let idx: i64 = len(r.infos) - 1;
+-        cfg_clone_info_into(&r.infos, idx,
+-                            &r.infos[managed[i].info_idx]);
+         r.infos[idx].has_policies = false;
+         r.infos[idx].policies = Vec::new();
+         cl_ld_push_doc(managed_settings, managed[i].path, idx);
+@@ -8905,33 +8936,33 @@
+ 
+ fn cl_sm_variant_one(variants: &Vec<JsonT>, j: i64,
+                      mapped: &Vec<JsonT>) -> void {
+-    cl_sm_variant_value(variants, j, mapped, &variants[j]);
+-}
+-
+-fn cl_sm_variant_value(variants: &Vec<JsonT>, j: i64,
+-                       mapped: &Vec<JsonT>, value: &JsonT) -> void {
++    let handled: bool = cl_sm_variant_value(mapped, &variants[j]);
++    if !handled { cl_fx_push_item_at(mapped, variants, j); };
++}
++
++fn cl_sm_variant_value(mapped: &Vec<JsonT>, value: &JsonT) -> bool {
+     match value {
+         JsonT::JObject(vf) => {
+             let work: Vec<JsonTField> = Vec::new();
+             cl_ss_fill(&vf, &work);
+             cl_fx_push_obj_items(mapped, &work);
+-        },
+-        _ => { cl_fx_push_item_at(mapped, variants, j); }
++            return true;
++        },
++        _ => { return false; }
+     }
+ }
+ 
+ fn cl_sm_one(fields: &Vec<JsonTField>, i: i64,
+              out: &Vec<JsonTField>) -> void {
+     if cl_eq(fields[i].key, "variants") {
+-        cl_sm_variants_value(fields, i, out, &fields[i].value);
++        let handled: bool = cl_sm_variants_value(out, &fields[i].value);
++        if !handled { cl_fx_push_field_at(out, fields, i); };
+     } else {
+         cl_fx_push_field_at(out, fields, i);
+     };
+ }
+ 
+-fn cl_sm_variants_value(fields: &Vec<JsonTField>, i: i64,
+-                        out: &Vec<JsonTField>,
+-                        value: &JsonT) -> void {
++fn cl_sm_variants_value(out: &Vec<JsonTField>, value: &JsonT) -> bool {
+     match value {
+         JsonT::JArray(variants) => {
+             let mapped: Vec<JsonT> = Vec::new();
+@@ -8941,8 +8972,9 @@
+                 j = j + 1;
+             }
+             cl_fx_push_arr_field(out, cfg_s("variants"), &mapped);
+-        },
+-        _ => { cl_fx_push_field_at(out, fields, i); }
++            return true;
++        },
++        _ => { return false; }
+     }
+ }
+ 
+@@ -8977,12 +9009,8 @@
+ }
+ 
+ fn cl_sp_models(fields: &Vec<JsonTField>,
+-                models: &Vec<JsonTField>,
++                sanitized: &Vec<JsonTField>,
+                 out: &Vec<JsonTField>) -> bool {
+-    let sanitized: Vec<JsonTField> = Vec::new();
+-    if !cl_sms_fill(models, &sanitized) {
+-        return false;
+-    };
+     let k: i64 = 0;
+     while k < len(fields) {
+         if cl_eq(fields[k].key, "models") {
+@@ -8995,11 +9023,11 @@
+     return true;
+ }
+ 
+-fn cl_sp_models_value(fields: &Vec<JsonTField>, value: &JsonT,
+-                      out: &Vec<JsonTField>) -> bool {
++fn cl_sp_models_value(value: &JsonT,
++                      sanitized: &Vec<JsonTField>) -> bool {
+     return match value {
+         JsonT::JObject(models) => {
+-            cl_sp_models(fields, &models, out)
++            cl_sms_fill(&models, sanitized)
+         },
+         _ => { false }
+     };
+@@ -9022,7 +9050,11 @@
+         cl_fx_clone_fields_into(out, &fields);
+         return true;
+     };
+-    return cl_sp_models_value(&fields, &fields[midx].value, out);
++    let sanitized: Vec<JsonTField> = Vec::new();
++    if !cl_sp_models_value(&fields[midx].value, &sanitized) {
++        return false;
++    };
++    return cl_sp_models(&fields, &sanitized, out);
+ }
+ 
+ fn cl_sp_fill(value: &JsonT, out: &Vec<JsonTField>) -> bool {
+diff --git a/crates/config_observers/src/config_observers.sla b/crates/config_observers/src/config_observers.sla
+--- a/crates/config_observers/src/config_observers.sla
++++ b/crates/config_observers/src/config_observers.sla
+@@ -597,10 +597,10 @@
+     return CoShell { shell: shell, editors: editors, loaded: loaded, on_updated_count: on_updated_count };
+ }
+ 
+-fn co_shell_cell_step(cell: Option<Str>, sh: &CoShell, editor: &CoShellEditor) -> Option<Str> {
++fn co_shell_cell_step(cell: Option<Str>, loaded: &Vec<CoEntry>, editor: &CoShellEditor) -> Option<Str> {
+     return match editor {
+         CoShellEditor::CoShellApply => {
+-            match co_latest_shell(&sh.loaded) {
++            match co_latest_shell(loaded) {
+                 Some(configured) => { Some(configured) },
+                 None => { cell },
+             }
+@@ -614,7 +614,7 @@
+     let cell: Option<Str> = None;
+     let i: u64 = 0;
+     while i < sh.editors.len() {
+-        cell = co_shell_cell_step(cell, sh, &sh.editors[i]);
++        cell = co_shell_cell_step(cell, &sh.loaded, &sh.editors[i]);
+         i = i + 1;
+     }
+     return cell;
+@@ -755,7 +755,8 @@
+     let cell: CoToolCell = CoToolCell { max_lines: 2000, max_bytes: 51200 };
+     let i: u64 = 0;
+     while i < tool.editors.len() {
+-        cell = co_tool_cell_step(cell, tool, &tool.editors[i]);
++        let editor: CoToolEditor = tool.editors[i];
++        cell = co_tool_cell_step(cell, tool, &editor);
+         i = i + 1;
+     }
+     return cell;
+@@ -840,9 +841,10 @@
+ 
+ fn co_snap_cell(snap: &CoSnapshot) -> bool {
+     let cell: bool = true;
+-    let i: u64 = 0;
+-    while i < snap.editors.len() {
+-        cell = co_snap_cell_step(cell, snap, &snap.editors[i]);
++    let editors: Vec<CoSnapEditor> = co_clone_snap_editors(&snap.editors);
++    let i: u64 = 0;
++    while i < editors.len() {
++        cell = co_snap_cell_step(cell, snap, &editors[i]);
+         i = i + 1;
+     }
+     return cell;
+diff --git a/crates/config_update/src/config_update.sla b/crates/config_update/src/config_update.sla
+--- a/crates/config_update/src/config_update.sla
++++ b/crates/config_update/src/config_update.sla
+@@ -340,7 +340,7 @@
+             j = j + 1;
+         }
+         if found >= 0 {
+-            acc[found] = JsonTField { key: acc[found].key, value: fields[i].value };
++            acc[found] = JsonTField { key: acc[found].key, value: json_t_clone(&fields[i].value) };
+         } else {
+             acc.push(fields[i]);
+         };
+diff --git a/crates/config_watch/src/config_watch.sla b/crates/config_watch/src/config_watch.sla
+--- a/crates/config_watch/src/config_watch.sla
++++ b/crates/config_watch/src/config_watch.sla
+@@ -92,7 +92,7 @@
+ // sort gives the same order). In-place insertion sort: the
+ // rebuild-and-reassign variant miscompiles in native object mode
+ // (first element lost), so shift elements in place instead.
+-fn cw_sort_strs(list: Vec<Str>) -> Vec<Str> {
++fn cw_sort_strs(list: &Vec<Str>) -> Vec<Str> {
+     let out: Vec<Str> = Vec::new();
+     let i: i64 = 0;
+     while i < len(list) {
+@@ -309,7 +309,7 @@
+     while pi < len(parents) {
+         targets.push(CwTarget::Entries(CwEntriesTarget {
+             path: parents[pi].path,
+-            names: cw_sort_strs(parents[pi].names),
++            names: cw_sort_strs(&parents[pi].names),
+         }));
+         pi = pi + 1;
+     }
+diff --git a/crates/config_wire/src/config_wire.sla b/crates/config_wire/src/config_wire.sla
+--- a/crates/config_wire/src/config_wire.sla
++++ b/crates/config_wire/src/config_wire.sla
+@@ -885,9 +885,9 @@
+     return str_cat(s, str_from_string("]"));
+ }
+ 
+-fn cw_apply_location_watcher_entry(state: &CwState, entry: &CwObsEntry) {
+-    if entry.config_idx >= 0 {
+-        let c: CwConfig = state.configs[entry.config_idx];
++fn cw_apply_location_watcher_entry(state: &CwState, config_idx: i64) {
++    if config_idx >= 0 {
++        let c: CwConfig = state.configs[config_idx];
+             match cw_extra(str_from_string("watcher"), &c) {
+                 Some(watcher) => {
+                     match cw_json_find(str_from_string("ignore"), &watcher) {
+@@ -923,7 +923,7 @@
+ fn cw_apply_location_watcher(state: &CwState) {
+     let i: i64 = 0;
+     while i < len(state.core.loaded.entries) {
+-        cw_apply_location_watcher_entry(state, &state.core.loaded.entries[i]);
++        cw_apply_location_watcher_entry(state, state.core.loaded.entries[i].config_idx);
+         i = i + 1;
+     }
+     cw_log(state, str_cat(str_from_string("apply_location_watcher:ignore="), cw_render_strs(&state.core.watcher_ignore)));
+@@ -936,9 +936,9 @@
+     return str_byte(path, 0) != 47;
+ }
+ 
+-fn cw_apply_worktree_entry(state: &CwState, entry: &CwObsEntry) {
+-    if entry.config_idx >= 0 {
+-        let c: CwConfig = state.configs[entry.config_idx];
++fn cw_apply_worktree_entry(state: &CwState, config_idx: i64) {
++    if config_idx >= 0 {
++        let c: CwConfig = state.configs[config_idx];
+             match cw_extra(str_from_string("worktree"), &c) {
+                 Some(worktree) => {
+                     let directory: Option<Str> = match cw_json_find(str_from_string("directory"), &worktree) {
+@@ -967,7 +967,7 @@
+ fn cw_apply_worktree(state: &CwState) {
+     let i: i64 = 0;
+     while i < len(state.core.loaded.entries) {
+-        cw_apply_worktree_entry(state, &state.core.loaded.entries[i]);
++        cw_apply_worktree_entry(state, state.core.loaded.entries[i].config_idx);
+         i = i + 1;
+     }
+     cw_log(state, str_cat(str_from_string("apply_worktree:directory="), cw_opt_str(&state.core.worktree_directory)));
+diff --git a/crates/connect/src/connect.sla b/crates/connect/src/connect.sla
+--- a/crates/connect/src/connect.sla
++++ b/crates/connect/src/connect.sla
+@@ -5954,9 +5954,9 @@
+     return out;
+ }
+ 
+-fn cn_pp_map_key_form(cat: &CnCatalog, env: &Vec<EnvPair>, plugin: &CnPpPlugin, meth: &CnPpMethod) -> Option<Vec<i64>> {
++fn cn_pp_map_key_form(cat: &CnCatalog, env: &Vec<EnvPair>, integration_id: Str, meth: &CnPpMethod) -> Option<Vec<i64>> {
+     if len(meth.form) == 0 {
+-        return cn_oauth_form(cat, env, plugin.integration_id, cn_s("key"));
++        return cn_oauth_form(cat, env, integration_id, cn_s("key"));
+     };
+     let idx: Vec<i64> = Vec::new();
+     let i: i64 = 0;
+@@ -5970,13 +5970,13 @@
+     return Some(idx);
+ }
+ 
+-fn cn_pp_map_method(cat: &CnCatalog, env: &Vec<EnvPair>, plugin: &CnPpPlugin, meth: &CnPpMethod) -> CnMethod {
++fn cn_pp_map_method(cat: &CnCatalog, env: &Vec<EnvPair>, integration_id: Str, meth: &CnPpMethod) -> CnMethod {
+     return match meth.kind {
+         CnPpMethodKind::Env => {
+             CnMethod::Env(CnEnvMethod { names: cn_clone_strs(&meth.env_names) })
+         },
+         CnPpMethodKind::Key => {
+-            let form: Option<Vec<i64>> = cn_pp_map_key_form(cat, env, plugin, meth);
++            let form: Option<Vec<i64>> = cn_pp_map_key_form(cat, env, integration_id, meth);
+             CnMethod::Key(CnKeyMethod {
+                 label: meth.label,
+                 form: form,
+@@ -5991,7 +5991,7 @@
+                 Some(v) => { v },
+                 None => { str_empty() }
+             };
+-            let form: Option<Vec<i64>> = cn_oauth_form(cat, env, plugin.integration_id, mid);
++            let form: Option<Vec<i64>> = cn_oauth_form(cat, env, integration_id, mid);
+             CnMethod::OAuth(CnOAuthMethod {
+                 id: mid,
+                 label: label,
+@@ -6074,7 +6074,7 @@
+     let methods: Vec<CnMethod> = Vec::new();
+     let j: i64 = 0;
+     while j < len(plugin.methods) {
+-        methods.push(cn_pp_map_method(cat, env, plugin, &plugin.methods[j]));
++        methods.push(cn_pp_map_method(cat, env, plugin.integration_id, &plugin.methods[j]));
+         j = j + 1;
+     }
+     let method_idx: Vec<i64> = cn_cat_add_methods(cat, &methods);
+@@ -6103,4 +6103,3 @@
+     }
+     return cat;
+ }
+-
+diff --git a/crates/drive_ui/src/drive_ui.sla b/crates/drive_ui/src/drive_ui.sla
+--- a/crates/drive_ui/src/drive_ui.sla
++++ b/crates/drive_ui/src/drive_ui.sla
+@@ -421,10 +421,12 @@
+     let i: u64 = 0;
+     while i < fields.len() {
+         let found: i64 = du_dedup_find(&acc, fields[i].key);
++        let value: JsonE = fields[i].value;
++        fields[i].value = JsonE::Null;
+         if found >= 0 {
+-            acc[found as u64].value = fields[i].value;
++            acc[found as u64].value = value;
+         } else {
+-            acc.push(JsonEPair { key: fields[i].key, value: fields[i].value });
++            acc.push(JsonEPair { key: fields[i].key, value: value });
+         };
+         i = i + 1;
+     }
+diff --git a/crates/formatter/src/formatter.sla b/crates/formatter/src/formatter.sla
+--- a/crates/formatter/src/formatter.sla
++++ b/crates/formatter/src/formatter.sla
+@@ -1730,7 +1730,18 @@
+     }
+     let j: i64 = 0;
+     while j < len(svc.configured.entries) {
+-        fm_apply_entry(w, svc, &built_ins, &svc.configured.entries[j]);
++        let entry_snapshot: FmEntry = FmEntry {
++            name: svc.configured.entries[j].name,
++            has_disabled: svc.configured.entries[j].has_disabled,
++            disabled: svc.configured.entries[j].disabled,
++            has_command: svc.configured.entries[j].has_command,
++            command: fm_copy_strs(&svc.configured.entries[j].command),
++            has_environment: svc.configured.entries[j].has_environment,
++            environment: fm_copy_pairs(&svc.configured.entries[j].environment),
++            has_extensions: svc.configured.entries[j].has_extensions,
++            extensions: fm_copy_strs(&svc.configured.entries[j].extensions),
++        };
++        fm_apply_entry(w, svc, &built_ins, &entry_snapshot);
+         j = j + 1;
+     }
+ }
+@@ -1766,7 +1777,20 @@
+     fm_apply_configured(w, svc);
+     let i: i64 = 0;
+     while i < len(svc.transforms) {
+-        fm_apply_transform(w, svc, &svc.transforms[i]);
++        let ops: Vec<FmTrOp> = Vec::new();
++        let j: i64 = 0;
++        while j < len(svc.transforms[i].ops) {
++            ops.push(FmTrOp {
++                kind: svc.transforms[i].ops[j].kind,
++                name: svc.transforms[i].ops[j].name,
++                environment: fm_copy_pairs(&svc.transforms[i].ops[j].environment),
++                extensions: fm_copy_strs(&svc.transforms[i].ops[j].extensions),
++                probe: fm_copy_probe(&svc.transforms[i].ops[j].probe),
++            });
++            j = j + 1;
++        }
++        let transform_snapshot: FmTransform = FmTransform { ops: ops };
++        fm_apply_transform(w, svc, &transform_snapshot);
+         i = i + 1;
+     }
+ }
+@@ -1855,26 +1879,39 @@
+ }
+ 
+ fn fm_transform(w: &FmWorld, svc: &FmService, transform: FmTransform) {
++    let snapshot_ops: Vec<FmTrOp> = Vec::new();
++    let i: i64 = 0;
++    while i < len(transform.ops) {
++        snapshot_ops.push(FmTrOp {
++            kind: transform.ops[i].kind,
++            name: transform.ops[i].name,
++            environment: fm_copy_pairs(&transform.ops[i].environment),
++            extensions: fm_copy_strs(&transform.ops[i].extensions),
++            probe: fm_copy_probe(&transform.ops[i].probe),
++        });
++        i = i + 1;
++    }
++    let snapshot: FmTransform = FmTransform { ops: snapshot_ops };
+     svc.transforms.push(transform);
+-    fm_apply_transform(w, svc, &svc.transforms[len(svc.transforms) - 1]);
++    fm_apply_transform(w, svc, &snapshot);
+ }
+ 
+ // ---- command cache / file ----
+ 
+-fn fm_command(w: &FmWorld, svc: &FmService, formatter: &FmInfo) -> FmCmdRes {
++fn fm_command(w: &FmWorld, svc: &FmService, formatter_id: i64, probe: &FmProbe) -> FmCmdRes {
+     let i: i64 = 0;
+     let found: i64 = -1;
+     while i < len(svc.commands) && found < 0 {
+-        if svc.commands[i].id == formatter.id { found = i; };
++        if svc.commands[i].id == formatter_id { found = i; };
+         i = i + 1;
+     }
+     if found >= 0 {
+         return fm_cmd_some(fm_copy_strs(&svc.commands[found].cmd));
+     };
+-    let resolved: FmCmdRes = fm_eval_probe(w, svc, &formatter.probe);
++    let resolved: FmCmdRes = fm_eval_probe(w, svc, probe);
+     if resolved.has {
+         svc.commands.push(FmCacheEntry {
+-            id: formatter.id,
++            id: formatter_id,
+             cmd: fm_copy_strs(&resolved.cmd),
+         });
+     };
+@@ -1889,7 +1926,9 @@
+     let result: bool = false;
+     while i < len(svc.formatters) && !done {
+         if fm_strs_mem(&svc.formatters[i].extensions, ext) {
+-            let resolved: FmCmdRes = fm_command(w, svc, &svc.formatters[i]);
++            let formatter_id: i64 = svc.formatters[i].id;
++            let probe_snapshot: FmProbe = fm_copy_probe(&svc.formatters[i].probe);
++            let resolved: FmCmdRes = fm_command(w, svc, formatter_id, &probe_snapshot);
+             if resolved.has {
+                 let cmd: Vec<Str> = Vec::new();
+                 let j: i64 = 0;
+diff --git a/crates/free_models/src/free_models.sla b/crates/free_models/src/free_models.sla
+--- a/crates/free_models/src/free_models.sla
++++ b/crates/free_models/src/free_models.sla
+@@ -4919,7 +4919,7 @@
+     let kept: Vec<FmSnapshot> = Vec::new();
+     let i: i64 = 0;
+     while i < len(out.snapshots) {
+-        if fm_provider_available(env, connected_ids, &out, &out.snapshots[i]) {
++        if fm_provider_available(env, connected_ids, cat, &out.snapshots[i]) {
+             kept.push(fm_snapshot_clone(&out.snapshots[i]));
+         };
+         i = i + 1;
+@@ -5470,7 +5470,11 @@
+ fn fm_catalog_to_json(cat: &FmCatalog) -> JsonT {
+     let items: Vec<JsonT> = Vec::new();
+     let i: i64 = 0;
+-    while i < len(cat.snapshots) { items.push(fm_snapshot_to_json(cat, &cat.snapshots[i])); i = i + 1; };
++    while i < len(cat.snapshots) {
++        let snapshot: FmSnapshot = fm_snapshot_clone(&cat.snapshots[i]);
++        items.push(fm_snapshot_to_json(cat, &snapshot));
++        i = i + 1;
++    };
+     return JsonT::JArray(items);
+ }
+ 
+diff --git a/crates/generate_ops/src/generate_ops.sla b/crates/generate_ops/src/generate_ops.sla
+--- a/crates/generate_ops/src/generate_ops.sla
++++ b/crates/generate_ops/src/generate_ops.sla
+@@ -7176,9 +7176,10 @@
+         return go_json_err(go_err_video_not_found(
+             id, go_cat(go_s("Video not found: "), id)));
+     };
++    let ref: GoModelRef = ge4[0].video_jobs[job_idx].ref;
++    let provider_id: Str = ge4[0].video_jobs[job_idx].provider_id;
+     return go_video_get_run(ge1, ge2, ge3, ge4,
+-                            &ge4[0].video_jobs[job_idx].ref,
+-                            ge4[0].video_jobs[job_idx].provider_id, id);
++                            &ref, provider_id, id);
+ }
+ 
+ // ---------- media job ops + Files API ----------
+diff --git a/crates/identity_wire/src/identity_wire.sla b/crates/identity_wire/src/identity_wire.sla
+--- a/crates/identity_wire/src/identity_wire.sla
++++ b/crates/identity_wire/src/identity_wire.sla
+@@ -73,7 +73,7 @@
+         Some(named) => {
+             let i: i64 = 0;
+             while i < len(named) {
+-                match iw_info_of_json(named[i].raw) {
++                match iw_info_of_json(json_t_clone(&named[i].raw)) {
+                     Some(info) => {
+                         out = iw_remove_info(out, named[i].id);
+                         out.push(IwNamedInfo { id: named[i].id, info: info });
+diff --git a/crates/instructions/src/instructions.sla b/crates/instructions/src/instructions.sla
+--- a/crates/instructions/src/instructions.sla
++++ b/crates/instructions/src/instructions.sla
+@@ -3094,6 +3094,39 @@
+     };
+ }
+ 
++fn ins_md_clone_yaml_fields(fields: &Vec<InYamlField>) -> Vec<InYamlField> {
++    let out: Vec<InYamlField> = Vec::new();
++    let i: i64 = 0;
++    while i < len(fields) {
++        out.push(InYamlField {
++            key: fields[i].key,
++            value: ins_md_clone_yaml_value(&fields[i].value),
++        });
++        i = i + 1;
++    }
++    return out;
++}
++
++fn ins_md_clone_yaml_value(value: &InYaml) -> InYaml {
++    let out: InYaml = ins_yaml(value.kind);
++    out.s = value.s;
++    out.b = value.b;
++    out.bits = value.bits;
++    if value.kind == 4 {
++        let items: Vec<InYaml> = Vec::new();
++        let i: i64 = 0;
++        while i < len(value.items) {
++            items.push(ins_md_clone_yaml_value(&value.items[i]));
++            i = i + 1;
++        }
++        out.items = items;
++    };
++    if value.kind == 5 {
++        out.fields = ins_md_clone_yaml_fields(&value.fields);
++    };
++    return out;
++}
++
+ fn ins_md_parsed_result(parsed: InYamlOpt, yaml_lines: &Vec<Str>,
+                         body: Str) -> InMarkdown {
+     if parsed.has && parsed.value.kind == 5 {
+@@ -3102,7 +3135,7 @@
+         let meta_index: i64 =
+             ins_yaml_field_index(&fields, ins_s("metadata"));
+         if meta_index >= 0 && fields[meta_index].value.kind == 5 {
+-            metadata = fields[meta_index].value.fields;
++            metadata = ins_md_clone_yaml_fields(&fields[meta_index].value.fields);
+         };
+         return InMarkdown {
+             has: true,
+diff --git a/crates/keyed_mutex/src/keyed_mutex.sla b/crates/keyed_mutex/src/keyed_mutex.sla
+--- a/crates/keyed_mutex/src/keyed_mutex.sla
++++ b/crates/keyed_mutex/src/keyed_mutex.sla
+@@ -58,7 +58,7 @@
+     return len(t.entries);
+ }
+ 
+-fn km_queue_contains(q: Vec<i64>, tid: i64) -> bool {
++fn km_queue_contains(q: &Vec<i64>, tid: i64) -> bool {
+     let i: i64 = 0;
+     while i < len(q) {
+         if q[i] == tid { return true; };
+@@ -200,8 +200,14 @@
+ // OCaml cancel_waiter: only when thread_id is queued on key.
+ fn keyed_mutex_cancel_waiter(t: KeyedMutex, key: Str, thread_id: i64) -> KmCancelResult {
+     let idx: i64 = km_find(t, key);
+-    if idx >= 0 && km_queue_contains(t.entries[idx].queue, thread_id) {
+-        t.entries[idx].queue = km_queue_remove(t.entries[idx].queue, thread_id);
++    if idx >= 0 && km_queue_contains(&t.entries[idx].queue, thread_id) {
++        let filtered: Vec<i64> = Vec::new();
++        let qi: i64 = 0;
++        while qi < len(t.entries[idx].queue) {
++            if t.entries[idx].queue[qi] != thread_id { filtered.push(t.entries[idx].queue[qi]); };
++            qi = qi + 1;
++        }
++        t.entries[idx].queue = filtered;
+         t.entries[idx].users = t.entries[idx].users - 1;
+         if t.entries[idx].users == 0 {
+             t = km_remove_entry(t, idx);
+diff --git a/crates/kv/src/json_val.sla b/crates/kv/src/json_val.sla
+--- a/crates/kv/src/json_val.sla
++++ b/crates/kv/src/json_val.sla
+@@ -49,7 +49,7 @@
+     return out;
+ }
+ 
+-fn json_write(out: Vec<u8>, v: JsonVal) -> Vec<u8> {
++fn json_write(out: Vec<u8>, v: &JsonVal) -> Vec<u8> {
+     return match v {
+         JsonVal::Null => {
+             let s: Str = str_from_string("null");
+@@ -70,32 +70,32 @@
+             out
+         },
+         JsonVal::JString(s) => { json_escape_into(out, s) },
+-        JsonVal::Array(items) => { json_write_array(out, items) },
+-        JsonVal::Object(fields) => { json_write_object(out, fields) }
+-    };
+-}
+-
+-
+-fn json_write_array(out: Vec<u8>, items: Vec<JsonVal>) -> Vec<u8> {
++        JsonVal::Array(items) => { json_write_array(out, &items) },
++        JsonVal::Object(fields) => { json_write_object(out, &fields) }
++    };
++}
++
++
++fn json_write_array(out: Vec<u8>, items: &Vec<JsonVal>) -> Vec<u8> {
+     out.push(91);
+     let i: i64 = 0;
+     while i < len(items) {
+         if i > 0 { out.push(44); };
+-        out = json_write(out, items[i]);
++        out = json_write(out, &items[i]);
+         i = i + 1;
+     }
+     out.push(93);
+     return out;
+ }
+ 
+-fn json_write_object(out: Vec<u8>, fields: Vec<JsonField>) -> Vec<u8> {
++fn json_write_object(out: Vec<u8>, fields: &Vec<JsonField>) -> Vec<u8> {
+     out.push(123);
+     let i: i64 = 0;
+     while i < len(fields) {
+         if i > 0 { out.push(44); };
+         out = json_escape_into(out, fields[i].key);
+         out.push(58);
+-        out = json_write(out, fields[i].value);
++        out = json_write(out, &fields[i].value);
+         i = i + 1;
+     }
+     out.push(125);
+@@ -104,7 +104,7 @@
+ 
+ fn json_to_string(v: JsonVal) -> Str {
+     let out: Vec<u8> = Vec::new();
+-    out = json_write(out, v);
++    out = json_write(out, &v);
+     return str_from_vec(out);
+ }
+ 
+@@ -406,6 +406,40 @@
+     return JpValue { p: p, value: JsonVal::Null };
+ }
+ 
++fn jp_clone_json_array(items: &Vec<JsonVal>) -> Vec<JsonVal> {
++    let out: Vec<JsonVal> = Vec::new();
++    let i: i64 = 0;
++    while i < len(items) {
++        out.push(jp_clone_json_val(&items[i]));
++        i = i + 1;
++    }
++    return out;
++}
++
++fn jp_clone_json_fields(fields: &Vec<JsonField>) -> Vec<JsonField> {
++    let out: Vec<JsonField> = Vec::new();
++    let i: i64 = 0;
++    while i < len(fields) {
++        out.push(JsonField {
++            key: fields[i].key,
++            value: jp_clone_json_val(&fields[i].value),
++        });
++        i = i + 1;
++    }
++    return out;
++}
++
++fn jp_clone_json_val(value: &JsonVal) -> JsonVal {
++    return match value {
++        JsonVal::Null => { JsonVal::Null },
++        JsonVal::Bool(b) => { JsonVal::Bool(b) },
++        JsonVal::Number(raw) => { JsonVal::Number(raw) },
++        JsonVal::JString(text) => { JsonVal::JString(text) },
++        JsonVal::Array(items) => { JsonVal::Array(jp_clone_json_array(&items)) },
++        JsonVal::Object(fields) => { JsonVal::Object(jp_clone_json_fields(&fields)) },
++    };
++}
++
+ fn jp_dedup(fields: Vec<JsonField>) -> Vec<JsonField> {
+     let out: Vec<JsonField> = Vec::new();
+     let i: i64 = 0;
+@@ -417,9 +451,15 @@
+             j = j + 1;
+         }
+         if found >= 0 {
+-            out[found] = JsonField { key: out[found].key, value: fields[i].value };
++            out[found] = JsonField {
++                key: out[found].key,
++                value: jp_clone_json_val(&fields[i].value),
++            };
+         } else {
+-            out.push(fields[i]);
++            out.push(JsonField {
++                key: fields[i].key,
++                value: jp_clone_json_val(&fields[i].value),
++            });
+         };
+         i = i + 1;
+     }
+diff --git a/crates/live_overlay/src/live_overlay.sla b/crates/live_overlay/src/live_overlay.sla
+--- a/crates/live_overlay/src/live_overlay.sla
++++ b/crates/live_overlay/src/live_overlay.sla
+@@ -603,12 +603,12 @@
+ // source entry is untouched, matching the original's new
+ // message value.
+ fn msg_clone_assistant(assistants: &Vec<MsgAssistant>, index: i64) -> i64 {
+-    assistants.push(msg_empty_assistant());
+-    let dst: i64 = len(assistants) - 1;
+-    copy_assistant_head(&assistants[dst], &assistants[index]);
+-    copy_assistant_tail(&assistants[dst], &assistants[index]);
+-    assistants[dst].content = copy_content(&assistants[index].content);
+-    return dst;
++    let cloned: MsgAssistant = msg_empty_assistant();
++    copy_assistant_head(&cloned, &assistants[index]);
++    copy_assistant_tail(&cloned, &assistants[index]);
++    cloned.content = copy_content(&assistants[index].content);
++    assistants.push(cloned);
++    return len(assistants) - 1;
+ }
+ 
+ // ---- Live_text ----
+diff --git a/crates/machine_link/src/machine_link.sla b/crates/machine_link/src/machine_link.sla
+--- a/crates/machine_link/src/machine_link.sla
++++ b/crates/machine_link/src/machine_link.sla
+@@ -7715,7 +7715,12 @@
+     let progressed: bool = false;
+     while true {
+         if !net.connections[conn_idx].alive { break; };
+-        let r: MlRRead = ml_read_frames_step(&w, net, sess, regs, misc, net.connections[conn_idx].carrier_idx, net.connections[conn_idx].ciphers_idx, &net.connections[conn_idx].frame_reader);
++        let reader: MlFrameReader = MlFrameReader {
++            pieces: ml_clone_str_vec(&net.connections[conn_idx].frame_reader.pieces),
++            size: net.connections[conn_idx].frame_reader.size,
++        };
++        let r: MlRRead = ml_read_frames_step(&w, net, sess, regs, misc, net.connections[conn_idx].carrier_idx, net.connections[conn_idx].ciphers_idx, &reader);
++        net.connections[conn_idx].frame_reader = reader;
+         if r.done {
+             progressed = true;
+             let parsed: Option<JsonT> = ml_json_parse(r.value);
+@@ -10898,7 +10903,12 @@
+     if misc.workers[wi].mux_idx >= 0 {
+         return ml_worker_recv_mux(&w, net, sess, regs, misc, wi);
+     };
+-    let r: MlRRead = ml_read_frames_step(&w, net, sess, regs, misc, misc.workers[wi].carrier_idx, misc.workers[wi].ciphers_idx, &misc.workers[wi].frame_reader);
++    let reader: MlFrameReader = MlFrameReader {
++        pieces: ml_clone_str_vec(&misc.workers[wi].frame_reader.pieces),
++        size: misc.workers[wi].frame_reader.size,
++    };
++    let r: MlRRead = ml_read_frames_step(&w, net, sess, regs, misc, misc.workers[wi].carrier_idx, misc.workers[wi].ciphers_idx, &reader);
++    misc.workers[wi].frame_reader = reader;
+     if r.done {
+         return ml_worker_recv_parse(r.value);
+     };
+diff --git a/crates/mcp_remote/src/mcp_remote.sla b/crates/mcp_remote/src/mcp_remote.sla
+--- a/crates/mcp_remote/src/mcp_remote.sla
++++ b/crates/mcp_remote/src/mcp_remote.sla
+@@ -6614,10 +6614,11 @@
+     out.key = key;
+     if !mr_is_object(request) { return; };
+     let rfields: Vec<JsonTField> = mr_obj_fields(request);
++    let method: Option<Str> = mr_string_field(&rfields, mr_s("method"));
+     let params: JsonT = mr_jempty_obj();
+     let pi: i64 = mr_assoc_idx(&rfields, mr_s("params"));
+     if pi >= 0 { params = rfields[pi].value; };
+-    match mr_string_field(&rfields, mr_s("method")) {
++    match method {
+         Some(m) => {
+             if mr_eq(m, mr_s("elicitation/create")) {
+                 mr_ria_elicitation(env, client, elicitation_override, &params, out);
+diff --git a/crates/mcp_resilience/src/mcp_resilience.sla b/crates/mcp_resilience/src/mcp_resilience.sla
+--- a/crates/mcp_resilience/src/mcp_resilience.sla
++++ b/crates/mcp_resilience/src/mcp_resilience.sla
+@@ -199,37 +199,37 @@
+ // values this crate printed).
+ fn mcp_parse_json_t(text: Str) -> JsonT {
+     return match json_parse(text) {
+-        Ok(v) => { mcp_json_val_to_t(v) },
++        Ok(v) => { mcp_json_val_to_t(&v) },
+         Err(_e) => { JsonT::JNull }
+     };
+ }
+ 
+-fn mcp_json_val_to_t(v: JsonVal) -> JsonT {
++fn mcp_json_val_to_t(v: &JsonVal) -> JsonT {
+     return match v {
+         JsonVal::Null => { JsonT::JNull },
+         JsonVal::Bool(b) => { JsonT::JBool(b) },
+         JsonVal::Number(raw) => { JsonT::JNumber(raw) },
+         JsonVal::JString(s) => { JsonT::JString(s) },
+-        JsonVal::Array(items) => { JsonT::JArray(mcp_json_val_items_to_t(items)) },
+-        JsonVal::Object(fields) => { JsonT::JObject(mcp_json_val_fields_to_t(fields)) }
+-    };
+-}
+-
+-fn mcp_json_val_items_to_t(items: Vec<JsonVal>) -> Vec<JsonT> {
++        JsonVal::Array(items) => { JsonT::JArray(mcp_json_val_items_to_t(&items)) },
++        JsonVal::Object(fields) => { JsonT::JObject(mcp_json_val_fields_to_t(&fields)) }
++    };
++}
++
++fn mcp_json_val_items_to_t(items: &Vec<JsonVal>) -> Vec<JsonT> {
+     let out: Vec<JsonT> = Vec::new();
+     let i: i64 = 0;
+     while i < len(items) {
+-        out = mcp_push_json(out, mcp_json_val_to_t(items[i]));
++        out = mcp_push_json(out, mcp_json_val_to_t(&items[i]));
+         i = i + 1;
+     }
+     return out;
+ }
+ 
+-fn mcp_json_val_fields_to_t(fields: Vec<JsonField>) -> Vec<JsonTField> {
++fn mcp_json_val_fields_to_t(fields: &Vec<JsonField>) -> Vec<JsonTField> {
+     let out: Vec<JsonTField> = Vec::new();
+     let i: i64 = 0;
+     while i < len(fields) {
+-        out = mcp_push_field_str(out, fields[i].key, mcp_json_val_to_t(fields[i].value));
++        out = mcp_push_field_str(out, fields[i].key, mcp_json_val_to_t(&fields[i].value));
+         i = i + 1;
+     }
+     return out;
+diff --git a/crates/mcp_wiring/src/mcp_wiring.sla b/crates/mcp_wiring/src/mcp_wiring.sla
+--- a/crates/mcp_wiring/src/mcp_wiring.sla
++++ b/crates/mcp_wiring/src/mcp_wiring.sla
+@@ -1793,6 +1793,15 @@
+     annotations: Option<i64>,
+     meta: Option<i64>,
+     codemode: bool,
++}
++
++fn mw_tool_copy(tool: &MwTool) -> MwTool {
++    return MwTool {
++        server: tool.server, name: tool.name, title: tool.title,
++        description: tool.description, input_schema: tool.input_schema,
++        output_schema: tool.output_schema, annotations: tool.annotations,
++        meta: tool.meta, codemode: tool.codemode,
++    };
+ }
+ 
+ struct MwMedia {
+@@ -7186,12 +7195,17 @@
+             Some(d) => { description = d; },
+             None => { },
+         }
++        let native: Option<i64> = None;
++        match mw_meta_native(env, ar, ar2, st, ra, &ar.tools[tool_idx]) {
++            Some(json) => { native = Some(mw_msg_push(env, ar, ar2, st, ra, mw_msg_of_json(&json))); },
++            None => { },
++        }
+         out.push(MwProviderTool {
+             name: mw_effective_name(&ar.tools[tool_idx]),
+             description: description,
+             input_schema: mw_msg_push(env, ar, ar2, st, ra, mw_msg_of_json(&env.jsons[ar.tools[tool_idx].input_schema])),
+             async_: mw_meta_async(env, ar, ar2, st, ra, &ar.tools[tool_idx]),
+-            native: mw_native_msg(env, ar, ar2, st, ra, &ar.tools[tool_idx]),
++            native: native,
+             freeform: mw_meta_freeform(env, ar, ar2, st, ra, &ar.tools[tool_idx]),
+         });
+         i = i + 1;
+@@ -7558,10 +7572,12 @@
+             if ar.results[result].is_error {
+                 return mw_failed(call, mw_s("tool.execution"), mw_error_message_of_result(env, ar, ar2, st, ra, result, ar2.tool_contexts[ctx_idx].codemode));
+             };
++            let structured: Option<i64> = ar.results[result].structured;
++            let output: Option<i64> = mw_msg_opt_of_json_idx(env, ar, ar2, st, ra, &structured);
+             return mw_settle(call, MwOutcome::Completed(MwCompleted {
+                 content: mw_content_of_result(env, ar, ar2, st, ra, result),
+                 metadata: mw_completed_metadata(env, ar, ar2, st, ra, reg, tool, result),
+-                output: mw_msg_opt_of_json_idx(env, ar, ar2, st, ra, &ar.results[result].structured),
++                output: output,
+             }));
+         },
+         MwCallOnceResult::Err(message, recoverable) => {
+@@ -7627,7 +7643,8 @@
+                             }
+                         },
+                         _ => {
+-                            result = Some(mw_execute_connected(env, ar, ar2, st, ra, reg, srv, ctx_idx, &ar.tools[tool], call));
++                            let selected_tool: MwTool = mw_tool_copy(&ar.tools[tool]);
++                            result = Some(mw_execute_connected(env, ar, ar2, st, ra, reg, srv, ctx_idx, &selected_tool, call));
+                         },
+                     }
+                 };
+@@ -10525,6 +10542,16 @@
+ 
+ // ---- scripted remote client ----
+ 
++fn mw_provider_steps_copy(steps: &Vec<Str>) -> Vec<Str> {
++    let out: Vec<Str> = Vec::new();
++    let i: i64 = 0;
++    while i < len(steps) {
++        out.push(steps[i]);
++        i = i + 1;
++    }
++    return out;
++}
++
+ fn mw_run_provider_steps(env: &MwEnv, ar: &MwArenas, ar2: &MwScripts, st: &MwStores, ra: &MwRemoteAttempts, name: Str, provider_idx: i64, steps: &Vec<Str>) {
+     let i: i64 = 0;
+     while i < len(steps) {
+@@ -10587,7 +10614,8 @@
+     };
+     match outcome {
+         MwRemoteConnect::Ok(attempt) => {
+-            mw_run_provider_steps(env, ar, ar2, st, ra, name, provider_idx, &ra.remote_attempts_a[attempt].provider_steps);
++            let provider_steps: Vec<Str> = mw_provider_steps_copy(&ra.remote_attempts_a[attempt].provider_steps);
++            mw_run_provider_steps(env, ar, ar2, st, ra, name, provider_idx, &provider_steps);
+             let modern: bool = ra.remote_attempts_a[attempt].modern;
+             ar2.remote_clients.push(MwRemoteClient {
+                 name: name,
+diff --git a/crates/media_lowering/src/media_lowering.sla b/crates/media_lowering/src/media_lowering.sla
+--- a/crates/media_lowering/src/media_lowering.sla
++++ b/crates/media_lowering/src/media_lowering.sla
+@@ -3129,6 +3129,38 @@
+     files.push(json);
+ }
+ 
++fn ml_json_clone_arr(items: &Vec<Json>) -> Vec<Json> {
++    let out: Vec<Json> = Vec::new();
++    let i: i64 = 0;
++    while i < len(items) {
++        out.push(ml_json_clone(&items[i]));
++        i = i + 1;
++    }
++    return out;
++}
++
++fn ml_json_clone_fields(fields: &Vec<JsonField>) -> Vec<JsonField> {
++    let out: Vec<JsonField> = Vec::new();
++    let i: i64 = 0;
++    while i < len(fields) {
++        out.push(JsonField { key: fields[i].key, value: ml_json_clone(&fields[i].value) });
++        i = i + 1;
++    }
++    return out;
++}
++
++fn ml_json_clone(json: &Json) -> Json {
++    return match json {
++        Json::Null => { Json::Null },
++        Json::Bool(b) => { Json::Bool(b) },
++        Json::Int(n) => { Json::Int(n) },
++        Json::Float(bits) => { Json::Float(bits) },
++        Json::Text(text) => { Json::Text(text) },
++        Json::Arr(items) => { Json::Arr(ml_json_clone_arr(&items)) },
++        Json::Obj(fields) => { Json::Obj(ml_json_clone_fields(&fields)) }
++    };
++}
++
+ // Rewrite every "mime" field of an object JSON (Repair_mime).
+ fn ml_json_rewrite_mime(json: &Json, mime: Str, files: &Vec<Json>) {
+     let fields: Vec<JsonField> = Vec::new();
+@@ -3136,7 +3168,7 @@
+         let new_fields: Vec<JsonField> = Vec::new();
+         let k: i64 = 0;
+         while k < len(fields) {
+-            new_fields.push(JsonField { key: fields[k].key, value: fields[k].value });
++            new_fields.push(JsonField { key: fields[k].key, value: ml_json_clone(&fields[k].value) });
+             if ml_eq(fields[k].key, "mime") {
+                 new_fields[len(new_fields) - 1].value = Json::Text(mime);
+             };
+diff --git a/crates/mini_live/src/mini_live.sla b/crates/mini_live/src/mini_live.sla
+--- a/crates/mini_live/src/mini_live.sla
++++ b/crates/mini_live/src/mini_live.sla
+@@ -1100,7 +1100,7 @@
+     return MlFormValue { kind: v.kind, s: v.s, n_bits: v.n_bits, b: v.b,
+         list: ml_clone_strs(v.list) };
+ }
+-fn ml_form_value_equal(a: MlFormValue, b: MlFormValue) -> bool {
++fn ml_form_value_equal(a: &MlFormValue, b: &MlFormValue) -> bool {
+     if a.kind != b.kind { return false; };
+     if a.kind == 0 { return ml_eq(a.s, b.s); };
+     if a.kind == 1 { return a.n_bits == b.n_bits; };
+@@ -1159,7 +1159,7 @@
+     let rows: Vec<MlFormRow> = ml_form_rows(true, field);
+     let i: i64 = 0;
+     while i < len(rows) {
+-        if ml_form_value_equal(rows[i].value, value) { return i; };
++        if ml_form_value_equal(&rows[i].value, &value) { return i; };
+         i = i + 1;
+     }
+     if value.kind == 0 && ml_form_custom(true, field) { return len(rows); };
+diff --git a/crates/model_preference/src/model_preference.sla b/crates/model_preference/src/model_preference.sla
+--- a/crates/model_preference/src/model_preference.sla
++++ b/crates/model_preference/src/model_preference.sla
+@@ -116,7 +116,7 @@
+     let variant: Vec<VariantPair> = Vec::new();
+     let i: i64 = 0;
+     while i < len(fields) {
+-        match jval_as_string(fields[i].value) {
++        match jval_as_string(jval_clone(&fields[i].value)) {
+             Some(value) => {
+                 if fields[i].key.len > 0 && value.len > 0 {
+                     variant.push(VariantPair { name: fields[i].key, value: value });
+diff --git a/crates/models_catalog/src/models_catalog.sla b/crates/models_catalog/src/models_catalog.sla
+--- a/crates/models_catalog/src/models_catalog.sla
++++ b/crates/models_catalog/src/models_catalog.sla
+@@ -4941,7 +4941,8 @@
+     let kept: Vec<McSnapshot> = Vec::new();
+     let i: i64 = 0;
+     while i < len(out.snapshots) {
+-        if mc_provider_available(env, connected_ids, &out, &out.snapshots[i]) {
++        let snapshot: McSnapshot = mc_snapshot_clone(&out.snapshots[i]);
++        if mc_provider_available(env, connected_ids, &out, &snapshot) {
+             kept.push(mc_snapshot_clone(&out.snapshots[i]));
+         };
+         i = i + 1;
+@@ -5492,7 +5493,11 @@
+ fn mc_catalog_to_json(cat: &McCatalog) -> JsonT {
+     let items: Vec<JsonT> = Vec::new();
+     let i: i64 = 0;
+-    while i < len(cat.snapshots) { items.push(mc_snapshot_to_json(cat, &cat.snapshots[i])); i = i + 1; };
++    while i < len(cat.snapshots) {
++        let snapshot: McSnapshot = mc_snapshot_clone(&cat.snapshots[i]);
++        items.push(mc_snapshot_to_json(cat, &snapshot));
++        i = i + 1;
++    };
+     return JsonT::JArray(items);
+ }
+ 
+diff --git a/crates/permission/src/permission.sla b/crates/permission/src/permission.sla
+--- a/crates/permission/src/permission.sla
++++ b/crates/permission/src/permission.sla
+@@ -2443,7 +2443,12 @@
+ fn perm_store_remove_at(store: &PermStore, idx: i64) {
+     let i: i64 = idx;
+     while i + 1 < len(store.pending) {
+-        perm_pending_fill(&store.pending[i], &store.pending[i + 1]);
++        let next: PermPending = PermPending {
++            request: perm_request_copy(&store.pending[i + 1].request),
++            outcome_kind: store.pending[i + 1].outcome_kind,
++            outcome_msg: store.pending[i + 1].outcome_msg,
++        };
++        perm_pending_fill(&store.pending[i], &next);
+         i = i + 1;
+     }
+     if len(store.pending) > 0 {
+@@ -2769,7 +2774,14 @@
+ fn perm_registry_remove_at(reg: &PermRegistry, idx: i64) {
+     let i: i64 = idx;
+     while i + 1 < len(reg.waiters) {
+-        perm_waiter_fill(&reg.waiters[i], &reg.waiters[i + 1]);
++        let next: PermWaiter = PermWaiter {
++            request: perm_request_copy(&reg.waiters[i + 1].request),
++            seq: reg.waiters[i + 1].seq,
++            has_answer: reg.waiters[i + 1].has_answer,
++            answer_reply: reg.waiters[i + 1].answer_reply,
++            answer_msg: reg.waiters[i + 1].answer_msg,
++        };
++        perm_waiter_fill(&reg.waiters[i], &next);
+         i = i + 1;
+     }
+     if len(reg.waiters) > 0 {
+diff --git a/crates/plugin_sdk/src/plugin_sdk.sla b/crates/plugin_sdk/src/plugin_sdk.sla
+--- a/crates/plugin_sdk/src/plugin_sdk.sla
++++ b/crates/plugin_sdk/src/plugin_sdk.sla
+@@ -1143,6 +1143,10 @@
+     };
+ }
+ 
++fn psdk_hook_kind_copy(kind: &PdkHookKind) -> PdkHookKind {
++    let copied: PdkHookKind = kind;
++    return copied;
++}
+ fn psdk_run_hook(srv: &PdkServer, kind: &PdkHookKind, event: JsonT) -> PdkResJson {
+     srv.st.hook_calls = srv.st.hook_calls + 1;
+     let k: PdkHookKind = kind;
+@@ -1348,6 +1352,19 @@
+         PdkArtifactKind::AkReject(m) => { PdkResJson::RjErr(m) },
+         PdkArtifactKind::AkRaise(e) => { PdkResJson::RjRaise(psdk_exn_text_of(&e)) },
+         _ => { PdkResJson::RjOk(input) }
++    };
++}
++
++fn psdk_artifact_kind_snapshot(kind: &PdkArtifactKind) -> PdkArtifactKind {
++    let k: PdkArtifactKind = kind;
++    return match k {
++        PdkArtifactKind::AkConst(v) => { PdkArtifactKind::AkConst(v) },
++        PdkArtifactKind::AkEchoInput => { PdkArtifactKind::AkEchoInput },
++        PdkArtifactKind::AkOpEcho => { PdkArtifactKind::AkOpEcho },
++        PdkArtifactKind::AkB64DecodeField(f) => { PdkArtifactKind::AkB64DecodeField(f) },
++        PdkArtifactKind::AkCallHost(m, p) => { PdkArtifactKind::AkCallHost(m, p) },
++        PdkArtifactKind::AkReject(m) => { PdkArtifactKind::AkReject(m) },
++        PdkArtifactKind::AkRaise(e) => { PdkArtifactKind::AkRaise(e) }
+     };
+ }
+ 
+@@ -1829,7 +1846,8 @@
+     let stopped: bool = false;
+     while i < len(srv.plugin.regs.ht.hooks) && !stopped {
+         if psdk_hook_matches(&srv.plugin.regs.ht.hooks[i], domain, name, &provider_id) {
+-            let r: PdkResJson = psdk_run_hook(srv, &srv.plugin.regs.ht.hooks[i].kind, event);
++            let kind: PdkHookKind = psdk_hook_kind_copy(&srv.plugin.regs.ht.hooks[i].kind);
++            let r: PdkResJson = psdk_run_hook(srv, &kind, event);
+             match r {
+                 PdkResJson::RjOk(v) => { event = v; },
+                 PdkResJson::RjErr(m) => {
+@@ -1876,7 +1894,8 @@
+         return PdkHandleRes::HOk;
+     };
+     let context: JsonT = psdk_find_or("context", params, psdk_obj0());
+-    let r: PdkResJson = psdk_run_tool(srv, &srv.plugin.regs.ht.tools[idx].kind, input, context);
++    let kind: PdkToolKind = srv.plugin.regs.ht.tools[idx].kind;
++    let r: PdkResJson = psdk_run_tool(srv, &kind, input, context);
+     return psdk_reply_res(srv, id, r);
+ }
+ 
+@@ -1911,7 +1930,8 @@
+         return PdkHandleRes::HOk;
+     };
+     let invocation: JsonT = psdk_find_or("invocation", params, psdk_obj0());
+-    let r: PdkResUnit = psdk_run_command(srv, &srv.plugin.regs.cr.commands[idx].kind, invocation);
++    let kind: PdkCommandKind = srv.plugin.regs.cr.commands[idx].kind;
++    let r: PdkResUnit = psdk_run_command(srv, &kind, invocation);
+     return match r {
+         PdkResUnit::RuOk => {
+             psdk_reply(srv, id, JsonT::JNull);
+@@ -1943,8 +1963,9 @@
+             psdk_cat(psdk_s("Artifact provider not found: "), provider_id));
+         return PdkHandleRes::HOk;
+     };
+-    let r: PdkResJson = psdk_run_artifact(srv,
+-        &srv.plugin.regs.ma.artifact_providers[idx].kind, op, input);
++    let kind_snapshot: PdkArtifactKind =
++        psdk_artifact_kind_snapshot(&srv.plugin.regs.ma.artifact_providers[idx].kind);
++    let r: PdkResJson = psdk_run_artifact(srv, &kind_snapshot, op, input);
+     return psdk_reply_res(srv, id, r);
+ }
+ 
+@@ -1983,11 +2004,12 @@
+         psdk_reply_error(srv, id, psdk_cat(psdk_s("Provider not found: "), provider_id));
+         return PdkHandleRes::HOk;
+     };
+-    let r: PdkResJson = if is_vcs {
+-        psdk_run_callback(srv, &srv.plugin.regs.vw.vcs_providers[idx].kind, op, input, abort)
++    let callback_kind: PdkCallbackKind = if is_vcs {
++        srv.plugin.regs.vw.vcs_providers[idx].kind
+     } else {
+-        psdk_run_callback(srv, &srv.plugin.regs.vw.worktree_providers[idx].kind, op, input, abort)
+-    };
++        srv.plugin.regs.vw.worktree_providers[idx].kind
++    };
++    let r: PdkResJson = psdk_run_callback(srv, &callback_kind, op, input, abort);
+     return psdk_reply_res(srv, id, r);
+ }
+ 
+@@ -2040,7 +2062,8 @@
+             psdk_rpc_error(psdk_s("rpc.internal"), psdk_s("RPC call failed"), psdk_s("")));
+         return PdkHandleRes::HOk;
+     };
+-    let r: PdkResRpc = psdk_run_rpc(srv, &srv.plugin.regs.ma.rpc_methods[midx].kind, input);
++    let kind_snapshot: PdkRpcKind = srv.plugin.regs.ma.rpc_methods[midx].kind;
++    let r: PdkResRpc = psdk_run_rpc(srv, &kind_snapshot, input);
+     return match r {
+         PdkResRpc::RrOk(v) => {
+             let fields: Vec<JsonTField> = Vec::new();
+diff --git a/crates/plugin_transform/src/plugin_transform.sla b/crates/plugin_transform/src/plugin_transform.sla
+--- a/crates/plugin_transform/src/plugin_transform.sla
++++ b/crates/plugin_transform/src/plugin_transform.sla
+@@ -2548,7 +2548,8 @@
+ }
+ 
+ fn pt_run_action_apply_snapshot(ja: &PtJsonArena, ua: &PtUpdateArena, ma2: &PtModelArena, fa: &PtFieldArena, sa: &PtSeedArena, ma: &PtMetaArenaA, mb: &PtMetaArenaB, ra: &PtRtArenaA, rb: &PtRtArenaB, rc: &PtRtArenaC, w: i64, action: &PtWorldAction) -> PtRaised {
+-    let res: PtSnapshotRes = pt_apply_snapshot(ja, ua, ma2, fa, sa, ma, mb, ra, rb, rc, w, &ja.items[action.json]);
++    let snapshot: JsonT = json_t_clone(&ja.items[action.json]);
++    let res: PtSnapshotRes = pt_apply_snapshot(ja, ua, ma2, fa, sa, ma, mb, ra, rb, rc, w, &snapshot);
+     if res.raised.raised { return res.raised; };
+     rb.scratch[w].push(res.handle);
+     return pt_ok();
+diff --git a/crates/plugin_wiring/src/plugin_wiring.sla b/crates/plugin_wiring/src/plugin_wiring.sla
+--- a/crates/plugin_wiring/src/plugin_wiring.sla
++++ b/crates/plugin_wiring/src/plugin_wiring.sla
+@@ -5843,7 +5843,8 @@
+                     output: Json::Null,
+                     error: pw_tools_interrupted(0),
+                 };
+-                pw_settle_fill(&results.cores[k].call, &outcome, results, k);
++                let call: PwCall = PwCall { id: results.cores[k].call.id, name: results.cores[k].call.name, input: pw_clone_msg(&results.cores[k].call.input, 0), provider_executed: results.cores[k].call.provider_executed };
++                pw_settle_fill(&call, &outcome, results, k);
+             };
+             k = k + 1;
+         }
+diff --git a/crates/provider3_wire/src/provider3_wire.sla b/crates/provider3_wire/src/provider3_wire.sla
+--- a/crates/provider3_wire/src/provider3_wire.sla
++++ b/crates/provider3_wire/src/provider3_wire.sla
+@@ -238,6 +238,38 @@
+ 
+ // ---------- Message.json <-> Json.t ----------
+ 
++fn pw_json_clone_arr(items: &Vec<Json>) -> Vec<Json> {
++    let out: Vec<Json> = Vec::new();
++    let i: i64 = 0;
++    while i < len(items) {
++        out.push(pw_json_clone(&items[i]));
++        i = i + 1;
++    }
++    return out;
++}
++
++fn pw_json_clone_fields(fields: &Vec<JsonField>) -> Vec<JsonField> {
++    let out: Vec<JsonField> = Vec::new();
++    let i: i64 = 0;
++    while i < len(fields) {
++        out.push(JsonField { key: fields[i].key, value: pw_json_clone(&fields[i].value) });
++        i = i + 1;
++    }
++    return out;
++}
++
++fn pw_json_clone(json: &Json) -> Json {
++    return match json {
++        Json::Null => { Json::Null },
++        Json::Bool(b) => { Json::Bool(b) },
++        Json::Int(n) => { Json::Int(n) },
++        Json::Float(bits) => { Json::Float(bits) },
++        Json::Text(text) => { Json::Text(text) },
++        Json::Arr(items) => { Json::Arr(pw_json_clone_arr(&items)) },
++        Json::Obj(fields) => { Json::Obj(pw_json_clone_fields(&fields)) }
++    };
++}
++
+ fn pw_json_of_message_arr(items: Vec<Json>) -> JsonT {
+     let out: Vec<JsonT> = Vec::new();
+     let i: i64 = 0;
+@@ -252,7 +284,7 @@
+     let out: Vec<JsonTField> = Vec::new();
+     let i: i64 = 0;
+     while i < len(fields) {
+-        out.push(JsonTField { key: fields[i].key, value: pw_json_of_message(fields[i].value) });
++        out.push(JsonTField { key: fields[i].key, value: pw_json_of_message(pw_json_clone(&fields[i].value)) });
+         i = i + 1;
+     }
+     return JsonT::JObject(out);
+@@ -299,7 +331,7 @@
+     let out: Vec<JsonField> = Vec::new();
+     let i: i64 = 0;
+     while i < len(fields) {
+-        out.push(JsonField { key: fields[i].key, value: pw_message_of_json(fields[i].value) });
++        out.push(JsonField { key: fields[i].key, value: pw_message_of_json(json_t_clone(&fields[i].value)) });
+         i = i + 1;
+     }
+     return Json::Obj(out);
+@@ -644,7 +676,7 @@
+             let out: Vec<JsonTField> = Vec::new();
+             let i: i64 = 0;
+             while i < len(fields) {
+-                out = pw_gemini_step(schema, fields[i].key, fields[i].value, out);
++                out = pw_gemini_step(schema, fields[i].key, json_t_clone(&fields[i].value), out);
+                 i = i + 1;
+             }
+             return JsonT::JObject(out);
+@@ -694,7 +726,7 @@
+         let out: Vec<JsonTField> = Vec::new();
+         let i: i64 = 0;
+         while i < len(fields) {
+-            out.push(JsonTField { key: fields[i].key, value: pw_cut_loops(fields[i].value, target, safe || !pw_mem_str(required, fields[i].key)) });
++            out.push(JsonTField { key: fields[i].key, value: pw_cut_loops(json_t_clone(&fields[i].value), target, safe || !pw_mem_str(required, fields[i].key)) });
+             i = i + 1;
+         }
+         return JsonT::JObject(out);
+@@ -722,7 +754,7 @@
+     let out: Vec<JsonTField> = Vec::new();
+     let i: i64 = 0;
+     while i < len(fields) {
+-        out.push(JsonTField { key: fields[i].key, value: pw_cut_loops_field(schema, fields[i].key, fields[i].value, target, safe, required) });
++        out.push(JsonTField { key: fields[i].key, value: pw_cut_loops_field(schema, fields[i].key, json_t_clone(&fields[i].value), target, safe, required) });
+         i = i + 1;
+     }
+     return JsonT::JObject(out);
+@@ -753,7 +785,7 @@
+     let j: i64 = 0;
+     while j < len(defs) {
+         let tgt: Str = str_cat(pw_s("#/"), str_cat(key, str_cat(pw_s("/"), defs[j].key)));
+-        dout.push(JsonTField { key: defs[j].key, value: pw_cut_loops(defs[j].value, tgt, false) });
++        dout.push(JsonTField { key: defs[j].key, value: pw_cut_loops(json_t_clone(&defs[j].value), tgt, false) });
+         j = j + 1;
+     }
+     return JsonT::JObject(dout);
+@@ -968,7 +1000,7 @@
+     }
+     let i: i64 = 0;
+     while i < len(fields) {
+-        out = pw_moonshot_step(schema, fields[i].key, fields[i].value, out);
++        out = pw_moonshot_step(schema, fields[i].key, json_t_clone(&fields[i].value), out);
+         i = i + 1;
+     }
+     return JsonT::JObject(out);
+@@ -1745,7 +1777,7 @@
+             i = i + 1;
+         } else {
+             if str_equal(fields[i].key, pw_s("tools")) {
+-                out.push(JsonTField { key: fields[i].key, value: pw_strip_tools_value(fields[i].value) });
++                out.push(JsonTField { key: fields[i].key, value: pw_strip_tools_value(json_t_clone(&fields[i].value)) });
+             } else {
+                 out.push(fields[i]);
+             };
+diff --git a/crates/provider_plugins/src/provider_plugins.sla b/crates/provider_plugins/src/provider_plugins.sla
+--- a/crates/provider_plugins/src/provider_plugins.sla
++++ b/crates/provider_plugins/src/provider_plugins.sla
+@@ -1165,7 +1165,7 @@
+                     let i: i64 = 0;
+                     while i < len(fields) {
+                         if pp_ends_with(pp_s(".context_length"), fields[i].key) {
+-                            match pp_json_as_int(fields[i].value) {
++                            match pp_json_as_int(json_t_clone(&fields[i].value)) {
+                                 Some(n) => {
+                                     if n > 0 { return Some(n); };
+                                 },
+@@ -1270,7 +1270,7 @@
+                 let capabilities: Vec<Str> = pp_ollama_capabilities(info);
+                 if pp_str_vec_contains(capabilities, pp_s("completion")) {
+                     out.push(pp_ollama_model_of(
+-                        sorted[k].model, sorted[k].item, info, capabilities
++                        sorted[k].model, json_t_clone(&sorted[k].item), info, capabilities
+                     ));
+                 };
+             },
+diff --git a/crates/pty/src/pty.sla b/crates/pty/src/pty.sla
+--- a/crates/pty/src/pty.sla
++++ b/crates/pty/src/pty.sla
+@@ -2573,19 +2573,19 @@
+     };
+ }
+ 
+-fn pt_close_proc(w: &PtWorld, proc: &PtProc) {
+-    if !proc.closed {
+-        proc.closed = true;
+-        if proc.rt >= 0 && w.e2[0].a1b[0].proc.rts[proc.rt].state == 0 {
++fn pt_close_proc(w: &PtWorld, closed: bool, rt: i64) -> bool {
++    if !closed {
++        if rt >= 0 && w.e2[0].a1b[0].proc.rts[rt].state == 0 {
+             // master close: session leader gets SIGHUP on
+             // last master close; model as signaled HUP
+             // unless already dead. Only when the child is
+             // session leader with this ctty (it is).
+-            w.e2[0].a1b[0].proc.rts[proc.rt].state = 2;
+-            w.e2[0].a1b[0].proc.rts[proc.rt].signal = -4;
+-            w.e2[0].a1b[0].proc.rts[proc.rt].eof_sent = true;
+-        };
+-    };
++            w.e2[0].a1b[0].proc.rts[rt].state = 2;
++            w.e2[0].a1b[0].proc.rts[rt].signal = -4;
++            w.e2[0].a1b[0].proc.rts[rt].eof_sent = true;
++        };
++    };
++    return true;
+ }
+ 
+ fn pt_rt_run_write(w: &PtWorld, rt: i64) {
+@@ -2605,35 +2605,40 @@
+     }
+ }
+ 
+-fn pt_write_proc(w: &PtWorld, proc: &PtProc, data: Str) {
+-    let is_none: bool = match proc.exit_code { Some(_) => { false }, None => { true } };
+-    if !is_none || proc.closed { return; };
+-    if proc.rt < 0 { return; };
++fn pt_write_proc_snapshot(w: &PtWorld, is_none: bool, closed: bool, rt: i64, data: Str) {
++    if !is_none || closed { return; };
++    if rt < 0 { return; };
+     let offset: i64 = 0;
+     let total: i64 = data.len as i64;
+     while offset < total {
+-        pt_rt_run(w, proc.rt);
+-        let buffered: i64 = w.e2[0].a1b[0].proc.rts[proc.rt].input_avail.len as i64;
++        pt_rt_run(w, rt);
++        let buffered: i64 = w.e2[0].a1b[0].proc.rts[rt].input_avail.len as i64;
+         let capacity: i64 = 4096;
+         let room: i64 = capacity - buffered;
+         if room > 0 {
+             let take: i64 = total - offset;
+             if take > room { take = room; };
+-            w.e2[0].a1b[0].proc.rts[proc.rt].input_avail = str_cat(
+-                w.e2[0].a1b[0].proc.rts[proc.rt].input_avail,
++            w.e2[0].a1b[0].proc.rts[rt].input_avail = str_cat(
++                w.e2[0].a1b[0].proc.rts[rt].input_avail,
+                 str_sub(data, offset as u64, take as u64)
+             );
+             offset = offset + take;
+-            pt_rt_run_write(w, proc.rt);
++            pt_rt_run_write(w, rt);
+         } else {
+             // EAGAIN: select 1.0s for writability
+             w.clock_ms = w.clock_ms + 1000;
+-            pt_rt_run(w, proc.rt);
+-            if w.e2[0].a1b[0].proc.rts[proc.rt].input_avail.len as i64 >= capacity {
++            pt_rt_run(w, rt);
++            if w.e2[0].a1b[0].proc.rts[rt].input_avail.len as i64 >= capacity {
+                 return;
+             };
+         };
+     }
++}
++fn pt_write_proc(w: &PtWorld, proc: &PtProc, data: Str) {
++    let is_none: bool = match proc.exit_code { Some(_) => { false }, None => { true } };
++    let closed: bool = proc.closed;
++    let rt: i64 = proc.rt;
++    pt_write_proc_snapshot(w, is_none, closed, rt, data);
+ }
+ 
+ fn pt_resize_proc(w: &PtWorld, proc: &PtProc, cols: i64, rows: i64) {
+@@ -2641,7 +2646,11 @@
+         w.e2[0].a1b[0].proc.rts[proc.rt].resize_log = pt_log_push(w.e2[0].a1b[0].proc.rts[proc.rt].resize_log, pt_cat5(pt_i64s(cols), pt_lit("x"), pt_i64s(rows), pt_lit(""), pt_lit("")));
+     };
+ }
+-
++fn pt_resize_proc_snapshot(w: &PtWorld, closed: bool, rt: i64, cols: i64, rows: i64) {
++    if !closed && rt >= 0 {
++        w.e2[0].a1b[0].proc.rts[rt].resize_log = pt_log_push(w.e2[0].a1b[0].proc.rts[rt].resize_log, pt_cat5(pt_i64s(cols), pt_lit("x"), pt_i64s(rows), pt_lit(""), pt_lit("")));
++    };
++}
+ // poll_proc with explicit callbacks: on_data cb receives
+ // (start, end, data) recorded by the closure model below
+ // through pt_poll_data hook kinds. kind 0: raw cb (direct
+@@ -3116,7 +3125,15 @@
+ 
+ fn pt_teardown(w: &PtWorld, session: i64) {
+     if str_equal(w.e3[0].a2a[0].top.sessions[session].info.status, pt_lit("running")) {
+-        pt_kill_proc(w, &w.e3[0].a2a[0].top.sessions[session].proc);
++        let proc_rt: i64 = w.e3[0].a2a[0].top.sessions[session].proc.rt;
++        let should_kill: bool = match w.e3[0].a2a[0].top.sessions[session].proc.exit_code {
++            Some(_) => { false },
++            None => { true }
++        };
++        if should_kill {
++            pt_rt_kill(w, proc_rt, true, -4);
++            pt_rt_kill(w, proc_rt, false, -4);
++        };
+     };
+     pt_notify_end(w, session, 1, 0);
+ }
+@@ -3140,7 +3157,9 @@
+     }
+     w.e3[0].a2a[0].top.regs[reg].exit_order = kept_order;
+     pt_teardown(w, session);
+-    pt_close_proc(w, &w.e3[0].a2a[0].top.sessions[session].proc);
++    let proc: PtProc = w.e3[0].a2a[0].top.sessions[session].proc;
++    proc.closed = pt_close_proc(w, proc.closed, proc.rt);
++    w.e3[0].a2a[0].top.sessions[session].proc = proc;
+     let fields: Vec<JsonTField> = Vec::new();
+     fields.push(pt_fld("id", pt_jstr(id)));
+     let payload: JsonT = JsonT::JObject(fields);
+@@ -3208,7 +3227,10 @@
+         kind: 1, reg: reg, session: session, preg: -1, terminal: -1,
+         cb_data: -1, cb_exit: -1
+     };
+-    return pt_poll_proc(w, &w.e3[0].a2a[0].top.sessions[session].proc, ctx);
++    let proc: PtProc = w.e3[0].a2a[0].top.sessions[session].proc;
++    let r: PtRes = pt_poll_proc(w, &proc, ctx);
++    w.e3[0].a2a[0].top.sessions[session].proc = proc;
++    return r;
+ }
+ 
+ fn pt_poll(w: &PtWorld, reg: i64) -> PtRes {
+@@ -3358,7 +3380,9 @@
+     match size {
+         Some(sz) => {
+             if str_equal(w.e3[0].a2a[0].top.sessions[s].info.status, pt_lit("running")) {
+-                pt_resize_proc(w, &w.e3[0].a2a[0].top.sessions[s].proc, sz.cols, sz.rows);
++                let proc_closed: bool = w.e3[0].a2a[0].top.sessions[s].proc.closed;
++                let proc_rt: i64 = w.e3[0].a2a[0].top.sessions[s].proc.rt;
++                pt_resize_proc_snapshot(w, proc_closed, proc_rt, sz.cols, sz.rows);
+             };
+         },
+         None => {}
+@@ -3388,7 +3412,10 @@
+     let s: i64 = pt_find_session(w, reg, id);
+     if s < 0 { return PtBoolRes { ok: true, value: false, exn: pt_exn_none() }; };
+     if str_equal(w.e3[0].a2a[0].top.sessions[s].info.status, pt_lit("running")) {
+-        pt_write_proc(w, &w.e3[0].a2a[0].top.sessions[s].proc, data);
++        let is_none: bool = match w.e3[0].a2a[0].top.sessions[s].proc.exit_code { Some(_) => { false }, None => { true } };
++        let closed: bool = w.e3[0].a2a[0].top.sessions[s].proc.closed;
++        let rt: i64 = w.e3[0].a2a[0].top.sessions[s].proc.rt;
++        pt_write_proc_snapshot(w, is_none, closed, rt, data);
+     };
+     return PtBoolRes { ok: true, value: true, exn: pt_exn_none() };
+ }
+@@ -3447,7 +3474,10 @@
+ 
+ fn pt_attachment_write(w: &PtWorld, att: PtAttachment, data: Str) {
+     if str_equal(w.e3[0].a2a[0].top.sessions[att.session].info.status, pt_lit("running")) {
+-        pt_write_proc(w, &w.e3[0].a2a[0].top.sessions[att.session].proc, data);
++        let is_none: bool = match w.e3[0].a2a[0].top.sessions[att.session].proc.exit_code { Some(_) => { false }, None => { true } };
++        let closed: bool = w.e3[0].a2a[0].top.sessions[att.session].proc.closed;
++        let rt: i64 = w.e3[0].a2a[0].top.sessions[att.session].proc.rt;
++        pt_write_proc_snapshot(w, is_none, closed, rt, data);
+     };
+ }
+ 
+@@ -3491,7 +3521,19 @@
+     }
+     i = 0;
+     while i < len(w.e3[0].a2a[0].top.regs[reg].sessions) {
+-        pt_close_proc(w, &w.e3[0].a2a[0].top.sessions[w.e3[0].a2a[0].top.regs[reg].sessions[i]].proc);
++        let session: i64 = w.e3[0].a2a[0].top.regs[reg].sessions[i];
++        let proc_snapshot: PtProc = PtProc {
++            pid: w.e3[0].a2a[0].top.sessions[session].proc.pid,
++            master: w.e3[0].a2a[0].top.sessions[session].proc.master,
++            buffer: w.e3[0].a2a[0].top.sessions[session].proc.buffer,
++            cursor: w.e3[0].a2a[0].top.sessions[session].proc.cursor,
++            exit_code: w.e3[0].a2a[0].top.sessions[session].proc.exit_code,
++            eof: w.e3[0].a2a[0].top.sessions[session].proc.eof,
++            closed: w.e3[0].a2a[0].top.sessions[session].proc.closed,
++            rt: w.e3[0].a2a[0].top.sessions[session].proc.rt,
++        };
++        proc_snapshot.closed = pt_close_proc(w, proc_snapshot.closed, proc_snapshot.rt);
++        w.e3[0].a2a[0].top.sessions[session].proc.closed = proc_snapshot.closed;
+         i = i + 1;
+     }
+     w.e3[0].a2a[0].top.regs[reg].sessions = Vec::new();
+@@ -4387,9 +4429,14 @@
+         None => { true }
+     };
+     if is_none {
+-        pt_kill_proc(w, &w.e4[0].a2c[0].pers1b.terminals[terminal].proc);
+-    };
+-    pt_close_proc(w, &w.e4[0].a2c[0].pers1b.terminals[terminal].proc);
++        let proc_rt: i64 = w.e4[0].a2c[0].pers1b.terminals[terminal].proc.rt;
++        pt_rt_kill(w, proc_rt, true, -4);
++        pt_rt_kill(w, proc_rt, false, -4);
++    };
++    let proc_closed_snapshot: bool = w.e4[0].a2c[0].pers1b.terminals[terminal].proc.closed;
++    let proc_rt_snapshot: i64 = w.e4[0].a2c[0].pers1b.terminals[terminal].proc.rt;
++    let proc_closed_after: bool = pt_close_proc(w, proc_closed_snapshot, proc_rt_snapshot);
++    w.e4[0].a2c[0].pers1b.terminals[terminal].proc.closed = proc_closed_after;
+     if publish {
+         let fields: Vec<JsonTField> = Vec::new();
+         fields.push(pt_fld("sessionID", pt_jstr(w.e4[0].a2c[0].pers1b.terminals[terminal].session_id)));
+@@ -4433,7 +4480,9 @@
+             pp_emit(w, terminal, pp_event_foreground(fg0));
+         };
+     };
+-    let r: PtRes = pt_poll_proc(w, &w.e4[0].a2c[0].pers1b.terminals[terminal].proc, ctx);
++    let proc: PtProc = w.e4[0].a2c[0].pers1b.terminals[terminal].proc;
++    let r: PtRes = pt_poll_proc(w, &proc, ctx);
++    w.e4[0].a2c[0].pers1b.terminals[terminal].proc = proc;
+     if !r.ok { return r; };
+     // visible exit: on_exit fired during this poll (exit
+     // notification transitioned) and there were subscribers.
+@@ -4676,7 +4725,9 @@
+         w.e4[0].a2c[0].pers1b.terminals[terminal].cols = cols;
+         w.e4[0].a2c[0].pers1b.terminals[terminal].rows = rows;
+         w.e4[0].a2c[0].pers1b.terminals[terminal].generation = w.e4[0].a2c[0].pers1b.terminals[terminal].generation + 1;
+-        pt_resize_proc(w, &w.e4[0].a2c[0].pers1b.terminals[terminal].proc, cols, rows);
++        let proc_closed: bool = w.e4[0].a2c[0].pers1b.terminals[terminal].proc.closed;
++        let proc_rt: i64 = w.e4[0].a2c[0].pers1b.terminals[terminal].proc.rt;
++        pt_resize_proc_snapshot(w, proc_closed, proc_rt, cols, rows);
+         pp_emit(w, terminal, pp_event_resized(
+             cols, rows,
+             w.e4[0].a2c[0].pers1b.terminals[terminal].generation,
+@@ -4721,13 +4772,24 @@
+     };
+     if is_controller {
+         pp_do_resize(w, preg, t, cols, rows);
+-        let is_none: bool = match w.e4[0].a2c[0].pers1b.terminals[t].proc.exit_code {
++        let proc_snapshot: PtProc = PtProc {
++            pid: w.e4[0].a2c[0].pers1b.terminals[t].proc.pid,
++            master: w.e4[0].a2c[0].pers1b.terminals[t].proc.master,
++            buffer: w.e4[0].a2c[0].pers1b.terminals[t].proc.buffer,
++            cursor: w.e4[0].a2c[0].pers1b.terminals[t].proc.cursor,
++            exit_code: w.e4[0].a2c[0].pers1b.terminals[t].proc.exit_code,
++            eof: w.e4[0].a2c[0].pers1b.terminals[t].proc.eof,
++            closed: w.e4[0].a2c[0].pers1b.terminals[t].proc.closed,
++            rt: w.e4[0].a2c[0].pers1b.terminals[t].proc.rt,
++        };
++        let is_none: bool = match proc_snapshot.exit_code {
+             Some(_) => { false },
+             None => { true }
+         };
+         if is_none {
+-            pt_write_proc(w, &w.e4[0].a2c[0].pers1b.terminals[t].proc, data);
+-        };
++            pt_write_proc_snapshot(w, is_none, proc_snapshot.closed, proc_snapshot.rt, data);
++        };
++        w.e4[0].a2c[0].pers1b.terminals[t].proc = proc_snapshot;
+     };
+     return PtBoolRes { ok: true, value: true, exn: pt_exn_none() };
+ }
+diff --git a/crates/reference/src/reference.sla b/crates/reference/src/reference.sla
+--- a/crates/reference/src/reference.sla
++++ b/crates/reference/src/reference.sla
+@@ -281,7 +281,7 @@
+         if i > 0 { out.push(44); };
+         out = ref_json_escape_into(out, fields[i].key);
+         out.push(58);
+-        out = ref_json_write(out, fields[i].value);
++        out = ref_json_write(out, json_t_clone(&fields[i].value));
+         i = i + 1;
+     }
+     out.push(125);
+diff --git a/crates/server_gap/src/server_gap.sla b/crates/server_gap/src/server_gap.sla
+--- a/crates/server_gap/src/server_gap.sla
++++ b/crates/server_gap/src/server_gap.sla
+@@ -5156,7 +5156,8 @@
+     while i < len(entries) {
+         let key: Str = entries[i].key;
+         let session_id: Str = sg_sub(key, 13, sg_len(key) - 13);
+-        state = sg_push_set_bell(state, session_id, entries[i].value);
++        let bell: JsonT = json_t_clone(&entries[i].value);
++        state = sg_push_set_bell(state, session_id, bell);
+         i = i + 1;
+     }
+     return state;
+diff --git a/crates/server_handlers/src/server_handlers.sla b/crates/server_handlers/src/server_handlers.sla
+--- a/crates/server_handlers/src/server_handlers.sla
++++ b/crates/server_handlers/src/server_handlers.sla
+@@ -2502,8 +2502,8 @@
+     wc.msg_pool[s.msgs_idx][i] = m;
+ }
+ 
+-fn sh_sess_msgs_replace_of(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, s: &ShSession, msgs: Vec<ShMsg>) {
+-    s.msgs_idx = sh_msg_put(wc, wd, wt, wa, wb, msgs);
++fn sh_sess_msgs_replace_of(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, si: i64, msgs: Vec<ShMsg>) {
++    wt.sessions[si].msgs_idx = sh_msg_put(wc, wd, wt, wa, wb, msgs);
+ }
+ 
+ fn sh_jpool_fields(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, idx: i64) -> Vec<JsonTField> {
+@@ -2537,6 +2537,16 @@
+     } else {
+         s.has_metadata = true;
+         s.metadata_idx = sh_jpool_put_fields(wc, wd, wt, wa, wb, fields);
++    };
++}
++
++fn sh_sess_set_metadata_indexed(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, si: i64, fields: Vec<JsonTField>) {
++    if len(fields) == 0 {
++        wt.sessions[si].has_metadata = false;
++        wt.sessions[si].metadata_idx = 0 - 1;
++    } else {
++        wt.sessions[si].has_metadata = true;
++        wt.sessions[si].metadata_idx = sh_jpool_put_fields(wc, wd, wt, wa, wb, fields);
+     };
+ }
+ 
+@@ -2774,6 +2784,11 @@
+     s.time_updated = sh_now_ms(wc, wd, wt, wa, wb);
+ }
+ 
++fn sh_sess_touch_indexed(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, si: i64) {
++    let touched_at: i64 = sh_now_ms(wc, wd, wt, wa, wb);
++    wt.sessions[si].time_updated = touched_at;
++}
++
+ fn sh_sess_add_message(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, s: &ShSession, m: ShMsg) {
+     let idx: i64 = sh_sess_find_msg(wc, wd, wt, wa, wb, s, m.id);
+     if idx >= 0 {
+@@ -2784,12 +2799,53 @@
+     sh_sess_touch(wc, wd, wt, wa, wb, s);
+ }
+ 
++fn sh_sess_add_message_indexed(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, si: i64, m: ShMsg) {
++    let msgs_idx: i64 = wt.sessions[si].msgs_idx;
++    let idx: i64 = 0 - 1;
++    if msgs_idx >= 0 {
++        let i: i64 = 0;
++        while i < len(wc.msg_pool[msgs_idx]) {
++            if str_equal(wc.msg_pool[msgs_idx][i].id, m.id) {
++                idx = i;
++                i = len(wc.msg_pool[msgs_idx]);
++            } else {
++                i = i + 1;
++            };
++        }
++    };
++    if idx >= 0 {
++        wc.msg_pool[msgs_idx][idx] = m;
++    } else {
++        if wt.sessions[si].msgs_idx < 0 {
++            wt.sessions[si].msgs_idx = sh_msg_put(wc, wd, wt, wa, wb, Vec::new());
++        };
++        wc.msg_pool[wt.sessions[si].msgs_idx].push(m);
++    };
++    sh_sess_touch_indexed(wc, wd, wt, wa, wb, si);
++}
++
+ fn sh_sess_replace_message(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, s: &ShSession, m: ShMsg) {
+     let idx: i64 = sh_sess_find_msg(wc, wd, wt, wa, wb, s, m.id);
+     if idx >= 0 {
+         sh_sess_msgs_set_of(wc, wd, wt, wa, wb, s, idx, m);
+     };
+     sh_sess_touch(wc, wd, wt, wa, wb, s);
++}
++
++fn sh_sess_replace_message_indexed(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, si: i64, m: ShMsg) {
++    let msgs_idx: i64 = wt.sessions[si].msgs_idx;
++    if msgs_idx >= 0 {
++        let i: i64 = 0;
++        while i < len(wc.msg_pool[msgs_idx]) {
++            if str_equal(wc.msg_pool[msgs_idx][i].id, m.id) {
++                wc.msg_pool[msgs_idx][i] = m;
++                i = len(wc.msg_pool[msgs_idx]);
++            } else {
++                i = i + 1;
++            };
++        }
++    };
++    sh_sess_touch_indexed(wc, wd, wt, wa, wb, si);
+ }
+ 
+ fn sh_sess_find_msg(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, s: &ShSession, id: Str) -> i64 {
+@@ -2816,27 +2872,27 @@
+     return m;
+ }
+ 
+-fn sh_sess_switch_model(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, s: &ShSession, model: ShModelRef) -> bool {
++fn sh_sess_switch_model_indexed(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, si: i64, model: ShModelRef) -> bool {
+     let changed: bool = false;
+-    if !s.has_model {
++    if !wt.sessions[si].has_model {
+         changed = true;
+     } else {
+-        if !str_equal(s.model.id, model.id) || !str_equal(s.model.provider, model.provider)
+-            || !str_equal(sh_model_variant(&s.model), sh_model_variant(&model)) {
++        if !str_equal(wt.sessions[si].model.id, model.id) || !str_equal(wt.sessions[si].model.provider, model.provider)
++            || !str_equal(sh_model_variant(&wt.sessions[si].model), sh_model_variant(&model)) {
+             changed = true;
+         };
+     };
+     if !changed { return false; };
+     let previous: Option<ShModelRef> = None;
+-    if s.has_model { previous = Some(s.model); };
+-    s.model = model;
+-    s.has_model = true;
++    if wt.sessions[si].has_model { previous = Some(wt.sessions[si].model); };
++    wt.sessions[si].model = model;
++    wt.sessions[si].has_model = true;
+     match previous {
+         Some(p) => {
+             let ev: ShMsg = sh_msg_model_selected(wc, wd, wt, wa, wb, model, Some(p));
+-            sh_sess_add_message(wc, wd, wt, wa, wb, s, ev);
++            sh_sess_add_message_indexed(wc, wd, wt, wa, wb, si, ev);
+         },
+-        None => { sh_sess_touch(wc, wd, wt, wa, wb, s); }
++        None => { sh_sess_touch_indexed(wc, wd, wt, wa, wb, si); }
+     }
+     return true;
+ }
+@@ -6753,7 +6809,8 @@
+     wt.sessions[si].revert_snapshot = original;
+     wt.sessions[si].revert_has_files = true;
+     wt.sessions[si].revert_files_idx = sh_jpool_put_items(wc, wd, wt, wa, wb, sh_jclone_items(&files_json));
+-    sh_sess_touch(wc, wd, wt, wa, wb, &wt.sessions[si]);
++    let touched_at: i64 = sh_now_ms(wc, wd, wt, wa, wb);
++    wt.sessions[si].time_updated = touched_at;
+     sh_log(wc, wd, wt, wa, wb, sh_cat(sh_s("repl_cancel "), session_id));
+     sh_log(wc, wd, wt, wa, wb, sh_cat(sh_s("repl_forget "), session_id));
+     return ShRevertRes { kind: 0, idx: idx };
+@@ -6845,7 +6902,7 @@
+         wt.sessions[si].revert_snapshot = None;
+         wt.sessions[si].revert_has_files = false;
+         wt.sessions[si].revert_files_idx = 0 - 1;
+-        sh_sess_touch(wc, wd, wt, wa, wb, &wt.sessions[si]);
++        sh_sess_touch_indexed(wc, wd, wt, wa, wb, si);
+     };
+     sh_log(wc, wd, wt, wa, wb, sh_cat(sh_s("repl_forget "), session_id));
+     return 0;
+@@ -6890,7 +6947,7 @@
+             sh_msgs_push(&kept, sess_msgs[j]);
+             j = j + 1;
+         }
+-        sh_sess_msgs_replace_of(wc, wd, wt, wa, wb, &wt.sessions[si], kept);
++        sh_sess_msgs_replace_of(wc, wd, wt, wa, wb, si, kept);
+         let kept_inbox: Vec<ShInboxItem> = Vec::new();
+         j = 0;
+         while j < len(wt.inbox) {
+@@ -6907,7 +6964,7 @@
+     wt.sessions[si].revert_snapshot = None;
+     wt.sessions[si].revert_has_files = false;
+     wt.sessions[si].revert_files_idx = 0 - 1;
+-    sh_sess_touch(wc, wd, wt, wa, wb, &wt.sessions[si]);
++    sh_sess_touch_indexed(wc, wd, wt, wa, wb, si);
+     return 0;
+ }
+ 
+@@ -11523,6 +11580,39 @@
+     };
+ }
+ 
++fn sh_session_set_cwd_indexed(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, si: i64, cwd: Option<ShPair>) {
++    let metadata: Vec<JsonTField> = Vec::new();
++    if wt.sessions[si].has_metadata {
++        metadata = sh_jpool_fields(wc, wd, wt, wa, wb, wt.sessions[si].metadata_idx);
++    };
++    let fields: Vec<JsonTField> = Vec::new();
++    let i: i64 = 0;
++    while i < len(metadata) {
++        if !str_equal(metadata[i].key, sh_s("$opencode_experimental_cwd")) {
++            fields.push(metadata[i]);
++        };
++        i = i + 1;
++    }
++    match cwd {
++        Some(c) => {
++            let env: Vec<JsonTField> = Vec::new();
++            sh_jpush(&env, sh_s("id"), sh_jstr(c.v));
++            let obj: Vec<JsonTField> = Vec::new();
++            sh_jpush(&obj, sh_s("absolute"), sh_jstr(c.k));
++            sh_jpush(&obj, sh_s("environment"), sh_jobj(env));
++            sh_jpush(&fields, sh_s("$opencode_experimental_cwd"), sh_jobj(obj));
++        },
++        None => {}
++    }
++    if len(fields) == 0 {
++        wt.sessions[si].has_metadata = false;
++        wt.sessions[si].metadata_idx = 0 - 1;
++    } else {
++        wt.sessions[si].has_metadata = true;
++        wt.sessions[si].metadata_idx = sh_jpool_put_fields(wc, wd, wt, wa, wb, fields);
++    };
++}
++
+ fn sh_session_update_handler(wc: &ShCore, wd: &ShCoreB, wt: &ShTables, wa: &ShScriptsA, wb: &ShScriptsB, req: &ShReq) -> ShRes {
+     let with: ShWithRes = sh_with_session(wc, wd, wt, wa, wb, req);
+     if !with.ok { return with.err; };
+@@ -11550,8 +11640,8 @@
+             if sh_jis_object(&v) {
+                 let cwd: Option<ShPair> = sh_session_cwd(wc, wd, wt, wa, wb, &wt.sessions[si]);
+                 let fields: Vec<JsonTField> = sh_jfields(&v);
+-                sh_sess_set_metadata(wc, wd, wt, wa, wb, &wt.sessions[si], fields);
+-                sh_session_set_cwd(wc, wd, wt, wa, wb, &wt.sessions[si], cwd);
++                sh_sess_set_metadata_indexed(wc, wd, wt, wa, wb, si, fields);
++                sh_session_set_cwd_indexed(wc, wd, wt, wa, wb, si, cwd);
+                 changed = true;
+             };
+         },
+@@ -11585,7 +11675,7 @@
+         None => {}
+     }
+     if changed {
+-        sh_sess_touch(wc, wd, wt, wa, wb, &wt.sessions[si]);
++        sh_sess_touch_indexed(wc, wd, wt, wa, wb, si);
+         sh_persist(wc, wd, wt, wa, wb, si);
+     };
+     return sh_no_content();
+@@ -11625,7 +11715,7 @@
+     }
+     if different {
+         wt.sessions[si].agent = Some(agent_r.s);
+-        sh_sess_touch(wc, wd, wt, wa, wb, &wt.sessions[si]);
++        sh_sess_touch_indexed(wc, wd, wt, wa, wb, si);
+         sh_persist(wc, wd, wt, wa, wb, si);
+     };
+     return sh_no_content();
+@@ -11642,7 +11732,7 @@
+         return sh_invalid_request_field(sh_s("model"), sh_s("model is required"));
+     };
+     let si: i64 = with.si;
+-    if sh_sess_switch_model(wc, wd, wt, wa, wb, &wt.sessions[si], model_r.model) {
++    if sh_sess_switch_model_indexed(wc, wd, wt, wa, wb, si, model_r.model) {
+         sh_persist(wc, wd, wt, wa, wb, si);
+     };
+     return sh_no_content();
+@@ -12159,7 +12249,7 @@
+         sh_publish_enqueued(wc, wd, wt, wa, wb, true, admitted_json);
+         return sh_data_response(admitted_json);
+     };
+-    sh_sess_add_message(wc, wd, wt, wa, wb, &wt.sessions[si], message);
++    sh_sess_add_message_indexed(wc, wd, wt, wa, wb, si, message);
+     sh_publish_enqueued(wc, wd, wt, wa, wb, true, item_json);
+     sh_prompt_wake_inbox(wc, wd, wt, wa, wb, sid);
+     return sh_data_response(item_json);
+@@ -13379,7 +13469,7 @@
+     };
+     let text: Str = sh_skill_instructions_text(&found);
+     let message: ShMsg = sh_msg_skill(wc, wd, wt, wa, wb, None, found.id, found.name, text);
+-    sh_sess_add_message(wc, wd, wt, wa, wb, &wt.sessions[si], message);
++    sh_sess_add_message_indexed(wc, wd, wt, wa, wb, si, message);
+     let event_fields: Vec<JsonTField> = Vec::new();
+     sh_jpush(&event_fields, sh_s("sessionID"), sh_jstr(sid));
+     sh_jpush(&event_fields, sh_s("id"), sh_jstr(found.id));
+@@ -13584,7 +13674,7 @@
+     sh_mpush(&metadata, sh_s("background"), Json::Bool(true));
+     let time_created: i64 = sh_now_ms(wc, wd, wt, wa, wb);
+     let message: ShMsg = sh_msg_shell(wc, wd, wt, wa, wb, Some(message_id), Some(metadata), Some(time_created), info.id, command_r.s, info.status);
+-    sh_sess_add_message(wc, wd, wt, wa, wb, &wt.sessions[si], message);
++    sh_sess_add_message_indexed(wc, wd, wt, wa, wb, si, message);
+     let started_fields: Vec<JsonTField> = Vec::new();
+     sh_jpush(&started_fields, sh_s("sessionID"), sh_jstr(sid));
+     sh_jpush(&started_fields, sh_s("shell"), sh_shell_info_json(wc, wd, wt, wa, wb, &info));
+@@ -13631,7 +13721,7 @@
+             None => { Some(sh_now_ms(wc, wd, wt, wa, wb)) }
+         };
+         updated.time_completed = completed_at;
+-        sh_sess_replace_message(wc, wd, wt, wa, wb, &wt.sessions[si], updated);
++        sh_sess_replace_message_indexed(wc, wd, wt, wa, wb, si, updated);
+     };
+     sh_persist(wc, wd, wt, wa, wb, si);
+     let notification: ShNotification = sh_shell_user_notification(&terminal, wb.truncate_text, wb.truncate_flag);
+@@ -15089,7 +15179,7 @@
+         while i < len(order) {
+             let entry: Vec<JsonTField> = Vec::new();
+             sh_jpush(&entry, sh_s("key"), sh_jstr(entries[order[i]].key));
+-            sh_jpush(&entry, sh_s("value"), entries[order[i]].value);
++            sh_jpush(&entry, sh_s("value"), sh_jclone(&entries[order[i]].value));
+             data.push(sh_jobj(entry));
+             i = i + 1;
+         }
+diff --git a/crates/session_blob/src/session_blob.sla b/crates/session_blob/src/session_blob.sla
+--- a/crates/session_blob/src/session_blob.sla
++++ b/crates/session_blob/src/session_blob.sla
+@@ -498,7 +498,7 @@
+     while i < len(fields) {
+         let fname: Str = fields[i].key;
+         if !str_equal(fname, sb_lit("data")) && !str_equal(fname, sb_lit("uri")) {
+-            out = sb_push_pair(out, JsonEPair { key: fname, value: fields[i].value });
++            out = sb_push_pair(out, JsonEPair { key: fname, value: jsone_clone(&fields[i].value) });
+         };
+         i = i + 1;
+     }
+diff --git a/crates/session_store/src/session_store.sla b/crates/session_store/src/session_store.sla
+--- a/crates/session_store/src/session_store.sla
++++ b/crates/session_store/src/session_store.sla
+@@ -499,7 +499,7 @@
+     return str_cat(out, ss_s("\""));
+ }
+ 
+-fn ss_json_render(j: SsJson) -> Str {
++fn ss_json_render(j: &SsJson) -> Str {
+     if j.tag == 0 { return ss_s("null"); };
+     if j.tag == 1 { return ss_bool_str(j.bool_v); };
+     if j.tag == 2 { return j.str_v; };
+@@ -509,7 +509,7 @@
+         let i: i64 = 0;
+         while i < len(j.arr) {
+             if i > 0 { out = str_cat(out, ss_s(",")); };
+-            out = str_cat(out, ss_json_render(j.arr[i]));
++            out = str_cat(out, ss_json_render(&j.arr[i]));
+             i = i + 1;
+         }
+         return str_cat(out, ss_s("]"));
+@@ -520,7 +520,7 @@
+         if i > 0 { out = str_cat(out, ss_s(",")); };
+         out = str_cat(out, ss_json_escape(j.obj[i].key));
+         out = str_cat(out, ss_s(":"));
+-        out = str_cat(out, ss_json_render(j.obj[i].value));
++        out = str_cat(out, ss_json_render(&j.obj[i].value));
+         i = i + 1;
+     }
+     return str_cat(out, ss_s("}"));
+@@ -537,7 +537,7 @@
+                 if i > 0 { out = str_cat(out, ss_s(";")); };
+                 out = str_cat(out, fields[i].key);
+                 out = str_cat(out, ss_s("="));
+-                out = str_cat(out, ss_json_render(fields[i].value));
++                out = str_cat(out, ss_json_render(&fields[i].value));
+                 i = i + 1;
+             }
+             return out;
+@@ -1193,7 +1193,8 @@
+         return -1;
+     };
+     ss_log(w, ss_cat3(ss_s("load:"), id, ss_s(":ok")));
+-    return ss_materialize(w, &w.be_rows[idx], true);
++    let row: SsSession = ss_copy_session(&w.be_rows[idx], true);
++    return ss_materialize(w, &row, true);
+ }
+ 
+ // backend.load_metadata: session row without history.
+@@ -1204,7 +1205,8 @@
+         return -1;
+     };
+     ss_log(w, ss_cat3(ss_s("loadmeta:"), id, ss_s(":ok")));
+-    return ss_materialize(w, &w.be_rows[idx], false);
++    let row: SsSession = ss_copy_session(&w.be_rows[idx], false);
++    return ss_materialize(w, &row, false);
+ }
+ 
+ // backend.list: metadata rows satisfying the filters,
+@@ -1235,13 +1237,15 @@
+     let out: Vec<i64> = Vec::new();
+     let j: i64 = 0;
+     while j < len(picked) {
+-        out.push(ss_materialize(w, &w.be_rows[picked[j]], false));
++        let row: SsSession = ss_copy_session(&w.be_rows[picked[j]], false);
++        out.push(ss_materialize(w, &row, false));
+         j = j + 1;
+     }
+     if w.be_rogue {
+         let ridx: i64 = ss_be_row_index(w, ss_s("rogue1"));
+         if ridx >= 0 && !ss_cps_mem(&picked, ridx) {
+-            out.push(ss_materialize(w, &w.be_rows[ridx], false));
++            let row: SsSession = ss_copy_session(&w.be_rows[ridx], false);
++            out.push(ss_materialize(w, &row, false));
+         };
+     };
+     return out;
+diff --git a/crates/sqlite_store/src/sqlite_store.sla b/crates/sqlite_store/src/sqlite_store.sla
+--- a/crates/sqlite_store/src/sqlite_store.sla
++++ b/crates/sqlite_store/src/sqlite_store.sla
+@@ -2109,7 +2109,7 @@
+         if i > 0 { out.push(44); };
+         out = sq_msg_escape_into(out, fields[i].key);
+         out.push(58);
+-        out = sq_msg_json_write(out, fields[i].value);
++        out = sq_msg_json_write(out, sq_msgjson_clone(&fields[i].value));
+         i = i + 1;
+     }
+     out.push(125);
+@@ -2151,7 +2151,7 @@
+     while i < len(fields) {
+         out.push(SqMsgField {
+             key: fields[i].key,
+-            value: sq_msg_json_of_json_t(fields[i].value),
++            value: sq_msg_json_of_json_t(json_t_clone(&fields[i].value)),
+         });
+         i = i + 1;
+     }
+@@ -6696,14 +6696,36 @@
+     return SqMsgField { key: field.key, value: field.value };
+ }
+ 
+-
+-
+-
+-
+-
++fn sq_msgjson_clone_array(items: &Vec<SqMsgJson>) -> Vec<SqMsgJson> {
++    let out: Vec<SqMsgJson> = Vec::new();
++    let i: i64 = 0;
++    while i < len(items) {
++        out.push(sq_msgjson_clone(&items[i]));
++        i = i + 1;
++    }
++    return out;
++}
++
++fn sq_msgjson_clone_fields(fields: &Vec<SqMsgField>) -> Vec<SqMsgField> {
++    let out: Vec<SqMsgField> = Vec::new();
++    let i: i64 = 0;
++    while i < len(fields) {
++        out.push(SqMsgField { key: fields[i].key, value: sq_msgjson_clone(&fields[i].value) });
++        i = i + 1;
++    }
++    return out;
++}
+ 
+ fn sq_msgjson_clone(value: &SqMsgJson) -> SqMsgJson {
+-    return value;
++    return match value {
++        SqMsgJson::SqJNull => { SqMsgJson::SqJNull },
++        SqMsgJson::SqJBool(b) => { SqMsgJson::SqJBool(b) },
++        SqMsgJson::SqJInt(n) => { SqMsgJson::SqJInt(n) },
++        SqMsgJson::SqJFloat(bits) => { SqMsgJson::SqJFloat(bits) },
++        SqMsgJson::SqJString(s) => { SqMsgJson::SqJString(s) },
++        SqMsgJson::SqJArray(items) => { SqMsgJson::SqJArray(sq_msgjson_clone_array(&items)) },
++        SqMsgJson::SqJObject(fields) => { SqMsgJson::SqJObject(sq_msgjson_clone_fields(&fields)) }
++    };
+ }
+ 
+ 
+@@ -8765,7 +8787,7 @@
+     while i < len(values) {
+         hashes.push(SqPair {
+             key: values[i].key,
+-            value: sq_instruction_hash(values[i].value),
++            value: sq_instruction_hash(json_t_clone(&values[i].value)),
+         });
+         i = i + 1;
+     }
+@@ -8777,7 +8799,7 @@
+             sq_s("INSERT OR REPLACE INTO instruction_blob (hash, value) VALUES ("),
+             sq_sql_text(hashes[j].value),
+             sq_cat3(sq_s(", "),
+-                sq_sql_text(sq_json_to_string(values[j].value)),
++                sq_sql_text(sq_json_to_string(json_t_clone(&values[j].value))),
+                 sq_s(");"))));
+         j = j + 1;
+     }
+@@ -8886,7 +8908,7 @@
+     return SqDeltaRes { ok: true, delta: delta };
+ }
+ 
+-fn sq_apply_hash_delta(values: Vec<SqPair>, delta: Vec<SqDeltaEntry>) -> Vec<SqPair> {
++fn sq_apply_hash_delta(values: Vec<SqPair>, delta: &Vec<SqDeltaEntry>) -> Vec<SqPair> {
+     let acc: Vec<SqPair> = values;
+     let i: i64 = 0;
+     while i < len(delta) {
+@@ -8991,7 +9013,7 @@
+     let current_values: Vec<SqPair> = initial_res.values;
+     let j: i64 = 0;
+     while j < len(notices) {
+-        current_values = sq_apply_hash_delta(current_values, notices[j].delta);
++        current_values = sq_apply_hash_delta(current_values, &notices[j].delta);
+         j = j + 1;
+     }
+     let through_seq: i64 = epoch;
+diff --git a/crates/stats_debug/src/stats_debug.sla b/crates/stats_debug/src/stats_debug.sla
+--- a/crates/stats_debug/src/stats_debug.sla
++++ b/crates/stats_debug/src/stats_debug.sla
+@@ -2140,7 +2140,7 @@
+         out.push(JsonTField {
+             key: fields[i].key,
+             value: sd_redact_field(headers, fields[i].key,
+-                                   fields[i].value)
++                                   json_t_clone(&fields[i].value))
+         });
+         i = i + 1;
+     }
+diff --git a/crates/store_wiring/src/store_wiring.sla b/crates/store_wiring/src/store_wiring.sla
+--- a/crates/store_wiring/src/store_wiring.sla
++++ b/crates/store_wiring/src/store_wiring.sla
+@@ -1933,6 +1933,11 @@
+ }
+ 
+ fn sw_session_of_row(w: &SwWorld, row: &SwSessRow, with_history: bool) -> SwSession {
++    let obj: i64 = sw_next_obj(w);
++    return sw_session_of_row_with_obj(row, with_history, obj);
++}
++
++fn sw_session_of_row_with_obj(row: &SwSessRow, with_history: bool, obj: i64) -> SwSession {
+     let msgs: Vec<SwMessage> = Vec::new();
+     if with_history {
+         // msgs stored in seq order already (append/save
+@@ -1962,7 +1967,7 @@
+         }
+     };
+     return SwSession {
+-        obj: sw_next_obj(w),
++        obj: obj,
+         id: row.id,
+         parent: row.parent,
+         project: row.project,
+@@ -2036,11 +2041,13 @@
+     if idx < 0 {
+         return SwResOptSessionSql { ok: true, err: sw_sqlite_error(str_empty()), has: false, session: sw_empty_session() };
+     };
++    let row: SwSessRow = w.disks[conn.disk].sessions[idx];
++    let obj: i64 = sw_next_obj(w);
+     return SwResOptSessionSql {
+         ok: true,
+         err: sw_sqlite_error(str_empty()),
+         has: true,
+-        session: sw_session_of_row(w, &w.disks[conn.disk].sessions[idx], true),
++        session: sw_session_of_row_with_obj(&row, true, obj),
+     };
+ }
+ 
+@@ -2057,11 +2064,13 @@
+     if idx < 0 {
+         return SwResOptSessionSql { ok: true, err: sw_sqlite_error(str_empty()), has: false, session: sw_empty_session() };
+     };
++    let row: SwSessRow = w.disks[conn.disk].sessions[idx];
++    let obj: i64 = sw_next_obj(w);
+     return SwResOptSessionSql {
+         ok: true,
+         err: sw_sqlite_error(str_empty()),
+         has: true,
+-        session: sw_session_of_row(w, &w.disks[conn.disk].sessions[idx], false),
++        session: sw_session_of_row_with_obj(&row, false, obj),
+     };
+ }
+ 
+@@ -3166,7 +3175,7 @@
+     let out: Vec<SwCredEntry> = Vec::new();
+     let i: i64 = 0;
+     while i < len(sorted) {
+-        out.push(sorted[i].entry);
++        out.push(sw_cred_entry_clone(&sorted[i].entry));
+         i = i + 1;
+     }
+     return out;
+@@ -3485,6 +3494,31 @@
+     let r: SwResSessionSql =
+         sw_sql_save_session(w, &store.conn, s, &store.location, true);
+     return r.ok;
++}
++
++fn sw_copy_session(s: &SwSession) -> SwSession {
++    let msgs: Vec<SwMessage> = Vec::new();
++    let i: i64 = 0;
++    while i < len(s.msgs) {
++        msgs.push(s.msgs[i]);
++        i = i + 1;
++    }
++    return SwSession {
++        obj: s.obj,
++        id: s.id,
++        parent: s.parent,
++        project: s.project,
++        agent: s.agent,
++        model: s.model,
++        title: s.title,
++        directory: s.directory,
++        workspace: s.workspace,
++        subpath: s.subpath,
++        created: s.created,
++        updated: s.updated,
++        archived: s.archived,
++        msgs: msgs,
++    };
+ }
+ 
+ fn sw_backend_remove(w: &SwWorld, store: &SwStore, id: Str) {
+@@ -3543,7 +3577,9 @@
+                     store.sessions.entries[best].fingerprint);
+                 let saved: bool = true;
+                 if !clean {
+-                    saved = sw_backend_save(w, store, &store.sessions.entries[best].session);
++                    let session_snapshot: SwSession =
++                        sw_copy_session(&store.sessions.entries[best].session);
++                    saved = sw_backend_save(w, store, &session_snapshot);
+                 };
+                 if saved {
+                     if !clean {
+diff --git a/crates/tool_loop/src/tool_loop.sla b/crates/tool_loop/src/tool_loop.sla
+--- a/crates/tool_loop/src/tool_loop.sla
++++ b/crates/tool_loop/src/tool_loop.sla
+@@ -8431,7 +8431,11 @@
+     let bi: i64 = 0;
+     while bi < settled_total {
+         tl_settleds_push_dummy(settled_arena, settled_contents);
+-        tl_bound_outcome_into(&settled_arena[bounded_start + bi], &settled_contents[bounded_start + bi], ctx, sa, sb1, sbsub, sbweb, sbcls, sbenv, sbns, sbpub, &settled_arena[settled_start + bi], &settled_contents[settled_start + bi]);
++        let tmp_heads: Vec<TlSettledHead> = Vec::new();
++        let tmp_contents: Vec<TlAssistantContent> = Vec::new();
++        tl_settleds_push_dummy(&tmp_heads, &tmp_contents);
++        tl_settled_clone_into(&tmp_heads[0], &tmp_contents[0], &settled_arena[settled_start + bi], &settled_contents[settled_start + bi]);
++        tl_bound_outcome_into(&settled_arena[bounded_start + bi], &settled_contents[bounded_start + bi], ctx, sa, sb1, sbsub, sbweb, sbcls, sbenv, sbns, sbpub, &tmp_heads[0], &tmp_contents[0]);
+         bi = bi + 1;
+     }
+     let declined: bool = false;
+diff --git a/crates/tui_app/src/tui_app.sla b/crates/tui_app/src/tui_app.sla
+--- a/crates/tui_app/src/tui_app.sla
++++ b/crates/tui_app/src/tui_app.sla
+@@ -4704,18 +4704,18 @@
+     return dialog;
+ }
+ 
+-fn ta_pending_in_session(st: &TaState, session_idx: i64, entry: &TaPendingPrompt) -> bool {
++fn ta_pending_in_session(st: &TaState, session_idx: i64, pending_id: Str) -> bool {
+     let history: Vec<TlMessage> = ta_history_of(st, session_idx);
+     let i: i64 = 0;
+     while i < len(history) {
+-        if ta_eq(ta_message_id(&history[i]), entry.pending_id) { return true; };
++        if ta_eq(ta_message_id(&history[i]), pending_id) { return true; };
+         i = i + 1;
+     }
+     return false;
+ }
+ 
+-fn ta_pending_in_history(st: &TaState, entry: &TaPendingPrompt) -> bool {
+-    return ta_pending_in_session(st, ta_session_idx(st), entry);
++fn ta_pending_in_history(st: &TaState, pending_id: Str) -> bool {
++    return ta_pending_in_session(st, ta_session_idx(st), pending_id);
+ }
+ 
+ struct TaIndexedPending {
+@@ -4728,8 +4728,9 @@
+     let out: Vec<TaIndexedPending> = Vec::new();
+     let i: i64 = 0;
+     while i < len((*st.lists_c).queued) {
++        let pending_id: Str = (*st.lists_c).queued[i].pending_id;
+         if ta_eq((*st.lists_c).queued[i].pending_session_id, sid)
+-            && !ta_pending_in_history(st, &(*st.lists_c).queued[i]) {
++            && !ta_pending_in_history(st, pending_id) {
+             out.push(TaIndexedPending { index: i, entry: (*st.lists_c).queued[i] });
+         };
+         i = i + 1;
+diff --git a/crates/tui_app/src/tui_themes_local.sla b/crates/tui_app/src/tui_themes_local.sla
+--- a/crates/tui_app/src/tui_themes_local.sla
++++ b/crates/tui_app/src/tui_themes_local.sla
+@@ -1724,9 +1724,9 @@
+             j = j + 1;
+         }
+         if found >= 0 {
+-            acc[found] = JsonTField { key: acc[found].key, value: fields[i].value };
++            acc[found] = JsonTField { key: acc[found].key, value: json_t_clone(&fields[i].value) };
+         } else {
+-            acc.push(fields[i]);
++            acc.push(JsonTField { key: fields[i].key, value: json_t_clone(&fields[i].value) });
+         };
+         i = i + 1;
+     }
+diff --git a/crates/tui_live/src/tui_live.sla b/crates/tui_live/src/tui_live.sla
+--- a/crates/tui_live/src/tui_live.sla
++++ b/crates/tui_live/src/tui_live.sla
+@@ -3819,7 +3819,7 @@
+ fn tl_opt_str_s(v: &Option<Str>) -> Str {
+     return match v { Some(s) => { s }, None => { tl_s("-") } };
+ }
+-fn tl_json_desc(j: Json) -> Str {
++fn tl_json_desc(j: &Json) -> Str {
+     match j {
+         Json::Null => { return tl_s("null"); },
+         Json::Bool(b) => { if b { return tl_s("true"); }; return tl_s("false"); },
+@@ -3831,7 +3831,7 @@
+             let i: i64 = 0;
+             while i < len(items) {
+                 if i > 0 { out = str_cat(out, tl_s(",")); };
+-                out = str_cat(out, tl_json_desc(items[i]));
++                out = str_cat(out, tl_json_desc(&items[i]));
+                 i = i + 1;
+             }
+             return str_cat(out, tl_s("]"));
+@@ -3843,7 +3843,7 @@
+                 if i > 0 { out = str_cat(out, tl_s(",")); };
+                 out = str_cat(out, fields[i].key);
+                 out = str_cat(out, tl_s(":"));
+-                out = str_cat(out, tl_json_desc(fields[i].value));
++                out = str_cat(out, tl_json_desc(&fields[i].value));
+                 i = i + 1;
+             }
+             return str_cat(out, tl_s("}"));
+@@ -3860,7 +3860,7 @@
+         if i > 0 { out = str_cat(out, tl_s(";")); };
+         out = str_cat(out, fields[i].key);
+         out = str_cat(out, tl_s("="));
+-        out = str_cat(out, tl_json_desc(fields[i].value));
++        out = str_cat(out, tl_json_desc(&fields[i].value));
+         i = i + 1;
+     }
+     return str_cat(out, tl_s("]"));
+@@ -3944,7 +3944,7 @@
+                     out = str_cat(out, tl_fields_desc_idx(wa, wb, wc, wd, we, wf, r.metadata));
+                     out = str_cat(out, tl_s(" data="));
+                     if r.data < 0 { out = str_cat(out, tl_s("-")); }
+-                    else { out = str_cat(out, tl_json_desc(we.turn_store.jsons[r.data])); };
++                    else { out = str_cat(out, tl_json_desc(&we.turn_store.jsons[r.data])); };
+                 },
+                 TnToolState::Completed(r) => {
+                     out = str_cat(out, tl_s(" completed:in="));
+diff --git a/crates/tui_pixel/src/tui_pixel.sla b/crates/tui_pixel/src/tui_pixel.sla
+--- a/crates/tui_pixel/src/tui_pixel.sla
++++ b/crates/tui_pixel/src/tui_pixel.sla
+@@ -525,6 +525,12 @@
+     while i < len(img.cells) { cells.push(tp_cell_clone(img.cells[i])); i = i + 1; }
+     return TpImg { w: img.w, h: img.h, cells: cells };
+ }
++fn tp_img_clone_ref(img: &TpImg) -> TpImg {
++    let cells: Vec<TpCell> = Vec::new();
++    let i: i64 = 0;
++    while i < len(img.cells) { cells.push(tp_cell_clone(img.cells[i])); i = i + 1; }
++    return TpImg { w: img.w, h: img.h, cells: cells };
++}
+ fn tp_opt_img_clone(v: Option<TpImg>) -> Option<TpImg> {
+     return match v {
+         Some(img) => { Some(tp_img_clone(img)) },
+@@ -2174,7 +2180,13 @@
+     while i < len(values) { out.push(values[i]); i = i + 1; };
+     return out;
+ }
+-
++fn tp_fz_prepared_clone(target: &TpFzPrepared) -> TpFzPrepared {
++    return TpFzPrepared {
++        lower: tp_fz_clone_i64s(&target.lower),
++        bitflags: target.bitflags,
++        next: tp_fz_clone_i64s(&target.next),
++    };
++}
+ fn tp_fz_spaces(search: TpFzSearch, target: TpFzPrepared, partial_match: bool, partial: Vec<u64>) -> TpFzSpacesOut {
+     let count: i64 = len(search.spaces);
+     let moved_has: bool = false;
+@@ -3797,7 +3809,8 @@
+             ki = 0;
+             while ki < len(keys) {
+                 if keys[ki].has {
+-                    let scored: TpFzSpacesOut = tp_fz_algorithm(search, keys[ki].prepared, search.contains_space, partial);
++                    let prepared: TpFzPrepared = tp_fz_prepared_clone(&keys[ki].prepared);
++                    let scored: TpFzSpacesOut = tp_fz_algorithm(search, prepared, search.contains_space, partial);
+                     partial = scored.partial;
+                     if scored.found {
+                         results[ki] = scored.score_bits;
+@@ -6606,7 +6619,7 @@
+     let content_parts: Vec<TpImg> = Vec::new();
+     gi = 0;
+     while gi < len(group_imgs) {
+-        content_parts.push(group_imgs[gi].img);
++        content_parts.push(tp_img_clone_ref(&group_imgs[gi].img));
+         content_parts.push(tp_fill(4, list_h, raised));
+         gi = gi + 1;
+     }
+diff --git a/crates/tui_themes/src/tui_themes.sla b/crates/tui_themes/src/tui_themes.sla
+--- a/crates/tui_themes/src/tui_themes.sla
++++ b/crates/tui_themes/src/tui_themes.sla
+@@ -1724,7 +1724,7 @@
+             j = j + 1;
+         }
+         if found >= 0 {
+-            acc[found] = JsonTField { key: acc[found].key, value: fields[i].value };
++            acc[found] = JsonTField { key: acc[found].key, value: json_t_clone(&fields[i].value) };
+         } else {
+             acc.push(fields[i]);
+         };
+diff --git a/crates/tui_wiring/src/tui_wiring.sla b/crates/tui_wiring/src/tui_wiring.sla
+--- a/crates/tui_wiring/src/tui_wiring.sla
++++ b/crates/tui_wiring/src/tui_wiring.sla
+@@ -3585,7 +3585,7 @@
+         result.push(TwOptionEntry {
+             display: tw_cat(tw_s("/"), plugin[b].name),
+             value: plugin[b].name, description: plugin[b].description,
+-            kind: 4, is_directory: false, aliases: plugin[b].aliases,
++            kind: 4, is_directory: false, aliases: tw_copy_strs(&plugin[b].aliases),
+             queueable: false, takes_arguments: plugin[b].arguments,
+             command_id: Some(plugin[b].id),
+         });
+@@ -4346,6 +4346,120 @@
+     return TwAction { kind: tw_s(kind), a: a, b: tw_s(""), c: tw_s(""),
+                       d: tw_s(""), e: tw_s(""), f: tw_s("") };
+ }
++fn tw_action_s_connect(action: &TwAction) -> Option<Str> {
++    let k: Str = action.kind;
++    if tw_eq(k, tw_s("open_editor")) {
++        return Some(tw_cat(tw_s("open_editor:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("connect_selected")) {
++        return Some(tw_cat(tw_s("connect_selected:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("connect_prompt_warning")) {
++        return Some(tw_s("connect_prompt_warning")); };
++    if tw_eq(k, tw_s("connect_method")) {
++        return Some(tw_cat3(tw_s("connect_method:"), tw_esc(action.a),
++            tw_cat(tw_s(":"), tw_esc(action.b)))); };
++    if tw_eq(k, tw_s("connect_key")) {
++        return Some(tw_cat3(tw_s("connect_key:"), tw_esc(action.a),
++            tw_cat(tw_s(":"), tw_esc(action.b)))); };
++    if tw_eq(k, tw_s("connect_acct_activate")) {
++        return Some(tw_cat(tw_s("connect_acct_activate:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("connect_acct_rename")) {
++        return Some(tw_cat3(tw_s("connect_acct_rename:"), tw_esc(action.a),
++            tw_cat(tw_s(":"), tw_esc(action.b)))); };
++    if tw_eq(k, tw_s("connect_acct_delete")) {
++        return Some(tw_cat(tw_s("connect_acct_delete:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("connect_oauth_open")) {
++        return Some(tw_cat(tw_s("connect_oauth_open:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("connect_oauth_copy")) {
++        return Some(tw_cat(tw_s("connect_oauth_copy:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("connect_oauth_complete")) {
++        return Some(tw_cat3(tw_s("connect_oauth_complete:"), tw_esc(action.a),
++            tw_cat(tw_s(":"), tw_esc(action.b)))); };
++    if tw_eq(k, tw_s("connect_form")) {
++        let answer: TwJson = tw_json_string(action.d);
++        return Some(tw_cat3(tw_s("connect_form:"), tw_esc(action.a),
++            tw_cat3(tw_s(":"), tw_esc(action.b),
++                tw_cat3(tw_s(":["), tw_esc(action.c),
++                    tw_cat3(tw_s("="), tw_esc(tw_json_to_string(&answer)),
++                            tw_s("]"))))));
++    };
++    return None;
++}
++fn tw_action_s_workspace_tail(action: &TwAction) -> Option<Str> {
++    let k: Str = action.kind;
++    if tw_eq(k, tw_s("workspace_selected_new")) {
++        let name: Option<Str> = None;
++        if !tw_eq(action.a, tw_s("-")) { name = Some(action.a); };
++        return Some(tw_cat(tw_s("workspace_selected:new:"), tw_opt_s(name)));
++    };
++    if tw_eq(k, tw_s("workspace_selected_dir")) {
++        return Some(tw_cat3(tw_s("workspace_selected:dir:"), tw_esc(action.a),
++            tw_cat(tw_s(":"), tw_bool_s(tw_eq(action.b, tw_s("1"))))));
++    };
++    if tw_eq(k, tw_s("workspace_new")) { return Some(tw_s("workspace_new")); };
++    if tw_eq(k, tw_s("workspace_delete")) {
++        return Some(tw_cat(tw_s("workspace_delete:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("workspace_refresh")) {
++        return Some(tw_s("workspace_refresh")); };
++    if tw_eq(k, tw_s("workspace_move")) {
++        return Some(tw_cat(tw_s("workspace_move:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("experiment")) {
++        return Some(tw_cat3(tw_s("experiment:"), tw_esc(action.a),
++            tw_cat(tw_s(":"), tw_bool_s(tw_eq(action.b, tw_s("1")))))); };
++    if tw_eq(k, tw_s("stash_selected")) {
++        return Some(tw_cat(tw_s("stash_selected:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("stash_delete")) {
++        return Some(tw_cat(tw_s("stash_delete:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("update")) {
++        return Some(tw_cat(tw_s("update:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("shell_copy")) {
++        return Some(tw_cat(tw_s("shell_copy:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("error_copy")) {
++        return Some(tw_cat(tw_s("error_copy:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("error_investigate")) {
++        return Some(tw_cat(tw_s("error_investigate:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("error_back")) { return Some(tw_s("error_back")); };
++    if tw_eq(k, tw_s("toast_action")) {
++        return Some(tw_cat(tw_s("toast_action:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("open_url")) {
++        return Some(tw_cat(tw_s("open_url:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("go_upsell")) {
++        return Some(tw_cat(tw_s("go_upsell:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("go_connect_copy")) {
++        return Some(tw_cat(tw_s("go_connect_copy:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("go_connect_open")) {
++        return Some(tw_cat(tw_s("go_connect_open:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("go_connect_cancel")) { return Some(tw_s("go_connect_cancel")); };
++    if tw_eq(k, tw_s("btw_copy")) {
++        return Some(tw_cat(tw_s("btw_copy:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("copy_selection")) {
++        return Some(tw_cat(tw_s("copy_selection:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("paste_clipboard")) { return Some(tw_s("paste_clipboard")); };
++    if tw_eq(k, tw_s("goal_command")) {
++        return Some(tw_cat(tw_s("goal_command:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("execute_copy")) {
++        return Some(tw_cat(tw_s("execute_copy:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("alert_confirm")) { return Some(tw_s("alert_confirm")); };
++    if tw_eq(k, tw_s("export_confirm")) {
++        let options: TwExportOptions = TwExportOptions {
++            format: if tw_eq(action.a, tw_s("json")) { 1 } else { 0 },
++            thinking: tw_eq(action.b, tw_s("1")),
++            tools: tw_eq(action.c, tw_s("1")),
++            sanitize: tw_eq(action.d, tw_s("1")),
++            location: if tw_eq(action.e, tw_s("project")) { 1 } else { 0 },
++        };
++        return Some(tw_cat3(tw_s("export_confirm:"), tw_export_options_s(&options),
++            tw_cat(tw_s(":"), tw_esc(action.f))));
++    };
++    if tw_eq(k, tw_s("export_result_copy")) {
++        return Some(tw_cat(tw_s("export_result_copy:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("export_result_close")) {
++        return Some(tw_s("export_result_close")); };
++    if tw_eq(k, tw_s("workspace_changes_choice")) {
++        return Some(tw_cat(tw_s("workspace_changes_choice:"), tw_esc(action.a))); };
++    if tw_eq(k, tw_s("workspace_changes_cancel")) {
++        return Some(tw_s("workspace_changes_cancel")); };
++    return None;
++}
+ fn tw_action_s(action: TwAction) -> Str {
+     let k: Str = action.kind;
+     if tw_eq(k, tw_s("continue")) { return tw_s("continue"); };
+@@ -4384,40 +4498,8 @@
+             tw_cat3(tw_composer_tab_s(tab), tw_s(":"),
+                     tw_i64_s(tw_parse_int(action.b).value)));
+     };
+-    if tw_eq(k, tw_s("open_editor")) {
+-        return tw_cat(tw_s("open_editor:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("connect_selected")) {
+-        return tw_cat(tw_s("connect_selected:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("connect_prompt_warning")) {
+-        return tw_s("connect_prompt_warning"); };
+-    if tw_eq(k, tw_s("connect_method")) {
+-        return tw_cat3(tw_s("connect_method:"), tw_esc(action.a),
+-            tw_cat(tw_s(":"), tw_esc(action.b))); };
+-    if tw_eq(k, tw_s("connect_key")) {
+-        return tw_cat3(tw_s("connect_key:"), tw_esc(action.a),
+-            tw_cat(tw_s(":"), tw_esc(action.b))); };
+-    if tw_eq(k, tw_s("connect_acct_activate")) {
+-        return tw_cat(tw_s("connect_acct_activate:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("connect_acct_rename")) {
+-        return tw_cat3(tw_s("connect_acct_rename:"), tw_esc(action.a),
+-            tw_cat(tw_s(":"), tw_esc(action.b))); };
+-    if tw_eq(k, tw_s("connect_acct_delete")) {
+-        return tw_cat(tw_s("connect_acct_delete:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("connect_oauth_open")) {
+-        return tw_cat(tw_s("connect_oauth_open:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("connect_oauth_copy")) {
+-        return tw_cat(tw_s("connect_oauth_copy:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("connect_oauth_complete")) {
+-        return tw_cat3(tw_s("connect_oauth_complete:"), tw_esc(action.a),
+-            tw_cat(tw_s(":"), tw_esc(action.b))); };
+-    if tw_eq(k, tw_s("connect_form")) {
+-        let answer: TwJson = tw_json_string(action.d);
+-        return tw_cat3(tw_s("connect_form:"), tw_esc(action.a),
+-            tw_cat3(tw_s(":"), tw_esc(action.b),
+-                tw_cat3(tw_s(":["), tw_esc(action.c),
+-                    tw_cat3(tw_s("="), tw_esc(tw_json_to_string(&answer)),
+-                            tw_s("]")))));
+-    };
++    let connect_action: Option<Str> = tw_action_s_connect(&action);
++    match connect_action { Some(s) => { return s; }, None => {} }
+     if tw_eq(k, tw_s("variant")) {
+         let value: Option<Str> = None;
+         if !tw_eq(action.a, tw_s("-")) { value = Some(action.a); };
+@@ -4465,79 +4547,8 @@
+         return tw_cat3(tw_s("open_new_worktree:"), tw_esc(action.a),
+             tw_cat(tw_s(":"), tw_opt_s(name)));
+     };
+-    if tw_eq(k, tw_s("workspace_selected_new")) {
+-        let name: Option<Str> = None;
+-        if !tw_eq(action.a, tw_s("-")) { name = Some(action.a); };
+-        return tw_cat(tw_s("workspace_selected:new:"), tw_opt_s(name));
+-    };
+-    if tw_eq(k, tw_s("workspace_selected_dir")) {
+-        return tw_cat3(tw_s("workspace_selected:dir:"), tw_esc(action.a),
+-            tw_cat(tw_s(":"), tw_bool_s(tw_eq(action.b, tw_s("1")))));
+-    };
+-    if tw_eq(k, tw_s("workspace_new")) { return tw_s("workspace_new"); };
+-    if tw_eq(k, tw_s("workspace_delete")) {
+-        return tw_cat(tw_s("workspace_delete:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("workspace_refresh")) {
+-        return tw_s("workspace_refresh"); };
+-    if tw_eq(k, tw_s("workspace_move")) {
+-        return tw_cat(tw_s("workspace_move:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("experiment")) {
+-        return tw_cat3(tw_s("experiment:"), tw_esc(action.a),
+-            tw_cat(tw_s(":"), tw_bool_s(tw_eq(action.b, tw_s("1"))))); };
+-    if tw_eq(k, tw_s("stash_selected")) {
+-        return tw_cat(tw_s("stash_selected:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("stash_delete")) {
+-        return tw_cat(tw_s("stash_delete:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("update")) {
+-        return tw_cat(tw_s("update:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("shell_copy")) {
+-        return tw_cat(tw_s("shell_copy:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("error_copy")) {
+-        return tw_cat(tw_s("error_copy:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("error_investigate")) {
+-        return tw_cat(tw_s("error_investigate:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("error_back")) { return tw_s("error_back"); };
+-    if tw_eq(k, tw_s("toast_action")) {
+-        return tw_cat(tw_s("toast_action:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("open_url")) {
+-        return tw_cat(tw_s("open_url:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("go_upsell")) {
+-        return tw_cat(tw_s("go_upsell:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("go_connect_copy")) {
+-        return tw_cat(tw_s("go_connect_copy:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("go_connect_open")) {
+-        return tw_cat(tw_s("go_connect_open:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("go_connect_cancel")) {
+-        return tw_s("go_connect_cancel"); };
+-    if tw_eq(k, tw_s("btw_copy")) {
+-        return tw_cat(tw_s("btw_copy:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("copy_selection")) {
+-        return tw_cat(tw_s("copy_selection:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("paste_clipboard")) { return tw_s("paste_clipboard"); };
+-    if tw_eq(k, tw_s("goal_command")) {
+-        return tw_cat(tw_s("goal_command:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("execute_copy")) {
+-        return tw_cat(tw_s("execute_copy:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("alert_confirm")) { return tw_s("alert_confirm"); };
+-    if tw_eq(k, tw_s("export_confirm")) {
+-        let options: TwExportOptions = TwExportOptions {
+-            format: if tw_eq(action.a, tw_s("json")) { 1 } else { 0 },
+-            thinking: tw_eq(action.b, tw_s("1")),
+-            tools: tw_eq(action.c, tw_s("1")),
+-            sanitize: tw_eq(action.d, tw_s("1")),
+-            location: if tw_eq(action.e, tw_s("project")) { 1 } else { 0 },
+-        };
+-        return tw_cat3(tw_s("export_confirm:"), tw_export_options_s(&options),
+-            tw_cat(tw_s(":"), tw_esc(action.f)));
+-    };
+-    if tw_eq(k, tw_s("export_result_copy")) {
+-        return tw_cat(tw_s("export_result_copy:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("export_result_close")) {
+-        return tw_s("export_result_close"); };
+-    if tw_eq(k, tw_s("workspace_changes_choice")) {
+-        return tw_cat(tw_s("workspace_changes_choice:"), tw_esc(action.a)); };
+-    if tw_eq(k, tw_s("workspace_changes_cancel")) {
+-        return tw_s("workspace_changes_cancel"); };
++    let workspace_tail: Option<Str> = tw_action_s_workspace_tail(&action);
++    match workspace_tail { Some(s) => { return s; }, None => {} }
+     if tw_eq(k, tw_s("terminal_input")) {
+         return tw_cat(tw_s("terminal_input:"), tw_esc(action.a)); };
+     if tw_eq(k, tw_s("onboarding_dismiss")) {
+diff --git a/crates/turn/src/turn.sla b/crates/turn/src/turn.sla
+--- a/crates/turn/src/turn.sla
++++ b/crates/turn/src/turn.sla
+@@ -2936,7 +2936,8 @@
+     let prior: TnPrior = tn_tool_result_prior(state, r.id);
+     let native: i64 = r.native;
+     if native < 0 { native = prior.native; };
+-    let outcome: TnTrOutcome = tn_tr_outcome(state, &state.store.jsons[r.result], prior, native, r.metadata);
++    let result: Json = tn_json_clone(&state.store.jsons[r.result]);
++    let outcome: TnTrOutcome = tn_tr_outcome(state, &result, prior, native, r.metadata);
+     let part: TnToolPart = tn_tool_content(state, r.id, r.name, &r.provider_executed, outcome.native, outcome.tool_state);
+     tn_upsert_tool(state, r.id, part);
+ }
+diff --git a/crates/v1_migration/src/v1_migration.sla b/crates/v1_migration/src/v1_migration.sla
+--- a/crates/v1_migration/src/v1_migration.sla
++++ b/crates/v1_migration/src/v1_migration.sla
+@@ -4488,9 +4488,13 @@
+ }
+ 
+ fn vm_update_progress(rt: &VmRuntime, progress: VmProgress) {
+-    match rt.state[0] {
++    vm_update_progress_state(&rt.state, progress);
++}
++
++fn vm_update_progress_state(state: &Vec<VmRuntimeState>, progress: VmProgress) {
++    match state[0] {
+         VmRuntimeState::Running(_) => {
+-            rt.state[0] = VmRuntimeState::Running(progress);
++            state[0] = VmRuntimeState::Running(progress);
+         },
+         _ => {}
+     }
+@@ -4506,17 +4510,21 @@
+ }
+ 
+ fn vm_on_warning(rt: &VmRuntime, db: &VmDb, message: Str) {
++    vm_on_warning_state(&rt.state, &rt.warnings, db, message);
++}
++
++fn vm_on_warning_state(state: &Vec<VmRuntimeState>, warnings: &Vec<VmWarningRecord>, db: &VmDb, message: Str) {
+     // Mirrors the oracle driver's on_warning hook: snapshot the
+     // status JSON at warning time (the status call's queries are
+     // part of the observable face traffic on both sides).
+-    let snapshot: Str = match vm_status(rt, db) {
++    let snapshot: Str = match vm_status_for_state(state, db) {
+         Ok(status) => {
+             let status_json: JsonT = vm_status_to_json(&status);
+             jsonm_to_string(&status_json)
+         },
+         Err(error) => { vm_cat(vm_s("ERR:"), vm_error_to_string(&error)) }
+     };
+-    rt.warnings.push(VmWarningRecord { message: message, snapshot: snapshot });
++    warnings.push(VmWarningRecord { message: message, snapshot: snapshot });
+ }
+ 
+ fn vm_resolve_directory(rt: &VmRuntime, options: &VmOptions, directory: Str) -> Option<VmResolvedDirectory> {
+@@ -4644,6 +4652,10 @@
+ }
+ 
+ fn vm_status(rt: &VmRuntime, db: &VmDb) -> Result<VmStatus, VmError> {
++    return vm_status_for_state(&rt.state, db);
++}
++
++fn vm_status_for_state(runtime_state: &Vec<VmRuntimeState>, db: &VmDb) -> Result<VmStatus, VmError> {
+     return match vm_has_legacy_sessions(db) {
+         Ok(legacy) => {
+             if !legacy {
+@@ -4651,7 +4663,7 @@
+             } else {
+                 match vm_read_state(db) {
+                     Ok(state) => {
+-                        match rt.state[0] {
++                        match runtime_state[0] {
+                             VmRuntimeState::Running(progress) => { Ok(VmStatus::Running(progress)) },
+                             VmRuntimeState::ErrorState(error) => { Ok(VmStatus::Error(error)) },
+                             VmRuntimeState::Idle => {
+@@ -5079,7 +5091,7 @@
+                     Ok(project_rows) => {
+                         match vm_select_next_rows(&rt.next_dbs[index].db, vm_s("session"), &session_defs) {
+                             Ok(session_rows) => {
+-                                vm_import_sessions(rt, db, &rt.next_dbs[index].db, &project_defs, &session_defs, &project_rows, &session_rows, migrated, denominator)
++                                vm_import_sessions(&rt.state, &rt.warnings, db, &rt.next_dbs[index].db, &project_defs, &session_defs, &project_rows, &session_rows, migrated, denominator)
+                             },
+                             Err(error) => { Err(error) }
+                         }
+@@ -5092,7 +5104,7 @@
+     };
+ }
+ 
+-fn vm_import_sessions(rt: &VmRuntime, db: &VmDb, source: &VmDb, project_defs: &Vec<VmColumnDef>, session_defs: &Vec<VmColumnDef>, project_rows: &Vec<Vec<Option<Str>>>, session_rows: &Vec<Vec<Option<Str>>>, migrated: i64, denominator: i64) -> Result<i64, VmError> {
++fn vm_import_sessions(state: &Vec<VmRuntimeState>, warnings: &Vec<VmWarningRecord>, db: &VmDb, source: &VmDb, project_defs: &Vec<VmColumnDef>, session_defs: &Vec<VmColumnDef>, project_rows: &Vec<Vec<Option<Str>>>, session_rows: &Vec<Vec<Option<Str>>>, migrated: i64, denominator: i64) -> Result<i64, VmError> {
+     // projects: (id, row) for rows whose first cell is Some
+     let project_ids: Vec<Str> = Vec::new();
+     let project_row_idx: Vec<i64> = Vec::new();
+@@ -5129,7 +5141,7 @@
+         let effective_project: Str = project_id;
+         if project_row < 0 {
+             effective_project = vm_s("global");
+-            vm_on_warning(rt, db, vm_cat4(
++            vm_on_warning_state(state, warnings, db, vm_cat4(
+                 vm_s("Reassigned previous V2 session with missing project: "),
+                 session_id,
+                 vm_s(" "),
+@@ -5164,7 +5176,7 @@
+             Ok(_) => {
+                 match vm_exec(db, vm_s("COMMIT;")) {
+                     Ok(_) => {
+-                        vm_update_progress(rt, VmProgress {
++                        vm_update_progress_state(state, VmProgress {
+                             label: vm_s("Migrating sessions"),
+                             numerator: Some(migrated + index + 1),
+                             denominator: Some(denominator),
+diff --git a/crates/variant/src/variant.sla b/crates/variant/src/variant.sla
+--- a/crates/variant/src/variant.sla
++++ b/crates/variant/src/variant.sla
+@@ -2140,11 +2140,12 @@
+ fn va_resolve_main(protocol: i64, model: &VaModel, supports: &Vec<VaSupport>, toggle_variants: &Vec<VaVariant>) -> Vec<VaVariant> {
+     let effort_i: i64 = va_find_support(supports, 0);
+     let budget_i: i64 = va_find_support(supports, 2);
++    let no_other_supports: Vec<VaSupport> = Vec::new();
+     if effort_i >= 0 {
+-        return va_protocol_run(protocol, model, &supports[effort_i], supports);
++        return va_protocol_run(protocol, model, &supports[effort_i], &no_other_supports);
+     };
+     if budget_i >= 0 {
+-        return va_protocol_run(protocol, model, &supports[budget_i], supports);
++        return va_protocol_run(protocol, model, &supports[budget_i], &no_other_supports);
+     };
+     let out: Vec<VaVariant> = Vec::new();
+     let i: i64 = 0;
+diff --git a/crates/wellknown/src/wellknown.sla b/crates/wellknown/src/wellknown.sla
+--- a/crates/wellknown/src/wellknown.sla
++++ b/crates/wellknown/src/wellknown.sla
+@@ -516,7 +516,7 @@
+     while i < len(fields) {
+         let found: i64 = wk_field_index(&out, fields[i].key);
+         if found >= 0 {
+-            out[found] = JsonTField { key: fields[i].key, value: fields[i].value };
++            out[found] = JsonTField { key: fields[i].key, value: json_t_clone(&fields[i].value) };
+         } else {
+             out.push(fields[i]);
+         };
