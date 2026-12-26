@@ -6463,6 +6463,200 @@ function saDefaultHost(ctx) {
       if (!e.dir) out[e.path] = vfsGet(e.path).bytes;
     return out;
   };
+  // authorized fs (cluster 26): real-use face.  Testing and
+  // the default face are the simulated localStorage FS above;
+  // real use goes through user-authorized File System Access
+  // handles (showOpenFilePicker/showDirectoryPicker, Chromium
+  // class; elsewhere loud).  Handles persist in IndexedDB,
+  // permission is re-confirmed on restore, files preload into
+  // the simulated FS so the synchronous extern faces run
+  // unchanged, and fsFlushAuthorized writes back through
+  // createWritable.  options.picker / options.indexedDB are
+  // injectable for probes (headless cannot show the picker).
+  const authHandles = new Map();
+  let authDirHandle = null;
+  const idbOpen = () => new Promise((resolve, reject) => {
+    const idb = opts.indexedDB || globalThis.indexedDB;
+    if (!idb) {
+      reject(new Error("sa-wasm: IndexedDB unavailable; " +
+        "authorized handles cannot persist"));
+      return;
+    }
+    const req = idb.open("sa-fs-handles", 1);
+    req.onupgradeneeded = () =>
+      req.result.createObjectStore("handles");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const idbPut = async (key, val) => {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("handles", "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ||
+        new Error("sa-wasm: IndexedDB transaction aborted"));
+      try { tx.objectStore("handles").put(val, key); }
+      catch (e) { reject(e); }
+    });
+  };
+  const idbGetAll = async () => {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      const out = [];
+      const cur = db.transaction("handles")
+        .objectStore("handles").openCursor();
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (c) { out.push([c.key, c.value]); c.continue(); }
+        else resolve(out);
+      };
+      cur.onerror = () => reject(cur.error);
+    });
+  };
+  const authPerm = async (handle, request) => {
+    if (!handle.queryPermission) return true;
+    let p = await handle.queryPermission({ mode: "readwrite" });
+    if (p !== "granted" && request && handle.requestPermission)
+      p = await handle.requestPermission({ mode: "readwrite" });
+    return p === "granted";
+  };
+  const authPreload = async (path, handle) => {
+    const norm = normPath(path);
+    if (!norm)
+      throw new Error("sa-wasm: authorized path escapes root: " +
+        path);
+    const file = await handle.getFile();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const rc = vfsSet(norm, bytes, false);
+    if (rc !== 0)
+      throw new Error(ctx.lastError ||
+        "sa-wasm: authorized preload failed: " + path);
+    authHandles.set(norm, handle);
+    return { path: norm, size: bytes.length };
+  };
+  const authPersist = async (key, handle, info) => {
+    try { await idbPut(key, handle); info.persisted = true; }
+    catch (e) {
+      info.persisted = false;
+      info.persistError = String(e && e.message ? e.message : e);
+    }
+    return info;
+  };
+  ctx.fsAuthorizeFile = async (options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsAuthorizeFile needs web mode " +
+        "(browser or {webHost:true}); Node uses real fs");
+    const picker = options.picker || opts.fsFilePicker
+      || globalThis.showOpenFilePicker;
+    if (!picker)
+      throw new Error("sa-wasm: File System Access unavailable " +
+        "(showOpenFilePicker missing; Chromium-class browser " +
+        "or inject options.picker)");
+    const picked = await picker.call(globalThis,
+      options.pickerOptions || {});
+    const handle = Array.isArray(picked) ? picked[0] : picked;
+    if (!handle)
+      throw new Error("sa-wasm: no file authorized");
+    if (!await authPerm(handle, true))
+      throw new Error("sa-wasm: readwrite permission denied " +
+        "for " + handle.name);
+    const info = await authPreload(options.path || handle.name,
+      handle);
+    return authPersist(fsPrefix + "file|" + info.path, handle,
+      info);
+  };
+  ctx.fsAuthorizeDirectory = async (options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsAuthorizeDirectory needs " +
+        "web mode (browser or {webHost:true})");
+    const picker = options.picker || opts.fsDirectoryPicker
+      || globalThis.showDirectoryPicker;
+    if (!picker)
+      throw new Error("sa-wasm: File System Access unavailable " +
+        "(showDirectoryPicker missing; Chromium-class browser " +
+        "or inject options.picker)");
+    const dir = await picker.call(globalThis,
+      options.pickerOptions || {});
+    if (!dir)
+      throw new Error("sa-wasm: no directory authorized");
+    if (!await authPerm(dir, true))
+      throw new Error("sa-wasm: readwrite permission denied " +
+        "for " + dir.name);
+    authDirHandle = dir;
+    const files = [];
+    const walk = async (handle, rel) => {
+      for await (const entry of handle.values()) {
+        const p = rel ? rel + "/" + entry.name : entry.name;
+        if (entry.kind === "directory") {
+          const norm = normPath(p);
+          if (norm) vfsSet(norm, new Uint8Array(0), true);
+          await walk(entry, p);
+        } else {
+          files.push(await authPreload(p, entry));
+        }
+      }
+    };
+    await walk(dir, options.path || "");
+    const info = { name: dir.name, files };
+    await authPersist(fsPrefix + "dir|", dir, info);
+    for (const f of files)
+      await authPersist(fsPrefix + "file|" + f.path,
+        authHandles.get(f.path), f);
+    return info;
+  };
+  ctx.fsFlushAuthorized = async (path) => {
+    const entries = path
+      ? [[normPath(path), authHandles.get(normPath(path))]]
+      : [...authHandles.entries()];
+    if (!entries.length || entries.some((e) => !e[1]))
+      throw new Error("sa-wasm: no authorized handles; call " +
+        "fsAuthorizeFile/fsAuthorizeDirectory or " +
+        "fsRestoreAuthorized first");
+    const flushed = [];
+    for (const [norm, handle] of entries) {
+      if (!await authPerm(handle, true))
+        throw new Error("sa-wasm: readwrite permission denied " +
+          "flushing " + norm);
+      const got = vfsGet(norm);
+      if (!got || got.dir)
+        throw new Error("sa-wasm: authorized file missing in " +
+          "simulated FS: " + norm);
+      const writable = await handle.createWritable();
+      await writable.write(got.bytes);
+      await writable.close();
+      flushed.push({ path: norm, size: got.bytes.length });
+    }
+    return flushed;
+  };
+  ctx.fsRestoreAuthorized = async (options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsRestoreAuthorized needs " +
+        "web mode (browser or {webHost:true})");
+    const restored = [];
+    const skipped = [];
+    for (const [key, handle] of await idbGetAll()) {
+      if (!String(key).startsWith(fsPrefix)) continue;
+      const rest = String(key).slice(fsPrefix.length);
+      if (rest === "dir|") {
+        if (await authPerm(handle,
+            options.requestPermission === true))
+          authDirHandle = handle;
+        else skipped.push("(directory)");
+        continue;
+      }
+      if (!rest.startsWith("file|")) continue;
+      const path = rest.slice(5);
+      if (!await authPerm(handle,
+          options.requestPermission === true)) {
+        skipped.push(path);
+        continue;
+      }
+      restored.push(await authPreload(path, handle));
+    }
+    return { restored, skipped,
+      directory: authDirHandle ? authDirHandle.name : null };
+  };
   const fsErr = (e) => {
     ctx.lastError = String(e && e.message ? e.message : e);
     const code = e && e.code;
@@ -7945,6 +8139,12 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     httpSendAsync(input) { if (!ctx.httpSendAsync) throw new Error("sa-wasm: httpSendAsync needs an sa_http_client_*/sa_http_fetch_bytes face"); return ctx.httpSendAsync(input); },
     prefetchHttp(input) { if (!ctx.prefetchHttp) throw new Error("sa-wasm: prefetchHttp needs an sa_http_client_*/sa_http_fetch_bytes face"); return ctx.prefetchHttp(input); },
     webFsFiles() { if (!ctx.webFsFiles) throw new Error("sa-wasm: webFsFiles needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.webFsFiles(); },
+    // Authorized fs (cluster 26): simulated FS is the test/
+    // default face; real use authorizes local files/dirs.
+    fsAuthorizeFile(options) { if (!ctx.fsAuthorizeFile) throw new Error("sa-wasm: fsAuthorizeFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAuthorizeFile(options); },
+    fsAuthorizeDirectory(options) { if (!ctx.fsAuthorizeDirectory) throw new Error("sa-wasm: fsAuthorizeDirectory needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAuthorizeDirectory(options); },
+    fsFlushAuthorized(path) { if (!ctx.fsFlushAuthorized) throw new Error("sa-wasm: fsFlushAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsFlushAuthorized(path); },
+    fsRestoreAuthorized(options) { if (!ctx.fsRestoreAuthorized) throw new Error("sa-wasm: fsRestoreAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRestoreAuthorized(options); },
     websocketSent() { return ctx.websocketSent || []; },
 %s  };
 }

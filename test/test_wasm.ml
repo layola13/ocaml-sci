@@ -2963,5 +2963,96 @@ L_NO:
      ^ "console.log(main+','+sent.length+','"
      ^ "+new TextDecoder().decode(sent[0].data))")
     "42,1,ping";
+  (* cluster 26: authorized fs face.  Simulated localStorage
+     FS is the test/default face; real use authorizes local
+     files/dirs via File System Access handles.  Headless
+     cannot show the picker, so probes inject fake handles
+     and a fake IndexedDB (disclosed); Chrome probe likewise
+     injects handles. *)
+  let fake_handle_js =
+    "const mkFile=(name,text)=>{"
+    ^ "let data=new TextEncoder().encode(text);let perm='granted';"
+    ^ "return{name,kind:'file',"
+    ^ "_get:()=>new TextDecoder().decode(data),"
+    ^ "_setPerm:p=>{perm=p},"
+    ^ "queryPermission:async()=>perm,"
+    ^ "requestPermission:async()=>{perm='granted';return perm},"
+    ^ "getFile:async()=>({arrayBuffer:async()=>data.slice().buffer}),"
+    ^ "createWritable:async()=>{const chunks=[];return{"
+    ^ "write:async b=>chunks.push(new Uint8Array(b)),"
+    ^ "close:async()=>{const n=chunks.reduce((a,c)=>a+c.length,0);"
+    ^ "data=new Uint8Array(n);let o=0;"
+    ^ "for(const c of chunks){data.set(c,o);o+=c.length}}}}}};"
+    ^ "const mkIdb=()=>{const store=new Map();"
+    ^ "const db={createObjectStore:()=>{},"
+    ^ "transaction:()=>({objectStore:()=>({"
+    ^ "put:(v,k)=>store.set(k,v),"
+    ^ "openCursor:()=>{const req={};"
+    ^ "const entries=[...store.entries()];let i=0;"
+    ^ "const step=()=>{req.result=i<entries.length"
+    ^ "?{key:entries[i][0],value:entries[i][1],"
+    ^ "continue:()=>{i++;queueMicrotask(step)}}:null;"
+    ^ "req.onsuccess&&req.onsuccess()};"
+    ^ "queueMicrotask(step);return req}}),"
+    ^ "set oncomplete(f){queueMicrotask(f)},set onerror(f){}})};"
+    ^ "return{open:()=>{const req={result:db};"
+    ^ "queueMicrotask(()=>{req.onupgradeneeded"
+    ^ "&&req.onupgradeneeded();req.onsuccess&&req.onsuccess()});"
+    ^ "return req}}};" in
+  check_glue "authorized file preload run flush writeback"
+    webfs_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const handle=mkFile('hello.txt','hello-web');"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'auth',indexedDB:idb});"
+     ^ "const info=await api.fsAuthorizeFile("
+     ^ "{picker:async()=>[handle],path:'notes/hello.txt'});"
+     ^ "const r=api.instance.exports.read_it();"
+     ^ "const w=api.instance.exports.write_it();"
+     ^ "const flushed=await api.fsFlushAuthorized();"
+     ^ "console.log(info.path+','+info.size+','+info.persisted"
+     ^ "+','+r+','+w+','+flushed.length+','+handle._get())")
+    "notes/hello.txt,9,true,42,0,1,hello-web";
+  check_glue "authorized directory walk restore permission"
+    webfs_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const a=mkFile('hello.txt','hello-web');"
+     ^ "const b=mkFile('b.txt','bee');"
+     ^ "const sub={name:'notes',kind:'directory',"
+     ^ "queryPermission:async()=>'granted',"
+     ^ "values:async function*(){yield a}};"
+     ^ "const dir={name:'proj',kind:'directory',"
+     ^ "queryPermission:async()=>'granted',"
+     ^ "requestPermission:async()=>'granted',"
+     ^ "values:async function*(){yield sub;yield b}};"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authdir',indexedDB:idb});"
+     ^ "const info=await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir});"
+     ^ "const r=api.instance.exports.read_it();"
+     ^ "a._setPerm('prompt');"
+     ^ "const api2=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authdir',indexedDB:idb});"
+     ^ "const noReq=await api2.fsRestoreAuthorized();"
+     ^ "const yesReq=await api2.fsRestoreAuthorized("
+     ^ "{requestPermission:true});"
+     ^ "console.log(info.name+','+info.files.length+','+r"
+     ^ "+','+noReq.restored.length+','+noReq.skipped.join('|')"
+     ^ "+','+yesReq.restored.length+','+yesReq.directory)")
+    "proj,2,42,1,notes/hello.txt,2,proj";
+  check_glue "authorized fs loud unavailable and no handles"
+    webfs_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authloud'});"
+     ^ "let e1='';try{await api.fsAuthorizeFile()}"
+     ^ "catch(e){e1=e.message}"
+     ^ "let e2='';try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){e2=e.message}"
+     ^ "console.log(e1.includes('File System Access unavailable')"
+     ^ "+','+e2.includes('no authorized handles'))")
+    "true,true";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
