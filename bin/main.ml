@@ -756,10 +756,13 @@ let cache_key opts flags path =
    first; unknown shapes fall back to as via a temp file, exactly
    like --emit-obj.  Shared by single-unit and framed modes so the
    two paths cannot drift (equivalence gate in test_sci). *)
-let compile_obj_bytes ~name source =
+let compile_obj_bytes ?crate ~name source =
   let m = Compile.load_source ~filename:name source in
   let _gas = Compile.verify m in
-  let src = Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Object m in
+  let src =
+    Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Object
+      ?namespace:crate m
+  in
   let insts = Array.length m.Syntax.insts in
   let funcs = List.length m.Syntax.sigs in
   match Obj_encode.encode_string_classified src with
@@ -794,6 +797,10 @@ let publish_obj_file out bytes =
    274-unit build needs one backend process instead of 274 spawns
    and no temp .sa files:
      SAUNIT1 <sa_version> <name_len> <src_len>\n<name><src>
+   or, with a crate namespace (same unit name in different
+   crates must not collide):
+     SAUNIT1 <sa_version> <crate_len> <name_len> <src_len>\n
+     <crate><name><src>
    repeated until EOF, where <sa_version> is Sa_version.cache_tag
    (sa=<version>+epoch<n>).  A frame whose version differs from
    this backend's -- or a pre-version frame with no version field
@@ -803,8 +810,19 @@ let publish_obj_file out bytes =
    one atomically published <unit>.o per frame under --out-dir,
    or, with -o -, a stream of
      SAOBJ1 <sa_version> <name_len> <obj_len> <fallback>\n<name><obj>
-   on stdout for in-process consumption.  Names must be plain
-   basenames (no directory traversal) and unique per stream.
+   on stdout for in-process consumption; a crate frame is
+   answered in kind, SAOBJ1 <sa_version> <crate_len> <name_len>
+   <obj_len> <fallback>\n<crate><name><obj>, so legacy senders
+   see byte-identical framing.  Names must be plain basenames
+   (no directory traversal) and unique per (crate, name);
+   crate is [A-Za-z0-9._-]+.  In --out-dir mode a crate unit
+   publishes as <crate_len>_<crate>__<unit>.o (length prefix
+   makes the mangling injective: a__b/c vs a/b__c differ),
+   a legacy unit as plain <unit>.o.  Symbols mangle by crate
+   too (sa_f_<len><crate>_<hash8>_<fn>, build-sla shape;
+   main/__sla_*/ocaml_* reserved unmangled), so same-named
+   functions in different crates link without collision;
+   legacy frames keep plain sa_f_<fn>.
    A bad frame/unit fails the whole run; units already published
    stay published (each is complete), the failing unit publishes
    nothing. *)
@@ -872,21 +890,37 @@ let do_build_obj_stdin_framed opts =
     match read_header () with
     | None -> ()
     | Some header ->
-        let (name_len, src_len) =
+        let check_ver ver =
+          if ver <> Sa_version.cache_tag then
+            failwith
+              (Printf.sprintf
+                 "build-obj-stdin --framed: SA version mismatch: \
+                  frame has %s, backend is %s; refusing unit"
+                 ver Sa_version.cache_tag)
+        in
+        let lens nl sl =
+          match (int_of_string_opt nl, int_of_string_opt sl) with
+          | (Some nl, Some sl) when nl > 0 && nl <= 255 && sl >= 0 ->
+              (nl, sl)
+          | _ ->
+              failwith
+                ("build-obj-stdin --framed: bad frame lengths: " ^ header)
+        in
+        let (crate_len, name_len, src_len) =
           match String.split_on_char ' ' header with
           | [ "SAUNIT1"; ver; nl; sl ] ->
-              if ver <> Sa_version.cache_tag then
-                failwith
-                  (Printf.sprintf
-                     "build-obj-stdin --framed: SA version mismatch: \
-                      frame has %s, backend is %s; refusing unit"
-                     ver Sa_version.cache_tag);
-              (match (int_of_string_opt nl, int_of_string_opt sl) with
-               | (Some nl, Some sl) when nl > 0 && nl <= 255 && sl >= 0 ->
-                   (nl, sl)
+              check_ver ver;
+              let (nl, sl) = lens nl sl in
+              (None, nl, sl)
+          | [ "SAUNIT1"; ver; cl; nl; sl ] ->
+              check_ver ver;
+              let (nl, sl) = lens nl sl in
+              (match int_of_string_opt cl with
+               | Some cl when cl > 0 && cl <= 128 -> (Some cl, nl, sl)
                | _ ->
                    failwith
-                     ("build-obj-stdin --framed: bad frame lengths: " ^ header))
+                     ("build-obj-stdin --framed: bad crate length: "
+                      ^ header))
           | [ "SAUNIT1"; _; _ ] ->
               failwith
                 (Printf.sprintf
@@ -901,16 +935,48 @@ let do_build_obj_stdin_framed opts =
             (Printf.sprintf
                "build-obj-stdin --framed: unit over %d-byte source cap"
                (Util.max_source_bytes ()));
+        let crate =
+          match crate_len with
+          | None -> None
+          | Some cl ->
+              let c = read_exact cl in
+              let ok_char ch =
+                (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+                || (ch >= '0' && ch <= '9') || ch = '.' || ch = '_'
+                || ch = '-'
+              in
+              if c = "." || c = ".." || not (String.for_all ok_char c)
+              then
+                failwith ("build-obj-stdin --framed: bad crate name: " ^ c);
+              Some c
+        in
         let name = read_exact name_len in
         if name <> Filename.basename name || name = "." || name = ".."
            || String.contains name '\000' then
           failwith ("build-obj-stdin --framed: bad unit name: " ^ name);
-        if Hashtbl.mem seen name then
-          failwith ("build-obj-stdin --framed: duplicate unit name: " ^ name);
-        Hashtbl.add seen name ();
+        let out_name =
+          match crate with
+          | None -> replace_extension name ".o"
+          | Some c ->
+              Printf.sprintf "%d_%s__%s" (String.length c) c
+                (replace_extension name ".o")
+        in
+        if String.length out_name > 255 then
+          failwith
+            ("build-obj-stdin --framed: mangled unit name too long: "
+             ^ out_name);
+        let key =
+          (match crate with Some c -> c | None -> "") ^ "\000" ^ name
+        in
+        if Hashtbl.mem seen key then
+          failwith
+            (Printf.sprintf
+               "build-obj-stdin --framed: duplicate unit name: %s%s"
+               (match crate with Some c -> c ^ "/" | None -> "") name);
+        Hashtbl.add seen key ();
         let source = read_exact src_len in
         let (code, fallback, bytes, _insts, _funcs) =
-          compile_obj_bytes ~name source
+          compile_obj_bytes ?crate ~name source
         in
         if code <> 0 then
           failwith
@@ -919,12 +985,17 @@ let do_build_obj_stdin_framed opts =
         incr units;
         fallbacks := !fallbacks + fallback;
         (match out_dir with
-         | Some dir ->
-             publish_obj_file
-               (Filename.concat dir (replace_extension name ".o")) bytes
+         | Some dir -> publish_obj_file (Filename.concat dir out_name) bytes
          | None ->
-             Printf.printf "SAOBJ1 %s %d %d %d\n" Sa_version.cache_tag
-               (String.length name) (String.length bytes) fallback;
+             (match crate with
+              | None ->
+                  Printf.printf "SAOBJ1 %s %d %d %d\n" Sa_version.cache_tag
+                    (String.length name) (String.length bytes) fallback
+              | Some c ->
+                  Printf.printf "SAOBJ1 %s %d %d %d %d\n"
+                    Sa_version.cache_tag (String.length c)
+                    (String.length name) (String.length bytes) fallback;
+                  output_string stdout c);
              output_string stdout name;
              output_string stdout bytes;
              flush stdout);
