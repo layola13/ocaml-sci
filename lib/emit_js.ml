@@ -32596,8 +32596,9 @@ let comma_break_body body =
     end
   end
 
-(* cmp-inline (js53 audit, A/B default off;
-   SA_JS_CMP_INLINE=1 enables): micro-cuts exhausted, the
+(* cmp-inline (js53 audit, default on since 2026-12-27
+   per muse DM98039 three口径-negative rule after harness
+   24/24 both modes; SA_JS_CMP_INLINE=0 disables): micro-cuts exhausted, the
    remaining big structure is the dead-temp comparison
    shape [x=lhs OP rhs|0;if(!x){...}] / [if(x)] (6,458
    sites on the js52 connect, 3,705,529 B).  Inlining the
@@ -32623,8 +32624,8 @@ let comma_break_body body =
    statement boundary. *)
 let cmp_inline =
   match Sys.getenv_opt "SA_JS_CMP_INLINE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let cmp_inline_body body =
   if not cmp_inline then body
