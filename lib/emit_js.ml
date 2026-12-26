@@ -34531,6 +34531,210 @@ let refcount_cmp_body body =
     end
   end
 
+(* exn-throw-helper (js69 audit, A/B default off;
+   SA_JS_EXN_THROW=1 enables): the exn-flag check shape
+   [if($L1(x)){$p=0;break}] (21,961 sites on the js68
+   connect 3,600,021 B) -> [$E(x);] where the prepended
+   helper [function $E(x){if($L1(x))throw $X}] throws a
+   sentinel object, and every dispatch loop
+   [for(;;)switch($p){...default:$z($p)}] is wrapped
+   [for(;;)try{switch($p){...default:$z($p)}}
+   catch(e){if(e!==$X)throw e;$p=0}].  The catch sets
+   [$p=0] and the loop re-enters case+0, exactly the
+   original break-to-case0; non-sentinel exceptions
+   (panic, RangeError, host throws) rethrow unchanged.
+   Simulated full transform on js68 connect: raw
+   -272,224 B / gzip9 -12,368 B / brotli11 -2,865 B,
+   three口径-negative; node stdout byte-identical.
+   Rejected in same audit: opt-in marginals all
+   brotli11-positive (tbig +560, rt-false +248,
+   rt-undef +596, rt-math gzip+4/brotli+425,
+   rt-process gzip+3/brotli+654, indexed +1,642),
+   default-param trailing-arg drop (ab ,0 / $r/$a/$f/$d
+   ,1) brotli11 +686..+1,133, indexed rename pools
+   brotli11 +1,106..+1,504, dv-method bind +428.
+   Safety guards: abort unchanged if the body contains
+   a template literal, dynamic surface, [try{]/[catch]/
+   [while(] (an inner try/loop would change what the
+   throw unwinds past vs the original break), any
+   [for(]/[switch(] that is not the dispatch header, or
+   [$E]/[$X] already used in body or runtime; header
+   and default-closer counts must match and be nonzero
+   when exn sites exist, so every throw is caught by
+   its own dispatch.  Strings/comments skipped
+   verbatim, regex shape aborts. *)
+let exn_throw =
+  match Sys.getenv_opt "SA_JS_EXN_THROW" with
+  | Some "1" -> true
+  | _ -> false
+
+let exn_throw_body body =
+  if not exn_throw then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis["; "$E"; "$X" ]
+      || List.exists
+           (fun sub -> contains sub body)
+           [ "try{"; "catch"; "while(" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let headers = ref 0 in
+      let defaults = ref 0 in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let lit_at pos s =
+        let ls = String.length s in
+        pos + ls <= n && String.sub body pos ls = s
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if
+          c = 'f' && lit_at !i "for(;;)switch($p){"
+          && (not (is_ident !prev_sig)) && !prev_sig <> '.'
+        then begin
+          Buffer.add_string out "for(;;)try{switch($p){";
+          i := !i + 18;
+          incr headers;
+          prev_sig := '{'
+        end
+        else if
+          c = 'd' && lit_at !i "default:$z($p)"
+          && (not (is_ident !prev_sig)) && !prev_sig <> '.'
+        then begin
+          let j = ref (!i + 14) in
+          if !j < n && body.[!j] = ';' then incr j;
+          if !j < n && body.[!j] = '\n' then incr j;
+          if !j < n && body.[!j] = '}' then begin
+            Buffer.add_string out
+              "default:$z($p)}}catch(e){if(e!==$X)throw e;$p=0}";
+            i := !j + 1;
+            incr defaults;
+            prev_sig := '}'
+          end
+          else abort := true
+        end
+        else if
+          c = 'i' && lit_at !i "if($L1("
+          && (not (is_ident !prev_sig)) && !prev_sig <> '.'
+        then begin
+          let j = ref (!i + 7) in
+          if
+            !j < n && is_ident body.[!j]
+            && not (body.[!j] >= '0' && body.[!j] <= '9')
+          then begin
+            let a = !j in
+            while !j < n && is_ident body.[!j] do
+              incr j
+            done;
+            if lit_at !j ")){$p=0;break}" then begin
+              Buffer.add_string out "$E(";
+              Buffer.add_substring out body a (!j - a);
+              Buffer.add_string out ");";
+              i := !j + 14;
+              incr sites;
+              prev_sig := ';'
+            end
+            else begin
+              Buffer.add_char out c;
+              prev_sig := c;
+              incr i
+            end
+          end
+          else begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else if
+          (c = 'f' && lit_at !i "for(")
+          || (c = 's' && lit_at !i "switch(")
+        then abort := true
+        else if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if
+        !abort || !sites = 0 || !headers = 0
+        || !headers <> !defaults
+      then body
+      else
+        "const $X={};function $E(x){if($L1(x))throw $X}"
+        ^ Buffer.contents out
+    end
+  end
+
 (* Dispatch-CFG liveness for a dead temp [x] assigned at
    [pos] and used up to [span_end] (js54, shared by
    cmp-inline js55 and temp-inline): safe iff [x] is not
@@ -43154,7 +43358,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    refcount_cmp_body
+    exn_throw_body
+      (refcount_cmp_body
       (bang_paren_body
       (temp_inline_body
       (cmp_inline_body
@@ -43162,7 +43367,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
