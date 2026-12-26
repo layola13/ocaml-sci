@@ -17,7 +17,10 @@
    raises [Unsupported] loudly -- never a silent miscompile.
    Generics, enums/match, Vec/Map/Set, closures, borrows, async,
    externs and @import-ed bodies are outside the subset (the
-   imported/macro call is rejected by name).
+   imported/macro call is rejected by name).  [unsafe { ... }] is
+   transparent here: it is only a boundary marker, so the inner
+   block is emitted as-is and anything outside the subset inside
+   it (raw ptr deref, Vec, ...) is still rejected by name.
 
    [lint] and [init] mirror the referee semantics and output
    text (plugin_file_lint.zig / runSlaInitCommand) as closely as
@@ -368,7 +371,8 @@ let rec infer ctx (env : env) (e : expr) : sty =
   | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
       unsupported "Option/Result constructors are outside the %s CLI subset"
         (target_name ctx.target)
-  | Await _ | Opt_chain _ | Nullish _ | Unsafe_expr _ ->
+  | Unsafe_expr b -> infer_block_tail ctx env b
+  | Await _ | Opt_chain _ | Nullish _ ->
       unsupported "async/optional-chaining expressions are outside the %s CLI subset"
         (target_name ctx.target)
 
@@ -660,7 +664,7 @@ let rec js_expr ctx env (e : expr) : string =
                           block is outside the JS CLI subset";
            let body_of b =
              let buf = Buffer.create 128 in
-             js_block ctx env buf 1 b ~tail_return:true;
+             js_block ctx env buf 1 b ~tail_return:true ();
              Buffer.contents buf
            in
            (match else_b with
@@ -745,11 +749,26 @@ let rec js_expr ctx env (e : expr) : string =
              | SDefault -> "default:"
            in
            Buffer.add_string buf (label ^ " {\n");
-           js_block ctx env buf 1 c.sbody ~tail_return:true;
+           js_block ctx env buf 1 c.sbody ~tail_return:true ();
            Buffer.add_string buf "break; }\n")
         cases;
       Buffer.add_string buf "} })()";
       Buffer.contents buf
+  | Unsafe_expr b ->
+      (* transparent: emit the inner block; an IIFE only when it
+         has statements, and return/break/continue inside would
+         bind to the IIFE, so those are rejected in expression
+         position (statement/tail position emits the block
+         directly and keeps them binding outward). *)
+      if b.stmts = [] then js_block_value ctx env b
+      else if block_has_escape b then
+        unsupported "return/break/continue inside an unsafe \
+                     expression block is outside the JS CLI subset"
+      else begin
+        let buf = Buffer.create 128 in
+        js_block ctx env buf 1 b ~tail_return:true ();
+        Printf.sprintf "(() => {\n%s})()" (Buffer.contents buf)
+      end
   | Cast (a, ty) ->
       let target = sty_of_ty ctx ty in
       (match target with
@@ -782,6 +801,7 @@ and block_has_escape (b : block) =
         || (match el with Some b -> block_has_escape b | None -> false)
     | Switch_expr (_, cases) ->
         List.exists (fun c -> block_has_escape c.sbody) cases
+    | Unsafe_expr b -> block_has_escape b
     | Binary (_, a, b) -> expr_escape a || expr_escape b
     | Unary (_, a) | Cast (a, _) | Index (a, _) | Field (a, _) ->
         expr_escape a
@@ -849,7 +869,8 @@ and js_call ctx env name args =
       Printf.sprintf "sla_%s(%s)" (sanitize name)
         (String.concat ", " all)
 
-and js_block ctx env buf indent (b : block) ~tail_return =
+and js_block ctx env buf indent (b : block) ~tail_return
+    ?(tail_convert = fun s -> s) () =
   let pad = String.make (indent * 2) ' ' in
   let env = ref env in
   List.iter
@@ -857,10 +878,17 @@ and js_block ctx env buf indent (b : block) ~tail_return =
        env := js_stmt ctx !env buf indent stmt)
     b.stmts;
   (match b.tail with
+   | Some { edesc = Unsafe_expr inner; _ } ->
+       (* tail-position unsafe: emit the block directly so
+          return/break/continue inside bind outward *)
+       Buffer.add_string buf (pad ^ "{\n");
+       js_block ctx !env buf (indent + 1) inner ~tail_return
+         ~tail_convert ();
+       Buffer.add_string buf (pad ^ "}\n")
    | Some e ->
        if tail_return then
          Buffer.add_string buf
-           (pad ^ "return " ^ js_expr ctx !env e ^ ";\n")
+           (pad ^ "return " ^ tail_convert (js_expr ctx !env e) ^ ";\n")
        else
          Buffer.add_string buf (pad ^ js_expr ctx !env e ^ ";\n")
    | None -> ())
@@ -899,6 +927,12 @@ and js_stmt ctx env buf indent stmt =
   | Return None ->
       Buffer.add_string buf (pad ^ "return;\n");
       env
+  | Return (Some { edesc = Unsafe_expr inner; _ }) ->
+      Buffer.add_string buf (pad ^ "{\n");
+      js_block ctx env buf (indent + 1) inner ~tail_return:true
+        ~tail_convert:(js_convert ctx ctx.ret_sty) ();
+      Buffer.add_string buf (pad ^ "}\n");
+      env
   | Return (Some e) ->
       Buffer.add_string buf
         (pad ^ "return "
@@ -906,16 +940,23 @@ and js_stmt ctx env buf indent stmt =
       env
   | Expr_stmt e ->
       (match e.edesc with
+       | Unsafe_expr inner ->
+           (* statement-position unsafe: direct block so
+              return/break/continue inside bind outward *)
+           Buffer.add_string buf (pad ^ "{\n");
+           js_block ctx env buf (indent + 1) inner
+             ~tail_return:false ();
+           Buffer.add_string buf (pad ^ "}\n")
        | If_expr (cond, then_b, else_b) ->
            (* statement-position if: emit a real if so return /
               break / continue inside bind to the function/loop *)
            Buffer.add_string buf
              (Printf.sprintf "%sif (%s) {\n" pad (js_expr ctx env cond));
-           js_block ctx env buf (indent + 1) then_b ~tail_return:false;
+           js_block ctx env buf (indent + 1) then_b ~tail_return:false ();
            (match else_b with
             | Some eb ->
                 Buffer.add_string buf (pad ^ "} else {\n");
-                js_block ctx env buf (indent + 1) eb ~tail_return:false
+                js_block ctx env buf (indent + 1) eb ~tail_return:false ();
             | None -> ());
            Buffer.add_string buf (pad ^ "}\n")
        | Switch_expr (scrut, cases) ->
@@ -943,7 +984,7 @@ and js_stmt ctx env buf indent stmt =
                 in
                 Buffer.add_string buf (pad ^ label ^ " {\n");
                 js_block ctx env buf (indent + 1) c.sbody
-                  ~tail_return:false;
+                  ~tail_return:false ();
                 Buffer.add_string buf (pad ^ "break; }\n"))
              cases;
            Buffer.add_string buf (pad ^ "}\n")
@@ -952,13 +993,13 @@ and js_stmt ctx env buf indent stmt =
       env
   | Block_stmt inner ->
       Buffer.add_string buf (pad ^ "{\n");
-      js_block ctx env buf (indent + 1) inner ~tail_return:false;
+      js_block ctx env buf (indent + 1) inner ~tail_return:false ();
       Buffer.add_string buf (pad ^ "}\n");
       env
   | While (cond, body) ->
       Buffer.add_string buf
         (Printf.sprintf "%swhile (%s) {\n" pad (js_expr ctx env cond));
-      js_block ctx env buf (indent + 1) body ~tail_return:false;
+      js_block ctx env buf (indent + 1) body ~tail_return:false ();
       Buffer.add_string buf (pad ^ "}\n");
       env
   | For (var, start, stop, body) ->
@@ -971,7 +1012,7 @@ and js_stmt ctx env buf indent stmt =
            (js_expr ctx env stop) emitted);
       js_block ctx
         ((var, (emitted, SInt Sa_types.I64)) :: env)
-        buf (indent + 1) body ~tail_return:false;
+        buf (indent + 1) body ~tail_return:false ();
       Buffer.add_string buf (pad ^ "}\n");
       env
   | Break ->
@@ -1030,16 +1071,15 @@ let rec js_function ctx buf ~name (f : func_decl) ~self_ty =
 and js_body ctx env buf (f : func_decl) ret_sty =
   let env = ref env in
   List.iter
-    (fun stmt ->
-       match stmt.sdesc with
-       | Return (Some e) ->
-           Buffer.add_string buf
-             ("  return "
-              ^ js_convert ctx ret_sty (js_expr ctx !env e)
-              ^ ";\n")
-       | _ -> env := js_stmt ctx !env buf 1 stmt)
+    (fun stmt -> env := js_stmt ctx !env buf 1 stmt)
     f.body.stmts;
   match f.body.tail with
+  | Some { edesc = Unsafe_expr inner; _ } ->
+      Buffer.add_string buf "  {\n";
+      js_block ctx !env buf 2 inner
+        ~tail_return:(ret_sty <> SVoid)
+        ~tail_convert:(js_convert ctx ret_sty) ();
+      Buffer.add_string buf "  }\n"
   | Some e ->
       if ret_sty = SVoid then
         Buffer.add_string buf ("  " ^ js_expr ctx !env e ^ ";\n")
@@ -1282,6 +1322,26 @@ let rec c_expr ctx env (e : expr) : string =
         cases;
       Buffer.add_string buf (Printf.sprintf "} %s; })" result);
       Buffer.contents buf
+  | Unsafe_expr b ->
+      (* transparent: statement-expression over the inner block
+         (return/break/continue inside bind outward in C); a
+         statement-free block is just its tail value. *)
+      if b.stmts = [] then c_block_value ctx env b
+      else if sty = SVoid then begin
+        let buf = Buffer.create 128 in
+        Buffer.add_string buf "({ ";
+        c_block ctx env buf 1 b;
+        Buffer.add_string buf "(void)0; })";
+        Buffer.contents buf
+      end else begin
+        let buf = Buffer.create 128 in
+        let result = Printf.sprintf "sla_r_%d" (fresh_id ctx) in
+        Buffer.add_string buf
+          (Printf.sprintf "({ %s %s;\n" (c_type sty) result);
+        c_block_assign ctx env buf 1 b result;
+        Buffer.add_string buf (Printf.sprintf "%s; })" result);
+        Buffer.contents buf
+      end
   | Cast (a, ty) ->
       let target = sty_of_ty ctx ty in
       (match target with
@@ -1300,6 +1360,11 @@ and c_block_assign ctx env buf indent (b : block) result =
   let env = ref env in
   List.iter (fun stmt -> env := c_stmt ctx !env buf indent stmt) b.stmts;
   match b.tail with
+  | Some { edesc = Unsafe_expr inner; _ } ->
+      Buffer.add_string buf
+        (String.make (indent * 2) ' ' ^ "{\n");
+      c_block_assign ctx !env buf (indent + 1) inner result;
+      Buffer.add_string buf (String.make (indent * 2) ' ' ^ "}\n")
   | Some e ->
       Buffer.add_string buf
         (Printf.sprintf "%s%s = %s;\n"
@@ -1389,6 +1454,11 @@ and c_block ctx env buf indent (b : block) =
   let env = ref env in
   List.iter (fun stmt -> env := c_stmt ctx !env buf indent stmt) b.stmts;
   match b.tail with
+  | Some { edesc = Unsafe_expr inner; _ } ->
+      Buffer.add_string buf
+        (String.make (indent * 2) ' ' ^ "{\n");
+      c_block ctx !env buf (indent + 1) inner;
+      Buffer.add_string buf (String.make (indent * 2) ' ' ^ "}\n")
   | Some e ->
       (* tail in statement position: a discarded value *)
       Buffer.add_string buf
@@ -1416,6 +1486,15 @@ and c_stmt ctx env buf indent stmt =
                 Buffer.add_string buf
                   (Printf.sprintf "%s%s %s[%d] = %s;\n" pad
                      (c_type elem) emitted n (c_expr ctx env init))
+            | Unsafe_expr { stmts = []; tail = Some inner } ->
+                (match inner.edesc with
+                 | Array_lit _ | Array_repeat _ ->
+                     Buffer.add_string buf
+                       (Printf.sprintf "%s%s %s[%d] = %s;\n" pad
+                          (c_type elem) emitted n (c_expr ctx env inner))
+                 | _ ->
+                     unsupported "array let from a non-literal is \
+                                  outside the C CLI subset")
             | _ ->
                 unsupported "array let from a non-literal is outside the \
                              C CLI subset")
@@ -1451,6 +1530,10 @@ and c_stmt ctx env buf indent stmt =
       env
   | Expr_stmt e ->
       (match e.edesc with
+       | Unsafe_expr inner ->
+           Buffer.add_string buf (pad ^ "{\n");
+           c_block ctx env buf (indent + 1) inner;
+           Buffer.add_string buf (pad ^ "}\n")
        | If_expr (cond, then_b, else_b) when infer ctx env e = SVoid ->
            Buffer.add_string buf
              (Printf.sprintf "%sif (%s) {\n" pad (c_expr ctx env cond));
@@ -1582,6 +1665,19 @@ let c_function ctx buf ~name (f : func_decl) ~self_ty =
     (fun stmt -> env := c_stmt ctx !env buf 1 stmt)
     f.body.stmts;
   (match f.body.tail with
+   | Some { edesc = Unsafe_expr inner; _ } ->
+       if ret_sty = SVoid then begin
+         Buffer.add_string buf "  {\n";
+         c_block ctx !env buf 2 inner;
+         Buffer.add_string buf "  }\n"
+       end else begin
+         let result = Printf.sprintf "sla_r_%d" (fresh_id ctx) in
+         Buffer.add_string buf
+           (Printf.sprintf "  %s %s;\n  {\n" (c_type ret_sty) result);
+         c_block_assign ctx !env buf 2 inner result;
+         Buffer.add_string buf
+           (Printf.sprintf "  }\n  return %s;\n" result)
+       end
    | Some e ->
        if ret_sty = SVoid then
          Buffer.add_string buf
@@ -2090,6 +2186,10 @@ let rec wasm_expr st env (e : expr) : unit =
                               subset")
       in
       emit_cases cases
+  | Unsafe_expr b ->
+      (* transparent: statements then tail value, no extra block,
+         so return/break/continue inside bind outward *)
+      wasm_block_value st env b sty
   | Cast (a, ty) ->
       let target = sty_of_ty ctx ty in
       wasm_expr st env a;
@@ -2546,6 +2646,7 @@ let program_uses_print (prog : program) =
         expr_uses s || List.exists (fun c -> block_uses c.sbody) cases
     | Match_expr (s, arms) ->
         expr_uses s || List.exists (fun (a : match_arm) -> block_uses a.body) arms
+    | Unsafe_expr b -> block_uses b
     | _ -> false
   and block_uses b =
     List.exists stmt_uses b.stmts

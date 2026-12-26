@@ -7852,6 +7852,87 @@ let test_bg_cli () =
          "fn main() -> i32 { let s = \"a\" + \"b\"; \
           println(s); return 0; }")
     "string concatenation is outside the C CLI subset";
+  (* unsafe is a boundary marker only: the subset backends emit
+     the inner block transparently (expression, statement and
+     tail position), while subset-outside constructs inside it
+     stay loudly rejected. *)
+  let unsafe_prog =
+    "fn add(a: i64, b: i64) -> i64 { unsafe { let s = a + b; \
+     s * 2 } } \
+     fn main() -> i32 { let x = unsafe { add(20, 1) }; \
+     unsafe { println(\"x={}\", x); }; \
+     let y = 0; \
+     while y < 3 { unsafe { y = y + 1; \
+     if y == 2 { break; }; }; } \
+     return (x + y) as i32; }"
+  in
+  let ujs = Sla_cli.emit_js ~filename:"<test>" ~format:`Esm unsafe_prog in
+  check "bg js unsafe transparent"
+    (bg_contains ujs "function sla_add"
+     && bg_contains ujs "console.log"
+     && bg_contains ujs "break;"
+     && not (bg_contains ujs "unsafe"));
+  let uc = Sla_cli.emit_c ~filename:"<test>" unsafe_prog in
+  check "bg c unsafe transparent"
+    (bg_contains uc "int64_t sla_add"
+     && bg_contains uc "printf("
+     && bg_contains uc "break;"
+     && not (bg_contains uc "unsafe"));
+  let uwasm = Sla_cli.emit_wasm ~filename:"<test>" unsafe_prog in
+  check "bg wasm unsafe transparent"
+    (String.length uwasm > 8
+     && String.sub uwasm 0 4 = "\x00asm"
+     (* println only inside unsafe: imports must still be found *)
+     && bg_contains uwasm "sla_print_i64"
+     && bg_contains uwasm "main");
+  let unsafe_prog2 =
+    "fn whole(c: bool) -> i64 { unsafe { \
+     if c { return 1; }; 2 } } \
+     fn nested() -> i64 { \
+     return unsafe { unsafe { let a = 1; a + 1 } }; } \
+     fn main() -> i32 { \
+     let arr: [i64; 3] = unsafe { [1, 2, 3] }; \
+     let v = 1 + unsafe { let t = 2; t * 3 }; \
+     if unsafe { v == 7 } { return (whole(true) + nested() \
+     + v + arr[2]) as i32; }; return 0; }"
+  in
+  check "bg js unsafe whole-body/nested/operand"
+    (bg_contains
+       (Sla_cli.emit_js ~filename:"<test>" ~format:`Esm unsafe_prog2)
+       "function sla_whole");
+  check "bg c unsafe whole-body/nested/operand/array-let"
+    (bg_contains (Sla_cli.emit_c ~filename:"<test>" unsafe_prog2)
+       "int64_t sla_whole");
+  let bg_unsafe_neg name prog needle =
+    bg_expect_unsupported ("bg js unsafe rejects " ^ name)
+      (fun () -> Sla_cli.emit_js ~filename:"<test>" ~format:`Esm prog)
+      needle;
+    bg_expect_unsupported ("bg wasm unsafe rejects " ^ name)
+      (fun () -> Sla_cli.emit_wasm ~filename:"<test>" prog)
+      needle;
+    bg_expect_unsupported ("bg c unsafe rejects " ^ name)
+      (fun () -> Sla_cli.emit_c ~filename:"<test>" prog)
+      needle
+  in
+  bg_unsafe_neg "Vec"
+    "fn main() -> i32 { \
+     return unsafe { let v: Vec<i64> = Vec::new(); 1 }; }"
+    "Vec<T> is outside the";
+  bg_unsafe_neg "deref"
+    "fn main() -> i32 { let x = 41; \
+     return unsafe { *&x } as i32; }"
+    "dereference is outside the";
+  bg_unsafe_neg "raw memory"
+    "fn main() -> i32 { return unsafe { \
+     let p = stack_alloc(8); PTR_BYTE_AT(p, 0) as i32 }; }"
+    "call to stack_alloc is outside the";
+  bg_expect_unsupported "bg js unsafe expr-position return"
+    (fun () ->
+       Sla_cli.emit_js ~filename:"<test>" ~format:`Esm
+         "fn f(c: bool) -> i64 { \
+          let x = unsafe { if c { return 1; }; 2 }; return x; } \
+          fn main() -> i32 { return f(true) as i32; }")
+    "return/break/continue inside an unsafe expression block";
   check "bg lint count physical lines"
     (Sla_cli.count_physical_lines "" = 0
      && Sla_cli.count_physical_lines "fn main() {}" = 1
