@@ -4171,6 +4171,126 @@ L_ENTRY:
      ^ "+conf.deletedDirs.join('|')+','"
      ^ "+root._map.has('gone')+','+store.size)")
     "0,made,made/x.txt,x,gone,true,gone,false,0";
+  (* Cluster 39: externally added files/dirs under an
+     authorized/OPFS root are discovered by check/reload,
+     and flushing a locally-created file onto an external
+     same-path addition conflicts loud (nothing written)
+     instead of silently overwriting it; force overwrites
+     a file collision, reload loads clean additions and
+     refuses collisions until discardDirty. *)
+  let added_src = {|
+@const PK = utf8:"keep.txt"
+@const K2 = utf8:"keep2"
+@const PC = utf8:"collide.txt"
+@const LOC = utf8:"local"
+@const PF = utf8:"fresh.txt"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_read_file(&path: ptr, path_len: u64, max_bytes: u64) -> u64!
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64
+@extern sa_fs_read_buffer_data(buffer: u64) -> &ptr
+@write_keep2() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&PK, 8, &K2, 5)
+    return st
+@write_collide() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&PC, 11, &LOC, 5)
+    return st
+@read_fresh() -> i32:
+L_ENTRY:
+    h = call @sa_fs_read_file(&PF, 9, 1024)
+    v = ? h
+    n = call @sa_fs_read_buffer_len(v)
+    ok1 = eq n, 5
+    d = call @sa_fs_read_buffer_data(v)
+    b0 = load d+0 as u8
+    w0 = zext b0 as u64
+    ok2 = eq w0, 102
+    sum = add ok1, ok2
+    ok = eq sum, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|} in
+  check_glue "authorized external-added discover collide flush"
+    added_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const keep=mkFile('keep.txt','keep');"
+     ^ "const dir=mkDir('proj',[['keep.txt',keep]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'added1',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.write_collide();"
+     ^ "api.instance.exports.write_keep2();"
+     ^ "dir._map.set('collide.txt',"
+     ^ "mkFile('collide.txt','external-long'));"
+     ^ "dir._map.set('fresh.txt',mkFile('fresh.txt','fresh'));"
+     ^ "dir._map.set('freshdir',mkDir('freshdir',[]));"
+     ^ "dir._map.set('.git',mkDir('.git',"
+     ^ "[['secret',mkFile('secret','s')]]));"
+     ^ "const chk=await api.fsCheckExternal();"
+     ^ "const rel=await api.fsReloadExternal();"
+     ^ "const rf=api.instance.exports.read_fresh();"
+     ^ "let fe='';try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){fe=e.message}"
+     ^ "const keepAfter=keep._get();"
+     ^ "const colAfter=dir._map.get('collide.txt')._get();"
+     ^ "const fl=await api.fsFlushAuthorized({force:true});"
+     ^ "const chk2=await api.fsCheckExternal();"
+     ^ "console.log(chk.checked+','"
+     ^ "+chk.addedExternal.map(a=>a.path).join('|')+','"
+     ^ "+chk.addedExternalDirs.join('|')+','"
+     ^ "+chk.conflicts.length+','+chk.conflicts[0].path+','"
+     ^ "+chk.conflicts[0].reason+','"
+     ^ "+chk.conflicts[0].externalSize+','"
+     ^ "+rel.reloaded.map(r=>r.path).join('|')+','"
+     ^ "+rel.reloaded[0].added+','"
+     ^ "+rel.refused.map(r=>r.path).join('|')+','"
+     ^ "+rel.addedDirs.join('|')+','+rf+','"
+     ^ "+fe.includes('external-added')+','+keepAfter+','"
+     ^ "+colAfter+','+fl.created.join('|')+','"
+     ^ "+keep._get()+','+dir._map.get('collide.txt')._get()+','"
+     ^ "+dir._map.get('fresh.txt')._get()+','"
+     ^ "+chk2.addedExternal.length+','+store.size)")
+    "1,collide.txt|fresh.txt,freshdir,1,collide.txt,external-added,13,fresh.txt,true,collide.txt,freshdir,42,true,keep,external-long,collide.txt,keep2,local,fresh,0,0";
+  check_glue "opfs external-added scan bound discard"
+    added_src
+    (shim_js ^ fake_handle_js
+     ^ "const keep=mkFile('keep.txt','keep');"
+     ^ "const root=mkDir('',[['keep.txt',keep]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'added2'});"
+     ^ "await api.fsOpfsLoad({opfsRoot:root});"
+     ^ "api.instance.exports.write_collide();"
+     ^ "root._map.set('collide.txt',"
+     ^ "mkFile('collide.txt','external-long'));"
+     ^ "root._map.set('fresh.txt',mkFile('fresh.txt','fresh'));"
+     ^ "let be='';try{await api.fsCheckExternal("
+     ^ "{opfsOnly:true,maxScanEntries:1})}"
+     ^ "catch(e){be=e.message}"
+     ^ "const chk=await api.fsCheckExternal({opfsOnly:true});"
+     ^ "const rel=await api.fsReloadExternal({opfsOnly:true});"
+     ^ "let fe='';try{await api.fsOpfsFlush()}"
+     ^ "catch(e){fe=e.message}"
+     ^ "const colAfter=root._map.get('collide.txt')._get();"
+     ^ "const dis=await api.fsReloadExternal("
+     ^ "{opfsOnly:true,discardDirty:true});"
+     ^ "const fl=await api.fsOpfsFlush();"
+     ^ "console.log(be.includes('maxScanEntries')+','"
+     ^ "+chk.addedExternal.map(a=>a.path).join('|')+','"
+     ^ "+chk.conflicts.length+','"
+     ^ "+rel.reloaded.map(r=>r.path).join('|')+','"
+     ^ "+rel.refused.length+','"
+     ^ "+api.instance.exports.read_fresh()+','"
+     ^ "+fe.includes('external-added')+','+colAfter+','"
+     ^ "+dis.reloaded.map(r=>r.path).join('|')+','"
+     ^ "+dis.reloaded[0].discardedDirty+','"
+     ^ "+fl.skippedClean.length+','"
+     ^ "+root._map.get('collide.txt')._get()+','+store.size)")
+    "true,collide.txt|fresh.txt,1,fresh.txt,1,42,true,external-long,collide.txt,true,3,external-long,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
