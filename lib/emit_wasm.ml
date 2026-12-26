@@ -89,7 +89,36 @@
    safe form: a function bump-allocating only via stack_alloc
    (no heap/arena Alloc, no call) checkpoints the heap
    pointer on entry and rewinds on return; wider shapes stay
-   bump-only (release no-op debt disclosed). *)
+   bump-only (release no-op debt disclosed).
+   Cluster 7 (xiaohuoche, 2026-12-26): emission census over
+   the in-repo SA corpus (303 samples: test_sci/test_wasm
+   embedded sources + examples) drove the fixes.  Top emit
+   gap was one register name reused at two widths (47/303:
+   [r = call @extern(...) -> i32] then [call @chk(r, 0)]):
+   locals are now keyed by (name, width), reads convert
+   across integer widths (i32->i64 zero-extend, matching the
+   ASM eax convention and the existing binop widening;
+   i64->i32 wrap), float/int mixing stays loud.  Programs
+   that emitted before have one width per name, so their
+   codegen is unchanged; a name written at two widths on
+   diverging branches and read after the join reads the
+   exact-width slot, which the verifier's linear register
+   discipline makes unreachable in practice (disclosed).
+   Verifier-only annotations emit as in ASM: assume_borrow
+   copies like assume_safe, assume_cap/assert_cap/
+   assume_pred/register_contract/handle_fails/transfer are
+   nops, assert_pred is a runtime signed-compare check that
+   sets the exn globals (code 191, mirroring the ASM
+   exit-191) and traps.  Float literals emit f64.const.
+   try_table second exception form (opt-in
+   [emit_wasm_try_table]/[emit_glue_try_table], default exn
+   flag form unchanged): panic sets the exn globals, then
+   throws the exported [sa_exn_tag] (i64 code, i64 msg_ptr,
+   i64 msg_len) instead of trapping, so a host try_table /
+   JS catch sees a WebAssembly.Exception distinct from a
+   wasm trap (bounds, forged ptr) and from a JS host throw.
+   Support measured: Node v24.22.1 and Chrome for Testing
+   159.0.8154.112 both run tag+try_table+throw. *)
 
 open Syntax
 
@@ -205,30 +234,56 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     (const_addr : (string, int) Hashtbl.t)
     (indirect : bool -> int -> string option ->
                 int * wty list * wty list * bool)
-    (table_size : int) (sg : func_sig) : Buffer.t =
+    (table_size : int) (try_table_form : bool)
+    (sg : func_sig) : Buffer.t =
   let body = Buffer.create 256 in
+  (* Cluster 7: locals keyed by (name, width) -- one SA
+     register name may be reused at i32 and i64 (census top
+     gap); reads convert across integer widths. *)
   let locals : (string, int * wty) Hashtbl.t = Hashtbl.create 32 in
   let next_local = ref 0 in
+  let slot_key nm w =
+    nm ^ "\x00" ^ (match w with I32 -> "i32" | I64 -> "i64" | F64 -> "f64")
+  in
   let declare nm w =
-    match Hashtbl.find_opt locals nm with
-    | Some (i, w') ->
-        if w' <> w then err ("register " ^ nm ^ " used at two widths in " ^ sg.fname);
-        i
+    match Hashtbl.find_opt locals (slot_key nm w) with
+    | Some (i, _) -> i
     | None ->
         let i = !next_local in incr next_local;
-        Hashtbl.replace locals nm (i, w); i
+        Hashtbl.replace locals (slot_key nm w) (i, w); i
   in
+  let find_slot nm w = Hashtbl.find_opt locals (slot_key nm w) in
   List.iter (fun p -> ignore (declare p.pname (wty_of_prim_exn sg.fname p.pty))) sg.params;
   let n_params = !next_local in
   let type_of_reg nm =
-    match Hashtbl.find_opt locals nm with
-    | Some (_, w) -> w
-    | None -> err ("undefined register " ^ nm ^ " in " ^ sg.fname)
+    match find_slot nm I64, find_slot nm I32, find_slot nm F64 with
+    | Some _, _, _ -> I64
+    | None, Some _, _ -> I32
+    | None, None, Some _ -> F64
+    | None, None, None ->
+        err ("undefined register " ^ nm ^ " in " ^ sg.fname)
   in
   let emit_value w = function
     | Reg nm ->
-        let i = declare nm w in
-        Buffer.add_char body '\x20'; uleb body i
+        (match find_slot nm w with
+         | Some (i, _) ->
+             Buffer.add_char body '\x20'; uleb body i
+         | None ->
+             (match w, find_slot nm I32, find_slot nm I64 with
+              | I64, Some (i, _), _ ->
+                  (* i32 -> i64 zero-extend: ASM eax convention,
+                     same as the binop widening below *)
+                  Buffer.add_char body '\x20'; uleb body i;
+                  Buffer.add_char body '\xad'
+              | I32, _, Some (i, _) ->
+                  Buffer.add_char body '\x20'; uleb body i;
+                  Buffer.add_char body '\xa7'
+              | _ ->
+                  if find_slot nm F64 <> None || w = F64 then
+                    err ("register " ^ nm
+                         ^ " float/integer width mix in " ^ sg.fname);
+                  let i = declare nm w in
+                  Buffer.add_char body '\x20'; uleb body i))
     | Imm v | Imm_u v ->
         if w = I32 then begin
           Buffer.add_char body '\x41';
@@ -245,12 +300,27 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                Buffer.add_char body '\x42'; sleb64 body (Int64.of_int addr)
              end
          | None -> err ("undefined const &" ^ nm ^ " in " ^ sg.fname))
-    | _ -> err ("value form outside wasm cluster 1 in " ^ sg.fname)
+    | Float_lit f ->
+        if w <> F64 then
+          err ("float literal at integer width in " ^ sg.fname);
+        Buffer.add_char body '\x44';
+        let bits = Int64.bits_of_float f in
+        for i = 0 to 7 do
+          Buffer.add_char body
+            (Char.chr (Int64.to_int
+                         (Int64.logand
+                            (Int64.shift_right_logical bits (8 * i))
+                            0xffL)))
+        done
+    | Text_lit _ ->
+        err ("text literal value outside wasm cluster 7 in " ^ sg.fname)
   in
   let value_width = function
     | Reg nm -> type_of_reg nm
     | Imm _ | Imm_u _ | Const_ref _ -> I64
-    | _ -> err ("value form outside wasm cluster 1 in " ^ sg.fname)
+    | Float_lit _ -> F64
+    | Text_lit _ ->
+        err ("text literal value outside wasm cluster 7 in " ^ sg.fname)
   in
   (* Base range nail (BEAR semantic review 2026-12-26, item 1):
      a ptr is an i64 holding a zero-extended i32 offset, so any
@@ -442,11 +512,13 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
              let w = if aw = F64 || bw = F64 then F64 else if aw = I64 || bw = I64 then I64 else I32 in
              let rw = if is_compare op then I32 else w in
              let di = declare dst rw in
-             let emit_widened v =
-               emit_value (value_width v) v;
-               if value_width v = I32 && w = I64 then Buffer.add_char body '\xad'
+             (* widths snapshot before declare: dst may be an
+                operand name gaining a wider slot (cluster 7) *)
+             let emit_widened vw v =
+               emit_value vw v;
+               if vw = I32 && w = I64 then Buffer.add_char body '\xad'
              in
-             emit_widened a; emit_widened bv;
+             emit_widened aw a; emit_widened bw bv;
              Buffer.add_char body (Char.chr (binop_byte w op));
              Buffer.add_char body '\x21'; uleb body di)
     | Call { dst; func; args } ->
@@ -576,7 +648,12 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         emit_value I64 code; b_ 0x24; uleb body 2;
         b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 3;
         b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 4;
-        b_ 0x00
+        if try_table_form then begin
+          (* second form: throw sa_exn_tag(code, 0, 0);
+             exn globals already set for flag readers *)
+          b_ 0x23; uleb body 2; b_ 0x23; uleb body 3;
+          b_ 0x23; uleb body 4; b_ 0x08; uleb body 0
+        end else b_ 0x00
     | Panic_msg { code; msg; len } ->
         saw_return := true; terminated := true;
         b_ 0x41; sleb64 body 1L; b_ 0x24; uleb body 1;
@@ -589,7 +666,10 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
          | Some lv -> emit_value I64 lv
          | None -> b_ 0x42; sleb64 body 0L);
         b_ 0x24; uleb body 4;
-        b_ 0x00
+        if try_table_form then begin
+          b_ 0x23; uleb body 2; b_ 0x23; uleb body 3;
+          b_ 0x23; uleb body 4; b_ 0x08; uleb body 0
+        end else b_ 0x00
     | Early_return ->
         saw_return := true; terminated := true;
         if not sg.return_fallible then
@@ -769,7 +849,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         emit_value I64 n; b 0xa7;
         b 0xfc; uleb body 11; b 0x00
     | Borrow { dst; src; _ } | Raw_cast { dst; src }
-    | Assume_safe { dst; src } ->
+    | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
         let di = declare dst I64 in
         if Hashtbl.mem const_addr src then
           emit_value I64 (Const_ref src)
@@ -777,6 +857,34 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
           emit_value I64 (Reg src);
         Buffer.add_char body '\x21'; uleb body di
     | Release _ | Move_inst _ -> ()
+    (* Cluster 7: verifier-only annotations, ASM parity --
+       assume_cap/assert_cap/assume_pred/register_contract/
+       handle_fails/transfer emit nothing; assert_pred is a
+       runtime signed-compare check (ASM exit 191 on failure)
+       mirrored as exn globals code=191 + trap, or a thrown
+       sa_exn_tag in the try_table form. *)
+    | Assume_cap _ | Assert_cap _ | Register_contract _
+    | Assume_pred _ | Handle_fails _ | Transfer _ -> ()
+    | Assert_pred { reg; op; bound } ->
+        let cmp =
+          match op with
+          | "lt" -> 0x53 | "le" -> 0x57 | "gt" -> 0x55
+          | "ge" -> 0x59 | "eq" -> 0x51 | "ne" -> 0x52
+          | _ -> err ("assert_pred op " ^ op ^ " in " ^ sg.fname)
+        in
+        emit_value I64 (Reg reg);
+        emit_value I64 bound;
+        b_ cmp; b_ 0x45 (* i32.eqz: predicate false *);
+        b_ 0x04; b_ 0x40;
+        b_ 0x41; sleb64 body 1L; b_ 0x24; uleb body 1;
+        b_ 0x42; sleb64 body 191L; b_ 0x24; uleb body 2;
+        b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 3;
+        b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 4;
+        if try_table_form then begin
+          b_ 0x23; uleb body 2; b_ 0x23; uleb body 3;
+          b_ 0x23; uleb body 4; b_ 0x08; uleb body 0
+        end else b_ 0x00;
+        b_ 0x0b
     | other ->
         err ("instruction " ^ inst_kind_name (kind_tag other)
              ^ " outside wasm cluster 1 in " ^ sg.fname)
@@ -1406,6 +1514,10 @@ let shrink_dead_assigns (p : prepared) : prepared =
             (match len with Some v -> value_regs acc v | None -> acc)
         | Try_op { src; _ } -> src :: acc
         | Try_bare src -> src :: acc
+        | Assert_pred { reg; bound; _ } ->
+            value_regs (reg :: acc) bound
+        | Assume_pred { reg; bound; _ } ->
+            value_regs (reg :: acc) bound
         | _ -> acc)
       [] body
   in
@@ -1519,7 +1631,8 @@ let prepare (stage : int) (m : module_) : prepared =
    ptr+len UTF-8 readString over a freshly acquired memory
    view (grow invalidates buffers), i64 BigInt tag/untag
    (tagged int = 2n+1). *)
-let emit_glue_stage (stage : int) (m0 : module_) : string =
+let emit_glue_stage_exn (stage : int) (try_table_form : bool)
+    (m0 : module_) : string =
   let m = (prepare stage m0).pmodule in
   let defined = defined_of m in
   let externs = collect_externs m defined in
@@ -1607,13 +1720,32 @@ export async function instantiateSaWasm(bytes, host = {}, grants = []) {
     // the rewound region (SA Release stays a no-op).
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
     arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
-  };
+%s  };
 }
 |} (cap_arr required) (String.concat "," entries)
       (String.concat "," targets)
+      (if try_table_form then
+         "    // try_table form: SA panic throws sa_exn_tag\n"
+         ^ "    // (code, msg_ptr, msg_len) -- distinct from a\n"
+         ^ "    // wasm trap and from a JS host throw.\n"
+         ^ "    isSaExn(err) {\n"
+         ^ "      const tag = instance.exports.sa_exn_tag;\n"
+         ^ "      return !!(tag && err instanceof WebAssembly.Exception\n"
+         ^ "        && err.is(tag));\n"
+         ^ "    },\n"
+         ^ "    saExnArgs(err) {\n"
+         ^ "      const tag = instance.exports.sa_exn_tag;\n"
+         ^ "      return [err.getArg(tag, 0), err.getArg(tag, 1),\n"
+         ^ "        err.getArg(tag, 2)];\n"
+         ^ "    },\n"
+       else "")
   end
 
-let emit_wasm_stage (stage : int) (m0 : module_) : string =
+let emit_glue_stage (stage : int) (m0 : module_) : string =
+  emit_glue_stage_exn stage false m0
+
+let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
+    (m0 : module_) : string =
   let prepared = prepare stage m0 in
   let m = prepared.pmodule in
   let defined = defined_of m in
@@ -1803,8 +1935,24 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
            static_cursor := aligned + 8 * n + 16 * n))
     m.consts;
   let heap_start = max 1024 ((!static_cursor + 7) land (-8)) in
+  (* try_table form: sa_exn_tag type (i64,i64,i64)->() must
+     exist before the type section is written; bodies throw
+     tag index 0. *)
+  let tag_type_idx =
+    if not try_table_form then -1
+    else begin
+      let key = ([ I64; I64; I64 ], []) in
+      let rec find i = function
+        | [] -> types := !types @ [ key ]; List.length !types - 1
+        | k :: _ when k = key -> i
+        | _ :: rest -> find (i + 1) rest
+      in find 0 !types
+    end
+  in
   let bodies =
-    List.map (emit_func m sigs index_of const_addr indirect table_size)
+    List.map
+      (emit_func m sigs index_of const_addr indirect table_size
+         try_table_form)
       defined in
   let out = Buffer.create 1024 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
@@ -1840,6 +1988,13 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
       uleb buf (max 1 ((heap_start + 65535) / 65536));
       uleb buf 16384 (* memory maximum: 16384 pages = 1 GiB *));
   section out 5 sec;
+  if try_table_form then begin
+    (* tag section (13) sits between memory and global *)
+    let sec = Buffer.create 8 in
+    uleb sec 1;
+    Buffer.add_char sec '\x00'; uleb sec tag_type_idx;
+    section out 13 sec
+  end;
   (* globals: 0 heap ptr i32, 1 exn_flag i32, 2 exn_code i64,
      3 exn_msg_ptr i64, 4 exn_msg_len i64 *)
   let sec = Buffer.create 32 in
@@ -1855,8 +2010,12 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
   done;
   section out 6 sec;
   let sec = Buffer.create 64 in
-  uleb sec (List.length prepared.pexports + 6);
+  uleb sec (List.length prepared.pexports + 6
+            + (if try_table_form then 1 else 0));
   name sec "memory"; Buffer.add_char sec '\x02'; uleb sec 0;
+  if try_table_form then begin
+    name sec "sa_exn_tag"; Buffer.add_char sec '\x04'; uleb sec 0
+  end;
   name sec "sa_heap_ptr"; Buffer.add_char sec '\x03'; uleb sec 0;
   name sec "sa_exn_flag"; Buffer.add_char sec '\x03'; uleb sec 1;
   name sec "sa_exn_code"; Buffer.add_char sec '\x03'; uleb sec 2;
@@ -1913,6 +2072,18 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
   section out 0 payload;
   Buffer.contents out
 
+let emit_wasm_stage (stage : int) (m0 : module_) : string =
+  emit_wasm_stage_exn stage false m0
+
 let emit_wasm (m : module_) : string = emit_wasm_stage 4 m
 
+(* Cluster 7 second exception form (opt-in): panic throws
+   the exported sa_exn_tag instead of trapping; exn globals
+   are still set.  Default [emit_wasm] is unchanged. *)
+let emit_wasm_try_table (m : module_) : string =
+  emit_wasm_stage_exn 4 true m
+
 let emit_glue (m : module_) : string = emit_glue_stage 4 m
+
+let emit_glue_try_table (m : module_) : string =
+  emit_glue_stage_exn 4 true m
