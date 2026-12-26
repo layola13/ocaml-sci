@@ -68,6 +68,28 @@ Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无�
   （不覆盖已持久值）；`api.webFsFiles()` 快照回 `{path:Uint8Array}` 供下载/导出。
 - Node 侧同一组面走真 fs（`{fsRoot}` 限路径），同一 SA 程序两边同形。
 
+### 真用面：用户授权本地文件（cluster 26）
+
+口径（用户直令 2026-12-26）：**测试用模拟的，真正用时用用户授权的。**
+模拟 localStorage FS 是测试/默认面；真用走 File System Access API，
+用户在系统选择器里授权后网页才拿到本地文件/目录句柄：
+
+- `api.fsAuthorizeFile({path?})` → `showOpenFilePicker`（须用户手势），
+  请求 readwrite 权限，文件预载进模拟 FS（`path` 缺省用文件名），
+  SA 同步面照常跑；返回 `{path,size,persisted}`。
+- `api.fsAuthorizeDirectory({path?})` → `showDirectoryPicker`，
+  递归预载整棵目录（相对路径入模拟 FS），返回 `{name,files}`。
+- `api.fsFlushAuthorized(path?)`：把模拟 FS 内容经 `createWritable`
+  写回授权文件（缺省全部）；无句柄/权限拒绝响亮 throw，不静默丢写。
+- 句柄存 IndexedDB（库 `sa-fs-handles`，键同 fsPrefix 前缀）；
+  `api.fsRestoreAuthorized({requestPermission})` 下次会话恢复：
+  权限已 granted 直接预载，prompt 态默认跳过并报 `skipped`
+  （浏览器要求手势内重确认，传 `requestPermission:true` 时请求）。
+- 支持面：Chromium 系（Chrome/Edge）；Safari/Firefox 无
+  showOpenFilePicker 时响亮 throw，不回退模拟冒充真文件。
+  `options.picker`/`options.indexedDB` 可注入（headless 探针形，
+  真选择器无法在 headless 弹出，探针以句柄注入验证并披露）。
+
 OPFS / IndexedDB 评估（未落地，成文）：两者皆异步 API（OPFS
 `getFileHandle/createWritable`、IndexedDB 事务），同步 extern 面接不上；
 可行形是 async 预载——启动时把工作集载入内存 FS、写时脏标记、退出/定时
