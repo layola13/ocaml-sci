@@ -1402,5 +1402,245 @@ let () =
      ^ "    s = add a, b\n    s2 = add s, c\n"
      ^ "    ok = eq s2, 49\n    return ok\n")
     "console.log(e.main())" "1";
+
+  (* Cluster 13: compress/multipart builtin runtime + cap classes *)
+  check_run "builtin compress gzip zlib raw roundtrip"
+    {|
+@const DATA = utf8:"hello hello hello"
+@extern sa_std_compress_supported(&out_flags: ptr) -> i32
+@extern sa_std_compress_encode(format: u32, &data: ptr, data_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_compress_decode(format: u32, &data: ptr, data_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_compress_buffer_data(buffer: u64) -> ptr
+@extern sa_std_compress_buffer_len(buffer: u64) -> u64
+@extern sa_std_compress_buffer_free(^buffer: u64) -> i32
+@roundtrip(fmt: u32) -> i64:
+L_ENTRY:
+    enc = stack_alloc 8
+    store enc+0, 0 as u64
+    eo = ptr_add enc, 0
+    st = call @sa_std_compress_encode(fmt, &DATA, 17, &eo)
+    bad = ne st, 0
+    br bad -> L_FAIL, L_DEC
+L_DEC:
+    eh = load enc+0 as u64
+    ep = call @sa_std_compress_buffer_data(eh)
+    eh2 = load enc+0 as u64
+    el = call @sa_std_compress_buffer_len(eh2)
+    dec = stack_alloc 8
+    store dec+0, 0 as u64
+    do_ = ptr_add dec, 0
+    st2 = call @sa_std_compress_decode(fmt, &ep, el, &do_)
+    bad2 = ne st2, 0
+    br bad2 -> L_FAIL, L_CHK
+L_CHK:
+    dh = load dec+0 as u64
+    dp = call @sa_std_compress_buffer_data(dh)
+    dh2 = load dec+0 as u64
+    dl = call @sa_std_compress_buffer_len(dh2)
+    okl = eq dl, 17
+    br okl -> L_BYTE, L_FAIL
+L_BYTE:
+    b0 = load dp+0 as u8
+    w0 = zext b0 as u64
+    ok0 = eq w0, 104
+    br ok0 -> L_LAST, L_FAIL
+L_LAST:
+    lp = ptr_add dp, 16
+    bl = load lp+0 as u8
+    wl = zext bl as u64
+    okl2 = eq wl, 111
+    br okl2 -> L_FREE, L_FAIL
+L_FREE:
+    dh3 = load dec+0 as u64
+    fst = call @sa_std_compress_buffer_free(^dh3)
+    okf = eq fst, 0
+    br okf -> L_OK, L_FAIL
+L_OK:
+    return 1
+L_FAIL:
+    return 0
+@main() -> i32:
+L_ENTRY:
+    flags = stack_alloc 8
+    store flags+0, 0 as u64
+    fp = ptr_add flags, 0
+    st = call @sa_std_compress_supported(&fp)
+    fl = load flags+0 as u32
+    bit = and fl, 1
+    a = call @roundtrip(1)
+    b = call @roundtrip(2)
+    c = call @roundtrip(3)
+    enc = stack_alloc 8
+    store enc+0, 0 as u64
+    eo = ptr_add enc, 0
+    st4 = call @sa_std_compress_encode(4, &DATA, 17, &eo)
+    ok4 = eq st4, 8
+    dec = stack_alloc 8
+    store dec+0, 0 as u64
+    do_ = ptr_add dec, 0
+    st5 = call @sa_std_compress_decode(1, &DATA, 17, &do_)
+    ok5 = eq st5, 1
+    sum = add a, b
+    sum = add sum, c
+    sum = add sum, bit
+    sum = add sum, ok4
+    sum = add sum, ok5
+    ok = eq sum, 6
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "console.log(e.main())" "42";
+  check_run "builtin multipart parse builder reparse"
+    {|
+@const BODY = utf8:"--X\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--X\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.txt\"\r\nContent-Type: text/plain\r\n\r\nDATA\r\n--X--\r\n"
+@const CT = utf8:"multipart/form-data; boundary=X"
+@const NAME_A = utf8:"a"
+@const V1 = utf8:"1"
+@extern sa_std_multipart_parse(&body: ptr, body_len: u64, &content_type: ptr, content_type_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_multipart_count(handle: u64) -> u64
+@extern sa_std_multipart_part_name(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(handle: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(&out_handle: ptr) -> i32
+@extern sa_std_multipart_builder_add_field(handle: u64, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> i32
+@extern sa_std_multipart_builder_content_type(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(handle: u64, &out_handle: ptr) -> i32
+@extern sa_std_multipart_buffer_data(buffer: u64) -> &ptr
+@extern sa_std_multipart_buffer_len(buffer: u64) -> u64
+@main() -> i32:
+L_ENTRY:
+    h = stack_alloc 8
+    store h+0, 0 as u64
+    ho = ptr_add h, 0
+    st = call @sa_std_multipart_parse(&BODY, 158, &CT, 31, &ho)
+    bad = ne st, 0
+    br bad -> L_FAIL, L_CNT
+L_CNT:
+    hv = load h+0 as u64
+    cnt = call @sa_std_multipart_count(hv)
+    okc = eq cnt, 2
+    br okc -> L_FN, L_FAIL
+L_FN:
+    fb = stack_alloc 64
+    fl = stack_alloc 8
+    store fl+0, 9 as u64
+    hv2 = load h+0 as u64
+    fbo = ptr_add fb, 0
+    flo = ptr_add fl, 0
+    st2 = call @sa_std_multipart_part_filename(hv2, 0, &fbo, 64, &flo)
+    okabs = eq st2, 100
+    br okabs -> L_NAME, L_FAIL
+L_NAME:
+    flv = load fl+0 as u64
+    okfl = eq flv, 0
+    br okfl -> L_NAME2, L_FAIL
+L_NAME2:
+    hv3 = load h+0 as u64
+    fbo2 = ptr_add fb, 0
+    flo2 = ptr_add fl, 0
+    st3 = call @sa_std_multipart_part_name(hv3, 1, &fbo2, 64, &flo2)
+    bad3 = ne st3, 0
+    br bad3 -> L_FAIL, L_NLEN
+L_NLEN:
+    nlv = load fl+0 as u64
+    okn = eq nlv, 1
+    br okn -> L_BUILD, L_FAIL
+L_BUILD:
+    b = stack_alloc 8
+    store b+0, 0 as u64
+    bo = ptr_add b, 0
+    st4 = call @sa_std_multipart_builder_new(&bo)
+    bad4 = ne st4, 0
+    br bad4 -> L_FAIL, L_ADD
+L_ADD:
+    bv = load b+0 as u64
+    st5 = call @sa_std_multipart_builder_add_field(bv, &NAME_A, 1, &V1, 1)
+    bad5 = ne st5, 0
+    br bad5 -> L_FAIL, L_CT
+L_CT:
+    ctb = stack_alloc 128
+    ctl = stack_alloc 8
+    store ctl+0, 0 as u64
+    bv2 = load b+0 as u64
+    ctbo = ptr_add ctb, 0
+    ctlo = ptr_add ctl, 0
+    st6 = call @sa_std_multipart_builder_content_type(bv2, &ctbo, 128, &ctlo)
+    bad6 = ne st6, 0
+    br bad6 -> L_FAIL, L_FIN
+L_FIN:
+    buf = stack_alloc 8
+    store buf+0, 0 as u64
+    bv3 = load b+0 as u64
+    bufo = ptr_add buf, 0
+    st7 = call @sa_std_multipart_builder_finish(bv3, &bufo)
+    bad7 = ne st7, 0
+    br bad7 -> L_FAIL, L_LATE
+L_LATE:
+    bv4 = load b+0 as u64
+    st8 = call @sa_std_multipart_builder_add_field(bv4, &NAME_A, 1, &V1, 1)
+    oklate = eq st8, 1
+    br oklate -> L_REPARSE, L_FAIL
+L_REPARSE:
+    bufv = load buf+0 as u64
+    blen = call @sa_std_multipart_buffer_len(bufv)
+    bufv2 = load buf+0 as u64
+    bdata = call @sa_std_multipart_buffer_data(bufv2)
+    ctlv = load ctl+0 as u64
+    h2 = stack_alloc 8
+    store h2+0, 0 as u64
+    h2o = ptr_add h2, 0
+    ctbp = ptr_add ctb, 0
+    st9 = call @sa_std_multipart_parse(&bdata, blen, &ctbp, ctlv, &h2o)
+    bad9 = ne st9, 0
+    br bad9 -> L_FAIL, L_CNT2
+L_CNT2:
+    h2v = load h2+0 as u64
+    cnt2 = call @sa_std_multipart_count(h2v)
+    okc2 = eq cnt2, 1
+    br okc2 -> L_BODY, L_FAIL
+L_BODY:
+    bp = stack_alloc 8
+    store bp+0, 0 as ptr
+    bl = stack_alloc 8
+    store bl+0, 0 as u64
+    h2v2 = load h2+0 as u64
+    bpo = ptr_add bp, 0
+    blo = ptr_add bl, 0
+    st10 = call @sa_std_multipart_part_body(h2v2, 0, &bpo, &blo)
+    bad10 = ne st10, 0
+    br bad10 -> L_FAIL, L_BLEN
+L_BLEN:
+    blv = load bl+0 as u64
+    okb = eq blv, 1
+    br okb -> L_OK, L_FAIL
+L_OK:
+    return 42
+L_FAIL:
+    return 0
+|}
+    "console.log(e.main())" "42";
+  check_imports "cap_fs fd_open module granted"
+    ("@extern fd_open(p: ptr, n: u64) -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @fd_open(0, 1)\n    return r\n")
+    "{sa_cap_fs:{fd_open:(p,n)=>41n}}"
+    "console.log(e.f().toString())" "41";
+  check_link_fail "cap_fs fd_open ungranted link fails loud"
+    ("@extern fd_open(p: ptr, n: u64) -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @fd_open(0, 1)\n    return r\n")
+    "{sa:{fd_open:(p,n)=>41n}}";
+  check_imports "cap_host npm module granted"
+    ("@extern npm_totalmem() -> u64\n"
+     ^ "@f() -> u64:\nL_ENTRY:\n    r = call @npm_totalmem()\n    return r\n")
+    "{sa_cap_host:{npm_totalmem:()=>42n}}"
+    "console.log(e.f().toString())" "42";
+  check_glue "glue ungranted cap_host loud"
+    ("@extern npm_totalmem() -> u64\n"
+     ^ "@f() -> u64:\nL_ENTRY:\n    r = call @npm_totalmem()\n    return r\n")
+    ("try{await instantiateSaWasm(bytes,{npm_totalmem:()=>1n},[]);"
+     ^ "console.log('linked')}catch(e){console.log(e.message)}")
+    "sa-wasm: capability not granted: cap_host";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
