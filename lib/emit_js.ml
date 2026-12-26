@@ -31066,8 +31066,68 @@ let helper_rename =
   | Some "0" -> false
   | _ -> true
 
+(* js46 alias stack (A/B, default off; SA_JS_INDEXED_RENAME=1 /
+   SA_JS_NUM_ALIAS=1 / SA_JS_HELPER_RENAME2=1 enable):
+   remaining-composition audit of the js45 connect
+   (3,788,197 B) found the fixed-offset indexed helpers
+   [$L1]/[$S0]/... still 124,808 references; renaming the
+   top-10 by census saving to unused 2-char [$A..] aliases
+   (const defs prepended, runtime definitions untouched)
+   measured as a text transform raw -98,988 B / gzip9
+   -2,846 B but brotli11 +520 B.  Two smaller alias cuts
+   measured brotli-negative on their own: the bitmask
+   literal [255] (1,277 sites) to a const alias (raw
+   -1,264 B / gzip9 -26 B / brotli11 -434 B) and the short
+   runtime helpers [__ne]/[__i64]/[__dv] (len <= 5, saving
+   > 100 B; the wider top-20 helper rename反涨 brotli
+   because [__bxor]/[__bigret] are in it) at raw -237 B /
+   gzip9 -11 B / brotli11 -185 B.  The three stacked
+   measured raw -99,211 B / gzip9 -2,843 B / brotli11
+   -297 B; the real implementation measured differently
+   (alias defs in the body, runtime definitions kept):
+   indexed alone raw -98,983 B / gzip9 -2,205 B /
+   brotli11 +974 B, num alone raw -1,264 B / gzip9
+   -12 B / brotli11 -462 B, helper2 alone raw -90 B /
+   gzip9 -42 B / brotli11 -539 B, and the stacks反涨
+   brotli11 (num+helper2 +1,538 B, all three +2,554 B)
+   despite each small item being brotli-negative alone.
+   Each item keeps its own switch so a brotli反涨
+   item can be dropped without losing the rest (the
+   F-rename precedent, muse DM97919); default-on only if
+   the measured stack is negative on all three口径.
+   Rejected in the same audit (brotli11反涨): exit-return
+   raw -87,816 B / +1,202 B, dup-function alias raw
+   -17,334 B / +1,747 B, frequency-ordered register names
+   raw -19,687 B / gzip9 +158,356 B (naming regularity is
+   compression structure), locals-as-params +1,373 B,
+   [$p] single-char rename +1,120 B, fixed-off ext2
+   +1,827 B.  Same code-region / dynamic-surface guards
+   as above; numeric literals are aliased only in code
+   regions, never after [.] or an identifier character
+   (float/exponent/hex parts), never before [.] or [:]
+   (float tail / object key), and only for bitmask values
+   [2^k-1]. *)
+let indexed_rename =
+  match Sys.getenv_opt "SA_JS_INDEXED_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let num_alias =
+  match Sys.getenv_opt "SA_JS_NUM_ALIAS" with
+  | Some "1" -> true
+  | _ -> false
+
+let helper_rename2 =
+  match Sys.getenv_opt "SA_JS_HELPER_RENAME2" with
+  | Some "1" -> true
+  | _ -> false
+
 let alias_rename_body body =
-  if not (bigint_alias || f_rename || helper_rename) then body
+  if
+    not
+      (bigint_alias || f_rename || helper_rename
+     || indexed_rename || num_alias || helper_rename2)
+  then body
   else begin
     let n = String.length body in
     let is_ident c =
@@ -31172,6 +31232,23 @@ let alias_rename_body body =
       let big_counts = Hashtbl.create 64 in
       let f_calls = Hashtbl.create 1024 in
       let helper_counts = Hashtbl.create 256 in
+      let indexed_counts = Hashtbl.create 64 in
+      let num_counts = Hashtbl.create 16 in
+      let is_mask_lit lit =
+        List.mem lit
+          [ "127"; "255"; "511"; "1023"; "2047"; "4095";
+            "8191"; "16383"; "32767"; "65535" ]
+      in
+      (* A numeric literal at [j..k) is aliasable only in a
+         plain value position: not a float/exponent/hex part
+         (identifier char or [.] adjacent) and not an object
+         key or float tail ([:]/[.] after). *)
+      let num_ok j k =
+        (j = 0 || (not (is_ident body.[j - 1])) && body.[j - 1] <> '.')
+        && (k >= n
+            || ((not (is_ident body.[k]))
+                && body.[k] <> '.' && body.[k] <> ':'))
+      in
       let bump tbl k =
         Hashtbl.replace tbl k
           (1 + (match Hashtbl.find_opt tbl k with
@@ -31217,6 +31294,26 @@ let alias_rename_body body =
             String.length name >= 4 && name.[0] = '_'
             && name.[1] = '_'
           then bump helper_counts name;
+          if
+            String.length name >= 3 && name.[0] = '$'
+            && (name.[1] = 'L' || name.[1] = 'S')
+            && (let rec digits i =
+                  i >= String.length name
+                  || (name.[i] >= '0' && name.[i] <= '9'
+                      && digits (i + 1))
+                in
+                digits 2)
+          then bump indexed_counts name;
+          j := !k
+        end
+        else if body.[!j] >= '0' && body.[!j] <= '9' then begin
+          let k = ref !j in
+          while !k < n && body.[!k] >= '0' && body.[!k] <= '9' do
+            incr k
+          done;
+          let lit = String.sub body !j (!k - !j) in
+          if is_mask_lit lit && num_ok !j !k then
+            bump num_counts lit;
           j := !k
         end
         else incr j
@@ -31322,7 +31419,132 @@ let alias_rename_body body =
             end)
           (take 10 cands)
       end;
-      if Hashtbl.length alias_of = 0 && Hashtbl.length rename_of = 0
+      (* js46: short-helper aliases, indexed-helper rename,
+         bitmask-literal alias.  Allocated names are marked
+         used so the pools cannot collide. *)
+      let num_alias_of = Hashtbl.create 8 in
+      let by_saving cands =
+        List.sort
+          (fun (a, x) (b, y) ->
+            if a <> b then compare b a else compare x y)
+          cands
+      in
+      if helper_rename2 then begin
+        let taken = Hashtbl.create 32 in
+        Hashtbl.iter
+          (fun _ v -> Hashtbl.replace taken v ())
+          rename_of;
+        let pool = ref [] in
+        String.iter
+          (fun a ->
+            let name = "$" ^ String.make 1 a in
+            if
+              (not (Hashtbl.mem used name))
+              && not (Hashtbl.mem taken name)
+            then pool := name :: !pool)
+          "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let pool = Array.of_list (List.rev !pool) in
+        let cands =
+          Hashtbl.fold
+            (fun h cnt acc ->
+              let saving = cnt * (String.length h - 2) in
+              if
+                String.length h <= 5 && saving > 100
+                && not (Hashtbl.mem rename_of h)
+              then (saving, h) :: acc
+              else acc)
+            helper_counts []
+          |> by_saving
+        in
+        let pi = ref 0 in
+        List.iter
+          (fun (_, h) ->
+            if !pi < Array.length pool then begin
+              let name = pool.(!pi) in
+              incr pi;
+              Hashtbl.replace used name ();
+              Hashtbl.replace rename_of h name;
+              Buffer.add_string alias_defs
+                ("const " ^ name ^ "=" ^ h ^ ";")
+            end)
+          cands
+      end;
+      if indexed_rename then begin
+        let pool = ref [] in
+        String.iter
+          (fun a ->
+            let name = "$" ^ String.make 1 a in
+            if not (Hashtbl.mem used name) then
+              pool := name :: !pool)
+          "ABDEGHIJKLMNOPQRTUWXYZ";
+        String.iter
+          (fun a ->
+            let name = "$" ^ String.make 1 a in
+            if not (Hashtbl.mem used name) then
+              pool := name :: !pool)
+          "123456789";
+        String.iter
+          (fun a ->
+            let name = "_" ^ String.make 1 a in
+            if not (Hashtbl.mem used name) then
+              pool := name :: !pool)
+          "0123456789";
+        let pool = Array.of_list (List.rev !pool) in
+        let cands =
+          Hashtbl.fold
+            (fun h cnt acc ->
+              let saving = cnt * (String.length h - 2) in
+              if saving > 200 then (saving, h) :: acc else acc)
+            indexed_counts []
+          |> by_saving
+        in
+        let rec take k = function
+          | [] -> []
+          | _ when k <= 0 -> []
+          | x :: xs -> x :: take (k - 1) xs
+        in
+        let pi = ref 0 in
+        List.iter
+          (fun (_, h) ->
+            if !pi < Array.length pool then begin
+              let name = pool.(!pi) in
+              incr pi;
+              Hashtbl.replace used name ();
+              Hashtbl.replace rename_of h name;
+              Buffer.add_string alias_defs
+                ("const " ^ name ^ "=" ^ h ^ ";")
+            end)
+          (take 10 cands)
+      end;
+      if num_alias then begin
+        let cands =
+          Hashtbl.fold
+            (fun lit cnt acc ->
+              let saving =
+                cnt * (String.length lit - 2)
+                - (String.length lit + 12)
+              in
+              if saving > 500 then (saving, lit) :: acc else acc)
+            num_counts []
+          |> by_saving
+        in
+        List.iteri
+          (fun idx (_, lit) ->
+            let name =
+              if idx = 0 then "$Y" else "$Y" ^ string_of_int idx
+            in
+            if not (Hashtbl.mem used name) then begin
+              Hashtbl.replace used name ();
+              Hashtbl.replace num_alias_of lit name;
+              Buffer.add_string alias_defs
+                ("const " ^ name ^ "=" ^ lit ^ ";")
+            end)
+          cands
+      end;
+      if
+        Hashtbl.length alias_of = 0
+        && Hashtbl.length rename_of = 0
+        && Hashtbl.length num_alias_of = 0
       then body
       else begin
         let out = Buffer.create (n + 128) in
@@ -31372,6 +31594,21 @@ let alias_rename_body body =
             (match Hashtbl.find_opt rename_of name with
              | Some new_name -> Buffer.add_string out new_name
              | None -> Buffer.add_string out name);
+            j := !k
+          end
+          else if body.[!j] >= '0' && body.[!j] <= '9' then begin
+            let k = ref !j in
+            while !k < n && body.[!k] >= '0' && body.[!k] <= '9' do
+              incr k
+            done;
+            let lit = String.sub body !j (!k - !j) in
+            (match
+               if num_ok !j !k then
+                 Hashtbl.find_opt num_alias_of lit
+               else None
+             with
+             | Some name -> Buffer.add_string out name
+             | None -> Buffer.add_string out lit);
             j := !k
           end
           else begin
