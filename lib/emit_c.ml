@@ -5311,7 +5311,10 @@ let string_decl : family_decl =
    literal (segment87 piece group, 539 pieces/190818B)
    moves to full family registration, muse ruling (1)
    shared family registration after segment88 (probe:
-   287 droppable names, 1645 reference edges, 18 unnamed
+   287 droppable names, 1646 reference edges (1645
+   sa_*/SA_* plus the plain unit name _getpid referenced
+   by sa_cx_net_unix_peer_cred, which the per-entry
+   superset guard requires in the table), 18 unnamed
    union edges, est. 17248 corpus entries at occ 32, all
    named entries droppable, no root names, no multi-name
    or paste-macro pieces, unnamed entries root incl. 204
@@ -5321,10 +5324,16 @@ let string_decl : family_decl =
    The declaration is authored next to the emission
    literals like the need_*/present declarations; the
    pieces and their span registration are segment87's,
-   unchanged.  Shadow first ([fs_cut] false at the emit
-   site): alignment/ref-group counters count the family,
-   verdict/refs stay classifier-derived until the dual
-   is all-zero. *)
+   unchanged.  Shadow first ([fs_cut] false), cut after
+   the dual came back all-zero (corpus aligned
+   43021 -> 60269, name/verdict/straddle/declared-
+   missing/overlap and ref group/closure-missing/decl
+   counters all zero, ref_closure_extra_entry 96 from
+   the sa_cx_fs_intern variant union, bytes identical):
+   shared entries now read verdict and reference list
+   from the declaration under the segment83/84 guards,
+   span counts as family span.  No standalone piece
+   group remains. *)
 let shared_decl : family_decl =
   { fam_name = "shared_present";
     fam_droppable_names =
@@ -5542,7 +5551,7 @@ let shared_decl : family_decl =
         ("sa_cx_net_unix_pair", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_add"; "sa_cx_net_unix_pair"; "sa_cx_slot64"]);
         ("sa_cx_net_unix_local_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_addr_of_sockaddr"; "sa_cx_net_unix_local_addr"; "sa_cx_slot64"]);
         ("sa_cx_net_unix_peer_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_addr_of_sockaddr"; "sa_cx_net_unix_peer_addr"; "sa_cx_slot64"]);
-        ("sa_cx_net_unix_peer_cred", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_unix_peer_cred"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_peer_cred", ["SA_UNUSED"; "_getpid"; "sa_cx_guard_store_out"; "sa_cx_net_unix_peer_cred"; "sa_cx_slot64"]);
         ("sa_cx_net_unix_datagram_unbound", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_add"; "sa_cx_net_unix_datagram_unbound"; "sa_cx_slot64"]);
         ("sa_cx_net_unix_datagram_bind_common", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_net_fd_add"; "sa_cx_net_unix_datagram_bind_common"; "sa_cx_net_unix_sockaddr"; "sa_cx_slot64"]);
         ("sa_cx_net_unix_datagram_bind_path", ["SA_UNUSED"; "sa_cx_fs_path"; "sa_cx_guard_store_out"; "sa_cx_net_unix_datagram_bind_common"; "sa_cx_net_unix_datagram_bind_path"; "sa_cx_slot64"]);
@@ -34550,7 +34559,7 @@ static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
   if fs_present || proc_present || net_present
      || http_server_present || http_client_present
      || term_present then
-    emit_family_pieces ~cut:false shared_decl
+    emit_family_pieces shared_decl
     [ {|
 /* fs whole-family segment one core helpers (IO backbone,
    inventory cut 1/3 file+read+write): the 39 sa_fs_file_* /
@@ -57520,8 +57529,13 @@ let blocklist_analyze_families ~extra_roots
                 | None -> []
             in
             ignore src;
+            (* segment89: filter the declared row to
+               sa_*/SA_* edges like the text side, so a
+               plain unit-name edge (_getpid) in the
+               table does not count as group-extra *)
             Hashtbl.replace groups key
-              (row @ prev_src, txt_sa @ prev_txt))
+              (List.filter is_sa_edge row @ prev_src,
+               txt_sa @ prev_txt))
          keys)
     !ref_track;
   let ref_group_missing = ref 0 in
