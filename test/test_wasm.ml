@@ -2105,5 +2105,75 @@ L_ENTRY:
      && not (glue_has g2 "fd_open:")
      && not (glue_has g2 "npm_totalmem:"))
     (Printf.sprintf "glue %d bytes" (String.length g2));
+  (* Cluster 17: fallthrough dispatch -- transfer to the next
+     block emits nothing; conditional dispatch only on the
+     non-next side.  Probes cover loop fallthrough, br with
+     then=next, and br_null with null=next. *)
+  check_run "fallthrough loop sum" {|
+@main() -> i32:
+L_ENTRY:
+    i = add 0, 0
+    acc = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 100
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    acc = add acc, i
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !done
+    !i
+    ok = eq acc, 4950
+    !acc
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 42
+L_ERR:
+    !ok
+    return 1
+|} "console.log(e.main())" "42";
+  check_run "fallthrough br else-next" {|
+@pick(n: i64) -> i64:
+L_ENTRY:
+    big = sgt n, 10
+    br big -> L_BIG, L_SMALL
+L_SMALL:
+    !big
+    return 1
+L_BIG:
+    !big
+    return 2
+@main() -> i32:
+L_ENTRY:
+    a = call @pick(5)
+    b = call @pick(50)
+    s = add a, b
+    !a
+    !b
+    r = add s, 39
+    !s
+    return r
+|} "console.log(e.main())" "42";
+  check_run "fallthrough br_null null-next" {|
+@pick(p: ptr) -> i64:
+L_ENTRY:
+    br_null p -> L_NULL, L_NOTNULL
+L_NULL:
+    return 40
+L_NOTNULL:
+    return 2
+@main() -> i32:
+L_ENTRY:
+    a = call @pick(0)
+    b = call @pick(1024)
+    s = add a, b
+    !a
+    !b
+    return s
+|} "console.log(e.main())" "42";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

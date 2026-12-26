@@ -151,6 +151,16 @@ extern 的 face 与 helper（无默认 face 时整段 saDefaultHost 不发射，
 30974→5954B（-81%），npm_isabs 单 face 8651B，967 handle 12511B，
 302 http server 14016B（原 32589B），181 fd 10035B。
 
+cluster 17 起基本块 dispatch 做 fallthrough 优化：转移到顺序下一块
+不发射 pc-set/br/br_table（嵌套块布局下自然落入），条件分支一侧
+为下一块时只对另一侧做条件 dispatch。读数（Node v24.22.1，
+instantiate+run 20 次合计）：10M 迭代求和循环 459.7→~189ms
+（-59%，原生 ASM 同程序 20 次进程 user 约 115ms 含启动），
+fib(25) 约 20→19ms（以 call/return 为主，收益小）；体积
+bench_loop 683→668B、fib 714→706B、964_multipart 22305→21305B。
+Chrome 159 真机 bench_loop 20 次 main 210.7ms、fib 15.6ms，
+输出逐字一致。
+
 ## 已知限制（诚实留债）
 
 - `release` no-op：bump 不回收（arena checkpoint / stack 窄形恢复是最小还债形）。

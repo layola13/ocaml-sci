@@ -529,10 +529,18 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
   uleb body (nblocks - 1);
   Array.iteri (fun bi insts ->
     b_ 0x0b;
-    let goto target =
-      b_ 0x41; sleb64 body (Int64.of_int target);
-      b_ 0x21; uleb body pc;
-      b_ 0x0c; uleb body (nblocks - 1 - bi)
+    (* Cluster 17 fallthrough: block bi's code sits just before
+       block bi+1's code (nested-block dispatch layout), so a
+       transfer to the next block is a natural fallthrough --
+       emit nothing instead of pc-set + br + loop + br_table.
+       Measured on the 10M-iteration loop bench (evidence
+       cluster17). *)
+    let goto ?(extra = 0) target =
+      if target <> bi + 1 then begin
+        b_ 0x41; sleb64 body (Int64.of_int target);
+        b_ 0x21; uleb body pc;
+        b_ 0x0c; uleb body (nblocks - 1 - bi + extra)
+      end
     in
     let terminated = ref false in
     List.iter (fun inst ->
@@ -959,31 +967,72 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     | Jmp target -> terminated := true; goto (block_of target)
     | Br { cond; then_label; else_label } ->
         terminated := true;
-        emit_value (type_of_reg cond) (Reg cond);
-        if type_of_reg cond = I64 then begin
-          Buffer.add_char body '\x42'; sleb64 body 0L;
-          Buffer.add_char body '\x52'
-        end;
-        Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
-        b_ 0x41; sleb64 body (Int64.of_int (block_of then_label));
-        b_ 0x21; uleb body pc;
-        Buffer.add_char body '\x05';
-        b_ 0x41; sleb64 body (Int64.of_int (block_of else_label));
-        b_ 0x21; uleb body pc;
-        Buffer.add_char body '\x0b';
-        b_ 0x0c; uleb body (nblocks - 1 - bi)
+        let tb = block_of then_label and eb = block_of else_label in
+        (* cluster 17: one side is the next block -> conditional
+           dispatch only on the other side, fallthrough otherwise *)
+        if tb = bi + 1 && eb = bi + 1 then ()
+        else if eb = bi + 1 then begin
+          emit_value (type_of_reg cond) (Reg cond);
+          if type_of_reg cond = I64 then begin
+            Buffer.add_char body '\x42'; sleb64 body 0L;
+            Buffer.add_char body '\x52'
+          end;
+          Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+          goto ~extra:1 tb;
+          Buffer.add_char body '\x0b'
+        end else if tb = bi + 1 then begin
+          emit_value (type_of_reg cond) (Reg cond);
+          if type_of_reg cond = I64 then begin
+            Buffer.add_char body '\x42'; sleb64 body 0L;
+            Buffer.add_char body '\x51'
+          end else Buffer.add_char body '\x45';
+          Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+          goto ~extra:1 eb;
+          Buffer.add_char body '\x0b'
+        end else begin
+          emit_value (type_of_reg cond) (Reg cond);
+          if type_of_reg cond = I64 then begin
+            Buffer.add_char body '\x42'; sleb64 body 0L;
+            Buffer.add_char body '\x52'
+          end;
+          Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+          b_ 0x41; sleb64 body (Int64.of_int tb);
+          b_ 0x21; uleb body pc;
+          Buffer.add_char body '\x05';
+          b_ 0x41; sleb64 body (Int64.of_int eb);
+          b_ 0x21; uleb body pc;
+          Buffer.add_char body '\x0b';
+          b_ 0x0c; uleb body (nblocks - 1 - bi)
+        end
     | Br_null { reg; null_label; notnull_label } ->
         terminated := true;
-        emit_value I64 (Reg reg);
-        Buffer.add_char body '\x50';
-        Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
-        b_ 0x41; sleb64 body (Int64.of_int (block_of null_label));
-        b_ 0x21; uleb body pc;
-        Buffer.add_char body '\x05';
-        b_ 0x41; sleb64 body (Int64.of_int (block_of notnull_label));
-        b_ 0x21; uleb body pc;
-        Buffer.add_char body '\x0b';
-        b_ 0x0c; uleb body (nblocks - 1 - bi)
+        let nb = block_of null_label and nnb = block_of notnull_label in
+        if nb = bi + 1 && nnb = bi + 1 then ()
+        else if nnb = bi + 1 then begin
+          emit_value I64 (Reg reg);
+          Buffer.add_char body '\x50';
+          Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+          goto ~extra:1 nb;
+          Buffer.add_char body '\x0b'
+        end else if nb = bi + 1 then begin
+          emit_value I64 (Reg reg);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x52';
+          Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+          goto ~extra:1 nnb;
+          Buffer.add_char body '\x0b'
+        end else begin
+          emit_value I64 (Reg reg);
+          Buffer.add_char body '\x50';
+          Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+          b_ 0x41; sleb64 body (Int64.of_int nb);
+          b_ 0x21; uleb body pc;
+          Buffer.add_char body '\x05';
+          b_ 0x41; sleb64 body (Int64.of_int nnb);
+          b_ 0x21; uleb body pc;
+          Buffer.add_char body '\x0b';
+          b_ 0x0c; uleb body (nblocks - 1 - bi)
+        end
     | Panic code ->
         saw_return := true; terminated := true;
         b_ 0x41; sleb64 body 1L; b_ 0x24; uleb body 1;
