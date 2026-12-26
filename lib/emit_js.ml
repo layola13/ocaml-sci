@@ -30947,8 +30947,10 @@ let fixed_off_index = function
   | 48L -> Some 8
   | _ -> None
 
-(* Fixed-offset ext table (js43, A/B default off;
-   SA_JS_FIXED_OFF_EXT=1 enables): remaining-composition
+(* Fixed-offset ext table (js43, default on since
+   2026-12-26 per muse DM 97786口径 after harness 24/24
+   both modes; SA_JS_FIXED_OFF_EXT=0 disables):
+   remaining-composition
    audit of the 3,857,368 B default connect (2026-12-26)
    found $S const-offset sites still 39,716 and $L 4,062;
    next-16 offsets 56..176 step 8 cover ~11.9k sites.
@@ -30959,12 +30961,18 @@ let fixed_off_index = function
    brotli11 +1,313 B; BigInt const alias raw -31,422 B
    gzip9 -2,059 B brotli11 -1,340 B; frequent-F rename
    raw -26,457 B gzip9 -1,183 B brotli11 -727 B.
-   Default flip per muse DM 97786口径 after harness
-   24/24 both modes. *)
+   Measured connect 3,857,368 -> 3,834,057 B (raw
+   -23,311 B incl. helper definitions, gzip9 -3,570 B,
+   brotli11 -4,411 B, 17,298 sites); harness 24/24 JS
+   byte-exact both modes.  Sample dispersion disclosed:
+   18/24 harness samples shrink, 6 small samples grow
+   (+44..+2,838 B, helper definitions outweigh sites).
+   SA_JS_FIXED_OFF_EXT=0 restores the 3,857,368 B form
+   byte-identical. *)
 let fixed_off_ext =
   match Sys.getenv_opt "SA_JS_FIXED_OFF_EXT" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let fixed_off_ext_index = function
   | 56L -> Some 9
