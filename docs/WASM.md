@@ -189,3 +189,21 @@ dispatch ~189ms → 结构化 ~118ms（再 -38%，相对 cluster 16
 抽样（comparable 每 8 取 1，214 程序）interp 对照 214/214
 match，样本函数结构化 374 / dispatch 1。Chrome for Testing
 159.0.8154.112 真机 bench_loop/964 BROWSER_OK 输出逐字。
+
+cluster 19 起 locals 合并（槽复用）：首遍一 (name,width) 一槽，
+name 级 CFG backward liveness 后同 wty 且从不同时活跃的槽图着色
+共享索引，第二遍按着色发射（激活顺序不变）。param 保持 ABI
+索引；scratch/status 槽（名含 `$`）钉住不合并（读写是发射器
+内部行为，不在 IR operand 集）；读前未定义的名字是 live-in，
+不会与读前定义的槽合并。计数写入 `sa.controlflow`
+（`locals=before>after`），不静默；`SA_WASM_NO_COALESCE=1`
+强制单遍形（A/B）。1936 语料全量差分回归（结构化控制流后）：
+1928 match、2 DIFF（181 fd_read interp 桩差形，js/rosetta 两份，
+已披露）、6 build-fail（前端预期拒绝 demo），与 cluster 15
+口径一致（其 1 差形只计 rosetta 一份）。locals 总数
+34127→31572（-7.5%）；同 payload 口径语料 wasm 字节
+1966479→1925589 中合并本身 -2290B 量级（payload 计数每模块
+约 +11B，相对 cluster 18 净 +21750B，已披露）；bench_loop/fib
+体积不变、运行同级，964 -24B 运行同级。test_wasm 143/143；
+Chrome for Testing 159.0.8154.112 真机 bench_loop/964
+BROWSER_OK 输出逐字。
