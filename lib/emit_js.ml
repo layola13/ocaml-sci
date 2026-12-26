@@ -32524,22 +32524,28 @@ let helper_rename2 =
   | Some "0" -> false
   | _ -> true
 
-(* [__bigret] body alias (js68 audit, A/B default off;
-   SA_JS_BIGRET_ALIAS=1 enables): the js45 frequent-helper
-   alias takes only the top-10 [__*] by saving, leaving
-   [__bigret] (52 body sites on the js67 connect
-   3,600,315 B, saving 312 B) unaliased.  Aliasing it to
-   [$J] (const def prepended, runtime definition
-   untouched; [$J] chosen by text sim over the unused
-   [$<letter>] pool, brotli11 -129 B vs -107 B for [$Q])
-   measures raw -299 B / gzip9 -5 B / brotli11 -129 B,
-   three口径-negative.  Same code-region / dynamic-surface
-   guards as the js45 alias pass; skipped if [$J] is
-   already used or [__bigret] was already renamed. *)
+(* [__bigret] body alias (js68 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 default/bigret;
+   SA_JS_BIGRET_ALIAS=0 disables): the js45
+   frequent-helper alias takes only the top-10 [__*] by
+   saving, leaving [__bigret] (52 body sites on the js67
+   connect 3,600,315 B, saving 312 B) unaliased.
+   Aliasing it to [$J] (const def prepended, runtime
+   definition untouched; [$J] chosen by text sim over
+   the unused [$<letter>] pool) measures connect
+   3,600,315 -> 3,600,021 B, raw -294 B / gzip9 -8 B /
+   brotli11 -239 B, three口径-negative.  Same code-region
+   / dynamic-surface guards as the js45 alias pass;
+   skipped if [$J] is already used or [__bigret] was
+   already renamed.  Rejected in same audit: [__bxor] /
+   [__srem64] / [__sdiv64] / [__dv] / [__num] / [__mem]
+   renames brotli11-positive, get/setBigInt64 bind
+   gzip9+brotli11-positive. *)
 let bigret_alias =
   match Sys.getenv_opt "SA_JS_BIGRET_ALIAS" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let alias_rename_body body =
   if
