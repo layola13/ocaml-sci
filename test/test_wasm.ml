@@ -2343,5 +2343,57 @@ L_ENTRY:
     ^ "    s = add a, d\n    return s\n" in
   check_run "const dedup utf8 suffix shares tail" suffix_src
     "console.log(e.f().toString())" "110";
+  (* Cluster 21: peephole identities -- loop break fallthrough,
+     const-identity binops, same-slot self ops, wrap/extend
+     roundtrip; results must be unchanged. *)
+  check_run "peephole loop break value" {|
+@main() -> i32:
+L_ENTRY:
+    i = add 0, 0
+    s = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 10
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    s = add s, i
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !done
+    r = trunc s as i32
+    return r
+|} "console.log(e.main())" "45";
+  check_run "peephole const identity chain" {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    a = add x, 0
+    b = sub a, 0
+    c = or b, 0
+    d = xor c, 0
+    e = and d, -1
+    g = shl e, 0
+    return g
+|} "console.log(e.f(42n).toString())" "42";
+  check_run "peephole self sub eq" {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    d = sub x, x
+    q = eq x, x
+    q64 = zext q as i64
+    r = add d, q64
+    s = add r, 41
+    return s
+|} "console.log(e.f(123456789n).toString())" "42";
+  check_run "peephole wrap extend roundtrip" {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    t = trunc x as i32
+    z = zext t as i64
+    s = trunc z as i32
+    w = zext s as i64
+    return w
+|} "console.log(e.f(4294967295n).toString())" "4294967295";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
