@@ -47627,7 +47627,7 @@ L_PARENT:
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
-  (* residual7 stub pins (2026-12-22; oc1+od1+oe1+of1 mirrored 41, 168 left): the ruled
+  (* residual7 stub pins (2026-12-22; oc1+od1+oe1+of1+og1 mirrored 55, 154 left): the ruled
      not-mirrored names (tls/ssh/quic/http3/dtls/http2/ws/db/
      ts/keyring) stay weak stubs; the runtime strong symbol is
      the ruled route.  hybrid_strong_override above covers a
