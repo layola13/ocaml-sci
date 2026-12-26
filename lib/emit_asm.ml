@@ -2582,7 +2582,21 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
             else if op_is_compare op then I1
             else if op_is_conversion op then
               (match target_ty with Some t -> t | None -> value_ty_of a)
-            else value_ty_of a)
+            else
+              (* Arithmetic is 64-bit wide: never inherit a narrow lhs
+                 type.  A u8 load shifted left holds 9 bits; tagging
+                 the result u8 made a later lshr mask to 255 and drop
+                 the overflow bit (komodo 71754).  Unsigned widens to
+                 u64 (keeps udiv/ult/shr unsigned), else i64.
+                 (cold37: widening folded in from the deleted second
+                 prescan match; its input was this same value_ty_of a
+                 written just before, so the result is identical.) *)
+              (match value_ty_of a with
+               | U8 | U16 | U32 | U64 -> U64
+               | F32 -> F32
+               | F64 -> F64
+               | Ptr -> Ptr
+               | _ -> I64))
      | Ptr_add { dst; base; off; _ } ->
          let di = bump_def_info dst in use base; usev off; di.ty <- Ptr
      | Try_op { dst; src; _ } ->
@@ -2599,11 +2613,12 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
      | Rdtsc dst -> bump_def dst
      | Cmpxchg { dst; ok; base; expected; new_value; ty; _ } ->
          let di = bump_def_info dst in
-         (match ok with
-          | Some o -> let oi = bump_def_info o in oi.ty <- I1
-          | None -> ());
+         let oi = Option.map bump_def_info ok in
          use base; usev expected; usev new_value;
-         di.ty <- (match ty with Some t -> t | None -> U64)
+         di.ty <- (match ty with Some t -> t | None -> U64);
+         (* ok written last: dst = ok keeps I1, as the deleted
+            second prescan match left it (cold37) *)
+         Option.iter (fun oi -> oi.ty <- I1) oi
      | Call { dst; func; args; _ } ->
          (match dst with
           | Some d ->
@@ -2644,67 +2659,6 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
      | Jmp l -> mark_target l
      | Release _ | Move_inst _ | Label _ | Fence _
      | Early_return | Return None | Native _ -> ());
-    match inst.body with
-    | Alloc { dst; _ } -> set_ty dst Ptr
-    | Load { dst; ty; _ } -> set_ty dst ty
-    | Atomic_load { dst; ty; _ } -> set_ty dst ty
-    | Cmpxchg { dst; ok; ty; _ } ->
-        set_ty dst (match ty with Some t -> t | None -> U64);
-        (match ok with Some o -> set_ty o I1 | None -> ())
-    | Atomic_rmw { dst; ty; _ } ->
-        set_ty dst (match ty with Some t -> t | None -> U64)
-    | Borrow { dst; src; _ } ->
-        set_ty dst (if const_label_opt src <> None then Ptr else ty_of_reg src)
-    | Assign { dst; src } ->
-        if not (info_of dst).hinted
-        then set_ty dst (value_ty_of src)
-    | Op { dst; op; a; target_ty; _ } ->
-        let rt =
-          if op_is_float op && not (op_is_compare op) then
-            (match op with
-             | Op_fptrunc -> F32
-             | Op_fpext -> F64
-             | Op_sitofp | Op_uitofp ->
-                 (match target_ty with Some t -> t | None -> F64)
-             | Op_fptosi -> I64
-             | Op_bitcast -> (match target_ty with Some t -> t | None -> value_ty_of a)
-             | _ -> F64)
-          else if op_is_compare op then I1
-          else if op_is_conversion op then
-            (match target_ty with Some t -> t | None -> value_ty_of a)
-          else
-            (* Arithmetic is 64-bit wide: never inherit a narrow lhs
-               type.  A u8 load shifted left holds 9 bits; tagging
-               the result u8 made a later lshr mask to 255 and drop
-               the overflow bit (komodo 71754).  Unsigned widens to
-               u64 (keeps udiv/ult/shr unsigned), else i64. *)
-            (match value_ty_of a with
-             | U8 | U16 | U32 | U64 -> U64
-             | F32 -> F32
-             | F64 -> F64
-             | Ptr -> Ptr
-             | _ -> I64)
-        in
-        set_ty dst rt
-    | Ptr_add { dst; _ } -> set_ty dst Ptr
-    | Call { dst = Some d; func; _ } ->
-        let (fallible, ret_ty, _label, _preserve) = callee_info func in
-        set_ty d ret_ty;
-        if fallible then begin
-          Hashtbl.replace (fallible_payload_tbl ()) d ret_ty;
-          status_cands := d :: !status_cands
-        end
-    | Call_indirect { dst = Some d; _ } -> set_ty d I64
-    | Try_op { dst; src; _ } ->
-        set_ty dst
-          (match !fallible_payload with
-           | Some t ->
-               (match Hashtbl.find_opt t src with
-                | Some t -> t | None -> I64)
-           | None -> I64)
-    | Raw_cast { dst; _ } | Assume_safe { dst; _ } | Assume_borrow { dst; _ } ->
-        set_ty dst Ptr
-    | _ -> ()
   done;
   List.iter
     (fun d -> alloc_slot (status_slot_name d))
