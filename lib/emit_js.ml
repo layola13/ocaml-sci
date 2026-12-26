@@ -30688,8 +30688,10 @@ let compact_body =
 
 let arg_sep = if compact_body then "," else ", "
 
-(* Inline single-use branch conditions (startup parse/size, A/B
-   opt-in SA_JS_INLINE_COND=1, default off): ternary branch
+(* Inline single-use branch conditions (startup parse/size,
+   default on since 2026-12-26 per muse DM 97741 after
+   harness 24/24 default/on/both-on; SA_JS_INLINE_COND=0
+   disables): ternary branch
    census on connect (2026-12-26, compact body): 34,071
    [$p=c?A:B;break;] = 557,579 B, of which 22,914 are the
    exn-check shape [$p=c?0:B] and 33,981 are immediately
@@ -30702,8 +30704,8 @@ let arg_sep = if compact_body then "," else ", "
    arithmetic forms ([$p=B*!c], [$p=A+!c]) were measured and
    rejected: -32,697 B raw but +17,367 B gzip9 / +1,793 B
    brotli11 on connect, because the repeated [?0:] pattern
-   compresses better than the varied arithmetic.  Default
-   output is byte-identical.
+   compresses better than the varied arithmetic.
+   SA_JS_INLINE_COND=0 restores the old form.
    Invariant (BEAR review 2026-12-26): eligibility requires
    the defining instruction to be *immediately* before the
    branch terminator in the same block, the register's sole
@@ -30720,11 +30722,13 @@ let arg_sep = if compact_body then "," else ", "
    positive-control probe in js40-fallthrough pins this. *)
 let inline_cond =
   match Sys.getenv_opt "SA_JS_INLINE_COND" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
-(* Fallthrough case merging (startup parse/size, A/B opt-in
-   SA_JS_FALLTHROUGH=1, default off; requires compact body):
+(* Fallthrough case merging (startup parse/size, default on
+   since 2026-12-26 per muse DM 97741 after harness 24/24
+   default/on/both-on; SA_JS_FALLTHROUGH=0 disables;
+   requires compact body):
    case/break census on connect (2026-12-26, compact+prune
    default, 4,430,973 B): 48,328 [case+N:] labels = 368,988 B
    and 35,659 [break;] = 213,954 B, 582,942 B together.
@@ -30743,13 +30747,15 @@ let inline_cond =
    gzip9 -78,373 B, brotli11 -45,988 B, labels
    48,328 -> 14,654, harness 24/24 both modes and stacked
    with SA_JS_INLINE_COND=1 connect 4,065,515 B 24/24).
-   Default output is byte-identical. *)
+   Default output is byte-identical to that stacked form;
+   SA_JS_FALLTHROUGH=0 (with inline also 0) restores
+   4,430,973 B. *)
 let fallthrough_body =
   compact_body
   &&
   match Sys.getenv_opt "SA_JS_FALLTHROUGH" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let join_body body =
   let n = String.length body in
