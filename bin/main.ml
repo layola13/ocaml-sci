@@ -10,7 +10,8 @@
      sa build-js <file.sa> [-o out.mjs] [--format esm|cjs]
      sa build-ll <file.sa> [-o out.ll]        LLVM IR text (scalar subset)
      sa build-wasm <file.sa> [-o out.wasm]    WebAssembly binary (subset)
-     sa build-c <file.sa> [-o out.c]          C99 source (scalar/ptr subset)
+     sa build-c <file.sa> [-o out.c] [--shrink]  C99 source (scalar/ptr subset;
+     --shrink drops unreachable static runtime chunks, opt-in)
      sa layout --name N --fields a:u32,b:f64 [--format text|json] [--target 64]
      sa explain <trap-code-or-name>
      sa test <file.sa> [--list] [--filter sub]
@@ -31,7 +32,7 @@ let usage =
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
-  \  build-c <file.sa> [-o out.c]             C99 source\n\
+  \  build-c <file.sa> [-o out.c] [--shrink]  C99 source\n\
   \  test <file.sa> [--list] [--filter SUB]   run @test functions\n\
   \  layout --name N --fields a:u32,b:f64     struct layout as #def dict\n\
   \  explain <code-or-name>                    explain a trap code\n\
@@ -116,6 +117,7 @@ let split_options args =
         value_opts := ("gas", v) :: !value_opts; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
+    | "--shrink" :: rest -> flags := "shrink" :: !flags; go rest
     | x :: rest -> pos := x :: !pos; go rest
   in
   go args;
@@ -233,7 +235,7 @@ let do_build_wasm opts pos =
      exit 1);
   0
 
-let do_build_c opts pos =
+let do_build_c opts flags pos =
   let path = file_arg pos "build-c" in
   let (m, _gas) = load_and_verify path in
   let out =
@@ -241,7 +243,9 @@ let do_build_c opts pos =
     | Some o -> o
     | None -> replace_extension path ".c"
   in
-  (try write_file out (Emit_c.emit_c m)
+  (try
+     write_file out
+       (Emit_c.emit_c_opt ~shrink:(List.mem "shrink" flags) m)
    with Emit_c.Emit_error msg ->
      Printf.eprintf "error: build-c: %s\n%!" msg;
      exit 1);
@@ -402,7 +406,7 @@ let run argv =
        | "build-js" -> do_build_js opts pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos
-       | "build-c" -> do_build_c opts pos
+       | "build-c" -> do_build_c opts flags pos
        | "sab-disasm" | "sab" -> do_sab_disasm opts pos
        | "layout" -> do_layout opts pos
        | "explain" -> do_explain pos

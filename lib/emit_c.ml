@@ -4625,7 +4625,7 @@ let ruled_stub_name name =
     (fun prefix -> String.starts_with ~prefix name)
     ruled_stub_prefixes
 
-let emit_c (m : module_) : string =
+let emit_c_full (m : module_) : string =
   (* synthesize declarations for called-but-undeclared sys intrinsics *)
   let m =
     let called = ref [] in
@@ -53589,3 +53589,436 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        emit "}"
    | None -> ());
   Buffer.contents buf
+
+(* Segment76 emit_c shrink (muse 97687, opt-in, default
+   off): product-level export-root closure over the
+   generated C, the shrink_wasmir shape from the
+   MoonBit study notes.  The generated text is split
+   into top-level chunks (preprocessor lines, function
+   definitions, globals, prototypes, typedef/struct/
+   enum/extern declarations); references are the
+   identifiers in a chunk with comments and string/
+   char literals stripped, so prose never keeps a
+   helper alive.  Roots are [main], SA_WEAK /
+   SA_CORE_LINK / non-static definitions (the weak
+   override surface is link-visible), constructor
+   functions, every preprocessor/typedef/struct/enum/
+   extern chunk (a #define body's identifiers are root
+   references, covering macro expansion), plus
+   [extra_roots] from the module (@export definitions,
+   or every definition when there is no @main, the
+   library form).  Only unreachable static function
+   definitions, static globals and static prototypes
+   are dropped; the output is a subsequence of the
+   full text, byte-identical apart from the dropped
+   chunks.  Identifier collisions (a local or field
+   named like a helper) only keep more, never less;
+   a chunk whose defined name cannot be extracted
+   cleanly is kept as a root.  Default emission does
+   not run this pass at all. *)
+
+type shrink_chunk = {
+  sc_start : int;
+  sc_stop : int;
+  sc_names : string list;
+  sc_droppable : bool;
+  sc_root : bool;
+  sc_refs : string list;
+}
+
+let shrink_c ~extra_roots (text : string) : string =
+  let n = String.length text in
+  (* strip comments and string/char literals, preserving
+     length and newlines, for reference analysis *)
+  let clean_b = Bytes.of_string text in
+  let blank i j =
+    for k = i to j - 1 do
+      if Bytes.get clean_b k <> '\n' then Bytes.set clean_b k ' '
+    done
+  in
+  let rec strip i =
+    if i < n then
+      if i + 1 < n && text.[i] = '/' && text.[i + 1] = '*' then begin
+        let rec find j =
+          if j + 1 >= n then n
+          else if text.[j] = '*' && text.[j + 1] = '/' then j + 2
+          else find (j + 1)
+        in
+        let j = find (i + 2) in
+        blank i j;
+        strip j
+      end
+      else if i + 1 < n && text.[i] = '/' && text.[i + 1] = '/' then begin
+        let rec find j =
+          if j >= n || text.[j] = '\n' then j else find (j + 1)
+        in
+        let j = find i in
+        blank i j;
+        strip j
+      end
+      else if text.[i] = '"' || text.[i] = '\'' then begin
+        let q = text.[i] in
+        let rec find j =
+          if j >= n then n
+          else if text.[j] = '\\' then find (j + 2)
+          else if text.[j] = q then j + 1
+          else find (j + 1)
+        in
+        let j = find (i + 1) in
+        blank i j;
+        strip j
+      end
+      else strip (i + 1)
+  in
+  strip 0;
+  let clean = Bytes.to_string clean_b in
+  let is_id_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+  in
+  let is_id c = is_id_start c || (c >= '0' && c <= '9') in
+  let idents_of lo hi =
+    let acc = ref [] in
+    let i = ref lo in
+    while !i < hi do
+      if is_id_start clean.[!i] then begin
+        let j = ref (!i + 1) in
+        while !j < hi && is_id clean.[!j] do
+          incr j
+        done;
+        acc := String.sub clean !i (!j - !i) :: !acc;
+        i := !j
+      end
+      else incr i
+    done;
+    List.rev !acc
+  in
+  let find_char lo hi ch =
+    let rec go i =
+      if i >= hi then None else if clean.[i] = ch then Some i else go (i + 1)
+    in
+    go lo
+  in
+  (* split into top-level chunks: (start, stop, is_pp,
+     terminated) where terminated means the chunk ended
+     at its own ';' or closing '}' rather than at a
+     preprocessor line or EOF (a split declaration
+     fragment is never droppable) *)
+  let raw = ref [] in
+  let i = ref 0 in
+  while !i < n do
+    let j = ref !i in
+    while !j < n
+          && (clean.[!j] = ' ' || clean.[!j] = '\t'
+              || clean.[!j] = '\r' || clean.[!j] = '\n')
+    do
+      incr j
+    done;
+    if !j >= n then begin
+      if !i < n then raw := (!i, n, false, false) :: !raw;
+      i := n
+    end
+    else if text.[!j] = '#' && (!j = 0 || text.[!j - 1] = '\n') then begin
+      let k = ref !j in
+      let rec line () =
+        match find_char !k n '\n' with
+        | None -> k := n
+        | Some e ->
+            if e > !j && text.[e - 1] = '\\' then begin
+              k := e + 1;
+              line ()
+            end
+            else k := e + 1
+      in
+      line ();
+      raw := (!i, !k, true, true) :: !raw;
+      i := !k
+    end
+    else begin
+      let depth = ref 0 in
+      let seen_brace = ref false in
+      let eq_before = ref false in
+      let paren_before = ref false in
+      let k = ref !j in
+      let terminated = ref false in
+      let stop = ref false in
+      while not !stop && !k < n do
+        let c = clean.[!k] in
+        if c = '#' && !depth = 0 && (!k = 0 || clean.[!k - 1] = '\n')
+        then stop := true
+        else begin
+          if c = '=' && !depth = 0 && not !seen_brace then
+            eq_before := true;
+          if c = '(' && !depth = 0 && not !seen_brace then
+            paren_before := true;
+          if c = '{' then begin
+            if !depth = 0 then seen_brace := true;
+            incr depth;
+            incr k
+          end
+          else if c = '}' then begin
+            decr depth;
+            incr k;
+            if !depth = 0 then begin
+              let first =
+                match idents_of !j !k with x :: _ -> x | [] -> ""
+              in
+              let is_type =
+                List.mem first [ "struct"; "union"; "enum"; "typedef" ]
+              in
+              if (not !eq_before) && (not is_type) && !paren_before
+              then begin
+                terminated := true;
+                stop := true
+              end
+            end
+            else if !depth < 0 then begin
+              terminated := true;
+              stop := true
+            end
+          end
+          else if c = ';' && !depth = 0 then begin
+            incr k;
+            terminated := true;
+            stop := true
+          end
+          else incr k
+        end
+      done;
+      raw := (!i, !k, false, !terminated) :: !raw;
+      i := !k
+    end
+  done;
+  let raw = List.rev !raw in
+  let type_words =
+    [ "static"; "const"; "unsigned"; "signed"; "volatile"; "SA_UNUSED";
+      "SA_WEAK"; "SA_CORE_LINK"; "SA_INLINE"; "struct"; "enum"; "union";
+      "void"; "char"; "short"; "int"; "long"; "float"; "double";
+      "_Thread_local"; "__thread"; "extern"; "typedef"; "inline";
+      "size_t"; "uint8_t"; "uint16_t"; "uint32_t"; "uint64_t";
+      "int8_t"; "int16_t"; "int32_t"; "int64_t"; "uintptr_t";
+      "intptr_t"; "bool"; "_Bool" ]
+  in
+  (* declarator name of one comma-separated part [lo,hi):
+     function-pointer declarator first,
+     then prototype, then array, else the
+     last non-type identifier before any top-level [=] *)
+  let declarator_name lo hi =
+    let rec find_fnptr i =
+      if i + 1 >= hi then None
+      else if clean.[i] = '(' && clean.[i + 1] = '*' then
+        match find_char i hi ')' with
+        | Some close ->
+            let cand =
+              List.filter
+                (fun x -> not (List.mem x type_words))
+                (idents_of i close)
+            in
+            (match List.rev cand with x :: _ -> Some x | [] -> None)
+        | None -> None
+      else find_fnptr (i + 1)
+    in
+    match find_fnptr lo with
+    | Some _ as r -> r
+    | None ->
+        let eq =
+          let rec go i depth =
+            if i >= hi then hi
+            else
+              match clean.[i] with
+              | '(' | '[' | '{' -> go (i + 1) (depth + 1)
+              | ')' | ']' | '}' -> go (i + 1) (depth - 1)
+              | '=' when depth = 0 -> i
+              | _ -> go (i + 1) depth
+          in
+          go lo 0
+        in
+        (match find_char lo eq '(' with
+         | Some p ->
+             let cand =
+               List.filter
+                 (fun x -> not (List.mem x type_words))
+                 (idents_of lo p)
+             in
+             (match List.rev cand with x :: _ -> Some x | [] -> None)
+         | None ->
+             let cand =
+               List.filter
+                 (fun x -> not (List.mem x type_words))
+                 (idents_of lo eq)
+             in
+             (match List.rev cand with x :: _ -> Some x | [] -> None))
+  in
+  let classify (start, stop, is_pp, terminated) =
+    let ids = idents_of start stop in
+    let base =
+      { sc_start = start; sc_stop = stop; sc_names = [];
+        sc_droppable = false; sc_root = true; sc_refs = ids }
+    in
+    if is_pp then begin
+      (* only a #define body's identifiers can reference
+         helpers, via macro expansion at use sites *)
+      let trimmed =
+        let rec go i =
+          if i < stop && (clean.[i] = ' ' || clean.[i] = '\t'
+                          || clean.[i] = '\n' || clean.[i] = '\r'
+                          || clean.[i] = '#')
+          then go (i + 1)
+          else i
+        in
+        go start
+      in
+      match idents_of trimmed stop with
+      | "define" :: macro :: _ ->
+          { base with
+            sc_refs = List.filter (fun x -> x <> macro) ids }
+      | _ -> { base with sc_refs = [] }
+    end
+    else if not terminated then base
+    else
+      match ids with
+      | [] -> { base with sc_refs = [] }
+      | first :: _ ->
+          let brace = find_char start stop '{' in
+          let head_hi = match brace with Some b -> b | None -> stop in
+          let head_ids = idents_of start head_hi in
+          let is_func_def =
+            brace <> None
+            && find_char start head_hi '=' = None
+            && find_char start head_hi '(' <> None
+            && not (List.mem first [ "struct"; "union"; "enum";
+                                     "typedef" ])
+          in
+          if is_func_def then begin
+            let paren =
+              match find_char start head_hi '(' with
+              | Some p -> p
+              | None -> head_hi
+            in
+            let cand =
+              List.filter
+                (fun x -> not (List.mem x type_words))
+                (idents_of start paren)
+            in
+            match List.rev cand with
+            | [] -> base
+            | name :: _ ->
+                let root =
+                  List.mem "constructor" head_ids
+                  || List.mem "SA_WEAK" head_ids
+                  || List.mem "SA_CORE_LINK" head_ids
+                  || not (List.mem "static" head_ids)
+                in
+                { base with sc_names = [ name ];
+                            sc_droppable = not root; sc_root = root }
+          end
+          else if List.mem first [ "typedef"; "struct"; "union";
+                                   "enum"; "extern" ]
+          then base
+          else if
+            (* static within the first three identifiers:
+               [static SA_UNUSED x], [static const x],
+               [static _Thread_local x] *)
+            let rec first3 k = function
+              | [] -> false
+              | x :: r -> x = "static" || (k < 3 && first3 (k + 1) r)
+            in
+            first3 1 ids
+          then begin
+            (* split declarators at top-level commas *)
+            let parts = ref [] in
+            let depth = ref 0 in
+            let part_start = ref start in
+            for k = start to stop - 1 do
+              match clean.[k] with
+              | '(' | '[' | '{' -> incr depth
+              | ')' | ']' | '}' -> decr depth
+              | ',' when !depth = 0 ->
+                  parts := (!part_start, k) :: !parts;
+                  part_start := k + 1
+              | _ -> ()
+            done;
+            parts := (!part_start, stop) :: !parts;
+            let names =
+              List.filter_map
+                (fun (lo, hi) -> declarator_name lo hi)
+                (List.rev !parts)
+            in
+            if names = [] then base
+            else
+              { base with sc_names = names; sc_droppable = true;
+                          sc_root = false }
+          end
+          else base
+  in
+  let chunks = Array.of_list (List.map classify raw) in
+  let by_name : (string, int list) Hashtbl.t = Hashtbl.create 1024 in
+  Array.iteri
+    (fun idx c ->
+       List.iter
+         (fun nm ->
+            let prev =
+              match Hashtbl.find_opt by_name nm with
+              | Some l -> l
+              | None -> []
+            in
+            Hashtbl.replace by_name nm (idx :: prev))
+         c.sc_names)
+    chunks;
+  let reachable = Array.make (Array.length chunks) false in
+  let work = ref [] in
+  let mark idx =
+    if not reachable.(idx) then begin
+      reachable.(idx) <- true;
+      work := idx :: !work
+    end
+  in
+  Array.iteri (fun idx c -> if c.sc_root then mark idx) chunks;
+  List.iter
+    (fun nm ->
+       match Hashtbl.find_opt by_name nm with
+       | Some idxs -> List.iter mark idxs
+       | None -> ())
+    extra_roots;
+  let rec drain () =
+    match !work with
+    | [] -> ()
+    | idx :: rest ->
+        work := rest;
+        List.iter
+          (fun ref_name ->
+             match Hashtbl.find_opt by_name ref_name with
+             | Some idxs -> List.iter mark idxs
+             | None -> ())
+          chunks.(idx).sc_refs;
+        drain ()
+  in
+  drain ();
+  let buf = Buffer.create n in
+  Array.iteri
+    (fun idx c ->
+       if (not c.sc_droppable) || reachable.(idx) then
+         Buffer.add_substring buf text c.sc_start
+           (c.sc_stop - c.sc_start))
+    chunks;
+  Buffer.contents buf
+
+let emit_c (m : module_) : string = emit_c_full m
+
+let emit_c_opt ~shrink (m : module_) : string =
+  let text = emit_c_full m in
+  if not shrink then text
+  else begin
+    let defined =
+      List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
+    in
+    let has_main = List.exists (fun s -> s.fname = "main") defined in
+    let extra_roots =
+      List.filter_map
+        (fun s ->
+           if (not has_main) || s.fkind = Exported then
+             Some (fn_name s)
+           else None)
+        defined
+    in
+    shrink_c ~extra_roots text
+  end

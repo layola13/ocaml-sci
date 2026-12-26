@@ -227645,6 +227645,228 @@ L_E:
 |} in
   run_case "r18 l5 store null c" r18_l5_store_src 1 ""
 
+;
+  (* shrink76 (97687): emit_c opt-in shrink pins.
+     Default off is byte-identical; opt-in drops only
+     unreachable static chunks (export-root closure),
+     weak/core/constructor/export roots stay, and the
+     shrunk C compiles and runs identically. *)
+  let shrink76_load src =
+    let m = Compile.load_source ~filename:"<shrink76>" src in
+    ignore (Compile.verify m);
+    m
+  in
+  let shrink76_run name src =
+    let m = shrink76_load src in
+    let cpath = Filename.concat dir (name ^ ".c") in
+    let bpath = Filename.concat dir (name ^ ".bin") in
+    let oc = open_out cpath in
+    output_string oc (Emit_c.emit_c_opt ~shrink:true m);
+    close_out oc;
+    let build =
+      Sys.command
+        (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.err"
+           (Filename.quote bpath) (Filename.quote cpath)
+           (Filename.quote cpath))
+    in
+    if build <> 0 then (-1, "cc failed")
+    else begin
+      let ic = Unix.open_process_in (Filename.quote bpath ^ " 2>/dev/null") in
+      let buf = Buffer.create 64 in
+      (try
+         while true do
+           Buffer.add_channel buf ic 128
+         done
+       with End_of_file -> ());
+      let status = Unix.close_process_in ic in
+      let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+      (code, Buffer.contents buf)
+    end
+  in
+  let shrink76_hello =
+    {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const HELLO_MSG = utf8:"hello, saasm\n"
+@main() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&HELLO_MSG, 13)
+    return 0
+|}
+  in
+  check "shrink76 default_off_byte_eq"
+    (let m = shrink76_load shrink76_hello in
+     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:false m);
+  check "shrink76 hello_bytes_down"
+    (let m = shrink76_load shrink76_hello in
+     let full = Emit_c.emit_c m in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     String.length shrunk * 4 < String.length full * 3
+     && not (Util.contains shrunk "sa_cx_out_begin")
+     && Util.contains shrunk "sa_print_bytes"
+     && Util.contains shrunk "int main");
+  check "shrink76 hello_run_eq"
+    (shrink76_run "shrink76_hello" shrink76_hello
+     = (0, "hello, saasm\n"));
+  check "shrink76 pure_bytes_down_run"
+    (let src =
+       {|@main() -> i32:
+L_ENTRY:
+    s = add 40, 2
+    ok = eq s, 42
+    !s
+    br ok -> L_OK, L_ERR
+L_OK:
+    !ok
+    return 0
+L_ERR:
+    !ok
+    return 1
+|}
+     in
+     let m = shrink76_load src in
+     String.length (Emit_c.emit_c_opt ~shrink:true m) * 20
+     < String.length (Emit_c.emit_c m) * 11
+     && shrink76_run "shrink76_pure" src = (0, ""));
+  check "shrink76 std_bytes_down_run"
+    (let src =
+       {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_std_println(&msg: ptr, len: u64) -> i32!
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(^buffer: u64) -> i32
+@const HI_MSG = utf8:"hi"
+@main() -> i32:
+L_E:
+    s = call @sa_std_println(&HI_MSG, 2)
+    v = ? s
+    !s
+    !v
+    h = call @sa_fmt_i64(42, 10)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    call @sa_print_bytes(&d, n)
+    !d
+    f = call @sa_fmt_buffer_free(^h)
+    !f
+    ok = eq n, 2
+    !n
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 0
+L_N:
+    !ok
+    return 1
+|}
+     in
+     let m = shrink76_load src in
+     String.length (Emit_c.emit_c_opt ~shrink:true m)
+     < String.length (Emit_c.emit_c m)
+     && shrink76_run "shrink76_std" src = (0, "hi\n42"));
+  check "shrink76 empty_run"
+    (let src =
+       {|@main() -> i32:
+L_ENTRY:
+    return 0
+|}
+     in
+     let m = shrink76_load src in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     not (Util.contains shrunk "sa_panic_user")
+     && shrink76_run "shrink76_empty" src = (0, ""));
+  check "shrink76 exportonly_keeps_export"
+    (let src =
+       {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const HI_MSG = utf8:"hi\n"
+@export greet() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&HI_MSG, 3)
+    return 7
+@helper() -> i32:
+L_ENTRY:
+    return 1
+|}
+     in
+     let m = shrink76_load src in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     Util.contains shrunk "sa_greet"
+     && Util.contains shrunk "sa_helper"
+     && Util.contains shrunk "sa_const_HI_MSG"
+     && String.length shrunk < String.length (Emit_c.emit_c m));
+  check "shrink76 weak_core_root_kept"
+    (let src =
+       {|@extern sa_std_println(&msg: ptr, len: u64) -> i32!
+@extern sa_std_http2_supported(&out: ptr) -> i32
+@const HI_MSG = utf8:"hi"
+@main() -> i32:
+L_ENTRY:
+    return 0
+|}
+     in
+     let m = shrink76_load src in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     Util.contains shrunk "SA_CORE_LINK"
+     && Util.contains shrunk "sa_std_println"
+     && Util.contains shrunk "SA_WEAK"
+     && Util.contains shrunk "sa_std_http2_supported");
+  check "shrink76 constructor_kept"
+    (let src =
+       {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const BIG = repeat:5000 of 'A'
+@const OK_MSG = utf8:"ok\n"
+@main() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+|}
+     in
+     let m = shrink76_load src in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     Util.contains shrunk "sa_const_ctor"
+     && Util.contains shrunk "sa_const_fill"
+     && shrink76_run "shrink76_ctor" src = (0, "ok\n"));
+  check "shrink76 vtable_fnptr_kept"
+    (let src =
+       {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const OK_MSG = utf8:"ok\n"
+@const VT = vtable { call = @dbl }
+@dbl(&self: ptr) -> i64:
+L_E:
+    v = load self+0 as i64
+    r = add v, v
+    !v
+    !self
+    return r
+@main() -> i32:
+L_E:
+    slot = alloc 16
+    store slot+0, 21 as i64
+    store slot+8, &VT as ptr
+    fnp = load slot+8 as ptr
+    fn = load fnp+0 as ptr
+    cellp = ptr_add slot, 0
+    v = call_indirect fn(&cellp)
+    ok = eq v, 42
+    !fn
+    !fnp
+    !cellp
+    !v
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|}
+     in
+     let m = shrink76_load src in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     Util.contains shrunk "sa_dbl"
+     && Util.contains shrunk "sa_const_VT"
+     && shrink76_run "shrink76_vtable" src = (0, "ok\n"))
 
 let () =
   test_emit_c ();
