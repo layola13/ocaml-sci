@@ -1,0 +1,42 @@
+name: sla-full-test
+
+# Full test_sla + defcache suite runs here (GitHub Actions), not on the
+# local box: local verification is bisection/subset only
+# (user ruling 2026-12-26).
+on:
+  push:
+    branches: [xiaomao-sla]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sla-full-test-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OCaml + dune (apt, Ubuntu 24.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ocaml ocaml-dune gcc libc6-dev
+          ocaml -version
+          dune --version
+          gcc --version | head -1
+
+      - name: Build test executables
+        run: dune build test/test_sla.exe test/sla_def_cache_test.exe
+
+      - name: test_sla (full)
+        timeout-minutes: 15
+        run: ./_build/default/test/test_sla.exe
+
+      - name: sla_def_cache_test (full)
+        timeout-minutes: 10
+        run: ./_build/default/test/sla_def_cache_test.exe
