@@ -227646,8 +227646,10 @@ L_E:
   run_case "r18 l5 store null c" r18_l5_store_src 1 ""
 
 ;
-  (* shrink76 (97687): emit_c opt-in shrink pins.
-     Default off is byte-identical; opt-in drops only
+  (* shrink76 (97687) + shrink77 (97813): emit_c shrink
+     pins.  Shrink is on by default since segment77;
+     the =0 escape is byte-identical to the unshrunk
+     text; shrink drops only
      unreachable static chunks (export-root closure),
      weak/core/constructor/export roots stay, and the
      shrunk C compiles and runs identically. *)
@@ -227692,12 +227694,12 @@ L_ENTRY:
     return 0
 |}
   in
-  check "shrink76 default_off_byte_eq"
+  check "shrink76 escape_off_byte_eq"
     (let m = shrink76_load shrink76_hello in
-     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:false m);
+     Emit_c.emit_c_full m = Emit_c.emit_c_opt ~shrink:false m);
   check "shrink76 hello_bytes_down"
     (let m = shrink76_load shrink76_hello in
-     let full = Emit_c.emit_c m in
+     let full = Emit_c.emit_c_opt ~shrink:false m in
      let shrunk = Emit_c.emit_c_opt ~shrink:true m in
      String.length shrunk * 4 < String.length full * 3
      && not (Util.contains shrunk "sa_cx_out_begin")
@@ -227724,7 +227726,7 @@ L_ERR:
      in
      let m = shrink76_load src in
      String.length (Emit_c.emit_c_opt ~shrink:true m) * 20
-     < String.length (Emit_c.emit_c m) * 11
+     < String.length (Emit_c.emit_c_opt ~shrink:false m) * 11
      && shrink76_run "shrink76_pure" src = (0, ""));
   check "shrink76 std_bytes_down_run"
     (let src =
@@ -227761,7 +227763,7 @@ L_N:
      in
      let m = shrink76_load src in
      String.length (Emit_c.emit_c_opt ~shrink:true m)
-     < String.length (Emit_c.emit_c m)
+     < String.length (Emit_c.emit_c_opt ~shrink:false m)
      && shrink76_run "shrink76_std" src = (0, "hi\n42"));
   check "shrink76 empty_run"
     (let src =
@@ -227792,7 +227794,8 @@ L_ENTRY:
      Util.contains shrunk "sa_greet"
      && Util.contains shrunk "sa_helper"
      && Util.contains shrunk "sa_const_HI_MSG"
-     && String.length shrunk < String.length (Emit_c.emit_c m));
+     && String.length shrunk
+        < String.length (Emit_c.emit_c_opt ~shrink:false m));
   check "shrink76 weak_core_root_kept"
     (let src =
        {|@extern sa_std_println(&msg: ptr, len: u64) -> i32!
@@ -227866,7 +227869,119 @@ L_N:
      let shrunk = Emit_c.emit_c_opt ~shrink:true m in
      Util.contains shrunk "sa_dbl"
      && Util.contains shrunk "sa_const_VT"
-     && shrink76_run "shrink76_vtable" src = (0, "ok\n"))
+     && shrink76_run "shrink76_vtable" src = (0, "ok\n"));
+  (* shrink77 (97813): shrink default on, =0 escape. *)
+  let shrink77_run_default name src =
+    let m = shrink76_load src in
+    let cpath = Filename.concat dir (name ^ ".c") in
+    let bpath = Filename.concat dir (name ^ ".bin") in
+    let oc = open_out cpath in
+    output_string oc (Emit_c.emit_c m);
+    close_out oc;
+    let build =
+      Sys.command
+        (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.err"
+           (Filename.quote bpath) (Filename.quote cpath)
+           (Filename.quote cpath))
+    in
+    if build <> 0 then (-1, "cc failed")
+    else begin
+      let ic = Unix.open_process_in (Filename.quote bpath ^ " 2>/dev/null") in
+      let buf = Buffer.create 64 in
+      (try
+         while true do
+           Buffer.add_channel buf ic 128
+         done
+       with End_of_file -> ());
+      let status = Unix.close_process_in ic in
+      let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+      (code, Buffer.contents buf)
+    end
+  in
+  check "shrink77 default_on_eq_shrink"
+    (let m = shrink76_load shrink76_hello in
+     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true m);
+  check "shrink77 default_on_bytes_down"
+    (let m = shrink76_load shrink76_hello in
+     let dflt = Emit_c.emit_c m in
+     String.length dflt * 4
+     < String.length (Emit_c.emit_c_opt ~shrink:false m) * 3
+     && not (Util.contains dflt "sa_cx_out_begin")
+     && Util.contains dflt "int main");
+  check "shrink77 env0_escape_eq_full"
+    (let m = shrink76_load shrink76_hello in
+     Unix.putenv "SA_EMIT_C_SHRINK" "0";
+     let esc = Emit_c.emit_c m in
+     Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     esc = Emit_c.emit_c_full m
+     && esc = Emit_c.emit_c_opt ~shrink:false m);
+  check "shrink77 env1_default_on"
+    (let m = shrink76_load shrink76_hello in
+     Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true m);
+  check "shrink77 explicit_opt_ignores_env0"
+    (let m = shrink76_load shrink76_hello in
+     Unix.putenv "SA_EMIT_C_SHRINK" "0";
+     let on = Emit_c.emit_c_opt ~shrink:true m in
+     Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     on = Emit_c.emit_c_opt ~shrink:true m
+     && String.length on < String.length (Emit_c.emit_c_full m));
+  check "shrink77 default_run_eq"
+    (shrink77_run_default "shrink77_hello" shrink76_hello
+     = (0, "hello, saasm\n"));
+  check "shrink77 escape_run_eq"
+    (Unix.putenv "SA_EMIT_C_SHRINK" "0";
+     let r = shrink77_run_default "shrink77_hello_esc" shrink76_hello in
+     Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     r = (0, "hello, saasm\n"));
+  check "shrink77 pure_default_eq_shrink"
+    (let src =
+       {|@main() -> i32:
+L_ENTRY:
+    return 0
+|}
+     in
+     let m = shrink76_load src in
+     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true m
+     && String.length (Emit_c.emit_c m)
+        < String.length (Emit_c.emit_c_full m));
+  check "shrink77 paste_macro_impl_kept"
+    (let src =
+       {|@extern sa_thread_local_slot(key: i64) -> ptr
+@main() -> i32:
+L_E:
+    p = call @sa_thread_local_slot(7)
+    z = eq p, 0
+    !p
+    br z -> L_N, L_Y
+L_Y:
+    !z
+    return 0
+L_N:
+    !z
+    return 1
+|}
+     in
+     let m = shrink76_load src in
+     let dflt = Emit_c.emit_c m in
+     Util.contains dflt "sa_cx_tk_local_slot_impl"
+     && String.length dflt < String.length (Emit_c.emit_c_full m)
+     && shrink77_run_default "shrink77_paste" src = (0, ""));
+  check "shrink77 paste_wrapper_chunk_kept"
+    (let src =
+       {|@extern sa_task_detach(handle: u64) -> i32
+@main() -> i32:
+L_E:
+    r = call @sa_task_detach(0)
+    !r
+    return 0
+|}
+     in
+     let m = shrink76_load src in
+     let dflt = Emit_c.emit_c m in
+     Util.contains dflt "SA_CX_TK_WRAP1(int32_t, detach"
+     && Util.contains dflt "sa_cx_tk_detach_impl"
+     && shrink77_run_default "shrink77_detach" src = (0, ""))
 
 let () =
   test_emit_c ();
