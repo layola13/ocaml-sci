@@ -32345,6 +32345,35 @@ let bigint_alias =
   | Some "0" -> false
   | _ -> true
 
+(* BigInt alias threshold extension (js66 audit, A/B
+   default OFF; SA_JS_BIGINT_ALIAS_EXT=1 enables): the
+   js44 estimated-saving threshold (> 1000 B) leaves the
+   next-wide literal on the js65 connect (3,601,468 B)
+   unaliased -- [(288230376151711751n)] at 36 sites,
+   estimated saving 582 B.  Aliasing it to [$K3] (def
+   included, text sim) measures raw -616 B / gzip9
+   -266 B / brotli11 -3 B, three口径-negative; the next
+   literal [(360287970189639687n)] (25 sites, est. 395 B)
+   alone is brotli11 +71 B and stacking it on [$K3] is
+   +308 B, so the extension lowers the threshold only
+   to > 500 B, which admits exactly the one literal on
+   connect.  Same code-region / dynamic-surface guards
+   and TDZ argument as the js44 alias pass.  Opt-in
+   marginal retest on the js65 base: tbig brotli11 +56,
+   indexed +1,292, rt-false +161, rt-undef +637,
+   rt-math gzip9 +5/brotli11 +343, rt-process gzip9
+   +8/brotli11 +443 -- all stay opt-in per muse
+   DM98039.  Rejected sims: $S-helper arrow-expr
+   brotli11 +602, ptr-untag [$t(ptr)] extraction
+   (269 sites, existing runtime [$t]) -6,994/-158/+621,
+   [x!=0]->[x] in if-heads -2,700/-330/+660 (also NaN:
+   [NaN!=0] true vs [NaN] falsy, not sound in general),
+   [$L1]->[$e] rename -24,140/-928/+214. *)
+let bigint_alias_ext =
+  match Sys.getenv_opt "SA_JS_BIGINT_ALIAS_EXT" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Default on since 2026-12-27 (js51 retest on the js50
    connect 3,734,064 B: raw -26,311 B / gzip9 -1,061 B /
    brotli11 -226 B, three口径-negative after break-semi
@@ -32637,7 +32666,8 @@ let alias_rename_body body =
         end
         else incr j
       done;
-      (* BigInt aliases: estimated raw saving > 1000 B. *)
+      (* BigInt aliases: estimated raw saving > 1000 B
+         (> 500 B with SA_JS_BIGINT_ALIAS_EXT=1, js66). *)
       let alias_of = Hashtbl.create 16 in
       let alias_defs = Buffer.create 128 in
       if bigint_alias then begin
@@ -32648,7 +32678,9 @@ let alias_rename_body body =
                 cnt * (String.length lit + 2 - 3)
                 - (String.length lit + 12)
               in
-              if saving > 1000 then (saving, lit) :: acc else acc)
+              if saving > (if bigint_alias_ext then 500 else 1000)
+              then (saving, lit) :: acc
+              else acc)
             big_counts []
           |> List.sort (fun (a, _) (b, _) -> compare b a)
         in
