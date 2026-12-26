@@ -229460,6 +229460,229 @@ L_ENTRY:
        && Util.contains line "\"span_mismatch\":0"
        && Util.contains line "\"span_fallback\":0"
      in
+     with_report = without && reported);
+
+  (* blocklist87 (98838): the shared fs/proc/net/http/
+     term big literal (190818B, 539 pieces, bounded
+     bound relaxed by one cut) joins the standalone
+     piece groups; with core also triggered the piece
+     coverage is 539 + 25 = 564, under the same
+     exact-match guard, names/verdict/references still
+     classifier-derived *)
+  let blocklist87_src =
+    {|@extern sa_fs_file_close(h: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    r = call @sa_fs_file_close(0)
+    !r
+    return 0
+|}
+  in
+  check "blocklist87 piece_span_covers_shared_core"
+    (let m = shrink76_load blocklist87_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.sort String.compare
+       (List.map (fun g -> g.Emit_c.pg_name) piece_groups)
+     = [ "core"; "shared" ]
+     && a.Emit_c.bla_span_piece_covered = 564
+     && a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_aligned + 564
+     && a.Emit_c.bla_span_exact
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_from_source
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_piece_from_source = 564
+     && a.Emit_c.bla_span_from_family
+        = a.Emit_c.bla_family.Emit_c.fr_aligned
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_mismatch = 0
+     && a.Emit_c.bla_span_missing = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_examples = []
+     && List.length a.Emit_c.bla_span_map
+        = a.Emit_c.bla_span_from_source);
+  check "blocklist87 pieces_partition_group_span"
+    (let m = shrink76_load blocklist87_src in
+     let (_, _, _, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     List.length piece_groups = 2
+     && List.fold_left
+          (fun acc g ->
+             acc + List.length g.Emit_c.pg_pieces)
+          0 piece_groups
+        = 564
+     && List.for_all
+          (fun g ->
+             let pieces = g.Emit_c.pg_pieces in
+             pieces <> []
+             && (List.hd pieces).Emit_c.fp_start
+                = g.Emit_c.pg_start
+             && (List.hd (List.rev pieces)).Emit_c.fp_stop
+                = g.Emit_c.pg_stop - 1
+             && List.for_all
+                  (fun p ->
+                     p.Emit_c.fp_start < p.Emit_c.fp_stop
+                     && p.Emit_c.fp_core_stop
+                        <= p.Emit_c.fp_stop
+                     && p.Emit_c.fp_start
+                        < p.Emit_c.fp_core_stop)
+                  pieces
+             && (let rec adjacent = function
+                   | a :: (b :: _ as rest) ->
+                       a.Emit_c.fp_stop = b.Emit_c.fp_start
+                       && adjacent rest
+                   | _ -> true
+                 in
+                 adjacent pieces))
+          piece_groups);
+  check "blocklist87 piece_span_synthetic_guard_fallback"
+    (let text =
+       "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze pieces =
+       let group =
+         { Emit_c.pg_name = "synth"; pg_start = 0;
+           pg_stop = len; pg_pieces = pieces;
+           pg_ws_prefix = 0 }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups:[ group ] text [ coarse_blk ] []
+     in
+     let missing = analyze [] in
+     let exact =
+       analyze
+         [ { Emit_c.fp_start = 0; fp_stop = len;
+             fp_core_stop = len - 1 } ]
+     in
+     let ws_diff =
+       analyze
+         [ { Emit_c.fp_start = 0; fp_stop = len;
+             fp_core_stop = len } ]
+     in
+     missing.Emit_c.bla_span_missing = 1
+     && missing.Emit_c.bla_span_fallback = 1
+     && missing.Emit_c.bla_span_piece_covered = 0
+     && missing.Emit_c.bla_span_from_source = 0
+     && exact.Emit_c.bla_span_exact = 1
+     && exact.Emit_c.bla_span_piece_covered = 1
+     && exact.Emit_c.bla_span_piece_from_source = 1
+     && exact.Emit_c.bla_span_from_source = 1
+     && exact.Emit_c.bla_span_from_family = 0
+     && exact.Emit_c.bla_span_fallback = 0
+     && ws_diff.Emit_c.bla_span_ws_diff = 1
+     && ws_diff.Emit_c.bla_span_fallback = 1
+     && ws_diff.Emit_c.bla_span_piece_from_source = 0);
+  check "blocklist87 piece_span_verdict_eq_text"
+    (let m = shrink76_load blocklist87_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":564"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_from_source\":564"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_fallback\":0");
+  check "blocklist87 piece_span_accounting"
+    (let m = shrink76_load blocklist87_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_span_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+       - a.Emit_c.bla_span_piece_covered
+     && a.Emit_c.bla_span_exact
+        + a.Emit_c.bla_span_ws_diff
+        + a.Emit_c.bla_span_mismatch
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_from_source
+        + a.Emit_c.bla_span_fallback
+        = a.Emit_c.bla_span_covered
+          + a.Emit_c.bla_span_missing
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source);
+  check "blocklist87 escapes_independent_piece"
+    (let m = shrink76_load blocklist87_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_piece =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_piece = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist87 report_piece_fields_byte_eq"
+    (let m = shrink76_load blocklist87_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist87_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"span_piece_covered\":564"
+       && Util.contains line "\"span_from_source\":"
+       && Util.contains line
+            "\"span_piece_from_source\":564"
+       && Util.contains line "\"span_mismatch\":0"
+       && Util.contains line "\"span_fallback\":0"
+     in
      with_report = without && reported)
 
 let () =
