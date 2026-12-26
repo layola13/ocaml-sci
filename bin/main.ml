@@ -1240,8 +1240,18 @@ let do_build_wasm opts pos =
      in
      write_file out
        (Emit_wasm.emit_wasm_stage_exn stage try_table_form m);
-     let glue = Emit_wasm.emit_glue_stage_exn stage try_table_form m in
-     if glue <> "" then write_file (out ^ ".glue.mjs") glue
+     let glue, authfs_chunk =
+       Emit_wasm.emit_glue_files_stage_exn stage try_table_form m in
+     if glue <> "" then write_file (out ^ ".glue.mjs") glue;
+     (* cluster 32: authorized-fs lazy chunk, deployed beside
+        the glue; the glue dynamically imports ./sa-authfs.mjs
+        on first authorized-fs call *)
+     (match authfs_chunk with
+      | Some chunk ->
+          write_file
+            (Filename.concat (Filename.dirname out) "sa-authfs.mjs")
+            chunk
+      | None -> ())
    with Emit_wasm.Emit_error msg ->
      Printf.eprintf "error: build-wasm: %s\n%!" msg;
      exit 1);

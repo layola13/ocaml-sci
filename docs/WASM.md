@@ -8,6 +8,7 @@
 
 ```bash
 sa build-wasm prog.sa -o prog.wasm   # 同时写 prog.wasm.glue.mjs
+                                     # （fs 面另写同目录 sa-authfs.mjs 懒 chunk）
 ```
 
 ```js
@@ -233,10 +234,23 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   fd openEntry 等死段消失；fetch-only/fs-only/mmap-only
   段探针入 test_wasm（mmap 为内建运行时面，glue 5393B
   无 default host）。残余：授权 FS 段本身约 19KB 是
-  fs 面模块的地板（真用面不拆懒加载分包，单文件 glue
-  口径不变）；PROT_NONE 非强制、errno 全局单槽、碎片
-  无压缩、真实文件选择手势 headless 未证（cluster 30
-  披露延续）。
+  fs 面模块的地板（cluster 32 拆懒加载，见下条）；
+  PROT_NONE 非强制、errno 全局单槽、碎片无压缩、
+  真实文件选择手势 headless 未证（cluster 30 披露延续）。
+- **授权 FS 懒加载分包（cluster 32）**：picker/IndexedDB/
+  flush/restore/revoke 段移出主 glue，emit 为同目录
+  `sa-authfs.mjs` chunk（`installAuthFs(env)`），主 glue
+  仅留 stub，首次 `fsAuthorize*/fsFlush*/fsRestore*/
+  fsRevoke*/fsClear*` 调用时动态 `import()`（默认
+  `./sa-authfs.mjs` 相对 glue，`options.authFsModuleUrl`
+  可覆盖；build-wasm 自动把 chunk 写在 glue 同目录，
+  部署须一并带上）。内存 overlay 与同步面留在主 glue，
+  模拟 FS/fetch 与已授权同步读写不等待 chunk；chunk
+  加载失败响亮 throw（指明部署/覆盖口径）且可重试，
+  不静默回退模拟冒充真文件。实测同 e2e 形：wasm
+  2610B + 主 glue **23374B**（38932→23374，-39.9%）
+  + 懒 chunk 17348B（仅真用授权时加载；部署总字节
+  40722B，stub/header +1790B 披露）。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
