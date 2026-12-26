@@ -73692,10 +73692,10 @@ L_BAD:
     emit_src
       (prelude
        ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
-          @extern sa_std_tls_shaped_connect(&out: ptr) -> i32\n\
+          @extern sa_std_http2_supported(&out: ptr) -> i32\n\
           @extern sa_fmt_i64() -> u64\n\
           @main() -> i32:\nL_E:\n    slot = alloc 8\n\
-          \    a = call @sa_std_tls_shaped_connect(&slot)\n\
+          \    a = call @sa_std_http2_supported(&slot)\n\
           \    r = call @sa_std_missing_thing(7)\n\
           \    g = call @sa_fmt_i64()\n\
           \    s = add a, r\n    s = add s, g\n    !s\n    !slot\n\
@@ -73707,7 +73707,7 @@ L_BAD:
      && contains hybrid_c
           "unimplemented extern sa_fmt_i64 (weak stub; link the sa_std runtime to override)\\n\");\n  exit(1);"
      && contains hybrid_c
-          "unimplemented extern sa_std_tls_shaped_connect (weak stub; link the sa_std runtime to override)\\n\");\n  return (int32_t)-1;");
+          "unimplemented extern sa_std_http2_supported (weak stub; link the sa_std runtime to override)\\n\");\n  return (int32_t)-1;");
   (* repeat C expansion root fix (residual overview item 3):
      a large repeat const must not expand into the generated C
      initializer (build-c OOM at 256 MiB, cc1 OOM on range
