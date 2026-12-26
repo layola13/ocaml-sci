@@ -816,18 +816,21 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         end else b_ 0x00
     | Early_return ->
         saw_return := true; terminated := true;
-        if not sg.return_fallible then
-          err ("early_return in non-fallible " ^ sg.fname);
         emit_stack_restore ();
-        b_ 0x42; sleb64 body 1L;
-        if sg.return_ty <> Sa_types.Void then begin
+        if sg.return_fallible then begin
+          b_ 0x42; sleb64 body 1L;
+          if sg.return_ty <> Sa_types.Void then begin
+            let w = wty_of_prim_exn sg.fname sg.return_ty in
+            emit_value w (Imm 0L)
+          end
+        end else if sg.return_ty <> Sa_types.Void then begin
+          (* interp: early_return in a non-fallible frame returns
+             status 1 as the frame's value (main rc=1) *)
           let w = wty_of_prim_exn sg.fname sg.return_ty in
-          emit_value w (Imm 0L)
+          emit_value w (Imm 1L)
         end;
         b_ 0x0f
     | Try_op { dst; src } ->
-        if not sg.return_fallible then
-          err ("try (?) propagation in non-fallible " ^ sg.fname);
         let si = declare (src ^ "$status") I64 in
         b_ 0x20; uleb body si; b_ 0x50;
         b_ 0x04; b_ 0x40;
@@ -835,21 +838,37 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         let di = declare dst (type_of_reg src) in
         emit_value (type_of_reg src) (Reg src); b_ 0x21; uleb body di;
         b_ 0x05;
-        b_ 0x20; uleb body si;
-        if sg.return_ty <> Sa_types.Void then
-          emit_value I64 (Reg src);
+        if sg.return_fallible then begin
+          b_ 0x20; uleb body si;
+          if sg.return_ty <> Sa_types.Void then
+            emit_value I64 (Reg src)
+        end else if sg.return_ty <> Sa_types.Void then begin
+          (* interp: error status propagates as the non-fallible
+             frame's return value (main rc=status) *)
+          b_ 0x20; uleb body si;
+          (match wty_of_prim_exn sg.fname sg.return_ty with
+           | I64 -> ()
+           | I32 -> b_ 0xa7
+           | F64 -> b_ 0xb9)
+        end;
         b_ 0x0f;
         b_ 0x0b
     | Try_bare src ->
-        if not sg.return_fallible then
-          err ("try (?) propagation in non-fallible " ^ sg.fname);
         let si = declare (src ^ "$status") I64 in
         b_ 0x20; uleb body si; b_ 0x50;
         b_ 0x04; b_ 0x40;
         b_ 0x05;
-        b_ 0x20; uleb body si;
-        if sg.return_ty <> Sa_types.Void then
-          emit_value I64 (Reg src);
+        if sg.return_fallible then begin
+          b_ 0x20; uleb body si;
+          if sg.return_ty <> Sa_types.Void then
+            emit_value I64 (Reg src)
+        end else if sg.return_ty <> Sa_types.Void then begin
+          b_ 0x20; uleb body si;
+          (match wty_of_prim_exn sg.fname sg.return_ty with
+           | I64 -> ()
+           | I32 -> b_ 0xa7
+           | F64 -> b_ 0xb9)
+        end;
         b_ 0x0f;
         b_ 0x0b
     | Alloc { dst; size; _ } ->

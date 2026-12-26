@@ -1257,5 +1257,21 @@ let () =
   check_run "empty module macro-only census" ""
     "console.log(typeof e.memory + ':' + typeof e.sa_heap_ptr)"
     "object:object";
+  (* cluster 10: differential vs interp found try/early_return
+     in non-fallible frames; interp returns the status as the
+     frame value (main rc=status), wasm now matches *)
+  check_run "try in non-fallible main ok"
+    ("@g(a: i64) -> i64!:\nL_ENTRY:\n    return a\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    r = call @g(41)\n"
+     ^ "    v = ? r\n    s = add v, 1\n    return s\n")
+    "console.log(e.main())" "42";
+  check_run "try in non-fallible main error status"
+    ("@g() -> i64!:\nL_ENTRY:\n    early_return\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    r = call @g()\n"
+     ^ "    v = ? r\n    return v\n")
+    "console.log(e.main())" "1";
+  check_run "early_return in non-fallible main"
+    "@main() -> i32:\nL_ENTRY:\n    early_return\n"
+    "console.log(e.main())" "1";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
