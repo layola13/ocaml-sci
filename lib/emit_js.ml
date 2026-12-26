@@ -31415,9 +31415,12 @@ let rt_undef =
   | Some "1" -> true
   | _ -> false
 
-(* Runtime global aliasing (js64 audit, A/B default off;
-   SA_JS_RT_NUMBER=1 / SA_JS_RT_MATH=1 /
-   SA_JS_RT_PROCESS=1 opt-in): retained-runtime census on
+(* Runtime global aliasing (js64 audit, [rt_number]
+   default on since 2026-12-27 per muse DM98039
+   three口径-negative rule after harness 24/24
+   default/number/stack; SA_JS_RT_NUMBER=0 disables,
+   SA_JS_RT_MATH=1 / SA_JS_RT_PROCESS=1 opt-in):
+   retained-runtime census on
    connect (js63 default 3,604,005 B) -- code-region
    [Number(] 278 sites (all in runtime), [Math.] 14 of 21
    (7 in body, untouched), [process.] 35 of 39 (body +
@@ -31425,7 +31428,12 @@ let rt_undef =
    connect: [Number(]->[$N(] raw -1,112 B / gzip9 -13 B /
    brotli11 -239 B; [Math.]->[$M.] -42 / -11 / -187;
    [process.]->[$P.] -195 / -5 / -261, each before the
-   alias definition cost.  [Number]/[Math] are plain
+   alias definition cost.  Measured with definitions:
+   [Number] alone -1,096 / -13 / -88 (three-negative,
+   flips); [Math] alone -14 / +5 / -99 and [process]
+   alone -122 / +9 / +316, marginals after [Number]
+   gzip9 +5 each, so both stay opt-in per DM98039.
+   [Number]/[Math] are plain
    global values, so [const $N=Number;] / [const $M=Math;]
    are identical references; only call/member heads
    rewrite (never after [.], never a key or declaration
@@ -31449,8 +31457,8 @@ let rt_undef =
    hex->decimal brotli11 +142. *)
 let rt_number =
   match Sys.getenv_opt "SA_JS_RT_NUMBER" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let rt_math =
   match Sys.getenv_opt "SA_JS_RT_MATH" with
