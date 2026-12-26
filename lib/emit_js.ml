@@ -3000,6 +3000,107 @@ function $S7(ptr, v) {
 function $S8(ptr, v) {
   __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 48, __i64(v), true);
 }
+/* Fixed-offset ext forms (js43 audit 2026-12-26: next-16
+   offsets 56..176 step 8, ~11.9k combined sites on connect).
+   Same normalization/conversion as generic $L/$S; emitted
+   only under SA_JS_FIXED_OFF_EXT, otherwise unreferenced
+   and pruned, so default output is byte-identical. */
+function $L9(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 56, true);
+}
+function $L10(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 64, true);
+}
+function $L11(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 72, true);
+}
+function $L12(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 80, true);
+}
+function $L13(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 88, true);
+}
+function $L14(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 96, true);
+}
+function $L15(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 104, true);
+}
+function $L16(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 112, true);
+}
+function $L17(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 120, true);
+}
+function $L18(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 128, true);
+}
+function $L19(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 136, true);
+}
+function $L20(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 144, true);
+}
+function $L21(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 152, true);
+}
+function $L22(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 160, true);
+}
+function $L23(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 168, true);
+}
+function $L24(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 176, true);
+}
+function $S9(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 56, __i64(v), true);
+}
+function $S10(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 64, __i64(v), true);
+}
+function $S11(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 72, __i64(v), true);
+}
+function $S12(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 80, __i64(v), true);
+}
+function $S13(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 88, __i64(v), true);
+}
+function $S14(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 96, __i64(v), true);
+}
+function $S15(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 104, __i64(v), true);
+}
+function $S16(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 112, __i64(v), true);
+}
+function $S17(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 120, __i64(v), true);
+}
+function $S18(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 128, __i64(v), true);
+}
+function $S19(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 136, __i64(v), true);
+}
+function $S20(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 144, __i64(v), true);
+}
+function $S21(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 152, __i64(v), true);
+}
+function $S22(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 160, __i64(v), true);
+}
+function $S23(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 168, __i64(v), true);
+}
+function $S24(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 176, __i64(v), true);
+}
 function $l(ptr, ty, off) {
   ptr = (typeof ptr === "bigint" ? Number(ptr) : ptr) + (off || 0);
   switch (ty) {
@@ -30846,6 +30947,49 @@ let fixed_off_index = function
   | 48L -> Some 8
   | _ -> None
 
+(* Fixed-offset ext table (js43, A/B default off;
+   SA_JS_FIXED_OFF_EXT=1 enables): remaining-composition
+   audit of the 3,857,368 B default connect (2026-12-26)
+   found $S const-offset sites still 39,716 and $L 4,062;
+   next-16 offsets 56..176 step 8 cover ~11.9k sites.
+   Text-transform census: raw -26,817 B, gzip9 -3,820 B,
+   brotli11 -4,441 B before helper definitions (pruned
+   per-helper when unused).  Alternatives measured and
+   deferred: exit-return guard form raw -87,816 B but
+   brotli11 +1,313 B; BigInt const alias raw -31,422 B
+   gzip9 -2,059 B brotli11 -1,340 B; frequent-F rename
+   raw -26,457 B gzip9 -1,183 B brotli11 -727 B.
+   Default flip per muse DM 97786口径 after harness
+   24/24 both modes. *)
+let fixed_off_ext =
+  match Sys.getenv_opt "SA_JS_FIXED_OFF_EXT" with
+  | Some "1" -> true
+  | _ -> false
+
+let fixed_off_ext_index = function
+  | 56L -> Some 9
+  | 64L -> Some 10
+  | 72L -> Some 11
+  | 80L -> Some 12
+  | 88L -> Some 13
+  | 96L -> Some 14
+  | 104L -> Some 15
+  | 112L -> Some 16
+  | 120L -> Some 17
+  | 128L -> Some 18
+  | 136L -> Some 19
+  | 144L -> Some 20
+  | 152L -> Some 21
+  | 160L -> Some 22
+  | 168L -> Some 23
+  | 176L -> Some 24
+  | _ -> None
+
+let fixed_off_lookup offset =
+  match fixed_off_index offset with
+  | Some _ as r -> r
+  | None -> if fixed_off_ext then fixed_off_ext_index offset else None
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -36320,7 +36464,7 @@ let load_expr ctx base ty offset =
   | I64 | U64 | F64 ->
       if offset = 0L then Printf.sprintf "$L0(%s)" (reg_name ctx base)
       else if fixed_off then
-        match fixed_off_index offset with
+        match fixed_off_lookup offset with
         | Some i -> Printf.sprintf "$L%d(%s)" i (reg_name ctx base)
         | None -> Printf.sprintf "$L(%s,%Ld)" (reg_name ctx base) offset
       else Printf.sprintf "$L(%s,%Ld)" (reg_name ctx base) offset
@@ -36336,7 +36480,7 @@ let store_expr ctx base ty value_js_str offset =
       if offset = 0L then
         Printf.sprintf "$S0(%s,%s)" (reg_name ctx base) value_js_str
       else if fixed_off then
-        match fixed_off_index offset with
+        match fixed_off_lookup offset with
         | Some i ->
             Printf.sprintf "$S%d(%s,%s)" i (reg_name ctx base)
               value_js_str
