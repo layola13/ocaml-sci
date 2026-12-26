@@ -228639,6 +228639,220 @@ L_ENTRY:
        && Util.contains line "\"coll_retained_chunks\":0"
        && Util.contains line "\"cp_coarse\":0"
      in
+     with_report = without && reported);
+  (* blocklist83 (98472): per-family need_* registration
+     with span alignment validation; family-aligned
+     entries read their verdict from the family
+     declaration and constpool attribution inside a
+     family span requires an aligned covering entry *)
+  check "blocklist83 family_registration_covers_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     fam.Emit_c.fr_families > 0
+     && fam.Emit_c.fr_declared_names > 0
+     && fam.Emit_c.fr_entries > 0
+     && fam.Emit_c.fr_aligned = fam.Emit_c.fr_entries
+     && fam.Emit_c.fr_named_aligned > 0
+     && fam.Emit_c.fr_unnamed_aligned > 0
+     && fam.Emit_c.fr_uncovered > 0
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist83 family_alignment_synthetic_misaligned"
+    (let text = String.make 100 'x' in
+     let decl =
+       { Emit_c.fam_name = "need_synth";
+         fam_droppable_names = [ "foo"; "bar"; "qux" ];
+         fam_root_names = []; fam_unnamed_root = true }
+     in
+     let fam =
+       { Emit_c.fs_decl = decl; fs_start = 0; fs_stop = 80 }
+     in
+     let entry bname bnames bdroppable broot bstart bstop =
+       { Emit_c.bname; bnames; bdeps = []; bdroppable; broot;
+         bstart; bstop; bkind = Emit_c.Bk_func;
+         bcoarse = false }
+     in
+     let fine =
+       [ entry "foo" [ "foo" ] true false 0 10;
+         entry "baz" [ "baz" ] true false 10 20;
+         entry "bar" [ "bar" ] false true 20 30;
+         entry "unnamed" [] false true 30 40;
+         entry "foo" [ "foo" ] true false 70 90;
+         entry "outside" [ "outside" ] true false 90 100 ]
+     in
+     let r = Emit_c.family_align text [ fam ] fine in
+     let fam2 =
+       { Emit_c.fs_decl =
+           { decl with Emit_c.fam_name = "need_synth2" };
+         fs_start = 40; fs_stop = 100 }
+     in
+     let r2 = Emit_c.family_align text [ fam; fam2 ] fine in
+     r.Emit_c.fr_aligned = 2
+     && r.Emit_c.fr_named_aligned = 1
+     && r.Emit_c.fr_unnamed_aligned = 1
+     && r.Emit_c.fr_name_mismatch = 1
+     && r.Emit_c.fr_verdict_mismatch = 1
+     && r.Emit_c.fr_straddle = 1
+     && r.Emit_c.fr_declared_missing = 1
+     && r.Emit_c.fr_uncovered = 1
+     && r.Emit_c.fr_examples <> []
+     && r2.Emit_c.fr_overlap_entries >= 1
+     && r2.Emit_c.fr_overlap_names = 3
+     && r2.Emit_c.fr_span_overlap = 1);
+  check "blocklist83 family_verdict_eq_text_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let (shrunk, _, _, fam) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && fam.Emit_c.fr_aligned > 0
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json "\"fam_aligned\":"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_verdict_from_family\":");
+  check "blocklist83 constpool_family_attribution"
+    (let lit = "\"store to non-pointer\"" in
+     let input =
+       String.concat ""
+         (List.init 10 (fun _ -> "f(" ^ lit ^ ");\n"))
+     in
+     let len = String.length input in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let fine_entry =
+       { Emit_c.bname = "f"; bnames = [ "f" ]; bdeps = [];
+         bdroppable = true; broot = false; bstart = 0;
+         bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = false }
+     in
+     let fam =
+       { Emit_c.fs_decl =
+           { Emit_c.fam_name = "need_synth";
+             fam_droppable_names = [ "f" ];
+             fam_root_names = []; fam_unnamed_root = true };
+         fs_start = 0; fs_stop = len }
+     in
+     let r_aligned =
+       Emit_c.constpool_c_blocklist_fine_families
+         ~map:[ (0, 0, len) ] ~fine:[ fine_entry ]
+         ~families:[ fam ] ~aligned_starts:[ 0 ]
+         [ coarse_blk ] input
+     in
+     let r_unaligned =
+       Emit_c.constpool_c_blocklist_fine_families
+         ~map:[ (0, 0, len) ] ~fine:[ fine_entry ]
+         ~families:[ fam ] ~aligned_starts:[]
+         [ coarse_blk ] input
+     in
+     let r_no_family =
+       Emit_c.constpool_c_blocklist_fine
+         ~map:[ (0, 0, len) ] ~fine:[ fine_entry ]
+         [ coarse_blk ] input
+     in
+     r_aligned.Emit_c.cpr_output = Emit_c.constpool_c input
+     && r_aligned.Emit_c.cpr_stats.Emit_c.cp_fine = 10
+     && r_aligned.Emit_c.cpr_stats.Emit_c.cp_gap = 0
+     && r_unaligned.Emit_c.cpr_output = input
+     && r_unaligned.Emit_c.cpr_stats.Emit_c.cp_gap = 10
+     && r_no_family.Emit_c.cpr_output
+        = r_aligned.Emit_c.cpr_output
+     && r_no_family.Emit_c.cpr_stats.Emit_c.cp_fine = 10);
+  check "blocklist83 family_anchored_accounting"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text blocks families
+     in
+     a.Emit_c.bla_fam_new_anchored > 0
+     && a.Emit_c.bla_fine_anchored
+        = a.Emit_c.bla_fine_anchored82
+          + a.Emit_c.bla_fam_new_anchored
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_fine_derived
+        < List.length a.Emit_c.bla_fine_entries
+          - a.Emit_c.bla_fine_anchored82);
+  check "blocklist83 escapes_independent_family"
+    (let m = shrink76_load shrink77_pool_src in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist83 report_family_fields_byte_eq"
+    (let m = shrink76_load shrink76_hello in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist83_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"fam_declared_missing\":0"
+       && Util.contains line "\"fine_anchored82\":"
+       && Util.contains line "\"fam_new_anchored\":"
+     in
      with_report = without && reported)
 
 let () =
