@@ -31415,7 +31415,54 @@ let rt_undef =
   | Some "1" -> true
   | _ -> false
 
-let strip_runtime_text s =
+(* Runtime global aliasing (js64 audit, A/B default off;
+   SA_JS_RT_NUMBER=1 / SA_JS_RT_MATH=1 /
+   SA_JS_RT_PROCESS=1 opt-in): retained-runtime census on
+   connect (js63 default 3,604,005 B) -- code-region
+   [Number(] 278 sites (all in runtime), [Math.] 14 of 21
+   (7 in body, untouched), [process.] 35 of 39 (body +
+   entry trailer untouched).  Naive text sims on the whole
+   connect: [Number(]->[$N(] raw -1,112 B / gzip9 -13 B /
+   brotli11 -239 B; [Math.]->[$M.] -42 / -11 / -187;
+   [process.]->[$P.] -195 / -5 / -261, each before the
+   alias definition cost.  [Number]/[Math] are plain
+   global values, so [const $N=Number;] / [const $M=Math;]
+   are identical references; only call/member heads
+   rewrite (never after [.], never a key or declaration
+   name), strings/regex/comments verbatim via the strip
+   lexer.  [process] may be absent (browser), so its
+   definition is guarded
+   [const $P=typeof process!=="undefined"?process:void 0;]
+   and only member heads rewrite: [typeof process] guards
+   stay verbatim, guarded sites short-circuit before [$P]
+   is read, and try/catch sites see a TypeError where the
+   unguarded form threw ReferenceError, both caught.
+   Definitions are prepended only when at least one site
+   rewrote, and [prune_runtime] disables an alias whose
+   name occurs as a body token (register-name collision
+   guard); the strip fail-safe returns the input unchanged
+   with no definitions.  Audit rejects: [__dv.]->[$v.]
+   brotli11 +226, [.length]->[.L] +323 (and not a rename
+   the runtime owns), [throw new Error(]->[throw $E(]
+   gzip9 +6 / brotli11 +261, [BigInt(]->[$B(] brotli11
+   +13, int exponent form gzip9 +88 / brotli11 +405,
+   hex->decimal brotli11 +142. *)
+let rt_number =
+  match Sys.getenv_opt "SA_JS_RT_NUMBER" with
+  | Some "1" -> true
+  | _ -> false
+
+let rt_math =
+  match Sys.getenv_opt "SA_JS_RT_MATH" with
+  | Some "1" -> true
+  | _ -> false
+
+let rt_process =
+  match Sys.getenv_opt "SA_JS_RT_PROCESS" with
+  | Some "1" -> true
+  | _ -> false
+
+let strip_runtime_text ?(allow_alias = fun _ -> true) s =
   let n = String.length s in
   let out = Buffer.create n in
   let i = ref 0 in
@@ -31444,6 +31491,11 @@ let strip_runtime_text s =
   let pending = ref 0 in
   let last_sig = ref '\000' in
   let last_word = ref "" in
+  (* Runtime global aliasing (see [rt_number] above):
+     rewritten-site counts gate the prepended definitions. *)
+  let alias_number = ref 0 in
+  let alias_math = ref 0 in
+  let alias_process = ref 0 in
   let note_ws strength =
     if runtime_ws && Buffer.length out > 0 then
       pending := max !pending strength
@@ -31641,6 +31693,36 @@ let strip_runtime_text s =
       in
       let replacement =
         if !last_sig = '.' || key_pos then None
+        else if
+          word = "Number" && rt_number && allow_alias "$N"
+          && next_sig = '('
+          && not
+               (List.mem !last_word
+                  [ "let"; "var"; "const"; "function"; "class" ])
+        then begin
+          incr alias_number;
+          Some "$N"
+        end
+        else if
+          word = "Math" && rt_math && allow_alias "$M"
+          && next_sig = '.'
+          && not
+               (List.mem !last_word
+                  [ "let"; "var"; "const"; "function"; "class" ])
+        then begin
+          incr alias_math;
+          Some "$M"
+        end
+        else if
+          word = "process" && rt_process && allow_alias "$P"
+          && next_sig = '.'
+          && not
+               (List.mem !last_word
+                  [ "let"; "var"; "const"; "function"; "class" ])
+        then begin
+          incr alias_process;
+          Some "$P"
+        end
         else if word = "true" && rt_true then Some "!0"
         else if word = "false" && rt_false then Some "!1"
         else if
@@ -31696,7 +31778,12 @@ let strip_runtime_text s =
   done;
   if !ok then begin
     if not !line_start then Buffer.add_char out '\n';
-    Buffer.contents out
+    (if !alias_number > 0 then "const $N=Number;" else "")
+    ^ (if !alias_math > 0 then "const $M=Math;" else "")
+    ^ (if !alias_process > 0 then
+         "const $P=typeof process!==\"undefined\"?process:void 0;"
+       else "")
+    ^ Buffer.contents out
   end
   else s
 
@@ -35482,7 +35569,12 @@ let prune_runtime ?(seed_text = "") body =
     lines;
   let starts = Array.of_list (List.rev !starts) in
   let nchunks = Array.length starts in
-  if nchunks = 0 then strip_runtime_text runtime
+  (* Runtime global aliasing collision guard (js64): an
+     alias name occurring as a body token may be a register
+     name there, so that alias stays off for this program. *)
+  let body_tokens = scan_tokens body in
+  let allow_alias name = not (List.mem name body_tokens) in
+  if nchunks = 0 then strip_runtime_text ~allow_alias runtime
   else begin
     let preamble =
       let b = Buffer.create 256 in
@@ -35640,7 +35732,7 @@ let prune_runtime ?(seed_text = "") body =
     Array.iteri
       (fun ci _ -> if kept.(ci) then Buffer.add_string out texts.(ci))
       starts;
-    strip_runtime_text (Buffer.contents out)
+    strip_runtime_text ~allow_alias (Buffer.contents out)
   end
 
 type ctx = {
