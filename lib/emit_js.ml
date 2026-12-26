@@ -32568,6 +32568,32 @@ let semi_brace =
   | Some "0" -> false
   | _ -> true
 
+(* bang-paren-call (js59 audit, A/B default off,
+   SA_JS_BANG_PAREN=1 enables): [!(f(args))] -> [!f(args)]
+   for a plain identifier callee with simple arguments
+   (identifier/number/comma only, 4,383 sites on connect,
+   mostly [!($L0(c))] exn-flag and [!($r(..))] shapes).
+   [!] binds to the call result either way, so dropping
+   the redundant parentheses is precedence-identical.
+   Simulated on the js58 connect (3,639,493 B):
+   raw -8,766 B / gzip9 -942 B / brotli11 -2 B,
+   three口径-negative (the [$L0]-only subset is
+   raw -5,980 / gzip9 -332 / brotli11 -292; the wider
+   simple-args form keeps brotli11 negative by only
+   2 B, disclosed).  js59 audit rejected: [!(x<=0)] ->
+   [x>0] alone brotli11 +261 (combined with bang-paren
+   it measures -288, but muse DM98039 flips only
+   single three口径-negative items), [;case] -> newline
+   brotli11 +647, [if(x==0)] -> [if(!x)] brotli11 +469,
+   single-param arrow paren drop brotli11 +394,
+   comma-space retest brotli11 +811.  Same guards as
+   comma/break above: strings/comments skipped verbatim,
+   dynamic surface/template/regex shape aborts. *)
+let bang_paren =
+  match Sys.getenv_opt "SA_JS_BANG_PAREN" with
+  | Some "1" -> true
+  | _ -> false
+
 let comma_break_body body =
   if
     not
@@ -32765,6 +32791,144 @@ let comma_break_body body =
           if c = ';' || c = '{' || c = '}' || c = ':'
           then stmt_start := !i
         end
+      done;
+      if !abort then body else Buffer.contents out
+    end
+  end
+
+(* bang-paren-call pass: runs after cmp/temp-inline,
+   which create most [!($r(..))] sites; running it in
+   comma_break_body (earlier) measured only 2,997 sites
+   and brotli11 +473, vs the final-text simulation
+   4,383 sites / brotli11 -2. *)
+let bang_paren_body body =
+  if not bang_paren then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        let bang_site =
+          if
+            c = '!' && !i + 2 < n && body.[!i + 1] = '('
+            && is_ident body.[!i + 2]
+            && not
+                 (body.[!i + 2] >= '0'
+                  && body.[!i + 2] <= '9')
+          then begin
+            let j = ref (!i + 2) in
+            while !j < n && is_ident body.[!j] do
+              incr j
+            done;
+            if !j + 1 < n && body.[!j] = '(' then begin
+              let k = ref (!j + 1) in
+              while
+                !k < n
+                && (is_ident body.[!k] || body.[!k] = ',')
+              do
+                incr k
+              done;
+              if
+                !k + 1 < n && body.[!k] = ')'
+                && body.[!k + 1] = ')'
+              then Some !k
+              else None
+            end
+            else None
+          end
+          else None
+        in
+        match bang_site with
+        | Some k ->
+            Buffer.add_char out '!';
+            Buffer.add_substring out body (!i + 2)
+              (k + 1 - (!i + 2));
+            i := k + 2;
+            prev_sig := ')'
+        | None ->
+            if c = '"' || c = '\'' then begin
+              let start = !i in
+              incr i;
+              let closed = ref false in
+              while (not !closed) && !i < n do
+                let d = body.[!i] in
+                incr i;
+                if d = '\\' && !i < n then incr i
+                else if d = c then closed := true
+                else if d = '\n' then abort := true
+              done;
+              if not !closed then abort := true;
+              Buffer.add_substring out body start
+                (!i - start);
+              prev_sig := c
+            end
+            else if
+              c = '/' && !i + 1 < n
+              && (body.[!i + 1] = '/'
+                  || body.[!i + 1] = '*')
+            then begin
+              let start = !i in
+              if body.[!i + 1] = '/' then begin
+                while !i < n && body.[!i] <> '\n' do
+                  incr i
+                done
+              end
+              else begin
+                i := !i + 2;
+                let closed = ref false in
+                while (not !closed) && !i + 1 < n do
+                  if
+                    body.[!i] = '*'
+                    && body.[!i + 1] = '/'
+                  then begin
+                    i := !i + 2;
+                    closed := true
+                  end
+                  else incr i
+                done;
+                if not !closed then abort := true
+              end;
+              Buffer.add_substring out body start
+                (!i - start)
+            end
+            else if c = '/' then begin
+              if
+                not
+                  (is_ident !prev_sig || !prev_sig = ')'
+                   || !prev_sig = ']')
+              then abort := true;
+              Buffer.add_char out c;
+              prev_sig := c;
+              incr i
+            end
+            else begin
+              Buffer.add_char out c;
+              if c <> ' ' && c <> '\n' && c <> '\t' then
+                prev_sig := c;
+              incr i
+            end
       done;
       if !abort then body else Buffer.contents out
     end
@@ -41388,13 +41552,14 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    temp_inline_body
+    bang_paren_body
+      (temp_inline_body
       (cmp_inline_body
       (comma_break_body
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
