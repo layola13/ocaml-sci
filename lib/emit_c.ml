@@ -55134,6 +55134,7 @@ type bl_analysis = {
   bla_ref_closure_missing : int;
   bla_ref_closure_extra_entry : int;
   bla_ref_decl_missing : int;
+  bla_ref_fallback : int;
   bla_ref_examples : string list;
 }
 
@@ -55175,6 +55176,8 @@ let blocklist_analyze_families ~extra_roots (text : string)
     ref []
   in
   let ref_decl_missing = ref 0 in
+  let ref_from_family = ref 0 in
+  let ref_fallback = ref 0 in
   let coarse_chunks = ref 0 in
   let ambig_chunks = ref 0 in
   let ambig_bytes = ref 0 in
@@ -55295,27 +55298,64 @@ let blocklist_analyze_families ~extra_roots (text : string)
            let fam_home =
              family_aligned_home text families pos entry
            in
-           (match fam_home with
-            | Some f ->
-                incr fam_verdict_from_family;
-                if not anchored82 then incr fam_new_anchored;
-                let decl = f.fs_decl in
-                let source_refs =
-                  if entry.bnames = [] then decl.fam_unnamed_refs
-                  else
-                    List.concat_map
-                      (fun nm ->
-                         match List.assoc_opt nm decl.fam_refs with
-                         | Some rr -> rr
-                         | None ->
-                             incr ref_decl_missing;
-                             [])
-                      entry.bnames
-                in
-                ref_track :=
-                  (decl, entry.bnames, source_refs, entry.bdeps)
-                  :: !ref_track
-            | None -> ());
+           (* segment84 cut: a family-aligned entry's
+              verdict-unit reference list reads the
+              declared family reference table, guarded
+              per entry: if any classifier reference that
+              could name a verdict unit (sa_*/SA_* edge,
+              or the plain unit names main/sys_argc/
+              _getpid) is absent from the table, the entry
+              falls back to the classifier list and is
+              counted -- a stale table can keep more or
+              fall back, never silently drop a reference.
+              Shadow dual before the cut: group
+              missing/extra and closure missing/extra all
+              zero on eleven shapes and the 363-case
+              corpus.  Unaligned entries keep classifier
+              references; chunk spans remain classifier. *)
+           let unit_refs =
+             match fam_home with
+             | Some f ->
+                 incr fam_verdict_from_family;
+                 if not anchored82 then incr fam_new_anchored;
+                 let decl = f.fs_decl in
+                 let source_refs =
+                   if entry.bnames = [] then decl.fam_unnamed_refs
+                   else
+                     List.concat_map
+                       (fun nm ->
+                          match List.assoc_opt nm decl.fam_refs with
+                          | Some rr -> rr
+                          | None ->
+                              incr ref_decl_missing;
+                              [])
+                       entry.bnames
+                 in
+                 ref_track :=
+                   (decl, entry.bnames, source_refs, entry.bdeps)
+                   :: !ref_track;
+                 let could_name_unit nm =
+                   (String.length nm >= 3
+                    && (String.sub nm 0 3 = "sa_"
+                        || String.sub nm 0 3 = "SA_"))
+                   || List.mem nm [ "main"; "sys_argc"; "_getpid" ]
+                 in
+                 if
+                   List.for_all
+                     (fun nm ->
+                        (not (could_name_unit nm))
+                        || List.mem nm source_refs)
+                     entry.bdeps
+                 then begin
+                   incr ref_from_family;
+                   source_refs
+                 end
+                 else begin
+                   incr ref_fallback;
+                   entry.bdeps
+                 end
+             | None -> entry.bdeps
+           in
            if anchored82 || fam_home <> None then
              incr fine_anchored
            else incr fine_derived;
@@ -55345,7 +55385,7 @@ let blocklist_analyze_families ~extra_roots (text : string)
            in
            units :=
              ( entry.bstart, entry.bstop, unit_names,
-               unit_droppable, unit_root, entry.bdeps,
+               unit_droppable, unit_root, unit_refs,
                b.bkind, false, c.sc_names, c.sc_droppable )
              :: !units
        | Some b ->
@@ -55606,7 +55646,7 @@ let blocklist_analyze_families ~extra_roots (text : string)
     bla_ref_covered = ref_covered;
     bla_ref_named = ref_named;
     bla_ref_unnamed = ref_covered - ref_named;
-    bla_ref_from_family = 0;
+    bla_ref_from_family = !ref_from_family;
     bla_ref_edges_source = ref_edges_source;
     bla_ref_edges_text_sa = ref_edges_text_sa;
     bla_ref_group_missing = !ref_group_missing;
@@ -55615,6 +55655,7 @@ let blocklist_analyze_families ~extra_roots (text : string)
     bla_ref_closure_missing = !ref_closure_missing;
     bla_ref_closure_extra_entry = !ref_closure_extra_entry;
     bla_ref_decl_missing = !ref_decl_missing;
+    bla_ref_fallback = !ref_fallback;
     bla_ref_examples = List.rev !ref_examples }
 
 let blocklist_analyze ~extra_roots (text : string)
@@ -56128,7 +56169,8 @@ let blocklist_dual_families ~extra_roots (text : string)
        \"ref_group_mismatch\":%d,\
        \"ref_closure_missing\":%d,\
        \"ref_closure_extra_entry\":%d,\
-       \"ref_decl_missing\":%d,\"ref_examples\":[%s],\
+       \"ref_decl_missing\":%d,\"ref_fallback\":%d,\
+       \"ref_examples\":[%s],\
        \"fam_examples\":[%s]}"
       n (List.length blocks) (Array.length units)
       (Array.length chunks) !gap_bytes !straddle !coarse_chunks
@@ -56165,6 +56207,7 @@ let blocklist_dual_families ~extra_roots (text : string)
       a.bla_ref_group_missing a.bla_ref_group_extra
       a.bla_ref_group_mismatch a.bla_ref_closure_missing
       a.bla_ref_closure_extra_entry a.bla_ref_decl_missing
+      a.bla_ref_fallback
       (String.concat ","
          (List.map (Printf.sprintf "%S") a.bla_ref_examples))
       (String.concat ","
