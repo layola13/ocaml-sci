@@ -286,6 +286,21 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   23532→**24729B**、chunk 22430B（仅真用授权/OPFS
   时加载）；Chrome 159 真 OPFS 预载→main=42→flush
   写回 hello-web、localStorage 键 0、quota>0。
+- **网页自动 flush（cluster 35）**：dirty 授权/OPFS 数据
+  只在内存 overlay，关页/隐藏不 flush 即丢。
+  `await api.fsInstallAutoFlush({target?,document?,
+  onError?,authorized?,opfs?,force?,confirmDeletes?})`
+  装 `pagehide` + `visibilitychange`(hidden) 监听，
+  触发时 flush 授权+OPFS 两作用域（dirty-only/冲突/
+  删除语义不变，未加载作用域跳过不报错）；并发触发
+  合并为一次 in-flight，flush 中再触发只排一轮。
+  返回 `{flushNow,stats,uninstall}`；事件路径错误走
+  `onError`（缺省 console.error + lastError），
+  `flushNow()` 响亮 reject。pagehide 异步 flush 是
+  best-effort（浏览器可能先杀页），不冒充持久保证。
+  面在懒 chunk；实测同 e2e 形主 glue 24729→**25042B**、
+  chunk 22430→25349B；Chrome 159 真 OPFS 预载→
+  main=42→派发 pagehide→写回 hello-web、triggers=1。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

@@ -6501,7 +6501,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsFlushAuthorized"; "fsRestoreAuthorized";
         "fsRevokeAuthorized"; "fsClearAuthorized";
         "fsOpfsLoad"; "fsOpfsFlush"; "fsStorageEstimate";
-        "\000seed"]
+        "fsInstallAutoFlush"; "\000seed"]
      else [])
     @ (if need_http then ["httpSendAsync"; "prefetchHttp"] else [])
     @ (if need_ws then ["websocketSent"] else [])
@@ -6548,6 +6548,7 @@ let glue_filter_default_host (extern_names : string list)
                  || starts "    fsRevoke" line
                  || starts "    fsOpfs" line
                  || starts "    fsStorage" line
+                 || starts "    fsInstallAutoFlush" line
                  || starts "    fsClear" line) && not need_auth)
         && not (starts "    websocketSent()" line && not need_ws)
         && not (starts "    httpServerResponses()" line
@@ -6574,7 +6575,7 @@ let glue_filter_default_host (extern_names : string list)
      "fsFlushAuthorized";
      "fsRestoreAuthorized"; "fsRevokeAuthorized";
      "fsClearAuthorized"; "fsOpfsLoad"; "fsOpfsFlush";
-     "fsStorageEstimate"] in
+     "fsStorageEstimate"; "fsInstallAutoFlush"] in
   let lines, auth_chunk =
     if not need_auth then (lines, None)
     else begin
@@ -6616,7 +6617,8 @@ let glue_filter_default_host (extern_names : string list)
          "        \"fsAuthorizeDirectory\", \"fsFlushAuthorized\",";
          "        \"fsRestoreAuthorized\", \"fsRevokeAuthorized\",";
          "        \"fsClearAuthorized\", \"fsOpfsLoad\",";
-         "        \"fsOpfsFlush\", \"fsStorageEstimate\"];";
+         "        \"fsOpfsFlush\", \"fsStorageEstimate\",";
+         "        \"fsInstallAutoFlush\"];";
          "      const prev = {};";
          "      for (const n of faces) prev[n] = ctx[n];";
          "      try {";
@@ -6641,7 +6643,7 @@ let glue_filter_default_host (extern_names : string list)
              "fsFlushAuthorized"; "fsRestoreAuthorized";
              "fsRevokeAuthorized"; "fsClearAuthorized";
              "fsOpfsLoad"; "fsOpfsFlush";
-             "fsStorageEstimate"] in
+             "fsStorageEstimate"; "fsInstallAutoFlush"] in
       let chunk_lines = ref [] in
       let stub_done = ref false in
       let rec extract in_host cur_auth acc = function
@@ -7874,6 +7876,105 @@ function saDefaultHost(ctx) {
       persisted = await sm.persist();
     return { usage: est.usage ?? null,
       quota: est.quota ?? null, persisted };
+  };
+  // Cluster 35: web auto-flush.  Dirty authorized/OPFS
+  // overlay data lives in memory until an explicit flush;
+  // closing or hiding the page would lose it.  Install
+  // pagehide + visibilitychange(hidden) listeners that
+  // flush both scopes (dirty-only/conflict/delete semantics
+  // unchanged; unloaded scopes skipped, not errors).
+  // Concurrent triggers coalesce into one in-flight flush;
+  // a trigger during a flush queues exactly one more pass.
+  // Event-path errors go to options.onError (or
+  // ctx.lastError + console.error), never swallowed;
+  // flushNow() rejects loud.  Async flush on pagehide is
+  // best-effort (browser may kill the page first) --
+  // disclosed, not a durability guarantee.
+  ctx.fsInstallAutoFlush = async (options = {}) => {
+    const target = options.target || globalThis;
+    const doc = options.document !== undefined
+      ? options.document : globalThis.document;
+    if (!target || !target.addEventListener
+        || !target.removeEventListener)
+      throw new Error("sa-wasm: fsInstallAutoFlush needs " +
+        "an EventTarget (options.target in non-browser)");
+    const stats = { triggers: 0, flushes: 0, errors: 0,
+      lastError: null };
+    let inFlight = null;
+    let queued = false;
+    let installed = true;
+    const runOnce = async () => {
+      const results = {};
+      const errs = [];
+      if (options.authorized !== false
+          && (authHandles.size || authRoots.length)) {
+        try {
+          results.authorized = await ctx.fsFlushAuthorized(
+            { force: options.force === true,
+              confirmDeletes:
+                options.confirmDeletes === true });
+        } catch (e) { errs.push(e); }
+      }
+      if (options.opfs !== false && opfsLoaded) {
+        try {
+          results.opfs = await ctx.fsOpfsFlush(
+            { force: options.force === true,
+              confirmDeletes:
+                options.confirmDeletes === true });
+        } catch (e) { errs.push(e); }
+      }
+      stats.flushes++;
+      if (errs.length) {
+        stats.errors += errs.length;
+        stats.lastError = String(errs[0] && errs[0].message
+          ? errs[0].message : errs[0]);
+        ctx.lastError = stats.lastError;
+        const err = new Error("sa-wasm: auto-flush failed: "
+          + errs.map((e) => String(e && e.message
+              ? e.message : e)).join("; "));
+        err.results = results;
+        throw err;
+      }
+      return results;
+    };
+    const flushNow = () => {
+      if (inFlight) { queued = true; return inFlight; }
+      inFlight = (async () => {
+        let out;
+        do {
+          queued = false;
+          out = await runOnce();
+        } while (queued);
+        return out;
+      })().finally(() => { inFlight = null; });
+      return inFlight;
+    };
+    const onEvent = () => {
+      if (!installed) return;
+      stats.triggers++;
+      flushNow().catch((e) => {
+        if (options.onError) options.onError(e);
+        else if (globalThis.console)
+          console.error(e && e.message ? e.message : e);
+      });
+    };
+    const onVis = () => {
+      if (!doc || doc.visibilityState === undefined
+          || doc.visibilityState === "hidden") onEvent();
+    };
+    target.addEventListener("pagehide", onEvent);
+    if (doc && doc.addEventListener)
+      doc.addEventListener("visibilitychange", onVis);
+    return {
+      flushNow,
+      stats: () => ({ ...stats }),
+      uninstall() {
+        installed = false;
+        target.removeEventListener("pagehide", onEvent);
+        if (doc && doc.removeEventListener)
+          doc.removeEventListener("visibilitychange", onVis);
+      },
+    };
   };
   const fsErr = (e) => {
     ctx.lastError = String(e && e.message ? e.message : e);
@@ -9561,6 +9662,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsOpfsLoad(options) { if (!ctx.fsOpfsLoad) throw new Error("sa-wasm: fsOpfsLoad needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsOpfsLoad(options); },
     fsOpfsFlush(path) { if (!ctx.fsOpfsFlush) throw new Error("sa-wasm: fsOpfsFlush needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsOpfsFlush(path); },
     fsStorageEstimate(options) { if (!ctx.fsStorageEstimate) throw new Error("sa-wasm: fsStorageEstimate needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsStorageEstimate(options); },
+    fsInstallAutoFlush(options) { if (!ctx.fsInstallAutoFlush) throw new Error("sa-wasm: fsInstallAutoFlush needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallAutoFlush(options); },
     websocketSent() { return ctx.websocketSent || []; },
     exitCode() { return ctx.exitCode ?? null; },
     memoryPages() {

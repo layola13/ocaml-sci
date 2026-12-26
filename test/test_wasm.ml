@@ -3867,6 +3867,70 @@ L_NO:
     (* maxFileBytes skip is listed not fatal (e2 load
        succeeds, file skipped); total cap rejects loud *)
     "true,0,0,1,notes/hello.txt,hello-web,true,true,0";
+  (* Cluster 35: web auto-flush on pagehide/hidden.
+     Fake EventTarget/document injected; OPFS dirty data
+     flushes on pagehide, visible does not trigger,
+     uninstall stops it, errors reach onError loud. *)
+  check_glue "auto-flush pagehide opfs writeback"
+    webfs_src
+    (shim_js ^ fake_handle_js
+     ^ "const hello=mkFile('hello.txt','hello-XXX');"
+     ^ "const notes=mkDir('notes',[['hello.txt',hello]]);"
+     ^ "const root=mkDir('',[['notes',notes]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'autoflush1'});"
+     ^ "await api.fsOpfsLoad({opfsRoot:root});"
+     ^ "const tgt=new EventTarget();"
+     ^ "const doc=new EventTarget();"
+     ^ "doc.visibilityState='visible';"
+     ^ "const errs=[];"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:tgt,document:doc,"
+     ^ "onError:(e)=>errs.push(e.message)});"
+     ^ "const w=api.instance.exports.write_it();"
+     ^ "doc.dispatchEvent(new Event('visibilitychange'));"
+     ^ "await new Promise((r)=>setTimeout(r,20));"
+     ^ "const before=hello._get();"
+     ^ "tgt.dispatchEvent(new Event('pagehide'));"
+     ^ "await new Promise((r)=>setTimeout(r,50));"
+     ^ "const after=hello._get();"
+     ^ "const st=af.stats();"
+     ^ "af.uninstall();"
+     ^ "tgt.dispatchEvent(new Event('pagehide'));"
+     ^ "await new Promise((r)=>setTimeout(r,20));"
+     ^ "console.log(w+','+before+','+after+','"
+     ^ "+st.triggers+','+st.flushes+','+st.errors+','"
+     ^ "+errs.length+','+af.stats().triggers)")
+    "0,hello-XXX,hello-web,1,1,0,0,1";
+  check_glue "auto-flush error onError and flushNow loud"
+    auth_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const handle=mkFile('hello.txt','hello-web');"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'autoflush2',indexedDB:idb});"
+     ^ "await api.fsAuthorizeFile("
+     ^ "{picker:async()=>[handle],path:'notes/hello.txt'});"
+     ^ "api.instance.exports.write_v2();"
+     ^ "const orig=handle.createWritable;"
+     ^ "handle.createWritable=async()=>{"
+     ^ "throw new Error('disk full')};"
+     ^ "const tgt=new EventTarget();"
+     ^ "const errs=[];"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:tgt,document:null,"
+     ^ "onError:(e)=>errs.push(e.message)});"
+     ^ "tgt.dispatchEvent(new Event('pagehide'));"
+     ^ "await new Promise((r)=>setTimeout(r,50));"
+     ^ "let loud='';try{await af.flushNow()}"
+     ^ "catch(e){loud=e.message}"
+     ^ "handle.createWritable=orig;"
+     ^ "await af.flushNow();"
+     ^ "console.log(errs.length+','"
+     ^ "+errs[0].includes('disk full')+','"
+     ^ "+loud.includes('disk full')+','+handle._get()+','"
+     ^ "+af.stats().errors)")
+    "1,true,true,hello-v2!,2";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
