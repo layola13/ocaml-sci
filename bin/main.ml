@@ -38,10 +38,11 @@ let usage =
   \        [--strip]  release density mode (H18 regalloc+density switches;\n\
   \                   ~4.7x build-asm time, smaller .text; NOT default;\n\
   \                   symbol stripping stays a packaging step)\n\
-  \        [--dce std|full|off]  dead-code elimination (sci --dce):\n\
-  \                   std drops unreachable sa_std bodies only (whole-mode\n\
-  \                   default), full drops every unreachable function and\n\
-  \                   dead const, off emits everything; object/runtime\n\
+  \        [--dce full|std|no]  dead-code elimination (sci --dce):\n\
+  \                   full (whole-mode default) drops every unreachable\n\
+  \                   function and dead const, std drops unreachable\n\
+  \                   sa_std bodies only, no/off emits everything;\n\
+  \                   object/runtime\n\
   \                   never prune (cross-unit symbols; link --gc-sections\n\
   \                   is the DCE there).  SA_DCE env sets the same.\n\
   \                                           x86-64 GNU assembler output\n\
@@ -347,7 +348,7 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
         (match Dce.mode_of_string v with
          | Some d -> Some d
          | None ->
-             Printf.eprintf "error: --dce expects std|full|off (got '%s')\n%!" v;
+             Printf.eprintf "error: --dce expects full|std|no|off (got '%s')\n%!" v;
              exit 2)
   in
   let src = Emit_asm.emit_asm ~link ~mode ?dce m in

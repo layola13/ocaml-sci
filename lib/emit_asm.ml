@@ -141517,9 +141517,9 @@ sa_mysql_result_warnings:
 
 let emit_asm ?(link = Static) ?(mode = Whole) ?dce m =
   (* DCE (lib/dce.ml, sci --dce std|full): explicit ?dce wins,
-     then SA_DCE, then the default -- std in whole-program mode
-     (sci's default; only unreachable sa_std bodies drop, user
-     code always stays), off in object/runtime mode where every
+     then SA_DCE, then the default -- full in whole-program mode
+     (user ruling 2026-12-25: default dce full, --dce std/no to
+     opt down), off in object/runtime mode where every
      definition is cross-unit visible and --gc-sections over
      SA_FUNCTION_SECTIONS is the link-time DCE. *)
   let dce_mode =
@@ -141533,8 +141533,8 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?dce m =
               | None ->
                   raise (Emit_error
                            (Printf.sprintf
-                              "SA_DCE expects std|full|off (got '%s')" v)))
-         | None -> if mode = Whole then Dce.Std else Dce.Off)
+                              "SA_DCE expects std|full|no|off (got '%s')" v)))
+         | None -> if mode = Whole then Dce.Full else Dce.Off)
   in
   let dce_result =
     if mode = Whole then Dce.analyze m dce_mode else Dce.empty_result

@@ -7388,6 +7388,10 @@ let test_dce () =
        (contains full "sa_f_dbl:" && contains full "sa_f_kept_export:"
         && contains full "sa_f_main:")
        "full mode dropped a root";
+     let default = emit () in
+     report "dce whole-mode default is full, --dce no parses as off"
+       (default = full && Dce.mode_of_string "no" = Some Dce.Off)
+       "default is not full or no alias missing";
      let obj = emit ~mode:Emit_asm.Object ~dce:Dce.Full () in
      report "dce object mode never prunes"
        (contains obj "sa_f_dead_helper:")

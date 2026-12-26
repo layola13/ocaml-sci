@@ -32,7 +32,7 @@ type mode = Off | Std | Full
 let mode_name = function Off -> "off" | Std -> "std" | Full -> "full"
 
 let mode_of_string = function
-  | "off" | "0" | "none" -> Some Off
+  | "off" | "no" | "0" | "none" -> Some Off
   | "std" -> Some Std
   | "full" | "1" | "all" -> Some Full
   | _ -> None
@@ -64,6 +64,11 @@ let is_root (s : func_sig) =
   s.fname = "main"
   || s.fkind = Exported || s.fkind = Ffi_wrapper
   || s.fkind = Test_func || s.fkind = Gpu
+  (* referenced only from the emitter's modify-inline template
+     (call sa_f_ocaml_modify_slow), never named in SA source,
+     so reachability cannot see the edge; pruning it leaves an
+     undefined symbol in whole-mode output *)
+  || s.fname = "ocaml_modify_slow"
 
 (* Identifier tokens of a text, for the conservative
    name-reference scan. *)
@@ -88,6 +93,14 @@ let tokens_of text =
 let analyze (m : module_) (mode : mode) : result =
   match mode with
   | Off -> empty_result
+  (* no entry root at all: a library-style unit, nothing is
+     provably dead -- full would prune every definition *)
+  | Full
+    when not
+           (List.exists
+              (fun s -> has_body s && is_root s)
+              m.sigs) ->
+      empty_result
   | Std | Full ->
       (* defined functions by name; duplicate names are kept or
          dropped together (a reference by name cannot tell them
