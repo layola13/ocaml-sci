@@ -2944,6 +2944,62 @@ function $L0(ptr) {
 function $S0(ptr, v) {
   __dv.setBigInt64(typeof ptr === "bigint" ? Number(ptr) : ptr, __i64(v), true);
 }
+/* Fixed-offset forms for the audit top-8 offsets (connect
+   census 2026-12-26, combined load+store sites: 24, 8,
+   16576, 40, 16, 32, 16568, 48 = 85,656 sites): the
+   indexed helper drops the [,off] argument.  Emitted only
+   under the fixed-offset switch; otherwise unreferenced
+   and pruned with the rest of the runtime, so default
+   output is byte-identical.  Same normalization and
+   conversion as the generic forms above. */
+function $L1(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 24, true);
+}
+function $L2(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 8, true);
+}
+function $L3(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 16576, true);
+}
+function $L4(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 40, true);
+}
+function $L5(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 16, true);
+}
+function $L6(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 32, true);
+}
+function $L7(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 16568, true);
+}
+function $L8(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 48, true);
+}
+function $S1(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 24, __i64(v), true);
+}
+function $S2(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 8, __i64(v), true);
+}
+function $S3(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 16576, __i64(v), true);
+}
+function $S4(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 40, __i64(v), true);
+}
+function $S5(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 16, __i64(v), true);
+}
+function $S6(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 32, __i64(v), true);
+}
+function $S7(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 16568, __i64(v), true);
+}
+function $S8(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 48, __i64(v), true);
+}
 function $l(ptr, ty, off) {
   ptr = (typeof ptr === "bigint" ? Number(ptr) : ptr) + (off || 0);
   switch (ty) {
@@ -30759,6 +30815,35 @@ let fallthrough_body =
   | Some "0" -> false
   | _ -> true
 
+(* Fixed-offset load/store helpers (startup parse/size,
+   A/B default off; SA_JS_FIXED_OFF=1 enables): the audit
+   top-8 combined load+store offsets on connect
+   (2026-12-26 census: 24, 8, 16576, 40, 16, 32, 16568,
+   48 = 85,656 of 131,038 nonzero-offset sites) get
+   indexed helpers that drop the [,off] argument, saving
+   [digits(off)] bytes per site.  Text-transform census
+   on the 4,065,515 B default connect: raw -209,885 B,
+   gzip9 -6,099 B, brotli11 -3,040 B before helper
+   definitions (~1.4 KB, pruned per-helper when unused).
+   Default output is byte-identical: the helpers are
+   unreferenced runtime chunks and prune away.  Default
+   flip waits for muse. *)
+let fixed_off =
+  match Sys.getenv_opt "SA_JS_FIXED_OFF" with
+  | Some "1" -> true
+  | _ -> false
+
+let fixed_off_index = function
+  | 24L -> Some 1
+  | 8L -> Some 2
+  | 16576L -> Some 3
+  | 40L -> Some 4
+  | 16L -> Some 5
+  | 32L -> Some 6
+  | 16568L -> Some 7
+  | 48L -> Some 8
+  | _ -> None
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -36232,6 +36317,10 @@ let load_expr ctx base ty offset =
   match ty with
   | I64 | U64 | F64 ->
       if offset = 0L then Printf.sprintf "$L0(%s)" (reg_name ctx base)
+      else if fixed_off then
+        match fixed_off_index offset with
+        | Some i -> Printf.sprintf "$L%d(%s)" i (reg_name ctx base)
+        | None -> Printf.sprintf "$L(%s,%Ld)" (reg_name ctx base) offset
       else Printf.sprintf "$L(%s,%Ld)" (reg_name ctx base) offset
   | _ ->
       Printf.sprintf "$l(%s,%s,%Ld)" (reg_name ctx base)
@@ -36244,6 +36333,14 @@ let store_expr ctx base ty value_js_str offset =
   | I64 | U64 | Ptr ->
       if offset = 0L then
         Printf.sprintf "$S0(%s,%s)" (reg_name ctx base) value_js_str
+      else if fixed_off then
+        match fixed_off_index offset with
+        | Some i ->
+            Printf.sprintf "$S%d(%s,%s)" i (reg_name ctx base)
+              value_js_str
+        | None ->
+            Printf.sprintf "$S(%s,%s,%Ld)" (reg_name ctx base)
+              value_js_str offset
       else
         Printf.sprintf "$S(%s,%s,%Ld)" (reg_name ctx base) value_js_str
           offset
