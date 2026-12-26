@@ -150,6 +150,7 @@ type fnctx = {
   alloc_outline : int;
   flush_elide : bool;
   modify_inline : bool;
+  tick_dec_mem : bool;
   (* slot cache: SA register whose current value is known to be in
      rax (write-through: slots always hold the value too).
      Invalidated at labels (join points) and after calls that do
@@ -2096,7 +2097,7 @@ let move_elide (fsig : func_sig) (insts : instruction array) lo hi =
   done;
   if !changed then Some (!arr, 0, Array.length !arr) else None
 
-let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -2936,7 +2937,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
     end
   end;
   let ctx =
-    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; tick_dec_mem; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -3006,8 +3007,61 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
      | Call _ | Call_indirect _ ->
          scan_reload_hint ctx insts (!i + 1) hi
      | _ -> ());
+    (* Tick dec-mem fusion: exact frontend tick shape only
+       (load base+16568 / sub 1 / store / sle 0 / br to the tick
+       label, which follows immediately; the call tail may be a
+       plain @ocaml_thr_tick call or its inline expansion).
+       Only the five-instruction head is consumed; the
+       label/call tail emits normally, so pin flush and call
+       handling are unchanged.  b must be dead after
+       the sle (defs=2, uses=3: sub, store, sle) and z sole-Br,
+       because neither slot is written.  dec sets ZF/SF/OF for
+       the decremented word, so jg is exactly sle<=0 inverted
+       (signed >0), including the negative case a jne would
+       miss.  emit_cond_jump sees the tick label next and emits
+       the single jg to the ok label, falling through to the
+       call.  Gross strip shape was mov/sub/mov/test/jg
+       (7+4+7+3+2=23B); fused is dec-mem/jg (7+2=9B). *)
+    let tick_fused =
+      ctx.tick_dec_mem && !i + 5 < hi &&
+      (match (insts.(!i).body, insts.(!i + 1).body,
+              insts.(!i + 2).body, insts.(!i + 3).body,
+              insts.(!i + 4).body, insts.(!i + 5).body) with
+       | (Load { dst = b; base; offset = 16568L; ty = I64;
+                 is_take = false },
+          Op { dst = b2; op = Op_sub; a = Reg b3;
+               b = Some (Imm 1L | Imm_u 1L); _ },
+          Store { base = base2; offset = 16568L; value = Reg b4;
+                  ty = Some I64; _ },
+          Op { dst = z; op = Op_sle; a = Reg b5;
+               b = Some (Imm 0L | Imm_u 0L); _ },
+          Br { cond; then_label = lt; else_label = lok },
+          Label lt2)
+         when b = b2 && b = b3 && b = b4 && b = b5
+              && base = base2 && base <> b && base <> z && b <> z
+              && cond = z && lt = lt2 && lt <> lok
+              && not (Hashtbl.mem ctx.fallible_regs base)
+              && (match Hashtbl.find_opt reg_info b with
+                  | Some info ->
+                      info.defs = 2 && info.uses = 3
+                      && info.br_uses = 0
+                  | None -> false)
+              && (match Hashtbl.find_opt reg_info z with
+                  | Some info ->
+                      info.defs = 1 && info.uses = 0
+                      && info.br_uses = 1
+                  | None -> false) ->
+           branch_merge_pins ctx;
+           load_op ctx "rax" (Reg base);
+           emit ctx "    dec qword ptr [rax + 16568]";
+           emit_cond_jump "le" lt lok (!i + 5);
+           i := !i + 5;
+           true
+       | _ -> false)
+    in
     let fused =
-      match inst.body with
+      tick_fused ||
+      (match inst.body with
       | Op { dst; op; a; b = Some bv; _ }
         when is_int_compare op
              && (match Hashtbl.find_opt reg_info dst with
@@ -3049,7 +3103,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
                i := j + 1;
                true
            | None -> false)
-      | _ -> false
+      | _ -> false)
     in
     if not fused then begin
     (match inst.body with
@@ -141590,6 +141644,22 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?dce m =
     | None | Some "0" -> true
     | Some _ -> false
   in
+  (* Tick dec-mem fusion (komodo size line, 2026-12-26): the
+     frontend preemption tick is 29,029 sites in the 194 final SA
+     (entry ~20,894 / late ~8,135), each load bounce+16568 /
+     sub 1 / store / sle 0 / br to call @ocaml_thr_tick.  The
+     budget word lives in the single shared bounce buffer, but
+     only the GIL holder executes ticks and the transient area
+     (budget included) is copied per thread on switch with the
+     budget reset on restore, so no two threads decrement it
+     concurrently; dec-mem is in any case a narrower RMW window
+     than the load/sub/store it replaces.  Default on;
+     SA_TICK_DEC_MEM=0 restores the plain sequence for A/B. *)
+  let tick_dec_mem =
+    match Sys.getenv_opt "SA_TICK_DEC_MEM" with
+    | Some "0" -> false
+    | _ -> true
+  in
   let alloc_st_mode =
     match Sys.getenv_opt "SA_NO_ALLOC_ST_INLINE" with
     | Some v when v <> "0" -> Alloc_st_off
@@ -142045,7 +142115,7 @@ sa_memmove_rcx:
              Sys.getenv_opt "SA_RET_VOID" <> Some "0"
              && fsig.fkind = Normal && fsig.return_ty = Sa_types.Void
              && not fsig.return_fallible && fsig.fname <> "main";
-           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
              (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
              let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in

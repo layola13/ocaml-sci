@@ -22378,6 +22378,142 @@ let test_alloc_bump_inline () =
    bsr.  Churn 200B (class 256) and 1000B (class 1024) blocks:
    every fresh/reused block must read back zero at head/middle/tail
    (stale markers would show if zeroing or the freelist index broke). *)
+(* Tick dec-mem fusion (komodo size line, 2026-12-26): the exact
+   frontend tick shape load bounce+16568 / sub 1 / store / sle 0 /
+   br fuses to dec qword ptr [rax + 16568]; jg ok.  Budget 2 with
+   five ticks reaches 1,0,-1,-2,-3: the call must fire on zero
+   AND on every negative (jg, not jne), four calls total, and the
+   stored word must end at -3.  A site whose decremented value is
+   used afterwards must not fuse (its slot is never written). *)
+let test_tick_dec_mem () =
+  let tick_fn =
+    "@const T_MSG = utf8:\"T\\n\"\n\
+     @ocaml_thr_tick() -> void:\n\
+     L_ENTRY:\n\
+     \    call @sa_print_bytes(&T_MSG, 2)\n\
+     \    return\n\
+     @tick_site(bounce: i64) -> i64:\n\
+     L_ENTRY:\n\
+     \    b = load bounce+16568 as i64\n\
+     \    b = sub b, 1\n\
+     \    store bounce+16568, b as i64\n\
+     \    z = sle b, 0\n\
+     \    br z -> L_TICK, L_TICKOK\n\
+     L_TICK:\n\
+     \    call @ocaml_thr_tick()\n\
+     \    jmp L_TICKOK\n\
+     L_TICKOK:\n\
+     \    return 0\n"
+  in
+  let src =
+    prog
+      (tick_fn
+       ^ "@ffi_wrapper main() -> i32:\n\
+          L_ENTRY:\n\
+          \    bounce = alloc 16640\n\
+          \    store bounce+16568, 2 as i64\n\
+          \    r = call @tick_site(bounce)\n\
+          \    r = call @tick_site(bounce)\n\
+          \    r = call @tick_site(bounce)\n\
+          \    r = call @tick_site(bounce)\n\
+          \    r = call @tick_site(bounce)\n\
+          \    left = load bounce+16568 as i64\n\
+          \    ok = eq left, -3\n\
+          \    br ok -> L_Y, L_N\n\
+          L_Y:\n\
+          \    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n\
+          L_N:\n\
+          \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+          \    return 1\n")
+  in
+  expect_run "tick dec-mem interp" src 0 "T\nT\nT\nT\nok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "tick dec-mem asm text"
+       (Util.contains asm "dec qword ptr [rax + 16568]")
+       "dec-mem not emitted";
+     Unix.putenv "SA_TICK_DEC_MEM" "0";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_TICK_DEC_MEM" "";
+     report "tick dec-mem SA_TICK_DEC_MEM=0"
+       (not (Util.contains asm_off "dec qword ptr [rax + 16568]"))
+       "SA_TICK_DEC_MEM=0 did not restore plain sequence";
+     let live_src =
+       prog
+         (tick_fn
+          ^ "@tick_live(bounce: i64) -> i64:\n\
+             L_ENTRY:\n\
+             \    b = load bounce+16568 as i64\n\
+             \    b = sub b, 1\n\
+             \    store bounce+16568, b as i64\n\
+             \    z = sle b, 0\n\
+             \    br z -> L_TICK2, L_TICKOK2\n\
+             L_TICK2:\n\
+             \    call @ocaml_thr_tick()\n\
+             \    jmp L_TICKOK2\n\
+             L_TICKOK2:\n\
+             \    return b\n\
+             @ffi_wrapper main() -> i32:\n\
+             L_ENTRY:\n\
+             \    bounce = alloc 16640\n\
+             \    store bounce+16568, 7 as i64\n\
+             \    r0 = call @tick_site(bounce)\n\
+             \    r = call @tick_live(bounce)\n\
+             \    ok = eq r, 5\n\
+             \    br ok -> L_Y, L_N\n\
+             L_Y:\n\
+             \    call @sa_print_bytes(&OK_MSG, 3)\n\
+             \    return 0\n\
+             L_N:\n\
+             \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+             \    return 1\n")
+     in
+     let lm = Compile.load_source ~filename:"<test>" live_src in
+     ignore (Compile.verify lm);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let lasm = Emit_asm.emit_asm lm in
+     Unix.putenv "SA_NO_INLINE" "0";
+     (* tick_site in the same module still fuses; count dec-mem
+        sites: exactly one, so the live-b site did not *)
+     let count_dec =
+       let needle = "dec qword ptr [rax + 16568]" in
+       let nl = String.length needle and hl = String.length lasm in
+       let rec go i acc =
+         if i + nl > hl then acc
+         else if String.sub lasm i nl = needle then go (i + nl) (acc + 1)
+         else go (i + 1) acc
+       in
+       go 0 0
+     in
+     report "tick dec-mem live value not fused" (count_dec = 1)
+       (Printf.sprintf "dec-mem sites=%d, want 1" count_dec);
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_tick_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "tick.s" in
+     let opath = Filename.concat dir "tick.o" in
+     let bpath = Filename.concat dir "tick" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "tick dec-mem asm" (code = 0 && out = "T\nT\nT\nT\nok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_TICK_DEC_MEM" "";
+     report "tick dec-mem asm" false (Printexc.to_string e))
+
 let test_alloc_free_slim () =
   let src =
     prog
@@ -38515,6 +38651,7 @@ let () =
   test_alloc_nozero ();
   test_heap_mt_lazy ();
   test_alloc_bump_inline ();
+  test_tick_dec_mem ();
   test_alloc_free_slim ();
   test_wide_compare ();
   test_wide_scan ();
