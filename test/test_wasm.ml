@@ -148,6 +148,39 @@ let check_glue name src js want =
       report name (status = Unix.WEXITED 0 && out = want)
         (Printf.sprintf "out=%S want=%S" out want)
 
+
+(* cluster 4 shrink A/B: emit stages 0..4, run each under
+   Node with the same imports, outputs must be identical;
+   sizes must not grow, and stages in [strict] must shrink
+   versus the previous stage. *)
+let check_shrink name src imports_js js want strict =
+  match
+    (try
+       let m = Flattener.parse_string src in
+       Ok (List.init 5 (fun stage -> Emit_wasm.emit_wasm_stage stage m))
+     with e -> Error (Printexc.to_string e))
+  with
+  | Error msg -> report name false ("emit: " ^ msg)
+  | Ok wasms ->
+      let sizes = List.map String.length wasms in
+      Printf.printf "     %s sizes %s\n%!" name
+        (String.concat "->" (List.map string_of_int sizes));
+      let outs =
+        List.map (fun wasm -> run_node_imports wasm imports_js js) wasms in
+      let outs_ok =
+        List.for_all (fun (status, out) ->
+            status = Unix.WEXITED 0 && out = want) outs in
+      let rec mono = function
+        | a :: (b :: _ as rest) -> b <= a && mono rest
+        | _ -> true in
+      let strict_ok =
+        List.for_all (fun stage ->
+            List.nth sizes stage < List.nth sizes (stage - 1)) strict in
+      report name (outs_ok && mono sizes && strict_ok)
+        (Printf.sprintf "sizes=%s outs=%s"
+           (String.concat "," (List.map string_of_int sizes))
+           (String.concat "|" (List.map snd outs)))
+
 let () =
   check_run "add i64"
     "@add(a: i64, b: i64) -> i64:\nL_ENTRY:\n    s = add a, b\n    return s\n"
@@ -270,9 +303,28 @@ let () =
      ^ "    store p+0, a as f64\n    v = load p+0 as f64\n"
      ^ "    w = add v, v\n    return w\n")
     "console.log(e.f(1.25))" "2.5";
-  check_err "atomic loud"
-    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
-     ^ "    v = atomic_load p+0 as i64 seq_cst\n    return v\n");
+  check_run "atomic load/store/rmw/cmpxchg/fence"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 16\n"
+     ^ "    atomic_store p+0, 40 as i64 seq_cst\n"
+     ^ "    a = atomic_rmw_add p+0, 2 seq_cst\n"
+     ^ "    b = atomic_load p+0 as i64 acquire\n"
+     ^ "    old, okv = cmpxchg p+0, 42, 100 seq_cst acquire\n"
+     ^ "    old2, ok2 = cmpxchg p+0, 42, 7 seq_cst acquire\n"
+     ^ "    c = atomic_load p+0 as i64 seq_cst\n"
+     ^ "    atomic_store p+8, -1 as i8 release\n"
+     ^ "    d = atomic_load p+8 as i8 acquire\n"
+     ^ "    e = atomic_rmw_min p+8, 5 as i8 seq_cst\n"
+     ^ "    fence seq_cst\n"
+     ^ "    s = add a, b\n    t = add s, c\n"
+     ^ "    u = add t, old\n    v = add u, old2\n"
+     ^ "    w = add v, d\n    x = add w, e\n"
+     ^ "    y = add x, okv\n    z = add y, ok2\n"
+     ^ "    return z\n")
+    "console.log(e.f().toString())" "323";
+  check_trap "atomic forged base traps"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = atomic_load p+0 as i64 seq_cst\n    return v\n")
+    "e.f(4294968320n)";
   (* base range nail (BEAR review item 1): forged ptr outside
      [0, 2^32) must trap, never i32.wrap-alias a valid address.
      1024 is the first heap address; +/-2^32 aliases it. *)
@@ -441,5 +493,61 @@ let () =
      ^ "catch(e){console.log(e.message+','"
      ^ "+api.instance.exports.sa_exn_flag.value)}")
     "sa extern host_boom threw: kaput,0";
+
+  (* cluster 4: shrink, BEAR order, each step A/B+differential *)
+  check_shrink "shrink1 reachable prunes dead fn/const/extern"
+    ("@const DEAD = utf8:\"dead-dead-dead-dead-dead-dead-dead-dead\"\n"
+     ^ "@extern sa_fs_read(fd: i64) -> i64\n"
+     ^ "@used(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n    return s\n"
+     ^ "@dead(a: i64) -> i64:\nL_ENTRY:\n    x = mul a, 12345\n"
+     ^ "    y = add x, 6789\n    z = mul y, 3\n"
+     ^ "    r = call @sa_fs_read(z)\n    return r\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    r = call @used(41)\n    return r\n")
+    "{sa_cap_fs:{sa_fs_read:(x)=>x}}"
+    "console.log(e.main().toString())" "42" [1];
+  check_shrink "shrink2 dedup equivalent, cap-different externs kept"
+    ("@extern sa_fs_read(fd: i64) -> i64\n"
+     ^ "@extern sa_net_send(fd: i64) -> i64\n"
+     ^ "@dup_a(a: i64) -> i64:\nL_ENTRY:\n    x = mul a, 3\n"
+     ^ "    y = add x, 5\n    return y\n"
+     ^ "@dup_b(q: i64) -> i64:\nL_ENTRY:\n    m = mul q, 3\n"
+     ^ "    n = add m, 5\n    return n\n"
+     ^ "@via_fs(a: i64) -> i64:\nL_ENTRY:\n"
+     ^ "    r = call @sa_fs_read(a)\n    return r\n"
+     ^ "@via_net(a: i64) -> i64:\nL_ENTRY:\n"
+     ^ "    r = call @sa_net_send(a)\n    return r\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    a = call @dup_a(10)\n"
+     ^ "    b = call @dup_b(10)\n    c = call @via_fs(1)\n"
+     ^ "    d = call @via_net(2)\n    s = add a, b\n"
+     ^ "    t = add s, c\n    u = add t, d\n    return u\n")
+    "{sa_cap_fs:{sa_fs_read:(x)=>x+100n},sa_cap_net:{sa_net_send:(x)=>x+200n}}"
+    "console.log(e.main().toString())" "373" [2];
+  check_shrink "shrink2 exported duplicate keeps alias"
+    ("@export dup_a(a: i64) -> i64:\nL_ENTRY:\n    x = mul a, 7\n"
+     ^ "    y = add x, 1\n    return y\n"
+     ^ "@export dup_b(q: i64) -> i64:\nL_ENTRY:\n    m = mul q, 7\n"
+     ^ "    n = add m, 1\n    return n\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    return 0\n")
+    "{}"
+    "console.log(e.dup_a(6n).toString()+','+e.dup_b(6n).toString())"
+    "43,43" [2];
+  check_shrink "shrink3 single-use inline"
+    ("@leaf(a: i64) -> i64:\nL_ENTRY:\n    s = add a, a\n    return s\n"
+     ^ "@wrap(a: i64) -> i64:\nL_ENTRY:\n    x = call @leaf(a)\n"
+     ^ "    y = call @leaf(x)\n    s = add y, 2\n    return s\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    r = call @wrap(10)\n    return r\n")
+    "{}" "console.log(e.main().toString())" "42" [3];
+  check_shrink "shrink4 recheck dead assign orphans const"
+    ("@const MSG = utf8:\"orphan-orphan-orphan-orphan-orphan-orphan\"\n"
+     ^ "@wrap(a: i64) -> i64:\nL_ENTRY:\n    p = &MSG\n"
+     ^ "    s = add a, 2\n    return s\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    r = call @wrap(40)\n    return r\n")
+    "{}" "console.log(e.main().toString())" "42" [3; 4];
+  check_shrink "shrink library no-root keeps exports"
+    ("@dup_a(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n    return s\n"
+     ^ "@unused(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 2\n    return s\n")
+    "{}"
+    "console.log(e.dup_a(1n).toString()+','+e.unused(1n).toString())"
+    "2,3" [];
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

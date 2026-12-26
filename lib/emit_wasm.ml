@@ -32,9 +32,22 @@
    only marshals: grant check, host-throw wrapping (JS throw
    stays distinct from SA exception / wasm trap), ptr+len
    UTF-8 readString, i64 BigInt tag/untag.  Float load/store
-   and f64 scalar ops landed here too; atomic still loud.
-   Anything outside the clusters fails loudly.  Next:
-   shrink (A/B gated). *)
+   and f64 scalar ops landed here too.
+   Cluster 4 (xiaohuoche, 2026-12-26): shrink in BEAR order
+   -- reachability (Dce.Full roots main/@export/@ffi_wrapper;
+   no root = library unit, nothing provably dead), then
+   capability-sensitive equivalent-definition dedup (extern
+   name + capability mask in the equivalence key, so imports
+   differing only by capability never merge; MoonBit
+   elim-equivalent-definitions idea clean-room), then
+   single-use inline, then recheck to a fixed point.  Each
+   stage is separately emittable (emit_wasm_stage 0..4) for
+   A/B size + differential readings.  Atomics lower to plain
+   load/store/RMW sequences: memory is exported non-shared
+   and no thread cluster exists, so no second agent can
+   observe ordering; if shared memory ever lands this must
+   switch to real atomic instructions.  Anything outside
+   the clusters fails loudly. *)
 
 open Syntax
 
@@ -208,6 +221,52 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     b 0x20; uleb body tmp; b 0x42; sleb64 body 4294967295L; b 0x55;
     b 0x04; b 0x40; b 0x00; b 0x0b;
     b 0x20; uleb body tmp; b 0xa7
+  in
+  let emit_load_at dst ty base offset =
+    match load_op ty with
+    | None -> err ("load type " ^ Sa_types.prim_type_name ty
+                   ^ " outside wasm cluster 2")
+    | Some (op, signed) ->
+        if offset < 0L || offset > 4294967295L then
+          err "load offset out of i32 range";
+        let di = declare dst (if op = 0x2b then F64 else I64) in
+        emit_checked_base (Reg base);
+        Buffer.add_char body (Char.chr op);
+        uleb body 0; uleb body (Int64.to_int offset);
+        if op <> 0x29 && op <> 0x2b then
+          Buffer.add_char body (if signed then '\xac' else '\xad');
+        Buffer.add_char body '\x21'; uleb body di
+  in
+  let emit_store_at base offset value ty =
+    match store_op ty with
+    | None -> err ("store type " ^ Sa_types.prim_type_name ty
+                   ^ " outside wasm cluster 2")
+    | Some op ->
+        if offset < 0L || offset > 4294967295L then
+          err "store offset out of i32 range";
+        emit_checked_base (Reg base);
+        if op = 0x39 then emit_value F64 value
+        else if op = 0x37 then emit_value I64 value
+        else begin
+          emit_value (value_width value) value;
+          if value_width value = I64 then Buffer.add_char body '\xa7'
+        end;
+        Buffer.add_char body (Char.chr op);
+        uleb body 0; uleb body (Int64.to_int offset)
+  in
+  let width_mask = function
+    | Sa_types.I1 | Sa_types.I8 | Sa_types.U8 -> 0xffL
+    | Sa_types.I16 | Sa_types.U16 -> 0xffffL
+    | Sa_types.I32 | Sa_types.U32 -> 0xffffffffL
+    | _ -> -1L
+  in
+  let check_atomic_ty ty =
+    match ty with
+    | Sa_types.I1 | Sa_types.I8 | Sa_types.U8 | Sa_types.I16
+    | Sa_types.U16 | Sa_types.I32 | Sa_types.U32 | Sa_types.I64
+    | Sa_types.U64 | Sa_types.Ptr -> ()
+    | _ -> err ("atomic type " ^ Sa_types.prim_type_name ty
+                ^ " outside wasm cluster 4 (integer/ptr only)")
   in
   let stop = snd (func_range m sg) in
   (* Basic-block dispatch (cluster 3): split at labels and
@@ -479,37 +538,79 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         lg nw; b 0xa7; b 0x24; uleb body 0;
         lg pt; b 0xad; ls di
     | Load { dst; base; offset; ty; _ } ->
-        (match load_op ty with
-         | None -> err ("load type " ^ Sa_types.prim_type_name ty
-                        ^ " outside wasm cluster 2")
-         | Some (op, signed) ->
-             if offset < 0L || offset > 4294967295L then
-               err "load offset out of i32 range";
-             let di = declare dst (if op = 0x2b then F64 else I64) in
-             emit_checked_base (Reg base);
-             Buffer.add_char body (Char.chr op);
-             uleb body 0; uleb body (Int64.to_int offset);
-             if op <> 0x29 && op <> 0x2b then
-               Buffer.add_char body (if signed then '\xac' else '\xad');
-             Buffer.add_char body '\x21'; uleb body di)
+        emit_load_at dst ty base offset
     | Store { base; offset; value; ty; _ } ->
         let ty = match ty with Some t -> t
           | None -> if value_width value = I64 then Sa_types.I64 else Sa_types.I32 in
-        (match store_op ty with
-         | None -> err ("store type " ^ Sa_types.prim_type_name ty
-                        ^ " outside wasm cluster 2")
-         | Some op ->
-             if offset < 0L || offset > 4294967295L then
-               err "store offset out of i32 range";
-             emit_checked_base (Reg base);
-             if op = 0x39 then emit_value F64 value
-             else if op = 0x37 then emit_value I64 value
-             else begin
-               emit_value (value_width value) value;
-               if value_width value = I64 then Buffer.add_char body '\xa7'
-             end;
-             Buffer.add_char body (Char.chr op);
-             uleb body 0; uleb body (Int64.to_int offset))
+        emit_store_at base offset value ty
+    (* Atomics (cluster 4): plain lowering, mirroring interp.
+       Memory is non-shared and there is no thread cluster, so
+       ordering is unobservable by any second agent; width
+       masking/normalisation matches interp + ASM. *)
+    | Atomic_load { dst; base; offset; ty; _ } ->
+        check_atomic_ty ty;
+        emit_load_at dst ty base offset
+    | Atomic_store { base; offset; value; ty; _ } ->
+        let ty = match ty with Some t -> t
+          | None -> if value_width value = I64 then Sa_types.I64 else Sa_types.I32 in
+        check_atomic_ty ty;
+        emit_store_at base offset value ty
+    | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
+        let ty = match ty with Some t -> t | None -> Sa_types.U64 in
+        check_atomic_ty ty;
+        emit_load_at "$atomic_cur" ty base offset;
+        let cur = declare "$atomic_cur" I64 in
+        let eq = declare "$atomic_eq" I32 in
+        let b c = Buffer.add_char body (Char.chr c) in
+        b 0x20; uleb body cur; b 0x42; sleb64 body (width_mask ty); b 0x83;
+        emit_value I64 expected; b 0x42; sleb64 body (width_mask ty); b 0x83;
+        b 0x51; b 0x21; uleb body eq;
+        b 0x20; uleb body eq; b 0x04; b 0x40;
+        emit_store_at base offset new_value ty;
+        b 0x0b;
+        let di = declare dst I64 in
+        b 0x20; uleb body cur; b 0x21; uleb body di;
+        (match ok with
+         | Some o ->
+             let oi = declare o I32 in
+             b 0x20; uleb body eq; b 0x21; uleb body oi
+         | None -> ())
+    | Atomic_rmw { dst; base; offset; value; rmw_op; ty; _ } ->
+        let ty = match ty with Some t -> t | None -> Sa_types.U64 in
+        check_atomic_ty ty;
+        emit_load_at "$atomic_cur" ty base offset;
+        let cur = declare "$atomic_cur" I64 in
+        let nv = declare "$atomic_new" I64 in
+        let b c = Buffer.add_char body (Char.chr c) in
+        (* normalise operand to atomic width (interp/ASM):
+           mask, then sign-extend for signed narrow types *)
+        emit_value I64 value;
+        b 0x42; sleb64 body (width_mask ty); b 0x83;
+        (match ty with
+         | Sa_types.I8 -> b 0xa7; b 0xc0; b 0xac
+         | Sa_types.I16 -> b 0xa7; b 0xc1; b 0xac
+         | Sa_types.I32 -> b 0xc2
+         | _ -> ());
+        b 0x21; uleb body nv;
+        let lg i = b 0x20; uleb body i in
+        (match rmw_op with
+         | Sa_types.Rmw_xchg -> ()
+         | Sa_types.Rmw_add -> lg cur; lg nv; b 0x7c; b 0x21; uleb body nv
+         | Sa_types.Rmw_sub -> lg cur; lg nv; b 0x7d; b 0x21; uleb body nv
+         | Sa_types.Rmw_and -> lg cur; lg nv; b 0x83; b 0x21; uleb body nv
+         | Sa_types.Rmw_or -> lg cur; lg nv; b 0x84; b 0x21; uleb body nv
+         | Sa_types.Rmw_xor -> lg cur; lg nv; b 0x85; b 0x21; uleb body nv
+         | Sa_types.Rmw_min | Sa_types.Rmw_max
+         | Sa_types.Rmw_umin | Sa_types.Rmw_umax ->
+             lg cur; lg nv;
+             b (match rmw_op with
+                | Sa_types.Rmw_min -> 0x53 | Sa_types.Rmw_max -> 0x55
+                | Sa_types.Rmw_umin -> 0x54 | _ -> 0x56);
+             b 0x04; b 0x40; lg cur; b 0x21; uleb body nv; b 0x0b);
+        emit_store_at base offset (Reg "$atomic_new") ty;
+        let di = declare dst I64 in
+        lg cur; b 0x21; uleb body di
+    | Fence _ -> ()
     | Ptr_add { dst; base; off } ->
         let di = declare dst I64 in
         let tmp = declare "$ptr_tmp" I64 in
@@ -642,6 +743,647 @@ let cap_names_list mask =
   (if mask land Cap_contract.cap_fs_bit <> 0 then [ "cap_fs" ] else [])
   @ (if mask land Cap_contract.cap_net_bit <> 0 then [ "cap_net" ] else [])
 
+(* Shrink (cluster 4), BEAR order: reachability ->
+   capability-sensitive dedup -> single-use inline ->
+   recheck.  Stages 0..4 are separately emittable so each
+   step gets its own A/B size + differential reading. *)
+
+type prepared = {
+  pmodule : module_;
+  pexports : (string * string) list; (* export name -> defined fname *)
+}
+
+let defined_of m =
+  List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
+
+let is_wasm_root s =
+  s.fname = "main" || s.fkind = Exported || s.fkind = Ffi_wrapper
+  || s.fkind = Gpu
+
+let body_insts m sg =
+  let (lo, hi) = func_range m sg in
+  List.init (hi - lo) (fun i -> m.insts.(lo + i))
+
+let rebuild m (items : (func_sig * instruction list) list) consts =
+  let insts = ref [] in
+  let sigs =
+    List.map (fun (sg, body) ->
+        let entry = List.length !insts in
+        if has_body sg then insts := !insts @ body;
+        { sg with entry }) items
+  in
+  { sigs; consts; insts = Array.of_list !insts }
+  |> fun m' -> ignore m; m'
+
+let items_of m =
+  List.map (fun sg -> (sg, if has_body sg then body_insts m sg else []))
+    m.sigs
+
+(* Stage 1: reachability.  Test functions are not wasm
+   definitions, so drop them first or Dce would keep their
+   callees alive.  No root = library unit: Dce.Full prunes
+   nothing and every definition stays exported. *)
+let shrink_reachable (p : prepared) : prepared =
+  let m = p.pmodule in
+  let no_test =
+    rebuild m
+      (List.filter (fun (sg, _) -> sg.fkind <> Test_func) (items_of m))
+      m.consts
+  in
+  let dce = Dce.analyze no_test Dce.Full in
+  let kept =
+    List.filter (fun (sg, _) ->
+        not (has_body sg) || not (Hashtbl.mem dce.Dce.dead_fids sg.fid))
+      (items_of no_test)
+  in
+  let consts =
+    List.filter (fun c -> not (Hashtbl.mem dce.Dce.dead_consts c.cname))
+      no_test.consts
+  in
+  let kept_names =
+    List.filter_map (fun (sg, _) ->
+        if has_body sg && sg.fkind <> Test_func then Some sg.fname else None)
+      kept
+  in
+  { pmodule = rebuild no_test kept consts;
+    pexports =
+      List.filter (fun (_, target) -> List.mem target kept_names)
+        p.pexports }
+
+(* Stage 2: capability-sensitive equivalent-definition dedup.
+   Partition refinement over defined functions: signature +
+   alpha-renamed body, call targets by current class for
+   defined callees and by name + capability mask for externs
+   (capability-different imports never merge).  Unsupported
+   instruction forms key on the function name (never merge). *)
+let shrink_dedup (p : prepared) : prepared =
+  let m = p.pmodule in
+  let defined = defined_of m in
+  let by_name = Hashtbl.create 16 in
+  List.iter (fun s -> Hashtbl.replace by_name s.fname s) m.sigs;
+  let const_by_name = Hashtbl.create 16 in
+  List.iter (fun c -> Hashtbl.replace const_by_name c.cname c) m.consts;
+  let eligible sg =
+    sg.fkind = Normal || sg.fkind = Exported || sg.fname = "main" in
+  let sig_key sg =
+    String.concat ","
+      (List.map (fun pr ->
+           Sa_types.prim_type_name pr.pty ^ ":"
+           ^ Sa_types.cap_text pr.pcap ^ ":"
+           ^ (match pr.pnominal with Some n -> n | None -> "-"))
+         sg.params)
+    ^ "->" ^ Sa_types.prim_type_name sg.return_ty ^ ":"
+    ^ (match sg.return_nominal with Some n -> n | None -> "-")
+    ^ (if sg.return_fallible then "!" else "")
+    ^ ":fails" ^ (match sg.fails_declared with
+                  | Some f -> string_of_int f | None -> "-")
+    ^ (if sg.is_variadic then ":..." else "")
+  in
+  let body_key class_of sg =
+    let regs = Hashtbl.create 16 in
+    let labels = Hashtbl.create 8 in
+    let reg r =
+      match Hashtbl.find_opt regs r with
+      | Some i -> "r" ^ string_of_int i
+      | None ->
+          let i = Hashtbl.length regs in
+          Hashtbl.replace regs r i; "r" ^ string_of_int i
+    in
+    let label l =
+      match Hashtbl.find_opt labels l with
+      | Some i -> "L" ^ string_of_int i
+      | None ->
+          let i = Hashtbl.length labels in
+          Hashtbl.replace labels l i; "L" ^ string_of_int i
+    in
+    List.iter (fun pr -> ignore (reg pr.pname)) sg.params;
+    let value = function
+      | Reg r -> reg r
+      | Const_ref c ->
+          (match Hashtbl.find_opt const_by_name c with
+           | Some cd -> "const:" ^ cd.cbytes
+           | None -> "const?:" ^ c)
+      | Imm v -> "i" ^ Int64.to_string v
+      | Imm_u v -> "u" ^ Int64.to_string v
+      | Float_lit f -> "f" ^ string_of_float f
+      | Text_lit t -> "t:" ^ t
+    in
+    let opt f = function None -> "-" | Some v -> f v in
+    let inst_key = function
+      | Label l -> "label " ^ label l
+      | Assign { dst; src } -> reg dst ^ "=" ^ value src
+      | Op { dst; op; a; b; c; target_ty } ->
+          reg dst ^ "=" ^ op_kind_name op ^ "(" ^ value a ^ ","
+          ^ opt value b ^ "," ^ opt value c ^ ","
+          ^ opt Sa_types.prim_type_name target_ty ^ ")"
+      | Call { dst; func; args } ->
+          let target =
+            match Hashtbl.find_opt by_name func with
+            | Some callee when has_body callee && callee.fkind <> Test_func ->
+                "def#" ^ string_of_int (class_of func)
+            | Some callee ->
+                (* extern: name + capability mask, never merged
+                   across capabilities *)
+                "ext:" ^ func ^ ":cap"
+                ^ string_of_int (extern_cap_mask callee)
+            | None -> "undef:" ^ func
+          in
+          opt reg dst ^ "=call " ^ target ^ "("
+          ^ String.concat "," (List.map (fun a -> value a.aval) args) ^ ")"
+      | Return v -> "return " ^ opt value v
+      | Jmp l -> "jmp " ^ label l
+      | Br { cond; then_label; else_label } ->
+          "br " ^ reg cond ^ " " ^ label then_label ^ " " ^ label else_label
+      | Br_null { reg = r; null_label; notnull_label } ->
+          "br_null " ^ reg r ^ " " ^ label null_label ^ " "
+          ^ label notnull_label
+      | Alloc { dst; size; stack; arena; nozero } ->
+          reg dst ^ "=alloc " ^ value size
+          ^ (if stack then " stack" else "")
+          ^ (if arena then " arena" else "")
+          ^ (if nozero then " nozero" else "")
+      | Load { dst; base; offset; ty; is_take } ->
+          reg dst ^ "=load " ^ reg base ^ "+" ^ Int64.to_string offset
+          ^ " " ^ Sa_types.prim_type_name ty
+          ^ (if is_take then " take" else "")
+      | Store { base; offset; value = v; ty; move } ->
+          "store " ^ reg base ^ "+" ^ Int64.to_string offset ^ " "
+          ^ value v ^ " " ^ opt Sa_types.prim_type_name ty
+          ^ (if move then " move" else "")
+      | Atomic_load { dst; base; offset; ty; ordering } ->
+          reg dst ^ "=atomic_load " ^ reg base ^ "+"
+          ^ Int64.to_string offset ^ " " ^ Sa_types.prim_type_name ty
+          ^ " " ^ Sa_types.ordering_name ordering
+      | Atomic_store { base; offset; value = v; ordering; ty; move } ->
+          "atomic_store " ^ reg base ^ "+" ^ Int64.to_string offset
+          ^ " " ^ value v ^ " " ^ opt Sa_types.prim_type_name ty
+          ^ " " ^ Sa_types.ordering_name ordering
+          ^ (if move then " move" else "")
+      | Cmpxchg { dst; ok; base; offset; expected; new_value; ty;
+                  succ_ordering; fail_ordering } ->
+          reg dst ^ "," ^ opt reg ok ^ "=cmpxchg " ^ reg base ^ "+"
+          ^ Int64.to_string offset ^ " " ^ value expected ^ " "
+          ^ value new_value ^ " " ^ opt Sa_types.prim_type_name ty
+          ^ " " ^ opt Sa_types.ordering_name succ_ordering
+          ^ " " ^ opt Sa_types.ordering_name fail_ordering
+      | Atomic_rmw { dst; base; offset; value = v; rmw_op; ordering; ty } ->
+          reg dst ^ "=atomic_rmw " ^ string_of_int (Sa_types.rmw_tag rmw_op)
+          ^ " " ^ reg base ^ "+" ^ Int64.to_string offset ^ " "
+          ^ value v ^ " " ^ opt Sa_types.prim_type_name ty
+          ^ " " ^ Sa_types.ordering_name ordering
+      | Fence o -> "fence " ^ opt Sa_types.ordering_name o
+      | Ptr_add { dst; base; off } ->
+          reg dst ^ "=ptr_add " ^ reg base ^ " " ^ value off
+      | Memcpy { dst; src; n } ->
+          "memcpy " ^ value dst ^ " " ^ value src ^ " " ^ value n
+      | Memmove { dst; src; n } ->
+          "memmove " ^ value dst ^ " " ^ value src ^ " " ^ value n
+      | Memset { dst; val_byte; n } ->
+          "memset " ^ value dst ^ " " ^ value val_byte ^ " " ^ value n
+      | Borrow { dst; src; mut } ->
+          reg dst ^ "=borrow " ^ reg src ^ (if mut then " mut" else "")
+      | Raw_cast { dst; src } -> reg dst ^ "=raw_cast " ^ reg src
+      | Assume_safe { dst; src } -> reg dst ^ "=assume_safe " ^ reg src
+      | Assume_borrow { dst; src; mut } ->
+          reg dst ^ "=assume_borrow " ^ reg src
+          ^ (if mut then " mut" else "")
+      | Release r -> "release " ^ reg r
+      | Move_inst r -> "move " ^ reg r
+      | Panic v -> "panic " ^ value v
+      | Panic_msg { code; msg; len } ->
+          "panic_msg " ^ value code ^ " " ^ opt value msg ^ " "
+          ^ opt value len
+      | Early_return -> "early_return"
+      | Try_op { dst; src } -> reg dst ^ "=? " ^ reg src
+      | Try_bare src -> "try_bare " ^ reg src
+      | _ -> "unique:" ^ sg.fname
+    in
+    sig_key sg ^ "\n"
+    ^ String.concat "\n"
+        (List.map (fun inst -> inst_key inst.body) (body_insts m sg))
+  in
+  let classes = Hashtbl.create 16 in
+  List.iter (fun sg -> Hashtbl.replace classes sg.fname 0) defined;
+  let class_of name =
+    match Hashtbl.find_opt classes name with Some i -> i | None -> -1 in
+  let rec refine rounds =
+    if rounds <= 0 then ()
+    else begin
+      let key_ids = Hashtbl.create 16 in
+      let next = Hashtbl.create 16 in
+      List.iter (fun sg ->
+          let key =
+            if eligible sg then body_key class_of sg
+            else "unique:" ^ sg.fname in
+          let id =
+            match Hashtbl.find_opt key_ids key with
+            | Some i -> i
+            | None ->
+                let i = Hashtbl.length key_ids in
+                Hashtbl.replace key_ids key i; i
+          in
+          Hashtbl.replace next sg.fname id) defined;
+      let changed =
+        List.exists (fun sg -> class_of sg.fname <> Hashtbl.find next sg.fname)
+          defined in
+      Hashtbl.clear classes;
+      Hashtbl.iter (Hashtbl.replace classes) next;
+      if changed then refine (rounds - 1)
+    end
+  in
+  refine (List.length defined + 2);
+  (* canonical per class: export target first, then earliest *)
+  let export_targets =
+    List.fold_left (fun acc (_, t) ->
+        if List.mem t acc then acc else t :: acc) [] p.pexports in
+  let canonical = Hashtbl.create 16 in
+  List.iter (fun sg ->
+      let c = class_of sg.fname in
+      match Hashtbl.find_opt canonical c with
+      | None -> Hashtbl.replace canonical c sg
+      | Some cur ->
+          if List.mem sg.fname export_targets
+             && not (List.mem cur.fname export_targets)
+          then Hashtbl.replace canonical c sg) defined;
+  let rename = Hashtbl.create 16 in
+  List.iter (fun sg ->
+      let canon = Hashtbl.find canonical (class_of sg.fname) in
+      if canon.fname <> sg.fname then
+        Hashtbl.replace rename sg.fname canon.fname) defined;
+  if Hashtbl.length rename = 0 then p
+  else begin
+    let rewrite inst =
+      match inst.body with
+      | Call ({ func; _ } as c) ->
+          (match Hashtbl.find_opt rename func with
+           | Some f -> { inst with body = Call { c with func = f };
+                                   raw_text = "" }
+           | None -> inst)
+      | _ -> inst
+    in
+    let kept =
+      List.filter_map (fun (sg, body) ->
+          if has_body sg && Hashtbl.mem rename sg.fname then None
+          else Some (sg, List.map rewrite body)) (items_of m)
+    in
+    { pmodule = rebuild m kept m.consts;
+      pexports =
+        List.map (fun (name, target) ->
+            (name,
+             match Hashtbl.find_opt rename target with
+             | Some f -> f | None -> target)) p.pexports }
+  end
+
+(* Stage 3: single-use inline.  Eligible: defined Normal,
+   not an export target/root, exactly one call site, not
+   self-recursive, non-fallible, i64-family params and
+   i64/void return (so argument assignment preserves width
+   semantics), body in the supported instruction set. *)
+let shrink_inline (p : prepared) : prepared =
+  let rec loop p rounds =
+    if rounds <= 0 then p
+    else begin
+      let m = p.pmodule in
+      let defined = defined_of m in
+      let export_targets =
+        List.fold_left (fun acc (_, t) ->
+            if List.mem t acc then acc else t :: acc) [] p.pexports in
+      let call_sites = Hashtbl.create 16 in
+      List.iter (fun sg ->
+          List.iter (fun inst ->
+              match inst.body with
+              | Call { func; _ } ->
+                  let n = match Hashtbl.find_opt call_sites func with
+                    | Some n -> n | None -> 0 in
+                  Hashtbl.replace call_sites func (n + 1)
+              | _ -> ()) (body_insts m sg)) defined;
+      let i64_family = function
+        | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr
+        | Sa_types.Blob_handle -> true
+        | _ -> false in
+      let supported = function
+        | Label _ | Assign _ | Op _ | Call _ | Return _ | Jmp _
+        | Br _ | Br_null _ | Alloc _ | Load _ | Store _
+        | Atomic_load _ | Atomic_store _ | Cmpxchg _ | Atomic_rmw _
+        | Fence _ | Ptr_add _ | Memcpy _ | Memmove _ | Memset _
+        | Borrow _ | Raw_cast _ | Assume_safe _ | Assume_borrow _
+        | Release _ | Move_inst _ | Panic _ | Panic_msg _ -> true
+        | _ -> false in
+      let candidate =
+        List.find_opt (fun sg ->
+            sg.fkind = Normal
+            && not (is_wasm_root sg)
+            && not (List.mem sg.fname export_targets)
+            && (match Hashtbl.find_opt call_sites sg.fname with
+                | Some 1 -> true | _ -> false)
+            && not sg.return_fallible
+            && List.for_all (fun pr -> i64_family pr.pty) sg.params
+            && (sg.return_ty = Sa_types.Void || i64_family sg.return_ty)
+            && List.for_all (fun inst -> supported inst.body)
+                 (body_insts m sg)
+            && not (List.exists (fun inst ->
+                        match inst.body with
+                        | Call { func; _ } -> func = sg.fname
+                        | _ -> false) (body_insts m sg)))
+          defined
+      in
+      match candidate with
+      | None -> p
+      | Some callee ->
+          let fresh = ref 0 in
+          let prefix =
+            incr fresh;
+            "$inl" ^ string_of_int (Hashtbl.hash callee.fname land 0xffff)
+            ^ "_" in
+          let rename_reg r = prefix ^ r in
+          let end_label = prefix ^ "END" in
+          let synth body =
+            { body; source_line = 0; expanded_line = 0; upstream = None;
+              origin_file = ""; raw_text = ""; from_macro = false } in
+          let rename_value = function
+            | Reg r -> Reg (rename_reg r)
+            | v -> v in
+          let rename_inst inst =
+            let body =
+              match inst.body with
+              | Label l -> Label (prefix ^ l)
+              | Assign { dst; src } ->
+                  Assign { dst = rename_reg dst; src = rename_value src }
+              | Op ({ dst; a; b; c; _ } as o) ->
+                  Op { o with dst = rename_reg dst; a = rename_value a;
+                              b = Option.map rename_value b;
+                              c = Option.map rename_value c }
+              | Call ({ dst; args; _ } as c) ->
+                  Call { c with dst = Option.map rename_reg dst;
+                                args = List.map (fun a ->
+                                    { a with aval = rename_value a.aval })
+                                    args }
+              | Jmp l -> Jmp (prefix ^ l)
+              | Br { cond; then_label; else_label } ->
+                  Br { cond = rename_reg cond;
+                               then_label = prefix ^ then_label;
+                               else_label = prefix ^ else_label }
+              | Br_null { reg = r; null_label; notnull_label } ->
+                  Br_null { reg = rename_reg r;
+                                    null_label = prefix ^ null_label;
+                                    notnull_label = prefix ^ notnull_label }
+              | Alloc ({ dst; size; _ } as a) ->
+                  Alloc { a with dst = rename_reg dst;
+                                 size = rename_value size }
+              | Load ({ dst; base; _ } as l) ->
+                  Load { l with dst = rename_reg dst;
+                                base = rename_reg base }
+              | Store ({ base; value = v; _ } as s) ->
+                  Store { s with base = rename_reg base;
+                                 value = rename_value v }
+              | Atomic_load ({ dst; base; _ } as l) ->
+                  Atomic_load { l with dst = rename_reg dst;
+                                       base = rename_reg base }
+              | Atomic_store ({ base; value = v; _ } as s) ->
+                  Atomic_store { s with base = rename_reg base;
+                                        value = rename_value v }
+              | Cmpxchg ({ dst; ok; base; expected; new_value; _ } as c) ->
+                  Cmpxchg { c with dst = rename_reg dst;
+                                   ok = Option.map rename_reg ok;
+                                   base = rename_reg base;
+                                   expected = rename_value expected;
+                                   new_value = rename_value new_value }
+              | Atomic_rmw ({ dst; base; value = v; _ } as r) ->
+                  Atomic_rmw { r with dst = rename_reg dst;
+                                      base = rename_reg base;
+                                      value = rename_value v }
+              | Ptr_add { dst; base; off } ->
+                  Ptr_add { dst = rename_reg dst;
+                                    base = rename_reg base;
+                                    off = rename_value off }
+              | Memcpy { dst; src; n } ->
+                  Memcpy { dst = rename_value dst; src = rename_value src;
+                           n = rename_value n }
+              | Memmove { dst; src; n } ->
+                  Memmove { dst = rename_value dst; src = rename_value src;
+                            n = rename_value n }
+              | Memset { dst; val_byte; n } ->
+                  Memset { dst = rename_value dst;
+                           val_byte = rename_value val_byte;
+                           n = rename_value n }
+              | Borrow ({ dst; src; _ } as b) ->
+                  Borrow { b with dst = rename_reg dst;
+                                  src = (if List.exists
+                                           (fun c -> c.cname = src)
+                                           m.consts
+                                         then src else rename_reg src) }
+              | Raw_cast { dst; src } ->
+                  Raw_cast { dst = rename_reg dst; src = rename_reg src }
+              | Assume_safe { dst; src } ->
+                  Assume_safe { dst = rename_reg dst; src = rename_reg src }
+              | Assume_borrow ({ dst; src; _ } as b) ->
+                  Assume_borrow { b with dst = rename_reg dst;
+                                         src = rename_reg src }
+              | Release r -> Release (rename_reg r)
+              | Move_inst r -> Move_inst (rename_reg r)
+              | Panic v -> Panic (rename_value v)
+              | Panic_msg { code; msg; len } ->
+                  Panic_msg { code = rename_value code;
+                                      msg = Option.map rename_value msg;
+                                      len = Option.map rename_value len }
+              | other -> other
+            in
+            { inst with body }
+          in
+          let inline_at caller_body =
+            List.concat_map (fun inst ->
+                match inst.body with
+                | Call { dst; func; args } when func = callee.fname ->
+                    let param_assigns =
+                      List.map2 (fun pr arg ->
+                          synth (Assign { dst = rename_reg pr.pname;
+                                          src = arg.aval }))
+                        callee.params args in
+                    let body =
+                      List.concat_map (fun ci ->
+                          match ci.body with
+                          | Return v ->
+                              (match dst, v with
+                               | Some d, Some value ->
+                                   [ synth (Assign
+                                              { dst = d;
+                                                src = rename_value value });
+                                     synth (Jmp end_label) ]
+                               | _ -> [ synth (Jmp end_label) ])
+                          | _ -> [ rename_inst ci ])
+                        (body_insts m callee) in
+                    param_assigns @ body @ [ synth (Label end_label) ]
+                | _ -> [ inst ]) caller_body
+          in
+          let items =
+            List.filter_map (fun (sg, body) ->
+                if sg.fname = callee.fname && has_body sg then None
+                else if has_body sg && sg.fkind <> Test_func then
+                  Some (sg, inline_at body)
+                else Some (sg, body)) (items_of m)
+          in
+          loop { p with pmodule = rebuild m items m.consts } (rounds - 1)
+    end
+  in
+  loop p 64
+
+
+(* Recheck helper: pure dead-assign elimination.  Only
+   Assign and non-trapping Op forms whose destination is
+   never read; this can orphan consts for the next
+   reachability pass in the recheck loop. *)
+let shrink_dead_assigns (p : prepared) : prepared =
+  let value_regs acc = function
+    | Reg r -> r :: acc
+    | _ -> acc in
+  let used_regs body =
+    List.fold_left (fun acc inst ->
+        match inst.body with
+        | Assign { src; _ } -> value_regs acc src
+        | Op { a; b; c; _ } ->
+            let acc = value_regs acc a in
+            let acc = match b with Some v -> value_regs acc v | None -> acc in
+            (match c with Some v -> value_regs acc v | None -> acc)
+        | Call { args; _ } ->
+            List.fold_left (fun a arg -> value_regs a arg.aval) acc args
+        | Call_indirect { fn; args; _ } ->
+            List.fold_left (fun a arg -> value_regs a arg.aval)
+              (value_regs acc fn) args
+        | Return (Some v) -> value_regs acc v
+        | Jmp _ | Label _ | Early_return | Fence _ -> acc
+        | Br { cond; _ } -> cond :: acc
+        | Br_null { reg = r; _ } -> r :: acc
+        | Alloc { size; _ } -> value_regs acc size
+        | Load { base; _ } -> base :: acc
+        | Store { base; value = v; _ } -> value_regs (base :: acc) v
+        | Atomic_load { base; _ } -> base :: acc
+        | Atomic_store { base; value = v; _ } -> value_regs (base :: acc) v
+        | Cmpxchg { base; expected; new_value; _ } ->
+            value_regs (value_regs (base :: acc) expected) new_value
+        | Atomic_rmw { base; value = v; _ } -> value_regs (base :: acc) v
+        | Ptr_add { base; off; _ } -> value_regs (base :: acc) off
+        | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+            value_regs (value_regs (value_regs acc dst) src) n
+        | Memset { dst; val_byte; n } ->
+            value_regs (value_regs (value_regs acc dst) val_byte) n
+        | Borrow { src; _ } -> src :: acc
+        | Raw_cast { src; _ } -> src :: acc
+        | Assume_safe { src; _ } -> src :: acc
+        | Assume_borrow { src; _ } -> src :: acc
+        | Release r -> r :: acc
+        | Move_inst r -> r :: acc
+        | Panic v -> value_regs acc v
+        | Panic_msg { code; msg; len } ->
+            let acc = value_regs acc code in
+            let acc = match msg with Some v -> value_regs acc v | None -> acc in
+            (match len with Some v -> value_regs acc v | None -> acc)
+        | Try_op { src; _ } -> src :: acc
+        | Try_bare src -> src :: acc
+        | _ -> acc)
+      [] body
+  in
+  let pure_dst = function
+    | Assign { dst; _ } -> Some dst
+    | Op { dst; op; _ } ->
+        (match op with
+         | Op_add | Op_sub | Op_mul | Op_and | Op_or | Op_xor
+         | Op_shl | Op_ashr | Op_shr | Op_lshr | Op_neg | Op_not
+         | Op_eq | Op_ne | Op_slt | Op_sle | Op_sgt | Op_sge
+         | Op_ult | Op_ule | Op_ugt | Op_uge | Op_gt | Op_lt ->
+             Some dst
+         | _ -> None)
+    | Borrow { dst; _ } -> Some dst
+    | Raw_cast { dst; _ } -> Some dst
+    | Assume_safe { dst; _ } -> Some dst
+    | _ -> None
+  in
+  let rec clean body =
+    let used = used_regs body in
+    let body' =
+      List.filter (fun inst ->
+          match pure_dst inst.body with
+          | Some dst -> List.mem dst used
+          | None -> true) body in
+    if List.length body' = List.length body then body else clean body'
+  in
+  let m = p.pmodule in
+  let items =
+    List.map (fun (sg, body) ->
+        if has_body sg && sg.fkind <> Test_func
+        then (sg, clean body) else (sg, body)) (items_of m) in
+  { p with pmodule = rebuild m items m.consts }
+
+(* Stage 4: recheck -- rerun reachability + dedup + inline
+   to a fixed point (inline can orphan consts/externs and
+   expose new equivalences), then validate every call target
+   and const reference in kept bodies resolves. *)
+let shrink_recheck (p : prepared) : prepared =
+  let fingerprint p =
+    String.concat ","
+      (List.map (fun sg -> sg.fname) (defined_of p.pmodule))
+    ^ "|" ^ String.concat "," (List.map (fun c -> c.cname) p.pmodule.consts)
+    ^ "|" ^ String.concat ","
+        (List.map (fun (a, b) -> a ^ ">" ^ b) p.pexports)
+    ^ "|" ^ string_of_int (Array.length p.pmodule.insts)
+  in
+  let rec loop p rounds =
+    if rounds <= 0 then p
+    else begin
+      let p' = p |> shrink_dead_assigns |> shrink_reachable |> shrink_dedup |> shrink_inline in
+      if fingerprint p' = fingerprint p then p' else loop p' (rounds - 1)
+    end
+  in
+  let p = loop p 16 in
+  let m = p.pmodule in
+  let names = Hashtbl.create 16 in
+  List.iter (fun s -> Hashtbl.replace names s.fname ()) m.sigs;
+  let consts = Hashtbl.create 16 in
+  List.iter (fun c -> Hashtbl.replace consts c.cname ()) m.consts;
+  List.iter (fun sg ->
+      List.iter (fun inst ->
+          (match inst.body with
+           | Call { func; _ } ->
+               if not (Hashtbl.mem names func) then
+                 err ("shrink recheck: call to missing " ^ func)
+           | _ -> ());
+          let check_value = function
+            | Const_ref c ->
+                if not (Hashtbl.mem consts c) then
+                  err ("shrink recheck: missing const &" ^ c)
+            | _ -> () in
+          (match inst.body with
+           | Assign { src; _ } -> check_value src
+           | Op { a; b; c; _ } ->
+               check_value a; Option.iter check_value b;
+               Option.iter check_value c
+           | Borrow { src; _ } ->
+               (* borrow of a const keeps it; borrow of a register
+                  is not a const reference *)
+               ignore src
+           | _ -> ()))
+        (body_insts m sg)) (defined_of m);
+  p
+
+let prepare (stage : int) (m : module_) : prepared =
+  let defined = defined_of m in
+  if defined = [] then err "no defined functions";
+  let roots = List.filter is_wasm_root defined in
+  let exports =
+    if stage >= 1 && roots <> [] then
+      List.map (fun sg -> (sg.fname, sg.fname)) roots
+    else
+      List.map (fun sg -> (sg.fname, sg.fname)) defined
+  in
+  let p = { pmodule = m; pexports = exports } in
+  if stage <= 0 then p
+  else if stage = 1 then shrink_reachable p
+  else if stage = 2 then p |> shrink_reachable |> shrink_dedup
+  else if stage = 3 then
+    p |> shrink_reachable |> shrink_dedup |> shrink_inline
+  else
+    p |> shrink_reachable |> shrink_dedup |> shrink_inline
+    |> shrink_recheck
+
 (* JS glue: marshalling only, no hidden semantics.  Grant
    check first (ungranted capability = loud throw before
    instantiation), missing host function = loud throw (no
@@ -650,9 +1392,9 @@ let cap_names_list mask =
    ptr+len UTF-8 readString over a freshly acquired memory
    view (grow invalidates buffers), i64 BigInt tag/untag
    (tagged int = 2n+1). *)
-let emit_glue (m : module_) : string =
-  let defined =
-    List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs in
+let emit_glue_stage (stage : int) (m0 : module_) : string =
+  let m = (prepare stage m0).pmodule in
+  let defined = defined_of m in
   let externs = collect_externs m defined in
   if externs = [] then ""
   else begin
@@ -706,8 +1448,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = []) {
 |} (cap_arr required) (String.concat "," entries)
   end
 
-let emit_wasm (m : module_) : string =
-  let defined = List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs in
+let emit_wasm_stage (stage : int) (m0 : module_) : string =
+  let prepared = prepare stage m0 in
+  let m = prepared.pmodule in
+  let defined = defined_of m in
   if defined = [] then err "no defined functions";
   let externs = collect_externs m defined in
   let n_imports = List.length externs in
@@ -798,15 +1542,15 @@ let emit_wasm (m : module_) : string =
   done;
   section out 6 sec;
   let sec = Buffer.create 64 in
-  uleb sec (List.length defined + 5);
+  uleb sec (List.length prepared.pexports + 5);
   name sec "memory"; Buffer.add_char sec '\x02'; uleb sec 0;
   name sec "sa_exn_flag"; Buffer.add_char sec '\x03'; uleb sec 1;
   name sec "sa_exn_code"; Buffer.add_char sec '\x03'; uleb sec 2;
   name sec "sa_exn_msg_ptr"; Buffer.add_char sec '\x03'; uleb sec 3;
   name sec "sa_exn_msg_len"; Buffer.add_char sec '\x03'; uleb sec 4;
-  List.iter (fun sg ->
-      name sec sg.fname; Buffer.add_char sec '\x00';
-      uleb sec (Hashtbl.find index_of sg.fname)) defined;
+  List.iter (fun (export_name, target) ->
+      name sec export_name; Buffer.add_char sec '\x00';
+      uleb sec (Hashtbl.find index_of target)) prepared.pexports;
   section out 7 sec;
   let sec = Buffer.create 8 in
   uleb sec (if Buffer.length static_buf > 0 then 1 else 0);
@@ -838,3 +1582,7 @@ let emit_wasm (m : module_) : string =
     section out 0 payload
   end;
   Buffer.contents out
+
+let emit_wasm (m : module_) : string = emit_wasm_stage 4 m
+
+let emit_glue (m : module_) : string = emit_glue_stage 4 m
