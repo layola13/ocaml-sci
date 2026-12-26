@@ -30738,7 +30738,11 @@ let inline_cond =
    alone is longer than the ternary by [4 - digits(next)]
    (~+77,802 B over connect); dropping the label (avg
    7.6 B) plus renumbering only labelled cases makes the
-   combination net negative (~-183,140 B census estimate).
+   combination net negative (census estimate -183,140 B;
+   measured connect 4,430,973 -> 4,252,673 B, -178,300 B,
+   gzip9 -78,373 B, brotli11 -45,988 B, labels
+   48,328 -> 14,654, harness 24/24 both modes and stacked
+   with SA_JS_INLINE_COND=1 connect 4,065,515 B 24/24).
    Default output is byte-identical. *)
 let fallthrough_body =
   compact_body
