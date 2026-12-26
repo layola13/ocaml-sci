@@ -168,7 +168,7 @@ let wty_of_prim = function
   | Sa_types.I32 | Sa_types.U32 | Sa_types.I1 | Sa_types.I8 | Sa_types.U8
   | Sa_types.I16 | Sa_types.U16 -> Some I32
   | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr | Sa_types.Blob_handle -> Some I64
-  | Sa_types.F64 -> Some F64
+  | Sa_types.F64 | Sa_types.F32 -> Some F64
   | _ -> None
 
 let wty_of_prim_exn ctx ty =
@@ -269,7 +269,24 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         Hashtbl.replace locals (slot_key nm w) (i, w); i
   in
   let find_slot nm w = Hashtbl.find_opt locals (slot_key nm w) in
-  List.iter (fun p -> ignore (declare p.pname (wty_of_prim_exn sg.fname p.pty))) sg.params;
+  (* Cluster 11: prim-type tracking mirroring interp frame_ty
+     (textual order; joins take the last textual definition,
+     same approximation as the width slots).  Drives zext
+     source-width masking, unsigned div/rem/shr/cmp aliases,
+     and f32 rounding/bitcast. *)
+  let prim_ty : (string, Sa_types.prim_type) Hashtbl.t =
+    Hashtbl.create 32 in
+  let set_prim n t = Hashtbl.replace prim_ty n t in
+  let prim_of_reg n =
+    match Hashtbl.find_opt prim_ty n with
+    | Some t -> t | None -> Sa_types.I64 in
+  let prim_of_value = function
+    | Reg r -> prim_of_reg r
+    | Const_ref _ | Text_lit _ -> Sa_types.Ptr
+    | Float_lit _ -> Sa_types.F64
+    | Imm _ | Imm_u _ -> Sa_types.I64 in
+  List.iter (fun p -> ignore (declare p.pname (wty_of_prim_exn sg.fname p.pty));
+                      set_prim p.pname p.pty) sg.params;
   let n_params = !next_local in
   let type_of_reg nm =
     match find_slot nm I64, find_slot nm I32, find_slot nm F64 with
@@ -287,10 +304,15 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
          | None ->
              (match w, find_slot nm I32, find_slot nm I64 with
               | I64, Some (i, _), _ ->
-                  (* i32 -> i64 zero-extend: ASM eax convention,
-                     same as the binop widening below *)
+                  (* i32 -> i64 widen by prim signedness (interp
+                     value semantics; unsigned/ptr zero-extend,
+                     signed i8/i16/i32 sign-extend, cluster 11) *)
                   Buffer.add_char body '\x20'; uleb body i;
-                  Buffer.add_char body '\xad'
+                  Buffer.add_char body
+                    (match prim_of_reg nm with
+                     | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 ->
+                         '\xac'
+                     | _ -> '\xad')
               | I32, _, Some (i, _) ->
                   Buffer.add_char body '\x20'; uleb body i;
                   Buffer.add_char body '\xa7'
@@ -354,6 +376,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     b 0x20; uleb body tmp; b 0xa7
   in
   let emit_load_at dst ty base offset =
+    set_prim dst ty;
     match load_op ty with
     | None -> err ("load type " ^ Sa_types.prim_type_name ty
                    ^ " outside wasm cluster 2")
@@ -480,12 +503,33 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     match inst with
     | Label _ -> ()
     | Assign { dst; src } ->
+        set_prim dst (prim_of_value src);
         let w = value_width src in
         let di = declare dst w in
         emit_value w src;
         Buffer.add_char body '\x21'; uleb body di
     | Op { dst; op; a; b; c; target_ty } ->
         if c <> None then err "ternary op outside wasm cluster 1";
+        let lhs_ty = prim_of_value a in
+        let rhs_ty = match b with Some bv -> prim_of_value bv | None -> Sa_types.I64 in
+        set_prim dst
+          (if Syntax.op_is_float op && not (Syntax.op_is_compare op) then
+             (match op with
+              | Op_fptrunc -> Sa_types.F32
+              | Op_fpext -> Sa_types.F64
+              | Op_sitofp | Op_uitofp ->
+                  (match target_ty with Some t -> t | None -> Sa_types.F64)
+              | Op_fptosi -> Sa_types.I64
+              | Op_bitcast ->
+                  (match target_ty with Some t -> t | None -> lhs_ty)
+              | _ -> Sa_types.F64)
+           else if Syntax.op_is_compare op then Sa_types.I1
+           else if Syntax.op_is_conversion op then
+             (match target_ty with Some t -> t | None -> lhs_ty)
+           else (match lhs_ty with
+                 | Sa_types.U8 | Sa_types.U16 | Sa_types.U32
+                 | Sa_types.U64 -> Sa_types.U64
+                 | _ -> Sa_types.I64));
         (match b with
          | None ->
              let aw = value_width a in
@@ -514,6 +558,38 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                     | None -> aw in
                   let di = declare dst tw in
                   emit_value aw a;
+                  (match op with
+                   | Op_trunc when aw <> F64 && target_ty <> None ->
+                       (* interp: mask to target width, sign-extend
+                          signed targets (cluster 11) *)
+                       if aw = I32 then Buffer.add_char body '\xac';
+                       let t = Option.get target_ty in
+                       let bits = Sa_types.prim_type_bits t in
+                       if bits < 64 then begin
+                         let sh = Int64.of_int (64 - bits) in
+                         Buffer.add_char body '\x42'; sleb64 body sh;
+                         Buffer.add_char body '\x86';
+                         Buffer.add_char body '\x42'; sleb64 body sh;
+                         let signed = match t with
+                           | Sa_types.I1 | Sa_types.I8 | Sa_types.I16
+                           | Sa_types.I32 -> true | _ -> false in
+                         Buffer.add_char body
+                           (if signed then '\x87' else '\x88')
+                       end;
+                       if tw = I32 then Buffer.add_char body '\xa7'
+                   | Op_zext when aw <> F64 ->
+                       (* interp: mask to the *source* prim width
+                          (i16 load -1 zexts to 65535, cluster 11) *)
+                       if aw = I32 then Buffer.add_char body '\xad';
+                       let bits = Sa_types.prim_type_bits lhs_ty in
+                       if bits < 64 then begin
+                         Buffer.add_char body '\x42';
+                         sleb64 body
+                           (Int64.sub (Int64.shift_left 1L bits) 1L);
+                         Buffer.add_char body '\x83'
+                       end;
+                       if tw = I32 then Buffer.add_char body '\xa7'
+                   | _ ->
                   (match aw, tw, op with
                    | I64, I32, _ -> Buffer.add_char body '\xa7'
                    | I32, I64, Op_sext -> Buffer.add_char body '\xac'
@@ -522,14 +598,14 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                    | F64, I32, _ -> Buffer.add_char body '\xaa'
                    | I64, F64, _ -> Buffer.add_char body '\xb9'
                    | I32, F64, _ -> Buffer.add_char body '\xb7'
-                   | _ -> ());
+                   | _ -> ()));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_fneg ->
                   let di = declare dst F64 in
                   emit_value aw a;
                   if aw = I64 then Buffer.add_char body '\xbf'
                   else if aw = I32 then begin
-                    Buffer.add_char body '\xbc';
+                    Buffer.add_char body '\xbe';
                     Buffer.add_char body '\xbb'
                   end;
                   Buffer.add_char body '\x9a';
@@ -546,11 +622,20 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                    | F64 ->
                        if aw = I64 then Buffer.add_char body '\xbf'
                        else if aw = I32 then begin
-                         Buffer.add_char body '\xbc';
+                         (* int -> f32 target: low 32 bits as f32,
+                            stored promoted (interp bitcast) *)
+                         Buffer.add_char body '\xbe';
                          Buffer.add_char body '\xbb'
                        end
                    | I64 | I32 ->
-                       if aw = F64 then Buffer.add_char body '\xbd'
+                       if aw = F64 && lhs_ty = Sa_types.F32 then begin
+                         (* f32 value held promoted in f64 slot:
+                            demote, reinterpret 32-bit pattern,
+                            zero-extend (interp movd eax form) *)
+                         Buffer.add_char body '\xb6';
+                         Buffer.add_char body '\xbc';
+                         Buffer.add_char body '\xad'
+                       end else if aw = F64 then Buffer.add_char body '\xbd'
                        else if aw = I32 then Buffer.add_char body '\xad';
                        (match target_ty with
                         | Some t ->
@@ -583,6 +668,18 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                        Buffer.add_char body '\x06'
                    | Op_fptosi, I32 -> Buffer.add_char body '\xad'
                    | Op_fptosi, I64 -> ()
+                   | Op_sitofp, I64 when target_ty = Some Sa_types.F32 ->
+                       Buffer.add_char body '\xb4';
+                       Buffer.add_char body '\xbb'
+                   | Op_sitofp, I32 when target_ty = Some Sa_types.F32 ->
+                       Buffer.add_char body '\xb2';
+                       Buffer.add_char body '\xbb'
+                   | Op_uitofp, I64 when target_ty = Some Sa_types.F32 ->
+                       Buffer.add_char body '\xb5';
+                       Buffer.add_char body '\xbb'
+                   | Op_uitofp, I32 when target_ty = Some Sa_types.F32 ->
+                       Buffer.add_char body '\xb3';
+                       Buffer.add_char body '\xbb'
                    | Op_sitofp, I64 -> Buffer.add_char body '\xb9'
                    | Op_sitofp, I32 -> Buffer.add_char body '\xb7'
                    | Op_uitofp, I64 -> Buffer.add_char body '\xba'
@@ -591,7 +688,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                        Buffer.add_char body '\xb6';
                        Buffer.add_char body '\xbb'
                    | Op_fpext, I32 ->
-                       Buffer.add_char body '\xbc';
+                       Buffer.add_char body '\xbe';
                        Buffer.add_char body '\xbb'
                    | Op_fpext, I64 -> Buffer.add_char body '\xbf'
                    | _, F64 -> ()
@@ -652,20 +749,51 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
               | None ->
                   (* widths snapshot before declare: dst may be an
                      operand name gaining a wider slot (cluster 7) *)
-                  let emit_widened vw v =
+                  let emit_widened vw prim v =
                     emit_value vw v;
-                    if vw = I32 && w = I64 then Buffer.add_char body '\xad'
+                    if vw = I32 && w = I64 then
+                      Buffer.add_char body
+                        (match prim with
+                         | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 ->
+                             '\xac'
+                         | _ -> '\xad')
                     else if is_fcmp && vw = I64 then
                       Buffer.add_char body '\xbf'
                     else if is_fcmp && vw = I32 then begin
-                      Buffer.add_char body '\xbc';
+                      Buffer.add_char body '\xbe';
                       Buffer.add_char body '\xbb'
                     end
                   in
-                  emit_widened aw a; emit_widened bw bv;
+                  emit_widened aw lhs_ty a;
+                  (* interp: div/rem/shr/lt/gt aliases are
+                     unsigned when the lhs prim type is unsigned;
+                     lshr/shr mask lhs to its prim width first *)
+                  let unsigned_lhs = match lhs_ty with
+                    | Sa_types.U8 | Sa_types.U16 | Sa_types.U32
+                    | Sa_types.U64 -> true | _ -> false in
+                  if w = I64 && (op = Op_lshr
+                                 || (op = Op_shr && unsigned_lhs)) then begin
+                    let bits = Sa_types.prim_type_bits lhs_ty in
+                    if bits < 64 then begin
+                      Buffer.add_char body '\x42';
+                      sleb64 body
+                        (Int64.sub (Int64.shift_left 1L bits) 1L);
+                      Buffer.add_char body '\x83'
+                    end
+                  end;
+                  emit_widened bw rhs_ty bv;
+                  let op = if unsigned_lhs then
+                      (match op with
+                       | Op_div -> Op_udiv | Op_rem -> Op_urem
+                       | Op_shr -> Op_lshr | Op_lt -> Op_ult
+                       | Op_gt -> Op_ugt | o -> o)
+                    else op in
                   Buffer.add_char body (Char.chr (binop_byte w op)));
              Buffer.add_char body '\x21'; uleb body di)
     | Call { dst; func; args } ->
+        (match dst, Hashtbl.find_opt sigs func with
+         | Some d, Some callee -> set_prim d callee.return_ty
+         | _ -> ());
         (match Hashtbl.find_opt sigs func, Hashtbl.find_opt index_of func with
          | Some callee, Some idx ->
              if List.length args <> List.length callee.params then
@@ -831,6 +959,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         end;
         b_ 0x0f
     | Try_op { dst; src } ->
+        set_prim dst (prim_of_reg src);
         let si = declare (src ^ "$status") I64 in
         b_ 0x20; uleb body si; b_ 0x50;
         b_ 0x04; b_ 0x40;
@@ -841,7 +970,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         if sg.return_fallible then begin
           b_ 0x20; uleb body si;
           if sg.return_ty <> Sa_types.Void then
-            emit_value I64 (Reg src)
+            emit_value (wty_of_prim_exn sg.fname sg.return_ty) (Reg src)
         end else if sg.return_ty <> Sa_types.Void then begin
           (* interp: error status propagates as the non-fallible
              frame's return value (main rc=status) *)
@@ -861,7 +990,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         if sg.return_fallible then begin
           b_ 0x20; uleb body si;
           if sg.return_ty <> Sa_types.Void then
-            emit_value I64 (Reg src)
+            emit_value (wty_of_prim_exn sg.fname sg.return_ty) (Reg src)
         end else if sg.return_ty <> Sa_types.Void then begin
           b_ 0x20; uleb body si;
           (match wty_of_prim_exn sg.fname sg.return_ty with
@@ -872,6 +1001,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         b_ 0x0f;
         b_ 0x0b
     | Alloc { dst; size; _ } ->
+        set_prim dst Sa_types.Ptr;
         let sz = declare "$alloc_sz" I64 in
         let nw = declare "$alloc_new" I64 in
         let pt = declare "$alloc_ptr" I32 in
@@ -916,6 +1046,8 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         check_atomic_ty ty;
         emit_store_at base offset value ty
     | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
+        set_prim dst (match ty with Some t -> t | None -> Sa_types.U64);
+        (match ok with Some o -> set_prim o Sa_types.I1 | None -> ());
         let ty = match ty with Some t -> t | None -> Sa_types.U64 in
         check_atomic_ty ty;
         emit_load_at "$atomic_cur" ty base offset;
@@ -936,6 +1068,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
              b 0x20; uleb body eq; b 0x21; uleb body oi
          | None -> ())
     | Atomic_rmw { dst; base; offset; value; rmw_op; ty; _ } ->
+        set_prim dst (match ty with Some t -> t | None -> Sa_types.U64);
         let ty = match ty with Some t -> t | None -> Sa_types.U64 in
         check_atomic_ty ty;
         emit_load_at "$atomic_cur" ty base offset;
@@ -972,6 +1105,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         lg cur; b 0x21; uleb body di
     | Fence _ -> ()
     | Ptr_add { dst; base; off } ->
+        set_prim dst Sa_types.Ptr;
         let di = declare dst I64 in
         let tmp = declare "$ptr_tmp" I64 in
         let b c = Buffer.add_char body (Char.chr c) in
@@ -2146,7 +2280,42 @@ let is_thread_helper name =
 let inject_thread_runtime (m : module_) : module_ =
   let defined = defined_of m in
   let called = collect_externs m defined in
-  let rt = lazy (Flattener.parse_string thread_runtime_src) in
+  (* Cluster 11: pthread entry convention is (ptr) -> i64 in
+     the canonical runtime, but corpus workers are
+     (ptr) -> i32 (vtable targets).  When every vtable target
+     is the i32 form, parse the runtime variant whose two
+     pthread call_indirects carry the i32 signature (the
+     sa_thr_create i64 form stays). *)
+  let entry_i32 =
+    let targets =
+      List.concat_map (fun c -> List.map snd c.vtable_slots) m.consts in
+    let sigs_of n = List.find_opt (fun sg -> sg.fname = n) defined in
+    let is_form ret n = match sigs_of n with
+      | Some sg -> List.length sg.params = 1
+                   && sg.return_ty = ret && not sg.return_fallible
+      | None -> false in
+    List.exists (is_form Sa_types.I32) targets
+    && not (List.exists (is_form Sa_types.I64) targets) in
+  let runtime_src =
+    if not entry_i32 then thread_runtime_src
+    else begin
+      let needle = "result = call_indirect entry(arg) : (ptr) -> i64" in
+      let repl = "result = call_indirect entry(arg) : (ptr) -> i32" in
+      let buf = Buffer.create (String.length thread_runtime_src) in
+      let n = String.length needle and len = String.length thread_runtime_src in
+      let replaced = ref 0 in
+      let i = ref 0 in
+      while !i < len do
+        if !replaced < 2 && !i + n <= len
+           && String.sub thread_runtime_src !i n = needle then begin
+          Buffer.add_string buf repl; incr replaced; i := !i + n
+        end else begin
+          Buffer.add_char buf thread_runtime_src.[!i]; incr i
+        end
+      done;
+      Buffer.contents buf
+    end in
+  let rt = lazy (Flattener.parse_string runtime_src) in
   let rt_sig name =
     List.find_opt (fun s -> s.fname = name) (Lazy.force rt).sigs in
   let sig_key sg =
