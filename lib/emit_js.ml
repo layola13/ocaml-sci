@@ -37425,12 +37425,17 @@ let emit_function ctx sig_ =
             (if compact_body then
                Printf.sprintf "case+%d:\n" number.(i)
              else Printf.sprintf "case %d:\n" i);
+          (* [next] for [inst_js]'s jump-to-next elision is the
+             number of the next *textual* kept case (fallthrough
+             enters it), not [resolve (i+1)]: a jump through a
+             dropped trampoline to elsewhere must still emit. *)
           let next =
-            if i + 1 < nblocks then begin
-              let r = resolve (i + 1) in
-              if r >= nblocks then nkept else number.(r)
-            end
-            else -1
+            let rec find j =
+              if j >= nblocks then nkept
+              else if kept.(j) then number.(j)
+              else find (j + 1)
+            in
+            find (i + 1)
           in
           let terminated = ref false in
           List.iter
