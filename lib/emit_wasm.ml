@@ -118,7 +118,12 @@
    JS catch sees a WebAssembly.Exception distinct from a
    wasm trap (bounds, forged ptr) and from a JS host throw.
    Support measured: Node v24.22.1 and Chrome for Testing
-   159.0.8154.112 both run tag+try_table+throw. *)
+   159.0.8154.112 both run tag+try_table+throw.
+   Cluster 8 (xiaohuoche, 2026-12-26, muse DM 97653):
+   thread/goroutine synchronous runtime -- see
+   [inject_thread_runtime] below for the model and the
+   disclosed limits (no wall-clock waits, supervised sink
+   never called, sa_thr_exit traps). *)
 
 open Syntax
 
@@ -1004,6 +1009,1026 @@ let items_of m =
   List.map (fun sg -> (sg, if has_body sg then body_insts m sg else []))
     m.sigs
 
+
+(* Thread/goroutine cluster (cluster 8, muse DM 97653):
+   SA IR has no spawn/go/channel instruction; the thread
+   surface is runtime externs (sa_task_/sa_chan_/sa_sync_/
+   sa_thr_/pthread_ families).  Built-in runtime in the synchronous
+   model, mirroring interp observable semantics (create/spawn
+   runs the entry to completion now, writes through the
+   shared arg block are visible before join; no parallelism
+   is faked).  Runtime is handwritten SA source parsed and
+   merged into the module (MoonBit runtime-IR-with-module
+   idea, clean-room), only for externs actually called whose
+   declared signature matches the canonical one; a mismatched
+   declaration stays a host import.  Handles are small ints
+   indexing a slot table in a static state block (interp
+   handles start at 100000, ours at 1 -- opaque either way);
+   objects live on the bump heap and are never reclaimed
+   (release debt).  Entry convention: task/coop/once entries
+   are (ptr) -> void, thr/pthread entries (ptr) -> i64; a
+   deviating entry traps loudly on call_indirect signature
+   mismatch.  Disclosed limits: sleep/yield/select-timeout
+   do not wait on a wall clock (select timeout>0 returns -2
+   at once, timeout<0 returns the BLOCKED code at once);
+   supervised sink is never called (entry panic traps and
+   propagates); sa_thr_exit traps with exn_code = result
+   instead of unwinding to create (main-thread exit_group
+   analogue); main tid is 1, not the pid; chan capacity is
+   recorded, not enforced (interp queue is unbounded). *)
+let thread_runtime_src =
+  let zeros = String.concat "" (List.init 64 (fun _ -> "\\x00")) in
+  "@const SA_WASM_THR_STATE = hex:" ^ zeros ^ "\n"
+  ^ "@const SA_WASM_CHAN_CLOSED_MSG = utf8:\"sa_task: send on closed channel\"\n"
+  ^ {|
+@sa_wasm_thr_entry_void(arg: ptr) -> void:
+L_ENTRY:
+    call_indirect arg(arg) : (ptr) -> void
+    return
+@sa_wasm_thr_entry_i64(arg: ptr) -> i64:
+L_ENTRY:
+    r = call_indirect arg(arg) : (ptr) -> i64
+    return r
+@sa_wasm_thr_check(h: i64, kind: i64) -> i64:
+L_ENTRY:
+    dummy = eq kind, 999999
+    br dummy -> L_DUMMY, L_REAL
+L_DUMMY:
+    call @sa_wasm_thr_entry_void(0)
+    r = call @sa_wasm_thr_entry_i64(0)
+    return r
+L_REAL:
+    bad = slt h, 1
+    br bad -> L_NO, L_HI
+L_HI:
+    st = &SA_WASM_THR_STATE
+    used = load st+16 as i64
+    bad2 = sgt h, used
+    br bad2 -> L_NO, L_SLOT
+L_SLOT:
+    table = load st+0 as i64
+    idx = sub h, 1
+    off = mul idx, 8
+    sp = ptr_add table, off
+    obj = load sp+0 as i64
+    br_null obj -> L_NO, L_MAGIC
+L_MAGIC:
+    magic = load obj+0 as i64
+    ok = eq magic, 6000000000000000001
+    br ok -> L_KIND, L_NO
+L_KIND:
+    k = load obj+8 as i64
+    ok2 = eq k, kind
+    br ok2 -> L_YES, L_NO
+L_YES:
+    return obj
+L_NO:
+    return 0
+@sa_wasm_thr_clear(h: i64) -> void:
+L_ENTRY:
+    bad = slt h, 1
+    br bad -> L_DONE, L_HI
+L_HI:
+    st = &SA_WASM_THR_STATE
+    used = load st+16 as i64
+    bad2 = sgt h, used
+    br bad2 -> L_DONE, L_SLOT
+L_SLOT:
+    table = load st+0 as i64
+    idx = sub h, 1
+    off = mul idx, 8
+    sp = ptr_add table, off
+    store sp+0, 0 as i64
+    return
+L_DONE:
+    return
+@sa_wasm_thr_grow(need: i64) -> void:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    cap = load st+8 as i64
+    ok = sge cap, need
+    br ok -> L_DONE, L_NEWCAP
+L_NEWCAP:
+    newcap = cap
+    z = eq newcap, 0
+    br z -> L_16, L_LOOP
+L_16:
+    newcap = 16
+    jmp L_LOOP
+L_LOOP:
+    ok2 = sge newcap, need
+    br ok2 -> L_ALLOC, L_DBL
+L_DBL:
+    newcap = mul newcap, 2
+    jmp L_LOOP
+L_ALLOC:
+    bytes = mul newcap, 8
+    nt = alloc bytes
+    memset nt, 0, bytes
+    table = load st+0 as i64
+    br_null table -> L_STORE, L_COPY
+L_COPY:
+    used = load st+16 as i64
+    cbytes = mul used, 8
+    memcpy nt, table, cbytes
+    jmp L_STORE
+L_STORE:
+    store st+0, nt as i64
+    store st+8, newcap as i64
+    return
+L_DONE:
+    return
+@sa_wasm_thr_new(kind: i64, size: i64) -> i64:
+L_ENTRY:
+    t = call @sa_wasm_thr_check(0, 0)
+    obj = alloc size
+    memset obj, 0, size
+    store obj+0, 6000000000000000001 as i64
+    store obj+8, kind as i64
+    st = &SA_WASM_THR_STATE
+    used = load st+16 as i64
+    need = add used, 1
+    call @sa_wasm_thr_grow(need)
+    table = load st+0 as i64
+    off = mul used, 8
+    sp = ptr_add table, off
+    store sp+0, obj as i64
+    store st+16, need as i64
+    return need
+@sa_wasm_thr_or_create(h: i64, kind: i64, size: i64) -> i64:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(h, kind)
+    br_null obj -> L_MAKE, L_HAVE
+L_HAVE:
+    return obj
+L_MAKE:
+    lo = slt h, 1
+    br lo -> L_ORPHAN, L_HI
+L_HI:
+    hi = sgt h, 1000000
+    br hi -> L_ORPHAN, L_SLOTCHK
+L_SLOTCHK:
+    st = &SA_WASM_THR_STATE
+    used = load st+16 as i64
+    beyond = sgt h, used
+    br beyond -> L_PLACE, L_OCC
+L_OCC:
+    table = load st+0 as i64
+    idx = sub h, 1
+    off = mul idx, 8
+    sp = ptr_add table, off
+    cur = load sp+0 as i64
+    br_null cur -> L_PLACE, L_ORPHAN
+L_PLACE:
+    call @sa_wasm_thr_grow(h)
+    obj2 = alloc size
+    memset obj2, 0, size
+    store obj2+0, 6000000000000000001 as i64
+    store obj2+8, kind as i64
+    table2 = load st+0 as i64
+    idx2 = sub h, 1
+    off2 = mul idx2, 8
+    sp2 = ptr_add table2, off2
+    store sp2+0, obj2 as i64
+    used2 = load st+16 as i64
+    grow_used = slt used2, h
+    br grow_used -> L_SETUSED, L_RET
+L_SETUSED:
+    store st+16, h as i64
+    jmp L_RET
+L_RET:
+    return obj2
+L_ORPHAN:
+    obj3 = alloc size
+    memset obj3, 0, size
+    store obj3+0, 6000000000000000001 as i64
+    store obj3+8, kind as i64
+    return obj3
+@sa_wasm_thr_tid() -> i64:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    tid = load st+32 as i64
+    z = eq tid, 0
+    br z -> L_MAIN, L_CUR
+L_MAIN:
+    return 1
+L_CUR:
+    return tid
+@sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32:
+L_ENTRY:
+    br_null entry -> L_BAD, L_GO
+L_GO:
+    h = call @sa_wasm_thr_new(1, 32)
+    store out_handle+0, h as u64
+    call_indirect entry(arg) : (ptr) -> void
+    obj = call @sa_wasm_thr_check(h, 1)
+    br_null obj -> L_OK, L_DONE
+L_DONE:
+    store obj+16, 1 as i64
+    jmp L_OK
+L_OK:
+    return 0
+L_BAD:
+    return 2
+@sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32:
+L_ENTRY:
+    br_null entry -> L_BAD, L_GO
+L_GO:
+    h = call @sa_wasm_thr_new(1, 32)
+    store out_handle+0, h as u64
+    call_indirect entry(arg) : (ptr) -> void
+    obj = call @sa_wasm_thr_check(h, 1)
+    br_null obj -> L_OK, L_DONE
+L_DONE:
+    store obj+16, 1 as i64
+    jmp L_OK
+L_OK:
+    return 0
+L_BAD:
+    return 2
+@sa_task_detach(handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 1)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    call @sa_wasm_thr_clear(handle)
+    return 0
+L_BAD:
+    return 2
+@sa_task_join(handle: u64) -> i32:
+L_ENTRY:
+    return 0
+@sa_task_current(&out_handle: ptr) -> i32:
+L_ENTRY:
+    store out_handle+0, 0 as u64
+    return 0
+@sa_task_live_count(&out_count: ptr) -> i32:
+L_ENTRY:
+    store out_count+0, 0 as u64
+    return 0
+@sa_task_deadlock_guard_arm() -> i32:
+L_ENTRY:
+    return 0
+@sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32:
+L_ENTRY:
+    return 2
+@sa_task_monitor(handle: u64, &out_chan: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 1)
+    br_null obj -> L_BAD, L_GO
+L_GO:
+    slot = alloc 8
+    st = call @sa_chan_make(1, &slot)
+    ch = load slot+0 as u64
+    val = alloc 16
+    store val+0, handle as u64
+    store val+8, 0 as i64
+    st2 = call @sa_chan_send(ch, *val)
+    store out_chan+0, ch as u64
+    return 0
+L_BAD:
+    store out_chan+0, 0 as u64
+    return 2
+@sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32:
+L_ENTRY:
+    store out_ready+0, 0 as u32
+    z = eq interest, 0
+    br z -> L_ONE, L_BITS
+L_BITS:
+    bad = and interest, -8
+    br bad -> L_ONE, L_TWO
+L_ONE:
+    return 1
+L_TWO:
+    return 2
+@sa_task_sleep_ns(ns: u64) -> i32:
+L_ENTRY:
+    return 0
+@sa_task_sleep_ms(ms: u64) -> i32:
+L_ENTRY:
+    neg = slt ms, 0
+    br neg -> L_ONE, L_HI
+L_HI:
+    big = sgt ms, 18446744073709
+    br big -> L_ONE, L_OK
+L_OK:
+    return 0
+L_ONE:
+    return 1
+@sa_task_yield() -> i32:
+L_ENTRY:
+    return 0
+@sa_chan_make(capacity: u32, &out_handle: ptr) -> i32:
+L_ENTRY:
+    h = call @sa_wasm_thr_new(2, 64)
+    obj = call @sa_wasm_thr_check(h, 2)
+    store obj+16, capacity as u64
+    store out_handle+0, h as u64
+    return 0
+@sa_wasm_chan_push(obj: i64, v: i64, second: i64) -> void:
+L_ENTRY:
+    node = alloc 32
+    memset node, 0, 32
+    store node+8, v as i64
+    store node+16, second as i64
+    tail = load obj+48 as i64
+    br_null tail -> L_FIRST, L_APPEND
+L_FIRST:
+    store obj+40, node as i64
+    jmp L_TAIL
+L_APPEND:
+    store tail+0, node as i64
+    jmp L_TAIL
+L_TAIL:
+    store obj+48, node as i64
+    len = load obj+24 as i64
+    len2 = add len, 1
+    store obj+24, len2 as i64
+    return
+@sa_chan_send(handle: u64, *value: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_or_create(handle, 2, 64)
+    closed = load obj+32 as i64
+    br closed -> L_CLOSED, L_GO
+L_GO:
+    v = load value+0 as i64
+    second = load value+8 as i64
+    call @sa_wasm_chan_push(obj, v, second)
+    return 0
+L_CLOSED:
+    panic_msg(109, &SA_WASM_CHAN_CLOSED_MSG, 31)
+@sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_or_create(handle, 2, 64)
+    head = load obj+40 as i64
+    br_null head -> L_EMPTY, L_POP
+L_POP:
+    v = load head+8 as i64
+    second = load head+16 as i64
+    next = load head+0 as i64
+    store obj+40, next as i64
+    br_null next -> L_CLEAR_TAIL, L_LEN
+L_CLEAR_TAIL:
+    store obj+48, 0 as i64
+    jmp L_LEN
+L_LEN:
+    len = load obj+24 as i64
+    len2 = sub len, 1
+    store obj+24, len2 as i64
+    store out_value+0, v as i64
+    store out_value+8, second as i64
+    store out_closed+0, 0 as u64
+    return 0
+L_EMPTY:
+    store out_value+0, 0 as i64
+    store out_value+8, 0 as i64
+    store out_closed+0, 1 as u64
+    return 0
+@sa_chan_len(handle: u64, &out_len: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 2)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    len = load obj+24 as i64
+    store out_len+0, len as u64
+    return 0
+L_BAD:
+    return 3
+@sa_chan_cap(handle: u64, &out_cap: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 2)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    cap = load obj+16 as i64
+    store out_cap+0, cap as u64
+    return 0
+L_BAD:
+    return 3
+@sa_chan_destroy(handle: u64) -> i32:
+L_ENTRY:
+    z = eq handle, 0
+    br z -> L_ONE, L_CHK
+L_CHK:
+    obj = call @sa_wasm_thr_check(handle, 2)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    call @sa_wasm_thr_clear(handle)
+    return 0
+L_ONE:
+    return 1
+L_BAD:
+    return 3
+@sa_chan_close(handle: u64) -> i32:
+L_ENTRY:
+    z = eq handle, 0
+    br z -> L_ONE, L_CHK
+L_CHK:
+    obj = call @sa_wasm_thr_check(handle, 2)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    store obj+32, 1 as i64
+    return 0
+L_ONE:
+    return 1
+L_BAD:
+    return 3
+@sa_chan_select(*cases: ptr, *ops: ptr, *slots: ptr, count: u64, has_default: u32, timeout_ns: i64, &out_index: ptr, &out_closed: ptr) -> i32:
+L_ENTRY:
+    store out_closed+0, 0 as u64
+    i = 0
+L_LOOP:
+    done = sge i, count
+    br done -> L_NONE, L_CASE
+L_CASE:
+    coff = mul i, 8
+    cp = ptr_add cases, coff
+    ch = load cp+0 as u64
+    ooff = mul i, 4
+    op_p = ptr_add ops, ooff
+    op = load op_p+0 as u32
+    soff = mul i, 16
+    slot = ptr_add slots, soff
+    is_recv = eq op, 0
+    br is_recv -> L_RECV, L_SEND
+L_RECV:
+    obj = call @sa_wasm_thr_or_create(ch, 2, 64)
+    head = load obj+40 as i64
+    br_null head -> L_NEXT, L_POP
+L_POP:
+    v = load head+8 as i64
+    second = load head+16 as i64
+    next = load head+0 as i64
+    store obj+40, next as i64
+    br_null next -> L_CT, L_LEN
+L_CT:
+    store obj+48, 0 as i64
+    jmp L_LEN
+L_LEN:
+    len = load obj+24 as i64
+    len2 = sub len, 1
+    store obj+24, len2 as i64
+    store slot+0, v as i64
+    store slot+8, second as i64
+    jmp L_CHOSEN
+L_SEND:
+    obj2 = call @sa_wasm_thr_or_create(ch, 2, 64)
+    v2 = load slot+0 as i64
+    second2 = load slot+8 as i64
+    call @sa_wasm_chan_push(obj2, v2, second2)
+    jmp L_CHOSEN
+L_NEXT:
+    i = add i, 1
+    jmp L_LOOP
+L_CHOSEN:
+    store out_index+0, i as i64
+    return 0
+L_NONE:
+    br has_default -> L_DEFAULT, L_TIMEOUT
+L_DEFAULT:
+    store out_index+0, -1 as i64
+    return 0
+L_TIMEOUT:
+    z = eq timeout_ns, 0
+    br z -> L_TWO, L_NEG
+L_NEG:
+    neg = slt timeout_ns, 0
+    br neg -> L_BLOCKED, L_TWO
+L_TWO:
+    store out_index+0, -2 as i64
+    return 0
+L_BLOCKED:
+    return 1073741824
+@sa_sync_mutex_new(&out_handle: ptr) -> i32:
+L_ENTRY:
+    h = call @sa_wasm_thr_new(3, 32)
+    store out_handle+0, h as u64
+    return 0
+@sa_sync_mutex_lock(handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_or_create(handle, 3, 32)
+    store obj+16, 1 as i64
+    return 0
+@sa_sync_mutex_unlock(handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_or_create(handle, 3, 32)
+    store obj+16, 0 as i64
+    return 0
+@sa_sync_mutex_try_lock(handle: u64, &out_acquired: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_or_create(handle, 3, 32)
+    locked = load obj+16 as i64
+    br locked -> L_NO, L_YES
+L_YES:
+    store obj+16, 1 as i64
+    store out_acquired+0, 1 as u32
+    return 0
+L_NO:
+    store out_acquired+0, 0 as u32
+    return 0
+@sa_sync_rwlock_new(&out_handle: ptr) -> i32:
+L_ENTRY:
+    h = call @sa_wasm_thr_new(4, 32)
+    store out_handle+0, h as u64
+    return 0
+@sa_sync_rwlock_rlock(handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 4)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    cnt = load obj+16 as i64
+    nonneg = sge cnt, 0
+    br nonneg -> L_INC, L_RET
+L_INC:
+    cnt2 = add cnt, 1
+    store obj+16, cnt2 as i64
+    jmp L_RET
+L_RET:
+    return 0
+L_BAD:
+    return 3
+@sa_sync_rwlock_runlock(handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 4)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    cnt = load obj+16 as i64
+    pos = sgt cnt, 0
+    br pos -> L_DEC, L_RET
+L_DEC:
+    cnt2 = sub cnt, 1
+    store obj+16, cnt2 as i64
+    jmp L_RET
+L_RET:
+    return 0
+L_BAD:
+    return 3
+@sa_sync_rwlock_lock(handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 4)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    store obj+16, -1 as i64
+    return 0
+L_BAD:
+    return 3
+@sa_sync_rwlock_unlock(handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 4)
+    br_null obj -> L_BAD, L_OK
+L_OK:
+    store obj+16, 0 as i64
+    return 0
+L_BAD:
+    return 3
+@sa_sync_once_new(&out_handle: ptr) -> i32:
+L_ENTRY:
+    h = call @sa_wasm_thr_new(5, 32)
+    store out_handle+0, h as u64
+    return 0
+@sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 5)
+    br_null obj -> L_BAD, L_CHK
+L_CHK:
+    done = load obj+16 as i64
+    br done -> L_OK, L_RUN
+L_RUN:
+    store obj+16, 1 as i64
+    br_null entry -> L_TWO, L_CALL
+L_CALL:
+    call_indirect entry(arg) : (ptr) -> void
+    jmp L_OK
+L_OK:
+    return 0
+L_TWO:
+    return 2
+L_BAD:
+    return 3
+@sa_sync_waitgroup_new(&out_handle: ptr) -> i32:
+L_ENTRY:
+    h = call @sa_wasm_thr_new(6, 32)
+    store out_handle+0, h as u64
+    return 0
+@sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_or_create(handle, 6, 32)
+    cnt = load obj+16 as i64
+    cnt2 = add cnt, delta
+    neg = slt cnt2, 0
+    br neg -> L_ZERO, L_STORE
+L_ZERO:
+    cnt2 = 0
+    jmp L_STORE
+L_STORE:
+    store obj+16, cnt2 as i64
+    return 0
+@sa_sync_waitgroup_done(handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 6)
+    br_null obj -> L_OK, L_DEC
+L_DEC:
+    cnt = load obj+16 as i64
+    cnt2 = sub cnt, 1
+    neg = slt cnt2, 0
+    br neg -> L_ZERO, L_STORE
+L_ZERO:
+    cnt2 = 0
+    jmp L_STORE
+L_STORE:
+    store obj+16, cnt2 as i64
+    jmp L_OK
+L_OK:
+    return 0
+@sa_sync_waitgroup_wait(handle: u64) -> i32:
+L_ENTRY:
+    return 0
+@sa_sync_destroy(handle: u64) -> i32:
+L_ENTRY:
+    z = eq handle, 0
+    br z -> L_ONE, L_K3
+L_K3:
+    o3 = call @sa_wasm_thr_check(handle, 3)
+    br_null o3 -> L_K4, L_OK
+L_K4:
+    o4 = call @sa_wasm_thr_check(handle, 4)
+    br_null o4 -> L_K5, L_OK
+L_K5:
+    o5 = call @sa_wasm_thr_check(handle, 5)
+    br_null o5 -> L_K6, L_OK
+L_K6:
+    o6 = call @sa_wasm_thr_check(handle, 6)
+    br_null o6 -> L_BAD, L_OK
+L_OK:
+    call @sa_wasm_thr_clear(handle)
+    return 0
+L_ONE:
+    return 1
+L_BAD:
+    return 3
+@sa_coop_take_result(&out_status: ptr) -> i32:
+L_ENTRY:
+    store out_status+0, 0 as i32
+    return 1
+@sa_coop_finish() -> void:
+L_ENTRY:
+    return
+@sa_coop_run_main(*entry: ptr, arg: ptr) -> i32:
+L_ENTRY:
+    t = call @sa_wasm_thr_check(0, 0)
+    br_null entry -> L_OK, L_CALL
+L_CALL:
+    call_indirect entry(arg) : (ptr) -> void
+    jmp L_OK
+L_OK:
+    return 0
+@pthread_spawn(*entry: ptr, *arg: ptr) -> i32:
+L_ENTRY:
+    br_null entry -> L_ZERO, L_CALL
+L_CALL:
+    result = call_indirect entry(arg) : (ptr) -> i64
+    jmp L_REG
+L_ZERO:
+    result = 0
+    jmp L_REG
+L_REG:
+    h = call @sa_wasm_thr_new(8, 32)
+    obj = call @sa_wasm_thr_check(h, 8)
+    store obj+16, result as i64
+    return h
+@pthread_spawn_detached(*entry: ptr, *arg: ptr) -> i32:
+L_ENTRY:
+    t = call @sa_wasm_thr_check(0, 0)
+    br_null entry -> L_OK, L_CALL
+L_CALL:
+    result = call_indirect entry(arg) : (ptr) -> i64
+    jmp L_OK
+L_OK:
+    return 0
+@sa_pthread_join(handle: i32, *out: ptr) -> i32:
+L_ENTRY:
+    return 0
+@pthread_drop(handle: i32) -> void:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 8)
+    br_null obj -> L_DONE, L_CLEAR
+L_CLEAR:
+    call @sa_wasm_thr_clear(handle)
+    return
+L_DONE:
+    return
+@sa_thread_current_id() -> u64:
+L_ENTRY:
+    tid = call @sa_wasm_thr_tid()
+    return tid
+@sa_thread_yield_now() -> i32:
+L_ENTRY:
+    return 0
+@sa_thread_as_pthread_t(handle: i32, &out_raw: ptr) -> i32:
+L_ENTRY:
+    store out_raw+0, handle as u64
+    z = eq handle, 0
+    br z -> L_TWO, L_OK
+L_OK:
+    return 0
+L_TWO:
+    return 2
+@sa_thread_into_pthread_t(handle: i32, &out_raw: ptr) -> i32:
+L_ENTRY:
+    store out_raw+0, handle as u64
+    z = eq handle, 0
+    br z -> L_TWO, L_OK
+L_OK:
+    return 0
+L_TWO:
+    return 2
+@sa_thread_raw_pthread_join(raw: u64, *out: ptr) -> i32:
+L_ENTRY:
+    br_null out -> L_CHK, L_ZERO_OUT
+L_ZERO_OUT:
+    store out+0, 0 as u32
+    jmp L_CHK
+L_CHK:
+    z = eq raw, 0
+    br z -> L_TWO, L_OBJ
+L_OBJ:
+    obj = call @sa_wasm_thr_check(raw, 8)
+    br_null obj -> L_TWO, L_OK
+L_OK:
+    result = load obj+16 as i64
+    call @sa_wasm_thr_clear(raw)
+    br_null out -> L_RET, L_STORE
+L_STORE:
+    store out+0, result as u32
+    jmp L_RET
+L_RET:
+    return 0
+L_TWO:
+    return 2
+@sa_thread_local_supported(&out_supported: ptr) -> i32:
+L_ENTRY:
+    br_null out_supported -> L_BAD, L_OK
+L_OK:
+    store out_supported+0, 1 as u32
+    return 0
+L_BAD:
+    return -22
+@sa_thread_local_slot(key: u64) -> ptr:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    node = load st+48 as i64
+L_LOOP:
+    br_null node -> L_MAKE, L_CHK
+L_CHK:
+    k = load node+0 as i64
+    hit = eq k, key
+    br hit -> L_HIT, L_NEXT
+L_NEXT:
+    node = load node+8 as i64
+    jmp L_LOOP
+L_HIT:
+    cell = load node+16 as i64
+    return cell
+L_MAKE:
+    cell2 = alloc 8
+    memset cell2, 0, 8
+    node2 = alloc 24
+    memset node2, 0, 24
+    store node2+0, key as i64
+    head = load st+48 as i64
+    store node2+8, head as i64
+    store node2+16, cell2 as i64
+    store st+48, node2 as i64
+    return cell2
+@sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32:
+L_ENTRY:
+    br_null entry -> L_BAD, L_STACK
+L_STACK:
+    neg = slt stack_bytes, 0
+    br neg -> L_BAD, L_BIG
+L_BIG:
+    big = sgt stack_bytes, 1073741824
+    br big -> L_BAD, L_GO
+L_GO:
+    st = &SA_WASM_THR_STATE
+    saved_tls = load st+24 as i64
+    saved_tid = load st+32 as i64
+    next_tid = load st+40 as i64
+    z = eq next_tid, 0
+    br z -> L_INIT_TID, L_TID
+L_INIT_TID:
+    next_tid = 100001
+    jmp L_TID
+L_TID:
+    tid = add next_tid, 1
+    store st+40, tid as i64
+    store st+32, tid as i64
+    store st+24, 0 as i64
+    result = call_indirect entry(arg) : (ptr) -> i64
+    store st+24, saved_tls as i64
+    store st+32, saved_tid as i64
+    h = call @sa_wasm_thr_new(7, 32)
+    obj = call @sa_wasm_thr_check(h, 7)
+    store obj+16, result as i64
+    store out+0, h as i64
+    return 0
+L_BAD:
+    br_null out -> L_RET_BAD, L_ZERO_OUT
+L_ZERO_OUT:
+    store out+0, 0 as i64
+    jmp L_RET_BAD
+L_RET_BAD:
+    return -22
+@sa_thr_join(handle: ptr, out_result: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 7)
+    br_null obj -> L_BAD, L_CHK
+L_CHK:
+    claimed = load obj+24 as i64
+    br claimed -> L_BAD, L_OK
+L_OK:
+    store obj+24, 1 as i64
+    br_null out_result -> L_RET, L_STORE
+L_STORE:
+    result = load obj+16 as i64
+    store out_result+0, result as i64
+    jmp L_RET
+L_RET:
+    return 0
+L_BAD:
+    return -22
+@sa_thr_detach(handle: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 7)
+    br_null obj -> L_BAD, L_CHK
+L_CHK:
+    claimed = load obj+24 as i64
+    br claimed -> L_BAD, L_OK
+L_OK:
+    store obj+24, 1 as i64
+    return 0
+L_BAD:
+    return -22
+@sa_thr_exit(result: u64) -> i32:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    store st+56, result as i64
+    panic(result)
+@sa_thr_self_id() -> u64:
+L_ENTRY:
+    tid = call @sa_wasm_thr_tid()
+    return tid
+@sa_thr_yield() -> i32:
+L_ENTRY:
+    return 0
+@sa_thr_tls_get() -> u64:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    v = load st+24 as i64
+    return v
+@sa_thr_tls_set(v: u64) -> i32:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    store st+24, v as i64
+    return 0
+@sa_thr_after_fork_child() -> i32:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    store st+24, 0 as i64
+    store st+32, 0 as i64
+    return 0
+@sa_thr_mutex_init(m: ptr) -> i32:
+L_ENTRY:
+    br_null m -> L_BAD, L_OK
+L_OK:
+    store m+0, 0 as i64
+    store m+8, 0 as i64
+    return 0
+L_BAD:
+    return -22
+@sa_thr_cond_init(c: ptr) -> i32:
+L_ENTRY:
+    br_null c -> L_BAD, L_OK
+L_OK:
+    store c+0, 0 as i64
+    store c+8, 0 as i64
+    return 0
+L_BAD:
+    return -22
+@sa_thr_mutex_lock(m: ptr) -> i32:
+L_ENTRY:
+    state = load m+0 as i64
+    br state -> L_BUSY, L_OK
+L_OK:
+    store m+0, 1 as i64
+    tid = call @sa_wasm_thr_tid()
+    store m+8, tid as i64
+    return 0
+L_BUSY:
+    return -16
+@sa_thr_mutex_try_lock(m: ptr) -> i32:
+L_ENTRY:
+    state = load m+0 as i64
+    br state -> L_BUSY, L_OK
+L_OK:
+    store m+0, 1 as i64
+    tid = call @sa_wasm_thr_tid()
+    store m+8, tid as i64
+    return 0
+L_BUSY:
+    return -16
+@sa_thr_mutex_unlock(m: ptr) -> i32:
+L_ENTRY:
+    store m+0, 0 as i64
+    store m+8, 0 as i64
+    return 0
+@sa_thr_mutex_owner(m: ptr) -> u64:
+L_ENTRY:
+    state = load m+0 as i64
+    br state -> L_HELD, L_FREE
+L_HELD:
+    owner = load m+8 as i64
+    return owner
+L_FREE:
+    return 0
+@sa_thr_cond_wait(c: ptr, m: ptr, timeout_ms: i64) -> i32:
+L_ENTRY:
+    store m+0, 0 as i64
+    store m+8, 0 as i64
+    store m+0, 1 as i64
+    tid = call @sa_wasm_thr_tid()
+    store m+8, tid as i64
+    neg = slt timeout_ms, 0
+    br neg -> L_OK, L_TIMEOUT
+L_OK:
+    return 0
+L_TIMEOUT:
+    return -110
+@sa_thr_cond_signal(c: ptr) -> i32:
+L_ENTRY:
+    seq = load c+0 as i64
+    seq2 = add seq, 1
+    store c+0, seq2 as i64
+    return 0
+@sa_thr_cond_broadcast(c: ptr) -> i32:
+L_ENTRY:
+    seq = load c+0 as i64
+    seq2 = add seq, 1
+    store c+0, seq2 as i64
+    return 0
+|}
+
+let thread_runtime_deps = function
+  | "sa_task_monitor" -> [ "sa_chan_make"; "sa_chan_send" ]
+  | _ -> []
+
+let is_thread_helper name =
+  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_thr_"
+  || String.length name >= 13 && String.sub name 0 13 = "sa_wasm_chan_"
+
+let inject_thread_runtime (m : module_) : module_ =
+  let defined = defined_of m in
+  let called = collect_externs m defined in
+  let rt = lazy (Flattener.parse_string thread_runtime_src) in
+  let rt_sig name =
+    List.find_opt (fun s -> s.fname = name) (Lazy.force rt).sigs in
+  let sig_key sg =
+    (List.map (fun p -> wty_of_prim p.pty) sg.params,
+     (if sg.return_ty = Sa_types.Void then None
+      else wty_of_prim sg.return_ty),
+     sg.return_fallible)
+  in
+  let wanted =
+    List.filter_map (fun sg ->
+        match rt_sig sg.fname with
+        | Some canon when sig_key sg = sig_key canon -> Some sg.fname
+        | _ -> None) called
+  in
+  if wanted = [] then m
+  else begin
+    let rt = Lazy.force rt in
+    if List.exists (fun s -> is_thread_helper s.fname) m.sigs
+       || List.exists (fun c -> c.cname = "SA_WASM_THR_STATE"
+                                || c.cname = "SA_WASM_CHAN_CLOSED_MSG")
+            m.consts
+    then err "thread runtime name collision (sa_wasm_thr_/SA_WASM_ names)";
+    let keep = ref wanted in
+    List.iter (fun n ->
+        List.iter (fun d ->
+            if not (List.mem d !keep) then keep := d :: !keep)
+          (thread_runtime_deps n)) wanted;
+    let rt_items =
+      List.filter_map (fun sg ->
+          if is_thread_helper sg.fname || List.mem sg.fname !keep
+          then Some (sg, body_insts rt sg) else None) rt.sigs in
+    let user_items =
+      List.filter (fun (sg, _) -> not (List.mem sg.fname wanted))
+        (items_of m) in
+    let items = user_items @ rt_items in
+    let items =
+      List.mapi (fun i (sg, body) -> ({ sg with fid = i }, body)) items in
+    rebuild m items (m.consts @ rt.consts)
+  end
+
 (* Stage 1: reachability.  Test functions are not wasm
    definitions, so drop them first or Dce would keep their
    callees alive.  No root = library unit: Dce.Full prunes
@@ -1603,7 +2628,8 @@ let shrink_recheck (p : prepared) : prepared =
         (body_insts m sg)) (defined_of m);
   p
 
-let prepare (stage : int) (m : module_) : prepared =
+let prepare (stage : int) (m0 : module_) : prepared =
+  let m = inject_thread_runtime m0 in
   let defined = defined_of m in
   if defined = [] then err "no defined functions";
   let roots = List.filter is_wasm_root defined in
