@@ -37288,27 +37288,6 @@ let emit_function ctx sig_ =
      register read it replaces. *)
   Hashtbl.clear ctx.inline_conds;
   if inline_cond then begin
-    let reads = Hashtbl.create 64 in
-    let writes = Hashtbl.create 64 in
-    let bump tbl r =
-      Hashtbl.replace tbl r
-        (1 + (match Hashtbl.find_opt tbl r with Some n -> n | None -> 0))
-    in
-    Array.iter
-      (fun block ->
-        let terminated = ref false in
-        List.iter
-          (fun inst ->
-            if not !terminated then begin
-              List.iter (bump reads) (inst_reads inst.body);
-              List.iter (bump writes) (inst_writes inst.body);
-              if inst_term inst.body then terminated := true
-            end)
-          block)
-      blocks;
-    let count tbl r =
-      match Hashtbl.find_opt tbl r with Some n -> n | None -> 0
-    in
     let def_expr = function
       | Load { dst; base; offset; ty; _ }
         when not (Hashtbl.mem ctx.pair_regs base) ->
@@ -37328,6 +37307,14 @@ let emit_function ctx sig_ =
                 (num_js ctx off) )
       | _ -> None
     in
+    let reg_set = Hashtbl.create 64 in
+    List.iter (fun r -> Hashtbl.replace reg_set r ()) regs;
+    (* Candidates first (cond whose defining form directly
+       precedes the branch), then count reads/writes for
+       candidate registers only, over effective instructions
+       (up to and including each block's first terminator,
+       mirroring emission). *)
+    let candidates = Hashtbl.create 64 in
     Array.iter
       (fun block ->
         let rec effective acc = function
@@ -37344,15 +37331,45 @@ let emit_function ctx sig_ =
           | _ -> None
         in
         match (cond, List.rev pre) with
-        | Some c, last :: _
-          when count reads c = 1 && count writes c = 1
-               && List.mem c regs -> (
+        | Some c, last :: _ when Hashtbl.mem reg_set c -> (
             match def_expr last with
             | Some (dst, expr) when dst = c ->
-                Hashtbl.replace ctx.inline_conds c expr
+                Hashtbl.replace candidates c expr
             | _ -> ())
         | _ -> ())
-      blocks
+      blocks;
+    if Hashtbl.length candidates > 0 then begin
+      let reads = Hashtbl.create 64 in
+      let writes = Hashtbl.create 64 in
+      let bump tbl r =
+        if Hashtbl.mem candidates r then
+          Hashtbl.replace tbl r
+            (1
+            + (match Hashtbl.find_opt tbl r with
+               | Some n -> n
+               | None -> 0))
+      in
+      Array.iter
+        (fun block ->
+          let terminated = ref false in
+          List.iter
+            (fun inst ->
+              if not !terminated then begin
+                List.iter (bump reads) (inst_reads inst.body);
+                List.iter (bump writes) (inst_writes inst.body);
+                if inst_term inst.body then terminated := true
+              end)
+            block)
+        blocks;
+      let count tbl r =
+        match Hashtbl.find_opt tbl r with Some n -> n | None -> 0
+      in
+      Hashtbl.iter
+        (fun c expr ->
+          if count reads c = 1 && count writes c = 1 then
+            Hashtbl.replace ctx.inline_conds c expr)
+        candidates
+    end
   end;
   let regs =
     List.filter
