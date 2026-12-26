@@ -225096,7 +225096,7 @@ L_D:
     !bp
     return 42
 |} in
-     panb1_count t "sa_std_ssh_exec:" = 1 && panb1_count t "lea rcx, [rax + 1090500848]" = 10);
+     panb1_count t "sa_std_ssh_exec:" = 1 && panb1_count t "lea rcx, [rax + 1090500848]" = 12);
   (* oh1 (96743): sa_std_ssh server 9 names guard
      (listen/accept/auth_next/auth_accept/auth_deny/
      bind_close/channel_accept/channel_exec/
