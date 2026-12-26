@@ -2254,10 +2254,13 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
      functions (SA_WASM_COALESCE_MAX_SLOTS, default 128) --
      on the 54571-line shape it cost ~90% of build time for
      no volume win.  Small functions keep cluster 19. *)
+  (* cluster 30 (lion 98333 #5): caps are clamped, so a huge
+     env value cannot turn a performance knob into unbounded
+     compile time/memory; semantics unchanged at any cap. *)
   let coalesce_max =
     match Sys.getenv_opt "SA_WASM_COALESCE_MAX_SLOTS" with
     | Some v -> (match int_of_string_opt v with
-        | Some n -> n | None -> 128)
+        | Some n -> max 0 (min 1024 n) | None -> 128)
     | None -> 128 in
   if Sys.getenv_opt "SA_WASM_NO_COALESCE" <> None
      || List.length slots > coalesce_max then begin
@@ -3652,13 +3655,24 @@ L_NEXT:
 L_TAKE:
     nxt = load node+0 as i64
     store prev+0, nxt as i64
+    t = add len, 15
+    alen = and t, -16
+    rem = sub nlen, alen
+    hasrem = sge rem, 16
+    br hasrem -> L_SPLIT, L_ZEROIT
+L_SPLIT:
+    rnode = add node, alen
+    head = load st+64 as i64
+    store rnode+0, head as i64
+    store rnode+8, rem as i64
+    store st+64, rnode as i64
+    jmp L_ZEROIT
+L_ZEROIT:
     memset node, 0, len
-    store st+72, 0 as i64
     return node
 L_ALLOC:
     q = alloc len
     memset q, 0, len
-    store st+72, 0 as i64
     return q
 L_EINVAL:
     st2 = &SA_WASM_THR_STATE
@@ -3676,13 +3690,52 @@ L_LEN:
     br zerolen -> L_BAD, L_SMALL
 L_SMALL:
     small = ult len, 16
-    br small -> L_OK, L_PUSH
-L_PUSH:
+    br small -> L_OK, L_INIT
+L_INIT:
     st = &SA_WASM_THR_STATE
+    cur = add addr, 0
+    curlen = add len, 0
+    jmp L_SCAN
+L_SCAN:
+    prev = add st, 64
+    node = load prev+0 as i64
+    jmp L_LOOP
+L_LOOP:
+    br_null node -> L_PUSH, L_CHK
+L_CHK:
+    nlen = load node+8 as i64
+    cend = add cur, curlen
+    nend = add node, nlen
+    adj1 = eq cend, node
+    br adj1 -> L_MERGE, L_ADJ2
+L_ADJ2:
+    adj2 = eq nend, cur
+    br adj2 -> L_MERGE, L_OVL
+L_OVL:
+    o1 = ult cur, nend
+    o2 = ult node, cend
+    ovl = and o1, o2
+    br ovl -> L_BAD, L_NEXT
+L_NEXT:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_LOOP
+L_MERGE:
+    nxt = load node+0 as i64
+    store prev+0, nxt as i64
+    lt = ult node, cur
+    br lt -> L_MLO, L_MLEN
+L_MLO:
+    cur = add node, 0
+    jmp L_MLEN
+L_MLEN:
+    curlen = add curlen, nlen
+    jmp L_SCAN
+L_PUSH:
     head = load st+64 as i64
-    store addr+0, head as i64
-    store addr+8, len as i64
-    store st+64, addr as i64
+    store cur+0, head as i64
+    store cur+8, curlen as i64
+    store st+64, cur as i64
     jmp L_OK
 L_OK:
     return 0
@@ -5792,14 +5845,17 @@ let shrink_dedup (p : prepared) : prepared =
    the corpus (size + bench); SA_WASM_NO_INLINE_MULTI=1
    restores single-use-only for A/B. *)
 let shrink_inline (p : prepared) : prepared =
-  let env_int name default =
+  (* cluster 30 (lion 98333 #5): clamp every inline cap --
+     huge env values stay a bounded performance knob, never
+     unbounded compile cost. *)
+  let env_int name default hi =
     match Sys.getenv_opt name with
     | Some s -> (match int_of_string_opt s with
-        | Some n -> n | None -> default)
+        | Some n -> max 0 (min hi n) | None -> default)
     | None -> default in
-  let multi_max = env_int "SA_WASM_INLINE_MULTI_MAX" 4 in
-  let multi_sites = env_int "SA_WASM_INLINE_MULTI_SITES" 8 in
-  let multi_growth = env_int "SA_WASM_INLINE_MULTI_GROWTH" 28 in
+  let multi_max = env_int "SA_WASM_INLINE_MULTI_MAX" 4 256 in
+  let multi_sites = env_int "SA_WASM_INLINE_MULTI_SITES" 8 64 in
+  let multi_growth = env_int "SA_WASM_INLINE_MULTI_GROWTH" 28 4096 in
   let no_multi = Sys.getenv_opt "SA_WASM_NO_INLINE_MULTI" <> None in
   let rec loop p rounds =
     if rounds <= 0 then p
@@ -5886,7 +5942,7 @@ let shrink_inline (p : prepared) : prepared =
          emit/coalesce cost is superlinear and whose browser
          compile/stack profile is worse than the call it
          removed.  Small callees keep the cluster-4 win. *)
-      let inline_max_body = env_int "SA_WASM_INLINE_MAX_BODY" 256 in
+      let inline_max_body = env_int "SA_WASM_INLINE_MAX_BODY" 256 4096 in
       let singles =
         List.filter (fun sg -> eligible sg && sites_of sg = 1
                                && body_size sg <= inline_max_body)

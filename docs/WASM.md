@@ -189,6 +189,34 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   dirty flush 写回（授权内容不入 localStorage）+ seeded
   fetch 同步命中 + mmap 复用，一程序 Chrome 159 真机
   main=42、跨实例持久 main2=42（headless 句柄/IDB 注入披露）。
+- **lion 98333 七项（cluster 30）**：
+  1. `PROT_NONE` **保护不强制**：prot=0 的映射已提交零填充且
+     可读写不 fault，guard page 不护；`mprotect` no-op 同。
+     与 POSIX 语义分歧明示，探针入 test_wasm（写后读回）。
+  2. 部分 `munmap` 已支持：子区间释放、余块 split（16 对齐，
+     余 >=16 回 free list）、相邻块 coalesce（含桥接两块）、
+     跨相邻映射整段释放；与已有 free 块重叠/重复 munmap
+     `EINVAL` 响亮。first-fit 扫描 O(free 块数)，无压缩，
+     长期碎片靠 coalesce 缓解不消除，披露。len<16 不入
+     free list（成功但不复用）。
+  3. 清零在**复用时**不在 munmap 时（munmap 只写 16B 链表头，
+     旧字节仍在，探针证）；复用 memset 触页，RSS 口径带
+     **峰值已提交页**（`api.memoryPages()`），不只 cap：
+     memory 不能 shrink，峰值只涨不落。
+  4. `sa_wasm_last_errno` 全局单槽（单线程模型）：成功调用
+     **不清除** errno（POSIX 保留语义，探针证）；嵌套失败
+     覆盖、嵌套成功不覆盖；初值 0。
+  5. caps 钳制护栏：coalesce 槽 <=1024、inline body <=4096、
+     multi max/sites/growth <=256/64/4096，荒谬 env 值
+     （100000000 探针）钳后语义同、编译成本有界。
+  6. 真实 fetch：同源真 fetch Chrome 159 真机 200、跨源/
+     连接拒绝响亮 reject（Node + Chrome 探针）；seeded 同步
+     命中仍是模拟语义。授权 flush 写失败响亮 reject 且
+     dirty 保留可重试（探针证）；真实文件选择手势流程
+     headless 未证（句柄/IDB 注入披露在案）。
+  7. slim e2e 实际字节（cluster 29 e2e 形，face-filtered
+     glue）：wasm 2610B + glue **60497B** = 63107B；ococ
+     profile 用 slim 时以此数预算，不是最小形阈值 6400。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
