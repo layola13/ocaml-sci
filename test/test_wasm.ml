@@ -1273,5 +1273,43 @@ let () =
   check_run "early_return in non-fallible main"
     "@main() -> i32:\nL_ENTRY:\n    early_return\n"
     "console.log(e.main())" "1";
+  (* Cluster 11 differential fixes (corpus 1708/1708) *)
+  check_run "fallible i32 try error path width"
+    ("@g() -> i32!:\nL_ENTRY:\n    early_return\n"
+     ^ "@f() -> i32!:\nL_ENTRY:\n    r = call @g()\n    v = ? r\n    return v\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    r = call @f()\n    v = ? r\n    return v\n")
+    "console.log(e.main())" "1";
+  check_run "zext i16 load masks source width"
+    ("@main() -> i32:\nL_ENTRY:\n    buf = alloc 8\n"
+     ^ "    store buf+0, -1 as i16\n    a = load buf+0 as i16\n"
+     ^ "    z = zext a as i64\n    e = trunc z as u32\n"
+     ^ "    ok = eq e, 65535\n    !buf\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "rem u64 loaded unsigned"
+    ("@main() -> i32:\nL_ENTRY:\n    max = 18446744073709551615 as u64\n"
+     ^ "    buf = alloc 8\n    store buf+0, max as u64\n"
+     ^ "    ld = load buf+0 as u64\n    t = 2 as i64\n"
+     ^ "    two64 = trunc t as u64\n    r = rem ld, two64\n"
+     ^ "    ok = eq r, 1\n    !buf\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "sitofp f32 bitcast i32"
+    ("@main() -> i32:\nL_ENTRY:\n    seven = 7 as i32\n"
+     ^ "    f = sitofp seven as f32\n    i = bitcast f as i32\n"
+     ^ "    ok = eq i, 1088421888\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "bitcast i32 f32 roundtrip"
+    ("@main() -> i32:\nL_ENTRY:\n    big = 1065353216 as u64\n"
+     ^ "    c = trunc big as i32\n    f = bitcast c as f32\n"
+     ^ "    i = bitcast f as i32\n    ok = eq i, c\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "trunc i32 sign widen eq"
+    ("@main() -> i32:\nL_ENTRY:\n    max32 = 4294967295 as u64\n"
+     ^ "    tm = trunc max32 as i32\n    ok = eq tm, -1\n    return ok\n")
+    "console.log(e.main())" "1";
+  check_run "shr i32 signed arithmetic"
+    ("@main() -> i32:\nL_ENTRY:\n    big8 = 4294967288 as u64\n"
+     ^ "    m = trunc big8 as i32\n    k = 2 as i64\n"
+     ^ "    s = shr m, k\n    ok = eq s, -2\n    return ok\n")
+    "console.log(e.main())" "1";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
