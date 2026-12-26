@@ -31049,8 +31049,9 @@ let f_rename =
   | Some "1" -> true
   | _ -> false
 
-(* Frequent runtime-helper alias (js45, A/B default off;
-   SA_JS_HELPER_RENAME=1 enables): remaining-composition
+(* Frequent runtime-helper alias (js45, default on since
+   2026-12-26 after harness 24/24 on/off, muse DM97786
+  口径; SA_JS_HELPER_RENAME=0 disables): remaining-composition
    audit of the js44 bigint-only connect (3,798,610 B)
    measured renaming the top-10 [__*] runtime identifiers
    in the body to unused [$<letter>] aliases (const defs
@@ -31062,8 +31063,8 @@ let f_rename =
    code-region / dynamic-surface guards as above. *)
 let helper_rename =
   match Sys.getenv_opt "SA_JS_HELPER_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let alias_rename_body body =
   if not (bigint_alias || f_rename || helper_rename) then body
