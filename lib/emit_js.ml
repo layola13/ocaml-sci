@@ -31629,6 +31629,290 @@ let alias_rename_body body =
     end
   end
 
+(* Table-only function anonymization (js47 structural audit,
+   A/B default off; SA_JS_ANON_TABLE=1 enables): rename-class
+   cuts hit the brotli11 wall (js44-46), so js47 audited
+   structure instead on the js46 connect (3,786,933 B):
+   dead runtime declarations raw -8,423 B / gzip9 -2,020 B
+   but brotli11 +919 B, default-trap drop brotli11 +2,196 B,
+   runtime newline join brotli11 +1,337 B, unused locals 0,
+   constant-pool array-ification raw +6,619 B (gzip9
+   -9,429 B / brotli11 -2,836 B, raw反涨 so not flipped
+   under muse DM98039 three口径-negative rule).  The one
+   three口径-negative structural cut: 1,413 of 2,448 [F*]
+   functions are referenced only by their definition and
+   their [__fns] table entry (never direct-called, never
+   self-recursive, not exported); moving those bodies into
+   the table as anonymous function expressions drops the
+   name twice per function.  Text-transform simulation
+   measured raw -11,593 B / gzip9 -6,570 B / brotli11
+   -194 B.  Safety: token census over the whole body
+   (strings included, so a name mentioned in program
+   string data keeps its declaration); any dynamic
+   identifier surface or template literal aborts; spans
+   are brace-matched skipping strings/comments and a
+   possible regex literal aborts; table entries keep
+   order and index identity, and the table assignment
+   still runs at module top level before [__run_main],
+   so call_indirect through [__fns] is unchanged. *)
+let anon_table =
+  match Sys.getenv_opt "SA_JS_ANON_TABLE" with
+  | Some "1" -> true
+  | _ -> false
+
+let anon_table_body body =
+  if not anon_table then body
+  else begin
+    let n = String.length body in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let find_from sub start =
+      let ls = String.length sub in
+      let rec go i =
+        if i + ls > n then None
+        else if String.sub body i ls = sub then Some i
+        else go (i + 1)
+      in
+      go start
+    in
+    (* Last [__fns = [] occurrence is the generated table;
+       the runtime also declares [let __fns = []]). *)
+    let table_at = ref None in
+    let rec scan_tables i =
+      match find_from "__fns = [" i with
+      | Some j ->
+          table_at := Some j;
+          scan_tables (j + 1)
+      | None -> ()
+    in
+    scan_tables 0;
+    match !table_at with
+    | None -> body
+    | Some tstart -> begin
+        let entries_start = tstart + String.length "__fns = [" in
+        match find_from "];" entries_start with
+        | None -> body
+        | Some tend -> begin
+            let entries =
+              String.split_on_char ','
+                (String.sub body entries_start
+                   (tend - entries_start))
+            in
+            let entry_ok e =
+              String.length e > 0
+              && ((e.[0] >= 'a' && e.[0] <= 'z')
+                  || (e.[0] >= 'A' && e.[0] <= 'Z')
+                  || e.[0] = '_' || e.[0] = '$')
+              && String.for_all is_ident e
+            in
+            if
+              (not (List.for_all entry_ok entries))
+              || contains "`" body
+              || List.exists
+                   (fun sub ->
+                     contains sub runtime || contains sub body)
+                   [ "eval("; "new Function"; "globalThis[" ]
+            then body
+            else begin
+              let in_table = Hashtbl.create 4096 in
+              List.iter
+                (fun e -> Hashtbl.replace in_table e ())
+                entries;
+              (* Token census, strings included. *)
+              let census = Hashtbl.create 4096 in
+              let j = ref 0 in
+              while !j < n do
+                let c = body.[!j] in
+                if
+                  (c >= 'a' && c <= 'z')
+                  || (c >= 'A' && c <= 'Z') || c = '_' || c = '$'
+                then begin
+                  let k = ref (!j + 1) in
+                  while !k < n && is_ident body.[!k] do
+                    incr k
+                  done;
+                  let w = String.sub body !j (!k - !j) in
+                  let cnt =
+                    match Hashtbl.find_opt census w with
+                    | Some x -> x + 1
+                    | None -> 1
+                  in
+                  Hashtbl.replace census w cnt;
+                  j := !k
+                end
+                else incr j
+              done;
+              (* Brace-match from the [{] at [open_at]; [None]
+                 on any shape this scanner does not classify
+                 (unterminated string/comment, possible regex
+                 literal). *)
+              let match_brace open_at =
+                let depth = ref 0 in
+                let i = ref open_at in
+                let prev_sig = ref '\000' in
+                let result = ref None in
+                let abort = ref false in
+                while
+                  (not !abort) && !result = None && !i < n
+                do
+                  let c = body.[!i] in
+                  if c = '"' || c = '\'' then begin
+                    incr i;
+                    let closed = ref false in
+                    while not !closed && !i < n do
+                      let d = body.[!i] in
+                      incr i;
+                      if d = '\\' && !i < n then incr i
+                      else if d = c then closed := true
+                      else if d = '\n' then abort := true
+                    done;
+                    if not !closed then abort := true;
+                    prev_sig := c
+                  end
+                  else if
+                    c = '/' && !i + 1 < n && body.[!i + 1] = '/'
+                  then begin
+                    while !i < n && body.[!i] <> '\n' do
+                      incr i
+                    done
+                  end
+                  else if
+                    c = '/' && !i + 1 < n && body.[!i + 1] = '*'
+                  then begin
+                    i := !i + 2;
+                    let closed = ref false in
+                    while not !closed && !i + 1 < n do
+                      if body.[!i] = '*' && body.[!i + 1] = '/'
+                      then begin
+                        i := !i + 2;
+                        closed := true
+                      end
+                      else incr i
+                    done;
+                    if not !closed then abort := true
+                  end
+                  else if c = '/' then begin
+                    let p = !prev_sig in
+                    if
+                      (p >= 'a' && p <= 'z')
+                      || (p >= 'A' && p <= 'Z')
+                      || (p >= '0' && p <= '9')
+                      || p = '_' || p = '$' || p = ')' || p = ']'
+                      || p = '}' || p = '"' || p = '\''
+                    then begin
+                      prev_sig := '/';
+                      incr i
+                    end
+                    else abort := true
+                  end
+                  else begin
+                    if c = '{' then incr depth
+                    else if c = '}' then begin
+                      decr depth;
+                      if !depth = 0 then result := Some (!i + 1)
+                    end;
+                    if c <> ' ' && c <> '\t' && c <> '\n'
+                       && c <> '\r'
+                    then prev_sig := c;
+                    incr i
+                  end
+                done;
+                if !abort then None else !result
+              in
+              (* Collect top-level [function F<base36>(] defs
+                 before the table. *)
+              let defs = Hashtbl.create 4096 in
+              let abort = ref false in
+              let rec scan_defs i =
+                if i < tstart && not !abort then
+                  match find_from "function F" i with
+                  | Some j when j < tstart -> begin
+                      let name_start = j + String.length "function " in
+                      let k = ref name_start in
+                      while !k < n && is_ident body.[!k] do
+                        incr k
+                      done;
+                      let name =
+                        String.sub body name_start (!k - name_start)
+                      in
+                      if !k < n && body.[!k] = '(' then begin
+                        match find_from "){" !k with
+                        | Some p when p < tstart -> begin
+                            match match_brace (p + 1) with
+                            | Some span_end ->
+                                if Hashtbl.mem defs name then
+                                  abort := true
+                                else
+                                  Hashtbl.replace defs name
+                                    (j, !k, span_end);
+                                scan_defs span_end
+                            | None -> abort := true
+                          end
+                        | _ -> abort := true
+                      end
+                      else scan_defs (!k)
+                    end
+                  | _ -> ()
+              in
+              scan_defs 0;
+              if !abort then body
+              else begin
+                let anon = Hashtbl.create 2048 in
+                Hashtbl.iter
+                  (fun name span ->
+                    if
+                      Hashtbl.mem in_table name
+                      && Hashtbl.find_opt census name = Some 2
+                    then Hashtbl.replace anon name span)
+                  defs;
+                if Hashtbl.length anon = 0 then body
+                else begin
+                  let spans =
+                    Hashtbl.fold
+                      (fun _ (b, _, e) acc -> (b, e) :: acc)
+                      anon []
+                    |> List.sort compare
+                  in
+                  let out = Buffer.create n in
+                  let pos = ref 0 in
+                  List.iter
+                    (fun (b, e) ->
+                      Buffer.add_substring out body !pos (b - !pos);
+                      pos := e)
+                    spans;
+                  Buffer.add_substring out body !pos
+                    (entries_start - !pos);
+                  let first = ref true in
+                  List.iter
+                    (fun e ->
+                      if not !first then Buffer.add_char out ',';
+                      first := false;
+                      match Hashtbl.find_opt anon e with
+                      | Some (_, paren_at, span_end) ->
+                          Buffer.add_string out "function";
+                          Buffer.add_substring out body paren_at
+                            (span_end - paren_at)
+                      | None -> Buffer.add_string out e)
+                    entries;
+                  Buffer.add_substring out body tend (n - tend);
+                  Buffer.contents out
+                end
+              end
+            end
+          end
+      end
+  end
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -39011,7 +39295,9 @@ let emit_js ?(test_mode = false) m ~format =
            "if (typeof require !== \"undefined\" && typeof module !== \
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
-  let body = alias_rename_body (Buffer.contents ctx.out) in
+  let body =
+    anon_table_body (alias_rename_body (Buffer.contents ctx.out))
+  in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
   ^ prune_runtime
