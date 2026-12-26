@@ -6502,7 +6502,10 @@ let glue_filter_default_host (extern_names : string list)
         "fsRevokeAuthorized"; "fsClearAuthorized";
         "fsOpfsLoad"; "fsOpfsFlush"; "fsStorageEstimate";
         "fsInstallAutoFlush"; "fsCheckExternal";
-        "fsReloadExternal"; "fsInstallCrossTab"; "\000seed"]
+        "fsReloadExternal"; "fsInstallCrossTab";
+        "fsImportFiles"; "fsExportFile";
+        "fsDownloadFile"; "fsInstallDropImport";
+        "\000seed"]
      else [])
     @ (if need_http then ["httpSendAsync"; "prefetchHttp"] else [])
     @ (if need_ws then ["websocketSent"] else [])
@@ -6554,6 +6557,10 @@ let glue_filter_default_host (extern_names : string list)
                  || starts "    fsCheckExternal" line
                  || starts "    fsReloadExternal" line
                  || starts "    fsOverlayFiles" line
+                || starts "    fsImportFiles" line
+                || starts "    fsExportFile" line
+                || starts "    fsDownloadFile" line
+                || starts "    fsInstallDropImport" line
                 || starts "    fsClear" line) && not need_auth)
         && not (starts "    websocketSent()" line && not need_ws)
         && not (starts "    httpServerResponses()" line
@@ -6583,7 +6590,9 @@ let glue_filter_default_host (extern_names : string list)
      "fsClearAuthorized"; "fsOpfsLoad"; "fsOpfsFlush";
      "fsStorageEstimate"; "fsInstallAutoFlush";
      "authExternalScan"; "fsCheckExternal";
-     "fsReloadExternal"; "fsInstallCrossTab"] in
+     "fsReloadExternal"; "fsInstallCrossTab";
+     "fsImportFiles"; "fsExportFile";
+     "fsDownloadFile"; "fsInstallDropImport"] in
   let lines, auth_chunk =
     if not need_auth then (lines, None)
     else begin
@@ -6627,14 +6636,17 @@ let glue_filter_default_host (extern_names : string list)
          "        \"fsClearAuthorized\", \"fsOpfsLoad\",";
          "        \"fsOpfsFlush\", \"fsStorageEstimate\",";
          "        \"fsInstallAutoFlush\", \"fsCheckExternal\",";
-         "        \"fsReloadExternal\", \"fsInstallCrossTab\"];";
+         "        \"fsReloadExternal\", \"fsInstallCrossTab\",";
+         "        \"fsImportFiles\", \"fsExportFile\",";
+         "        \"fsDownloadFile\", \"fsInstallDropImport\"];";
          "      const prev = {};";
          "      for (const n of faces) prev[n] = ctx[n];";
          "      try {";
          "        return mod.installAuthFs({ opts, ctx, webMode,";
          "          normPath, authOverlay, authHandles, authBase,";
          "          authBaseDirs, authResurrected, authEmptyAdopted,";
-         "          authRoots, underAuthRoot, storage, fsPrefix });";
+         "          authRoots, underAuthRoot, storage, fsPrefix,";
+         "          vfsSet, vfsGet });";
          "      } catch (e) {";
          "        for (const n of faces)";
          "          if (ctx[n] !== prev[n]) ctx[n] = prev[n];";
@@ -6655,7 +6667,9 @@ let glue_filter_default_host (extern_names : string list)
              "fsOpfsLoad"; "fsOpfsFlush";
              "fsStorageEstimate"; "fsInstallAutoFlush";
              "fsCheckExternal"; "fsReloadExternal";
-             "fsInstallCrossTab"] in
+             "fsInstallCrossTab"; "fsImportFiles";
+             "fsExportFile"; "fsDownloadFile";
+             "fsInstallDropImport"] in
       let chunk_lines = ref [] in
       let stub_done = ref false in
       let rec extract in_host cur_auth acc = function
@@ -6700,7 +6714,7 @@ let glue_filter_default_host (extern_names : string list)
         ^ "    authHandles, authBase, authBaseDirs, authRoots,\n"
         ^ "    authResurrected, authEmptyAdopted,\n"
         ^ "    underAuthRoot,\n"
-        ^ "    storage, fsPrefix } = env;\n"
+        ^ "    storage, fsPrefix, vfsSet, vfsGet } = env;\n"
         ^ "  let authDirHandle = null;\n"
         ^ String.concat "\n" (List.rev !chunk_lines)
         ^ "\n  return ctx;\n}\n" in
@@ -7321,6 +7335,242 @@ function saDefaultHost(ctx) {
       out[path] = ov.bytes.slice();
     }
     return out;
+  };
+  // Import/export (cluster 45): the picker is not the
+  // only real-use entry.  Drag-drop / <input type=file>
+  // hand the page File objects the user chose; importing
+  // them needs no File System Access support (Safari /
+  // Firefox included) and lands in the same faces:
+  // under an authorized/OPFS root the bytes go to the
+  // memory overlay (dirty, flush writes them back),
+  // elsewhere to the simulated FS.  Export is the
+  // reverse: bytes + Blob out, download via anchor.
+  // Import is preflighted whole-batch (caps, escapes,
+  // duplicates, folded duplicates, existing targets)
+  // before any byte is read or written, so a refused
+  // batch imports nothing; a quota failure mid-write
+  // throws with error.imported naming the partial part.
+  ctx.fsImportFiles = async (files, options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsImportFiles() needs "
+        + "web mode (browser localStorage or "
+        + "{webHost:true})");
+    const capOf = (name, dflt) => {
+      const v = options[name] ?? dflt;
+      if (!(v === Infinity
+          || (Number.isInteger(v) && v >= 0)))
+        throw new Error("sa-wasm: fsImportFiles " + name
+          + " must be a non-negative integer, got " + v);
+      return v;
+    };
+    const maxFiles = capOf("maxFiles", 1000);
+    const maxFileBytes = capOf("maxFileBytes", 33554432);
+    const maxTotalBytes = capOf("maxTotalBytes", 67108864);
+    let list = null;
+    if (files && files.files) list = Array.from(files.files);
+    else if (files && files.items) {
+      list = [];
+      for (const it of Array.from(files.items)) {
+        if (it && it.kind === "file" && it.getAsFile) {
+          const f = it.getAsFile();
+          if (f) list.push(f);
+        }
+      }
+    } else if (files && typeof files[Symbol.iterator]
+        === "function") list = Array.from(files);
+    else if (files && typeof files.length === "number")
+      list = Array.from(files);
+    if (!list)
+      throw new Error("sa-wasm: fsImportFiles needs a "
+        + "FileList, DataTransfer, or iterable of File");
+    if (list.length > maxFiles)
+      throw new Error("sa-wasm: fsImportFiles batch of "
+        + list.length + " over maxFiles " + maxFiles
+        + "; nothing imported");
+    const into = normPath(options.into ?? "");
+    if (into === null)
+      throw new Error("sa-wasm: fsImportFiles into "
+        + "escapes root: " + options.into);
+    const fold = (p) => p.normalize("NFC").toLowerCase();
+    const batch = [];
+    const seen = new Map();
+    let total = 0;
+    for (const f of list) {
+      const rel = f && (f.webkitRelativePath || f.name);
+      if (!rel || typeof f.arrayBuffer !== "function")
+        throw new Error("sa-wasm: fsImportFiles entry "
+          + "is not a File (name + arrayBuffer needed)");
+      const norm = normPath((into ? into + "/" : "")
+        + String(rel).replace(/\\/g, "/"));
+      if (!norm)
+        throw new Error("sa-wasm: fsImportFiles path "
+          + "escapes root: " + rel + "; nothing imported");
+      const size = typeof f.size === "number" ? f.size : null;
+      if (size !== null && size > maxFileBytes)
+        throw new Error("sa-wasm: fsImportFiles " + norm
+          + " is " + size + " bytes, over maxFileBytes "
+          + maxFileBytes + "; nothing imported");
+      if (size !== null) total += size;
+      if (total > maxTotalBytes)
+        throw new Error("sa-wasm: fsImportFiles batch "
+          + "over maxTotalBytes " + maxTotalBytes
+          + "; nothing imported");
+      const key = fold(norm);
+      if (seen.has(key))
+        throw new Error("sa-wasm: fsImportFiles duplicate "
+          + "target " + norm + " (folds with "
+          + seen.get(key) + "); nothing imported");
+      seen.set(key, norm);
+      const cur = vfsGet(norm);
+      if (cur && cur.dir)
+        throw new Error("sa-wasm: fsImportFiles target "
+          + norm + " is a directory; nothing imported");
+      if (cur && options.overwrite !== true)
+        throw new Error("sa-wasm: fsImportFiles target "
+          + norm + " already exists (pass "
+          + "{overwrite:true}); nothing imported");
+      const parts = norm.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const parent = parts.slice(0, i).join("/");
+        const pcur = vfsGet(parent);
+        if (pcur && !pcur.dir)
+          throw new Error("sa-wasm: fsImportFiles parent "
+            + parent + " of " + norm + " is a file; "
+            + "nothing imported");
+      }
+      batch.push({ file: f, norm, existed: !!cur });
+    }
+    const read = [];
+    let readTotal = 0;
+    for (const b of batch) {
+      const bytes = new Uint8Array(
+        await b.file.arrayBuffer());
+      if (bytes.length > maxFileBytes)
+        throw new Error("sa-wasm: fsImportFiles " + b.norm
+          + " read " + bytes.length + " bytes, over "
+          + "maxFileBytes " + maxFileBytes
+          + "; nothing imported");
+      readTotal += bytes.length;
+      if (readTotal > maxTotalBytes)
+        throw new Error("sa-wasm: fsImportFiles batch "
+          + "read over maxTotalBytes " + maxTotalBytes
+          + "; nothing imported");
+      read.push({ ...b, bytes });
+    }
+    const imported = [];
+    const overwritten = [];
+    for (const b of read) {
+      const parts = b.norm.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const parent = parts.slice(0, i).join("/");
+        if (!vfsGet(parent))
+          vfsSet(parent, new Uint8Array(0), true);
+      }
+      const rc = vfsSet(b.norm, b.bytes, false);
+      if (rc !== 0) {
+        const err = new Error("sa-wasm: fsImportFiles "
+          + "write failed (code " + rc + ") at " + b.norm
+          + ": " + (ctx.lastError || "quota")
+          + "; imported so far: "
+          + (imported.join(", ") || "none"));
+        err.imported = imported.slice();
+        throw err;
+      }
+      imported.push(b.norm);
+      if (b.existed) overwritten.push(b.norm);
+    }
+    return { imported, overwritten,
+      totalBytes: readTotal };
+  };
+  ctx.fsExportFile = (path, options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsExportFile() needs "
+        + "web mode (browser localStorage or "
+        + "{webHost:true})");
+    const norm = normPath(path);
+    if (!norm)
+      throw new Error("sa-wasm: fsExportFile path "
+        + "escapes root: " + path);
+    const got = vfsGet(norm);
+    if (!got)
+      throw new Error("sa-wasm: fsExportFile no such "
+        + "file: " + norm);
+    if (got.dir)
+      throw new Error("sa-wasm: fsExportFile " + norm
+        + " is a directory");
+    const name = options.name
+      || norm.split("/").pop();
+    const type = options.type
+      || "application/octet-stream";
+    const out = { path: norm, name, type,
+      size: got.bytes.length, bytes: got.bytes };
+    if (typeof Blob !== "undefined")
+      out.blob = new Blob([got.bytes], { type });
+    return out;
+  };
+  ctx.fsDownloadFile = (path, options = {}) => {
+    const exp = ctx.fsExportFile(path, options);
+    const doc = options.document
+      || (typeof document !== "undefined"
+        ? document : null);
+    const urlApi = options.URL
+      || (typeof URL !== "undefined" ? URL : null);
+    if (!doc || !doc.createElement || !urlApi
+        || !urlApi.createObjectURL || !exp.blob)
+      throw new Error("sa-wasm: fsDownloadFile needs a "
+        + "browser document + URL.createObjectURL "
+        + "(use fsExportFile for bytes/Blob elsewhere)");
+    const url = urlApi.createObjectURL(exp.blob);
+    try {
+      const a = doc.createElement("a");
+      a.href = url;
+      a.download = exp.name;
+      if (doc.body && doc.body.appendChild)
+        doc.body.appendChild(a);
+      a.click();
+      if (a.remove) a.remove();
+    } finally {
+      if (urlApi.revokeObjectURL)
+        urlApi.revokeObjectURL(url);
+    }
+    return { path: exp.path, name: exp.name,
+      size: exp.size };
+  };
+  ctx.fsInstallDropImport = (target, options = {}) => {
+    if (!target || !target.addEventListener)
+      throw new Error("sa-wasm: fsInstallDropImport "
+        + "needs an EventTarget (element/window)");
+    const stats = { drops: 0, imported: 0, errors: 0,
+      lastError: null };
+    const onOver = (e) => {
+      if (e.preventDefault) e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    };
+    const onDrop = (e) => {
+      if (e.preventDefault) e.preventDefault();
+      stats.drops++;
+      const dt = e.dataTransfer;
+      ctx.fsImportFiles(dt, options).then((res) => {
+        stats.imported += res.imported.length;
+        if (options.onImport) options.onImport(res);
+      }, (err) => {
+        stats.errors++;
+        stats.lastError = String(err && err.message
+          ? err.message : err);
+        if (options.onError) options.onError(err);
+        else if (typeof console !== "undefined")
+          console.error(stats.lastError);
+      });
+    };
+    target.addEventListener("dragover", onOver);
+    target.addEventListener("drop", onDrop);
+    return { stats: () => ({ ...stats }),
+      uninstall() {
+        if (target.removeEventListener) {
+          target.removeEventListener("dragover", onOver);
+          target.removeEventListener("drop", onDrop);
+        }
+      } };
   };
   // authorized fs (cluster 26, hardened cluster 27):
   // real-use face.  Testing and the default face are the
@@ -11134,6 +11384,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsCheckExternal(options) { if (!ctx.fsCheckExternal) throw new Error("sa-wasm: fsCheckExternal needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCheckExternal(options); },
     fsReloadExternal(options) { if (!ctx.fsReloadExternal) throw new Error("sa-wasm: fsReloadExternal needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReloadExternal(options); },
     fsInstallCrossTab(options) { if (!ctx.fsInstallCrossTab) throw new Error("sa-wasm: fsInstallCrossTab needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallCrossTab(options); },
+    fsImportFiles(files, options) { if (!ctx.fsImportFiles) throw new Error("sa-wasm: fsImportFiles needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsImportFiles(files, options); },
+    fsExportFile(path, options) { if (!ctx.fsExportFile) throw new Error("sa-wasm: fsExportFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExportFile(path, options); },
+    fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
+    fsInstallDropImport(target, options) { if (!ctx.fsInstallDropImport) throw new Error("sa-wasm: fsInstallDropImport needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallDropImport(target, options); },
     websocketSent() { return ctx.websocketSent || []; },
     exitCode() { return ctx.exitCode ?? null; },
     memoryPages() {
