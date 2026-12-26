@@ -17900,9 +17900,12 @@ and call_builtin it name args =
       else begin
         mem_store it (need 3) U64 (VInt 0L);
         let host_len = to_int64 (need 1) in
-        let port = to_int64 (need 2) in
-        if to_int64 (need 0) = 0L
-           || Int64.unsigned_compare host_len 65536L > 0
+        (* og1 (96597): port is u32 in the declared surface;
+           ASM/C truncate to 32 bits, mirror that.  Host len
+           cap 255 + non-empty, as ASM. *)
+        let port = Int64.logand (to_int64 (need 2)) 0xFFFFFFFFL in
+        if to_int64 (need 0) = 0L || host_len = 0L
+           || Int64.unsigned_compare host_len 255L > 0
            || port < 1L || port > 65535L
         then VInt 1L
         else
@@ -18004,7 +18007,10 @@ and call_builtin it name args =
       (* native SSH client surface (sci sa_ssh.zig client semantics:
          auth failure -> 4, exec/sftp io -> 6, sftp_stat miss -> 3,
          fingerprint truncation -> 9 with out_len set) *)
-      let ssh_handle = Int64.to_int (to_int64 (need 0)) in
+      let ssh_h64 = to_int64 (need 0) in
+      let ssh_handle =
+        if ssh_h64 < 0L then -1 else Int64.to_int ssh_h64
+      in
       (match Hashtbl.find_opt it.ssh_sessions ssh_handle with
        | None -> VInt 2L
        | Some client ->
@@ -18291,7 +18297,8 @@ and call_builtin it name args =
                VInt 0L))
   | "sa_std_ssh_channel_write" | "sa_std_ssh_channel_read"
   | "sa_std_ssh_channel_send_exit" | "sa_std_ssh_channel_close" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h = if h64 < 0L then -1 else Int64.to_int h64 in
       (match Hashtbl.find_opt it.ssh_channels h with
        | None -> VInt 2L
        | Some ch -> (

@@ -40,7 +40,7 @@
      stderr diagnostic, so generated C links standalone and a
      real sa_std runtime strong symbol overrides the stub at
      link time.  Abort C hybrid (muse 63932): ruled
-     strong-symbol / not-mirrored family names (168 of the
+     strong-symbol / not-mirrored family names (154 of the
      interpreter's 1375 dispatch names: tls/ssh/quic/http3/
      dtls/http2/ws/db/ts/keyring) return an error sentinel so
      capability probes and partial runtimes keep working;
@@ -369,6 +369,22 @@ let core_externs =
     "sa_std_tls_shaped_hello_ja3";
     "sa_std_tls_shaped_hello_ja3_string";
     "sa_std_tls_shaped_hello_ja4";
+    (* og1 (96597): ssh client/session/channel/sftp 14-name
+       guard mirror (buffer data/len/free already mirrored) *)
+    "sa_std_ssh_supported";
+    "sa_std_ssh_client_connect";
+    "sa_std_ssh_hostkey_fingerprint";
+    "sa_std_ssh_auth_password";
+    "sa_std_ssh_auth_keyfile";
+    "sa_std_ssh_exec";
+    "sa_std_ssh_sftp_read";
+    "sa_std_ssh_sftp_write";
+    "sa_std_ssh_sftp_stat";
+    "sa_std_ssh_session_close";
+    "sa_std_ssh_channel_write";
+    "sa_std_ssh_channel_read";
+    "sa_std_ssh_channel_send_exit";
+    "sa_std_ssh_channel_close";
     (* E-class multipart whole-family expansion (muse 60634,
        first of multipart/regex/json/toml/yaml, ts not
        mirrored): 18 names over the shared next_handle counter
@@ -1461,8 +1477,8 @@ let core_externs =
     "sa_std_tui_poll_event";
     (* fd/parse_float mirror: the 4 dispatch names outside the
        ruled stub families found by the abort-vs-sentinel
-       evaluation (interp dispatch 1375, remaining stub 202 =
-       ruled 168 + these 4); fd_open/fd_read/fd_close are
+       evaluation (interp dispatch 1375, remaining stub 188 =
+       ruled 154 + these 4); fd_open/fd_read/fd_close are
        interpreter constants 3/3/0 ignoring args, sa_parse_float
        is trim + float_of_string with 0.0 on failure, helper in
        the core2 block *)
@@ -1611,7 +1627,21 @@ let probe_externs =
     "sa_std_tls_shaped_session_blob";
     "sa_std_tls_shaped_hello_ja3";
     "sa_std_tls_shaped_hello_ja3_string";
-    "sa_std_tls_shaped_hello_ja4" ]
+    "sa_std_tls_shaped_hello_ja4";
+    "sa_std_ssh_supported";
+    "sa_std_ssh_client_connect";
+    "sa_std_ssh_hostkey_fingerprint";
+    "sa_std_ssh_auth_password";
+    "sa_std_ssh_auth_keyfile";
+    "sa_std_ssh_exec";
+    "sa_std_ssh_sftp_read";
+    "sa_std_ssh_sftp_write";
+    "sa_std_ssh_sftp_stat";
+    "sa_std_ssh_session_close";
+    "sa_std_ssh_channel_write";
+    "sa_std_ssh_channel_read";
+    "sa_std_ssh_channel_send_exit";
+    "sa_std_ssh_channel_close" ]
 
 (* E-class multipart names whose core definition needs the
    sa_cx_mp_*/sa_nh_* helper block *)
@@ -4542,7 +4572,7 @@ let r22_guard_direct =
    Prefix classification means an unknown spelling inside a
    ruled prefix (sa_std_tls_foo) also keeps the sentinel:
    prefix drift, registered in the segment RESULT.  The
-   168 remaining stub names all carry one of these prefixes
+   154 remaining stub names all carry one of these prefixes
    (fd/parse_float mirrored into core beforehand). *)
 let ruled_stub_prefixes =
   [ "sa_std_tls_"; "sa_std_ssh_"; "sa_std_quic_";
@@ -15369,6 +15399,33 @@ static SA_UNUSED int32_t sa_cx_of1_hello(void *out) {
   if (!out) return -22;
   return -22;
 }
+
+/* og1 (96597): ssh client guard mirror of lib/interp.ml.
+   No live session on this side (dial/handshake/auth/exec/
+   sftp/channel io are the registered live residual):
+   supported writes flags 3 (null out 1); connect validates
+   out/host (non-empty, 255 cap)/port (u32 domain) in interp
+   order, clears the out slot, guard-pass returns 7 like a
+   refused dial.  Session/channel ops check the handle
+   first in interp/ASM and this side never holds a live one,
+   so they return 2 leaving every out slot untouched. */
+static SA_UNUSED int32_t sa_cx_og1_supported(void *out) {
+  if (!out) return 1;
+  sa_cx_slot32(out, 3);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_og1_connect(const void *host,
+                                           uint64_t host_len,
+                                           uint64_t port,
+                                           void *out) {
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  port &= 4294967295ULL;
+  if (!host || host_len == 0 || host_len > 255) return 1;
+  if (port < 1 || port > 65535) return 1;
+  return 7;
+}
+static SA_UNUSED int32_t sa_cx_og1_bad(void) { return 2; }
 /* OCaml int_of_string_opt on a 63-bit int: optional sign, 0x/0o/0b
    prefixes, underscores after the first digit (repeating/trailing ok),
    no surrounding whitespace; overflow rejects */
@@ -46166,6 +46223,26 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some
             ( [],
               Printf.sprintf "sa_cx_of1_hello(%s)" (ptr_p 3) )
+      | "sa_std_ssh_supported" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_og1_supported(%s)"
+                (ptr_p 0) )
+      | "sa_std_ssh_client_connect" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_og1_connect(%s, %s, %s, %s)" (ptr_p 0)
+                (u64_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_std_ssh_hostkey_fingerprint"
+      | "sa_std_ssh_auth_password" | "sa_std_ssh_auth_keyfile"
+      | "sa_std_ssh_exec" | "sa_std_ssh_sftp_read"
+      | "sa_std_ssh_sftp_write" | "sa_std_ssh_sftp_stat"
+      | "sa_std_ssh_session_close"
+      | "sa_std_ssh_channel_write" | "sa_std_ssh_channel_read"
+      | "sa_std_ssh_channel_send_exit"
+      | "sa_std_ssh_channel_close" when n >= 1 ->
+          Some ([], "sa_cx_og1_bad()")
       (* E-class multipart whole-family expansion (muse 60634):
          helper calls mirror lib/interp.ml argument order,
          out-slot clearing and failure codes 0/1/2/3/9/100 *)
@@ -50223,7 +50300,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_oe1_connect"; "sa_cx_oe1_rw";
            "sa_cx_oe1_close"; "sa_cx_oe1_peer";
            "sa_cx_of1_connect"; "sa_cx_of1_json";
-           "sa_cx_of1_hello" ]
+           "sa_cx_of1_hello"; "sa_cx_og1_supported";
+           "sa_cx_og1_connect"; "sa_cx_og1_bad" ]
        else [])
     @ (if probe_present || json_present then
          [ "sa_cx_jval";
