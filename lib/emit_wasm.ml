@@ -6499,7 +6499,9 @@ let glue_filter_default_host (extern_names : string list)
     (if need_auth then
        ["webFsFiles"; "fsAuthorizeFile"; "fsAuthorizeDirectory";
         "fsFlushAuthorized"; "fsRestoreAuthorized";
-        "fsRevokeAuthorized"; "fsClearAuthorized"; "\000seed"]
+        "fsRevokeAuthorized"; "fsClearAuthorized";
+        "fsOpfsLoad"; "fsOpfsFlush"; "fsStorageEstimate";
+        "\000seed"]
      else [])
     @ (if need_http then ["httpSendAsync"; "prefetchHttp"] else [])
     @ (if need_ws then ["websocketSent"] else [])
@@ -6544,6 +6546,8 @@ let glue_filter_default_host (extern_names : string list)
                  || starts "    fsFlush" line
                  || starts "    fsRestore" line
                  || starts "    fsRevoke" line
+                 || starts "    fsOpfs" line
+                 || starts "    fsStorage" line
                  || starts "    fsClear" line) && not need_auth)
         && not (starts "    websocketSent()" line && not need_ws)
         && not (starts "    httpServerResponses()" line
@@ -6566,9 +6570,11 @@ let glue_filter_default_host (extern_names : string list)
     ["idbOpen"; "idbPut"; "idbGetAll"; "idbDelete";
      "authPerm"; "authCaps"; "authExclude"; "bytesEqual";
      "authPreload"; "authPersist"; "fsAuthorizeFile";
-     "fsAuthorizeDirectory"; "fsFlushAuthorized";
+     "fsAuthorizeDirectory"; "opfsPaths"; "opfsLoaded";
+     "fsFlushAuthorized";
      "fsRestoreAuthorized"; "fsRevokeAuthorized";
-     "fsClearAuthorized"] in
+     "fsClearAuthorized"; "fsOpfsLoad"; "fsOpfsFlush";
+     "fsStorageEstimate"] in
   let lines, auth_chunk =
     if not need_auth then (lines, None)
     else begin
@@ -6578,7 +6584,14 @@ let glue_filter_default_host (extern_names : string list)
          one import+install; ANY failure (import or install)
          clears the slot identity-guarded before rejecting,
          so a later call truly retries instead of replaying
-         a cached rejection.  Success stays cached. *)
+         a cached rejection.  Success stays cached.
+         Cluster 34 (muse 98592): an opts getter throw is
+         just another retryable failure (probe), and a
+         partially-side-effecting install (some ctx faces
+         overwritten, then throw) has its face writes
+         rolled back to the stub wrappers, so no
+         half-installed face is callable and the retry
+         re-runs install idempotently from a clean slate. *)
       let stub =
         ["  let authFsPromise = null;";
          "  const loadAuthFs = () => {";
@@ -6599,9 +6612,22 @@ let glue_filter_default_host (extern_names : string list)
          "          \" (deploy sa-authfs.mjs beside the glue or \" +";
          "          \"set options.authFsModuleUrl)\");";
          "      }";
-         "      return mod.installAuthFs({ opts, ctx, webMode,";
-         "        normPath, authOverlay, authHandles, authBase,";
-         "        authRoots, underAuthRoot, storage, fsPrefix });";
+         "      const faces = [\"fsAuthorizeFile\",";
+         "        \"fsAuthorizeDirectory\", \"fsFlushAuthorized\",";
+         "        \"fsRestoreAuthorized\", \"fsRevokeAuthorized\",";
+         "        \"fsClearAuthorized\", \"fsOpfsLoad\",";
+         "        \"fsOpfsFlush\", \"fsStorageEstimate\"];";
+         "      const prev = {};";
+         "      for (const n of faces) prev[n] = ctx[n];";
+         "      try {";
+         "        return mod.installAuthFs({ opts, ctx, webMode,";
+         "          normPath, authOverlay, authHandles, authBase,";
+         "          authRoots, underAuthRoot, storage, fsPrefix });";
+         "      } catch (e) {";
+         "        for (const n of faces)";
+         "          if (ctx[n] !== prev[n]) ctx[n] = prev[n];";
+         "        throw e;";
+         "      }";
          "    })().then(resolve, (e) => {";
          "      if (authFsPromise === p) authFsPromise = null;";
          "      reject(e);";
@@ -6613,7 +6639,9 @@ let glue_filter_default_host (extern_names : string list)
             ^ "    (await loadAuthFs())." ^ n ^ "(...a);")
             ["fsAuthorizeFile"; "fsAuthorizeDirectory";
              "fsFlushAuthorized"; "fsRestoreAuthorized";
-             "fsRevokeAuthorized"; "fsClearAuthorized"] in
+             "fsRevokeAuthorized"; "fsClearAuthorized";
+             "fsOpfsLoad"; "fsOpfsFlush";
+             "fsStorageEstimate"] in
       let chunk_lines = ref [] in
       let stub_done = ref false in
       let rec extract in_host cur_auth acc = function
@@ -7441,6 +7469,12 @@ function saDefaultHost(ctx) {
         authHandles.get(f.path), f);
     return info;
   };
+  // OPFS scope (cluster 34): paths preloaded from the
+  // origin-private file system; fsOpfsFlush restricts the
+  // shared flush machinery to these (plus creations under
+  // an OPFS root) so it never writes authorized files.
+  const opfsPaths = new Set();
+  let opfsLoaded = false;
   // Flush (cluster 27): dirty-only writeback with external
   // conflict detection.  A file changed externally since
   // preload (size or lastModified differs from the base
@@ -7473,7 +7507,9 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: no authorized handles for " +
         only + "; call fsAuthorizeFile/" +
         "fsAuthorizeDirectory or fsRestoreAuthorized first");
-    const inScope = (p) => !only || p === only;
+    const opfsOnly = options.opfsOnly === true;
+    const inScope = (p) => (!only || p === only)
+      && (!opfsOnly || opfsPaths.has(p));
     const plan = [];
     const conflicts = [];
     const skippedClean = [];
@@ -7513,8 +7549,13 @@ function saDefaultHost(ctx) {
     }
     const created = [];
     for (const [norm, ov] of authOverlay) {
-      if (!inScope(norm) || ov.deleted || ov.dir) continue;
+      if (only && norm !== only) continue;
+      if (ov.deleted || ov.dir) continue;
       if (authHandles.has(norm) || !underAuthRoot(norm))
+        continue;
+      if (opfsOnly && !authRoots.some((r) => r.opfs
+          && (r.prefix === "" || norm === r.prefix
+              || norm.startsWith(r.prefix + "/"))))
         continue;
       created.push({ path: norm, bytes: ov.bytes });
     }
@@ -7551,7 +7592,8 @@ function saDefaultHost(ctx) {
     for (const w of plan)
       await writeBack(w.path, w.handle, w.bytes, false);
     const rootFor = (norm) => authRoots.find((r) =>
-      r.prefix === "" || norm.startsWith(r.prefix + "/"));
+      (!opfsOnly || r.opfs)
+      && (r.prefix === "" || norm.startsWith(r.prefix + "/")));
     const parentHandle = async (norm, create) => {
       const root = rootFor(norm);
       if (!root) return null;
@@ -7576,6 +7618,7 @@ function saDefaultHost(ctx) {
       const handle = await parent.dir.getFileHandle(
         parent.name, { create: true });
       await writeBack(c.path, handle, c.bytes, true);
+      if (opfsOnly) opfsPaths.add(c.path);
       createdPaths.push(c.path);
       await authPersist(fsPrefix + "file|" + c.path, handle,
         {});
@@ -7589,6 +7632,7 @@ function saDefaultHost(ctx) {
             " (no parent directory handle; single-file " +
             "authorization cannot delete)");
         await parent.dir.removeEntry(parent.name);
+        opfsPaths.delete(norm);
         authHandles.delete(norm);
         authBase.delete(norm);
         authOverlay.delete(norm);
@@ -7663,6 +7707,7 @@ function saDefaultHost(ctx) {
     const revoked = [];
     let idbError = null;
     for (const norm of targets) {
+      opfsPaths.delete(norm);
       const had = authHandles.delete(norm)
         || authOverlay.delete(norm);
       authBase.delete(norm);
@@ -7677,6 +7722,8 @@ function saDefaultHost(ctx) {
     }
     let directoryCleared = false;
     if (!only) {
+      opfsPaths.clear();
+      opfsLoaded = false;
       directoryCleared = authRoots.length > 0
         || !!authDirHandle;
       authRoots.length = 0;
@@ -7689,6 +7736,145 @@ function saDefaultHost(ctx) {
     return { revoked, directoryCleared, idbError };
   };
   ctx.fsClearAuthorized = () => ctx.fsRevokeAuthorized();
+  // OPFS large-file layer (cluster 34): the simulated
+  // localStorage FS caps out around 5MB/origin and the
+  // authorized face needs a user gesture; OPFS
+  // (navigator.storage.getDirectory) is origin-private,
+  // quota is GB-class (see fsStorageEstimate), no gesture.
+  // Async like the authorized face: fsOpfsLoad preloads
+  // into the same memory overlay (never localStorage),
+  // sync extern faces run unchanged, fsOpfsFlush writes
+  // dirty files back through the shared dirty/conflict/
+  // delete machinery restricted to OPFS scope.  Caps
+  // default larger than authorized preload (64MiB/file,
+  // 256MiB total, 1000 files) because the overlay is
+  // memory-bound; over-cap rejects loudly, nothing
+  // preloaded, skipped listed.  options.opfsRoot /
+  // options.storageManager injectable for probes.
+  // Revoke/clear drops the overlay only; OPFS content
+  // persists on disk and reloads on the next fsOpfsLoad.
+  ctx.fsOpfsLoad = async (options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsOpfsLoad needs web mode " +
+        "(browser or {webHost:true}); Node uses real fs");
+    let root = options.opfsRoot || opts.opfsRoot || null;
+    if (!root) {
+      const sm = options.storageManager || opts.storageManager
+        || (globalThis.navigator && navigator.storage);
+      if (!sm || !sm.getDirectory)
+        throw new Error("sa-wasm: OPFS unavailable " +
+          "(navigator.storage.getDirectory missing; " +
+          "inject options.opfsRoot)");
+      root = await sm.getDirectory();
+    }
+    let dir = root;
+    if (options.subdir) {
+      for (const seg of String(options.subdir).split("/")) {
+        if (!seg || seg === ".") continue;
+        if (seg === "..")
+          throw new Error("sa-wasm: OPFS subdir escapes " +
+            "root: " + options.subdir);
+        dir = await dir.getDirectoryHandle(seg,
+          options.createSubdir ? { create: true } : undefined);
+      }
+    }
+    const caps = authCaps({
+      maxFiles: options.maxFiles,
+      maxTotalBytes: options.maxTotalBytes
+        ?? opts.fsMaxTotalBytes ?? 268435456,
+      maxFileBytes: options.maxFileBytes
+        ?? opts.fsMaxFileBytes ?? 67108864,
+    });
+    const exclude = authExclude(options);
+    const found = [];
+    const foundDirs = [];
+    const skipped = [];
+    let totalBytes = 0;
+    const walk = async (handle, rel) => {
+      for await (const entry of handle.values()) {
+        const p = rel ? rel + "/" + entry.name : entry.name;
+        if (exclude.has(entry.name)) {
+          skipped.push({ path: p, reason: "excluded" });
+          continue;
+        }
+        if (entry.kind === "directory") {
+          foundDirs.push(p);
+          await walk(entry, p);
+        } else {
+          const file = await entry.getFile();
+          const size = file.size ?? 0;
+          if (size > caps.maxFileBytes) {
+            skipped.push({ path: p,
+              reason: "file-too-large", size });
+            continue;
+          }
+          totalBytes += size;
+          found.push({ path: p, handle: entry, file, size });
+        }
+      }
+    };
+    await walk(dir, options.path || "");
+    if (found.length > caps.maxFiles
+        || totalBytes > caps.maxTotalBytes) {
+      const e = new Error("sa-wasm: OPFS preload over cap: "
+        + found.length + " files / " + totalBytes
+        + " bytes (caps " + caps.maxFiles + " files / "
+        + caps.maxTotalBytes + " bytes); nothing preloaded, "
+        + skipped.length + " skipped -- raise caps "
+        + "explicitly or load a subdirectory");
+      e.skipped = skipped;
+      throw e;
+    }
+    if (options.confirmPreload) {
+      const ok = await options.confirmPreload(
+        { name: dir.name || "opfs", files: found.length,
+          totalBytes, skipped });
+      if (!ok)
+        throw new Error("sa-wasm: OPFS preload cancelled "
+          + "by confirmPreload; nothing preloaded");
+    }
+    const prefix = normPath(options.path || "") || "";
+    if (!authRoots.some((r) => r.opfs
+        && r.handle === dir && r.prefix === prefix))
+      authRoots.push({ prefix, handle: dir, opfs: true });
+    for (const d of foundDirs) {
+      const norm = normPath(d);
+      if (norm) authOverlay.set(norm, { dir: true,
+        bytes: new Uint8Array(0), deleted: false });
+    }
+    const files = [];
+    for (const f of found) {
+      files.push(await authPreload(f.path, f.handle, f.file));
+      opfsPaths.add(normPath(f.path));
+    }
+    opfsLoaded = true;
+    return { name: dir.name || "opfs", files, skipped,
+      totalBytes };
+  };
+  ctx.fsOpfsFlush = async (arg) => {
+    if (!opfsLoaded)
+      throw new Error("sa-wasm: no OPFS loaded; call " +
+        "fsOpfsLoad first");
+    const options = typeof arg === "string"
+      ? { path: arg } : (arg || {});
+    return ctx.fsFlushAuthorized(
+      { ...options, opfsOnly: true });
+  };
+  ctx.fsStorageEstimate = async (options = {}) => {
+    const sm = options.storageManager || opts.storageManager
+      || (globalThis.navigator && navigator.storage);
+    if (!sm || !sm.estimate)
+      throw new Error("sa-wasm: storage estimate " +
+        "unavailable (navigator.storage.estimate missing; " +
+        "inject options.storageManager)");
+    const est = await sm.estimate();
+    let persisted = null;
+    if (sm.persisted) persisted = await sm.persisted();
+    if (options.persist && sm.persist)
+      persisted = await sm.persist();
+    return { usage: est.usage ?? null,
+      quota: est.quota ?? null, persisted };
+  };
   const fsErr = (e) => {
     ctx.lastError = String(e && e.message ? e.message : e);
     const code = e && e.code;
@@ -9372,6 +9558,9 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsRestoreAuthorized(options) { if (!ctx.fsRestoreAuthorized) throw new Error("sa-wasm: fsRestoreAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRestoreAuthorized(options); },
     fsRevokeAuthorized(path) { if (!ctx.fsRevokeAuthorized) throw new Error("sa-wasm: fsRevokeAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRevokeAuthorized(path); },
     fsClearAuthorized() { if (!ctx.fsClearAuthorized) throw new Error("sa-wasm: fsClearAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsClearAuthorized(); },
+    fsOpfsLoad(options) { if (!ctx.fsOpfsLoad) throw new Error("sa-wasm: fsOpfsLoad needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsOpfsLoad(options); },
+    fsOpfsFlush(path) { if (!ctx.fsOpfsFlush) throw new Error("sa-wasm: fsOpfsFlush needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsOpfsFlush(path); },
+    fsStorageEstimate(options) { if (!ctx.fsStorageEstimate) throw new Error("sa-wasm: fsStorageEstimate needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsStorageEstimate(options); },
     websocketSent() { return ctx.websocketSent || []; },
     exitCode() { return ctx.exitCode ?? null; },
     memoryPages() {
