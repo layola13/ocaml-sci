@@ -34531,8 +34531,10 @@ let refcount_cmp_body body =
     end
   end
 
-(* exn-throw-helper (js69 audit, A/B default off;
-   SA_JS_EXN_THROW=1 enables): the exn-flag check shape
+(* exn-throw-helper (js69 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 default/exn;
+   SA_JS_EXN_THROW=0 disables): the exn-flag check shape
    [if($L1(x)){$p=0;break}] (21,961 sites on the js68
    connect 3,600,021 B) -> [$E(x);] where the prepended
    helper [function $E(x){if($L1(x))throw $X}] throws a
@@ -34565,8 +34567,8 @@ let refcount_cmp_body body =
    verbatim, regex shape aborts. *)
 let exn_throw =
   match Sys.getenv_opt "SA_JS_EXN_THROW" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let exn_throw_body body =
   if not exn_throw then body
