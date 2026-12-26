@@ -31370,9 +31370,12 @@ let runtime_ws =
   | Some "0" -> false
   | _ -> true
 
-(* Runtime literal shortening (js63 audit, A/B default off;
-   SA_JS_RT_TRUE=1 / SA_JS_RT_FALSE=1 / SA_JS_RT_UNDEF=1
-   enable): the body passes never touch the retained
+(* Runtime literal shortening (js63 audit, [rt_true]
+   default on since 2026-12-27 per muse DM98039
+   three口径-negative rule after harness 24/24
+   default/rttrue/stack; SA_JS_RT_TRUE=0 disables,
+   SA_JS_RT_FALSE=1 / SA_JS_RT_UNDEF=1 opt-in): the body
+   passes never touch the retained
    runtime, where code-region [true] still occurs 295
    times on connect (js62 fixed-off ext3 helper definitions
    alone add ~170 [,true)] little-endian flags), [false]
@@ -31399,8 +31402,8 @@ let runtime_ws =
    strip lexer below, so only code-region words rewrite. *)
 let rt_true =
   match Sys.getenv_opt "SA_JS_RT_TRUE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let rt_false =
   match Sys.getenv_opt "SA_JS_RT_FALSE" with
