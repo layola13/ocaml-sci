@@ -4771,6 +4771,183 @@ let prepare (stage : int) (m0 : module_) : prepared =
    ptr+len UTF-8 readString over a freshly acquired memory
    view (grow invalidates buffers), i64 BigInt tag/untag
    (tagged int = 2n+1). *)
+(* Cluster 16: glue slimming.  The default-host template above
+   carries every face (npm/ee/hash/fd/http/signal/dl/sqlite/
+   server, ~31KB); a module only needs the faces for externs
+   it actually imports.  Filter the generated glue line-wise:
+   keep return-object entries whose name is an imported extern,
+   drop saSha256 unless hash_digest is imported, drop the
+   http-client helpers unless an http client/fetch extern is
+   imported, drop username unless os_user_info/ui_username is
+   imported, and drop saDefaultHost entirely when no imported
+   extern has a default-host face.  defaultHostExterns then
+   lists exactly the faces present.  Entry boundaries are
+   found with a string/comment-aware depth scan. *)
+let glue_filter_default_host (extern_names : string list)
+    (glue : string) : string =
+  let starts pre s =
+    String.length s >= String.length pre
+    && String.sub s 0 (String.length pre) = pre in
+  let lines = String.split_on_char '\n' glue in
+  (* entry name of a "    ident:" line, if any *)
+  let entry_name line =
+    if not (starts "    " line) || starts "     " line then None
+    else
+      let n = String.length line in
+      let rec scan i =
+        if i < n && ((line.[i] >= 'a' && line.[i] <= 'z')
+                     || (line.[i] >= 'A' && line.[i] <= 'Z')
+                     || (line.[i] >= '0' && line.[i] <= '9')
+                     || line.[i] = '_' || line.[i] = '$')
+        then scan (i + 1) else i in
+      let j = scan 4 in
+      if j > 4 && j < n && line.[j] = ':'
+      then Some (String.sub line 4 (j - 4)) else None in
+  (* net bracket depth change of a JS line, ignoring strings
+     and // comments *)
+  let depth_delta line =
+    let n = String.length line in
+    let rec go i d q =
+      if i >= n then d
+      else match q with
+        | Some c ->
+            if line.[i] = '\\' then go (i + 2) d q
+            else if line.[i] = c then go (i + 1) d None
+            else go (i + 1) d q
+        | None ->
+            if line.[i] = '/' && i + 1 < n && line.[i + 1] = '/'
+            then d
+            else if line.[i] = '"' || line.[i] = '\''
+                    || line.[i] = '`'
+            then go (i + 1) d (Some line.[i])
+            else if line.[i] = '{' || line.[i] = '('
+                    || line.[i] = '['
+            then go (i + 1) (d + 1) None
+            else if line.[i] = '}' || line.[i] = ')'
+                    || line.[i] = ']'
+            then go (i + 1) (d - 1) None
+            else go (i + 1) d None in
+    go 0 0 None in
+  (* first pass: which default-host faces does this module use *)
+  let rec collect in_ret acc = function
+    | [] -> acc
+    | line :: rest ->
+        if line = "  return {" then collect true acc rest
+        else if in_ret && line = "  };" then acc
+        else if in_ret then
+          (match entry_name line with
+           | Some name when List.mem name extern_names ->
+               collect true (name :: acc) rest
+           | _ -> collect true acc rest)
+        else collect false acc rest in
+  let kept = collect false [] lines in
+  let has name = List.mem name kept in
+  let has_prefix pre = List.exists (starts pre) kept in
+  let need_http = has_prefix "sa_http_client"
+                  || has "sa_http_fetch_bytes" in
+  let need_server = has_prefix "sa_http_server" in
+  let need_sha = has "hash_digest" in
+  let need_user = has "os_user_info" || has "ui_username" in
+  (* second pass: rebuild, dropping unused segments *)
+  let out = Buffer.create (String.length glue) in
+  let emit line = Buffer.add_string out line; Buffer.add_char out '\n' in
+  let seen_entries = ref false in
+  let rec go mode = function
+    | [] -> ()
+    | line :: rest ->
+        (match mode with
+         | `Normal ->
+             if starts "export const defaultHostExterns" line then begin
+               emit ("export const defaultHostExterns = ["
+                     ^ String.concat ","
+                         (List.map (Printf.sprintf "%S")
+                            (List.rev kept))
+                     ^ "];");
+               go `Skip_list rest
+             end else if starts "function saSha256" line
+                         && not need_sha then
+               go `Skip_sha rest
+             else if starts "function saDefaultHost" line
+                     && kept = [] then
+               go `Skip_host rest
+             else if starts "  const username" line
+                     && not need_user then
+               go `Skip_user rest
+             else if starts "  const METHODS" line
+                     && not need_http then
+               go `Skip_http rest
+             else if line = "  return {" && not !seen_entries
+                     && kept <> [] then begin
+               seen_entries := true;
+               emit line; go (`Entries (0, [], false, false)) rest
+             end else if starts "    defaults = saDefaultHost" line
+                         && kept = [] then begin
+               emit "    defaults = {};"; go `Normal rest
+             end else begin emit line; go `Normal rest end
+         | `Skip_list ->
+             if line = "  \"sa_http_client_free\",\"sa_http_fetch_bytes\"];"
+                || (String.length line > 0
+                    && line.[String.length line - 1] = ';'
+                    && starts "  \"" line)
+             then go `Normal rest else go `Skip_list rest
+         | `Skip_sha ->
+             if line = "}" then go `Normal rest
+             else go `Skip_sha rest
+         | `Skip_host ->
+             if line = "}" then go `Normal rest
+             else go `Skip_host rest
+         | `Skip_user ->
+             if starts "        && (process.env.USER" line
+             then go `Normal rest else go `Skip_user rest
+         | `Skip_http ->
+             if starts "  const freeFrom" line then begin
+               if need_server then begin
+                 emit line;
+                 (match rest with
+                  | next :: rest' -> emit next; go `Normal rest'
+                  | [] -> ())
+               end else go `Skip_free rest
+             end else go `Skip_http rest
+         | `Skip_free ->
+             (* freeFrom spans two lines; this is its second *)
+             go `Normal rest
+         | `Entries (depth, pending, keep, in_entry) ->
+             let ends_comma =
+               String.length line > 0
+               && line.[String.length line - 1] = ',' in
+             if depth = 0 && not in_entry && line = "  };" then begin
+               emit line; go `Normal rest
+             end else if depth = 0 && not in_entry then
+               (match entry_name line with
+                | Some name ->
+                    let keep = has name in
+                    let pending = if keep then pending else [] in
+                    let d = depth_delta line in
+                    if d = 0 && ends_comma then begin
+                      if keep then begin
+                        List.iter emit (List.rev pending);
+                        emit line
+                      end;
+                      go (`Entries (0, [], false, false)) rest
+                    end else
+                      go (`Entries (d, line :: pending, keep, true))
+                        rest
+                | None ->
+                    (* comment or blank: attach to next entry *)
+                    go (`Entries (0, line :: pending, false, false))
+                      rest)
+             else
+               let d = depth + depth_delta line in
+               if d = 0 && ends_comma then begin
+                 if keep then
+                   List.iter emit (List.rev (line :: pending));
+                 go (`Entries (0, [], false, false)) rest
+               end else
+                 go (`Entries (d, line :: pending, keep, true))
+                   rest) in
+  go `Normal lines;
+  Buffer.contents out
+
 let emit_glue_stage_exn (stage : int) (try_table_form : bool)
     (m0 : module_) : string =
   let m = (prepare stage m0).pmodule in
@@ -4795,7 +4972,9 @@ let emit_glue_stage_exn (stage : int) (try_table_form : bool)
     let targets =
       List.mapi (fun i sg -> Printf.sprintf "%s:%d" (q sg.fname) i)
         (externs @ defined) in
-    Printf.sprintf
+    glue_filter_default_host
+      (List.map (fun sg -> sg.fname) externs)
+      (Printf.sprintf
       {|// Generated by sa build-wasm: extern capability glue.
 export const requiredCapabilities = %s;
 export const externImports = [%s];
@@ -5551,7 +5730,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
          ^ "      return [err.getArg(tag, 0), err.getArg(tag, 1),\n"
          ^ "        err.getArg(tag, 2)];\n"
          ^ "    },\n"
-       else "")
+       else ""))
   end
 
 let emit_glue_stage (stage : int) (m0 : module_) : string =

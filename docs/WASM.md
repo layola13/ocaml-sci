@@ -145,6 +145,12 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 glue 约 31KB（默认 host 全面，cluster 14/15）；shrink 对大模块体积
 收益明显（964: 27346→22305，-18%），小模块近零。
 
+cluster 16 起 glue 按需发射默认 host 面：只含模块实际 import 的
+extern 的 face 与 helper（无默认 face 时整段 saDefaultHost 不发射，
+`defaultHostExterns` 只列实际存在的 face）。读数：hello glue
+30974→5954B（-81%），npm_isabs 单 face 8651B，967 handle 12511B，
+302 http server 14016B（原 32589B），181 fd 10035B。
+
 ## 已知限制（诚实留债）
 
 - `release` no-op：bump 不回收（arena checkpoint / stack 窄形恢复是最小还债形）。
