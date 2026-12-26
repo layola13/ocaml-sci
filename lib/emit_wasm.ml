@@ -4784,9 +4784,13 @@ let emit_glue_stage_exn (stage : int) (try_table_form : bool)
       "[" ^ String.concat "," (List.map q (cap_names_list mask)) ^ "]" in
     let entries =
       List.map (fun sg ->
-          Printf.sprintf "{name:%s,module:%s,capability:%s}"
+          Printf.sprintf "{name:%s,module:%s,capability:%s,result:%s}"
             (q sg.fname) (q (cap_module_name (extern_cap_mask sg)))
-            (cap_arr (extern_cap_mask sg))) externs
+            (cap_arr (extern_cap_mask sg))
+            (q (if sg.return_fallible then "fallible"
+                else match wty_of_prim sg.return_ty with
+                  | Some I32 -> "i32" | Some I64 -> "i64"
+                  | Some F64 -> "f64" | None -> "void"))) externs
     in
     let targets =
       List.mapi (fun i sg -> Printf.sprintf "%s:%d" (q sg.fname) i)
@@ -4798,14 +4802,525 @@ export const externImports = [%s];
 export const closureTargets = {%s};
 export function tagInt(v) { return BigInt(v) * 2n + 1n; }
 export function untagInt(v) { return (BigInt(v) - 1n) / 2n; }
-export async function instantiateSaWasm(bytes, host = {}, grants = []) {
+// Cluster 14 default host: fills only externs the caller did
+// not supply (caller host always wins), only after the
+// capability grant check above.  Pure-JS faces (npm os/path/
+// util shapes, EventEmitter/hash/userInfo handles, JS callback
+// queue) run anywhere; fd faces need Node fs (dynamic import,
+// browser = loud instantiate throw); http client send is
+// synchronous via curl under Node (browser has no sync fetch:
+// send returns error code 2 and api.hostError() says why);
+// http server accept cannot be synchronous: loud throw.
+// options: {defaultHost:false} disables, {fsRoot} confines
+// fd_open paths, {username} overrides os_user_info,
+// {httpTimeoutMs} bounds curl.
+export const defaultHostExterns = [
+  "npm_totalmem","npm_parallelism","npm_isabs","npm_ns_isabs",
+  "npm_iseq","npm_ns_iseq","ee_new","ee_on","ee_emit",
+  "ee_max_listeners","os_user_info","ui_username","hash_new",
+  "hash_update","hash_digest","buf_length","sa_js_make_callback",
+  "sa_js_callback_poll","sa_js_value_release","fd_open","fd_read",
+  "fd_close","sa_fd_read","sa_fd_write","sa_fd_close",
+  "mmap","munmap",
+  "sa_http_client_new","sa_http_client_new_v2",
+  "sa_http_client_req_new","sa_http_client_req_new_v2",
+  "sa_http_client_req_add_header","sa_http_client_req_add_header_v2",
+  "sa_http_client_req_set_body","sa_http_client_req_set_body_v2",
+  "sa_http_client_req_set_timeout_v2",
+  "sa_http_client_req_set_max_response_bytes_v2",
+  "sa_http_client_req_send","sa_http_client_req_send_v2",
+  "sa_http_client_req_send_async","sa_http_client_req_send_async_v2",
+  "sa_http_client_async_poll","sa_http_client_async_poll_v2",
+  "sa_http_client_async_take_response",
+  "sa_http_client_async_take_response_v2",
+  "sa_http_client_async_cancel_v2","sa_http_client_async_free",
+  "sa_http_client_async_free_v2","sa_http_client_resp_status",
+  "sa_http_client_resp_body_reader","sa_http_client_resp_read_chunk",
+  "sa_http_client_resp_body_len","sa_http_client_resp_free",
+  "sa_http_client_body_reader_free","sa_http_client_req_free",
+  "sa_http_client_free","sa_http_fetch_bytes"];
+function saSha256(bytes) {
+  const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,
+    0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,
+    0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,
+    0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,
+    0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,
+    0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,
+    0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,
+    0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,
+    0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,
+    0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,
+    0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  let h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,
+    0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const bitLen = bytes.length * 8;
+  const total = (((bytes.length + 9 + 63) >> 6) << 6);
+  const msg = new Uint8Array(total);
+  msg.set(bytes); msg[bytes.length] = 0x80;
+  const dv = new DataView(msg.buffer);
+  dv.setUint32(total - 4, bitLen >>> 0);
+  dv.setUint32(total - 8, Math.floor(bitLen / 4294967296));
+  const rr = (x, n) => (x >>> n) | (x << (32 - n));
+  const w = new Uint32Array(64);
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + 4 * i);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rr(w[i-15],7) ^ rr(w[i-15],18) ^ (w[i-15] >>> 3);
+      const s1 = rr(w[i-2],17) ^ rr(w[i-2],19) ^ (w[i-2] >>> 10);
+      w[i] = (w[i-16] + s0 + w[i-7] + s1) | 0;
+    }
+    let [a,b,c,d,e,f,g,hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rr(e,6) ^ rr(e,11) ^ rr(e,25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (hh + S1 + ch + K[i] + w[i]) | 0;
+      const S0 = rr(a,2) ^ rr(a,13) ^ rr(a,22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) | 0;
+      hh = g; g = f; f = e; e = (d + t1) | 0;
+      d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h = [(h[0]+a)|0,(h[1]+b)|0,(h[2]+c)|0,(h[3]+d)|0,
+         (h[4]+e)|0,(h[5]+f)|0,(h[6]+g)|0,(h[7]+hh)|0];
+  }
+  const out = new Uint8Array(32);
+  const odv = new DataView(out.buffer);
+  h.forEach((v, i) => odv.setUint32(4 * i, v >>> 0));
+  return out;
+}
+function saDefaultHost(ctx) {
+  const opts = ctx.options || {};
+  const node = ctx.node || {};
+  const handles = new Map();
+  let nextHandle = 1;
+  const cbQueue = [];
+  const fds = new Map();
+  let nextFd = 3;
+  const httpClients = new Set();
+  const httpReqs = new Map();
+  const httpResps = new Map();
+  const httpReaders = new Map();
+  const httpOps = new Map();
+  const mem = () => new Uint8Array(ctx.instance.exports.memory.buffer);
+  const readBytes = (ptr, len) =>
+    mem().slice(Number(ptr), Number(ptr) + Number(len));
+  const readStr = (ptr, len) =>
+    new TextDecoder("utf-8").decode(readBytes(ptr, len));
+  const readCStr = (ptr) => {
+    const m = mem(); let end = Number(ptr);
+    while (end < m.length && m[end] !== 0) end++;
+    return new TextDecoder("utf-8").decode(m.slice(Number(ptr), end));
+  };
+  const writeBytes = (ptr, buf) => { mem().set(buf, Number(ptr)); };
+  const writeU64 = (ptr, v) => {
+    new DataView(ctx.instance.exports.memory.buffer)
+      .setBigUint64(Number(ptr), BigInt(v), true);
+  };
+  const newHandle = (v) => { const h = nextHandle++; handles.set(h, v); return BigInt(h); };
+  const getHandle = (h, kind) => {
+    const v = handles.get(Number(h));
+    if (!v || (kind && v.kind !== kind))
+      throw new Error("sa-wasm: bad JS handle: " + h);
+    return v;
+  };
+  const username = () => opts.username
+    || (node.os && node.os.userInfo().username)
+    || (typeof process !== "undefined" && process.env
+        && (process.env.USER || process.env.USERNAME)) || "user";
+  const METHODS = {1:"GET",2:"POST",3:"PUT",4:"DELETE",5:"HEAD",
+    6:"PATCH",7:"OPTIONS",8:"TRACE",9:"CONNECT"};
+  function httpSend(req) {
+    if (!node.cp) {
+      ctx.lastError = "sa-wasm: sync http client unavailable " +
+        "outside Node (no sync fetch); supply host " +
+        "sa_http_client_req_send";
+      return null;
+    }
+    const args = ["-sS", "-i", "-X", METHODS[req.method] || "GET",
+      "--max-time", String(Math.max(1,
+        Math.ceil((req.timeoutMs || opts.httpTimeoutMs || 10000) / 1000)))];
+    for (const [k, v] of req.headers) args.push("-H", k + ": " + v);
+    if (req.body && req.body.length)
+      args.push("--data-binary", "@-");
+    args.push(req.url);
+    const r = node.cp.spawnSync("curl", args,
+      { input: req.body && req.body.length ? Buffer.from(req.body) : undefined,
+        maxBuffer: 64 * 1024 * 1024 });
+    if (r.error || r.status !== 0) {
+      ctx.lastError = "sa-wasm: http send failed: " +
+        (r.error ? r.error.message
+          : (r.stderr ? r.stderr.toString() : "curl " + r.status));
+      return null;
+    }
+    let raw = new Uint8Array(r.stdout);
+    // Skip any 1xx header blocks curl -i prints.
+    for (;;) {
+      const head = new TextDecoder("latin1").decode(raw.slice(0, 4096));
+      const split = head.indexOf("\r\n\r\n");
+      if (split < 0) break;
+      const status = parseInt(head.split(" ")[1], 10);
+      if (status >= 100 && status < 200) { raw = raw.slice(split + 4); continue; }
+      const headers = head.slice(0, split).split("\r\n").slice(1)
+        .map((line) => { const i = line.indexOf(":");
+          return [line.slice(0, i).trim().toLowerCase(),
+                  line.slice(i + 1).trim()]; });
+      let body = raw.slice(split + 4);
+      if (req.maxBytes && body.length > req.maxBytes)
+        body = body.slice(0, req.maxBytes);
+      return { status, headers, body };
+    }
+    ctx.lastError = "sa-wasm: http response unparsable";
+    return null;
+  }
+  const httpNew = (outPtr) => {
+    if (!outPtr) return 2;
+    const h = nextHandle++; httpClients.add(h);
+    writeU64(outPtr, h); return 0;
+  };
+  const httpReqNew = (client, method, urlPtr, urlLen, outPtr) => {
+    if (!httpClients.has(Number(client)) || method < 1 || method > 9
+        || !outPtr) return 2;
+    const h = nextHandle++;
+    httpReqs.set(h, { method: Number(method),
+      url: readStr(urlPtr, urlLen), headers: [], body: null,
+      timeoutMs: 0, maxBytes: 16 * 1024 * 1024 });
+    writeU64(outPtr, h); return 0;
+  };
+  const httpAddHeader = (req, kPtr, kLen, vPtr, vLen) => {
+    const r = httpReqs.get(Number(req)); if (!r) return 2;
+    r.headers.push([readStr(kPtr, kLen), readStr(vPtr, vLen)]);
+    return 0;
+  };
+  const httpSetBody = (req, bPtr, bLen) => {
+    const r = httpReqs.get(Number(req)); if (!r) return 2;
+    r.body = readBytes(bPtr, bLen); return 0;
+  };
+  const httpDoSend = (req, outPtr) => {
+    const r = httpReqs.get(Number(req));
+    if (!r || !outPtr) return 2;
+    const resp = httpSend(r);
+    if (!resp) return 2;
+    const h = nextHandle++; httpResps.set(h, resp);
+    writeU64(outPtr, h); return 0;
+  };
+  const httpSendAsync = (req, outPtr) => {
+    const r = httpReqs.get(Number(req));
+    if (!r || !outPtr) return 2;
+    const resp = httpSend(r);
+    let rh = null;
+    if (resp) { rh = nextHandle++; httpResps.set(rh, resp); }
+    const op = nextHandle++; httpOps.set(op, rh);
+    writeU64(outPtr, op); return 0;
+  };
+  const httpPoll = (op, outPtr) => {
+    if (!outPtr || !httpOps.has(Number(op))) return 2;
+    mem()[Number(outPtr)] = 1; return 0;
+  };
+  const httpTake = (op, outPtr) => {
+    const rh = httpOps.get(Number(op));
+    if (!rh || !outPtr) return 2;
+    httpOps.set(Number(op), null);
+    writeU64(outPtr, rh); return 0;
+  };
+  const freeFrom = (map) => (h) =>
+    map.delete(Number(h)) ? 0 : 2;
+  return {
+    npm_totalmem: () => BigInt(node.os ? node.os.totalmem()
+      : (typeof navigator !== "undefined" && navigator.deviceMemory
+         ? navigator.deviceMemory * 1073741824 : 1073741824)),
+    npm_parallelism: () => (node.os
+      ? (node.os.availableParallelism
+         ? node.os.availableParallelism() : node.os.cpus().length)
+      : ((typeof navigator !== "undefined"
+          && navigator.hardwareConcurrency) || 1)),
+    npm_isabs: (p, len) => (Number(len) > 0 && readBytes(p, 1)[0] === 47) ? 1 : 0,
+    npm_ns_isabs: (p, len) => (Number(len) > 0 && readBytes(p, 1)[0] === 47) ? 1 : 0,
+    npm_iseq: (a, alen, b, blen) => {
+      if (Number(alen) !== Number(blen)) return 0;
+      const x = readBytes(a, alen), y = readBytes(b, blen);
+      return x.every((v, i) => v === y[i]) ? 1 : 0;
+    },
+    npm_ns_iseq: (a, alen, b, blen) => {
+      if (Number(alen) !== Number(blen)) return 0;
+      const x = readBytes(a, alen), y = readBytes(b, blen);
+      return x.every((v, i) => v === y[i]) ? 1 : 0;
+    },
+    ee_new: () => newHandle({ kind: "ee", listeners: new Map() }),
+    ee_max_listeners: (self) => { getHandle(self, "ee"); return 10; },
+    ee_on: (self, evPtr, evLen, cb) => {
+      const ee = getHandle(self, "ee");
+      const ev = readStr(evPtr, evLen);
+      if (!ee.listeners.has(ev)) ee.listeners.set(ev, []);
+      ee.listeners.get(ev).push(Number(cb));
+      return BigInt(self);
+    },
+    ee_emit: (self, evPtr, evLen, arg) => {
+      const ee = getHandle(self, "ee");
+      const cbs = ee.listeners.get(readStr(evPtr, evLen)) || [];
+      let fired = 0;
+      for (const cb of cbs) {
+        const v = handles.get(cb);
+        if (v && v.kind === "callback") {
+          cbQueue.push({ fn: v.fn, arg }); fired++;
+        }
+      }
+      return fired;
+    },
+    sa_js_make_callback: (fn) => newHandle({ kind: "callback", fn: BigInt(fn) }),
+    sa_js_callback_poll: (fnOut, argcOut, argsOut) => {
+      if (!cbQueue.length) return 0n;
+      const { fn, arg } = cbQueue.shift();
+      writeU64(fnOut, fn);
+      writeU64(argcOut, 1);
+      new DataView(ctx.instance.exports.memory.buffer)
+        .setFloat64(Number(argsOut), arg, true);
+      return 1n;
+    },
+    sa_js_value_release: (h) => { handles.delete(Number(h)); return 0; },
+    os_user_info: () => newHandle({ kind: "userinfo", username: username() }),
+    ui_username: (self, buf, cap, lenPtr) => {
+      const u = getHandle(self, "userinfo").username;
+      const bytes = new TextEncoder().encode(u);
+      writeU64(lenPtr, bytes.length);
+      if (Number(cap) < bytes.length) return 1;
+      writeBytes(buf, bytes);
+      return 0;
+    },
+    hash_new: (algPtr, algLen) => {
+      const alg = readStr(algPtr, algLen);
+      if (alg !== "sha256")
+        throw new Error("sa-wasm: default host hash alg unsupported: " + alg);
+      return newHandle({ kind: "hash", chunks: [] });
+    },
+    hash_update: (self, dataPtr, dataLen) => {
+      const h = getHandle(self, "hash");
+      return newHandle({ kind: "hash",
+        chunks: [...h.chunks, readBytes(dataPtr, dataLen)] });
+    },
+    hash_digest: (self) => {
+      const h = getHandle(self, "hash");
+      const total = h.chunks.reduce((a, c) => a + c.length, 0);
+      const all = new Uint8Array(total);
+      let off = 0;
+      for (const c of h.chunks) { all.set(c, off); off += c.length; }
+      return newHandle({ kind: "buffer", bytes: saSha256(all) });
+    },
+    buf_length: (self) => {
+      const v = handles.get(Number(self));
+      if (!v) return 0;
+      if (v.kind === "buffer") return v.bytes.length;
+      if (v.kind === "userinfo") return v.username.length;
+      return 0;
+    },
+    fd_open: (pathPtr) => {
+      let path = readCStr(pathPtr);
+      if (opts.fsRoot) {
+        const root = node.path.resolve(opts.fsRoot);
+        path = node.path.resolve(root, "." + (path.startsWith("/")
+          ? path : "/" + path));
+        if (path !== root && !path.startsWith(root + node.path.sep))
+          return -1;
+      }
+      try {
+        const real = node.fs.openSync(path, "r");
+        const fd = nextFd++; fds.set(fd, real);
+        return fd;
+      } catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+    },
+    // ABI has no buffer: reads up to 4096 scratch bytes and
+    // returns the count (interp stub always returned 3).
+    fd_read: (fd) => {
+      const real = fds.get(Number(fd));
+      if (real === undefined) return -1;
+      try { return node.fs.readSync(real, Buffer.alloc(4096), 0, 4096, null); }
+      catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+    },
+    fd_close: (fd) => {
+      const real = fds.get(Number(fd));
+      if (real === undefined) return -1;
+      fds.delete(Number(fd));
+      try { node.fs.closeSync(real); return 0; }
+      catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+    },
+    // Demo ABI mmap(fd, len) -> ptr: bump-allocate len bytes
+    // in linear memory and pread the fd content into it
+    // (snapshot, not a live mapping; munmap is a no-op 0).
+    // The 6-arg POSIX form stays builtin/host territory.
+    mmap: (fd, len) => {
+      const real = fds.get(Number(fd));
+      const n = Number(len);
+      if (real === undefined || !(n > 0)) return 0n;
+      const heap = ctx.instance.exports.sa_heap_ptr;
+      const ptr = heap.value;
+      const end = ptr + n;
+      const have = ctx.instance.exports.memory.buffer.byteLength;
+      if (end > have) {
+        const pages = Math.ceil((end - have) / 65536);
+        let grown;
+        try { grown = ctx.instance.exports.memory.grow(pages); }
+        catch (e) { grown = -1; }
+        if (grown === -1) return 0n;
+      }
+      heap.value = (end + 7) & ~7;
+      try {
+        const scratch = Buffer.alloc(n);
+        const got = node.fs.readSync(real, scratch, 0, n, null);
+        writeBytes(ptr, scratch.slice(0, Math.max(0, got)));
+      } catch (e) { ctx.lastError = String(e && e.message || e); }
+      return BigInt(ptr);
+    },
+    munmap: (map, len) => 0,
+    sa_fd_read: (fd, buf, cap) => {
+      if (Number(cap) < 0) return -1n;
+      try {
+        const scratch = Buffer.alloc(Number(cap));
+        const n = node.fs.readSync(Number(fd), scratch, 0, Number(cap), null);
+        writeBytes(buf, scratch.slice(0, n));
+        return BigInt(n);
+      } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+    },
+    sa_fd_write: (fd, buf, len) => {
+      if (Number(len) < 0) return -1n;
+      try {
+        return BigInt(node.fs.writeSync(Number(fd),
+          Buffer.from(readBytes(buf, len))));
+      } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+    },
+    sa_fd_close: (fd) => {
+      try { node.fs.closeSync(Number(fd)); return 0n; }
+      catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+    },
+    sa_http_client_new: (useTls, outPtr) => httpNew(outPtr),
+    sa_http_client_new_v2: (useTls, caPtr, caLen, outPtr) => httpNew(outPtr),
+    sa_http_client_req_new: httpReqNew,
+    sa_http_client_req_new_v2: httpReqNew,
+    sa_http_client_req_add_header: httpAddHeader,
+    sa_http_client_req_add_header_v2: httpAddHeader,
+    sa_http_client_req_set_body: httpSetBody,
+    sa_http_client_req_set_body_v2: httpSetBody,
+    sa_http_client_req_set_timeout_v2: (req, ms) => {
+      const r = httpReqs.get(Number(req)); if (!r) return 5;
+      r.timeoutMs = Number(ms); return 0;
+    },
+    sa_http_client_req_set_max_response_bytes_v2: (req, max) => {
+      const r = httpReqs.get(Number(req));
+      if (!r || !Number(max)) return 5;
+      r.maxBytes = Number(max); return 0;
+    },
+    sa_http_client_req_send: httpDoSend,
+    sa_http_client_req_send_v2: httpDoSend,
+    sa_http_client_req_send_async: httpSendAsync,
+    sa_http_client_req_send_async_v2: httpSendAsync,
+    sa_http_client_async_poll: httpPoll,
+    sa_http_client_async_poll_v2: (op, timeoutMs, outPtr) => httpPoll(op, outPtr),
+    sa_http_client_async_take_response: httpTake,
+    sa_http_client_async_take_response_v2: httpTake,
+    sa_http_client_async_cancel_v2: (op) => httpOps.has(Number(op)) ? 0 : 5,
+    sa_http_client_async_free: freeFrom(httpOps),
+    sa_http_client_async_free_v2: (op) => httpOps.delete(Number(op)) ? 0 : 5,
+    sa_http_client_resp_status: (resp) => {
+      const r = httpResps.get(Number(resp));
+      return r ? r.status : 0;
+    },
+    sa_http_client_resp_body_reader: (resp, outPtr) => {
+      const r = httpResps.get(Number(resp));
+      if (!r || !outPtr) return 2;
+      const h = nextHandle++;
+      httpReaders.set(h, { resp: r, pos: 0 });
+      writeU64(outPtr, h); return 0;
+    },
+    sa_http_client_resp_read_chunk: (reader, buf, cap, outLen) => {
+      const rd = httpReaders.get(Number(reader));
+      if (!rd) return 2;
+      const n = Math.min(Number(cap), rd.resp.body.length - rd.pos);
+      if (n > 0) {
+        writeBytes(buf, rd.resp.body.slice(rd.pos, rd.pos + n));
+        rd.pos += n;
+      }
+      writeU64(outLen, Math.max(0, n));
+      return 0;
+    },
+    sa_http_client_resp_body_len: (resp) => {
+      const r = httpResps.get(Number(resp));
+      return BigInt(r ? r.body.length : 0);
+    },
+    sa_http_client_resp_free: freeFrom(httpResps),
+    sa_http_client_body_reader_free: freeFrom(httpReaders),
+    sa_http_client_req_free: freeFrom(httpReqs),
+    sa_http_client_free: (client) => httpClients.delete(Number(client)) ? 0 : 2,
+    sa_http_fetch_bytes: (urlPtr, urlLen, buf, cap, outLen) => {
+      if (!outLen) return 1;
+      writeU64(outLen, 0);
+      const url = readStr(urlPtr, urlLen);
+      if (!url.startsWith("http://") && !url.startsWith("https://"))
+        return 1;
+      const resp = httpSend({ method: 1, url, headers: [],
+        body: null, timeoutMs: 0, maxBytes: 0 });
+      if (!resp) return 6;
+      writeU64(outLen, resp.body.length);
+      if (resp.body.length > Number(cap)) return 9;
+      if (resp.body.length > 0) writeBytes(buf, resp.body);
+      return 0;
+    },
+  };
+}
+export async function instantiateSaWasm(bytes, host = {}, grants = [],
+    options = {}) {
   for (const cap of requiredCapabilities) {
     if (!grants.includes(cap))
       throw new Error("sa-wasm: capability not granted: " + cap);
   }
+  const ctx = { instance: null, node: {}, options, lastError: null };
+  const missing = externImports.filter(
+    (ext) => typeof host[ext.name] !== "function");
+  let defaults = {};
+  if (missing.length && options.defaultHost !== false) {
+    const names = missing.map((ext) => ext.name);
+    const server = names.find((n) => n.startsWith("sa_http_server"));
+    if (server)
+      throw new Error("sa-wasm: sync http server unavailable in " +
+        "glue default host (accept cannot block): " + server +
+        "; supply host." + server);
+    const needFs = names.some((n) => n.startsWith("fd_")
+      || n.startsWith("sa_fd_") || n === "mmap" || n === "munmap");
+    const needHttp = names.some((n) => n.startsWith("sa_http_client")
+      || n === "sa_http_fetch_bytes");
+    const needOs = names.some((n) => n.startsWith("npm_")
+      || n === "os_user_info");
+    if (needFs || needHttp || needOs) {
+      try {
+        if (needFs) {
+          ctx.node.fs = await import("node:fs");
+          ctx.node.path = await import("node:path");
+        }
+        if (needHttp) ctx.node.cp = await import("node:child_process");
+        if (needOs) ctx.node.os = await import("node:os");
+      } catch (e) {
+        if (needFs)
+          throw new Error("sa-wasm: fd host unavailable outside " +
+            "Node (no node:fs): " +
+            names.find((n) => n.startsWith("fd_")
+              || n.startsWith("sa_fd_") || n === "mmap"));
+        // http send / npm faces degrade loudly at call time.
+      }
+    }
+    defaults = saDefaultHost(ctx);
+  }
   const imports = {};
   for (const ext of externImports) {
-    const fn = host[ext.name];
+    let fn = typeof host[ext.name] === "function"
+      ? host[ext.name] : defaults[ext.name];
+    if (typeof host[ext.name] !== "function"
+        && typeof fn === "function"
+        && (ext.result === "i32" || ext.result === "i64")) {
+      const raw = fn;
+      fn = (...args) => {
+        const r = raw(...args);
+        return ext.result === "i32"
+          ? (typeof r === "bigint" ? Number(r) : r)
+          : (typeof r === "number" ? BigInt(r) : r);
+      };
+    }
     if (typeof fn !== "function")
       throw new Error("sa-wasm: missing host extern: " + ext.name);
     (imports[ext.module] ??= {})[ext.name] = (...args) => {
@@ -4817,6 +5332,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = []) {
     };
   }
   const { instance } = await WebAssembly.instantiate(bytes, imports);
+  ctx.instance = instance;
   const decoder = new TextDecoder("utf-8");
   return {
     instance,
@@ -4860,6 +5376,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = []) {
     // the rewound region (SA Release stays a no-op).
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
     arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
+    hostError() { return ctx.lastError; },
 %s  };
 }
 |} (cap_arr required) (String.concat "," entries)

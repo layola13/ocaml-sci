@@ -1642,5 +1642,289 @@ L_FAIL:
     ("try{await instantiateSaWasm(bytes,{npm_totalmem:()=>1n},[]);"
      ^ "console.log('linked')}catch(e){console.log(e.message)}")
     "sa-wasm: capability not granted: cap_host";
+  (* Cluster 14: glue default host (npm/js-handle/fd/http) *)
+  check_glue "default host npm os path util"
+    {|
+@const ABS = utf8:"/a/b"
+@const REL = utf8:"rel"
+@extern npm_totalmem() -> u64
+@extern npm_parallelism() -> u64
+@extern npm_isabs(&p: ptr, p_len: u64) -> u32
+@extern npm_iseq(&a: ptr, a_len: u64, &b: ptr, b_len: u64) -> u32
+@main() -> i32:
+L_ENTRY:
+    t = call @npm_totalmem()
+    ok1 = ugt t, 0
+    n = call @npm_parallelism()
+    ok2 = uge n, 1
+    r1 = call @npm_isabs(&ABS, 4)
+    ok3 = eq r1, 1
+    r2 = call @npm_isabs(&REL, 3)
+    ok4 = eq r2, 0
+    r3 = call @npm_iseq(&ABS, 4, &ABS, 4)
+    ok5 = eq r3, 1
+    r4 = call @npm_iseq(&ABS, 4, &REL, 3)
+    ok6 = eq r4, 0
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    ok = eq sum, 6
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host']);"
+     ^ "console.log(api.instance.exports.main())")
+    "42";
+  check_glue "default host ee hash userinfo handles"
+    {|
+@const ALG = utf8:"sha256"
+@const DATA = utf8:"abc"
+@extern ee_new() -> blob_handle
+@extern ee_max_listeners(self: blob_handle) -> i32
+@extern hash_new(&alg: ptr, alg_len: u64) -> blob_handle
+@extern hash_update(self: blob_handle, &data: ptr, data_len: u64) -> blob_handle
+@extern hash_digest(self: blob_handle) -> blob_handle
+@extern buf_length(self: blob_handle) -> i32
+@extern os_user_info() -> blob_handle
+@extern ui_username(self: blob_handle, buf: ptr, cap: u64, len_ptr: ptr) -> i32
+@extern sa_js_value_release(handle: blob_handle) -> i32
+@main() -> i32:
+L_ENTRY:
+    e = call @ee_new()
+    m = call @ee_max_listeners(e)
+    ok1 = eq m, 10
+    h = call @hash_new(&ALG, 6)
+    h2 = call @hash_update(h, &DATA, 3)
+    d = call @hash_digest(h2)
+    n = call @buf_length(d)
+    ok2 = eq n, 32
+    ui = call @os_user_info()
+    buf = stack_alloc 64
+    len_slot = stack_alloc 8
+    st1 = call @ui_username(ui, buf, 0, len_slot)
+    ok3 = eq st1, 1
+    n1 = load len_slot+0 as u64
+    ok4 = uge n1, 1
+    st2 = call @ui_username(ui, buf, 64, len_slot)
+    ok5 = eq st2, 0
+    r1 = call @sa_js_value_release(e)
+    r2 = call @sa_js_value_release(d)
+    ok6 = eq r1, 0
+    ok7 = eq r2, 0
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    ok = eq sum, 7
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{username:'sa-tester'});"
+     ^ "console.log(api.instance.exports.main())")
+    "42";
+  check_glue "default host js callback queue"
+    {|
+@const CB_VT = vtable { invoke = @cb_double }
+@const EV = utf8:"tick"
+@extern ee_new() -> blob_handle
+@extern ee_on(self: blob_handle, &ev: ptr, ev_len: u64, cb: blob_handle) -> blob_handle
+@extern ee_emit(self: blob_handle, &ev: ptr, ev_len: u64, arg: f64) -> i32
+@extern sa_js_make_callback(fn: u64) -> blob_handle
+@extern sa_js_callback_poll(fn_out: ptr, argc_out: ptr, args_out: ptr) -> i64
+@extern sa_js_value_release(handle: blob_handle) -> i32
+@cb_double(x: f64) -> f64:
+L_ENTRY:
+    r = fadd x, x
+    !x
+    return r
+@main() -> i32:
+L_ENTRY:
+    e = call @ee_new()
+    vt = &CB_VT
+    fp0 = load vt+0 as u64
+    cb = call @sa_js_make_callback(fp0)
+    e2 = call @ee_on(e, &EV, 4, cb)
+    fn_slot = stack_alloc 8
+    argc_slot = stack_alloc 8
+    args_slot = stack_alloc 64
+    store fn_slot+0, 0 as i64
+    store argc_slot+0, 0 as i64
+    p0 = call @sa_js_callback_poll(fn_slot, argc_slot, args_slot)
+    ok1 = eq p0, 0
+    seven_i = 7 as i32
+    seven = sitofp seven_i as f64
+    em1 = call @ee_emit(e, &EV, 4, seven)
+    ok2 = eq em1, 1
+    p1 = call @sa_js_callback_poll(fn_slot, argc_slot, args_slot)
+    ok3 = eq p1, 1
+    fp1 = load fn_slot+0 as ptr
+    argc1 = load argc_slot+0 as i64
+    ok4 = eq argc1, 1
+    arg1 = load args_slot+0 as f64
+    v1 = call_indirect fp1(arg1)
+    fourteen_i = 14 as i32
+    fourteen = sitofp fourteen_i as f64
+    ok5 = fcmp_eq v1, fourteen
+    p2 = call @sa_js_callback_poll(fn_slot, argc_slot, args_slot)
+    ok6 = eq p2, 0
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    ok = eq sum, 6
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host']);"
+     ^ "console.log(api.instance.exports.main())")
+    "42";
+  check_glue "default host fd node fs sync"
+    {|
+@const NULL_PATH = utf8:"/dev/null\0"
+@const NO_PATH = utf8:"/nonexistent-sa-wasm-14\0"
+@extern fd_open(*path: ptr) -> i32
+@extern fd_read(fd: i32) -> i32
+@extern fd_close(fd: i32) -> i32
+@main() -> i32:
+L_ENTRY:
+    fd = call @fd_open(*NULL_PATH)
+    ok1 = ne fd, 0
+    ok1b = ne fd, -1
+    n = call @fd_read(fd)
+    ok2 = eq n, 0
+    c = call @fd_close(fd)
+    ok3 = eq c, 0
+    bad = call @fd_open(*NO_PATH)
+    ok4 = eq bad, -1
+    c2 = call @fd_close(fd)
+    ok5 = eq c2, -1
+    sum = add ok1, ok1b
+    sum = add sum, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    ok = eq sum, 6
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_fs']);"
+     ^ "console.log(api.instance.exports.main())")
+    "42";
+  check_glue "default host http client sync local server"
+    {|
+@const URL = utf8:"http://127.0.0.1:18091/echo"
+@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32
+@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32
+@extern sa_http_client_req_send(req: ptr, &out_resp: ptr) -> u32
+@extern sa_http_client_resp_status(resp: ptr) -> u16
+@extern sa_http_client_resp_body_reader(resp: ptr, &out_reader: ptr) -> u32
+@extern sa_http_client_resp_read_chunk(reader: ptr, &buf: ptr, cap: u64, &out_len: ptr) -> u32
+@extern sa_http_client_resp_free(^resp: ptr) -> u32
+@extern sa_http_client_body_reader_free(^reader: ptr) -> u32
+@extern sa_http_client_req_free(^req: ptr) -> u32
+@extern sa_http_client_free(^client: ptr) -> u32
+@main() -> i32:
+L_ENTRY:
+    cslot = stack_alloc 8
+    qslot = stack_alloc 8
+    rslot = stack_alloc 8
+    dslot = stack_alloc 8
+    lslot = stack_alloc 8
+    buf = stack_alloc 64
+    store cslot+0, 0 as u64
+    store qslot+0, 0 as u64
+    store rslot+0, 0 as u64
+    store dslot+0, 0 as u64
+    store lslot+0, 0 as u64
+    co = ptr_add cslot, 0
+    st1 = call @sa_http_client_new(0, &co)
+    ok1 = eq st1, 0
+    client = load cslot+0 as u64
+    qo = ptr_add qslot, 0
+    st2 = call @sa_http_client_req_new(client, 1, &URL, 27, &qo)
+    ok2 = eq st2, 0
+    req = load qslot+0 as u64
+    ro = ptr_add rslot, 0
+    st3 = call @sa_http_client_req_send(req, &ro)
+    ok3 = eq st3, 0
+    resp = load rslot+0 as u64
+    status = call @sa_http_client_resp_status(resp)
+    ok4 = eq status, 200
+    do_ = ptr_add dslot, 0
+    st4 = call @sa_http_client_resp_body_reader(resp, &do_)
+    ok5 = eq st4, 0
+    reader = load dslot+0 as u64
+    bo = ptr_add buf, 0
+    lo = ptr_add lslot, 0
+    st5 = call @sa_http_client_resp_read_chunk(reader, &bo, 64, &lo)
+    ok6 = eq st5, 0
+    n = load lslot+0 as u64
+    ok7 = eq n, 2
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok8 = eq w0, 111
+    b1 = load buf+1 as u8
+    w1 = zext b1 as u64
+    ok9 = eq w1, 107
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    sum = add sum, ok9
+    ok = eq sum, 9
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("import {spawn} from 'node:child_process';"
+     ^ "const srv=spawn(process.execPath,['-e',\"require('http')"
+     ^ ".createServer((q,s)=>s.end('ok')).listen(18091,'127.0.0.1')\"],"
+     ^ "{stdio:'ignore'});"
+     ^ "await new Promise(r=>setTimeout(r,300));"
+     ^ "try{const api=await instantiateSaWasm(bytes,{},['cap_net']);"
+     ^ "console.log(api.instance.exports.main())}"
+     ^ "finally{srv.kill()}")
+    "42";
+  check_glue "default host http server loud unavailable"
+    ("@extern sa_http_server_new(&out_server: ptr) -> u32\n"
+     ^ "@f() -> u32:\nL_ENTRY:\n    slot = stack_alloc 8\n"
+     ^ "    so = ptr_add slot, 0\n"
+     ^ "    r = call @sa_http_server_new(&so)\n    return r\n")
+    ("try{await instantiateSaWasm(bytes,{},['cap_net']);"
+     ^ "console.log('linked')}catch(e){console.log(e.message)}")
+    ("sa-wasm: sync http server unavailable in glue default host "
+     ^ "(accept cannot block): sa_http_server_new; "
+     ^ "supply host.sa_http_server_new");
+  check_glue "default host disabled missing loud"
+    ("@extern npm_totalmem() -> u64\n"
+     ^ "@f() -> u64:\nL_ENTRY:\n    r = call @npm_totalmem()\n"
+     ^ "    return r\n")
+    ("try{await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{defaultHost:false});console.log('linked')}"
+     ^ "catch(e){console.log(e.message)}")
+    "sa-wasm: missing host extern: npm_totalmem";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
