@@ -283,7 +283,14 @@ let fst3 (a, _, _) = a
 let structured_funcs = ref 0
 let dispatch_funcs = ref 0
 
-let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
+(* Cluster 19: locals coalescing counters (slots before/after
+   coloring, summed over the module; reported in the
+   sa.controlflow payload, never silent). *)
+let locals_before = ref 0
+let locals_after = ref 0
+
+let emit_func_gen (preassign : (string, int) Hashtbl.t option)
+    (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     (index_of : (string, int) Hashtbl.t)
     (const_addr : (string, int) Hashtbl.t)
     (indirect : bool -> wty option list -> string option ->
@@ -291,7 +298,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                 int * wty list * wty list * bool *
                 Sa_types.prim_type option)
     (table_size : int) (try_table_form : bool)
-    (sg : func_sig) : Buffer.t =
+    (sg : func_sig) : Buffer.t * (string * string * wty * int) list * int =
   let body = Buffer.create 256 in
   (* Cluster 7: locals keyed by (name, width) -- one SA
      register name may be reused at i32 and i64 (census top
@@ -312,7 +319,19 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     match Hashtbl.find_opt locals (slot_key nm w) with
     | Some (i, _) -> i
     | None ->
-        let i = !next_local in incr next_local;
+        (* Cluster 19: with a preassignment (second pass) the
+           index comes from the coloring; activation order is
+           unchanged, so find_slot/last_width semantics are
+           identical to the first pass. *)
+        let i =
+          match preassign with
+          | Some tbl ->
+              (match Hashtbl.find_opt tbl (slot_key nm w) with
+               | Some i -> i
+               | None -> err ("coalesce preassign missing slot "
+                              ^ nm ^ " in " ^ sg.fname))
+          | None -> let i = !next_local in incr next_local; i
+        in
         Hashtbl.replace locals (slot_key nm w) (i, w); i
   in
   let find_slot nm w = Hashtbl.find_opt locals (slot_key nm w) in
@@ -338,9 +357,10 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     | Const_ref _ | Text_lit _ -> Sa_types.Ptr
     | Float_lit _ -> Sa_types.F64
     | Imm _ | Imm_u _ -> Sa_types.I64 in
-  List.iter (fun p -> ignore (declare p.pname (wty_of_prim_exn sg.fname p.pty));
-                      set_prim p.pname p.pty) sg.params;
-  let n_params = !next_local in
+  let n_params =
+    List.fold_left (fun acc p ->
+      let i = declare p.pname (wty_of_prim_exn sg.fname p.pty) in
+      set_prim p.pname p.pty; max acc (i + 1)) 0 sg.params in
   let type_of_reg nm =
     match Hashtbl.find_opt last_width nm with
     | Some w when find_slot nm w <> None -> w
@@ -629,7 +649,8 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         if h < t && t <= s && not (in_loop bi lp)
         then structured_ok := false) loops) ts) succ;
   let structured = !structured_ok in
-  if structured then incr structured_funcs else incr dispatch_funcs;
+  if preassign = None then
+    (if structured then incr structured_funcs else incr dispatch_funcs);
   (* forward targets needing a block construct *)
   let fwd_targets =
     let acc = ref [] in
@@ -1584,9 +1605,15 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     Buffer.add_char body '\x00';
     Buffer.add_char body '\x0b'
   end;
+  (* dedup by index: coalesced slots share one declaration *)
   let extra =
     Hashtbl.fold (fun _ (i, w) acc -> if i >= n_params then (i, w) :: acc else acc)
-      locals [] |> List.sort compare |> List.map snd
+      locals [] |> List.sort compare
+    |> List.fold_left (fun acc (i, w) ->
+         match acc with
+         | (j, _) :: _ when j = i -> acc
+         | _ -> (i, w) :: acc) []
+    |> List.rev |> List.map snd
   in
   let groups =
     List.fold_left (fun acc w ->
@@ -1597,7 +1624,257 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
   let out = Buffer.create (Buffer.length body + 16) in
   vec out groups (fun buf (c, w) -> uleb buf c; Buffer.add_char buf (wty_byte w));
   Buffer.add_buffer out body;
-  out
+  let snapshot =
+    Hashtbl.fold (fun key (i, w) acc ->
+      let nm = String.sub key 0 (String.index key '\x00') in
+      (key, nm, w, i) :: acc) locals []
+  in
+  (out, snapshot, n_params)
+
+(* Cluster 19: locals coalescing / slot reuse.  First pass
+   emits with one local per (name, width) slot; name-level
+   backward liveness over the block CFG (uses/defs from the
+   IR bodies) then graph-colors same-wty slots whose names
+   are never simultaneously live, and a second pass emits
+   with the colored indices.  Params keep their ABI indices;
+   scratch/status slots (names containing '$': $pc, $base_tmp,
+   dst$status, ...) are pinned -- their reads/writes are
+   emitter-internal and not in the IR operand sets.  A name
+   read before any definition is live-in, so coloring never
+   merges it with a slot defined before that read.
+   SA_WASM_NO_COALESCE=1 forces the single-pass form (A/B). *)
+let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
+    (index_of : (string, int) Hashtbl.t)
+    (const_addr : (string, int) Hashtbl.t)
+    (indirect : bool -> wty option list -> string option ->
+                string option ->
+                int * wty list * wty list * bool *
+                Sa_types.prim_type option)
+    (table_size : int) (try_table_form : bool)
+    (sg : func_sig) : Buffer.t =
+  let (out1, slots, n_params) =
+    emit_func_gen None m sigs index_of const_addr indirect
+      table_size try_table_form sg in
+  locals_before := !locals_before + List.length slots;
+  if Sys.getenv_opt "SA_WASM_NO_COALESCE" <> None then begin
+    locals_after := !locals_after + List.length slots; out1
+  end else begin
+    (* split blocks exactly as the emitter does *)
+    let stop = snd (func_range m sg) in
+    let blocks_r : body list list ref = ref [] in
+    let cur : body list ref = ref [] in
+    let label_block : (string, int) Hashtbl.t = Hashtbl.create 16 in
+    let flush () =
+      blocks_r := List.rev !cur :: !blocks_r; cur := [] in
+    for i = sg.entry to stop - 1 do
+      let b = m.insts.(i).body in
+      (match b with
+       | Label nm ->
+           if !cur <> [] then flush ();
+           Hashtbl.replace label_block nm (List.length !blocks_r)
+       | _ -> ());
+      cur := b :: !cur;
+      if is_terminator b then flush ()
+    done;
+    if !cur <> [] then flush ();
+    let blocks = Array.of_list (List.rev !blocks_r) in
+    let nblocks = Array.length blocks in
+    let block_of nm =
+      match Hashtbl.find_opt label_block nm with
+      | Some i -> i | None -> -1 in
+    let succ = Array.make nblocks [] in
+    Array.iteri (fun bi insts ->
+      let term =
+        List.fold_left (fun acc inst ->
+          if is_terminator inst then Some inst else acc) None insts in
+      succ.(bi) <- (match term with
+        | Some (Jmp t) -> [ block_of t ]
+        | Some (Br { then_label; else_label; _ }) ->
+            [ block_of then_label; block_of else_label ]
+        | Some (Br_null { null_label; notnull_label; _ }) ->
+            [ block_of null_label; block_of notnull_label ]
+        | Some _ -> []
+        | None -> if bi + 1 < nblocks then [ bi + 1 ] else [])
+      |> List.filter (fun t -> t >= 0)) blocks;
+    (* uses/defs per instruction, name level *)
+    let uses_defs (b : body) : string list * string list =
+      let v = function Reg r -> [ r ] | _ -> [] in
+      let vo = function Some x -> v x | None -> [] in
+      let args l = List.concat_map (fun a -> v a.aval) l in
+      match b with
+      | Alloc { dst; size; _ } -> (v size, [ dst ])
+      | Load { dst; base; _ } -> ([ base ], [ dst ])
+      | Store { base; value; _ } -> (base :: v value, [])
+      | Atomic_load { dst; base; _ } -> ([ base ], [ dst ])
+      | Atomic_store { base; value; _ } -> (base :: v value, [])
+      | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
+          (base :: v expected @ v new_value,
+           dst :: (match ok with Some o -> [ o ] | None -> []))
+      | Atomic_rmw { dst; base; value; _ } -> (base :: v value, [ dst ])
+      | Fence _ -> ([], [])
+      | Borrow { dst; src; _ } -> ([ src ], [ dst ])
+      | Move_inst r | Release r -> ([ r ], [])
+      | Assign { dst; src } -> (v src, [ dst ])
+      | Op { dst; a; b; c; _ } -> (v a @ vo b @ vo c, [ dst ])
+      | Ptr_add { dst; base; off } -> (base :: v off, [ dst ])
+      | Jmp _ -> ([], [])
+      | Br { cond; _ } -> ([ cond ], [])
+      | Br_null { reg; _ } -> ([ reg ], [])
+      | Call { dst; args = a; _ } ->
+          (args a, match dst with Some d -> [ d ] | None -> [])
+      | Call_indirect { dst; fn; args = a; _ } ->
+          (v fn @ args a, match dst with Some d -> [ d ] | None -> [])
+      | Try_op { dst; src } -> ([ src ], [ dst ])
+      | Try_bare r -> ([ r ], [])
+      | Early_return -> ([], [])
+      | Panic x -> (v x, [])
+      | Panic_msg { code; msg; len } -> (v code @ vo msg @ vo len, [])
+      | Return x -> (vo x, [])
+      | Raw_cast { dst; src } -> ([ src ], [ dst ])
+      | Assume_safe { dst; src } -> ([ src ], [ dst ])
+      | Assume_borrow { dst; src; _ } -> ([ src ], [ dst ])
+      | Assume_cap _ | Assert_cap _ | Register_contract _ -> ([], [])
+      | Assume_pred { reg; bound; _ } -> (reg :: v bound, [])
+      | Assert_pred { reg; bound; _ } -> (reg :: v bound, [])
+      | Handle_fails _ -> ([], [])
+      | Transfer { container; value_reg } -> ([ container; value_reg ], [])
+      | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+          (v dst @ v src @ v n, [])
+      | Memset { dst; val_byte; n } -> (v dst @ v val_byte @ v n, [])
+      | Va_op { operands; _ } -> (operands, [])
+      | Rdtsc dst -> ([], [ dst ])
+      | Label _ | Native _ -> ([], [])
+    in
+    (* backward liveness at block granularity with in-block
+       replay for interference: live_out[bi], then walk the
+       block backwards; at each def, the defined name
+       interferes with everything live after the instruction
+       (copy source excluded for Assign/Borrow-like moves). *)
+    let block_use = Array.make nblocks [] in
+    let block_def = Array.make nblocks [] in
+    Array.iteri (fun bi insts ->
+      let defined = ref [] in
+      List.iter (fun inst ->
+        let (u, d) = uses_defs inst in
+        List.iter (fun x ->
+          if not (List.mem x !defined)
+             && not (List.mem x block_use.(bi))
+          then block_use.(bi) <- x :: block_use.(bi)) u;
+        List.iter (fun x ->
+          if not (List.mem x !defined) then defined := x :: !defined) d)
+        insts;
+      block_def.(bi) <- !defined) blocks;
+    let live_in = Array.make nblocks [] in
+    let live_out = Array.make nblocks [] in
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      for bi = nblocks - 1 downto 0 do
+        let out =
+          List.fold_left (fun acc t ->
+            List.fold_left (fun acc x ->
+              if List.mem x acc then acc else x :: acc) acc live_in.(t))
+            [] succ.(bi) in
+        let inn =
+          List.fold_left (fun acc x ->
+            if List.mem x acc then acc else x :: acc)
+            block_use.(bi)
+            (List.filter (fun x -> not (List.mem x block_def.(bi))) out) in
+        if out <> live_out.(bi) || inn <> live_in.(bi) then begin
+          live_out.(bi) <- out; live_in.(bi) <- inn; changed := true
+        end
+      done
+    done;
+    let interfere : (string, string list) Hashtbl.t =
+      Hashtbl.create 64 in
+    let add_interf a b =
+      if a <> b then begin
+        let add x y =
+          let cur = match Hashtbl.find_opt interfere x with
+            | Some l -> l | None -> [] in
+          if not (List.mem y cur) then
+            Hashtbl.replace interfere x (y :: cur) in
+        add a b; add b a
+      end in
+    Array.iteri (fun bi insts ->
+      let live = ref live_out.(bi) in
+      List.iter (fun inst ->
+        let (u, d) = uses_defs inst in
+        let copy_src =
+          match inst with
+          | Assign { src = Reg r; _ } -> Some r
+          | Borrow { src; _ } | Raw_cast { src; _ }
+          | Assume_safe { src; _ } | Assume_borrow { src; _ }
+          | Try_op { src; _ } -> Some src
+          | _ -> None in
+        List.iter (fun dst ->
+          List.iter (fun x ->
+            if Some x <> copy_src then add_interf dst x) !live) d;
+        live := List.filter (fun x -> not (List.mem x d)) !live;
+        List.iter (fun x ->
+          if not (List.mem x !live) then live := x :: !live) u)
+        (List.rev insts);
+      (* names live-in together at block entry interfere *)
+      List.iter (fun a -> List.iter (add_interf a) !live) !live)
+      blocks;
+    (* coloring: params and '$' slots pinned at their index;
+       other slots greedy by descending interference degree,
+       same-wty classes colored independently *)
+    let pinned (nm, i) =
+      i < n_params || String.contains nm '$' in
+    let preassign : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    (* final indices are contiguous from n_params: params keep
+       ABI indices, every other class (pinned slots are their
+       own class) gets a fresh sequential index *)
+    let next_idx = ref n_params in
+    let fresh_idx () =
+      let i = !next_idx in incr next_idx; i in
+    List.iter (fun (key, nm, _w, i) ->
+      if pinned (nm, i) then
+        Hashtbl.replace preassign key
+          (if i < n_params then i else fresh_idx ())) slots;
+    let degree nm =
+      match Hashtbl.find_opt interfere nm with
+      | Some l -> List.length l | None -> 0 in
+    let rest =
+      List.filter (fun (_key, nm, _w, i) -> not (pinned (nm, i))) slots
+      |> List.sort (fun (_, a, _, _) (_, b, _, _) ->
+           compare (degree b) (degree a)) in
+    (* color classes: (wty, index, member names) *)
+    let classes : (wty * int * string list) list ref = ref [] in
+    List.iter (fun (key, nm, w, _i) ->
+      let bad = match Hashtbl.find_opt interfere nm with
+        | Some l -> l | None -> [] in
+      let rec pick = function
+        | [] -> None
+        | (w', i, members) :: _ when w' = w
+            && not (List.exists (fun m -> List.mem m bad) members) ->
+            Some i
+        | _ :: tl -> pick tl in
+      let idx =
+        match pick !classes with
+        | Some i -> i
+        | None -> fresh_idx () in
+      classes :=
+        (match List.find_opt (fun (w', i, _) -> w' = w && i = idx)
+                 !classes with
+         | Some _ ->
+             List.map (fun (w', i, members) ->
+               if w' = w && i = idx then (w', i, nm :: members)
+               else (w', i, members)) !classes
+         | None -> (w, idx, [ nm ]) :: !classes);
+      Hashtbl.replace preassign key idx) rest;
+    let distinct =
+      Hashtbl.fold (fun _ i acc ->
+        if List.mem i acc then acc else i :: acc) preassign [] in
+    locals_after := !locals_after + List.length distinct;
+    if List.length distinct >= List.length slots then out1
+    else
+      let (out2, _, _) =
+        emit_func_gen (Some preassign) m sigs index_of const_addr
+          indirect table_size try_table_form sg in
+      out2
+  end
 
 (* Extern capability imports (cluster 3b; classification
    extended cluster 13).  Capability mask aligned with
@@ -6030,6 +6307,8 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
     (m0 : module_) : string =
   let cf_structured0 = !structured_funcs in
   let cf_dispatch0 = !dispatch_funcs in
+  let cf_locals_before0 = !locals_before in
+  let cf_locals_after0 = !locals_after in
   let prepared = prepare stage m0 in
   let m = prepared.pmodule in
   let defined = defined_of m in
@@ -6420,9 +6699,12 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
   let payload = Buffer.create 64 in
   name payload "sa.controlflow";
   Buffer.add_string payload
-    (Printf.sprintf "structured_funcs=%d dispatch_funcs=%d\n"
+    (Printf.sprintf
+       "structured_funcs=%d dispatch_funcs=%d locals=%d>%d\n"
        (!structured_funcs - cf_structured0)
-       (!dispatch_funcs - cf_dispatch0));
+       (!dispatch_funcs - cf_dispatch0)
+       (!locals_before - cf_locals_before0)
+       (!locals_after - cf_locals_after0));
   section out 0 payload;
   if Sys.getenv_opt "SA_WASM_STRUCTURED_STATS" <> None then
     Printf.eprintf "sa-wasm controlflow structured=%d dispatch=%d\n%!"

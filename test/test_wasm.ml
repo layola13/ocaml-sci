@@ -2290,5 +2290,33 @@ L_DONE:
     "console.log(e.main())" "42";
   check_cf "irreducible counted dispatch" irreducible_src
     "structured_funcs=0 dispatch_funcs=1";
+  (* Cluster 19: locals coalescing -- disjoint-lifetime temps
+     share one slot (counted in sa.controlflow), simultaneously
+     live names never merge. *)
+  let chain_src = {|
+@main() -> i32:
+L_ENTRY:
+    a = add 20, 22
+    b = add a, 0
+    c = add b, 0
+    r = add c, 0
+    return r
+|} in
+  check_run "coalesce disjoint temps run" chain_src
+    "console.log(e.main())" "42";
+  check_cf "coalesce disjoint temps counted" chain_src
+    "locals=4>1";
+  let live2_src = {|
+@main() -> i32:
+L_ENTRY:
+    a = add 20, 0
+    b = add 22, 0
+    r = add a, b
+    return r
+|} in
+  check_run "coalesce live pair run" live2_src
+    "console.log(e.main())" "42";
+  check_cf "coalesce live pair counted" live2_src
+    "locals=3>2";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
