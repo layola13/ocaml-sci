@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=124
+counts: entries=23 candidates=0 tombstones=18 change_log=125
 layers: A=24 B=12 C=5
-registry_sha256: 66936dd5eb1bdf8577f5faa3f4d5fab2bcb7ee63b4a61ec7ae095f4de2041725
+registry_sha256: a659dfd5e04cecaa5edac3e3743a059d7f6e6773e0ad4508833702375a924420
 
 ## entries
 
@@ -3700,6 +3700,16 @@ registry_sha256: 66936dd5eb1bdf8577f5faa3f4d5fab2bcb7ee63b4a61ec7ae095f4de204172
   "note": "emit_c源侧逐定义拆大字面量段(muse98703裁②逐定义拆span,段84入账d9b28b5 suite2353后派段85;①*_present helper族扩登记不做,刀五删文本解析不做):probe先行:全域91个大字面量1498232B(46个>=2000B计1470206B,最大unicode235554B/shared190818B/yaml98647B等*_present族),一刀全域diff过大,做bounded第一增量need_*六族全覆盖;六族字面量68139B按逐定义拆成180片(registry100/frame17/stage16/out21/checked17/fast9,命名片152含条件变体,无名片28 pp/类型/注释,尾空白并入末片),每片独立字面量著于源码,emit_family_pieces发射时登记每片span(fp_start/fp_stop/fp_core_stop)+族前空白前缀fs_ws_prefix,拼接与原字面量逐字节同;源侧span口径:首片以fs_ws_prefix向前延(空白归属随首片),末片以core_stop截尾空白(归下一chunk),pp片尾换行属本片;对账span_covered/exact/ws_diff/mismatch/missing+from_family/fallback,REPORT span_*只读字段;先checkpoint shadow双跑(默认span不动,标unproven,probe证据与期望入提交信息)十一形span_covered/exact1274/1274+语料38095/38095(=族对齐全集,占细条目94606的40.3%),ws_diff/mismatch/missing全0,字节与基线逐份同,零差才切默认;切后族对齐条目verdict unit span/细条目span/发射段读源侧片登记(span_from_family38095语料口径,fallback0),带逐条目守卫:源侧span与文本chunk span不逐字节等(ws_diff/mismatch/无片)则该条目回退chunk span并计数,不静默错剪(pin合成missing/ws-diff形证fallback,exact形证from_family);分账不冒认:fine_anchored62955(66.5%)/fine_derived31651不变,span源侧覆盖另计38095(40.3%);族外56511条细条目元数据+引用+span仍分类器派生,全域其余大字面量(*_present helper族等约143万B)span切分仍文本法,刀五障碍缩小未消失;逃生独立不变:SA_EMIT_C_BLOCKLIST=0回文本shrink+文本constpool(十一形四模式md5合基线),SA_EMIT_C_CONSTPOOL=0只关池,SA_EMIT_C_SHRINK=0池归属查全文本细登记+族对齐,cp候选10456/fine10456/coarse0/gap0/入池53/替换267不变;等价证据:改前基线d9b28b5现读复核十一形四模式合段84 final(默认427630)+语料1452份md5合段84 final,shadow/切后/HEAD final十一形四模式44份与语料363例四模式1452份md5逐份同基线,REPORT只读不影响字节;pin blocklist85 7名净增7 suite2360/0/0分段定版(A1921=450x3+571,B426,尾13,非full;A1-A3/B/尾日志md5与段84同,A4含新pin全ok;过程:A2首跑core_http_client_ws FAIL449/1串行复跑450/0定抖动,首跑日志保留披露,运行环境重启致A3首跑中断后串行补跑定版);478默认扫首扫match344/timeout11,抖动例29755ec96b串行5s口径复跑interp/build-c/cc/C四步rc0输出等定版match345/mismatch0/timeout10静默0未解释0;entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log123->124;残差与下一刀二选一待muse裁:①逐族扩*_present helper族(声明+对齐+引用表+逐定义拆片同法,覆盖56511条未覆盖细条目)或②续拆其余大字面量span(unicode/shared/yaml等单字面量逐定义拆,直攻span派生面字节数);片维护纪律:need_*片增删定义须同步族声明/引用表/片切分,否则span_mismatch/missing与对齐计数先报且守卫回退;ambig不作体积宣称,constpool净省0.018%量级不宣称收益,生成C字节与二进制体积口径分开",
   "ruling_relay": 98703,
   "segment": "blocklist85-family-span",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "-",
+  "note": "emit_c续拆其余大字面量span段(muse98753裁②续拆大字面量span,段85入账472c88f suite2360后派段86;①*_present helper族扩登记不做,刀五删文本解析不做):probe先行(.tmp/blocklist86/probe86.py):段85后余42个>=2000B大字面量计1407428B,按大小/族排序unicode235554B/15片occ1,shared190818B/539片occ32,yaml98647B occ0,http_client87209B occ10,toml59044B/cookie56736B/json50522B/regex45491B occ0等;一刀全域diff过大,选bounded增量core6594B/25片occ101+probe27654B/45片occ21+string38513B/104片occ14=72761B/174片(段85的68139B量级略大),三者语料均有出现shadow非空转,pp片仅1/174,预期语料piece条目约4926,残差大字面量1334667B仍派生;沿段85同法逐定义拆片(命名/无名片皆登记,尾空白并入末片,拼接逐字节同),新增独立piece_group登记(pg_name/pg_start/pg_stop/pg_pieces/pg_ws_prefix,emit_pieces发射时登记片span,与emit_family_pieces共享记录逻辑),不扩family登记:piece-group条目定义名/判定/引用仍分类器派生,只span源侧化;shadow对账沿段85字段并新增span_piece_covered/span_from_source/span_piece_from_source:先checkpoint shadow双跑(默认span不动piece_cut=false,标unproven,probe证据/选择理由/预期/残差入提交信息)十一形span_covered/exact1374/1374(piece100=core25片x4形)+语料43021/43021(piece4926与probe预期逐条合),ws_diff/mismatch/missing/fallback全0,字节与基线逐份同,零差才切默认;切后piece-group条目verdict unit span/细条目span/发射段读源侧片登记(span_from_source43021=span_covered语料口径,span_piece_from_source4926,span_from_family38095不变,fallback0),带逐条目exact守卫:源侧span与文本chunk span不逐字节等(ws_diff/mismatch/无片)则回退chunk span并计数,不静默错剪(pin合成missing/ws-diff形证fallback,exact形证piece_from_source);覆盖率分账:span_covered38095/94606(40.3%)->43021/94606(45.5%),未覆盖51585条;fine_anchored62955(66.5%)/fine_derived31651不变(锚定口径不含span),fam_aligned38095/fam_uncovered56511/ref_*读数全不变,piece-group条目名/判定/引用仍派生不冒认;逃生独立不变:SA_EMIT_C_BLOCKLIST=0回文本法(十一形四模式md5合基线),SA_EMIT_C_CONSTPOOL=0只关池,SA_EMIT_C_SHRINK=0池归属查全文本细登记+族对齐,cp候选10456/fine10456/coarse0/gap0/入池53/替换267不变,cp六向差0/cp_byte_eq全真;等价证据:改前基线472c88f现读复核十一形四模式合段85 final(默认427630)+语料1452份md5合段85 final,shadow/切后/HEAD final十一形四模式44份与语料363例四模式1452份md5逐份同基线(总量逃生32383311/shrink_only17618702/pool_only32378749/默认17615524),REPORT只读不影响字节;pin blocklist86 7名净增7 suite2367/0/0分段定版(A1928=450x3+578,B426,尾13,非full;A1-A3/B/尾日志md5与段85同,A4含新pin全ok;过程:外层timeout杀A4首跑并留门控变体在树,还原pin版串行补跑A4 578/0,tail构建首跑ocamlopt I/O error /tmp tmpfs满,TMPDIR改.tmp/blocklist86/tmpdir后串行复跑13/0日志md5合段85);478默认扫首扫match344/timeout11,抖动例29755ec96b串行5s口径复跑interp/build-c/cc/C四步rc0输出等定版match345/mismatch0/timeout10静默0未解释0;entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log124->125;残差与下一刀二选一待muse裁:①逐族扩*_present helper族登记(声明+对齐+引用表,覆盖fam_uncovered56511条名/判定/引用)或②续拆其余大字面量span(余1334667B,shared190818B/539片occ32预期约17248条为最大单增量,unicode235554B仅15片occ1性价比低,yaml/toml/cookie/json/regex语料occ0 shadow空转须配pin程序);片维护纪律:core/probe/string片增删定义须同步片切分,否则span_mismatch/missing计数先报且守卫回退;ambig不作体积宣称,constpool净省0.018%量级不宣称收益,生成C字节与二进制体积口径分开",
+  "ruling_relay": 98753,
+  "segment": "blocklist86-piece-span",
   "type": "改"
 }
 ```
