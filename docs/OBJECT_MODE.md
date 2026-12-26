@@ -228,6 +228,30 @@ GPU kernel——仍导出 `sa_f_<name>` + 裸名别名。跨 crate
 定义方的普通函数，链接期 undefined symbol 响亮失败，
 不再静默错绑。两个 crate 显式导出同名 `@export` 仍是
 multiple definition 响亮冲突（用户 ABI 冲突，非静默）。
+## framed 后端对接（B 路，2026-12-26）
+
+`sla build --framed [--framed-backend EXE]`（opt-in，默认关；
+后端亦可由 `SLA_FRAMED_BACKEND` 指定，不猜路径）：前端逐
+unit 编 SA（内存），以帧
+`SAUNIT1 <sa_version> <crate_len> <name_len> <src_len>` +
+`<crate><name><src>` 管道喂 BEAR framed 后端
+（`build-obj-stdin --framed -o -`），回帧
+`SAOBJ1 <sa_version> <crate_len> <name_len> <obj_len> <fallback>`
+逐 unit 核版本/crate/name，不符响亮拒绝不消费。适用
+`--emit obj`（任意 unit 数）与多 unit exe（runtime 单元仍
+进程内合成）；单 unit exe、`--emit sa/asm`、`--debug` 拒绝。
+
+B 路定版：crate 字段放**前端派生好的 namespace 本身**
+（与 `build-sla --object` 同一 `crate_namespace_of_path`
+派生，如 `alpha_146fb623`），后端**原样用作 namespace、
+不再 hash/转义**，符号形 `sa_f_<len><namespace>_<name>`
+与进程内 object 路径逐字一致；weak/main/@export 等保留
+规则亦须与进程内一致，字节等价门以此为准。后端
+verbatim 分支合入并过等价门前，framed 保持 opt-in、
+进程内为默认。`sla build --emit obj` 进程内路径同批对齐：
+object unit 按路径派生 namespace mangling（此前裸名），
+与 `build-sla --object` 一致。
+
 ## 整机链接（AZ，2026-12-24）
 
 274 crate 冷编出 .o 后整机链接此前未证，两个缺口：

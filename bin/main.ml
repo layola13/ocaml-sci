@@ -56,6 +56,13 @@ let usage =
   \  build [file.sla|dir|config.toml]... [-o out] [--jobs N]\n\
   \        [--cold|--defcache] [--emit exe|obj|asm|sa] [--out-dir DIR]\n\
   \        [--dump-sa] [--keep-asm] [--strip|--debug]\n\
+  \        [--framed [--framed-backend EXE]]  opt-in: pipe SA units\n\
+  \                        framed (SAUNIT1, crate=derived namespace,\n\
+  \                        B route) to a BEAR framed backend\n\
+  \                        (build-obj-stdin --framed); default off,\n\
+  \                        backend from --framed-backend or\n\
+  \                        SLA_FRAMED_BACKEND; --emit obj or\n\
+  \                        multi-unit exe only, not --debug\n\
   \        sla build: single .sla, multi-unit, or project\n\
   \        (no arg / dir / config.toml: config.toml upward\n\
   \         [sa.mod|sla.toml compat], entry src/main.sla,\n\
@@ -208,6 +215,14 @@ let split_options args =
         value_opts := ("out-dir", v) :: !value_opts; go rest
     | "--crate" :: v :: rest ->
         value_opts := ("crate", v) :: !value_opts; go rest
+    | "--framed-backend" :: v :: rest ->
+        value_opts := ("framed-backend", v) :: !value_opts; go rest
+    | x :: rest
+      when String.length x > 17 && String.sub x 0 17 = "--framed-backend=" ->
+        value_opts :=
+          ("framed-backend", String.sub x 17 (String.length x - 17))
+          :: !value_opts;
+        go rest
     | x :: rest when String.length x > 8 && String.sub x 0 8 = "--crate=" ->
         value_opts := ("crate", String.sub x 8 (String.length x - 8)) :: !value_opts;
         go rest
@@ -219,6 +234,7 @@ let split_options args =
     | x :: rest when String.length x > 7 && String.sub x 0 7 = "--emit=" ->
         value_opts := ("emit", String.sub x 7 (String.length x - 7)) :: !value_opts;
         go rest
+    | "--framed" :: rest -> flags := "framed" :: !flags; go rest
     | "--keep-sa" :: rest -> flags := "keep-sa" :: !flags; go rest
     | "--dump-sa" :: rest -> flags := "dump-sa" :: !flags; go rest
     | "--debug" :: rest -> flags := "debug" :: !flags; go rest
@@ -1807,7 +1823,7 @@ let build_asm_to_obj ~debug ~label asm dest =
           label rj.Obj_encode.rj_bucket rj.Obj_encode.rj_why;
         (build_run ~stdin_text:asm [| "as"; "-o"; dest; "-" |], true)
 
-let build_compile_unit ?(debug_sa_dir = None) mode path =
+let build_compile_unit ?(debug_sa_dir = None) ?crate_namespace mode path =
   (* (code, sa_text, asm_text).  SA stays in memory
      (load_source) in release and --debug alike (user
      2026-12-25); a .sa file is written only by the explicit
@@ -1832,7 +1848,9 @@ let build_compile_unit ?(debug_sa_dir = None) mode path =
           Compile.load_path sa_path
     in
     let _gas = Compile.verify m in
-    let asm = Emit_asm.emit_asm ~link:Emit_asm.Static ~mode m in
+    let asm =
+      Emit_asm.emit_asm ~link:Emit_asm.Static ~mode ?crate_namespace m
+    in
     (0, sa, asm)
   with
   | Sla_error.Error (span, msg) ->
@@ -1848,6 +1866,228 @@ let build_compile_unit ?(debug_sa_dir = None) mode path =
   | Sys_error msg ->
       Printf.eprintf "error: build %s: %s\n%!" path msg;
       (1, "", "")
+
+(* Framed backend client (BEAR alignment, B route agreed
+   2026-12-26): [sla build --framed] pipes each unit's SA text
+   to a BEAR framed backend process
+   ([build-obj-stdin --framed -o -]) as
+   [SAUNIT1 <sa_version> <crate_len> <name_len> <src_len>\n
+    <crate><name><src>] where the crate field carries the
+   frontend-derived crate namespace
+   ([Emit_asm.crate_namespace_of_path], the exact namespace
+   build-sla --object mangles with) and the backend uses it
+   verbatim as the namespace -- it must not hash it again.
+   Replies are [SAOBJ1 <sa_version> <crate_len> <name_len>
+   <obj_len> <fallback>\n<crate><name><obj>]; version, crate
+   and name are verified per unit and any mismatch refuses
+   loudly (never consume a foreign stream).  sa_version is
+   the SA protocol stamp [sa=<version>+epoch1]; its epoch is
+   the framed protocol generation, not the cache epoch.
+   Opt-in only (default off): the in-process path stays the
+   default until the backend verbatim-namespace branch is
+   merged and byte-equivalence with build-sla --object is
+   proven; the backend binary comes from --framed-backend
+   or SLA_FRAMED_BACKEND, never guessed.  Units are sent in
+   small chunks (one backend process per chunk) so neither
+   direction can deadlock on pipe capacity and peak memory
+   stays bounded on large batches. *)
+let framed_sa_version = "sa=" ^ Compiler_version.version ^ "+epoch1"
+
+let framed_run_chunk backend units =
+  (* units: (crate, name, sa) list.  Returns
+     (code, (crate, name, obj, fallback) list). *)
+  let stream = Buffer.create 65536 in
+  List.iter
+    (fun (crate, name, sa) ->
+       Buffer.add_string stream
+         (Printf.sprintf "SAUNIT1 %s %d %d %d\n" framed_sa_version
+            (String.length crate) (String.length name)
+            (String.length sa));
+       Buffer.add_string stream crate;
+       Buffer.add_string stream name;
+       Buffer.add_string stream sa)
+    units;
+  let payload = Buffer.contents stream in
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  let (in_rd, in_wr) = Unix.pipe () in
+  let (out_rd, out_wr) = Unix.pipe () in
+  match Unix.fork () with
+  | 0 ->
+      (try
+         Unix.close in_wr;
+         Unix.close out_rd;
+         Unix.dup2 in_rd Unix.stdin;
+         Unix.dup2 out_wr Unix.stdout;
+         Unix.close in_rd;
+         Unix.close out_wr;
+         Unix.execvp backend
+           [| backend; "build-obj-stdin"; "--framed"; "-o"; "-" |]
+       with _ -> Unix._exit 127)
+  | pid ->
+      Unix.close in_rd;
+      Unix.close out_wr;
+      let writer =
+        match Unix.fork () with
+        | 0 ->
+            Unix.close out_rd;
+            let bytes = Bytes.of_string payload in
+            let len = Bytes.length bytes in
+            let rec write_all off =
+              if off < len then
+                match Unix.write in_wr bytes off (len - off) with
+                | n -> write_all (off + n)
+                | exception Unix.Unix_error (Unix.EINTR, _, _) ->
+                    write_all off
+                | exception Unix.Unix_error (Unix.EPIPE, _, _) -> ()
+            in
+            write_all 0;
+            (try Unix.close in_wr with _ -> ());
+            Unix._exit 0
+        | wpid -> wpid
+      in
+      Unix.close in_wr;
+      let buf = Buffer.create 65536 in
+      let chunk = Bytes.create 65536 in
+      (try
+         while true do
+           let n = Unix.read out_rd chunk 0 65536 in
+           if n = 0 then raise Exit;
+           Buffer.add_subbytes buf chunk 0 n
+         done
+       with Exit | Unix.Unix_error _ -> ());
+      (try Unix.close out_rd with _ -> ());
+      let (_, status) = Unix.waitpid [] pid in
+      (try ignore (Unix.waitpid [] writer) with _ -> ());
+      let code =
+        match status with Unix.WEXITED n -> n | _ -> 1
+      in
+      if code <> 0 then (code, [])
+      else begin
+        let data = Buffer.contents buf in
+        let total = String.length data in
+        let pos = ref 0 in
+        let objs = ref [] in
+        let bad msg =
+          Printf.eprintf "error: build --framed: %s\n%!" msg;
+          raise Exit
+        in
+        (try
+           while !pos < total do
+             let nl =
+               match String.index_from_opt data !pos '\n' with
+               | Some i -> i
+               | None -> bad "truncated SAOBJ1 header"
+             in
+             let header = String.sub data !pos (nl - !pos) in
+             (match String.split_on_char ' ' header with
+              | [ "SAOBJ1"; ver; cl; nl2; ol; fb ] ->
+                  if ver <> framed_sa_version then
+                    bad
+                      (Printf.sprintf
+                         "SA version mismatch: backend replied %s, frontend sent %s; refusing stream"
+                         ver framed_sa_version);
+                  let cl = int_of_string cl
+                  and nl2 = int_of_string nl2
+                  and ol = int_of_string ol
+                  and fb = int_of_string fb in
+                  let start = nl + 1 in
+                  if cl < 0 || nl2 < 0 || ol < 0
+                     || start + cl + nl2 + ol > total
+                  then bad "truncated SAOBJ1 frame";
+                  let crate = String.sub data start cl in
+                  let name = String.sub data (start + cl) nl2 in
+                  let obj = String.sub data (start + cl + nl2) ol in
+                  objs := (crate, name, obj, fb) :: !objs;
+                  pos := start + cl + nl2 + ol
+              | _ -> bad ("bad SAOBJ1 header: " ^ header))
+           done;
+           (0, List.rev !objs)
+         with
+         | Exit -> (1, [])
+         | Failure _ -> (1, []))
+      end
+
+let build_framed_objs backend units =
+  (* Frontend-compile each unit to SA (in memory), derive its
+     crate namespace from the entry path (B route: the
+     namespace itself travels in the crate field), and pipe
+     framed chunks to the backend.  Returns
+     (code, (path, sa, obj, fallback) list) in unit order;
+     code <> 0 on the first failure, loudly. *)
+  let compiled = ref [] in
+  let failure = ref 0 in
+  List.iter
+    (fun path ->
+       if !failure = 0 then
+         try
+           let src = read_file path in
+           let sa = Sla_frontend.compile_to_sa ~filename:path src in
+           let crate = Emit_asm.crate_namespace_of_path path in
+           let name =
+             Filename.basename (replace_sla_extension path ".sa")
+           in
+           compiled := (path, crate, name, sa) :: !compiled
+         with
+         | Sla_error.Error (span, msg) ->
+             Printf.eprintf "%s\n%!"
+               (Sla_error.format ~filename:path (span, msg));
+             failure := 2
+         | Trap.Trap_exn r ->
+             Printf.eprintf "%s: " path;
+             print_trap r;
+             failure := 1
+         | Sys_error msg ->
+             Printf.eprintf "error: build %s: %s\n%!" path msg;
+             failure := 1)
+    units;
+  if !failure <> 0 then (!failure, [])
+  else begin
+    let compiled = List.rev !compiled in
+    let rec chunks acc cur cur_bytes = function
+      | [] -> List.rev (if cur = [] then acc else List.rev cur :: acc)
+      | ((_, _, _, sa) as u) :: rest ->
+          let n = String.length sa in
+          if cur <> [] && cur_bytes + n > 4194304 then
+            chunks (List.rev cur :: acc) [ u ] n rest
+          else chunks acc (u :: cur) (cur_bytes + n) rest
+    in
+    let results = ref [] in
+    let code = ref 0 in
+    List.iter
+      (fun chunk ->
+         if !code = 0 then begin
+           let frames =
+             List.map (fun (_, crate, name, sa) -> (crate, name, sa)) chunk
+           in
+           let (rc, objs) = framed_run_chunk backend frames in
+           if rc <> 0 then begin
+             Printf.eprintf
+               "error: build --framed: backend %s exited %d\n%!"
+               backend rc;
+             code := rc
+           end
+           else if List.length objs <> List.length chunk then begin
+             Printf.eprintf
+               "error: build --framed: backend replied %d objects for %d units\n%!"
+               (List.length objs) (List.length chunk);
+             code := 1
+           end
+           else
+             List.iter2
+               (fun (path, crate, name, sa) (rcrate, rname, obj, fb) ->
+                  if rcrate <> crate || rname <> name then begin
+                    Printf.eprintf
+                      "error: build --framed: reply identity mismatch for %s (crate %s/%s name %s/%s)\n%!"
+                      path rcrate crate rname name;
+                    code := 1
+                  end
+                  else results := (path, sa, obj, fb) :: !results)
+               chunk objs
+         end)
+      (chunks [] [] 0 compiled);
+    (!code, List.rev !results)
+  end
+
 
 let build_builtin_set =
   lazy
@@ -2240,6 +2480,38 @@ let do_build opts flags pos =
       "error: build --debug (config.toml) and --strip are exclusive\n%!";
     exit 2
   end;
+  (* Framed backend (opt-in, default off; B route): only the
+     object-producing shapes route through it -- --emit obj
+     (any unit count) and multi-unit exe.  Single-unit exe
+     stays whole-mode in-process, --emit sa/asm never frame,
+     and --debug needs the external assembler for DWARF. *)
+  let framed_backend =
+    if not (List.mem "framed" flags) then None
+    else begin
+      if debug then begin
+        Printf.eprintf
+          "error: build --framed and --debug are exclusive\n%!";
+        exit 2
+      end;
+      (match emit with
+       | `Obj -> ()
+       | `Exe when List.length units > 1 -> ()
+       | _ ->
+           Printf.eprintf
+             "error: build --framed requires --emit obj or multi-unit exe\n%!";
+           exit 2);
+      match
+        (match opt_value opts "framed-backend" with
+         | Some _ as v -> v
+         | None -> Sys.getenv_opt "SLA_FRAMED_BACKEND")
+      with
+      | Some exe when exe <> "" -> Some exe
+      | _ ->
+          Printf.eprintf
+            "error: build --framed requires --framed-backend EXE or SLA_FRAMED_BACKEND (BEAR framed backend binary)\n%!";
+          exit 2
+    end
+  in
   if List.mem out units then begin
     Printf.eprintf "error: build: output would overwrite input %s\n%!" out;
     exit 2
@@ -2318,10 +2590,32 @@ let do_build opts flags pos =
                  else Filename.concat (Sys.getcwd ()) (build_stem path ^ ".o"))
       in
       let failures = ref 0 in
+      (match framed_backend with
+       | Some backend ->
+           let (code, results) = build_framed_objs backend units in
+           if code <> 0 then failures := 1
+           else
+             List.iter
+               (fun (path, sa, obj, fb) ->
+                  write_kept path sa "";
+                  let dest = dest_of path in
+                  build_mkdir_p (Filename.dirname dest);
+                  write_file dest obj;
+                  Printf.eprintf "[build] %s (framed fallback=%d)\n%!"
+                    dest fb)
+               results
+       | None ->
       List.iter
         (fun path ->
+           (* Object units are crate units: mangle with the
+              path-derived namespace exactly as build-sla
+              --object does (and as the framed B route sends
+              in the crate field), so same-named helpers in
+              different crates link together. *)
            let (code, sa, asm) =
-             build_compile_unit ~debug_sa_dir Emit_asm.Object path
+             build_compile_unit ~debug_sa_dir
+               ~crate_namespace:(Emit_asm.crate_namespace_of_path path)
+               Emit_asm.Object path
            in
            if code <> 0 then incr failures
            else begin
@@ -2334,7 +2628,7 @@ let do_build opts flags pos =
              if acode <> 0 then incr failures
              else Printf.eprintf "[build] %s\n%!" dest
            end)
-        units;
+        units);
       if !failures > 0 then 1 else 0
   | `Exe ->
       let tmp_dir =
@@ -2374,6 +2668,38 @@ let do_build opts flags pos =
       in
       let jobs = batch_jobs opts units in
       let results =
+        match framed_backend with
+        | Some backend ->
+            (* Framed multi-unit exe: SA units pipe to the
+               backend (crate field = derived namespace, B
+               route); objects land in the temp dir, the
+               runtime unit is still synthesized in-process
+               from undefined builtins scanned off the SA
+               text (over-declaring is harmless).  Sequential
+               frontend compile: bounded memory, chunked
+               backend processes. *)
+            let (code, framed) = build_framed_objs backend units in
+            if code <> 0 then
+              List.mapi
+                (fun i _ ->
+                   (code,
+                    Filename.concat tmp_dir
+                      (Printf.sprintf "unit%d.o" i),
+                    0, 0, [], 0))
+                units
+            else
+              List.mapi
+                (fun i (path, sa, obj, fb) ->
+                   let dest =
+                     Filename.concat tmp_dir
+                       (Printf.sprintf "unit%d.o" i)
+                   in
+                   write_kept path sa "";
+                   write_file dest obj;
+                   (0, dest, String.length sa, 0,
+                    build_undefined_builtins sa, fb))
+                framed
+        | None ->
         if single || jobs <= 1 then
           List.mapi (fun i p -> unit_to_obj i p) units
         else begin

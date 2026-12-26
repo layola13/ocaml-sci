@@ -26,7 +26,7 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 29 (* zig-copy face4 async/go/Chan/select
+let cache_epoch = 30 (* framed B route (2026-12-26): sla build --framed opt-in client (crate field = derived namespace) + --emit obj in-process crate mangling aligning build-sla --object; epoch 29 was zig-copy face4 async/go/Chan/select
    (2026-12-26): go/supervised spawn, blocking Chan<T>,
    select, tuple types/destructuring and the frontend
    go/Chan runtime change accept/reject surface and
