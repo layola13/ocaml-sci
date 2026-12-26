@@ -157,6 +157,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
 - hello 探针（负偏移块头 + 上述 extern 集）在 Node 无 host 供给
   跑通，入 test_wasm（`ocaml hello default host node`）。
 
+### GC 预留 profile + 大程序编译缩放（cluster 28）
+
+- **预留是已提交内存**：wasm 线性内存无 PROT_NONE 虚拟预留，
+  `mmap` 匿名形成功即 bump + `memory.grow` 真占页（64MiB 预留
+  实测 pages 1→1025）。前端 wasm profile 必须把 OCaml GC 预留
+  缩到预算内，host 不伪造未提交基址。
+- **profile 口径**：emit 期 `SA_WASM_GC_RESERVE_MIB=<1..960>`
+  （默认 512）封顶内建运行时单次匿名 mmap；签名不符落默认
+  host 的形由 glue `options.gcReserveMiB` 同口径封顶。
+  超限返 `MAP_FAILED(-1)`；非法 env 值 build 响亮报错。
+  `api.memoryPages()` / `api.gcReserveMiB()` 可读回。
+- **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
+  源码/计数不在手，披露）：修复前 build-wasm >240s 未完
+  （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
+  coalesce 超线性）；修复后（SCC 顺序 dedup、批量独立内联
+  + body 上限 256、线性 rebuild、coalesce 槽上限 128）
+  build 中位 1.67s、wasm 226698B、glue 8106B，Node rc=42
+  instantiate 1.47ms / run 10.55ms，Chrome 159 真机 rc=42
+  （virtual-time 下 instantiate 读数失真，披露）。
+
 OPFS / IndexedDB 评估（未落地，成文）：两者皆异步 API（OPFS
 `getFileHandle/createWritable`、IndexedDB 事务），同步 extern 面接不上；
 可行形是 async 预载——启动时把工作集载入内存 FS、写时脏标记、退出/定时

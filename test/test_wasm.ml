@@ -2071,7 +2071,7 @@ L_ENTRY:
 |} in
   report "glue slim no-extern drops default host"
     (* 6015 at cluster 27: exitCode() api line added *)
-    (String.length g0 < 6200
+    (String.length g0 < 6400
      && not (glue_has g0 "saDefaultHost")
      && not (glue_has g0 "saSha256")
      && glue_has g0 "defaultHostExterns = []")
@@ -3334,5 +3334,46 @@ L_ENTRY:
      ^ "+','+pending+','+confirmed.deleted.join('|')"
      ^ "+','+dir._map.has('b.txt'))")
     "true,true,true,a-v2,new.txt,new,b.txt,b.txt,false";
+  (* Cluster 28: GC reserve profile.  Canonical mmap is the
+     builtin runtime face; emit-time SA_WASM_GC_RESERVE_MIB
+     caps it (checked in evidence with a 1MiB profile).
+     Here: a 64MiB PROT_NONE-style reserve (prot=0) succeeds
+     as committed zeroed linear memory, tail write/read works,
+     memoryPages reports the grown size, and the glue option
+     gcReserveMiB is readable.  Over-cap (8GiB) stays
+     MAP_FAILED -- never a fake reserve base. *)
+  check_glue "gc reserve profile 64mib"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern mprotect(&addr: ptr, len: u64, prot: i32) -> i32
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    bad = slt p, 0
+    br bad -> L_NO, L_OK
+L_OK:
+    tail = add p, 67108856
+    store tail+0, 4242 as i64
+    v = load tail+0 as i64
+    z = load p+0 as i64
+    huge = call @mmap(0, 8589934592, 0, 34, -1, 0)
+    ok1 = eq v, 4242
+    ok2 = eq z, 0
+    ok3 = eq huge, -1
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    ok = eq sum, 3
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{gcReserveMiB:128});"
+     ^ "const rc=api.instance.exports.main();"
+     ^ "console.log(rc+','+api.gcReserveMiB()+','"
+     ^ "+(api.memoryPages()>=1024))")
+    "42,128,true";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

@@ -163,7 +163,18 @@
    runs in Node host-free), authorized-FS hardening
    (memory-only overlay + revoke/clear, preload caps +
    exclusions, dirty-only flush + conflict detection +
-   delete semantics).  See docs/WASM.md. *)
+   delete semantics).  See docs/WASM.md.
+   Cluster 28: large-program compile scaling (batch
+   single-use inline of independent candidates, linear
+   rebuild, dedup refinement stops at singleton/stable
+   partition) + GC reserve profile -- SA_WASM_GC_RESERVE_MIB
+   (emit time, default 512, range 1..960) caps a single
+   anonymous mmap in the builtin runtime; glue option
+   gcReserveMiB caps the deviating-signature host face.
+   A reserve is committed linear memory (wasm has no
+   PROT_NONE virtual reserve), so the profile is the
+   frontend's promise to shrink OCaml GC reservations to
+   fit; over-cap returns MAP_FAILED, never a fake base. *)
 
 open Syntax
 
@@ -2238,7 +2249,18 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     emit_func_gen None m sigs index_of const_addr indirect
       table_size try_table_form sg in
   locals_before := !locals_before + List.length slots;
-  if Sys.getenv_opt "SA_WASM_NO_COALESCE" <> None then begin
+  (* cluster 28: coalesce cost is superlinear in slot count
+     (list-set liveness/interference); skip it for large
+     functions (SA_WASM_COALESCE_MAX_SLOTS, default 128) --
+     on the 54571-line shape it cost ~90% of build time for
+     no volume win.  Small functions keep cluster 19. *)
+  let coalesce_max =
+    match Sys.getenv_opt "SA_WASM_COALESCE_MAX_SLOTS" with
+    | Some v -> (match int_of_string_opt v with
+        | Some n -> n | None -> 128)
+    | None -> 128 in
+  if Sys.getenv_opt "SA_WASM_NO_COALESCE" <> None
+     || List.length slots > coalesce_max then begin
     locals_after := !locals_after + List.length slots; out1
   end else begin
     (* split blocks exactly as the emitter does *)
@@ -2576,14 +2598,21 @@ let body_insts m sg =
   List.init (hi - lo) (fun i -> m.insts.(lo + i))
 
 let rebuild m (items : (func_sig * instruction list) list) consts =
-  let insts = ref [] in
+  (* linear: rev-append per body (cluster 28; the old
+     [!insts @ body] was O(functions * instructions) and
+     dominated shrink on large programs) *)
+  let insts_rev = ref [] in
+  let count = ref 0 in
   let sigs =
     List.map (fun (sg, body) ->
-        let entry = List.length !insts in
-        if has_body sg then insts := !insts @ body;
+        let entry = !count in
+        if has_body sg then begin
+          insts_rev := List.rev_append body !insts_rev;
+          count := !count + List.length body
+        end;
         { sg with entry }) items
   in
-  { sigs; consts; insts = Array.of_list !insts }
+  { sigs; consts; insts = Array.of_list (List.rev !insts_rev) }
   |> fun m' -> ignore m; m'
 
 let items_of m =
@@ -5239,7 +5268,16 @@ let inject_thread_runtime (m : module_) : module_ =
       | None -> false in
     List.exists (is_form Sa_types.I32) targets
     && not (List.exists (is_form Sa_types.I64) targets) in
-  let runtime_src =
+  let gc_reserve_cap =
+    match Sys.getenv_opt "SA_WASM_GC_RESERVE_MIB" with
+    | None -> 536870912
+    | Some v ->
+        (match int_of_string_opt v with
+         | Some mib when mib >= 1 && mib <= 960 -> mib * 1048576
+         | _ -> raise (Emit_error
+             ("SA_WASM_GC_RESERVE_MIB=" ^ v
+              ^ " unknown (want 1..960)"))) in
+  let runtime_src0 =
     if not entry_i32 then thread_runtime_src
     else begin
       let needle = "result = call_indirect entry(arg) : (ptr) -> i64" in
@@ -5255,6 +5293,21 @@ let inject_thread_runtime (m : module_) : module_ =
         end else begin
           Buffer.add_char buf thread_runtime_src.[!i]; incr i
         end
+      done;
+      Buffer.contents buf
+    end in
+  let runtime_src =
+    if gc_reserve_cap = 536870912 then runtime_src0
+    else begin
+      let needle = "ugt len, 536870912" in
+      let repl = "ugt len, " ^ string_of_int gc_reserve_cap in
+      let buf = Buffer.create (String.length runtime_src0) in
+      let n = String.length needle and len = String.length runtime_src0 in
+      let i = ref 0 in
+      while !i < len do
+        if !i + n <= len && String.sub runtime_src0 !i n = needle
+        then begin Buffer.add_string buf repl; i := !i + n end
+        else begin Buffer.add_char buf runtime_src0.[!i]; incr i end
       done;
       Buffer.contents buf
     end in
@@ -5488,35 +5541,143 @@ let shrink_dedup (p : prepared) : prepared =
         (List.map (fun inst -> inst_key inst.body) (body_insts m sg))
   in
   let classes = Hashtbl.create 16 in
-  List.iter (fun sg -> Hashtbl.replace classes sg.fname 0) defined;
   let class_of name =
     match Hashtbl.find_opt classes name with Some i -> i | None -> -1 in
-  let rec refine rounds =
-    if rounds <= 0 then ()
-    else begin
-      let key_ids = Hashtbl.create 16 in
-      let next = Hashtbl.create 16 in
-      List.iter (fun sg ->
+  (* Cluster 28: SCC-ordered partition refinement.  The old
+     global refine ran one round per call-chain level
+     (O(functions^2) body keys on a 54571-line program).
+     Acyclic SCCs are keyed once, callees first (exact);
+     only cyclic SCCs refine internally. *)
+  let defined_set = Hashtbl.create 16 in
+  List.iter (fun sg -> Hashtbl.replace defined_set sg.fname sg) defined;
+  let callees_of sg =
+    let acc = ref [] in
+    List.iter (fun inst ->
+        match inst.body with
+        | Call { func; _ } when Hashtbl.mem defined_set func ->
+            if not (List.mem func !acc) then acc := func :: !acc
+        | _ -> ()) (body_insts m sg);
+    !acc in
+  let edges = Hashtbl.create 16 in
+  let redges = Hashtbl.create 16 in
+  List.iter (fun sg ->
+      let cs = callees_of sg in
+      Hashtbl.replace edges sg.fname cs;
+      List.iter (fun c ->
+          let prev = match Hashtbl.find_opt redges c with
+            | Some l -> l | None -> [] in
+          Hashtbl.replace redges c (sg.fname :: prev)) cs) defined;
+  (* Kosaraju pass 1: iterative DFS finishing order *)
+  let visited = Hashtbl.create 16 in
+  let finish = ref [] in
+  List.iter (fun sg ->
+      if not (Hashtbl.mem visited sg.fname) then begin
+        let stack = ref [ (sg.fname, false) ] in
+        while !stack <> [] do
+          let (name, expanded) = List.hd !stack in
+          stack := List.tl !stack;
+          if expanded then finish := name :: !finish
+          else if not (Hashtbl.mem visited name) then begin
+            Hashtbl.replace visited name ();
+            stack := (name, true) :: !stack;
+            List.iter (fun c ->
+                if not (Hashtbl.mem visited c)
+                then stack := (c, false) :: !stack)
+              (match Hashtbl.find_opt edges name with
+               | Some l -> l | None -> [])
+          end
+        done
+      end) defined;
+  (* pass 2 on reversed graph; components come out caller-first,
+     so process the list reversed (callees first) *)
+  let assigned = Hashtbl.create 16 in
+  let components = ref [] in
+  List.iter (fun name ->
+      if not (Hashtbl.mem assigned name) then begin
+        let comp = ref [] in
+        let stack = ref [ name ] in
+        Hashtbl.replace assigned name ();
+        while !stack <> [] do
+          let n = List.hd !stack in
+          stack := List.tl !stack;
+          comp := n :: !comp;
+          List.iter (fun c ->
+              if not (Hashtbl.mem assigned c) then begin
+                Hashtbl.replace assigned c ();
+                stack := c :: !stack
+              end)
+            (match Hashtbl.find_opt redges n with
+             | Some l -> l | None -> [])
+        done;
+        components := !comp :: !components
+      end) !finish;
+  let key_ids = Hashtbl.create 16 in
+  let global_id key =
+    match Hashtbl.find_opt key_ids key with
+    | Some i -> i
+    | None ->
+        let i = Hashtbl.length key_ids in
+        Hashtbl.replace key_ids key i; i in
+  List.iter (fun comp ->
+      match comp with
+      | [ name ]
+        when not (List.mem name
+                    (match Hashtbl.find_opt edges name with
+                     | Some l -> l | None -> [])) ->
+          let sg = Hashtbl.find defined_set name in
           let key =
             if eligible sg then body_key class_of sg
-            else "unique:" ^ sg.fname in
-          let id =
-            match Hashtbl.find_opt key_ids key with
-            | Some i -> i
-            | None ->
-                let i = Hashtbl.length key_ids in
-                Hashtbl.replace key_ids key i; i
-          in
-          Hashtbl.replace next sg.fname id) defined;
-      let changed =
-        List.exists (fun sg -> class_of sg.fname <> Hashtbl.find next sg.fname)
-          defined in
-      Hashtbl.clear classes;
-      Hashtbl.iter (Hashtbl.replace classes) next;
-      if changed then refine (rounds - 1)
-    end
-  in
-  refine (List.length defined + 2);
+            else "unique:" ^ name in
+          Hashtbl.replace classes name (global_id key)
+      | _ ->
+          (* cyclic SCC: refine internally, external callee
+             classes are already final *)
+          let members =
+            List.map (Hashtbl.find defined_set) comp in
+          List.iter (fun sg -> Hashtbl.replace classes sg.fname 0)
+            members;
+          let rec refine rounds prev_count =
+            if rounds > 0 then begin
+              let local_ids = Hashtbl.create 16 in
+              let next = Hashtbl.create 16 in
+              List.iter (fun sg ->
+                  let key =
+                    if eligible sg then body_key class_of sg
+                    else "unique:" ^ sg.fname in
+                  let id =
+                    match Hashtbl.find_opt local_ids key with
+                    | Some i -> i
+                    | None ->
+                        let i = Hashtbl.length local_ids in
+                        Hashtbl.replace local_ids key i; i in
+                  Hashtbl.replace next sg.fname id) members;
+              let changed =
+                List.exists (fun sg ->
+                    class_of sg.fname
+                    <> Hashtbl.find next sg.fname) members in
+              List.iter (fun sg ->
+                  Hashtbl.replace classes sg.fname
+                    (Hashtbl.find next sg.fname)) members;
+              let count = Hashtbl.length local_ids in
+              if changed && count <> prev_count
+                 && count < List.length members
+              then refine (rounds - 1) count
+            end in
+          refine (List.length members + 2) (-1);
+          (* lift local ids into the global id space *)
+          let lift = Hashtbl.create 16 in
+          List.iter (fun sg ->
+              let local = class_of sg.fname in
+              let gid =
+                match Hashtbl.find_opt lift local with
+                | Some i -> i
+                | None ->
+                    let i = Hashtbl.length key_ids in
+                    Hashtbl.replace key_ids
+                      ("scc:" ^ sg.fname) i;
+                    Hashtbl.replace lift local i; i in
+              Hashtbl.replace classes sg.fname gid) members)
+    !components;
   (* canonical per class: export target first, then earliest *)
   let export_targets =
     List.fold_left (fun acc (_, t) ->
@@ -5594,13 +5755,15 @@ let shrink_inline (p : prepared) : prepared =
         List.fold_left (fun acc (_, t) ->
             if List.mem t acc then acc else t :: acc) [] p.pexports in
       let call_sites = Hashtbl.create 16 in
+      let call_owners = Hashtbl.create 16 in
       List.iter (fun sg ->
           List.iter (fun inst ->
               match inst.body with
               | Call { func; _ } ->
                   let n = match Hashtbl.find_opt call_sites func with
                     | Some n -> n | None -> 0 in
-                  Hashtbl.replace call_sites func (n + 1)
+                  Hashtbl.replace call_sites func (n + 1);
+                  Hashtbl.replace call_owners func sg.fname
               | _ -> ()) (body_insts m sg)) defined;
       let i64_family = function
         | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr
@@ -5625,11 +5788,14 @@ let shrink_inline (p : prepared) : prepared =
       (* a call site whose arity disagrees with the callee
          signature cannot be expanded by param assignment *)
       let bad_arity = Hashtbl.create 16 in
+      let sig_by_name = Hashtbl.create 16 in
+      List.iter (fun sg -> Hashtbl.replace sig_by_name sg.fname sg)
+        m.sigs;
       List.iter (fun sg ->
           List.iter (fun inst ->
               match inst.body with
               | Call { func; args; _ } ->
-                  (match List.find_opt (fun c -> c.fname = func) m.sigs with
+                  (match Hashtbl.find_opt sig_by_name func with
                    | Some callee
                      when List.length args <> List.length callee.params ->
                        Hashtbl.replace bad_arity func ()
@@ -5653,11 +5819,44 @@ let shrink_inline (p : prepared) : prepared =
       let sites_of sg =
         match Hashtbl.find_opt call_sites sg.fname with
         | Some n -> n | None -> 0 in
+      (* cluster 28: batch independent single-use candidates
+         in one round (callee not a caller of another selected
+         candidate and caller not itself selected, so expanded
+         bodies never reference a removed function).  One
+         candidate per round made shrink O(functions * module)
+         on large programs (54571-line shape). *)
+      (* cluster 28: single-use inline body cap (default 256
+         instructions, SA_WASM_INLINE_MAX_BODY): uncapped
+         chain inlining builds one giant function whose
+         emit/coalesce cost is superlinear and whose browser
+         compile/stack profile is worse than the call it
+         removed.  Small callees keep the cluster-4 win. *)
+      let inline_max_body = env_int "SA_WASM_INLINE_MAX_BODY" 256 in
+      let singles =
+        List.filter (fun sg -> eligible sg && sites_of sg = 1
+                               && body_size sg <= inline_max_body)
+          defined in
+      let batch =
+        let selected = Hashtbl.create 16 in
+        let callers = Hashtbl.create 16 in
+        List.filter (fun sg ->
+            let owner = Hashtbl.find_opt call_owners sg.fname in
+            let ok =
+              not (Hashtbl.mem callers sg.fname)
+              && (match owner with
+                  | Some o -> not (Hashtbl.mem selected o)
+                  | None -> false) in
+            if ok then begin
+              Hashtbl.replace selected sg.fname ();
+              (match owner with
+               | Some o -> Hashtbl.replace callers o ()
+               | None -> ())
+            end;
+            ok) singles in
       let candidate =
-        match List.find_opt (fun sg -> eligible sg && sites_of sg = 1)
-                defined with
-        | Some _ as single -> single
-        | None ->
+        match batch with
+        | _ :: _ -> Some batch
+        | [] ->
             if no_multi then None
             else
               (* multi-use: smallest estimated growth first,
@@ -5674,12 +5873,15 @@ let shrink_inline (p : prepared) : prepared =
                 List.filter (fun sg -> growth sg <= multi_growth) multi in
               (match List.sort (fun a b -> compare (growth a) (growth b))
                        multi with
-               | sg :: _ -> Some sg
+               | sg :: _ -> Some [ sg ]
                | [] -> None)
       in
       match candidate with
       | None -> p
-      | Some callee ->
+      | Some callees ->
+          let callee_by_name = Hashtbl.create 16 in
+          List.iter (fun sg ->
+              Hashtbl.replace callee_by_name sg.fname sg) callees;
           (* unique per expansion round and per call site:
              multi-use inline expands the same body (labels
              included) at several sites in one caller *)
@@ -5783,7 +5985,9 @@ let shrink_inline (p : prepared) : prepared =
           let inline_at caller_body =
             List.concat_map (fun inst ->
                 match inst.body with
-                | Call { dst; func; args } when func = callee.fname ->
+                | Call { dst; func; args }
+                    when Hashtbl.mem callee_by_name func ->
+                    let callee = Hashtbl.find callee_by_name func in
                     incr site;
                     prefix :=
                       "$inl" ^ string_of_int rounds ^ "_"
@@ -5813,7 +6017,8 @@ let shrink_inline (p : prepared) : prepared =
           in
           let items =
             List.filter_map (fun (sg, body) ->
-                if sg.fname = callee.fname && has_body sg then None
+                if Hashtbl.mem callee_by_name sg.fname && has_body sg
+                then None
                 else if has_body sg && sg.fkind <> Test_func then
                   Some (sg, inline_at body)
                 else Some (sg, body)) (items_of m)
@@ -7765,7 +7970,9 @@ function saDefaultHost(ctx) {
         const [addr, len, prot, flags, fd] = args;
         const n = Number(len);
         if (Number(addr) !== 0 || Number(fd) !== -1
-            || !(n > 0) || n > 536870912) {
+            || !(n > 0)
+            || n > Math.min(960, Math.max(1,
+                 Number(opts.gcReserveMiB) || 512)) * 1048576) {
           ctx.lastError = "sa-wasm: mmap fixed-addr/" +
             "file-backed unsupported in default host";
           return -1n;
@@ -8821,6 +9028,13 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsClearAuthorized() { if (!ctx.fsClearAuthorized) throw new Error("sa-wasm: fsClearAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsClearAuthorized(); },
     websocketSent() { return ctx.websocketSent || []; },
     exitCode() { return ctx.exitCode ?? null; },
+    memoryPages() {
+      return instance.exports.memory.buffer.byteLength / 65536;
+    },
+    gcReserveMiB() {
+      return Math.min(960, Math.max(1,
+        Number(options.gcReserveMiB) || 512));
+    },
 %s  };
 }
 |} (cap_arr required) (String.concat "," entries)
