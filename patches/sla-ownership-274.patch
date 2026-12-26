@@ -3627,3 +3627,144 @@ diff --git a/crates/wellknown/src/wellknown.sla b/crates/wellknown/src/wellknown
          } else {
              out.push(fields[i]);
          };
+diff --git a/crates/pty/src/pty.sla b/crates/pty/src/pty.sla
+index d812909..e88bdbf 100644
+--- a/crates/pty/src/pty.sla
++++ b/crates/pty/src/pty.sla
+@@ -2681,7 +2681,7 @@ fn pt_poll_on_data(w: &PtWorld, ctx: PtPollCtx, start: i64, end_: i64, data: Str
+     return pp_terminal_on_data(w, ctx.terminal, start, end_, data);
+ }
+ 
+-fn pt_poll_on_exit(w: &PtWorld, ctx: PtPollCtx, code: i64) -> PtRes {
++fn pt_poll_on_exit(w: &PtWorld, ctx: PtPollCtx, code: i64, cursor: i64) -> PtRes {
+     if ctx.kind == 0 {
+         if ctx.cb_exit >= 0 {
+             pt_cb_log(w, ctx.cb_exit, pt_cat3(pt_lit("exit:"), pt_i64s(code), pt_lit("")));
+@@ -2692,7 +2692,7 @@ fn pt_poll_on_exit(w: &PtWorld, ctx: PtPollCtx, code: i64) -> PtRes {
+     if ctx.kind == 1 {
+         return pt_session_on_exit(w, ctx.reg, ctx.session, code);
+     };
+-    return pp_terminal_on_exit(w, ctx.preg, ctx.terminal, code);
++    return pp_terminal_on_exit(w, ctx.preg, ctx.terminal, code, cursor);
+ }
+ 
+ fn pt_rt_pend_push(w: &PtWorld, rt: i64, chunk: Str) {
+@@ -2804,7 +2804,7 @@ fn pt_poll_proc(w: &PtWorld, proc: &PtProc, ctx: PtPollCtx) -> PtRes {
+     if w.e2[0].a1b[0].proc.rts[proc.rt].reaped_external {
+         if proc.eof {
+             proc.exit_code = Some(0);
+-            return pt_poll_on_exit(w, ctx, 0);
++            return pt_poll_on_exit(w, ctx, 0, proc.cursor);
+         };
+         return pt_res_ok();
+     };
+@@ -2816,7 +2816,7 @@ fn pt_poll_proc(w: &PtWorld, proc: &PtProc, ctx: PtPollCtx) -> PtRes {
+             let r: PtRes = pt_poll_drain(w, proc, ctx);
+             if !r.ok { return r; };
+         };
+-        return pt_poll_on_exit(w, ctx, code);
++        return pt_poll_on_exit(w, ctx, code, proc.cursor);
+     };
+     if w.e2[0].a1b[0].proc.rts[proc.rt].state == 2 {
+         let code: i64 = pt_i63(128 + w.e2[0].a1b[0].proc.rts[proc.rt].signal);
+@@ -2826,7 +2826,7 @@ fn pt_poll_proc(w: &PtWorld, proc: &PtProc, ctx: PtPollCtx) -> PtRes {
+             let r: PtRes = pt_poll_drain(w, proc, ctx);
+             if !r.ok { return r; };
+         };
+-        return pt_poll_on_exit(w, ctx, code);
++        return pt_poll_on_exit(w, ctx, code, proc.cursor);
+     };
+     return pt_res_ok();
+ }
+@@ -4453,10 +4453,10 @@ fn pp_terminal_on_data(w: &PtWorld, terminal: i64, start: i64, end_: i64, data:
+     return pt_res_ok();
+ }
+ 
+-fn pp_terminal_on_exit(w: &PtWorld, preg: i64, terminal: i64, code: i64) -> PtRes {
++fn pp_terminal_on_exit(w: &PtWorld, preg: i64, terminal: i64, code: i64, cursor: i64) -> PtRes {
+     w.e4[0].a2c[0].pers1b.terminals[terminal].exited_at = Some(pt_now_ms(w));
+     w.e4[0].a2c[0].pers1b.terminals[terminal].exit_notified = true;
+-    pp_emit(w, terminal, pp_event_exited(Some(code), w.e4[0].a2c[0].pers1b.terminals[terminal].proc.cursor));
++    pp_emit(w, terminal, pp_event_exited(Some(code), cursor));
+     return pt_res_ok();
+ }
+ 
+diff --git a/crates/config_watch/tests/probe_aggvec.sla b/crates/config_watch/tests/probe_aggvec.sla
+index 8587cca..10afb79 100644
+--- a/crates/config_watch/tests/probe_aggvec.sla
++++ b/crates/config_watch/tests/probe_aggvec.sla
+@@ -81,7 +81,7 @@ fn probe2() -> void {
+     list.push(str_cat(str_from_string("opencode"), str_from_string(".json")));
+     list.push(str_cat(str_from_string(".ag"), str_from_string("ents")));
+     list.push(str_cat(str_from_string(".cla"), str_from_string("ude")));
+-    show(str_from_string("cw-sort"), cw_sort_strs(list));
++    show(str_from_string("cw-sort"), cw_sort_strs(&list));
+ }
+ 
+ fn probe3() -> void {
+diff --git a/crates/formatter/tests/formatter_harness.sla b/crates/formatter/tests/formatter_harness.sla
+index 81c15cc..a0ce591 100644
+--- a/crates/formatter/tests/formatter_harness.sla
++++ b/crates/formatter/tests/formatter_harness.sla
+@@ -56,7 +56,9 @@ fn print_registry(w: &FmWorld, svc: &FmService, label: Str) {
+         row.push(hs("] env=["));
+         row.push(env_str(&f.environment));
+         row.push(hs("] cmd="));
+-        let resolved: FmCmdRes = fm_command(w, svc, f);
++        let formatter_id: i64 = f.id;
++        let probe_snapshot: FmProbe = fm_copy_probe(&f.probe);
++        let resolved: FmCmdRes = fm_command(w, svc, formatter_id, &probe_snapshot);
+         row.push(cmd_str(&resolved));
+         line(row);
+         i = i + 1;
+@@ -109,7 +111,9 @@ fn print_cmd(w: &FmWorld, svc: &FmService, label: Str, name: Str) {
+     parts.push(name);
+     parts.push(hs(" = "));
+     if found >= 0 {
+-        let resolved: FmCmdRes = fm_command(w, svc, &svc.formatters[found]);
++        let formatter_id: i64 = svc.formatters[found].id;
++        let probe_snapshot: FmProbe = fm_copy_probe(&svc.formatters[found].probe);
++        let resolved: FmCmdRes = fm_command(w, svc, formatter_id, &probe_snapshot);
+         parts.push(cmd_str(&resolved));
+     } else {
+         parts.push(hs("absent"));
+diff --git a/crates/session_store/tests/session_store_harness.sla b/crates/session_store/tests/session_store_harness.sla
+index 254fbe8..873df9d 100644
+--- a/crates/session_store/tests/session_store_harness.sla
++++ b/crates/session_store/tests/session_store_harness.sla
+@@ -270,7 +270,8 @@ fn make_meta1() -> Vec<SsMetaField> {
+ fn make_perm1() -> Str {
+     let perm1: Vec<SsJsonField> = Vec::new();
+     perm1.push(SsJsonField { key: hs("edit"), value: ss_json_bool(true) });
+-    return ss_json_render(ss_json_obj(perm1));
++    let perm_obj: SsJson = ss_json_obj(perm1);
++    return ss_json_render(&perm_obj);
+ }
+ 
+ fn make_args1() -> SsCreateArgs {
+@@ -323,7 +324,8 @@ fn phase_a_create2(w: &SsWorld, a: &SsStore) {
+     args_c2.workspace = None;
+     args_c2.subpath = Some(hs("x"));
+     args_c2.metadata = Some(Vec::new());
+-    args_c2.permissions = Some(ss_json_render(ss_json_null()));
++    let null_json: SsJson = ss_json_null();
++    args_c2.permissions = Some(ss_json_render(&null_json));
+     args_c2.agent = Some(hs("plan"));
+     args_c2.model = Some(SsModel { id: hs("m2"), provider: hs("p2"), variant: Some(hs("fast")) });
+     args_c2.title = Some(hs("Child Two"));
+diff --git a/crates/v1_migration/src/v1_migration.sla b/crates/v1_migration/src/v1_migration.sla
+index d842922..26822e9 100644
+--- a/crates/v1_migration/src/v1_migration.sla
++++ b/crates/v1_migration/src/v1_migration.sla
+@@ -515,7 +515,10 @@ fn vm_bn_decimal_digits(b: &Vec<u32>) -> Str {
+     while !done {
+         let dm: VmDivMod = vm_bn_divmod_small(&work, 1000000000);
+         chunks.push(dm.r);
+-        work = dm.q;
++        // Deep copy: moving dm.q out then dropping dm
++        // frees the buffer work aliases (C14c heap-state
++        // corruption, 2026-12-26 acceptance review).
++        work = vm_bn_copy(&dm.q);
+         if vm_bn_is_zero(&work) { done = true; };
+     }
+     let out: Str = vm_s("");

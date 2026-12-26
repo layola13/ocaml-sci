@@ -26,10 +26,10 @@
 ## 补丁与验证
 
 - 独立补丁：[`patches/sla-ownership-274.patch`](../patches/sla-ownership-274.patch)
-- 原始补丁 SHA-256：`8eddadb3cfbe2797cf054459b8eda06c8b3e883d0f9dfe6b871941bbfee2a3cb`
+- 原始补丁 SHA-256：`8eddadb3cfbe2797cf054459b8eda06c8b3e883d0f9dfe6b871941bbfee2a3cb`（2026-12-26 验收复核后叠加 PTY 退出偏移修正、caller-tests 三处签名修正、v1 C14c 深拷贝 workaround，现 SHA-256：`50e160ccd0d476dc6316236305c9cf871396420719cf18f101a1dc2b23368b58`，163,630 bytes；叠加段在补丁文件尾部，按序应用）
 - 基线快照：`/tmp/sla-cold-baseline-compatible-k80jIh/corpus-pre-continuation-baseline.tar.gz`
 - 基线快照 SHA-256：`fcfc38c27993b0c6859f02bda937154ee4b8c61f173e219ae90229125e9147ba`
-- 修改范围：58 个 `.sla` 文件；补丁文件约 156,923 bytes。没有将 274-unit 构建输出放进补丁。
+- 修改范围：58 个 `.sla` 文件；补丁文件约 163,630 bytes（原 156,923 + 验收叠加）。没有将 274-unit 构建输出放进补丁。
 - 重放核验：将补丁应用到基线后，比较全部 835 个 `.sla` 文件，与当前语料逐文件相同。835 是源码树比对数量，不是编译目标数；本次全量冷编目标为 274 个。
 - 最终冷编：`files=274 jobs=4 direct=274 fallback=0 failures=0 sa_bytes=529068043 asm_bytes=1308996541 out_bytes=341972776 total=142.389s`。
 - 构建日志：`/tmp/sla-cold-baseline-compatible-k80jIh/coldbuild-final-after-pty-acp-274.log`
