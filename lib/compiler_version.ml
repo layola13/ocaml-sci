@@ -26,16 +26,21 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 27 (* face1 parser A batch (2026-12-26): parenthesized/bare-slice types, [inline fn], generic bounds, @import token paths widen the accept surface ([.union] already landed with face6); epoch 26 was Face6 Zig stdlib copy (2026-12-26):
-   Vec::with_capacity / Vec.reserve, HashSet.union,
-   HashMap.keys/values + BTreeMap.keys as values,
-   String.as_bytes/bytes/as_ptr, slice as_ptr,
-   get(k).is_some/is_none and del alias change the
-   accept/reject surface; epoch 25 was face8 cap/extern
-   (proto/def contract, C-unwind, opaque struct);
-   epoch 24 was face7 decl-target materialization;
-   epoch 23 was face5 zig-copy (@check_hook J-5 + @derive
-   spellings); epoch 22 was C14c double-free fix:
+let cache_epoch = 28 (* dyn payload drop (2026-12-26):
+   __BtDyn_ fat-pointer release now calls the generated
+   per-trait drop fn so the inner Rc<Concrete> payload is
+   released instead of leaked, changing emitted SA shape;
+   epoch 27 was face1 parser, epoch 26 was face6 zig stdlib
+   copy, epoch 25 was face8
+   cap/extern; epoch 24 was face7 decl-target materialization
+   (2026-12-26, rebased over face5): [@target-begin] blocks
+   now reduce to the native variant (wasm32 for build-wasm)
+   before parsing, in root and disk imports; accept/reject
+   surface and emitted SA change for marker files, and
+   defcache textual/splice routes refuse marker graphs, so
+   older entries must not false-hit; epoch 23 was face5
+   zig-copy (@check_hook J-5 + @derive spellings); epoch 22
+   was the C14c double-free fix:
    Vec assignment clears the destination buffer word after
    the overwrite release so [vec_copy_into] does not free
    the old root a second time; epoch 21 was cold30: copy_aggregate

@@ -4342,7 +4342,66 @@ let transform_program (prog : program) : program =
                            is_variadic = false; va_name = None;
                            fcaps = None; ffails = None;
                            is_async = false; fpub = false; fno_mangle = false; fspan = dummy })
-                    methods)
+                    methods
+               @ [ (* dyn payload drop (2026-12-26): the fat
+                      pointer's [data] holds the inner
+                      Rc<Concrete> base (into_raw at
+                      construction); without this, dropping the
+                      outer Rc leaked payload + owned fields.
+                      Rebind as Rc<Concrete> and let scope-end
+                      drop release it; unknown tag is a no-op,
+                      matching dispatch fall-through. *)
+                   Func
+                     { fname = "__bt_dyn_" ^ trait ^ "_drop";
+                       ftparams = [];
+                       params =
+                         [ mk_param "__bt_tag" i64_ty;
+                           mk_param "__bt_data" i64_ty ];
+                       ret_ty = i64_ty;
+                       ret_borrow_origin = None;
+                       body =
+                         { stmts =
+                             List.map
+                               (fun (tag, concrete) ->
+                                  stmt
+                                    (Expr_stmt
+                                       (expr
+                                          (If_expr
+                                             ( expr
+                                                 (Binary
+                                                    ( Eq,
+                                                      ident "__bt_tag",
+                                                      int_lit tag )),
+                                               { stmts =
+                                                   [ stmt
+                                                       (Let
+                                                          ( "__bt_o",
+                                                            Some
+                                                              (Rc_ty
+                                                                 ( Rc,
+                                                                   Struct_ty
+                                                                     concrete )),
+                                                            expr
+                                                              (Cast
+                                                                 ( ident
+                                                                     "__bt_data",
+                                                                   Rc_ty
+                                                                     ( Rc,
+                                                                       Struct_ty
+                                                                         concrete ) )) ));
+                                                     stmt
+                                                       (Return
+                                                          (Some
+                                                             (int_lit 0))) ];
+                                                 tail = None },
+                                               None )))))
+                               impls;
+                           tail = Some (int_lit 0) };
+                       is_extern = false; is_proto = false;
+                       is_variadic = false; va_name = None;
+                       fcaps = None; ffails = None;
+                       is_async = false; fpub = false;
+                       fno_mangle = false; fspan = dummy } ])
         ctx.bt_dyn_used
     in
     let bt_mutex_decls =
