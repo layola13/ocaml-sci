@@ -663,6 +663,23 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   webkitGetAsEntry 为 null，目录树以条目形对象+
   真 File 验证，真拖放手势 headless 未证延续）。
   残余：导入不保留 mtime/权限。
+- **混合 items 与同名根目录（cluster 48，lion
+  99225 两点）**：items 逐项判定——有条目走条目
+  树，`webkitGetAsEntry()` 为 null/抛错时回退
+  `getAsFile()`（结果回 `fallbackFiles`，不再因
+  兄弟项有条目而静默漏文件）；文件项两者皆无
+  响亮拒批零导入。同名（折叠）根目录在同一批
+  合并：不相交文件同落一处，结果回
+  `mergedDirectories`；其中重复文件目标仍整批
+  预检拒批零导入。`maxEntries` 计每个条目含
+  目录，`maxDepth` 按 fullPath 段数（根=1 段）。
+  实测 wasm 2610B、主 glue 29059B 不变、chunk
+  85057→**85938B**；test_wasm **244/244**（241
+  不退化 +3）；Chrome 159 真 File/OPFS：
+  main=42 imported=proj/a.txt|loose.txt|proj/b.txt
+  fallback=loose.txt merged=proj aBack=alpha
+  bBack=beta looseBack=loose emptyOk=true
+  unreadErr=true dupErr=true lsProj=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
