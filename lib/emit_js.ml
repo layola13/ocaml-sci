@@ -32371,6 +32371,151 @@ let u8_load_body body =
     end
   end
 
+(* comma-space / break-semi (js50 audit, A/B default off;
+   SA_JS_COMMA_SPACE=1 / SA_JS_BREAK_SEMI=1 enable):
+   js49 left comma-space as a follow-up single item
+   (simulated three口径-negative on the js48 connect),
+   but on the js49 connect (3,767,734 B) code-region
+   [, ] drop (241 sites, all in extern-wrapper calls
+   like [$x(3, C9, 13, -1, true)]) measures raw -241 B /
+   gzip9 -36 B but brotli11 +584 B, so per muse DM98039
+   it stays opt-in.  The js50 structural audit instead
+   found [break;}] -> [break}] (33,670 sites, the
+   fallthrough if-shape [if(c){$p=N;break;}]; dropping
+   the semicolon before [}] is pure ASI) three口径-
+   negative alone: raw -33,670 B / gzip9 -1,890 B /
+   brotli11 -10 B.  Rejected sims: all-[;}] drop
+   brotli11 +72 B, comma+break-semi stack brotli11
+   +344 B, default-semi +362 B, eq0-or0 drop +1,066 B.
+   Safety: strings/comments skipped verbatim; [break]
+   must not be an identifier tail or property; any
+   dynamic identifier surface, template literal, or
+   unclassifiable span aborts and returns body
+   unchanged.  A comma is a punctuator, so [, ] -> [,]
+   never merges tokens. *)
+let comma_space =
+  match Sys.getenv_opt "SA_JS_COMMA_SPACE" with
+  | Some "1" -> true
+  | _ -> false
+
+let break_semi =
+  match Sys.getenv_opt "SA_JS_BREAK_SEMI" with
+  | Some "1" -> true
+  | _ -> false
+
+let comma_break_body body =
+  if not (comma_space || break_semi) then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let skip_string i =
+        let q = body.[!i] in
+        incr i;
+        let closed = ref false in
+        while (not !closed) && !i < n do
+          let d = body.[!i] in
+          incr i;
+          if d = '\\' && !i < n then incr i
+          else if d = q then closed := true
+          else if d = '\n' then abort := true
+        done;
+        if not !closed then abort := true
+      in
+      let skip_comment i =
+        if body.[!i + 1] = '/' then begin
+          while !i < n && body.[!i] <> '\n' do
+            incr i
+          done
+        end
+        else begin
+          i := !i + 2;
+          let closed = ref false in
+          while (not !closed) && !i + 1 < n do
+            if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+              i := !i + 2;
+              closed := true
+            end
+            else incr i
+          done;
+          if not !closed then abort := true
+        end
+      in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if
+          break_semi && c = 'b' && !i + 7 <= n
+          && String.sub body !i 7 = "break;}"
+          && (not (is_ident !prev_sig)) && !prev_sig <> '.'
+        then begin
+          Buffer.add_string out "break}";
+          i := !i + 7;
+          prev_sig := '}'
+        end
+        else if
+          comma_space && c = ',' && !i + 1 < n
+          && body.[!i + 1] = ' '
+        then begin
+          Buffer.add_char out ',';
+          i := !i + 2;
+          prev_sig := ','
+        end
+        else if c = '"' || c = '\'' then begin
+          let start = !i in
+          skip_string i;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          skip_comment i;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort then body else Buffer.contents out
+    end
+  end
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -39754,9 +39899,11 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    u8_load_body
-      (arrow_chain_body
-         (anon_table_body (alias_rename_body (Buffer.contents ctx.out))))
+    comma_break_body
+      (u8_load_body
+         (arrow_chain_body
+            (anon_table_body
+               (alias_rename_body (Buffer.contents ctx.out)))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
