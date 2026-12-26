@@ -32936,7 +32936,10 @@ let bang_paren_body body =
     end
   end
 
-(* refcount-cmp (js60 audit, SA_JS_REFCOUNT_CMP=1):
+(* refcount-cmp (js60 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 both modes;
+   SA_JS_REFCOUNT_CMP=0 disables):
    the exact refcount-decrement shape
    [v=$Lk(p);v=$d(v,1);$Sk(p,v);if(!(v<=0))] (1,459
    sites on connect) -> [if(v>0)].  Only this shape:
@@ -32956,8 +32959,8 @@ let bang_paren_body body =
    text shape). *)
 let refcount_cmp =
   match Sys.getenv_opt "SA_JS_REFCOUNT_CMP" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let refcount_cmp_body body =
   if not refcount_cmp then body
