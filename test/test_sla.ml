@@ -4511,6 +4511,28 @@ let test_unit19 () =
      if len(b.xs) != 2 { return 2; }; \
      if b.xs[1] != 6 { return 3; }; return 7; }"
     7;
+  expect_run "vec assign from field in loop no double free c14c"
+    "struct Dm { q: Vec<u32>, r: u32 } \
+     fn make(n: i64) -> Dm { let q: Vec<u32> = Vec::new(); \
+     let i: i64 = 0; \
+     while i < n { q.push(1000 + (i as u32)); i = i + 1; } \
+     return Dm { q: q, r: 7 }; } \
+     fn main() -> i32 { let round: i64 = 0; \
+     while round < 20 { let work: Vec<u32> = Vec::new(); \
+     let chunks: Vec<u32> = Vec::new(); let iter: i64 = 0; \
+     while iter < 84 { let dm: Dm = make(78 - (iter / 2)); \
+     chunks.push(dm.r); work = dm.q; \
+     let churn: Vec<u32> = Vec::new(); let j: i64 = 0; \
+     while j < 128 { churn.push(9999); j = j + 1; } \
+     let expect: u64 = 0; let k: i64 = 0; \
+     while k < len(work) { expect = expect + 1000 + (k as u64); \
+     k = k + 1; } \
+     let sum: u64 = 0; let m: i64 = 0; \
+     while m < len(work) { sum = sum + (work[m] as u64); \
+     m = m + 1; } \
+     if sum != expect { return 1; }; iter = iter + 1; } \
+     round = round + 1; } return 7; }"
+    7;
   expect_run "fixed array indexed owned field copy inside loop"
     "struct LoopRow { data: Vec<i32> } \
      struct LoopCopy { data: Vec<i32> } \

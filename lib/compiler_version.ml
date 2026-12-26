@@ -26,7 +26,10 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 21 (* cold30 (2026-12-26): copy_aggregate
+let cache_epoch = 22 (* C14c double-free fix (2026-12-26):
+   Vec assignment clears the destination buffer word after
+   the overwrite release so [vec_copy_into] does not free
+   the old root a second time; epoch 21 was cold30: copy_aggregate
    pre-decides to the registered deepcopy helper instead of
    expand-and-rollback, changing emitted SA shape (temporary
    numbering); epoch 20 was corpus-ownership merge (2026-12-26):

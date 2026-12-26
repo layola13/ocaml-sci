@@ -23102,6 +23102,24 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                              [out = f(out)] json-write shape). *)
                           if src <> old_reg then begin
                             release_overwritten ctx name old_reg ty;
+                            (* C14c double-free: the deep-copy
+                               path ([vec_copy_into]) also
+                               releases the destination's old
+                               buffer root, so after the
+                               overwrite release above (which
+                               frees element interiors plus the
+                               root, or is exempt because the
+                               old buffer is owned elsewhere)
+                               the home's buffer word must be
+                               cleared, or [vcopy] frees the
+                               same root a second time and the
+                               quarantine reuse corrupts a live
+                               buffer (v1_migration C14c:
+                               [work = dm.q] in a loop). *)
+                            if not fresh then
+                              emit ctx
+                                ("store " ^ (old_reg)
+                                 ^ "+0, 0 as u64");
                             copy_or_move_vec ctx s.sspan "assign_vec"
                               old_reg src elem fresh
                           end;
