@@ -32426,8 +32426,10 @@ let default_semi =
   | Some "0" -> false
   | _ -> true
 
-(* true-bang0 (js52 audit, A/B default off;
-   SA_JS_TRUE_BANG0=1 enables): code-region [true]
+(* true-bang0 (js52 audit, default on since 2026-12-27
+   per muse DM98039 three口径-negative rule after
+   harness 24/24 both modes; SA_JS_TRUE_BANG0=0
+   disables): code-region [true]
    literal -> [!0] (43 sites on connect, all in
    extern-wrapper calls like [$x(3, C9, 13, -1, true)];
    [true] is a reserved literal, never an identifier,
@@ -32448,8 +32450,8 @@ let default_semi =
    identifier tail, property, or identifier head. *)
 let true_bang0 =
   match Sys.getenv_opt "SA_JS_TRUE_BANG0" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let comma_break_body body =
   if
