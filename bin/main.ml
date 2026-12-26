@@ -251,17 +251,28 @@ let opt_value opts key =
    cost), tie-broken by name so dispatch is deterministic;
    output names and summary counts are unchanged.  --no-sort
    restores argv order. *)
-let sort_largest_first flags files =
-  if List.mem "no-sort" flags || List.length files < 2 then files
+let sort_largest_first_by flags name_of items =
+  if List.mem "no-sort" flags || List.length items < 2 then items
   else
     let size_of f =
       try (Unix.stat f).Unix.st_size with _ -> 0
     in
-    files
-    |> List.map (fun f -> (size_of f, f))
-    |> List.sort (fun (sa, fa) (sb, fb) ->
+    items
+    |> List.map (fun x -> let f = name_of x in (size_of f, f, x))
+    |> List.sort (fun (sa, fa, _) (sb, fb, _) ->
            if sa <> sb then compare sb sa else compare fa fb)
-    |> List.map snd
+    |> List.map (fun (_, _, x) -> x)
+
+let sort_largest_first flags files =
+  sort_largest_first_by flags (fun f -> f) files
+
+(* [sla build] Exe fork pool: dispatch in the same largest-first
+   order as the build-sla/build-asm batches.  Items carry their
+   original index, and results are re-sorted by that index before
+   linking, so dispatch order cannot change link order, object
+   names (unit<idx>.o) or summary counts. *)
+let sort_indexed_largest_first flags indexed =
+  sort_largest_first_by flags snd indexed
 
 (* Default batch width: online cores capped at 4.  The pilot
    showed jobs=4 emit-obj best and jobs beyond the core count
@@ -2369,7 +2380,10 @@ let do_build opts flags pos =
           (* Fork pool: child compiles its unit (SA/asm stay in
              the child's memory) and reports sizes + undefined
              builtin names over a pipe. *)
-          let indexed = List.mapi (fun i p -> (i, p)) units in
+          let indexed =
+            sort_indexed_largest_first flags
+              (List.mapi (fun i p -> (i, p)) units)
+          in
           let pending = ref indexed in
           let running = ref [] in
           let done_results = ref [] in

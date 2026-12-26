@@ -26,14 +26,16 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 17 (* BG unsafe transparency (2026-12-26): the
-   JS/wasm/C subset backends now emit [unsafe { ... }] inner
-   blocks transparently instead of rejecting them, so emitted
-   output changed and older entries must not false-hit; epoch 16
-   was the unsafe boundary (raw-pointer dereference / raw memory
-   access / C-string scan / pointer arithmetic require an
-   [unsafe] block), epoch 15 the BEAR sync merge
-   (bear-ocaml-asm 43233c55) *)
+let cache_epoch = 18 (* cold26 dispatch sort (2026-12-26): the
+   [sla build] Exe fork pool now dispatches units largest-first
+   (same entry-bytes key as the build-sla/build-asm batches;
+   results re-sorted by original index, so link order and
+   emitted output are unchanged) -- bumped per unit convention
+   so older entries never false-hit across the change; epoch 17
+   was BG unsafe transparency, epoch 16 the unsafe boundary
+   (raw-pointer dereference / raw memory access / C-string scan
+   / pointer arithmetic require an [unsafe] block), epoch 15
+   the BEAR sync merge (bear-ocaml-asm 43233c55) *)
 
 let version_string = "ocaml-sci " ^ version
 
