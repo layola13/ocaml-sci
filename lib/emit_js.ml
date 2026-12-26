@@ -31515,10 +31515,16 @@ let rt_larrow =
   | Some "0" -> false
   | _ -> true
 
+(* js70: tbig marginal on the js69 connect (3,327,797 B)
+   retested three口径-negative (-4,000 / -91 / -461) after
+   the exn-throw flip, harness 24/24 default/tbig, run/parse
+   neutral alternating-order medians; default on per muse
+   DM98039, SA_JS_RT_TBIG=0 disables.  Cold cost was the
+   unmemoized [allow_alias] rescan, fixed in js70. *)
 let rt_tbig =
   match Sys.getenv_opt "SA_JS_RT_TBIG" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Runtime [__i64] rename (js67 audit, default on since
    2026-12-27 per muse DM98039 three口径-negative rule
