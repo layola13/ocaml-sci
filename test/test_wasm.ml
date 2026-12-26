@@ -5359,6 +5359,109 @@ L_ENTRY:
      ^ "+s1.errors+','+errs+','+s1.checks+','"
      ^ "+s2.received+','+s2.ignored)")
     "1,2,1,1,0,1,2";
+  (* Cluster 45: drag-drop / file-input import + export.
+     Import preflights whole-batch (caps, escapes,
+     duplicates incl. folded, existing targets) before
+     reading; into an authorized root it lands dirty in
+     the overlay and flush writes it back; export gives
+     bytes+Blob, download clicks an anchor, drop import
+     wires dragover/drop with stats. *)
+  let imp45_js =
+    "const mkUp=(name,text,rel)=>({name,"
+    ^ "webkitRelativePath:rel||'',"
+    ^ "size:new TextEncoder().encode(text).length,"
+    ^ "arrayBuffer:async()=>new TextEncoder()"
+    ^ ".encode(text).buffer});"
+  in
+  check_glue "imp45 simulated import refusals overwrite"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp45a'});"
+     ^ "const r=await api.fsImportFiles("
+     ^ "[mkUp('a.txt','alpha'),"
+     ^ "mkUp('b.txt','beta','sub/b.txt')],{into:'in'});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "const errs=[];"
+     ^ "const attempt=async(f,o)=>{try{await api"
+     ^ ".fsImportFiles(f,o);errs.push('no')}"
+     ^ "catch(e){errs.push(e.message)}};"
+     ^ "await attempt([mkUp('a.txt','x')],{into:'in'});"
+     ^ "await attempt([mkUp('A.txt','x'),"
+     ^ "mkUp('a.txt','y')],{into:'other'});"
+     ^ "await attempt([mkUp('../esc.txt','x')],{});"
+     ^ "await attempt([mkUp('big.bin','12345')],"
+     ^ "{maxFileBytes:4});"
+     ^ "const r2=await api.fsImportFiles("
+     ^ "[mkUp('a.txt','ALPHA2')],"
+     ^ "{into:'in',overwrite:true});"
+     ^ "const wf2=api.webFsFiles();"
+     ^ "console.log(r.imported.join('|')+','+r.totalBytes"
+     ^ "+','+new TextDecoder().decode(wf['in/a.txt'])"
+     ^ "+','+new TextDecoder().decode(wf['in/sub/b.txt'])"
+     ^ "+','+errs.map(e=>e.includes('already exists')"
+     ^ "||e.includes('duplicate')||e.includes('escapes')"
+     ^ "||e.includes('maxFileBytes')).join('|')"
+     ^ "+','+('other/A.txt' in wf2)+','+('esc.txt' in wf2)"
+     ^ "+','+r2.overwritten.join('|')+','"
+     ^ "+new TextDecoder().decode(wf2['in/a.txt']))")
+    "in/a.txt|in/sub/b.txt,9,alpha,beta,true|true|true|true,false,false,in/a.txt,ALPHA2";
+  check_glue "imp45 authorized root import flush"
+    xt44_src
+    (shim_js ^ fake_handle_js ^ imp45_js
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp45b',"
+     ^ "indexedDB:mkIdb()});"
+     ^ "await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir});"
+     ^ "const r=await api.fsImportFiles("
+     ^ "[mkUp('new.txt','dropped'),"
+     ^ "mkUp('deep.txt','deep','sub/deep.txt')]);"
+     ^ "const lsKeys=[...store.keys()]"
+     ^ ".filter(k=>k.includes('new.txt')).length;"
+     ^ "const fl=await api.fsFlushAuthorized({});"
+     ^ "console.log(r.imported.join('|')+','+lsKeys+','"
+     ^ "+fl.map(e=>e.path).join('|')+','"
+     ^ "+dir._map.get('new.txt')._get()+','"
+     ^ "+dir._map.get('sub')._map.get('deep.txt')"
+     ^ "._get())")
+    "new.txt|sub/deep.txt,0,new.txt|sub/deep.txt,dropped,deep";
+  check_glue "imp45 export download drop"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp45c'});"
+     ^ "await api.fsImportFiles([mkUp('out.txt','bye')]);"
+     ^ "const exp=await api.fsExportFile('out.txt');"
+     ^ "let e1='';try{await api.fsExportFile('nope.txt')}"
+     ^ "catch(e){e1=e.message}"
+     ^ "let clicked=null;"
+     ^ "const doc={body:{appendChild:()=>{}},"
+     ^ "createElement:()=>({click(){clicked=this.download},"
+     ^ "remove(){}})};"
+     ^ "const dl=await api.fsDownloadFile('out.txt',"
+     ^ "{document:doc,URL:{createObjectURL:()=>'blob:x',"
+     ^ "revokeObjectURL:()=>{}}});"
+     ^ "const tgt=new EventTarget();"
+     ^ "let imported=null;"
+     ^ "const drop=await api.fsInstallDropImport(tgt,"
+     ^ "{into:'dropped',onImport:r=>{imported=r}});"
+     ^ "const ev=new Event('drop');"
+     ^ "ev.dataTransfer={files:[mkUp('d.txt','dropdata')]};"
+     ^ "tgt.dispatchEvent(ev);"
+     ^ "await new Promise(r=>setTimeout(r,30));"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(exp.name+','+exp.size+','"
+     ^ "+new TextDecoder().decode(exp.bytes)+','"
+     ^ "+(exp.blob&&exp.blob.size)+','"
+     ^ "+e1.includes('no such file')+','+clicked+','"
+     ^ "+dl.size+','+drop.stats().drops+','"
+     ^ "+drop.stats().imported+','"
+     ^ "+imported.imported.join('|')+','"
+     ^ "+new TextDecoder().decode(wf['dropped/d.txt']))")
+    "out.txt,3,bye,3,true,out.txt,3,1,1,dropped/d.txt,dropdata";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;

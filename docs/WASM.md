@@ -577,6 +577,37 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   locked=1 sent=1 scope=opfs paths=notes/hello.txt
   external=notes/hello.txt received=1 checks=1
   reloaded=notes/hello.txt back=hello-web lsKeys=0。
+- **拖放/文件输入导入 + 导出（cluster 45）**：picker
+  不是唯一真用入口。`api.fsImportFiles(files,{into?,
+  overwrite?,maxFiles?,maxFileBytes?,maxTotalBytes?})`
+  收 FileList / DataTransfer / File 可迭代（拖放、
+  `<input type=file>`，含 `webkitRelativePath` 目录形），
+  无需 File System Access 支持（Safari/Firefox 亦可）；
+  整批预检（caps 缺省 1000 文件/32MiB 单文件/64MiB
+  总量、路径逃逸、批内重复含 NFC+小写折叠重复、
+  已有目标缺省拒绝 `{overwrite:true}` 才覆写、父为
+  文件）后才读字节，拒批零导入；写中 quota 失败
+  throw 带 `error.imported` 部分清单。落点同三层：
+  授权/OPFS 根下进内存 overlay（dirty，flush 写回，
+  不入 localStorage），否则模拟 FS。
+  `api.fsExportFile(path,{name?,type?})` 回
+  `{path,name,type,size,bytes,blob}`（缺失/目录响亮）；
+  `api.fsDownloadFile(path)` Blob+anchor 下载
+  （document/URL 可注入，无浏览器面响亮指 fsExportFile）；
+  `api.fsInstallDropImport(target,{into?,overwrite?,
+  onImport?,onError?})` 接 dragover/drop（preventDefault
+  + dropEffect copy），句柄 `stats()/uninstall()`。
+  面在懒 chunk（stub async）；实测同 e2e37 形 wasm
+  2610B 不变、主 glue 27829→**29047B**、chunk
+  66447→**74931B**；test_wasm **234/234**（231 不退化
+  +3）；Chrome 159 真 File/DataTransfer/OPFS：
+  main=42 imported=new.txt|deep.txt conflict=true
+  flushed=notes/hello.txt|new.txt|deep.txt
+  newBack=dropped sim=in/a.txt exp=a.txt:5:alpha
+  blob=5 drops=1 dropImported=dropped/d.txt
+  dropBack=dropdata lsNew=0。残余：目录拖放的
+  webkitGetAsEntry 递归未接（FileList/相对路径形已接）；
+  导入不保留 mtime/权限。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
