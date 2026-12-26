@@ -31112,10 +31112,18 @@ let indexed_rename =
   | Some "1" -> true
   | _ -> false
 
+(* Default on since 2026-12-26 per muse DM98039 (only the
+   three口径-negative single item flips; indexed-rename
+   brotli反涨 stays default off, helper2 stays opt-in
+   because num+helper2 stacked反涨 brotli11):
+   SA_JS_NUM_ALIAS=0 disables.  Measured connect
+   3,788,197 -> 3,786,933 B (raw -1,264 B, gzip9 -12 B,
+   brotli11 -462 B), harness 24/24 on/off/stack, parse/run
+   medians within noise. *)
 let num_alias =
   match Sys.getenv_opt "SA_JS_NUM_ALIAS" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let helper_rename2 =
   match Sys.getenv_opt "SA_JS_HELPER_RENAME2" with
