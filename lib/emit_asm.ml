@@ -153,6 +153,7 @@ type fnctx = {
   tick_dec_mem : bool;
   word_copy : bool;
   exn_check : bool;
+  bool_tag : bool;
   (* slot cache: SA register whose current value is known to be in
      rax (write-through: slots always hold the value too).
      Invalidated at labels (join points) and after calls that do
@@ -2099,7 +2100,7 @@ let move_elide (fsig : func_sig) (insts : instruction array) lo hi =
   done;
   if !changed then Some (!arr, 0, Array.length !arr) else None
 
-let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~alloc_st_mode ~pure_callees m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~bool_tag ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -2939,7 +2940,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
     end
   end;
   let ctx =
-    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; tick_dec_mem; word_copy; exn_check; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; tick_dec_mem; word_copy; exn_check; bool_tag; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -3144,6 +3145,40 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
            true
        | _ -> false)
     in
+    let bool_tag_fused =
+      ctx.bool_tag && !i + 2 < hi &&
+      (match (insts.(!i).body, insts.(!i + 1).body,
+              insts.(!i + 2).body) with
+       | (Op { dst = a; op = Op_shl; a = Reg x;
+               b = Some (Imm 1L | Imm_u 1L); target_ty = t1; _ },
+          Op { dst = b; op = Op_add; a = Reg a2;
+               b = Some (Imm 1L | Imm_u 1L); target_ty = t2; _ },
+          Op { dst = c; op = Op_ashr; a = Reg b2;
+               b = Some (Imm 1L | Imm_u 1L); target_ty = t3; _ })
+         when a = a2 && b = b2 && a <> b && a <> x && b <> x
+              && (match (t1, t2, t3) with
+                  | (None | Some I64), (None | Some I64),
+                    (None | Some I64) -> true
+                  | _ -> false)
+              && not (Hashtbl.mem ctx.fallible_regs x)
+              && (match Hashtbl.find_opt reg_info a with
+                  | Some info ->
+                      info.ty = I64 && info.defs = 1
+                      && info.uses = 1 && info.br_uses = 0
+                  | None -> false)
+              && (match Hashtbl.find_opt reg_info b with
+                  | Some info ->
+                      info.ty = I64 && info.defs = 1
+                      && info.uses = 1 && info.br_uses = 0
+                  | None -> false) ->
+           load_op ctx "rax" (Reg x);
+           emit ctx "    shl rax, 1";
+           emit ctx "    sar rax, 1";
+           store_op ctx "rax" c;
+           i := !i + 3;
+           true
+       | _ -> false)
+    in
     let tick_fused =
       ctx.tick_dec_mem && !i + 5 < hi &&
       (match (insts.(!i).body, insts.(!i + 1).body,
@@ -3182,7 +3217,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
        | _ -> false)
     in
     let fused =
-      word_copy_fused || exn_fused || tick_fused ||
+      word_copy_fused || exn_fused || bool_tag_fused || tick_fused ||
       (match inst.body with
       | Op { dst; op; a; b = Some bv; _ }
         when is_int_compare op
@@ -141813,6 +141848,20 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?dce m =
     | Some "0" -> false
     | _ -> true
   in
+  (* Bool tag/untag fusion (komodo size line, 2026-12-26 audit:
+     21,340 sites, 213,400B gross): a=shl x,1 / b=add a,1 /
+     c=ashr b,1.  The add only sets bit 0, which the ashr
+     discards, so for every 64-bit x the result is trunc63(x)
+     with or without it; a/b must be dead outside the triple
+     (defs=uses=1, no br use) because their slots are never
+     written.  Fused emission is load x / shl 1 / sar 1 /
+     store c, the same load/store shape the plain Ops use.
+     SA_BOOL_TAG=0 restores the plain sequence for A/B. *)
+  let bool_tag =
+    match Sys.getenv_opt "SA_BOOL_TAG" with
+    | Some "0" -> false
+    | _ -> true
+  in
   let alloc_st_mode =
     match Sys.getenv_opt "SA_NO_ALLOC_ST_INLINE" with
     | Some v when v <> "0" -> Alloc_st_off
@@ -142366,7 +142415,7 @@ sa_memmove_rcx:
              Sys.getenv_opt "SA_RET_VOID" <> Some "0"
              && fsig.fkind = Normal && fsig.return_ty = Sa_types.Void
              && not fsig.return_fallible && fsig.fname <> "main";
-           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~alloc_st_mode ~pure_callees m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~bool_tag ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
              (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
              let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in

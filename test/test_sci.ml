@@ -22627,7 +22627,7 @@ let test_exn_check () =
     prog
       ("@check_ret(bounce: i64) -> i64:\nL_ENTRY:\n    flag = load bounce+24 as i64\n    br flag -> L_EXN, L_OK\nL_EXN:\n    return 1\nL_OK:\n    return 0\n"
        ^ "@check_jmp(bounce: i64) -> i64:\nL_ENTRY:\n    flag = load bounce+24 as i64\n    br flag -> L_EXN, L_OK\nL_EXN:\n    jmp L_HANDLER\nL_OK:\n    return 0\nL_HANDLER:\n    return 2\n"
-       ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    buf = alloc 256\n    store buf+24, 0 as i64\n    r = call @check_ret(buf)\n    store buf+24, 7 as i64\n    r2 = call @check_ret(buf)\n    r3 = call @check_jmp(buf)\n    store buf+24, 0 as i64\n    r4 = call @check_jmp(buf)\n    ok1 = eq r, 0\n    ok2 = eq r2, 1\n    ok3 = eq r3, 2\n    ok4 = eq r4, 0\n    ok = and ok1, ok2\n    ok = and ok, ok3\n    ok = and ok, ok4\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    return 1\n")
+       ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    buf = alloc 256\n    store buf+24, 0 as i64\n    r = call @check_ret(buf)\n    store buf+24, 7 as i64\n    r2 = call @check_ret(buf)\n    r3 = call @check_jmp(buf)\n    store buf+24, 0 as i64\n    r4 = call @check_jmp(buf)\n    ok1 = eq r, 0\n    ok2 = eq r2, 1\n    ok3 = eq r3, 2\n    ok4 = eq r4, -4611686018427387904\n    ok = and ok1, ok2\n    ok = and ok, ok3\n    ok = and ok, ok4\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    return 1\n")
   in
   expect_run "exn-check interp" src 0 "ok\n";
   (try
@@ -22684,6 +22684,81 @@ let test_exn_check () =
      Unix.putenv "SA_EXN_CHECK" "";
      Unix.putenv "SA_NO_INLINE" "0";
      report "exn-check asm" false (Printexc.to_string e))
+
+let test_bool_tag () =
+  let src =
+    prog
+      ("@bool_rt(x: i64) -> i64:\nL_ENTRY:\n    a = shl x, 1\n    b = add a, 1\n    c = ashr b, 1\n    return c\n"
+       ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    r1 = call @bool_rt(1)\n    r2 = call @bool_rt(0)\n    r3 = call @bool_rt(-1)\n    r4 = call @bool_rt(4611686018427387904)\n    r5 = call @bool_rt(-4611686018427387905)\n    ok1 = eq r1, 1\n    ok2 = eq r2, 0\n    ok3 = eq r3, -1\n    ok4 = eq r4, -4611686018427387904\n    ok5 = eq r5, 4611686018427387903\n    ok = and ok1, ok2\n    ok = and ok, ok3\n    ok = and ok, ok4\n    ok = and ok, ok5\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    return 1\n")
+  in
+  expect_run "bool-tag interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_INLINE" "0";
+     let bool_rt_section a =
+       let i = try String.index a 's' with Not_found -> 0 in
+       ignore i;
+       let marker = "sa_f_bool_rt:" in
+       let rec find j =
+         if j + String.length marker > String.length a then ""
+         else if String.sub a j (String.length marker) = marker then
+           String.sub a j (min 400 (String.length a - j))
+         else find (j + 1)
+       in find 0
+     in
+     report "bool-tag asm text"
+       (Util.contains (bool_rt_section asm) "shl rax, 1"
+        && Util.contains (bool_rt_section asm) "sar rax, 1"
+        && not (Util.contains (bool_rt_section asm) "add rax, 1"))
+       "bool tag/untag not fused";
+     Unix.putenv "SA_BOOL_TAG" "0";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_BOOL_TAG" "";
+     report "bool-tag SA_BOOL_TAG=0"
+       (Util.contains (bool_rt_section asm_off) "add rax, 1")
+       "SA_BOOL_TAG=0 did not restore plain sequence";
+     (* live a/b: used after the triple, must not fuse *)
+     let live_src =
+       prog
+         ("@bool_live(x: i64) -> i64:\nL_ENTRY:\n    a = shl x, 1\n    b = add a, 1\n    c = ashr b, 1\n    d = add a, b\n    e = add c, d\n    return e\n"
+          ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    r = call @bool_live(1)\n    ok = eq r, 6\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    return 1\n")
+     in
+     let lm = Compile.load_source ~filename:"<test>" live_src in
+     ignore (Compile.verify lm);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let lasm = Emit_asm.emit_asm lm in
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "bool-tag live temps not fused"
+       (Util.contains lasm "add rax, 1")
+       "live a/b fused";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_bool_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "bool.s" in
+     let opath = Filename.concat dir "bool.o" in
+     let bpath = Filename.concat dir "bool" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "bool-tag asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_BOOL_TAG" "";
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "bool-tag asm" false (Printexc.to_string e))
+
 
 let test_alloc_free_slim () =
   let src =
@@ -38825,6 +38900,7 @@ let () =
   test_tick_dec_mem ();
   test_word_copy ();
   test_exn_check ();
+  test_bool_tag ();
   test_alloc_free_slim ();
   test_wide_compare ();
   test_wide_scan ();
