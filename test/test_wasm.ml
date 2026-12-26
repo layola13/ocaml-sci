@@ -187,5 +187,28 @@ let () =
   check_err "atomic loud"
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
      ^ "    v = atomic_load p+0 as i64 seq_cst\n    return v\n");
+  (* base range nail (BEAR review item 1): forged ptr outside
+     [0, 2^32) must trap, never i32.wrap-alias a valid address.
+     1024 is the first heap address; +/-2^32 aliases it. *)
+  check_trap "load forged base +2^32 traps"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n    v = load p+0 as i64\n"
+     ^ "    return v\n")
+    "e.f(4294968320n)";
+  check_trap "store forged base +2^32 traps"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n    store p+0, 1 as i64\n"
+     ^ "    return 0\n")
+    "e.f(4294968320n)";
+  check_trap "load forged base -2^32 traps"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n    v = load p+0 as i64\n"
+     ^ "    return v\n")
+    "e.f(-4294966272n)";
+  check_trap "store forged base -2^32 traps"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n    store p+0, 1 as i64\n"
+     ^ "    return 0\n")
+    "e.f(-4294966272n)";
+  check_trap "memcpy forged dst +2^32 traps"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n    q = alloc 16\n"
+     ^ "    memcpy p, q, 0\n    return 0\n")
+    "e.f(4294968320n)";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

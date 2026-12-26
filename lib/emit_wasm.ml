@@ -148,6 +148,21 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     | Imm _ | Imm_u _ -> I64
     | _ -> err ("value form outside wasm cluster 1 in " ^ sg.fname)
   in
+  (* Base range nail (BEAR semantic review 2026-12-26, item 1):
+     a ptr is an i64 holding a zero-extended i32 offset, so any
+     base outside [0, 2^32) is forged and must trap loudly
+     instead of i32.wrap aliasing a valid address.  Leaves the
+     checked i32 base on the stack. *)
+  let emit_checked_base v =
+    let tmp = declare "$base_tmp" I64 in
+    let b c = Buffer.add_char body (Char.chr c) in
+    emit_value I64 v; b 0x21; uleb body tmp;
+    b 0x20; uleb body tmp; b 0x42; sleb64 body 0L; b 0x53;
+    b 0x04; b 0x40; b 0x00; b 0x0b;
+    b 0x20; uleb body tmp; b 0x42; sleb64 body 4294967295L; b 0x55;
+    b 0x04; b 0x40; b 0x00; b 0x0b;
+    b 0x20; uleb body tmp; b 0xa7
+  in
   let n = Array.length m.insts in
   let stop = ref n in
   for i = sg.entry + 1 to n - 1 do
@@ -267,8 +282,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
              if offset < 0L || offset > 4294967295L then
                err "load offset out of i32 range";
              let di = declare dst I64 in
-             emit_value I64 (Reg base);
-             Buffer.add_char body '\xa7';
+             emit_checked_base (Reg base);
              Buffer.add_char body (Char.chr op);
              uleb body 0; uleb body (Int64.to_int offset);
              if op <> 0x29 then
@@ -283,8 +297,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
          | Some op ->
              if offset < 0L || offset > 4294967295L then
                err "store offset out of i32 range";
-             emit_value I64 (Reg base);
-             Buffer.add_char body '\xa7';
+             emit_checked_base (Reg base);
              if op = 0x37 then emit_value I64 value
              else begin
                emit_value (value_width value) value;
@@ -315,8 +328,8 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
           b 0x04; b 0x40; b 0x00; b 0x0b
         in
         chk dst; chk src;
-        emit_value I64 dst; b 0xa7;
-        emit_value I64 src; b 0xa7;
+        emit_checked_base dst;
+        emit_checked_base src;
         emit_value I64 n; b 0xa7;
         b 0xfc; uleb body 10; b 0x00; b 0x00
     | Memset { dst; val_byte; n } ->
@@ -328,7 +341,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         emit_value I64 n; b 0x20; uleb body tmp; b 0x7c;
         b 0x42; sleb64 body 4294967296L; b 0x55;
         b 0x04; b 0x40; b 0x00; b 0x0b;
-        b 0x20; uleb body tmp; b 0xa7;
+        emit_checked_base (Reg "$mem_tmp");
         emit_value I64 val_byte; b 0xa7;
         emit_value I64 n; b 0xa7;
         b 0xfc; uleb body 11; b 0x00
