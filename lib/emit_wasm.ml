@@ -6528,17 +6528,64 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
                         0xffL)))
     done
   in
+  (* Cluster 20: const pool dedup (MoonBit literal-pool idea,
+     clean-room).  Consts are .rodata in ASM, so identical
+     byte consts share one static copy; a Utf8 literal that
+     is a suffix of an already-placed const shares its tail
+     (byte data, no alignment need).  VTable consts keep
+     distinct identity.  SA_WASM_NO_CONST_DEDUP=1 = A/B off. *)
+  let const_dedup = Sys.getenv_opt "SA_WASM_NO_CONST_DEDUP" = None in
+  let placed : (string * int) list ref = ref [] in
+  let const_bytes_before = ref 0 in
+  let const_bytes_after = ref 0 in
+  let is_suffix small big =
+    let ls = String.length small and lb = String.length big in
+    ls > 0 && ls <= lb
+    && String.sub big (lb - ls) ls = small in
   List.iter (fun c ->
-      let aligned = (!static_cursor + 7) land (-8) in
+      if Hashtbl.mem const_addr c.cname then
+        err ("duplicate const " ^ c.cname);
+      let shared =
+        if not const_dedup || c.ckind = VTable then None
+        else
+          match List.find_opt (fun (b, _) -> b = c.cbytes) !placed with
+          | Some (_, addr) -> Some addr
+          | None when c.ckind = Utf8 ->
+              (match List.find_opt
+                       (fun (b, _) -> is_suffix c.cbytes b) !placed with
+               | Some (b, addr) ->
+                   Some (addr + String.length b - String.length c.cbytes)
+               | None -> None)
+          | None -> None in
+      (match c.ckind with
+       | Utf8 | Hex | Repeat | Struct_ ->
+           const_bytes_before :=
+             !const_bytes_before + String.length c.cbytes
+       | VTable -> ());
+      (match shared with
+       | Some addr -> Hashtbl.replace const_addr c.cname addr
+       | None ->
+      (* byte consts pack tight (wasm loads never trap on
+         alignment); Struct_/VTable keep 8-alignment for the
+         layout contract.  SA_WASM_NO_CONST_DEDUP=1 also
+         restores 8-alignment for A/B. *)
+      let aligned =
+        if const_dedup
+           && (match c.ckind with
+               | Utf8 | Hex | Repeat -> true
+               | Struct_ | VTable -> false)
+        then !static_cursor
+        else (!static_cursor + 7) land (-8) in
       for _ = !static_cursor to aligned - 1 do
         Buffer.add_char static_buf '\x00' done;
       static_cursor := aligned;
-      if Hashtbl.mem const_addr c.cname then
-        err ("duplicate const " ^ c.cname);
       Hashtbl.replace const_addr c.cname aligned;
       (match c.ckind with
        | Utf8 | Hex | Repeat | Struct_ ->
            Buffer.add_string static_buf c.cbytes;
+           placed := (c.cbytes, aligned) :: !placed;
+           const_bytes_after :=
+             !const_bytes_after + String.length c.cbytes;
            static_cursor := aligned + String.length c.cbytes
        | VTable ->
            (* slot array of ptrs to static closure objects
@@ -6556,7 +6603,7 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
                put_i64 static_buf
                  (Int64.of_int (Hashtbl.find index_of fname));
                put_i64 static_buf 0L) c.vtable_slots;
-           static_cursor := aligned + 8 * n + 16 * n))
+           static_cursor := aligned + 8 * n + 16 * n)))
     m.consts;
   let heap_start = max 1024 ((!static_cursor + 7) land (-8)) in
   (* try_table form: sa_exn_tag type (i64,i64,i64)->() must
@@ -6707,9 +6754,11 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
        (!locals_after - cf_locals_after0));
   section out 0 payload;
   if Sys.getenv_opt "SA_WASM_STRUCTURED_STATS" <> None then
-    Printf.eprintf "sa-wasm controlflow structured=%d dispatch=%d\n%!"
+    Printf.eprintf
+      "sa-wasm controlflow structured=%d dispatch=%d consts=%d>%d\n%!"
       (!structured_funcs - cf_structured0)
-      (!dispatch_funcs - cf_dispatch0);
+      (!dispatch_funcs - cf_dispatch0)
+      !const_bytes_before !const_bytes_after;
   Buffer.contents out
 
 let emit_wasm_stage (stage : int) (m0 : module_) : string =

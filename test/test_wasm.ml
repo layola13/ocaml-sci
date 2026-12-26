@@ -2318,5 +2318,30 @@ L_ENTRY:
     "console.log(e.main())" "42";
   check_cf "coalesce live pair counted" live2_src
     "locals=3>2";
+  (* Cluster 20: const pool dedup -- identical byte consts
+     share one static copy, a Utf8 suffix shares the tail. *)
+  let dedup_src =
+    "@const A = utf8:\"hello world\"\n"
+    ^ "@const B = utf8:\"hello world\"\n"
+    ^ "@f() -> i64:\nL_ENTRY:\n    p = &A\n    q = &B\n"
+    ^ "    d = sub q, p\n    a = load p+0 as u8\n"
+    ^ "    s = add a, d\n    return s\n" in
+  check_run "const dedup identical share addr" dedup_src
+    "console.log(e.f().toString())" "104";
+  check_run "const byte pack tight no align pad"
+    ("@const A = utf8:\"hello\"\n"
+     ^ "@const B = utf8:\"Z\"\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    p = &A\n    q = &B\n"
+     ^ "    d = sub q, p\n    a = load q+0 as u8\n"
+     ^ "    s = add a, d\n    return s\n")
+    "console.log(e.f().toString())" "95";
+  let suffix_src =
+    "@const A = utf8:\"hello\"\n"
+    ^ "@const B = utf8:\"llo\"\n"
+    ^ "@f() -> i64:\nL_ENTRY:\n    p = &A\n    q = &B\n"
+    ^ "    d = sub q, p\n    a = load q+0 as u8\n"
+    ^ "    s = add a, d\n    return s\n" in
+  check_run "const dedup utf8 suffix shares tail" suffix_src
+    "console.log(e.f().toString())" "110";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
