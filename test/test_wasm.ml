@@ -3457,5 +3457,199 @@ L_NO:
     "console.log(e.main().toString())" "20401";
   Unix.putenv "SA_WASM_COALESCE_MAX_SLOTS" "128";
   Unix.putenv "SA_WASM_INLINE_MAX_BODY" "256";
+
+  (* Cluster 30 (lion 98333 seven, muse 98360): PROT_NONE
+     protection NOT enforced (read/write succeed -- POSIX
+     divergence, guard pages do not guard), partial munmap +
+     split remainder + adjacent coalesce (incl. bridging),
+     overlapping/double munmap EINVAL, zeroing at reuse not
+     at munmap, errno preserved across successful calls
+     (POSIX), mprotect no-op. *)
+  check_glue "mmap partial split coalesce errno prot-none"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@extern sa_wasm_last_errno() -> i32
+@extern mprotect(&addr: ptr, len: u64, prot: i32) -> i32
+@main() -> i32:
+L_ENTRY:
+    e0 = call @sa_wasm_last_errno()
+    p = call @mmap(0, 2097152, 0, 34, -1, 0)
+    store p+0, 11 as i64
+    hi = add p, 1048576
+    store hi+0, 22 as i64
+    v1 = load p+0 as i64
+    v2 = load hi+0 as i64
+    u1 = call @munmap(hi, 1048576)
+    q = call @mmap(0, 1048576, 3, 34, -1, 0)
+    same1 = eq q, hi
+    v3 = load p+0 as i64
+    v4 = load q+0 as i64
+    u2 = call @munmap(q, 1048576)
+    u3 = call @munmap(p, 1048576)
+    r = call @mmap(0, 2097152, 3, 34, -1, 0)
+    same2 = eq r, p
+    u4 = call @munmap(r, 2097152)
+    a = call @mmap(0, 1048576, 3, 34, -1, 0)
+    b = call @mmap(0, 524288, 3, 34, -1, 0)
+    c = call @mmap(0, 524288, 3, 34, -1, 0)
+    eb = add r, 1048576
+    ec = add r, 1572864
+    same3 = eq a, r
+    same4 = eq b, eb
+    same5 = eq c, ec
+    u5 = call @munmap(a, 1048576)
+    u6 = call @munmap(a, 1048576)
+    e1 = call @sa_wasm_last_errno()
+    d = call @mmap(0, 4096, 3, 34, -1, 0)
+    same6 = eq d, a
+    e2 = call @sa_wasm_last_errno()
+    store d+16, 77 as i64
+    u7 = call @munmap(d, 4096)
+    e3 = call @sa_wasm_last_errno()
+    stale = load d+16 as i64
+    f = call @mmap(0, 4096, 3, 34, -1, 0)
+    fresh = load f+16 as i64
+    fo = ptr_add f, 0
+    mp = call @mprotect(&fo, 4096, 0)
+    store f+0, 55 as i64
+    v5 = load f+0 as i64
+    ok1 = eq e0, 0
+    ok2 = eq v1, 11
+    ok3 = eq v2, 22
+    ok4 = eq u1, 0
+    ok5 = eq same1, 1
+    ok6 = eq v3, 11
+    ok7 = eq v4, 0
+    ok8 = eq same2, 1
+    ok9 = eq same3, 1
+    ok10 = eq same4, 1
+    ok11 = eq same5, 1
+    ok12 = eq u6, -1
+    ok13 = eq e1, 22
+    ok14 = eq same6, 1
+    ok15 = eq e2, 22
+    ok16 = eq e3, 22
+    ok17 = eq stale, 77
+    ok18 = eq fresh, 0
+    ok19 = eq mp, 0
+    ok20 = eq v5, 55
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    sum = add sum, ok9
+    sum = add sum, ok10
+    sum = add sum, ok11
+    sum = add sum, ok12
+    sum = add sum, ok13
+    sum = add sum, ok14
+    sum = add sum, ok15
+    sum = add sum, ok16
+    sum = add sum, ok17
+    sum = add sum, ok18
+    sum = add sum, ok19
+    sum = add sum, ok20
+    ok = eq sum, 20
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{gcReserveMiB:128});"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+api.memoryPages())")
+    "42,33";
+  (* Cluster 30 (lion #5): absurd caps clamp, semantics same. *)
+  Unix.putenv "SA_WASM_COALESCE_MAX_SLOTS" "100000000";
+  Unix.putenv "SA_WASM_INLINE_MAX_BODY" "100000000";
+  check_run "caps absurd env clamped same semantics" caps_src
+    "console.log(e.main().toString())" "20401";
+  Unix.putenv "SA_WASM_COALESCE_MAX_SLOTS" "128";
+  Unix.putenv "SA_WASM_INLINE_MAX_BODY" "256";
+  (* Cluster 30 (lion #6): real fetch failure rejects loud
+     (connection refused, no seed, no fake success). *)
+  check_glue "web http real fetch failure rejects"
+    {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_net'],"
+     ^ "{webHost:true});"
+     ^ "let e1='';try{await api.httpSendAsync("
+     ^ "'http://127.0.0.1:18093/x')}catch(e){e1=String(e)}"
+     ^ "let e2='';try{await api.prefetchHttp("
+     ^ "'http://127.0.0.1:18093/x')}catch(e){e2=String(e)}"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+(e1.length>0)+','+(e2.length>0))")
+    "42,true,true";
+  (* Cluster 30 (lion #6): authorized flush write failure
+     rejects loud and dirty state survives for a retry. *)
+  check_glue "authorized flush write failure retry"
+    auth_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const handle=mkFile('hello.txt','hello-web');"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authfail',indexedDB:idb});"
+     ^ "await api.fsAuthorizeFile("
+     ^ "{picker:async()=>[handle],path:'notes/hello.txt'});"
+     ^ "api.instance.exports.write_v2();"
+     ^ "const orig=handle.createWritable;"
+     ^ "handle.createWritable=async()=>{"
+     ^ "throw new Error('disk full')};"
+     ^ "let err='';try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){err=e.message}"
+     ^ "handle.createWritable=orig;"
+     ^ "const retry=await api.fsFlushAuthorized();"
+     ^ "console.log(err+','+retry.length+','+handle._get())")
+    "disk full,1,hello-v2!";
+  (* Cluster 30 (lion #7): slim (face-filtered) glue bytes
+     for the cluster-29 web e2e shape, recorded in docs. *)
+  let e2e_glue = glue_of {|
+@const P = utf8:"notes/hello.txt"
+@const DATA = utf8:"hello-web"
+@const URL = utf8:"http://example.test/x"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_read_file(&path: ptr, path_len: u64, max_bytes: u64) -> u64!
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64
+@extern sa_fs_read_buffer_data(buffer: u64) -> &ptr
+@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> u32
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&P, 15, &DATA, 9)
+    h = call @sa_fs_read_file(&P, 15, 1024)
+    v = ? h
+    n = call @sa_fs_read_buffer_len(v)
+    d = call @sa_fs_read_buffer_data(v)
+    buf = stack_alloc 64
+    lslot = stack_alloc 8
+    store lslot+0, 0 as u64
+    bo = ptr_add buf, 0
+    lo = ptr_add lslot, 0
+    fst = call @sa_http_fetch_bytes(&URL, 21, &bo, 64, &lo)
+    p = call @mmap(0, 1048576, 3, 34, -1, 0)
+    u = call @munmap(p, 1048576)
+    sum = add st, fst
+    sum = add sum, u
+    ok = eq sum, 0
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|} in
+  report "glue slim e2e shape bytes recorded"
+    (String.length e2e_glue > 40000
+     && String.length e2e_glue < 65000)
+    (Printf.sprintf "e2e glue %d bytes" (String.length e2e_glue));
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
