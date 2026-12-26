@@ -17325,10 +17325,17 @@ and call_builtin it name args =
       if to_int64 (need 4) = 0L then VInt (-22L)
       else begin
         mem_store it (need 4) U64 (VInt 0L);
-        let l0 = Int64.to_int (to_int64 (need 1)) in
-        let l1 = Int64.to_int (to_int64 (need 3)) in
+        (* od1: full i64 len compare; bit63/huge lens must not
+           alias through Int64.to_int truncation.  Path lens cap
+           4096 (create_files contract), PEM lens cap 1MiB. *)
+        let l064 = to_int64 (need 1) in
+        let l164 = to_int64 (need 3) in
+        let l0 = Int64.to_int l064 in
+        let l1 = Int64.to_int l164 in
+        let cap = if name = "sa_std_tls_server_ctx_create" then 4095L else 1048576L in
         if to_int64 (need 0) = 0L || to_int64 (need 2) = 0L
-           || l0 < 0 || l1 < 0 then VInt (-22L)
+           || l064 < 0L || l164 < 0L || l064 > cap || l164 > cap
+        then VInt (-22L)
         else
           (try
              let a = bytes_of_ptr it (need 0) l0 in
@@ -17353,12 +17360,19 @@ and call_builtin it name args =
       if to_int64 (need 2) = 0L then VInt (-22L)
       else begin
         mem_store it (need 2) U64 (VInt 0L);
-        let h = Int64.to_int (to_int64 (need 0)) in
+        let h64 = to_int64 (need 0) in
+        let h =
+          if h64 < 0L || h64 > Int64.of_int max_int then -1
+          else Int64.to_int h64
+        in
         (match Hashtbl.find_opt tls_server_ctxs h with
          | None -> VInt (-22L)
          | Some ctx ->
-             let fd_int = Int64.to_int (to_int64 (need 1)) in
-             if fd_int < 0 then VInt (-22L)
+             (* od1: fd is i32; bit63/plus32 values must not
+                truncate-alias a live fd *)
+             let fd64 = to_int64 (need 1) in
+             let fd_int = Int64.to_int fd64 in
+             if fd64 < 0L || fd64 > 2147483647L then VInt (-22L)
              else
                let fd =
                  match Hashtbl.find_opt it.net_streams fd_int with
@@ -17475,7 +17489,10 @@ and call_builtin it name args =
              VInt 0L)
   | "sa_std_tls_server_ctx_free" ->
       let h64 = to_int64 (need 0) in
-      let h = if h64 < 0L then -1 else Int64.to_int h64 in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       if h64 = 0L then VInt 0L
       else if Hashtbl.mem tls_server_ctxs h then begin
         Hashtbl.remove tls_server_ctxs h;
@@ -17512,12 +17529,23 @@ and call_builtin it name args =
          with _ -> VInt (-22L))
   | "sa_std_tls_server_ctx_set_alpn" |
     "sa_std_tls_server_ctx_require_client_cert" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       (match Hashtbl.find_opt tls_server_ctxs h with
        | None -> VInt (-22L)
        | Some ctx ->
-           let len = Int64.to_int (to_int64 (need 2)) in
-           if len < 0 then VInt (-22L)
+           (* od1: full i64 len; alpn cap 1MiB, ca path cap 4096 *)
+           let len64 = to_int64 (need 2) in
+           let len = Int64.to_int len64 in
+           if
+             len64 < 0L
+             || len64
+                > (if name = "sa_std_tls_server_ctx_set_alpn" then 1048576L
+                   else 4095L)
+           then VInt (-22L)
            else if name = "sa_std_tls_server_ctx_set_alpn" then
              if to_int64 (need 1) = 0L then VInt (-22L)
              else
@@ -17548,12 +17576,20 @@ and call_builtin it name args =
                       | Error code -> VInt (Int64.of_int code)))
               with _ -> VInt (-22L)))
   | "sa_std_tls_server_ctx_set_version_bounds" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       (match Hashtbl.find_opt tls_server_ctxs h with
        | None -> VInt (-22L)
        | Some ctx ->
-           let mn = Int64.to_int (to_int64 (need 1)) in
-           let mx = Int64.to_int (to_int64 (need 2)) in
+           (* od1: bounds are small enums; bit63/huge/plus32 must
+              not truncate-alias 0/2/3 (min applied first, sci) *)
+           let mn64 = to_int64 (need 1) in
+           let mx64 = to_int64 (need 2) in
+           let mn = if mn64 = 0L || mn64 = 2L || mn64 = 3L then Int64.to_int mn64 else -1 in
+           let mx = if mx64 = 0L || mx64 = 2L || mx64 = 3L then Int64.to_int mx64 else -1 in
            (match
               Tls_server.ctx_set_version_bounds ctx ~min_version:mn
                 ~max_version:mx
@@ -17565,7 +17601,11 @@ and call_builtin it name args =
       if to_int64 (need 1) = 0L then VInt (-22L)
       else begin
         mem_store it (need 1) U64 (VInt 0L);
-        let h = Int64.to_int (to_int64 (need 0)) in
+        let h64 = to_int64 (need 0) in
+        let h =
+          if h64 < 0L || h64 > Int64.of_int max_int then -1
+          else Int64.to_int h64
+        in
         (match Hashtbl.find_opt tls_server_sessions h with
          | None -> VInt (-22L)
          | Some (sess, _fd) ->
@@ -17616,7 +17656,11 @@ and call_builtin it name args =
       if to_int64 (need 1) = 0L then VInt (-22L)
       else begin
         mem_store it (need 1) U32 (VInt 0L);
-        let h = Int64.to_int (to_int64 (need 0)) in
+        let h64 = to_int64 (need 0) in
+        let h =
+          if h64 < 0L || h64 > Int64.of_int max_int then -1
+          else Int64.to_int h64
+        in
         (match Hashtbl.find_opt tls_server_sessions h with
          | None -> VInt (-22L)
          | Some (sess, _fd) ->

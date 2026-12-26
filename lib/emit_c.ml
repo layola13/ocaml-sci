@@ -40,7 +40,7 @@
      stderr diagnostic, so generated C links standalone and a
      real sa_std runtime strong symbol overrides the stub at
      link time.  Abort C hybrid (muse 63932): ruled
-     strong-symbol / not-mirrored family names (199 of the
+     strong-symbol / not-mirrored family names (189 of the
      interpreter's 1375 dispatch names: tls/ssh/quic/http3/
      dtls/http2/ws/db/ts/keyring) return an error sentinel so
      capability probes and partial runtimes keep working;
@@ -338,6 +338,17 @@ let core_externs =
     "sa_std_tls_client_config_set_verify_self_signed";
     "sa_std_tls_client_supported"; "sa_std_tls_server_supported";
     "sa_std_tls_shaped_supported";
+    (* od1 (96235): tls server ctx 10-name guard mirror *)
+    "sa_std_tls_server_ctx_create";
+    "sa_std_tls_server_ctx_create_memory";
+    "sa_std_tls_server_ctx_free";
+    "sa_std_tls_server_ctx_require_client_cert";
+    "sa_std_tls_server_ctx_set_alpn";
+    "sa_std_tls_server_ctx_set_version_bounds";
+    "sa_std_tls_server_accept";
+    "sa_std_tls_server_negotiated_json";
+    "sa_std_tls_server_peer_cert_chain_json";
+    "sa_std_tls_server_session_verify_result";
     (* E-class multipart whole-family expansion (muse 60634,
        first of multipart/regex/json/toml/yaml, ts not
        mirrored): 18 names over the shared next_handle counter
@@ -1431,7 +1442,7 @@ let core_externs =
     (* fd/parse_float mirror: the 4 dispatch names outside the
        ruled stub families found by the abort-vs-sentinel
        evaluation (interp dispatch 1375, remaining stub 213 =
-       ruled 199 + these 4); fd_open/fd_read/fd_close are
+       ruled 189 + these 4); fd_open/fd_read/fd_close are
        interpreter constants 3/3/0 ignoring args, sa_parse_float
        is trim + float_of_string with 0.0 on failure, helper in
        the core2 block *)
@@ -1443,7 +1454,17 @@ let der_externs =
   [ "sa_ecdsa_p256_public_key_from_spki";
     "sa_ed25519_public_key_from_spki"; "sa_ed25519_seed_from_pkcs8";
     "sa_rsa_jwk_to_spki"; "sa_rsa_spki_to_jwk"; "sa_x509_spki";
-    "sa_x509_subject"; "sa_x509_subject_cn"; "sa_x509_public_key" ]
+    "sa_x509_subject"; "sa_x509_subject_cn"; "sa_x509_public_key";
+    "sa_std_tls_server_ctx_create";
+    "sa_std_tls_server_ctx_create_memory";
+    "sa_std_tls_server_ctx_free";
+    "sa_std_tls_server_ctx_require_client_cert";
+    "sa_std_tls_server_ctx_set_alpn";
+    "sa_std_tls_server_ctx_set_version_bounds";
+    "sa_std_tls_server_accept";
+    "sa_std_tls_server_negotiated_json";
+    "sa_std_tls_server_peer_cert_chain_json";
+    "sa_std_tls_server_session_verify_result" ]
 
 (* B-class AES-GCM names whose core definition needs the
    sa_cx_aes_*/sa_cx_ghash* helper block *)
@@ -1452,14 +1473,34 @@ let aes_externs = [ "sa_aes_gcm_encrypt"; "sa_aes_gcm_decrypt" ]
 (* B-class Ed25519 names whose core definition needs the
    sa_cx_fe_*/sa_cx_sha512*/sa_cx_ed_* helper block *)
 let ed_externs =
-  [ "sa_ed25519_public_key"; "sa_ed25519_sign"; "sa_ed25519_verify" ]
+  [ "sa_ed25519_public_key"; "sa_ed25519_sign"; "sa_ed25519_verify";
+    "sa_std_tls_server_ctx_create";
+    "sa_std_tls_server_ctx_create_memory";
+    "sa_std_tls_server_ctx_free";
+    "sa_std_tls_server_ctx_require_client_cert";
+    "sa_std_tls_server_ctx_set_alpn";
+    "sa_std_tls_server_ctx_set_version_bounds";
+    "sa_std_tls_server_accept";
+    "sa_std_tls_server_negotiated_json";
+    "sa_std_tls_server_peer_cert_chain_json";
+    "sa_std_tls_server_session_verify_result" ]
 
 (* B-class ECDSA P-256 names whose core definition needs the
    sa_cx_fe_* field core (shared with Ed25519) plus the
    sa_cx_ec_*/sa_cx_sha256*/sa_cx_ecdsa_* helper block *)
 let ecdsa_externs =
   [ "sa_ecdsa_p256_sign"; "sa_ecdsa_p256_verify";
-    "sa_ecdsa_p256_verify_prehashed" ]
+    "sa_ecdsa_p256_verify_prehashed";
+    "sa_std_tls_server_ctx_create";
+    "sa_std_tls_server_ctx_create_memory";
+    "sa_std_tls_server_ctx_free";
+    "sa_std_tls_server_ctx_require_client_cert";
+    "sa_std_tls_server_ctx_set_alpn";
+    "sa_std_tls_server_ctx_set_version_bounds";
+    "sa_std_tls_server_accept";
+    "sa_std_tls_server_negotiated_json";
+    "sa_std_tls_server_peer_cert_chain_json";
+    "sa_std_tls_server_session_verify_result" ]
 
 (* B-class RSA PKCS1 names whose core definition needs the
    sa_cx_der_* helper block (key parsing) plus the
@@ -1523,7 +1564,17 @@ let probe_externs =
     "sa_std_tls_client_config_set_insecure_no_verification";
     "sa_std_tls_client_config_set_verify_self_signed";
     "sa_std_tls_client_supported"; "sa_std_tls_server_supported";
-    "sa_std_tls_shaped_supported" ]
+    "sa_std_tls_shaped_supported";
+    "sa_std_tls_server_ctx_create";
+    "sa_std_tls_server_ctx_create_memory";
+    "sa_std_tls_server_ctx_free";
+    "sa_std_tls_server_ctx_require_client_cert";
+    "sa_std_tls_server_ctx_set_alpn";
+    "sa_std_tls_server_ctx_set_version_bounds";
+    "sa_std_tls_server_accept";
+    "sa_std_tls_server_negotiated_json";
+    "sa_std_tls_server_peer_cert_chain_json";
+    "sa_std_tls_server_session_verify_result" ]
 
 (* E-class multipart names whose core definition needs the
    sa_cx_mp_*/sa_nh_* helper block *)
@@ -4454,7 +4505,7 @@ let r22_guard_direct =
    Prefix classification means an unknown spelling inside a
    ruled prefix (sa_std_tls_foo) also keeps the sentinel:
    prefix drift, registered in the segment RESULT.  The
-   199 remaining stub names all carry one of these prefixes
+   189 remaining stub names all carry one of these prefixes
    (fd/parse_float mirrored into core beforehand). *)
 let ruled_stub_prefixes =
   [ "sa_std_tls_"; "sa_std_ssh_"; "sa_std_quic_";
@@ -17704,6 +17755,12 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
   let ed_present =
     List.exists (fun s -> List.mem s.fname ed_externs) externs
   in
+  let od1_names =
+    [ "sa_std_tls_server_ctx_create"; "sa_std_tls_server_ctx_create_memory"; "sa_std_tls_server_ctx_free"; "sa_std_tls_server_ctx_require_client_cert"; "sa_std_tls_server_ctx_set_alpn"; "sa_std_tls_server_ctx_set_version_bounds"; "sa_std_tls_server_accept"; "sa_std_tls_server_negotiated_json"; "sa_std_tls_server_peer_cert_chain_json"; "sa_std_tls_server_session_verify_result" ]
+  in
+  let od1_present =
+    List.exists (fun s -> List.mem s.fname od1_names) externs
+  in
   let ecdsa_present =
     List.exists (fun s -> List.mem s.fname ecdsa_externs) externs
   in
@@ -18664,6 +18721,632 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
   if (valid < 0) return 1;
   if (valid) sa_cx_slot32(out_valid, 1);
   return 0;
+}
+|};
+  if od1_present then emit {|/* od1 (96235): tls server ctx 10-name guard mirror of
+   lib/interp.ml + lib/tls_server.ml create_gen.  Handles from
+   the shared fs_next counter, full uint64 compare (bit63/
+   plus32 aliases miss), path len cap 4096, PEM/alpn len cap
+   1MiB unsigned, free invalidates (double free -22, h=0 ok).
+   Cert/key PEM structure, DER parse and key-match (RSA n/e,
+   EC P-256 derived point, Ed25519 derived pub) mirror
+   create_memory check_key; create_files keeps check_key off
+   and pem_error -5.  No live session exists on this surface:
+   accept on a live ctx returns -5 (handshake is the live
+   residual), negotiated/peer/verify always -22 after clearing
+   the out slot.  P-384 keys parse-fail -5 here (interp/ASM
+   accept); registered residual. */
+typedef struct {
+  uint64_t h;
+  int live;
+  char *cert_pem;
+  uint64_t cert_len;
+  char *key_pem;
+  uint64_t key_len;
+  char *alpn;
+  uint64_t alpn_len;
+  uint64_t min_v;
+  uint64_t max_v;
+  int require_client;
+} sa_od1_ctx;
+static sa_od1_ctx *sa_od1_ctxs SA_UNUSED;
+static uint64_t sa_od1_ctx_n SA_UNUSED;
+static SA_UNUSED sa_od1_ctx *sa_cx_od1_find(uint64_t h) {
+  for (uint64_t i = 0; i < sa_od1_ctx_n; i++)
+    if (sa_od1_ctxs[i].h == h && sa_od1_ctxs[i].live)
+      return &sa_od1_ctxs[i];
+  return 0;
+}
+static SA_UNUSED char *sa_cx_od1_dup(const void *p, uint64_t len) {
+  char *copy = malloc(len ? (size_t)len : 1);
+  if (copy && len) memcpy(copy, p, (size_t)len);
+  return copy;
+}
+/* PEM blocks for one label, interp pem_blocks + base64_decode:
+   returns count >= 0 (ders/lens malloc'd, caller frees each and
+   the arrays) or -1 on missing END / bad base64. */
+static SA_UNUSED int sa_cx_od1_b64val(unsigned char ch) {
+  if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+  if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+  if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+  if (ch == '+') return 62;
+  if (ch == '/') return 63;
+  return -1;
+}
+static SA_UNUSED int sa_cx_od1_pem_blocks(const unsigned char *s,
+                                          uint64_t n,
+                                          const char *label,
+                                          unsigned char ***out_ders,
+                                          int64_t **out_lens) {
+  char begin_m[64], end_m[64];
+  int bl = snprintf(begin_m, sizeof(begin_m), "-----BEGIN %s-----", label);
+  int el = snprintf(end_m, sizeof(end_m), "-----END %s-----", label);
+  *out_ders = 0;
+  *out_lens = 0;
+  int count = 0, cap = 0;
+  uint64_t pos = 0;
+  for (;;) {
+    uint64_t b = n;
+    for (uint64_t i = pos; i + (uint64_t)bl <= n; i++)
+      if (memcmp(s + i, begin_m, (size_t)bl) == 0) { b = i; break; }
+    if (b == n) return count;
+    uint64_t cs = b + (uint64_t)bl, e = n;
+    for (uint64_t i = cs; i + (uint64_t)el <= n; i++)
+      if (memcmp(s + i, end_m, (size_t)el) == 0) { e = i; break; }
+    if (e == n) goto fail;
+    /* clean base64 alphabet + '='; whitespace space/tab/cr/nl */
+    uint64_t cn = 0;
+    for (uint64_t i = cs; i < e; i++) {
+      unsigned char ch = s[i];
+      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
+      if (ch != '=' && sa_cx_od1_b64val(ch) < 0) goto fail;
+      cn++;
+    }
+    if (cn % 4 == 1) goto fail;
+    unsigned char *clean = malloc(cn ? (size_t)cn : 1);
+    if (!clean) goto fail;
+    uint64_t ci = 0;
+    for (uint64_t i = cs; i < e; i++) {
+      unsigned char ch = s[i];
+      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
+      clean[ci++] = ch;
+    }
+    uint64_t pad = 0;
+    if (cn >= 2 && clean[cn - 1] == '=' && clean[cn - 2] == '=') pad = 2;
+    else if (cn >= 1 && clean[cn - 1] == '=') pad = 1;
+    int bad = (pad > 0 && cn % 4 != 0);
+    for (uint64_t i = 0; i + pad < cn && !bad; i++)
+      if (clean[i] == '=') bad = 1;
+    if (bad) { free(clean); goto fail; }
+    unsigned char *der = malloc((size_t)(cn * 3 / 4 + 3));
+    if (!der) { free(clean); goto fail; }
+    int64_t dn = 0;
+    int acc = 0, nbits = 0;
+    for (uint64_t i = 0; i + pad < cn; i++) {
+      acc = (acc << 6) | sa_cx_od1_b64val(clean[i]);
+      nbits += 6;
+      if (nbits >= 8) {
+        nbits -= 8;
+        der[dn++] = (unsigned char)(acc >> nbits);
+      }
+    }
+    free(clean);
+    if (count == cap) {
+      cap = cap ? cap * 2 : 4;
+      *out_ders = realloc(*out_ders, (size_t)cap * sizeof(unsigned char *));
+      *out_lens = realloc(*out_lens, (size_t)cap * sizeof(int64_t));
+      if (!*out_ders || !*out_lens) { free(der); goto fail; }
+    }
+    (*out_ders)[count] = der;
+    (*out_lens)[count] = dn;
+    count++;
+    pos = e + (uint64_t)el;
+  }
+fail:
+  for (int i = 0; i < count; i++) free((*out_ders)[i]);
+  free(*out_ders);
+  free(*out_lens);
+  *out_ders = 0;
+  *out_lens = 0;
+  return -1;
+}
+static SA_UNUSED void sa_cx_od1_free_blocks(unsigned char **ders,
+                                            int64_t *lens, int count) {
+  for (int i = 0; i < count; i++) free(ders[i]);
+  free(ders);
+  free(lens);
+}
+static const unsigned char sa_od1_oid_rsa[] =
+  { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01 };
+static const unsigned char sa_od1_oid_pss[] =
+  { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a };
+static const unsigned char sa_od1_oid_ec[] =
+  { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
+static const unsigned char sa_od1_oid_p256[] =
+  { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
+static const unsigned char sa_od1_oid_ed[] = { 0x2b, 0x65, 0x70 };
+/* parse_cert guard shape: outer SEQ { tbs, alg, sigbits },
+   tbs kids (optional [0]) serial/alg/issuer/validity/subject/
+   spki, validity two times, spki SEQ { alg SEQ { oid, params? },
+   bits }.  Outputs spki oid/params-oid/pub (pointers into der). */
+static SA_UNUSED int sa_cx_od1_time_ok(const sa_cx_der_elem *e) {
+  if (e->tag != 0x17 && e->tag != 0x18) return 0;
+  if (e->clen < 1 || e->content[e->clen - 1] != 'Z') return 0;
+  for (int64_t i = 0; i + 1 < e->clen; i++)
+    if (e->content[i] < '0' || e->content[i] > '9') return 0;
+  return e->clen == (e->tag == 0x17 ? 13 : 15);
+}
+static SA_UNUSED int sa_cx_od1_parse_cert(
+    const unsigned char *der, int64_t n, const unsigned char **spki_oid,
+    int64_t *spki_oid_len, const unsigned char **param_oid,
+    int64_t *param_oid_len, const unsigned char **pub, int64_t *pub_len) {
+  sa_cx_der_elem outer, kids[3], alg_kids[2], tbs_kids[10];
+  int cnt, acnt, tcnt;
+  *spki_oid = 0; *spki_oid_len = 0;
+  *param_oid = 0; *param_oid_len = 0;
+  *pub = 0; *pub_len = 0;
+  if (!sa_cx_der_top(der, n, 0x30, &outer)) return 0;
+  if (!sa_cx_der_children(&outer, kids, 3, &cnt) || cnt != 3) return 0;
+  if (kids[2].tag != 0x03 || kids[2].clen == 0 || kids[2].content[0] != 0)
+    return 0;
+  if (!sa_cx_der_children(&kids[1], alg_kids, 2, &acnt) || acnt < 1
+      || alg_kids[0].tag != 0x06)
+    return 0;
+  if (!sa_cx_der_children(&kids[0], tbs_kids, 10, &tcnt)) return 0;
+  int base = (tcnt >= 1 && tbs_kids[0].tag == 0xa0) ? 1 : 0;
+  if (tcnt - base < 6) return 0;
+  sa_cx_der_elem val_kids[2], spki_kids[2], spki_alg[2];
+  int vcnt, scnt, sacnt;
+  if (!sa_cx_der_children(&tbs_kids[base + 3], val_kids, 2, &vcnt)
+      || vcnt != 2 || !sa_cx_od1_time_ok(&val_kids[0])
+      || !sa_cx_od1_time_ok(&val_kids[1]))
+    return 0;
+  if (!sa_cx_der_children(&tbs_kids[base + 5], spki_kids, 2, &scnt)
+      || scnt != 2)
+    return 0;
+  if (!sa_cx_der_children(&spki_kids[0], spki_alg, 2, &sacnt) || sacnt < 1
+      || spki_alg[0].tag != 0x06)
+    return 0;
+  if (spki_kids[1].tag != 0x03 || spki_kids[1].clen == 0
+      || spki_kids[1].content[0] != 0)
+    return 0;
+  *spki_oid = spki_alg[0].content;
+  *spki_oid_len = spki_alg[0].clen;
+  if (sacnt >= 2 && spki_alg[1].tag == 0x06) {
+    *param_oid = spki_alg[1].content;
+    *param_oid_len = spki_alg[1].clen;
+  }
+  *pub = spki_kids[1].content + 1;
+  *pub_len = spki_kids[1].clen - 1;
+  return 1;
+}
+typedef struct {
+  int kind; /* 1 rsa, 2 ec-p256, 3 ed25519 */
+  const unsigned char *n;
+  int64_t n_len;
+  const unsigned char *e;
+  int64_t e_len;
+  int pss;
+  unsigned char pub[65];
+  int64_t pub_len;
+} sa_od1_key;
+static SA_UNUSED int sa_cx_od1_parse_rsa(const unsigned char *der,
+                                         int64_t n, int pss,
+                                         sa_od1_key *key) {
+  sa_cx_der_elem outer, kids[9];
+  int cnt;
+  if (!sa_cx_der_top(der, n, 0x30, &outer)) return 0;
+  if (!sa_cx_der_children(&outer, kids, 9, &cnt) || cnt < 9) return 0;
+  if (kids[0].clen != 1 || kids[0].content[0] != 0) return 0;
+  const unsigned char *mag;
+  int64_t mlen;
+  for (int i = 1; i < 9; i++)
+    if (!sa_cx_der_int_mag(&kids[i], &mag, &mlen)) return 0;
+  key->kind = 1;
+  key->pss = pss;
+  sa_cx_der_int_mag(&kids[1], &key->n, &key->n_len);
+  sa_cx_der_int_mag(&kids[2], &key->e, &key->e_len);
+  return 1;
+}
+static SA_UNUSED int sa_cx_od1_ec_pub(const unsigned char *d_raw,
+                                      int64_t d_len, sa_od1_key *key) {
+  if (d_len > 33) return 0;
+  unsigned char d[32];
+  memset(d, 0, sizeof(d));
+  if (d_len >= 32) memcpy(d, d_raw + (d_len - 32), 32);
+  else memcpy(d + (32 - d_len), d_raw, (size_t)d_len);
+  sa_cx_fe scalar;
+  sa_cx_ec_of_be(scalar, d);
+  sa_cx_ec_pt base, pt;
+  sa_cx_ec_base(&base);
+  sa_cx_ec_mul_pt(&pt, scalar, &base);
+  if (sa_cx_fe_is_zero(pt.z)) return 0;
+  sa_cx_fe zinv, zinv2, x, y;
+  sa_cx_fe_powmod(zinv, sa_cx_ec_p, pt.z, sa_cx_ec_p_minus_2);
+  sa_cx_fe_mulmod(zinv2, sa_cx_ec_p, zinv, zinv);
+  sa_cx_fe_mulmod(x, sa_cx_ec_p, pt.x, zinv2);
+  sa_cx_fe_mulmod(y, sa_cx_ec_p, pt.y, zinv2);
+  sa_cx_fe_mulmod(y, sa_cx_ec_p, y, zinv);
+  key->kind = 2;
+  key->pub[0] = 0x04;
+  sa_cx_ec_to_be(key->pub + 1, x);
+  sa_cx_ec_to_be(key->pub + 33, y);
+  key->pub_len = 65;
+  return 1;
+}
+static SA_UNUSED int sa_cx_od1_parse_ec(const unsigned char *der,
+                                        int64_t n, sa_od1_key *key) {
+  sa_cx_der_elem outer, kids[4];
+  int cnt;
+  if (!sa_cx_der_top(der, n, 0x30, &outer)) return 0;
+  if (!sa_cx_der_children(&outer, kids, 4, &cnt) || cnt < 2
+      || kids[1].tag != 0x04)
+    return 0;
+  return sa_cx_od1_ec_pub(kids[1].content, kids[1].clen, key);
+}
+static SA_UNUSED int sa_cx_od1_oid_eq(const unsigned char *oid, int64_t n,
+                                      const unsigned char *want, int64_t wn) {
+  return oid && n == wn && memcmp(oid, want, (size_t)wn) == 0;
+}
+/* parse_private_key: label selects the form. */
+static SA_UNUSED int sa_cx_od1_parse_key(const char *label,
+                                         const unsigned char *der,
+                                         int64_t n, sa_od1_key *key) {
+  memset(key, 0, sizeof(*key));
+  if (strcmp(label, "RSA PRIVATE KEY") == 0)
+    return sa_cx_od1_parse_rsa(der, n, 0, key);
+  if (strcmp(label, "EC PRIVATE KEY") == 0) {
+    sa_cx_der_elem outer, kids[6];
+    int cnt;
+    if (!sa_cx_der_top(der, n, 0x30, &outer)) return 0;
+    if (!sa_cx_der_children(&outer, kids, 6, &cnt) || cnt < 2) return 0;
+    int curve_ok = 0;
+    for (int i = 2; i < cnt && i < 6; i++) {
+      if (kids[i].tag != 0xa0) continue;
+      sa_cx_der_elem inner;
+      int64_t pos = 0;
+      if (sa_cx_der_read(kids[i].content, kids[i].clen, &pos, &inner)
+          && pos == kids[i].clen
+          && sa_cx_der_oid_is(&inner, sa_od1_oid_p256, 8))
+        curve_ok = 1;
+    }
+    if (!curve_ok) return 0;
+    return sa_cx_od1_parse_ec(der, n, key);
+  }
+  /* PRIVATE KEY: PKCS#8 */
+  sa_cx_der_elem outer, kids[3], alg_kids[2];
+  int cnt, acnt;
+  if (!sa_cx_der_top(der, n, 0x30, &outer)) return 0;
+  if (!sa_cx_der_children(&outer, kids, 3, &cnt) || cnt < 3
+      || kids[2].tag != 0x04)
+    return 0;
+  if (!sa_cx_der_children(&kids[1], alg_kids, 2, &acnt) || acnt < 1
+      || alg_kids[0].tag != 0x06)
+    return 0;
+  const unsigned char *oid = alg_kids[0].content;
+  int64_t oid_len = alg_kids[0].clen;
+  if (sa_cx_od1_oid_eq(oid, oid_len, sa_od1_oid_rsa, 9))
+    return sa_cx_od1_parse_rsa(kids[2].content, kids[2].clen, 0, key);
+  if (sa_cx_od1_oid_eq(oid, oid_len, sa_od1_oid_pss, 10))
+    return sa_cx_od1_parse_rsa(kids[2].content, kids[2].clen, 1, key);
+  if (sa_cx_od1_oid_eq(oid, oid_len, sa_od1_oid_ec, 7)) {
+    if (acnt < 2 || !sa_cx_der_oid_is(&alg_kids[1], sa_od1_oid_p256, 8))
+      return 0;
+    return sa_cx_od1_parse_ec(kids[2].content, kids[2].clen, key);
+  }
+  if (sa_cx_od1_oid_eq(oid, oid_len, sa_od1_oid_ed, 3)) {
+    sa_cx_der_elem seed_el;
+    if (!sa_cx_der_top(kids[2].content, kids[2].clen, 0x04, &seed_el)
+        || seed_el.clen != 32)
+      return 0;
+    key->kind = 3;
+    sa_cx_ed_public_key_bytes(seed_el.content, key->pub);
+    key->pub_len = 32;
+    return 1;
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_od1_key_matches(const sa_od1_key *key,
+                                           const unsigned char *spki_oid,
+                                           int64_t spki_oid_len,
+                                           const unsigned char *param_oid,
+                                           int64_t param_oid_len,
+                                           const unsigned char *pub,
+                                           int64_t pub_len) {
+  if (key->kind == 1) {
+    int pss = sa_cx_od1_oid_eq(spki_oid, spki_oid_len, sa_od1_oid_pss, 10);
+    if (!pss && !sa_cx_od1_oid_eq(spki_oid, spki_oid_len, sa_od1_oid_rsa, 9))
+      return 0;
+    if (pss != key->pss) return 0;
+    sa_cx_der_elem outer, kids[2];
+    int cnt;
+    if (!sa_cx_der_top(pub, pub_len, 0x30, &outer)) return 0;
+    if (!sa_cx_der_children(&outer, kids, 2, &cnt) || cnt != 2) return 0;
+    const unsigned char *cn, *ce;
+    int64_t cn_len, ce_len;
+    if (!sa_cx_der_int_mag(&kids[0], &cn, &cn_len)
+        || !sa_cx_der_int_mag(&kids[1], &ce, &ce_len))
+      return 0;
+    return cn_len == key->n_len && ce_len == key->e_len
+           && memcmp(cn, key->n, (size_t)cn_len) == 0
+           && memcmp(ce, key->e, (size_t)ce_len) == 0;
+  }
+  if (key->kind == 2)
+    return sa_cx_od1_oid_eq(spki_oid, spki_oid_len, sa_od1_oid_ec, 7)
+           && sa_cx_od1_oid_eq(param_oid, param_oid_len, sa_od1_oid_p256, 8)
+           && pub_len == key->pub_len
+           && memcmp(pub, key->pub, (size_t)pub_len) == 0;
+  if (key->kind == 3)
+    return sa_cx_od1_oid_eq(spki_oid, spki_oid_len, sa_od1_oid_ed, 3)
+           && pub_len == 32 && memcmp(pub, key->pub, 32) == 0;
+  return 0;
+}
+/* create_gen: 0 ok, else pem_error / -5. */
+static SA_UNUSED int32_t sa_cx_od1_create_gen(
+    const unsigned char *cert_pem, uint64_t cert_len,
+    const unsigned char *key_pem, uint64_t key_len, int32_t pem_error,
+    int chain, int check_key) {
+  if (cert_len == 0 || key_len == 0) return pem_error;
+  unsigned char **cert_ders = 0;
+  int64_t *cert_lens = 0;
+  int ncert = sa_cx_od1_pem_blocks(cert_pem, cert_len, "CERTIFICATE",
+                                   &cert_ders, &cert_lens);
+  if (ncert <= 0) {
+    sa_cx_od1_free_blocks(cert_ders, cert_lens, ncert > 0 ? ncert : 0);
+    return pem_error;
+  }
+  static const char *labels[3] = { "PRIVATE KEY", "RSA PRIVATE KEY",
+                                   "EC PRIVATE KEY" };
+  sa_od1_key key;
+  int key_state = 0; /* 0 none, 1 ok, 2 pem error, 3 parse error */
+  unsigned char **key_ders = 0;
+  int64_t *key_lens = 0;
+  int nkey = 0;
+  for (int li = 0; li < 3 && key_state == 0; li++) {
+    nkey = sa_cx_od1_pem_blocks(key_pem, key_len, labels[li], &key_ders,
+                                &key_lens);
+    if (nkey < 0) key_state = 2;
+    else if (nkey == 0) {
+      sa_cx_od1_free_blocks(key_ders, key_lens, 0);
+      key_ders = 0;
+      key_lens = 0;
+    } else if (sa_cx_od1_parse_key(labels[li], key_ders[0], key_lens[0],
+                                   &key))
+      key_state = 1;
+    else
+      key_state = 3;
+  }
+  int32_t rc;
+  if (key_state == 0 || key_state == 2) rc = pem_error;
+  else if (key_state == 3) rc = -5;
+  else {
+    rc = 0;
+    int upto = chain ? ncert : 1;
+    const unsigned char *spki_oid, *param_oid, *pub;
+    int64_t spki_oid_len, param_oid_len, pub_len;
+    for (int i = 0; i < upto; i++) {
+      const unsigned char *o, *po, *pb;
+      int64_t ol, pol, pbl;
+      if (!sa_cx_od1_parse_cert(cert_ders[i], cert_lens[i], &o, &ol, &po,
+                                &pol, &pb, &pbl)) {
+        rc = -5;
+        break;
+      }
+      if (i == 0) {
+        spki_oid = o; spki_oid_len = ol;
+        param_oid = po; param_oid_len = pol;
+        pub = pb; pub_len = pbl;
+      }
+    }
+    if (rc == 0 && check_key
+        && !sa_cx_od1_key_matches(&key, spki_oid, spki_oid_len, param_oid,
+                                  param_oid_len, pub, pub_len))
+      rc = -5;
+  }
+  sa_cx_od1_free_blocks(cert_ders, cert_lens, ncert);
+  sa_cx_od1_free_blocks(key_ders, key_lens, nkey > 0 ? nkey : 0);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_od1_new_ctx(const void *cert_pem,
+                                           uint64_t cert_len,
+                                           const void *key_pem,
+                                           uint64_t key_len, void *out) {
+  sa_od1_ctxs = realloc(sa_od1_ctxs, (sa_od1_ctx_n + 1) * sizeof(sa_od1_ctx));
+  if (!sa_od1_ctxs) return -12;
+  sa_od1_ctx *c = &sa_od1_ctxs[sa_od1_ctx_n++];
+  c->h = sa_fs_alloc();
+  c->live = 1;
+  c->cert_pem = sa_cx_od1_dup(cert_pem, cert_len);
+  c->cert_len = cert_len;
+  c->key_pem = sa_cx_od1_dup(key_pem, key_len);
+  c->key_len = key_len;
+  c->alpn = 0;
+  c->alpn_len = 0;
+  c->min_v = 0;
+  c->max_v = 0;
+  c->require_client = 0;
+  if (!c->cert_pem || !c->key_pem) { c->live = 0; return -12; }
+  sa_cx_slot64(out, c->h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_od1_create_memory(const void *cert_pem,
+                                                 uint64_t cert_len,
+                                                 const void *key_pem,
+                                                 uint64_t key_len,
+                                                 void *out) {
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  if (!cert_pem || !key_pem || cert_len > 1048576 || key_len > 1048576)
+    return -22;
+  int32_t rc = sa_cx_od1_create_gen(cert_pem, cert_len, key_pem, key_len,
+                                    -22, 1, 1);
+  if (rc != 0) return rc;
+  return sa_cx_od1_new_ctx(cert_pem, cert_len, key_pem, key_len, out);
+}
+static SA_UNUSED unsigned char *sa_cx_od1_read_file(const void *path,
+                                                    uint64_t len,
+                                                    uint64_t *out_len) {
+  if (memchr(path, 0, (size_t)len)) return 0;
+  char *p = sa_cx_od1_dup(path, len + 1);
+  if (!p) return 0;
+  p[len] = 0;
+  FILE *f = fopen(p, "rb");
+  free(p);
+  if (!f) return 0;
+  uint64_t cap = 65536, n = 0;
+  unsigned char *buf = malloc((size_t)cap);
+  if (!buf) { fclose(f); return 0; }
+  for (;;) {
+    if (n == cap) {
+      if (cap >= 16777216) { free(buf); fclose(f); return 0; }
+      cap *= 2;
+      buf = realloc(buf, (size_t)cap);
+      if (!buf) { fclose(f); return 0; }
+    }
+    size_t got = fread(buf + n, 1, (size_t)(cap - n), f);
+    n += got;
+    if (got == 0) break;
+  }
+  int err = ferror(f);
+  fclose(f);
+  if (err) { free(buf); return 0; }
+  *out_len = n;
+  return buf;
+}
+static SA_UNUSED int32_t sa_cx_od1_create_files(const void *cert_path,
+                                                uint64_t cert_len,
+                                                const void *key_path,
+                                                uint64_t key_len,
+                                                void *out) {
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  if (!cert_path || !key_path || cert_len >= 4096 || key_len >= 4096)
+    return -22;
+  uint64_t cert_pem_len = 0, key_pem_len = 0;
+  unsigned char *cert_pem =
+      sa_cx_od1_read_file(cert_path, cert_len, &cert_pem_len);
+  if (!cert_pem) return -5;
+  unsigned char *key_pem = sa_cx_od1_read_file(key_path, key_len, &key_pem_len);
+  if (!key_pem) { free(cert_pem); return -5; }
+  int32_t rc = sa_cx_od1_create_gen(cert_pem, cert_pem_len, key_pem,
+                                    key_pem_len, -5, 0, 0);
+  if (rc == 0)
+    rc = sa_cx_od1_new_ctx(cert_pem, cert_pem_len, key_pem, key_pem_len, out);
+  free(cert_pem);
+  free(key_pem);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_od1_ctx_free(uint64_t h) {
+  if (h == 0) return 0;
+  sa_od1_ctx *c = sa_cx_od1_find(h);
+  if (!c) return -22;
+  c->live = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_od1_set_alpn(uint64_t h, const void *p,
+                                            uint64_t len) {
+  sa_od1_ctx *c = sa_cx_od1_find(h);
+  if (!c) return -22;
+  if (!p || len > 1048576) return -22;
+  if (len == 0) {
+    free(c->alpn);
+    c->alpn = 0;
+    c->alpn_len = 0;
+    return 0;
+  }
+  const unsigned char *s = p;
+  uint64_t start = 0;
+  for (;;) {
+    uint64_t end = start;
+    while (end < len && s[end] != ',') end++;
+    uint64_t a = start, b = end;
+    while (a < b && (s[a] == ' ' || s[a] == '\t')) a++;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
+    if (b - a == 0 || b - a > 255) return -22;
+    if (end == len) break;
+    start = end + 1;
+  }
+  char *copy = sa_cx_od1_dup(p, len);
+  if (!copy) return -12;
+  free(c->alpn);
+  c->alpn = copy;
+  c->alpn_len = len;
+  return 0;
+}
+static SA_UNUSED int sa_cx_od1_anchors_ok(const unsigned char *pem,
+                                          uint64_t len) {
+  unsigned char **ders = 0;
+  int64_t *lens = 0;
+  int n = sa_cx_od1_pem_blocks(pem, len, "CERTIFICATE", &ders, &lens);
+  if (n <= 0) {
+    sa_cx_od1_free_blocks(ders, lens, n > 0 ? n : 0);
+    return 0;
+  }
+  int ok = 0;
+  for (int i = 0; i < n && !ok; i++) {
+    const unsigned char *o, *po, *pb;
+    int64_t ol, pol, pbl;
+    ok = sa_cx_od1_parse_cert(ders[i], lens[i], &o, &ol, &po, &pol, &pb, &pbl);
+  }
+  sa_cx_od1_free_blocks(ders, lens, n);
+  return ok;
+}
+static SA_UNUSED int32_t sa_cx_od1_require(uint64_t h, const void *p,
+                                           uint64_t len) {
+  sa_od1_ctx *c = sa_cx_od1_find(h);
+  if (!c) return -22;
+  if (len >= 4096) return -22;
+  unsigned char *pem = 0;
+  uint64_t pem_len = 0;
+  if (len == 0) {
+    static const char *paths[4] = {
+      "/etc/ssl/certs/ca-certificates.crt",
+      "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem",
+      "/etc/pki/tls/cert.pem"
+    };
+    for (int i = 0; i < 4 && !pem; i++)
+      pem = sa_cx_od1_read_file(paths[i], strlen(paths[i]), &pem_len);
+    if (!pem) return -5;
+  } else {
+    if (!p) return -22;
+    pem = sa_cx_od1_read_file(p, len, &pem_len);
+    if (!pem) return -5;
+  }
+  int ok = sa_cx_od1_anchors_ok(pem, pem_len);
+  free(pem);
+  if (!ok) return -5;
+  c->require_client = 1;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_od1_version_bounds(uint64_t h, uint64_t mn,
+                                                  uint64_t mx) {
+  sa_od1_ctx *c = sa_cx_od1_find(h);
+  if (!c) return -22;
+  if (mn != 0 && mn != 2 && mn != 3) return -22;
+  c->min_v = mn;
+  if (mx != 0 && mx != 2 && mx != 3) return -22;
+  c->max_v = mx;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_od1_accept(uint64_t h, uint64_t fd,
+                                          void *out) {
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  if (!sa_cx_od1_find(h)) return -22;
+  if (fd > 2147483647) return -22;
+  return -5;
+}
+static SA_UNUSED int32_t sa_cx_od1_session_json(uint64_t h, void *out) {
+  (void)h;
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  return -22;
+}
+static SA_UNUSED int32_t sa_cx_od1_verify(uint64_t h, void *out) {
+  (void)h;
+  if (!out) return -22;
+  sa_cx_slot32(out, 0);
+  return -22;
 }
 |};
   if json_present then emit {|/* E-class json whole-family core helpers (muse 60634, third of
@@ -45221,6 +45904,49 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some
             ( [],
               Printf.sprintf "sa_cx_oc1_supported(%s)" (ptr_p 0) )
+      | "sa_std_tls_server_ctx_create" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_od1_create_files(%s, %s, %s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_std_tls_server_ctx_create_memory" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_od1_create_memory(%s, %s, %s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (ptr_p 2) (u64_p 3) (ptr_p 4) )
+      | "sa_std_tls_server_ctx_free" when n >= 1 ->
+          Some ([], Printf.sprintf "sa_cx_od1_ctx_free(%s)" (u64_p 0))
+      | "sa_std_tls_server_ctx_require_client_cert" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_od1_require(%s, %s, %s)" (u64_p 0)
+                (ptr_p 1) (u64_p 2) )
+      | "sa_std_tls_server_ctx_set_alpn" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_od1_set_alpn(%s, %s, %s)" (u64_p 0)
+                (ptr_p 1) (u64_p 2) )
+      | "sa_std_tls_server_ctx_set_version_bounds" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_od1_version_bounds(%s, %s, %s)"
+                (u64_p 0) (u64_p 1) (u64_p 2) )
+      | "sa_std_tls_server_accept" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_od1_accept(%s, %s, %s)" (u64_p 0)
+                (u64_p 1) (ptr_p 2) )
+      | "sa_std_tls_server_negotiated_json"
+      | "sa_std_tls_server_peer_cert_chain_json" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_od1_session_json(%s, %s)" (u64_p 0)
+                (ptr_p 1) )
+      | "sa_std_tls_server_session_verify_result" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_od1_verify(%s, %s)" (u64_p 0)
+                (ptr_p 1) )
       (* E-class multipart whole-family expansion (muse 60634):
          helper calls mirror lib/interp.ml argument order,
          out-slot clearing and failure codes 0/1/2/3/9/100 *)
@@ -49258,7 +49984,23 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_oc1_cfg_free"; "sa_cx_oc1_set_name";
            "sa_cx_oc1_b64val"; "sa_cx_oc1_pem_valid";
            "sa_cx_oc1_add_ca"; "sa_cx_oc1_set_flag";
-           "sa_cx_oc1_supported" ]
+           "sa_cx_oc1_supported";
+           "sa_od1_ctx"; "sa_od1_ctxs"; "sa_od1_ctx_n";
+           "sa_cx_od1_find"; "sa_cx_od1_dup"; "sa_cx_od1_b64val";
+           "sa_cx_od1_pem_blocks"; "sa_cx_od1_free_blocks";
+           "sa_od1_oid_rsa"; "sa_od1_oid_pss"; "sa_od1_oid_ec";
+           "sa_od1_oid_p256"; "sa_od1_oid_ed"; "sa_cx_od1_time_ok";
+           "sa_cx_od1_parse_cert"; "sa_od1_key";
+           "sa_cx_od1_parse_rsa"; "sa_cx_od1_ec_pub";
+           "sa_cx_od1_parse_ec"; "sa_cx_od1_oid_eq";
+           "sa_cx_od1_parse_key"; "sa_cx_od1_key_matches";
+           "sa_cx_od1_create_gen"; "sa_cx_od1_new_ctx";
+           "sa_cx_od1_create_memory"; "sa_cx_od1_read_file";
+           "sa_cx_od1_create_files"; "sa_cx_od1_ctx_free";
+           "sa_cx_od1_set_alpn"; "sa_cx_od1_anchors_ok";
+           "sa_cx_od1_require"; "sa_cx_od1_version_bounds";
+           "sa_cx_od1_accept"; "sa_cx_od1_session_json";
+           "sa_cx_od1_verify" ]
        else [])
     @ (if probe_present || json_present then
          [ "sa_cx_jval";
