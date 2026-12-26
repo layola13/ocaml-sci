@@ -4905,6 +4905,326 @@ L_ENTRY:
      ^ "+d2.authorized.resurrected.length+','"
      ^ "+d2.attentionTotal)")
     "keep.txt|old,0,keep.txt|old,keep.txt|old,old|keep.txt,old|keep.txt,back,0,0";
+  (* Cluster 43 (lion 98986 five probe groups): marker
+     stale/scope cleanup, truncation count contract +
+     boolean companions + cap validation, allowPaths
+     folded normalization, identical folded pair +
+     bounded overlay snapshot + confirmDeletes partial
+     abort, dirty attention cap + dedup. *)
+  let lion43_src = {|
+@const PK = utf8:"keep.txt"
+@const PO = utf8:"other.txt"
+@const KEEP = utf8:"keep"
+@const BACK = utf8:"back"
+@const OLD = utf8:"old"
+@const PA = utf8:"aaa.txt"
+@const PB = utf8:"bbb.txt"
+@const AAA = utf8:"aaa"
+@const BBB = utf8:"bbb"
+@const PC = utf8:"Collide.txt"
+@const PL = utf8:"collide.txt"
+@const SAME = utf8:"same"
+@const PG = utf8:"gone.txt"
+@const PM = utf8:"mod.txt"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_mkdir_p(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_remove_dir(&path: ptr, path_len: u64) -> i32
+@cycle_keep() -> i32:
+L_ENTRY:
+    a = call @sa_fs_remove_file(&PK, 8)
+    b = call @sa_fs_write_file(&PK, 8, &KEEP, 4)
+    c = call @sa_fs_remove_dir(&OLD, 3)
+    d = call @sa_fs_mkdir_p(&OLD, 3)
+    s1 = add a, b
+    s2 = add s1, c
+    s3 = add s2, d
+    return s3
+@cycle_other() -> i32:
+L_ENTRY:
+    a = call @sa_fs_remove_file(&PO, 9)
+    b = call @sa_fs_write_file(&PO, 9, &KEEP, 4)
+    s1 = add a, b
+    return s1
+@remove_keep() -> i32:
+L_ENTRY:
+    st = call @sa_fs_remove_file(&PK, 8)
+    return st
+@write_keep_back() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&PK, 8, &BACK, 4)
+    return st
+@write_same_pair() -> i32:
+L_ENTRY:
+    a = call @sa_fs_write_file(&PC, 11, &SAME, 4)
+    b = call @sa_fs_write_file(&PL, 11, &SAME, 4)
+    s1 = add a, b
+    return s1
+@remove_lower() -> i32:
+L_ENTRY:
+    st = call @sa_fs_remove_file(&PL, 11)
+    return st
+@remove_both() -> i32:
+L_ENTRY:
+    a = call @sa_fs_remove_file(&PC, 11)
+    b = call @sa_fs_remove_file(&PL, 11)
+    s1 = add a, b
+    return s1
+@remove_gone() -> i32:
+L_ENTRY:
+    st = call @sa_fs_remove_file(&PG, 8)
+    return st
+@remove_mod() -> i32:
+L_ENTRY:
+    st = call @sa_fs_remove_file(&PM, 7)
+    return st
+@write_aaa_bbb() -> i32:
+L_ENTRY:
+    a = call @sa_fs_write_file(&PA, 7, &AAA, 3)
+    b = call @sa_fs_write_file(&PB, 7, &BBB, 3)
+    s1 = add a, b
+    return s1
+|} in
+  check_glue "lion43 marker stale scope cleanup"
+    lion43_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',["
+     ^ "['keep.txt',mkFile('keep.txt','keep')],"
+     ^ "['old',mkDir('old',[])]]);"
+     ^ "const root=mkDir('opfs',"
+     ^ "[['other.txt',mkFile('other.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion43a',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "await api.fsOpfsLoad({opfsRoot:root});"
+     ^ "api.instance.exports.cycle_keep();"
+     ^ "api.instance.exports.cycle_other();"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:new EventTarget(),document:null});"
+     ^ "const d=af.dirty();"
+     ^ "api.instance.exports.remove_keep();"
+     ^ "const d2=af.dirty();"
+     ^ "const idb2=mkIdb();"
+     ^ "const dir2=mkDir('proj2',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api2=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion43a2',indexedDB:idb2});"
+     ^ "await api2.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir2});"
+     ^ "api2.instance.exports.cycle_keep();"
+     ^ "dir2._map.get('keep.txt')._setData('external-long');"
+     ^ "const rl=await api2.fsReloadExternal("
+     ^ "{discardDirty:true});"
+     ^ "const af2=await api2.fsInstallAutoFlush("
+     ^ "{target:new EventTarget(),document:null});"
+     ^ "const d3=af2.dirty();"
+     ^ "console.log(d.authorized.resurrected.join('|')+','"
+     ^ "+d.opfs.resurrected.join('|')+','"
+     ^ "+d2.authorized.resurrected.join('|')+','"
+     ^ "+d2.opfs.resurrected.join('|')+','"
+     ^ "+d2.authorized.pendingDeletes.join('|')+','"
+     ^ "+rl.reloaded.map(r=>r.path).join('|')+','"
+     ^ "+d3.authorized.resurrected.join('|')+','"
+     ^ "+d3.attentionTotal)")
+    "keep.txt|old,other.txt,old,other.txt,keep.txt,keep.txt,,1";
+  check_glue "lion43 truncation count contract cap validation"
+    lion43_src
+    (shim_js ^ fake_handle_js
+     ^ "const mk=async(root,opts)=>{"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:root,indexedDB:mkIdb()});"
+     ^ "const dir=mkDir('proj',["
+     ^ "['keep.txt',mkFile('keep.txt','keep')],"
+     ^ "['.git',mkDir('.git',[])],"
+     ^ "['node_modules',mkDir('node_modules',[])],"
+     ^ "['target',mkDir('target',[])]]);"
+     ^ "return{api,dir,info:await api.fsAuthorizeDirectory("
+     ^ "Object.assign({picker:async()=>dir},opts))}};"
+     ^ "let seen=null;"
+     ^ "const a=await mk('lion43b',{maxSkippedPaths:1,"
+     ^ "confirmPreload:async s=>{seen=s;return true}});"
+     ^ "const b=await mk('lion43b2',{maxSkippedPaths:0});"
+     ^ "const bad=[];"
+     ^ "for(const v of[-1,1.5,NaN]){"
+     ^ "try{await mk('lion43bx',{maxSkippedPaths:v});"
+     ^ "bad.push('no')}catch(e){"
+     ^ "bad.push(String(e.message).includes("
+     ^ "'non-negative integer'))}}"
+     ^ "const chk=await a.api.fsCheckExternal("
+     ^ "{maxExcludedPaths:1});"
+     ^ "let bad2='';try{await a.api.fsCheckExternal("
+     ^ "{maxExcludedPaths:-1})}catch(e){"
+     ^ "bad2=String(e.message).includes("
+     ^ "'non-negative integer')}"
+     ^ "console.log(a.info.skipped.length+','"
+     ^ "+a.info.skippedTruncated+','"
+     ^ "+typeof a.info.skippedTruncated+','"
+     ^ "+a.info.hasSkippedTruncated+','"
+     ^ "+seen.skippedTruncated+','"
+     ^ "+b.info.skipped.length+','"
+     ^ "+b.info.skippedTruncated+','"
+     ^ "+b.info.hasSkippedTruncated+','"
+     ^ "+bad.join('|')+','"
+     ^ "+chk.excluded+','+chk.excludedPaths.length+','"
+     ^ "+chk.excludedTruncated+','"
+     ^ "+typeof chk.excludedTruncated+','"
+     ^ "+chk.hasExcludedTruncated+','+bad2)")
+    "1,2,number,true,2,0,3,true,true|true|true,3,1,2,number,true,true";
+  check_glue "lion43 allowPaths folded normalization"
+    lion43_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',["
+     ^ "['keep.txt',mkFile('keep.txt','keep')],"
+     ^ "['.GIT',mkDir('.GIT',"
+     ^ "[['config',mkFile('config','c')],"
+     ^ "['other',mkFile('other','o')]])],"
+     ^ "['node_modules',mkDir('node_modules',["
+     ^ "['keep.txt',mkFile('keep.txt','k')],"
+     ^ "['other.txt',mkFile('other.txt','o')]])],"
+     ^ "['node_modules2',mkDir('node_modules2',"
+     ^ "[['x.txt',mkFile('x.txt','x')]])]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion43c',indexedDB:idb});"
+     ^ "const info=await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir,allowPaths:["
+     ^ "'/.git/./config/',"
+     ^ "'NODE_MODULES\\\\keep.txt']});"
+     ^ "const bad=[];"
+     ^ "for(const p of['../escape','','/','a/../../b']){"
+     ^ "const api2=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'lion43cx',"
+     ^ "indexedDB:mkIdb()});"
+     ^ "try{await api2.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir,allowPaths:[p]});"
+     ^ "bad.push('no')}catch(e){"
+     ^ "bad.push(String(e.message).includes("
+     ^ "'allowPaths entry'))}}"
+     ^ "console.log(info.files.map(f=>f.path).sort()"
+     ^ ".join('|')+','"
+     ^ "+info.skipped.map(x=>x.path).sort().join('|')+','"
+     ^ "+bad.join('|'))")
+    ".GIT/config|keep.txt|node_modules/keep.txt|node_modules2/x.txt,.GIT/other|node_modules/other.txt,true|true|true|true";
+  check_glue "lion43 identical pair overlay bounds delete abort"
+    lion43_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion43d',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.write_same_pair();"
+     ^ "let e1=null;try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){e1=e.conflicts[0]}"
+     ^ "const neither=!dir._map.has('Collide.txt')"
+     ^ "&&!dir._map.has('collide.txt');"
+     ^ "const one=api.fsOverlayFiles("
+     ^ "{paths:['Collide.txt']});"
+     ^ "one['Collide.txt'][0]=88;"
+     ^ "const again=new TextDecoder().decode("
+     ^ "api.fsOverlayFiles({paths:['Collide.txt']})"
+     ^ "['Collide.txt']);"
+     ^ "const bad=[];"
+     ^ "for(const o of[{maxTotalBytes:3},"
+     ^ "{maxTotalBytes:-1},{paths:['../x']}]){"
+     ^ "try{api.fsOverlayFiles(o);bad.push('no')}"
+     ^ "catch(e){bad.push('loud')}}"
+     ^ "api.instance.exports.remove_lower();"
+     ^ "const withDel=api.fsOverlayFiles("
+     ^ "{includeDeleted:true});"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "const dir2=mkDir('proj2',["
+     ^ "['Collide.txt',mkFile('Collide.txt','origU')],"
+     ^ "['collide.txt',mkFile('collide.txt','origL')],"
+     ^ "['gone.txt',mkFile('gone.txt','g')],"
+     ^ "['mod.txt',mkFile('mod.txt','m')]]);"
+     ^ "const api2=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion43d2',"
+     ^ "indexedDB:mkIdb()});"
+     ^ "await api2.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir2});"
+     ^ "api2.instance.exports.remove_both();"
+     ^ "const ore=dir2.removeEntry.bind(dir2);"
+     ^ "let raced=false;"
+     ^ "dir2.removeEntry=async n=>{await ore(n);"
+     ^ "if(n==='Collide.txt'&&!raced){raced=true;"
+     ^ "dir2._map.set('COLLIDE.txt',"
+     ^ "mkFile('COLLIDE.txt','ext'))}};"
+     ^ "let e2=null;try{await api2.fsFlushAuthorized("
+     ^ "{confirmDeletes:true})}catch(e){e2=e}"
+     ^ "const mid=dir2._map.has('collide.txt')"
+     ^ "&&dir2._map.has('COLLIDE.txt')"
+     ^ "&&!dir2._map.has('Collide.txt');"
+     ^ "dir2._map.delete('COLLIDE.txt');"
+     ^ "const conf=await api2.fsFlushAuthorized("
+     ^ "{confirmDeletes:true});"
+     ^ "api2.instance.exports.remove_gone();"
+     ^ "dir2._map.delete('gone.txt');"
+     ^ "const conf2=await api2.fsFlushAuthorized("
+     ^ "{confirmDeletes:true});"
+     ^ "api2.instance.exports.remove_mod();"
+     ^ "dir2._map.get('mod.txt')._setData('modified-long');"
+     ^ "let e3=null;try{await api2.fsFlushAuthorized("
+     ^ "{confirmDeletes:true})}catch(e){e3=e}"
+     ^ "const stillMod=dir2._map.has('mod.txt');"
+     ^ "const conf3=await api2.fsFlushAuthorized("
+     ^ "{confirmDeletes:true,force:true});"
+     ^ "console.log(e1.reason+','+e1.identicalContents+','"
+     ^ "+e1.contentsDiffer+','+e1.resolution+','+neither+','"
+     ^ "+Object.keys(one).join('|')+','+again+','"
+     ^ "+bad.join('|')+','"
+     ^ "+(withDel['collide.txt']===null)+','"
+     ^ "+fl.created.join('|')+','"
+     ^ "+e2.conflicts[0].reason+','"
+     ^ "+e2.deleted.join('|')+','"
+     ^ "+e2.pendingDeletes.join('|')+','+mid+','"
+     ^ "+conf.deleted.join('|')+','"
+     ^ "+conf2.deleted.join('|')+','"
+     ^ "+conf2.alreadyMissing.join('|')+','"
+     ^ "+e3.conflicts[0].reason+','+stillMod+','"
+     ^ "+conf3.deleted.join('|')+','"
+     ^ "+dir2._map.has('mod.txt'))")
+    "local-folded-duplicate,true,false,delete-one-side,true,Collide.txt,same,loud|loud|loud,true,Collide.txt,delete-folded-sibling,Collide.txt,collide.txt,true,collide.txt,gone.txt,gone.txt,delete-external-modified,true,mod.txt,false";
+  check_glue "lion43 dirty attention cap dedup"
+    lion43_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',["
+     ^ "['keep.txt',mkFile('keep.txt','keep')],"
+     ^ "['old',mkDir('old',[])]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion43e',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.cycle_keep();"
+     ^ "api.instance.exports.write_keep_back();"
+     ^ "api.instance.exports.write_aaa_bbb();"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:new EventTarget(),document:null});"
+     ^ "const d=af.dirty();"
+     ^ "const cap2=af.dirty({maxAttentionPaths:2});"
+     ^ "const cap0=af.dirty({maxAttentionPaths:0});"
+     ^ "const bad=[];"
+     ^ "for(const v of[-1,1.5,NaN]){"
+     ^ "try{af.dirty({maxAttentionPaths:v});"
+     ^ "bad.push('no')}catch(e){"
+     ^ "bad.push(String(e.message).includes("
+     ^ "'non-negative integer'))}}"
+     ^ "console.log(d.total+','+d.attentionTotal+','"
+     ^ "+d.attentionPaths.length+','"
+     ^ "+d.attentionTruncated+','"
+     ^ "+d.authorized.dirty.join('|')+','"
+     ^ "+d.authorized.created.join('|')+','"
+     ^ "+d.authorized.resurrected.join('|')+','"
+     ^ "+cap2.attentionPaths.length+','"
+     ^ "+cap2.attentionTruncated+','"
+     ^ "+cap2.attentionTotal+','"
+     ^ "+cap2.authorized.created.length+','"
+     ^ "+cap0.attentionPaths.length+','"
+     ^ "+cap0.attentionTruncated+','"
+     ^ "+cap0.attentionTotal+','+bad.join('|'))")
+    "3,4,4,0,keep.txt,aaa.txt|bbb.txt,keep.txt|old,2,2,4,2,0,4,4,true|true|true";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;

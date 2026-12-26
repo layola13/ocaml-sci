@@ -7230,6 +7230,11 @@ function saDefaultHost(ctx) {
   // {confirmDeletes:true}.  Simulated paths delete at once.
   const vfsRemove = (norm) => {
     authResurrected.delete(norm);
+    // Cluster 43: deleting the adopted file locally
+    // retires its emptyAdoptionPossible marker -- the
+    // attribution warning is moot once the consumer
+    // chose to remove the path (no stale attention).
+    authEmptyAdopted.delete(norm);
     if (isAuthPath(norm)) {
       const cur = authOverlay.get(norm);
       authOverlay.set(norm, { dir: !!(cur && cur.dir),
@@ -7266,15 +7271,53 @@ function saDefaultHost(ctx) {
   // BEFORE deleting it.  webFsFiles deliberately
   // excludes overlay content; this is the explicit
   // opt-in.  Tombstones/dirs omitted; copies, not views.
-  ctx.fsOverlayFiles = () => {
+  // Cluster 43: {paths:[...]} copies only those paths
+  // (bounded recovery of one folded side, not the whole
+  // overlay); {includeDeleted:true} reports tombstones
+  // as null instead of omitting them; {maxTotalBytes}
+  // rejects loud over the cap instead of copying an
+  // unbounded overlay into memory.  Values are copies:
+  // mutating the snapshot never touches the overlay.
+  ctx.fsOverlayFiles = (options = {}) => {
     if (!webMode())
       throw new Error("sa-wasm: fsOverlayFiles() needs "
         + "web mode (browser localStorage or "
         + "{webHost:true})");
+    const cap = options.maxTotalBytes ?? Infinity;
+    if (!(cap === Infinity
+        || (Number.isInteger(cap) && cap >= 0)))
+      throw new Error("sa-wasm: fsOverlayFiles "
+        + "maxTotalBytes must be a non-negative integer, "
+        + "got " + cap);
+    let want = null;
+    if (options.paths !== undefined) {
+      want = new Set();
+      for (const raw of options.paths) {
+        const norm = normPath(raw);
+        if (!norm)
+          throw new Error("sa-wasm: fsOverlayFiles path "
+            + "escapes root: " + raw);
+        want.add(norm);
+      }
+    }
     const out = {};
-    for (const [path, ov] of authOverlay)
-      if (!ov.dir && !ov.deleted)
-        out[path] = ov.bytes.slice();
+    let total = 0;
+    for (const [path, ov] of authOverlay) {
+      if (want && !want.has(path)) continue;
+      if (ov.deleted) {
+        if (options.includeDeleted === true)
+          out[path] = null;
+        continue;
+      }
+      if (ov.dir) continue;
+      total += ov.bytes.length;
+      if (total > cap)
+        throw new Error("sa-wasm: fsOverlayFiles snapshot "
+          + "over maxTotalBytes " + cap + " (at least "
+          + total + " bytes); pass {paths:[...]} to copy "
+          + "only what you need");
+      out[path] = ov.bytes.slice();
+    }
     return out;
   };
   // authorized fs (cluster 26, hardened cluster 27):
@@ -7393,13 +7436,35 @@ function saDefaultHost(ctx) {
          || [".git", "node_modules", "_build", "target",
              "dist", ".next", "__pycache__", ".cache"]))
       .map((n) => foldPathKey(n)));
+    // Cluster 43: allowPaths entries are normalized
+    // (backslashes, "." / ".." segments, trailing slash,
+    // leading slash = root-relative) and matched folded
+    // like exclusion names, so allow ".git/config"
+    // reaches a ".GIT/config" entry and vice versa (on a
+    // case-sensitive volume with both spellings present
+    // both are allowed -- folded semantics, disclosed).
+    // An entry escaping the root or naming the root
+    // itself rejects loud instead of being silently
+    // dropped.  Prefix matching keeps the "/" boundary:
+    // allow "node_modules" never allows "node_modules2".
     const allow = (options.allowPaths
-      || options.includePaths || [])
-      .map((a) => normPath(a)).filter(Boolean);
-    const allowed = (path) => allow.some((a) =>
-      path === a || path.startsWith(a + "/"));
-    const ancestorOfAllow = (path) => allow.some((a) =>
-      a.startsWith(path + "/"));
+      || options.includePaths || []).map((a) => {
+        const norm = normPath(
+          String(a).replace(/\\/g, "/"));
+        if (!norm)
+          throw new Error("sa-wasm: allowPaths entry "
+            + "escapes root or is empty: " + a);
+        return foldPathKey(norm);
+      });
+    const allowed = (path) => {
+      const fk = foldPathKey(path);
+      return allow.some((a) =>
+        fk === a || fk.startsWith(a + "/"));
+    };
+    const ancestorOfAllow = (path) => {
+      const fk = foldPathKey(path);
+      return allow.some((a) => a.startsWith(fk + "/"));
+    };
     return {
       allowed, ancestorOfAllow,
       has: (name, path) => {
@@ -7514,10 +7579,19 @@ function saDefaultHost(ctx) {
     const foundDirs = [];
     const skipped = [];
     let totalBytes = 0;
+    // Cluster 43 type contract: skippedTruncated /
+    // excludedTruncated are COUNTS of omitted entries
+    // (number, 0 = nothing omitted), never booleans;
+    // hasSkippedTruncated / hasExcludedTruncated carry
+    // the boolean form.  Caps are non-negative integers
+    // (0 = list nothing, count everything; Infinity =
+    // unbounded); negative / fractional / NaN reject.
     const maxSkipped = options.maxSkippedPaths ?? 1000;
-    if (!(maxSkipped >= 0))
+    if (!(maxSkipped === Infinity
+        || (Number.isInteger(maxSkipped)
+            && maxSkipped >= 0)))
       throw new Error("sa-wasm: maxSkippedPaths must be "
-        + "non-negative, got " + maxSkipped);
+        + "a non-negative integer, got " + maxSkipped);
     let skippedTruncated = 0;
     const noteSkipped = (item) => {
       if (skipped.length < maxSkipped) skipped.push(item);
@@ -7566,12 +7640,14 @@ function saDefaultHost(ctx) {
         " skipped -- raise caps explicitly or authorize a " +
         "subdirectory");
       e.skipped = skipped;
+      e.skippedTruncated = skippedTruncated;
+      e.hasSkippedTruncated = skippedTruncated > 0;
       throw e;
     }
     if (options.confirmPreload) {
       const ok = await options.confirmPreload(
         { name: dir.name, files: found.length,
-          totalBytes, skipped });
+          totalBytes, skipped, skippedTruncated });
       if (!ok)
         throw new Error("sa-wasm: authorized directory " +
           "preload cancelled by confirmPreload; nothing " +
@@ -7592,7 +7668,9 @@ function saDefaultHost(ctx) {
     for (const f of found)
       files.push(await authPreload(f.path, f.handle, f.file));
     const info = { name: dir.name, files, skipped,
-      skippedTruncated, totalBytes };
+      skippedTruncated,
+      hasSkippedTruncated: skippedTruncated > 0,
+      totalBytes };
     await authPersist(fsPrefix + "dir|", dir, info);
     for (const f of files)
       await authPersist(fsPrefix + "file|" + f.path,
@@ -7830,6 +7908,15 @@ function saDefaultHost(ctx) {
             ? prev.bytes.length : null,
           contentsDiffer: c.bytes && prev.bytes
             ? !bytesEqual(c.bytes, prev.bytes) : null,
+          // Cluster 43: identical contents still conflict
+          // zero-write -- neither side is written or
+          // retained on disk; writing both would create
+          // the ambiguous folded pair the guard exists
+          // to prevent.  Delete one side (snapshot via
+          // fsOverlayFiles first) and retry.
+          identicalContents: c.bytes && prev.bytes
+            ? bytesEqual(c.bytes, prev.bytes) : null,
+          resolution: "delete-one-side",
           externalSize: null,
           collidesWith: prev.path });
       else if (!prev) createdFold.set(fk, c);
@@ -8054,19 +8141,112 @@ function saDefaultHost(ctx) {
         {});
     }
     const deleted = [];
+    const alreadyMissing = [];
     if (options.confirmDeletes) {
-      for (const norm of pendingDeletes) {
-        if (deletedDirs.includes(norm)) continue;
-        const parent = await parentHandle(norm, false);
-        if (!parent || !parent.dir.removeEntry)
-          throw new Error("sa-wasm: cannot delete " + norm +
-            " (no parent directory handle; single-file " +
-            "authorization cannot delete)");
-        await parent.dir.removeEntry(parent.name);
+      // Cluster 43: re-probe immediately before each
+      // removeEntry.  The preflight alone left a window
+      // where a folded sibling recreated externally
+      // mid-delete (e.g. between the two halves of a
+      // folded double-delete) or external edits to the
+      // exact file would be removed unseen.  A recheck
+      // hit aborts with error.deleted (already removed,
+      // markers retired) + error.pendingDeletes (the
+      // rest, tombstones retained) so a retry after
+      // resolving converges instead of re-deleting or
+      // being guard-blocked by its own first half.  An
+      // exact file already gone externally converges as
+      // alreadyMissing instead of a NotFound abort.
+      // {force:true} overrides the external-modified
+      // recheck, never the folded-sibling one.
+      const remaining = new Set(pendingDeletes);
+      const deleteAbort = (norm, reason, foldedName) => {
+        const e = new Error("sa-wasm: authorized flush "
+          + "delete aborted: " + norm + " (" + reason
+          + "); already deleted: "
+          + (deleted.join(", ") || "none")
+          + "; still pending: "
+          + [...remaining].join(", ")
+          + " -- resolve and retry confirmDeletes");
+        e.conflicts = [{ path: norm, reason,
+          foldedName: foldedName || null }];
+        e.deleted = deleted.slice();
+        e.alreadyMissing = alreadyMissing.slice();
+        e.pendingDeletes = [...remaining];
+        e.flushed = flushed;
+        e.created = createdPaths.slice();
+        e.createdDirs = createdDirPaths.slice();
+        return e;
+      };
+      const retireDeleted = (norm) => {
+        remaining.delete(norm);
         opfsPaths.delete(norm);
         authHandles.delete(norm);
         authBase.delete(norm);
         authOverlay.delete(norm);
+        authResurrected.delete(norm);
+        authEmptyAdopted.delete(norm);
+      };
+      for (const norm of pendingDeletes) {
+        if (deletedDirs.includes(norm)) continue;
+        const parent = await parentHandle(norm, false);
+        if (!parent || !parent.dir.removeEntry)
+          throw deleteAbort(norm, "delete-no-parent-handle");
+        if (parent.dir.values) {
+          const dirPrefix = norm.includes("/")
+            ? norm.slice(0, norm.lastIndexOf("/") + 1) : "";
+          try {
+            for await (const entry of parent.dir.values())
+              if (entry.name !== parent.name
+                  && foldPathKey(entry.name)
+                     === foldPathKey(parent.name)
+                  && !remaining.has(dirPrefix + entry.name))
+                throw deleteAbort(norm,
+                  "delete-folded-sibling", entry.name);
+          } catch (e) {
+            if (e && e.conflicts) throw e;
+          }
+        }
+        const handle = authHandles.get(norm);
+        const base = authBase.get(norm);
+        let missingExternal = false;
+        if (handle && base && handle.getFile) {
+          try {
+            const f = await handle.getFile();
+            if (!options.force
+                && ((f.size ?? null) !== base.size
+                    || (base.lastModified !== null
+                        && (f.lastModified ?? null)
+                           !== base.lastModified)))
+              throw deleteAbort(norm,
+                "delete-external-modified");
+          } catch (e) {
+            if (e && e.conflicts) throw e;
+            missingExternal = true;
+          }
+        }
+        if (missingExternal) {
+          retireDeleted(norm);
+          try {
+            await idbDelete(fsPrefix + "file|" + norm);
+          } catch (e) {}
+          alreadyMissing.push(norm);
+          deleted.push(norm);
+          continue;
+        }
+        try {
+          await parent.dir.removeEntry(parent.name);
+        } catch (e) {
+          if (isNotFound(e)) {
+            retireDeleted(norm);
+            alreadyMissing.push(norm);
+            deleted.push(norm);
+            continue;
+          }
+          throw deleteAbort(norm,
+            "delete-failed: "
+            + String(e && e.message ? e.message : e));
+        }
+        retireDeleted(norm);
         try {
           await idbDelete(fsPrefix + "file|" + norm);
         } catch (e) {}
@@ -8075,13 +8255,29 @@ function saDefaultHost(ctx) {
       for (const norm of deletedDirs) {
         const parent = await parentHandle(norm, false);
         if (!parent || !parent.dir.removeEntry)
-          throw new Error("sa-wasm: cannot delete directory "
-            + norm + " (no parent directory handle)");
+          throw deleteAbort(norm, "delete-no-parent-handle");
         // Non-recursive: external files left inside make
         // removeEntry reject loud, dir stays pending.
-        await parent.dir.removeEntry(parent.name);
+        try {
+          await parent.dir.removeEntry(parent.name);
+        } catch (e) {
+          if (isNotFound(e)) {
+            remaining.delete(norm);
+            authBaseDirs.delete(norm);
+            authOverlay.delete(norm);
+            authResurrected.delete(norm);
+            alreadyMissing.push(norm);
+            deleted.push(norm);
+            continue;
+          }
+          throw deleteAbort(norm,
+            "delete-failed: "
+            + String(e && e.message ? e.message : e));
+        }
+        remaining.delete(norm);
         authBaseDirs.delete(norm);
         authOverlay.delete(norm);
+        authResurrected.delete(norm);
         deleted.push(norm);
       }
     }
@@ -8113,6 +8309,7 @@ function saDefaultHost(ctx) {
     flushed.pendingDeletes = options.confirmDeletes
       ? [] : pendingDeletes;
     flushed.deleted = deleted;
+    flushed.alreadyMissing = alreadyMissing;
     flushed.created = createdPaths;
     flushed.createdDirs = createdDirPaths;
     flushed.deletedDirs = options.confirmDeletes
@@ -8206,9 +8403,12 @@ function saDefaultHost(ctx) {
     let excluded = 0;
     const maxExcludedPaths =
       options.maxExcludedPaths ?? 100;
-    if (!(maxExcludedPaths >= 0))
+    if (!(maxExcludedPaths === Infinity
+        || (Number.isInteger(maxExcludedPaths)
+            && maxExcludedPaths >= 0)))
       throw new Error("sa-wasm: maxExcludedPaths must "
-        + "be non-negative, got " + maxExcludedPaths);
+        + "be a non-negative integer, got "
+        + maxExcludedPaths);
     const excludedPaths = [];
     let excludedTruncated = 0;
     const noteExcluded = (path) => {
@@ -8381,6 +8581,7 @@ function saDefaultHost(ctx) {
       excluded,
       excludedPaths,
       excludedTruncated,
+      hasExcludedTruncated: excludedTruncated > 0,
       conflicts: rows.filter((r) => r.external
         && (r.dirty || r.deleted)).map(view)
         .concat(added.filter((a) => a.collidesLocal)
@@ -8523,6 +8724,12 @@ function saDefaultHost(ctx) {
     }
     const reloaded = [];
     for (const r of plan) {
+      // Cluster 43: taking the external version retires
+      // resurrected / emptyAdoptionPossible markers for
+      // the path (discardDirty included) -- no stale
+      // attention after the consumer chose external.
+      authResurrected.delete(r.path);
+      authEmptyAdopted.delete(r.path);
       const f = await r.handle.getFile();
       const bytes = new Uint8Array(await f.arrayBuffer());
       authOverlay.set(r.path, { dir: false,
@@ -8691,10 +8898,19 @@ function saDefaultHost(ctx) {
     const foundDirs = [];
     const skipped = [];
     let totalBytes = 0;
+    // Cluster 43 type contract: skippedTruncated /
+    // excludedTruncated are COUNTS of omitted entries
+    // (number, 0 = nothing omitted), never booleans;
+    // hasSkippedTruncated / hasExcludedTruncated carry
+    // the boolean form.  Caps are non-negative integers
+    // (0 = list nothing, count everything; Infinity =
+    // unbounded); negative / fractional / NaN reject.
     const maxSkipped = options.maxSkippedPaths ?? 1000;
-    if (!(maxSkipped >= 0))
+    if (!(maxSkipped === Infinity
+        || (Number.isInteger(maxSkipped)
+            && maxSkipped >= 0)))
       throw new Error("sa-wasm: maxSkippedPaths must be "
-        + "non-negative, got " + maxSkipped);
+        + "a non-negative integer, got " + maxSkipped);
     let skippedTruncated = 0;
     const noteSkipped = (item) => {
       if (skipped.length < maxSkipped) skipped.push(item);
@@ -8742,12 +8958,14 @@ function saDefaultHost(ctx) {
         + skipped.length + " skipped -- raise caps "
         + "explicitly or load a subdirectory");
       e.skipped = skipped;
+      e.skippedTruncated = skippedTruncated;
+      e.hasSkippedTruncated = skippedTruncated > 0;
       throw e;
     }
     if (options.confirmPreload) {
       const ok = await options.confirmPreload(
         { name: dir.name || "opfs", files: found.length,
-          totalBytes, skipped });
+          totalBytes, skipped, skippedTruncated });
       if (!ok)
         throw new Error("sa-wasm: OPFS preload cancelled "
           + "by confirmPreload; nothing preloaded");
@@ -8771,7 +8989,9 @@ function saDefaultHost(ctx) {
     }
     opfsLoaded = true;
     return { name: dir.name || "opfs", files, skipped,
-      skippedTruncated, totalBytes };
+      skippedTruncated,
+      hasSkippedTruncated: skippedTruncated > 0,
+      totalBytes };
   };
   ctx.fsOpfsFlush = async (arg) => {
     if (!opfsLoaded)
@@ -8836,7 +9056,7 @@ function saDefaultHost(ctx) {
         + intervalMs);
     const stats = { triggers: 0, flushes: 0, errors: 0,
       intervalTicks: 0, lastError: null };
-    const dirtySummary = () => {
+    const dirtySummary = (options = {}) => {
       const scope = () => ({ dirty: [], created: [],
         pendingDeletes: [], createdDirs: [],
         pendingDeleteDirs: [], resurrected: [],
@@ -8869,21 +9089,28 @@ function saDefaultHost(ctx) {
         else if (!ov.deleted && !ov.dir)
           bucket2.created.push(norm);
       }
-      for (const norm of authResurrected) {
+      // Cluster 43: markers bucket by opfsPaths (the
+      // authoritative scope of a preloaded/flushed file),
+      // not by root prefix -- with authorized and OPFS
+      // roots both at "", prefix matching filed every
+      // authorized marker under OPFS.  Stale markers
+      // (overlay gone or tombstoned) are pruned here so
+      // attention never reports a path the consumer
+      // already removed.
+      for (const norm of [...authResurrected]) {
         const ov = authOverlay.get(norm);
-        if (!ov || ov.deleted) continue;
-        const inOpfs = opfsPaths.has(norm)
-          || authRoots.some((r) => r.opfs
-            && (r.prefix === ""
-                || norm.startsWith(r.prefix + "/")));
-        (inOpfs ? opfs : authorized).resurrected.push(norm);
+        if (!ov || ov.deleted) {
+          authResurrected.delete(norm); continue;
+        }
+        (opfsPaths.has(norm) ? opfs : authorized)
+          .resurrected.push(norm);
       }
-      for (const norm of authEmptyAdopted) {
-        const inOpfs = opfsPaths.has(norm)
-          || authRoots.some((r) => r.opfs
-            && (r.prefix === ""
-                || norm.startsWith(r.prefix + "/")));
-        (inOpfs ? opfs : authorized)
+      for (const norm of [...authEmptyAdopted]) {
+        const ov = authOverlay.get(norm);
+        if (!ov || ov.deleted) {
+          authEmptyAdopted.delete(norm); continue;
+        }
+        (opfsPaths.has(norm) ? opfs : authorized)
           .emptyAdoptionPossible.push(norm);
       }
       const n = (s) => s.dirty.length + s.created.length
@@ -8895,15 +9122,37 @@ function saDefaultHost(ctx) {
       // miss at total 0.  attentionPaths is the union
       // of every list; check it (or attentionTotal),
       // not total alone, before claiming clean.
-      const attentionPaths = [...new Set(
+      const attentionAll = [...new Set(
         [authorized, opfs].flatMap((s) =>
           s.dirty.concat(s.created, s.pendingDeletes,
             s.createdDirs, s.pendingDeleteDirs,
             s.resurrected, s.emptyAdoptionPossible)))];
+      // Cluster 43: attentionPaths is the deduplicated
+      // union (a path in several categories counts once;
+      // attentionTotal is its full length).
+      // dirty({maxAttentionPaths}) caps the returned
+      // list for huge trees: attentionTruncated counts
+      // the omitted paths, attentionTotal stays the
+      // full union size (>= attentionPaths.length, with
+      // equality iff nothing was truncated).  Per-scope
+      // lists are never capped.
+      const maxAttention =
+        options.maxAttentionPaths ?? Infinity;
+      if (!(maxAttention === Infinity
+          || (Number.isInteger(maxAttention)
+              && maxAttention >= 0)))
+        throw new Error("sa-wasm: maxAttentionPaths must "
+          + "be a non-negative integer, got "
+          + maxAttention);
+      const attentionPaths = maxAttention === Infinity
+        ? attentionAll
+        : attentionAll.slice(0, maxAttention);
       return { authorized, opfs,
         total: n(authorized) + n(opfs),
         attentionPaths,
-        attentionTotal: attentionPaths.length };
+        attentionTruncated:
+          attentionAll.length - attentionPaths.length,
+        attentionTotal: attentionAll.length };
     };
     let inFlight = null;
     let queued = false;
@@ -10688,7 +10937,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     httpSendAsync(input) { if (!ctx.httpSendAsync) throw new Error("sa-wasm: httpSendAsync needs an sa_http_client_*/sa_http_fetch_bytes face"); return ctx.httpSendAsync(input); },
     prefetchHttp(input) { if (!ctx.prefetchHttp) throw new Error("sa-wasm: prefetchHttp needs an sa_http_client_*/sa_http_fetch_bytes face"); return ctx.prefetchHttp(input); },
     webFsFiles() { if (!ctx.webFsFiles) throw new Error("sa-wasm: webFsFiles needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.webFsFiles(); },
-    fsOverlayFiles() { if (!ctx.fsOverlayFiles) throw new Error("sa-wasm: fsOverlayFiles needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsOverlayFiles(); },
+    fsOverlayFiles(options) { if (!ctx.fsOverlayFiles) throw new Error("sa-wasm: fsOverlayFiles needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsOverlayFiles(options); },
     // Authorized fs (cluster 26): simulated FS is the test/
     // default face; real use authorizes local files/dirs.
     fsAuthorizeFile(options) { if (!ctx.fsAuthorizeFile) throw new Error("sa-wasm: fsAuthorizeFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAuthorizeFile(options); },

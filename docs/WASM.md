@@ -494,6 +494,57 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   deleted=collide.txt|Collide.txt bothGone=true
   excluded=3 excludedPaths=node_modules/other.txt
   excludedTruncated=2 lsKeys=0。
+- **lion 五组探针（cluster 43）**：① 标记 stale/
+  作用域清理：`resurrected`/`emptyAdoptionPossible`
+  按 `opfsPaths` 分作用域（授权与 OPFS 根同为 `""`
+  时不再误入 OPFS），overlay 已消失/墓碑化的标记
+  在 `dirty()` 时剪除；本地删除 adopted 文件、外部
+  重载（`discardDirty` 含）退役对应标记，不留 stale
+  attention。② 截断计数契约：
+  `skippedTruncated`/`excludedTruncated` 是**计数**
+  （number，0=无省略）永不为布尔，布尔形为
+  `hasSkippedTruncated`/`hasExcludedTruncated`；
+  上限须非负整数（0=清单为空全计数，Infinity=
+  无界），负数/小数/NaN 响亮拒绝；
+  `confirmPreload` 与超限错误亦带
+  `skippedTruncated`。③ `allowPaths` 折叠规范化：
+  反斜杠、`.`/`..` 段、首尾斜杠规范化后按
+  NFC+小写折叠匹配（allow `.git/config` 可达
+  `.GIT/config`，大小写敏感卷上两拼写都在则都
+  允许，披露）；越根/空条目响亮拒绝不静默丢弃；
+  前缀匹配保留 `/` 边界（`node_modules` 不放行
+  `node_modules2`）。④ 同内容折叠对仍零写冲突
+  （`identicalContents:true`、`contentsDiffer:false`、
+  `resolution:"delete-one-side"`——双写会造出守卫
+  要防的歧义对）；`api.fsOverlayFiles(options)`
+  有界快照：`{paths:[...]}` 只复制指定路径、
+  `{includeDeleted:true}` 墓碑报 `null`、
+  `{maxTotalBytes}` 超限响亮拒绝，副本改动不触
+  overlay（api wrapper 透传 options，此前丢参已修）；
+  `confirmDeletes` 逐项删前复检：折叠兄弟中途
+  外部重建/外部改动中止并带 `error.deleted`/
+  `error.pendingDeletes`/`error.alreadyMissing`
+  可重试收敛，外部已删收敛为 `alreadyMissing`
+  不再 NotFound 中止，`force` 只越外部改动复检
+  不越折叠兄弟。⑤ `dirty({maxAttentionPaths})`：
+  `attentionPaths` 为去重并集（一路径多类只计
+  一次），上限截断清单、`attentionTruncated` 计
+  省略数、`attentionTotal` 保持全量并集大小；
+  每作用域表不截断；非法上限响亮拒绝。实测同
+  e2e37 形 wasm 2610B 不变、主 glue
+  26478→**27531B**、chunk 56138→**61085B**；
+  test_wasm **228/228**（223 不退化 +5）；Chrome
+  159 真 OPFS main=42 files=.GIT/config|Collide.txt|
+  collide.txt|gone.txt|keep.txt|mod.txt|
+  node_modules/keep.txt（折叠 allowlist 载入）
+  skippedTruncated=1:number:true
+  resurrected=keep.txt attention=3 capPaths=2
+  capTruncated=1 identical=true:delete-one-side
+  overlayKeys=Same.txt capErr=true
+  deleted=collide.txt|Collide.txt
+  alreadyMissing=gone.txt
+  modAbort=delete-external-modified modDeleted=mod.txt
+  excludedTruncated=2:true lsKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
