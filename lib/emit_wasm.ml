@@ -20,8 +20,21 @@
    throw stay three distinct classes; try_table deferred,
    see evidence), static consts packed in a data segment
    from 1024 with heap start = max(1024, align8(static end)).
+   Cluster 3b (xiaohuoche, 2026-12-26): extern capability
+   imports -- on-demand registry (only called externs are
+   imported; MoonBit add_import idea clean-room), capability
+   mask aligned with cap-dump (Cap_contract.extern_cap_mask
+   plus declared cap tokens) encoded in the import module
+   name (sa / sa_cap_fs / sa_cap_net / sa_cap_fs_net) so an
+   ungranted capability fails instantiation loudly (LinkError,
+   never a silent stub); a sa.capability custom section lists
+   each extern and the required mask.  JS glue (emit_glue)
+   only marshals: grant check, host-throw wrapping (JS throw
+   stays distinct from SA exception / wasm trap), ptr+len
+   UTF-8 readString, i64 BigInt tag/untag.  Float load/store
+   and f64 scalar ops landed here too; atomic still loud.
    Anything outside the clusters fails loudly.  Next:
-   extern capability imports, then shrink (A/B gated). *)
+   shrink (A/B gated). *)
 
 open Syntax
 
@@ -58,14 +71,15 @@ let vec buf items emit =
 
 let name buf s = uleb buf (String.length s); Buffer.add_string buf s
 
-type wty = I32 | I64
+type wty = I32 | I64 | F64
 
-let wty_byte = function I32 -> '\x7f' | I64 -> '\x7e'
+let wty_byte = function I32 -> '\x7f' | I64 -> '\x7e' | F64 -> '\x7c'
 
 let wty_of_prim = function
   | Sa_types.I32 | Sa_types.U32 | Sa_types.I1 | Sa_types.I8 | Sa_types.U8
   | Sa_types.I16 | Sa_types.U16 -> Some I32
   | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr | Sa_types.Blob_handle -> Some I64
+  | Sa_types.F64 -> Some F64
   | _ -> None
 
 let wty_of_prim_exn ctx ty =
@@ -80,7 +94,16 @@ let is_compare = function
   | _ -> false
 
 let binop_byte w = function
-  | Op_add -> if w = I32 then 0x6a else 0x7c
+  | Op_add -> if w = F64 then 0xa0 else if w = I32 then 0x6a else 0x7c
+  | Op_sub when w = F64 -> 0xa1
+  | Op_mul when w = F64 -> 0xa2
+  | Op_div when w = F64 -> 0xa3
+  | Op_eq when w = F64 -> 0x61
+  | Op_ne when w = F64 -> 0x62
+  | Op_slt | Op_lt when w = F64 -> 0x63
+  | Op_sgt | Op_gt when w = F64 -> 0x64
+  | Op_sle when w = F64 -> 0x65
+  | Op_sge when w = F64 -> 0x66
   | Op_sub -> if w = I32 then 0x6b else 0x7d
   | Op_mul -> if w = I32 then 0x6c else 0x7e
   | Op_sdiv | Op_div -> if w = I32 then 0x6d else 0x7f
@@ -111,6 +134,7 @@ let load_op = function
   | Sa_types.I32 -> Some (0x28, true) | Sa_types.U32 -> Some (0x28, false)
   | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr | Sa_types.Blob_handle ->
       Some (0x29, true)
+  | Sa_types.F64 -> Some (0x2b, true)
   | _ -> None
 
 let store_op = function
@@ -118,6 +142,7 @@ let store_op = function
   | Sa_types.I16 | Sa_types.U16 -> Some 0x3b
   | Sa_types.I32 | Sa_types.U32 -> Some 0x36
   | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr | Sa_types.Blob_handle -> Some 0x37
+  | Sa_types.F64 -> Some 0x39
   | _ -> None
 
 let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
@@ -249,6 +274,11 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
          | None ->
              let aw = value_width a in
              (match op with
+              | Op_neg when aw = F64 ->
+                  let di = declare dst aw in
+                  emit_value aw a;
+                  Buffer.add_char body '\x9a';
+                  Buffer.add_char body '\x21'; uleb body di
               | Op_neg ->
                   let di = declare dst aw in
                   emit_value aw (Imm 0L); emit_value aw a;
@@ -269,13 +299,17 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                    | I64, I32, _ -> Buffer.add_char body '\xa7'
                    | I32, I64, Op_sext -> Buffer.add_char body '\xac'
                    | I32, I64, _ -> Buffer.add_char body '\xad'
+                   | F64, I64, _ -> Buffer.add_char body '\xb0'
+                   | F64, I32, _ -> Buffer.add_char body '\xaa'
+                   | I64, F64, _ -> Buffer.add_char body '\xb9'
+                   | I32, F64, _ -> Buffer.add_char body '\xb2'
                    | _ -> ());
                   Buffer.add_char body '\x21'; uleb body di
               | _ -> err ("unary op " ^ op_kind_name op ^ " outside wasm cluster 1"))
          | Some bv ->
              let aw = value_width a in
              let bw = value_width bv in
-             let w = if aw = I64 || bw = I64 then I64 else I32 in
+             let w = if aw = F64 || bw = F64 then F64 else if aw = I64 || bw = I64 then I64 else I32 in
              let rw = if is_compare op then I32 else w in
              let di = declare dst rw in
              let emit_widened v =
@@ -316,8 +350,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
               | Some _, _ -> err ("call dst for void callee " ^ func)
               | None, ty when ty <> Sa_types.Void -> Buffer.add_char body '\x1a'
               | None, _ -> ())
-         | _ -> err ("call to undefined/extern " ^ func
-                     ^ " outside wasm cluster 1 (extern capability)"))
+         | _ -> err ("call to undefined function " ^ func ^ " in wasm backend"))
     | Return v ->
         saw_return := true; terminated := true;
         if sg.return_fallible then begin
@@ -399,8 +432,8 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         b_ 0x20; uleb body si; b_ 0x50;
         b_ 0x04; b_ 0x40;
         (* status = 0: dst = payload (src local already holds it) *)
-        let di = declare dst I64 in
-        emit_value I64 (Reg src); b_ 0x21; uleb body di;
+        let di = declare dst (type_of_reg src) in
+        emit_value (type_of_reg src) (Reg src); b_ 0x21; uleb body di;
         b_ 0x05;
         b_ 0x20; uleb body si;
         if sg.return_ty <> Sa_types.Void then
@@ -452,11 +485,11 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
          | Some (op, signed) ->
              if offset < 0L || offset > 4294967295L then
                err "load offset out of i32 range";
-             let di = declare dst I64 in
+             let di = declare dst (if op = 0x2b then F64 else I64) in
              emit_checked_base (Reg base);
              Buffer.add_char body (Char.chr op);
              uleb body 0; uleb body (Int64.to_int offset);
-             if op <> 0x29 then
+             if op <> 0x29 && op <> 0x2b then
                Buffer.add_char body (if signed then '\xac' else '\xad');
              Buffer.add_char body '\x21'; uleb body di)
     | Store { base; offset; value; ty; _ } ->
@@ -469,7 +502,8 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
              if offset < 0L || offset > 4294967295L then
                err "store offset out of i32 range";
              emit_checked_base (Reg base);
-             if op = 0x37 then emit_value I64 value
+             if op = 0x39 then emit_value F64 value
+             else if op = 0x37 then emit_value I64 value
              else begin
                emit_value (value_width value) value;
                if value_width value = I64 then Buffer.add_char body '\xa7'
@@ -555,13 +589,133 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
   Buffer.add_buffer out body;
   out
 
+(* Extern capability imports (cluster 3b).  Capability mask
+   aligned with cap-dump: backend classification
+   (Cap_contract.extern_cap_mask, FS/NET prefix table) plus
+   cap tokens declared on the extern signature.  The mask is
+   encoded in the import module name so instantiation with
+   an ungranted capability fails loudly (LinkError) instead
+   of silently stubbing. *)
+let extern_cap_mask (sg : func_sig) : int =
+  let declared =
+    List.fold_left (fun acc p ->
+        match p.pnominal with
+        | Some "cap_fs" -> acc lor Cap_contract.cap_fs_bit
+        | Some "cap_net" -> acc lor Cap_contract.cap_net_bit
+        | _ -> acc) 0 sg.params
+  in
+  declared lor Cap_contract.extern_cap_mask sg.fname
+
+let cap_module_name mask =
+  match mask with
+  | 0 -> "sa"
+  | 1 -> "sa_cap_fs"
+  | 2 -> "sa_cap_net"
+  | _ -> "sa_cap_fs_net"
+
+(* On-demand import registry: only externs actually called
+   from defined functions are imported (first-use order). *)
+let collect_externs (m : module_) (defined : func_sig list)
+    : func_sig list =
+  let by_name = Hashtbl.create 16 in
+  List.iter (fun s -> Hashtbl.replace by_name s.fname s) m.sigs;
+  let seen = Hashtbl.create 16 in
+  let acc = ref [] in
+  List.iter (fun sg ->
+      let (start, stop) = func_range m sg in
+      for i = start to stop - 1 do
+        match m.insts.(i).body with
+        | Call { func; _ } ->
+            (match Hashtbl.find_opt by_name func with
+             | Some callee
+               when (callee.fkind = Sa_types.External
+                     || callee.fkind = Sa_types.Exported_decl)
+                    && not (Hashtbl.mem seen func) ->
+                 Hashtbl.replace seen func ();
+                 acc := callee :: !acc
+             | _ -> ())
+        | _ -> ()
+      done) defined;
+  List.rev !acc
+
+let cap_names_list mask =
+  (if mask land Cap_contract.cap_fs_bit <> 0 then [ "cap_fs" ] else [])
+  @ (if mask land Cap_contract.cap_net_bit <> 0 then [ "cap_net" ] else [])
+
+(* JS glue: marshalling only, no hidden semantics.  Grant
+   check first (ungranted capability = loud throw before
+   instantiation), missing host function = loud throw (no
+   silent stub), host throw wrapped as JS throw naming the
+   extern (third class, distinct from SA exn flag / trap),
+   ptr+len UTF-8 readString over a freshly acquired memory
+   view (grow invalidates buffers), i64 BigInt tag/untag
+   (tagged int = 2n+1). *)
+let emit_glue (m : module_) : string =
+  let defined =
+    List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs in
+  let externs = collect_externs m defined in
+  if externs = [] then ""
+  else begin
+    let required =
+      List.fold_left (fun a sg -> a lor extern_cap_mask sg) 0 externs in
+    let q s = Printf.sprintf "%S" s in
+    let cap_arr mask =
+      "[" ^ String.concat "," (List.map q (cap_names_list mask)) ^ "]" in
+    let entries =
+      List.map (fun sg ->
+          Printf.sprintf "{name:%s,module:%s,capability:%s}"
+            (q sg.fname) (q (cap_module_name (extern_cap_mask sg)))
+            (cap_arr (extern_cap_mask sg))) externs
+    in
+    Printf.sprintf
+      {|// Generated by sa build-wasm: extern capability glue.
+export const requiredCapabilities = %s;
+export const externImports = [%s];
+export function tagInt(v) { return BigInt(v) * 2n + 1n; }
+export function untagInt(v) { return (BigInt(v) - 1n) / 2n; }
+export async function instantiateSaWasm(bytes, host = {}, grants = []) {
+  for (const cap of requiredCapabilities) {
+    if (!grants.includes(cap))
+      throw new Error("sa-wasm: capability not granted: " + cap);
+  }
+  const imports = {};
+  for (const ext of externImports) {
+    const fn = host[ext.name];
+    if (typeof fn !== "function")
+      throw new Error("sa-wasm: missing host extern: " + ext.name);
+    (imports[ext.module] ??= {})[ext.name] = (...args) => {
+      try { return fn(...args); }
+      catch (e) {
+        throw new Error("sa extern " + ext.name + " threw: " +
+          (e && e.message ? e.message : String(e)), { cause: e });
+      }
+    };
+  }
+  const { instance } = await WebAssembly.instantiate(bytes, imports);
+  const decoder = new TextDecoder("utf-8");
+  return {
+    instance,
+    readString(ptr, len) {
+      const view = new Uint8Array(instance.exports.memory.buffer,
+        Number(ptr), Number(len));
+      return decoder.decode(view.slice());
+    },
+    tagInt, untagInt,
+  };
+}
+|} (cap_arr required) (String.concat "," entries)
+  end
+
 let emit_wasm (m : module_) : string =
   let defined = List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs in
   if defined = [] then err "no defined functions";
+  let externs = collect_externs m defined in
+  let n_imports = List.length externs in
   let sigs = Hashtbl.create 16 in
-  List.iter (fun s -> Hashtbl.replace sigs s.fname s) defined;
+  List.iter (fun s -> Hashtbl.replace sigs s.fname s) (externs @ defined);
   let index_of = Hashtbl.create 16 in
-  List.iteri (fun i s -> Hashtbl.replace index_of s.fname i) defined;
+  List.iteri (fun i s -> Hashtbl.replace index_of s.fname i)
+    (externs @ defined);
   let types = ref [] in
   let type_index sg =
     let key =
@@ -576,6 +730,7 @@ let emit_wasm (m : module_) : string =
       | _ :: rest -> find (i + 1) rest
     in find 0 !types
   in
+  let import_type_idxs = List.map type_index externs in
   let func_type_idxs = List.map type_index defined in
   (* Static consts: packed data from 1024, 8-aligned each;
      heap start = max(1024, align8(static end)) so heap never
@@ -610,6 +765,16 @@ let emit_wasm (m : module_) : string =
       vec buf params (fun b w -> Buffer.add_char b (wty_byte w));
       vec buf results (fun b w -> Buffer.add_char b (wty_byte w)));
   section out 1 sec;
+  if externs <> [] then begin
+    let sec = Buffer.create 64 in
+    uleb sec n_imports;
+    List.iter2 (fun sg ti ->
+        name sec (cap_module_name (extern_cap_mask sg));
+        name sec sg.fname;
+        Buffer.add_char sec '\x00'; uleb sec ti)
+      externs import_type_idxs;
+    section out 2 sec
+  end;
   let sec = Buffer.create 64 in
   vec sec func_type_idxs (fun buf i -> uleb buf i);
   section out 3 sec;
@@ -657,5 +822,19 @@ let emit_wasm (m : module_) : string =
     uleb sec (Buffer.length static_buf);
     Buffer.add_buffer sec static_buf;
     section out 11 sec
+  end;
+  if externs <> [] then begin
+    let required =
+      List.fold_left (fun a sg -> a lor extern_cap_mask sg) 0 externs in
+    let payload = Buffer.create 128 in
+    name payload "sa.capability";
+    List.iter (fun sg ->
+        Buffer.add_string payload
+          (Printf.sprintf "extern %s capability=%s module=%s\n"
+             sg.fname (Cap_contract.mask_names (extern_cap_mask sg))
+             (cap_module_name (extern_cap_mask sg)))) externs;
+    Buffer.add_string payload
+      (Printf.sprintf "required=%s\n" (Cap_contract.mask_names required));
+    section out 0 payload
   end;
   Buffer.contents out
