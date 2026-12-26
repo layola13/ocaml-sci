@@ -38123,6 +38123,52 @@ let test_cap_contract () =
     (Util.contains json "\"schema\":\"sa.cap-dump/1\""
      && Util.contains json "\"entry_coverage\":true"
      && Util.contains json "\"verdict\":\"uncovered\"");
+  (* cap-dump extern rows (xiaomao item 1): annotated extern
+     declaration is its own row, caller callees/required charge
+     the declared cap, legacy entry grant is explicit *)
+  let ext_src =
+    "@extern ext_read(c: cap_fs(i64), n: cap_net_none(i64), &p: ptr) \
+     -> i64 fails io\n"
+    ^ "@main() -> i32:\nL_ENTRY:\n    buf = alloc 8\n\
+    \    r = call @ext_read(0, 0, &buf)\n    !r\n    !buf\n\
+    \    return 0\n"
+  in
+  let erows =
+    Cap_contract.dump_rows
+      (Compile.load_source ~filename:"<test>" ext_src)
+  in
+  let erow name = List.find (fun r -> r.Cap_contract.d_name = name) erows in
+  check "cap-dump extern row declared/renounced explicit"
+    ((erow "ext_read").Cap_contract.d_extern
+     && (erow "ext_read").Cap_contract.d_declared = 1
+     && (erow "ext_read").Cap_contract.d_renounced = 2
+     && (erow "ext_read").Cap_contract.d_required = 1
+     && (erow "ext_read").Cap_contract.d_verdict = "extern_declared"
+     && (erow "ext_read").Cap_contract.d_fails_required
+        = Syntax.fails_io_bit);
+  check "cap-dump caller callees/required/entry_grant explicit"
+    ((erow "main").Cap_contract.d_callees = [ "ext_read" ]
+     && (erow "main").Cap_contract.d_required = 1
+     && (erow "main").Cap_contract.d_entry_grant = 3
+     && (erow "main").Cap_contract.d_verdict
+        = "covered_entry_policy"
+     && not (Cap_contract.dump_has_uncovered erows));
+  check "cap-dump extern text/json explicit"
+    (Util.contains (Cap_contract.dump_text erows)
+       "ext_read extern annotated declared=cap_fs renounced=cap_net"
+     && Util.contains (Cap_contract.dump_text erows)
+          "entry_grant=cap_fs+cap_net"
+     && Util.contains (Cap_contract.dump_json erows)
+          "\"extern\":true"
+     && Util.contains (Cap_contract.dump_json erows)
+          "\"entry_grant\":[\"cap_fs\",\"cap_net\"]");
+  (* enforcement mirrors dump: annotated caller without cap_fs
+     calling the annotated extern is rejected *)
+  expect_trap "cap-contract annotated extern declared cap charged"
+    ("@extern ext_read(c: cap_fs(i64), &p: ptr) -> i64\n"
+     ^ "@reader(c: cap_net(i64), &p: ptr) -> i64:\nL_ENTRY:\n\
+     \    r = call @ext_read(0, &p)\n    return r\n")
+    Trap.Capability_mismatch;
   (* --- unit 3: fails registration + derivation + dump fields --- *)
   (* declared fails io over an FS extern: derivation matches *)
   expect_ok "fails declared io fs call passes"

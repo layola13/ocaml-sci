@@ -196,6 +196,29 @@ let is_root (s : func_sig) =
           true
       | _ -> false)
 
+(* Bodiless extern / cross-unit declarations: an annotated
+   declaration (cap token params) declares the capability its
+   callers must hold; that declared set is charged on top of the
+   prefix classification, never instead of it, so a declaration
+   cannot launder a classified FS/NET extern.  First declaration
+   wins, matching Syntax.find_sig. *)
+let extern_declared_caps (m : module_) =
+  let tbl : (string, bool * int * int) Hashtbl.t = Hashtbl.create 16 in
+  List.iter
+    (fun s ->
+       if not (has_body s) && not (Hashtbl.mem tbl s.fname) then
+         Hashtbl.add tbl s.fname (declared_caps s))
+    m.sigs;
+  tbl
+
+let extern_required_mask tbl name =
+  let declared =
+    match Hashtbl.find_opt tbl name with
+    | Some (_, held, _) -> held
+    | None -> 0
+  in
+  declared lor extern_cap_mask name
+
 let fail_at (s : func_sig) inst msg =
   Trap.raise_report
     (Trap.make Trap.Capability_mismatch ~message:msg
@@ -465,6 +488,7 @@ let check (m : module_) =
              Hashtbl.add extern_fails_declared s.fname mask
        | _ -> ())
     m.sigs;
+  let extern_caps = extern_declared_caps m in
   (* single scan per function: direct extern requirements, call
      edges, assume/assert, token linearity, indirect calls *)
   let callers_of : (string, finfo list) Hashtbl.t = Hashtbl.create 64 in
@@ -536,7 +560,7 @@ let check (m : module_) =
               | None ->
                   (* extern / cross-unit: charge its classified mask *)
                   info.required <-
-                    info.required lor extern_cap_mask func;
+                    info.required lor extern_required_mask extern_caps func;
                   let fmask =
                     match Hashtbl.find_opt extern_fails_declared func with
                     | Some mask -> mask
@@ -740,7 +764,7 @@ let check (m : module_) =
               let need =
                 match Hashtbl.find_opt infos func with
                 | Some ci -> ci.required
-                | None -> extern_cap_mask func
+                | None -> extern_required_mask extern_caps func
               in
               if need land lnot held <> 0 then
                 fail_at s inst
@@ -889,6 +913,11 @@ type dump_row = {
   d_name : string;
   d_annotated : bool;
   d_entry : bool;
+  d_extern : bool; (* bodiless @extern / cross-unit declaration row *)
+  d_entry_grant : int;
+    (* explicit entry-policy grant: cap_all for a legacy root
+       (the implicit grant, now printed), the entry_policy assume
+       mask for an annotated root, none elsewhere *)
   d_declared : int;
   d_renounced : int;
   d_grant : int;
@@ -1006,6 +1035,7 @@ let dump_rows (m : module_) : dump_row list =
              Hashtbl.add extern_fails_declared s.fname mask
        | _ -> ())
     m.sigs;
+  let extern_caps = extern_declared_caps m in
   List.iter
     (fun info ->
        let s = info.di_sig in
@@ -1031,7 +1061,9 @@ let dump_rows (m : module_) : dump_row list =
                     info.di_fails_direct lor fmask;
                   info.di_fails_sites <-
                     info.di_fails_sites @ [ (fmask, !handled, func) ];
-                  let mask = extern_cap_mask func in
+                  if not (List.mem func info.di_callees) then
+                    info.di_callees <- info.di_callees @ [ func ];
+                  let mask = extern_required_mask extern_caps func in
                   info.di_direct <- info.di_direct lor mask;
                   List.iter
                     (fun bit ->
@@ -1282,7 +1314,11 @@ let dump_rows (m : module_) : dump_row list =
            fails_kind_bits
        in
        { d_name = info.di_sig.fname; d_annotated = info.di_annotated;
-         d_entry = entry; d_declared = info.di_declared;
+         d_entry = entry; d_extern = false;
+         d_entry_grant =
+           (if entry && not info.di_annotated then cap_all
+            else info.di_entry_grant);
+         d_declared = info.di_declared;
          d_renounced = info.di_renounced; d_grant = info.di_grant;
          d_direct = info.di_direct; d_required = info.di_required;
          d_used = used; d_missing = missing; d_verdict = verdict;
@@ -1299,6 +1335,58 @@ let dump_rows (m : module_) : dump_row list =
          d_fails_verdict = fails_verdict;
          d_fails_sources = fails_sources })
     infos_list
+  @
+  (* extern rows: every bodiless declaration gets its own row so
+     declared/renounced caps and the fails set are explicit
+     evidence, not just a contract registration side effect.
+     required = declared lor prefix classification (what callers
+     are charged); a bodiless row itself is never uncovered. *)
+  (let seen = Hashtbl.create 16 in
+   List.filter_map
+     (fun sg ->
+        if has_body sg || Hashtbl.mem seen sg.fname then None
+        else begin
+          Hashtbl.add seen sg.fname ();
+          let (annotated, declared, renounced) = declared_caps sg in
+          let required = declared lor extern_cap_mask sg.fname in
+          let fails_req =
+            match sg.fails_declared with
+            | Some mask -> mask
+            | None -> extern_fails_mask sg.fname
+          in
+          Some
+            { d_name = sg.fname; d_annotated = annotated;
+              d_entry = false; d_extern = true; d_entry_grant = 0;
+              d_declared = declared; d_renounced = renounced;
+              d_grant = 0; d_direct = required; d_required = required;
+              d_used = required; d_missing = 0;
+              d_verdict =
+                (if annotated then "extern_declared"
+                 else if required <> 0 then "extern_classified"
+                 else "extern_unclassified");
+              d_entry_coverage = None; d_callees = [];
+              d_sources =
+                List.filter_map
+                  (fun bit ->
+                     if required land bit = 0 then None
+                     else Some (cap_name bit, [ sg.fname ]))
+                  [ cap_fs_bit; cap_net_bit ];
+              d_invalid_assumes = [];
+              d_fails_declared = sg.fails_declared;
+              d_fails_direct = fails_req;
+              d_fails_required = fails_req; d_fails_handled = 0;
+              d_fails_accepted = fails_req; d_fails_unhandled = 0;
+              d_fails_verdict =
+                (if sg.fails_declared <> None then "fails_extern_declared"
+                 else "fails_extern_classified");
+              d_fails_sources =
+                List.filter_map
+                  (fun (kind, bit) ->
+                     if fails_req land bit = 0 then None
+                     else Some (kind, [ sg.fname ]))
+                  fails_kind_bits }
+        end)
+     m.sigs)
 
 let dump_has_uncovered rows =
   List.exists
@@ -1313,20 +1401,24 @@ let dump_text rows =
     List.length (List.filter (fun r -> r.d_verdict = "uncovered") rows)
   in
   Printf.bprintf buf
-    "cap-dump: %d functions, %d entry, %d uncovered\n"
-    (List.length rows)
+    "cap-dump: %d functions, %d extern, %d entry, %d uncovered\n"
+    (List.length (List.filter (fun r -> not r.d_extern) rows))
+    (List.length (List.filter (fun r -> r.d_extern) rows))
     (List.length (List.filter (fun r -> r.d_entry) rows))
     uncovered;
   List.iter
     (fun r ->
        Printf.bprintf buf
-         "%s%s%s declared=%s renounced=%s grant=%s direct=%s \
-          required=%s used=%s missing=%s verdict=%s entry_coverage=%s\n"
+         "%s%s%s%s declared=%s renounced=%s grant=%s entry_grant=%s \
+          direct=%s required=%s used=%s missing=%s verdict=%s \
+          entry_coverage=%s\n"
          r.d_name
+         (if r.d_extern then " extern" else "")
          (if r.d_annotated then " annotated" else " legacy")
          (if r.d_entry then " entry" else "")
          (mask_names r.d_declared) (mask_names r.d_renounced)
-         (mask_names r.d_grant) (mask_names r.d_direct)
+         (mask_names r.d_grant) (mask_names r.d_entry_grant)
+         (mask_names r.d_direct)
          (mask_names r.d_required) (mask_names r.d_used)
          (mask_names r.d_missing) r.d_verdict
          (match r.d_entry_coverage with
@@ -1378,16 +1470,18 @@ let dump_json rows =
   let strs xs = "[" ^ String.concat "," (List.map q xs) ^ "]" in
   let row_json r =
     Printf.sprintf
-      "{\"name\":%s,\"annotated\":%b,\"entry\":%b,\"declared\":%s,\
-       \"renounced\":%s,\"grant\":%s,\"direct\":%s,\"required\":%s,\
+      "{\"name\":%s,\"annotated\":%b,\"entry\":%b,\"extern\":%b,\
+       \"declared\":%s,\"renounced\":%s,\"grant\":%s,\
+       \"entry_grant\":%s,\"direct\":%s,\"required\":%s,\
        \"used\":%s,\"missing\":%s,\"verdict\":%s,\"entry_coverage\":%s,\
        \"callees\":%s,\"sources\":{%s},\"invalid_assumes\":%s,\
        \"fails_declared\":%s,\"fails_direct\":%s,\"fails_required\":%s,\
        \"fails_handled\":%s,\"fails_accepted\":%s,\
        \"fails_unhandled\":%s,\"fails_verdict\":%s,\
        \"fails_sources\":{%s}}"
-      (q r.d_name) r.d_annotated r.d_entry (caps r.d_declared)
-      (caps r.d_renounced) (caps r.d_grant) (caps r.d_direct)
+      (q r.d_name) r.d_annotated r.d_entry r.d_extern
+      (caps r.d_declared) (caps r.d_renounced) (caps r.d_grant)
+      (caps r.d_entry_grant) (caps r.d_direct)
       (caps r.d_required) (caps r.d_used) (caps r.d_missing)
       (q r.d_verdict)
       (match r.d_entry_coverage with
@@ -1412,8 +1506,10 @@ let dump_json rows =
   in
   Printf.sprintf
     "{\"schema\":\"sa.cap-dump/1\",\"functions\":[%s],\"summary\":{\
-     \"functions\":%d,\"entry\":%d,\"uncovered\":%d}}\n"
+     \"functions\":%d,\"extern\":%d,\"entry\":%d,\
+     \"uncovered\":%d}}\n"
     (String.concat "," (List.map row_json rows))
-    (List.length rows)
+    (List.length (List.filter (fun r -> not r.d_extern) rows))
+    (List.length (List.filter (fun r -> r.d_extern) rows))
     (List.length (List.filter (fun r -> r.d_entry) rows))
     (List.length (List.filter (fun r -> r.d_verdict = "uncovered") rows))
