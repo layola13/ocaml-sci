@@ -31470,6 +31470,191 @@ let rt_process =
   | Some "1" -> true
   | _ -> false
 
+(* Runtime fixed-offset load helpers as arrows + typeof-bigint
+   extraction (js65 audit, A/B default off;
+   SA_JS_RT_LARROW=1 / SA_JS_RT_TBIG=1 enable): rename-class
+   cuts are brotli-walled (runtime-internal renames simulated
+   on the js64 connect 3,602,909 B: [__dv]->[$V] raw -582 /
+   gzip9 -34 / brotli11 +566, [__i64]->[$I] -537 / -7 / +123,
+   15-name stack -1,785 / -91 / +355), and the ptr-untag
+   extraction [(typeof ptr==="bigint"?$N(ptr):ptr)] -> [$A(ptr)]
+   (267 sites) is -7,478 / -172 / +65, dv get/set bind alias
+   -3,790 / -46 / +29 -- all brotli-positive, rejected.
+   Two structural items simulate three口径-negative alone:
+   [function $L<k>(ptr){return EXPR;}] -> [const $L<k>=ptr=>EXPR;]
+   (131 helpers) raw -1,441 / gzip9 -48 / brotli11 -350, and
+   [typeof X==="bigint"] -> [$B(X)] with
+   [const $B=x=>typeof x==="bigint";] (288 runtime sites)
+   -4,000 / -55 / +86 in arrow-def form (-3,990 / -50 / -189
+   with [$A] function-def form, -3,990 / -50 / -90 [$B]
+   function-def).  Marginals: L-arrow after tbig brotli11
+   +130..+390, tbig-arrow after L-arrow +56, so per muse
+   DM98039 at most one flips by default (the brotli-best
+   L-arrow) and tbig stays opt-in for later marginal retest.
+   L-arrow safety: exact shape only (expr is the
+   [__dv.getBigInt64(...,!0)] form, no [;{}] inside), no
+   [this]/[arguments] possible in that expr, and the pass
+   aborts unchanged on any dynamic surface
+   ([eval(]/[new Function]/[globalThis[]), any [new $L<k>],
+   assignment to or [.prototype] on a [$L<k>] name (const
+   vs function), or any [$L<k>(] call textually before the
+   last definition (hoisting loss / TDZ: connect census
+   56,613 calls, all in the body after the runtime).
+   tbig safety: lexer word branch only (strings/regex/
+   comments verbatim), exact [typeof IDENT==="bigint"]
+   shape, [$B] definition prepended only when a site
+   rewrote, [prune_runtime] body-token collision guard on
+   [$B] as for [$N]/[$M]/[$P]; [typeof] on an undeclared
+   name would differ, but every runtime site tests a
+   parameter/local (ptr/a/b/v/fn census), never a bare
+   global. *)
+let rt_larrow =
+  match Sys.getenv_opt "SA_JS_RT_LARROW" with
+  | Some "1" -> true
+  | _ -> false
+
+let rt_tbig =
+  match Sys.getenv_opt "SA_JS_RT_TBIG" with
+  | Some "1" -> true
+  | _ -> false
+
+(* Exact-shape [function $L<k>(ptr){return EXPR;}] ->
+   [const $L<k>=ptr=>EXPR;] on stripped runtime text
+   (see [rt_larrow] above); any guard hit returns the
+   input unchanged. *)
+let larrow_runtime_text s =
+  let n = String.length s in
+  let contains sub =
+    let ls = String.length sub in
+    let rec match_at i j =
+      j >= ls || (s.[i + j] = sub.[j] && match_at i (j + 1))
+    in
+    let rec go i = i + ls <= n && (match_at i 0 || go (i + 1)) in
+    go 0
+  in
+  if
+    contains "eval(" || contains "new Function"
+    || contains "globalThis[" || contains "new $L"
+  then s
+  else begin
+    let is_digit c = c >= '0' && c <= '9' in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || is_digit c || c = '_' || c = '$'
+    in
+    (* Locate definitions; bail on assignment/prototype/call
+       shapes that const arrows would break. *)
+    let defs = ref [] in
+    let bad = ref false in
+    let i = ref 0 in
+    while !i + 2 < n do
+      if s.[!i] = '$' && s.[!i + 1] = 'L' && is_digit s.[!i + 2]
+      then begin
+        let j = ref (!i + 2) in
+        while !j < n && is_digit s.[!j] do
+          incr j
+        done;
+        if !j < n && s.[!j] = '=' && !j + 1 < n
+           && s.[!j + 1] <> '=' && s.[!j + 1] <> '>'
+        then bad := true;
+        if
+          !j + 10 <= n
+          && String.sub s !j 10 = ".prototype"
+        then bad := true;
+        i := !j
+      end
+      else incr i
+    done;
+    let prefix = "function $L" in
+    let lp = String.length prefix in
+    let i = ref 0 in
+    while !i + lp <= n do
+      if String.sub s !i lp = prefix then begin
+        let j = ref (!i + lp) in
+        while !j < n && is_digit s.[!j] do
+          incr j
+        done;
+        if !j > !i + lp then defs := (!i, !j) :: !defs;
+        i := !j
+      end
+      else incr i
+    done;
+    match List.rev !defs with
+    | [] -> s
+    | defs ->
+        let last_def = fst (List.hd (List.rev defs)) in
+        (* Any [$L<k>(] call before the last definition that
+           is not itself a definition aborts (TDZ). *)
+        let i = ref 0 in
+        while not !bad && !i + 2 < last_def do
+          if
+            s.[!i] = '$' && s.[!i + 1] = 'L'
+            && is_digit s.[!i + 2]
+            && not (!i >= 9 && String.sub s (!i - 9) 9 = "function ")
+          then begin
+            let j = ref (!i + 2) in
+            while !j < n && is_digit s.[!j] do
+              incr j
+            done;
+            if !j < n && s.[!j] = '(' then bad := true;
+            i := !j
+          end
+          else incr i
+        done;
+        if !bad then s
+        else begin
+          let out = Buffer.create n in
+          let pos = ref 0 in
+          let replaced = ref 0 in
+          List.iter
+            (fun (dstart, name_end) ->
+              let shape = "(ptr){return " in
+              let ls = String.length shape in
+              if
+                dstart >= !pos && name_end + ls <= n
+                && String.sub s name_end ls = shape
+                && (dstart = 0 || s.[dstart - 1] = '}'
+                    || s.[dstart - 1] = ';')
+              then begin
+                let expr_start = name_end + ls in
+                let j = ref expr_start in
+                while
+                  !j + 1 < n
+                  && not (s.[!j] = ';' && s.[!j + 1] = '}')
+                  && s.[!j] <> '{' && s.[!j] <> '}'
+                  && s.[!j] <> ';'
+                do
+                  incr j
+                done;
+                let expr = String.sub s expr_start (!j - expr_start) in
+                let le = String.length expr in
+                if
+                  !j + 1 < n && s.[!j] = ';' && s.[!j + 1] = '}'
+                  && le > 20
+                  && String.sub expr 0 17 = "__dv.getBigInt64("
+                  && String.sub expr (le - 4) 4 = ",!0)"
+                  && not (is_ident s.[name_end])
+                then begin
+                  Buffer.add_substring out s !pos (dstart - !pos);
+                  Buffer.add_string out "const ";
+                  Buffer.add_substring out s (dstart + 9)
+                    (name_end - (dstart + 9));
+                  Buffer.add_string out "=ptr=>";
+                  Buffer.add_string out expr;
+                  Buffer.add_char out ';';
+                  pos := !j + 2;
+                  incr replaced
+                end
+              end)
+            defs;
+          if !replaced = 0 then s
+          else begin
+            Buffer.add_substring out s !pos (n - !pos);
+            Buffer.contents out
+          end
+        end
+  end
+
 let strip_runtime_text ?(allow_alias = fun _ -> true) s =
   let n = String.length s in
   let out = Buffer.create n in
@@ -31504,6 +31689,7 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
   let alias_number = ref 0 in
   let alias_math = ref 0 in
   let alias_process = ref 0 in
+  let alias_tbig = ref 0 in
   let note_ws strength =
     if runtime_ws && Buffer.length out > 0 then
       pending := max !pending strength
@@ -31745,6 +31931,62 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         then Some "void 0"
         else None
       in
+      (* typeof-bigint extraction (see [rt_tbig] above):
+         exact [typeof IDENT==="bigint"] in the original
+         source (whitespace-tolerant), emitted as [$B(IDENT)]. *)
+      let tbig_end =
+        if
+          word <> "typeof" || not rt_tbig || not (allow_alias "$B")
+          || !last_sig = '.'
+        then None
+        else begin
+          let skip_ws k =
+            let k = ref k in
+            while
+              !k < n
+              && (s.[!k] = ' ' || s.[!k] = '\t' || s.[!k] = '\n'
+                  || s.[!k] = '\r')
+            do
+              incr k
+            done;
+            !k
+          in
+          let k0 = skip_ws !j in
+          let k1 = ref k0 in
+          while !k1 < n && is_ident s.[!k1] do
+            incr k1
+          done;
+          if !k1 = k0 then None
+          else begin
+            let name = String.sub s k0 (!k1 - k0) in
+            let k2 = skip_ws !k1 in
+            if
+              k2 + 3 > n || String.sub s k2 3 <> "==="
+              || List.mem name keywords
+            then None
+            else begin
+              let k3 = skip_ws (k2 + 3) in
+              let lit = "\"bigint\"" in
+              if
+                k3 + 8 > n || String.sub s k3 8 <> lit
+                || (k3 + 8 < n && is_ident s.[k3 + 8])
+              then None
+              else Some (name, k3 + 8)
+            end
+          end
+        end
+      in
+      (match tbig_end with
+       | Some (name, tend) ->
+           flush_ws c;
+           Buffer.add_string out ("$B(" ^ name ^ ")");
+           incr alias_tbig;
+           last_sig := ')';
+           last_word := "";
+           prev_value := true;
+           i := tend;
+           line_start := false
+       | None ->
       (match let_undef_name_end with
        | Some name_end ->
            pending := 0;
@@ -31765,8 +32007,8 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
                 last_sig := word.[String.length word - 1];
                 last_word := word;
                 prev_value := not (List.mem word keywords)));
-      i := !j;
-      line_start := false
+           i := !j;
+           line_start := false)
     end
     else begin
       emit_sig c;
@@ -31791,7 +32033,11 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
     ^ (if !alias_process > 0 then
          "const $P=typeof process!==\"undefined\"?process:void 0;"
        else "")
-    ^ Buffer.contents out
+    ^ (if !alias_tbig > 0 then
+         "const $B=x=>typeof x===\"bigint\";"
+       else "")
+    ^ (if rt_larrow then larrow_runtime_text (Buffer.contents out)
+       else Buffer.contents out)
   end
   else s
 
