@@ -2435,6 +2435,26 @@ let macro_call_offset (m : macro_decl) (argc : int) : int option =
     Some 1
   else None
 
+let index_place_suffix (idx : expr) : string =
+  (* Keep decimal literal indices precise. Every non-decimal or
+     non-literal index is a wildcard: parsing only a digit prefix
+     (for example [0b10] as [0]) could falsely prove two runtime-
+     aliasing places disjoint. *)
+  let wildcard = ".[*]" in
+  match idx.edesc with
+  | Int_lit (lexeme, _) ->
+      let digits = String.concat "" (String.split_on_char '_' lexeme) in
+      let rec only_digits i =
+        i = String.length digits
+        || (digits.[i] >= '0' && digits.[i] <= '9'
+            && only_digits (i + 1))
+      in
+      if digits = "" || not (only_digits 0) then wildcard
+      else
+        (match int_of_string_opt digits with
+         | Some n -> ".[" ^ string_of_int n ^ "]"
+         | None -> wildcard)
+  | _ -> wildcard
 let rec place_of_expr (e : expr) : string option =
   match e.edesc with
   | Ident name -> Some name
@@ -2443,33 +2463,11 @@ let rec place_of_expr (e : expr) : string option =
       | Some p -> Some (p ^ "." ^ fname)
       | None -> None)
   | Index (base, idx) -> (
-      (* CB: a literal-index element is a static place too,
-         encoded [vv.[0]] so the dot-prefix rules keep
-         working (ancestor [vv] overlaps it, sibling [vv.[1]]
-         does not, reassigning [vv] clears it).  A dynamic
-         index is not a static place and stays unmarked. *)
-      match (place_of_expr base, idx.edesc) with
-      | Some p, Int_lit (lexeme, _) -> (
-          let digits =
-            String.concat ""
-              (String.split_on_char '_' lexeme)
-          in
-          let rec take i =
-            if
-              i < String.length digits
-              && digits.[i] >= '0' && digits.[i] <= '9'
-            then take (i + 1)
-            else i
-          in
-          let n = take 0 in
-          if n = 0 then None
-          else
-            match
-              int_of_string_opt (String.sub digits 0 n)
-            with
-            | Some k -> Some (p ^ ".[" ^ string_of_int k ^ "]")
-            | None -> None)
-      | _ -> None)
+      (* A dynamic index is represented by [.[*]], which aliases
+         every concrete element at the same path component. *)
+      match place_of_expr base with
+      | Some p -> Some (p ^ index_place_suffix idx)
+      | None -> None)
   | _ -> None
 
 (* &mut batch 2 (2026-12-25): the place a borrow expression
@@ -2484,10 +2482,14 @@ and borrow_place_of_expr (e : expr) : string option =
   | Some _ as p -> p
   | None -> (
       match e.edesc with
-      | Deref base -> place_of_expr base
-      | Field ({ edesc = Deref base; _ }, fname) -> (
-          match place_of_expr base with
+      | Deref base -> borrow_place_of_expr base
+      | Field (base, fname) -> (
+          match borrow_place_of_expr base with
           | Some p -> Some (p ^ "." ^ fname)
+          | None -> None)
+      | Index (base, idx) -> (
+          match borrow_place_of_expr base with
+          | Some p -> Some (p ^ index_place_suffix idx)
           | None -> None)
       | _ -> None)
 
@@ -2497,11 +2499,33 @@ and place_root place =
   | None -> place
 
 and place_is_prefix a b =
-  (* [a] is [b] itself or an ancestor place of [b]. *)
-  a = b
-  || (String.length a < String.length b
-      && String.sub b 0 (String.length a) = a
-      && b.[String.length a] = '.')
+  (* [a] is [b] itself or an ancestor place of [b]. Wildcard
+     index components conservatively match any concrete index. *)
+  let byte_prefix =
+    a = b
+    || (String.length a < String.length b
+        && String.sub b 0 (String.length a) = a
+        && b.[String.length a] = '.')
+  in
+  if byte_prefix then true
+  else if String.contains a '*' || String.contains b '*' then begin
+    let is_index_segment s =
+      String.length s >= 3 && s.[0] = '['
+      && s.[String.length s - 1] = ']'
+    in
+    let segment_may_match x y =
+      x = y || (x = "[*]" && is_index_segment y)
+      || (y = "[*]" && is_index_segment x)
+    in
+    let rec prefix xs ys =
+      match (xs, ys) with
+      | [], _ -> true
+      | _ :: _, [] -> false
+      | x :: xt, y :: yt ->
+          segment_may_match x y && prefix xt yt
+    in
+    prefix (String.split_on_char '.' a) (String.split_on_char '.' b)
+  end else false
 
 and ty_is_owned ctx span visiting ty =
   match ty with
@@ -16029,6 +16053,20 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                  s.keys()')"
                 (coll_kind_name false kind) mname))
   | Some (Vec_ty elem) ->
+      (* Structural mutation may reallocate the buffer (push) or move
+         elements to different slots (remove/pop/rotate), invalidating
+         any live element borrow. Check the whole receiver place. *)
+      if
+        List.mem mname
+          [ "push"; "push_back"; "remove"; "pop";
+            "rotate_left"; "rotate_right" ]
+      then
+        (match place_of_expr recv with
+         | Some place ->
+             check_write_against_borrows ctx e.espan
+               (resolve_borrow_place ctx place)
+               (borrow_group_of ctx (place_root place))
+         | None -> ());
       let (home, _elem) = lower_vec_value ctx env recv in
       (* Heap temp batch: fresh Vec receiver root; the
          statement drain releases it after the method
