@@ -64,7 +64,7 @@ jobs:
           cd corpus-ococ/sla
           patch -p1 --forward < "$GITHUB_WORKSPACE/patches/sla-ownership-274.patch" | tail -5
           cd "$GITHUB_WORKSPACE"
-          python3 tools/cold99_corpus_fixups.py corpus-ococ/sla
+          python3 tools/cold99_corpus_fixups.py corpus-ococ/sla | tee fixup.log
 
       - name: Cold build 274 units (jobs4, SA_TIMING=1)
         run: |
@@ -101,10 +101,15 @@ jobs:
                   seen.add(m.group(1))
                   samples.append(line[:400])
           key = [l for l in log.splitlines() if "[build-sla]" in l]
-          body = (summary + "\nerror kinds: " + repr(dict(kinds))
+          other = [l[:300] for l in log.splitlines()
+                   if "[timing]" not in l and "fn-size-guard" not in l]
+          fix = open("fixup.log", encoding="utf-8", errors="replace").read() if __import__("os").path.exists("fixup.log") else ""
+          body = (summary + "\n--- fixup ---\n" + fix + "\nerror kinds: " + repr(dict(kinds))
                   + "\n--- build-sla lines ---\n" + "\n".join(key)
                   + "\n--- first sample per kind ---\n"
-                  + "\n".join(samples))
+                  + "\n".join(samples)
+                  + f"\n--- non-timing lines {len(other)} (first 40) ---\n"
+                  + "\n".join(other[:40]))
           for i in range(0, len(body), 6000):
               chunk = body[i:i + 6000]
               esc = (chunk.replace("%", "%25").replace("\r", "%0D")
