@@ -4625,7 +4625,57 @@ let ruled_stub_name name =
     (fun prefix -> String.starts_with ~prefix name)
     ruled_stub_prefixes
 
-let emit_c_full (m : module_) : string =
+(* Segment79 block inventory (muse 98037, knife 1+2 of
+   the segment78 probe): structured registration of the
+   emitted C as a list of blocks, shadow only.  The
+   registration records span/kind/defined names/
+   droppable/root at about ten segment entry points of
+   [emit_c_full_blocks]; it never feeds the output, so
+   generated C is byte-identical with or without it.
+   Coarse blocks (header, runtime prelude, per-extern
+   core/weak spans whose literal bodies hold many
+   chunks) are subdivided by the existing text
+   classifier in the dual run; fine blocks (defined
+   prototypes, consts, const fill, registry init, user
+   functions, main wrapper) carry their own names and
+   droppable/root verdict.  Unregistered gaps, if any,
+   become Untagged root blocks in the dual run, so
+   coverage is monotone (segment78 pricing). *)
+type block_kind =
+  | Bk_pp
+  | Bk_type
+  | Bk_func
+  | Bk_decl
+  | Bk_macro_inv
+  | Bk_const
+  | Bk_user_func
+  | Bk_main
+  | Bk_untagged
+
+type block_entry = {
+  bname : string;
+  bnames : string list;
+  bdeps : string list;
+  bdroppable : bool;
+  broot : bool;
+  bstart : int;
+  bstop : int;
+  bkind : block_kind;
+  bcoarse : bool;
+}
+
+let block_kind_name = function
+  | Bk_pp -> "pp"
+  | Bk_type -> "type"
+  | Bk_func -> "func"
+  | Bk_decl -> "decl"
+  | Bk_macro_inv -> "macro_inv"
+  | Bk_const -> "const"
+  | Bk_user_func -> "user_func"
+  | Bk_main -> "main"
+  | Bk_untagged -> "untagged"
+
+let emit_c_full_blocks (m : module_) : string * block_entry list =
   (* synthesize declarations for called-but-undeclared sys intrinsics *)
   let m =
     let called = ref [] in
@@ -4649,6 +4699,23 @@ let emit_c_full (m : module_) : string =
   let emit s =
     Buffer.add_string buf s;
     Buffer.add_char buf '\n'
+  in
+  (* segment79 shadow registration: [close_seg] seals
+     the span since the previous segment; empty spans
+     (skipped externs, absent const fill) register
+     nothing.  [bdeps] is filled by the dual run from
+     the span's chunk references, not at emit time. *)
+  let blocks79 : block_entry list ref = ref [] in
+  let seg_start79 = ref 0 in
+  let close_seg79 kind coarse bname bnames bdroppable broot =
+    let stop = Buffer.length buf in
+    if stop > !seg_start79 then
+      blocks79 :=
+        { bname; bnames; bdeps = []; bdroppable; broot;
+          bstart = !seg_start79; bstop = stop; bkind = kind;
+          bcoarse = coarse }
+        :: !blocks79;
+    seg_start79 := stop
   in
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
@@ -4808,6 +4875,7 @@ let emit_c_full (m : module_) : string =
                  (core_params s)))
          declared_core;
        emit "   */");
+  close_seg79 Bk_pp true "header" [] false true;
   emit "#include <stdint.h>";
   emit "#include <stddef.h>";
   emit "#include <stdlib.h>";
@@ -51773,8 +51841,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         else check_symbols (sym :: seen) rest
   in
   check_symbols [] emitted_symbols;
+  close_seg79 Bk_func true "runtime_prelude" [] false true;
   List.iter
     (fun (s : func_sig) ->
+       begin
        if List.mem s.fname builtin_externs
           || List.mem s.fname libc_externs
        then ()
@@ -51793,13 +51863,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
              (List.mem s.fname core_externs
               || List.mem_assoc s.fname math_direct_externs
               || not (ruled_stub_name s.fname))
-           s)
+           s
+       end;
+       close_seg79 Bk_func true (sanitize s.fname)
+         [ sanitize s.fname ] false true)
     externs;
   List.iter
     (fun s ->
        emit
          (Printf.sprintf "static %s %s(%s);" (ret_c_type s) (fn_name s)
-            (params_decl s)))
+            (params_decl s));
+       close_seg79 Bk_decl false (fn_name s) [ fn_name s ] true false)
     defined;
   (* repeat consts materialise as cbytes followed by count
      copies of the repeat byte, mirroring the interpreter;
@@ -51836,6 +51910,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
   in
   List.iter
     (fun (c : const_decl) ->
+       begin
        match c.ckind with
        | VTable ->
            let slots =
@@ -51884,7 +51959,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                (Printf.sprintf "static const unsigned char %s[] = { %s, 0 };"
                   (const_name c)
                   (String.concat ", " (List.rev !parts)))
-           end)
+           end
+       end;
+       close_seg79 Bk_const false (const_name c) [ const_name c ]
+         true false)
     m.consts;
   if has_large_repeat then begin
     emit "static int sa_const_filled;";
@@ -51918,6 +51996,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "__attribute__((constructor)) static SA_UNUSED void sa_const_ctor(void) { sa_const_fill(); }";
     emit "#endif"
   end;
+  close_seg79 Bk_func false "sa_const_fill"
+    [ "sa_const_fill"; "sa_const_filled"; "sa_const_ctor" ] false true;
   (* const registration only exists with the registry chunk;
      without it nothing can look a const up *)
   if need_registry then begin
@@ -51940,6 +52020,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     m.consts;
   emit "}"
   end;
+  close_seg79 Bk_func false "sa_reg_init" [ "sa_reg_init" ] true false;
   let collect_regs (s : func_sig) =
     let regs = ref [] in
     let add r = if not (List.mem r !regs) then regs := r :: !regs in
@@ -53564,7 +53645,12 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     emit ("  " ^ ret_stmt None);
     emit "}"
   in
-  List.iter emit_function defined;
+  List.iter
+    (fun s ->
+       emit_function s;
+       close_seg79 Bk_user_func false (fn_name s) [ fn_name s ]
+         (s.fkind <> Exported) (s.fkind = Exported))
+    defined;
   (match List.find_opt (fun s -> s.fname = "main") defined with
    | Some s ->
        emit "int main(int argc, char **argv) {";
@@ -53588,7 +53674,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        else emit (Printf.sprintf "  return (int)%s();" (fn_name s));
        emit "}"
    | None -> ());
-  Buffer.contents buf
+  close_seg79 Bk_main false "main" [ "main" ] false true;
+  (Buffer.contents buf, List.rev !blocks79)
+
+let emit_c_full (m : module_) : string = fst (emit_c_full_blocks m)
 
 (* Segment76 emit_c shrink (muse 97687), default on
    since segment77 (muse 97813; SA_EMIT_C_SHRINK=0 is
@@ -53631,7 +53720,8 @@ type shrink_chunk = {
   sc_refs : string list;
 }
 
-let shrink_c ~extra_roots (text : string) : string =
+let shrink_analyze ~extra_roots (text : string)
+    : shrink_chunk array * bool array =
   let n = String.length text in
   (* strip comments and string/char literals, preserving
      length and newlines, for reference analysis *)
@@ -54344,7 +54434,11 @@ let shrink_c ~extra_roots (text : string) : string =
         drain ()
   in
   drain ();
-  let buf = Buffer.create n in
+  (chunks, reachable)
+
+let shrink_c ~extra_roots (text : string) : string =
+  let (chunks, reachable) = shrink_analyze ~extra_roots text in
+  let buf = Buffer.create (String.length text) in
   Array.iteri
     (fun idx c ->
        if (not c.sc_droppable) || reachable.(idx) then
@@ -54352,6 +54446,283 @@ let shrink_c ~extra_roots (text : string) : string =
            (c.sc_stop - c.sc_start))
     chunks;
   Buffer.contents buf
+
+(* Segment79 knife 2 (muse 98037): dual-run comparison.
+   The block-list verdict (fine blocks judged by their
+   registration, coarse blocks subdivided by the text
+   classifier, unregistered gaps as Untagged roots,
+   [extra_roots] registered explicitly by the caller --
+   the segment78 probe gap) is closed over the same
+   reference relation and compared byte-wise with the
+   text verdict of [shrink_analyze].  Read-only: the
+   result is a report, never an output change.  Diff
+   classes: [text_only] bytes the list would drop but
+   the text keeps (the dangerous direction), [list_only]
+   bytes the list keeps but the text drops (conservative
+   direction), each split by block kind; plus fine-block
+   name/droppable agreement against the overlapping text
+   chunks, so a wrong registration shows up even when
+   the closure happens to agree. *)
+type dual_result = {
+  dr_json : string;
+  dr_text_only : int;
+  dr_list_only : int;
+  dr_name_mismatch : int;
+  dr_drop_mismatch : int;
+  dr_gap_bytes : int;
+  dr_blocks : int;
+  dr_units : int;
+}
+
+let blocklist_dual ~extra_roots (text : string)
+    (blocks : block_entry list) : dual_result =
+  let n = String.length text in
+  let (chunks, reachable) = shrink_analyze ~extra_roots text in
+  let text_keep = Array.make n false in
+  Array.iteri
+    (fun idx c ->
+       if (not c.sc_droppable) || reachable.(idx) then
+         for k = c.sc_start to c.sc_stop - 1 do
+           text_keep.(k) <- true
+         done)
+    chunks;
+  (* gap bytes: not covered by any registered block *)
+  let covered = Array.make n false in
+  List.iter
+    (fun b ->
+       for k = max 0 b.bstart to min n b.bstop - 1 do
+         covered.(k) <- true
+       done)
+    blocks;
+  let gap_bytes = ref 0 in
+  Array.iter (fun c -> if not c then incr gap_bytes) covered;
+  (* units: (start, stop, names, droppable, root, refs,
+     kind, fine, chunk_names, chunk_droppable_any) *)
+  let block_at pos =
+    List.find_opt (fun b -> pos >= b.bstart && pos < b.bstop) blocks
+  in
+  let fine_acc : (int, string list * string list) Hashtbl.t =
+    Hashtbl.create 64
+  in
+  let units = ref [] in
+  let coarse_chunks = ref 0 in
+  let ambig_chunks = ref 0 in
+  let ambig_bytes = ref 0 in
+  let straddle = ref 0 in
+  Array.iter
+    (fun c ->
+       if c.sc_root && c.sc_names = [] && not c.sc_droppable then begin
+         incr ambig_chunks;
+         ambig_bytes := !ambig_bytes + (c.sc_stop - c.sc_start)
+       end;
+       match block_at c.sc_start with
+       | Some b when b.bcoarse ->
+           incr coarse_chunks;
+           if c.sc_stop > b.bstop then incr straddle;
+           units :=
+             ( c.sc_start, c.sc_stop, c.sc_names, c.sc_droppable,
+               c.sc_root, c.sc_refs, b.bkind, false, c.sc_names,
+               c.sc_droppable )
+             :: !units
+       | Some b ->
+           let key = b.bstart in
+           let (refs, cnames) =
+             match Hashtbl.find_opt fine_acc key with
+             | Some v -> v
+             | None -> ([], [])
+           in
+           Hashtbl.replace fine_acc key
+             (c.sc_refs @ refs, c.sc_names @ cnames)
+       | None ->
+           units :=
+             ( c.sc_start, c.sc_stop, c.sc_names, false, true,
+               c.sc_refs, Bk_untagged, false, c.sc_names, false )
+             :: !units)
+    chunks;
+  let name_mismatch = ref 0 in
+  let name_examples = ref [] in
+  let drop_mismatch = ref 0 in
+  List.iter
+    (fun b ->
+       if not b.bcoarse then begin
+         let (refs, cnames) =
+           match Hashtbl.find_opt fine_acc b.bstart with
+           | Some v -> v
+           | None -> ([], [])
+         in
+         let sort_uniq l =
+           List.sort_uniq String.compare l
+         in
+         if sort_uniq cnames <> sort_uniq b.bnames then begin
+           incr name_mismatch;
+           if List.length !name_examples < 5 then
+             name_examples :=
+               Printf.sprintf "%s:[%s]!=[%s]" b.bname
+                 (String.concat "," (sort_uniq b.bnames))
+                 (String.concat "," (sort_uniq cnames))
+               :: !name_examples
+         end;
+         (* droppable agreement: a fine block is droppable
+            iff every named chunk inside it is droppable;
+            root fine blocks (exported/main/const fill)
+            are exempt, their chunks may be droppable
+            text-wise and the root verdict is the point *)
+         if not b.broot then begin
+           let chunk_drop =
+             Array.exists
+               (fun c ->
+                  c.sc_start >= b.bstart && c.sc_start < b.bstop
+                  && c.sc_droppable)
+               chunks
+           in
+           if chunk_drop <> b.bdroppable then incr drop_mismatch
+         end;
+         units :=
+           ( b.bstart, b.bstop, b.bnames, b.bdroppable, b.broot,
+             refs, b.bkind, true, cnames, b.bdroppable )
+           :: !units
+       end)
+    blocks;
+  let units = Array.of_list (List.rev !units) in
+  let by_name : (string, int list) Hashtbl.t = Hashtbl.create 1024 in
+  Array.iteri
+    (fun idx (_, _, names, _, _, _, _, _, _, _) ->
+       List.iter
+         (fun nm ->
+            let prev =
+              match Hashtbl.find_opt by_name nm with
+              | Some l -> l
+              | None -> []
+            in
+            Hashtbl.replace by_name nm (idx :: prev))
+         names)
+    units;
+  let reach = Array.make (Array.length units) false in
+  let work = ref [] in
+  let mark idx =
+    if not reach.(idx) then begin
+      reach.(idx) <- true;
+      work := idx :: !work
+    end
+  in
+  Array.iteri
+    (fun idx (_, _, _, _, root, _, _, _, _, _) ->
+       if root then mark idx)
+    units;
+  List.iter
+    (fun nm ->
+       match Hashtbl.find_opt by_name nm with
+       | Some idxs -> List.iter mark idxs
+       | None -> ())
+    extra_roots;
+  let rec drain () =
+    match !work with
+    | [] -> ()
+    | idx :: rest ->
+        work := rest;
+        let (_, _, _, _, _, refs, _, _, _, _) = units.(idx) in
+        List.iter
+          (fun nm ->
+             match Hashtbl.find_opt by_name nm with
+             | Some idxs -> List.iter mark idxs
+             | None -> ())
+          refs;
+        drain ()
+  in
+  drain ();
+  let list_keep = Array.make n false in
+  Array.iteri
+    (fun idx (lo, hi, _, droppable, _, _, _, _, _, _) ->
+       if (not droppable) || reach.(idx) then
+         for k = max 0 lo to min n hi - 1 do
+           list_keep.(k) <- true
+         done)
+    units;
+  (* gap bytes are kept by both (Untagged root / text
+     root chunks); count diffs per kind via unit spans,
+     bytes outside every unit counted as untagged *)
+  let kind_of_byte = Array.make n Bk_untagged in
+  Array.iter
+    (fun (lo, hi, _, _, _, _, kind, _, _, _) ->
+       for k = max 0 lo to min n hi - 1 do
+         kind_of_byte.(k) <- kind
+       done)
+    units;
+  let text_only = ref 0 in
+  let list_only = ref 0 in
+  let text_only_kind : (string, int) Hashtbl.t = Hashtbl.create 8 in
+  let list_only_kind : (string, int) Hashtbl.t = Hashtbl.create 8 in
+  let bump tbl k =
+    let v =
+      match Hashtbl.find_opt tbl k with Some v -> v | None -> 0
+    in
+    Hashtbl.replace tbl k (v + 1)
+  in
+  for k = 0 to n - 1 do
+    if text_keep.(k) && not list_keep.(k) then begin
+      incr text_only;
+      bump text_only_kind (block_kind_name kind_of_byte.(k))
+    end
+    else if list_keep.(k) && not text_keep.(k) then begin
+      incr list_only;
+      bump list_only_kind (block_kind_name kind_of_byte.(k))
+    end
+  done;
+  let kind_json tbl =
+    let parts =
+      Hashtbl.fold
+        (fun k v acc -> Printf.sprintf "\"%s\":%d" k v :: acc)
+        tbl []
+    in
+    "{" ^ String.concat "," (List.sort String.compare parts) ^ "}"
+  in
+  let count_keep arr =
+    Array.fold_left (fun a c -> if c then a + 1 else a) 0 arr
+  in
+  let blocks_by_kind =
+    let tbl : (string, int * int) Hashtbl.t = Hashtbl.create 8 in
+    List.iter
+      (fun b ->
+         let k = block_kind_name b.bkind in
+         let (c, by) =
+           match Hashtbl.find_opt tbl k with
+           | Some v -> v
+           | None -> (0, 0)
+         in
+         Hashtbl.replace tbl k (c + 1, by + (b.bstop - b.bstart)))
+      blocks;
+    let parts =
+      Hashtbl.fold
+        (fun k (c, by) acc ->
+           Printf.sprintf "\"%s\":[%d,%d]" k c by :: acc)
+        tbl []
+    in
+    "{" ^ String.concat "," (List.sort String.compare parts) ^ "}"
+  in
+  let json =
+    Printf.sprintf
+      "{\"bytes\":%d,\"blocks\":%d,\"units\":%d,\"chunks\":%d,\
+       \"gap_bytes\":%d,\"straddle\":%d,\"coarse_chunks\":%d,\
+       \"ambig_chunks\":%d,\"ambig_bytes\":%d,\
+       \"extra_roots\":%d,\"text_keep\":%d,\"list_keep\":%d,\
+       \"text_only\":%d,\"list_only\":%d,\
+       \"text_only_kind\":%s,\"list_only_kind\":%s,\
+       \"name_mismatch\":%d,\"drop_mismatch\":%d,\
+       \"name_examples\":[%s],\"blocks_by_kind\":%s}"
+      n (List.length blocks) (Array.length units)
+      (Array.length chunks) !gap_bytes !straddle !coarse_chunks
+      !ambig_chunks !ambig_bytes (List.length extra_roots)
+      (count_keep text_keep) (count_keep list_keep) !text_only
+      !list_only (kind_json text_only_kind)
+      (kind_json list_only_kind) !name_mismatch !drop_mismatch
+      (String.concat ","
+         (List.map (Printf.sprintf "%S") (List.rev !name_examples)))
+      blocks_by_kind
+  in
+  { dr_json = json; dr_text_only = !text_only;
+    dr_list_only = !list_only; dr_name_mismatch = !name_mismatch;
+    dr_drop_mismatch = !drop_mismatch; dr_gap_bytes = !gap_bytes;
+    dr_blocks = List.length blocks; dr_units = Array.length units }
 
 
 (* Segment77 constant pool (muse 97813): duplicate string
@@ -54553,25 +54924,34 @@ let constpool_c (text : string) : string =
   end
 
 let emit_c_opt ~shrink ~constpool (m : module_) : string =
-  let text = emit_c_full m in
-  let text =
-    if not shrink then text
-    else begin
-    let defined =
-      List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
-    in
-    let has_main = List.exists (fun s -> s.fname = "main") defined in
-    let extra_roots =
-      List.filter_map
-        (fun s ->
-           if (not has_main) || s.fkind = Exported then
-             Some (fn_name s)
-           else None)
-        defined
-    in
-      shrink_c ~extra_roots text
-    end
+  let (text, blocks) = emit_c_full_blocks m in
+  let defined =
+    List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
+  let has_main = List.exists (fun s -> s.fname = "main") defined in
+  (* segment79: extra_roots are registered explicitly
+     here (the segment78 probe could not see them in
+     the C text); the dual report is env-gated and
+     read-only, output bytes never depend on it *)
+  let extra_roots =
+    List.filter_map
+      (fun s ->
+         if (not has_main) || s.fkind = Exported then
+           Some (fn_name s)
+         else None)
+      defined
+  in
+  (match Sys.getenv_opt "SA_EMIT_C_BLOCKLIST_REPORT" with
+   | Some path when path <> "" ->
+       let dr = blocklist_dual ~extra_roots text blocks in
+       let oc =
+         open_out_gen [ Open_append; Open_creat; Open_text ] 0o644 path
+       in
+       output_string oc dr.dr_json;
+       output_char oc '\n';
+       close_out oc
+   | _ -> ());
+  let text = if shrink then shrink_c ~extra_roots text else text in
   if constpool then constpool_c text else text
 
 (* Segment77 (97813): shrink and the constant pool are
