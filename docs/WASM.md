@@ -608,6 +608,41 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   dropBack=dropdata lsNew=0。残余：目录拖放的
   webkitGetAsEntry 递归未接（FileList/相对路径形已接）；
   导入不保留 mtime/权限。
+- **导入/导出七组探针（cluster 46，lion 99121）**：
+  ①授权根导入先过外部扫描预检：外部新增（预载后
+  出现/被排除）同名/折叠目标缺省拒批，
+  `{overwrite:true}` 导入亦回 `externalConflicts`
+  且 flush 仍 external-added/external-modified 冲突、
+  `{force:true}` 才覆盖——导入覆写不静默盖外部新
+  内容。②部分导入 throw 带 `error.imported/
+  remaining/failed/createdDirs`，同批 `{resume:true}`
+  重试跳过已导入同内容（`skipped`）、异内容拒，
+  收敛不重写；模拟 FS quota 失败目标不变、无截断
+  文件可见。③caps 按实际读入字节复核（File.size
+  谎报/NaN 拒），串行逐文件读-写，峰值内存一文件
+  + overlay 副本而非整批。④导入名须相对文件路径：
+  绝对形、任意 `..` 段、尾斜杠目录项全拒批；存名
+  NFC 规范形（NFD 相对路径与 NFC 孪生同目标）。
+  ⑤`fsExportFile` bytes 为副本（改之不污染 overlay/
+  Blob），type 缺省按小扩展名表猜且 `typeGuessed`
+  明示、未知 octet-stream，不冒充存的 mime。
+  ⑥`fsDownloadFile` 文件名清洗为裸名（分隔符/敌对
+  字符去除），revokeObjectURL 延迟（缺省 1000ms，
+  可注入）防取消下载，anchor click 抛错亦清理。
+  ⑦drop 只认 Files 拖拽（文本 dragover 不
+  preventDefault、文本 drop 计 `ignored`），嵌套/
+  双装同一 drop 只导入一次，`uninstall()` 真摘。
+  实测同 e2e37 形 wasm 2610B 不变、主 glue
+  29047→**29059B**、chunk 74931→**80717B**；
+  test_wasm **238/238**（234 不退化 +4）；Chrome
+  159 真 File/OPFS/DataTransfer：main=42
+  e1ext=true extConf=external-added flushConf=true
+  extBefore=external extAfter=mine
+  nfc=in/café.txt|in/a.md
+  exp=text/markdown:true:hello ignored=1 drops=1
+  imported=1 lsExt=0。残余：排除表内外部新增扫描
+  不见（flush probe 仍冲突）；webkitGetAsEntry
+  递归未接；导入不保留 mtime/权限。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
