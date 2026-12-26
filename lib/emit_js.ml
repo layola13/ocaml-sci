@@ -31047,10 +31047,15 @@ let bigint_alias =
   | Some "0" -> false
   | _ -> true
 
+(* Default on since 2026-12-27 (js51 retest on the js50
+   connect 3,734,064 B: raw -26,311 B / gzip9 -1,061 B /
+   brotli11 -226 B, three口径-negative after break-semi
+   landed, muse DM98039 rule; SA_JS_F_RENAME=0 disables,
+   with SA_JS_DEFAULT_SEMI=0 restores 3,734,064 B). *)
 let f_rename =
   match Sys.getenv_opt "SA_JS_F_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Frequent runtime-helper alias (js45, default on since
    2026-12-26 after harness 24/24 on/off, muse DM97786
@@ -32406,8 +32411,9 @@ let break_semi =
   | Some "0" -> false
   | _ -> true
 
-(* default-semi (js51 audit, A/B default off;
-   SA_JS_DEFAULT_SEMI=1 enables): [default:$z($p);}] ->
+(* default-semi (js51 audit, default on since 2026-12-27
+   per muse DM98039 after harness 24/24 both modes;
+   SA_JS_DEFAULT_SEMI=0 disables): [default:$z($p);}] ->
    [default:$z($p)}] (2,138 sites on connect, the dispatch
    trap tail of every function; dropping the semicolon
    before [}] is pure ASI, same as break-semi).  On the
@@ -32417,8 +32423,8 @@ let break_semi =
    comma/break above. *)
 let default_semi =
   match Sys.getenv_opt "SA_JS_DEFAULT_SEMI" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let comma_break_body body =
   if not (comma_space || break_semi || default_semi) then body
