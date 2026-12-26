@@ -3111,6 +3111,13 @@
       "entry_id": "-",
       "ruling_relay": 97813,
       "note": "emit_c shrink默认开+常量池去重段(muse97813):刀一shrink默认开,逃生SA_EMIT_C_SHRINK=0/--shrink=0/--no-shrink,修##粘贴宏impl误剪与无分号wrapper块合并误剪及static定义生成宏wrapper块可剪(detach56177->17270);probe常量池重复占比小(语料宏池净省估3178/17623449=0.018%)判定正收益才入池;刀二常量池宏池去重默认开,逃生SA_EMIT_C_CONSTPOOL=0/--constpool=0/--no-constpool,与shrink逃生独立,预处理行/注释/前缀不替换,SA_CPOOL_碰撞整池跳过;两逃生同开十一形逐字节回段76默认关基线(语料C总量逃生32383311与段76默认总量同),默认开语料C总量17615524(-45.60%对逃生,363例无一变大),常量池实测净省3178(34例改善0例变差,单独pool_only净省4562),478默认开扫首扫match343/timeout12,差异2例29755ec96b/e1c00fe092串行复跑3次均match定版match345/mismatch0/timeout10静默0未解释0,二进制三边cc -O2:shrink使hello21608->21512/std26984->26896/detach16504->16232,常量池二进制增量0(cc本就合并字面量),冷编噪声内中性,RSS噪声内无差;pin shrink77 21名净增21 suite2311/0分段定版(A1872+B426+尾13,非full);entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log116->117;残差登记:预处理行字面量不池化,@const数组不去重(地址身份/registry基址语义存疑),数字字面量无池化形态"
+    },
+    {
+      "segment": "blocklist79-shadow-dual",
+      "type": "改",
+      "entry_id": "-",
+      "ruling_relay": 98037,
+      "note": "emit_c块清单刀一+刀二合并段(muse98037,段78probe刀序):刀一清单类型block_entry(块名/定义名/依赖/可剪性/root/span/kind/coarse)+约10分段入口shadow登记(header/runtime_prelude粗段,per-extern core/weak粗段,defined原型/const/const_fill/registry_init/user函数/main细段),只登记不参与判定;刀二双跑对拍blocklist_dual(细段清单判定+粗段文本切分委托+未登记Untagged根+extra_roots显式登记)env SA_EMIT_C_BLOCKLIST_REPORT门控只读报告,shrink_c拆shrink_analyze复用;零行为变化:十一形四模式(默认双开/双逃生/shrink_only/pool_only)逐字节同基线392c995,478语料363例四模式总量逃生32383311/shrink_only17618702/pool_only32378749/默认17615524与段77逐字节合;双跑十一形+语料363例非空白diff text_only0/list_only0全零(ws差异语料393/22系chunk尾换行归属),gap0,straddle363(1/例边界chunk按首非空白归属,判定不受影响),name_mismatch语料1例29755ec96b(const_fill constructor chunk文本名__attribute__ vs登记sa_const_ctor,文本提取伪影,登记名正确),drop_mismatch0,ambig语料403块/10694B(口径与段78probe774/13537不同:不含尾残片与注释块);pin blocklist79 8名净增8 suite2319/0/0分段定版(A1880=450x3+530,B426,尾13,非full;A1-A3/B/尾日志md5与段77同,A4含新pin);478默认扫首扫match344/timeout11,29755ec96b串行复跑3次match定版match345/mismatch0/timeout10静默0未解释0;entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log117->118;不做刀三shrink切清单/constpool走清单/删文本解析,残差:emit_core大字面量内部细粒度登记未做(粗段委托),同名局部撞名保留量未测"
     }
   ]
 }
