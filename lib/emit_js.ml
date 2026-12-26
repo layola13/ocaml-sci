@@ -30998,8 +30998,9 @@ let fixed_off_lookup offset =
   | Some _ as r -> r
   | None -> if fixed_off_ext then fixed_off_ext_index offset else None
 
-(* BigInt const alias + frequent-F rename (js44, A/B default
-   off; SA_JS_BIGINT_ALIAS=1 / SA_JS_F_RENAME=1 enable):
+(* BigInt const alias + frequent-F rename (js44, default on
+   since 2026-12-26 after harness 24/24 both modes;
+   SA_JS_BIGINT_ALIAS=0 / SA_JS_F_RENAME=0 disable):
    remaining-composition audit of the js42 connect
    (2026-12-26) measured, as text transforms, aliasing the
    top-3 repeated wide BigInt literals (tagged-word
@@ -31026,16 +31027,24 @@ let fixed_off_lookup offset =
    the aliases, so the TDZ is never observed.  Function
    references are all identifiers (definition, calls,
    [__fns], exports, test table); vtable slots are
-   numeric indices, so renaming is closed. *)
+   numeric indices, so renaming is closed.  Measured on
+   the js43 connect (3,834,057 B): bigint alias alone
+   raw -35,447 B / gzip9 -1,988 B / brotli11 -1,389 B;
+   F-rename alone raw -26,457 B / gzip9 -998 B but
+   brotli11 +1,721 B (disclosed反涨, audit on the js42
+   base had brotli11 -727 B); combined 3,772,153 B
+   (raw -61,904 B, gzip9 -3,066 B, brotli11 +803 B).
+   Harness 24/24 JS byte-exact default-off and both-on;
+   both =0 restores the js43 form byte-identical. *)
 let bigint_alias =
   match Sys.getenv_opt "SA_JS_BIGINT_ALIAS" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let f_rename =
   match Sys.getenv_opt "SA_JS_F_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let alias_rename_body body =
   if not (bigint_alias || f_rename) then body
