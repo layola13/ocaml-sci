@@ -30669,7 +30669,35 @@ function __hsrv_ws_free(h, v2) {
    Fail-safe: a template literal or any unterminated
    string/regex/comment returns the input unstripped, so a
    future runtime shape this lexer does not understand degrades
-   to size, never to wrong code. *)
+   to size, never to wrong code.
+
+   Runtime whitespace collapse (js58 audit, SA_JS_RUNTIME_WS=1,
+   default off): the strip above keeps intra-line spaces and
+   one newline per line; retained runtime on connect is
+   43,904 B with 4,596 code spaces + 1,237 newlines.
+   Collapsing each whitespace run to nothing (or one space /
+   newline only where tokenisation or ASI needs it) simulates
+   raw -4,931 B / gzip9 -696 B / brotli11 -97 B on the js57
+   connect (3,644,376 B), three口径-negative.  js58 audit
+   rejected: if(x!=0)->if(x) brotli11 +674, !(x<=0)->x>0
+   +479, $L1->$e rename +129, default:$z() +835,
+   case+ -> [case ] +777, drop-let-decls ceiling
+   three-negative but globals clobber on reentry (pure-$-only
+   leaf fns only 11 fns / 96 B, brotli11 +776).
+   Safety: a separator is kept as one space between two
+   identifier characters, between [+]/[+] or [-]/[-] (no
+   [++] merge), and after [/] before [/]/[*] (no comment
+   merge); a newline is kept where ASI could bite: after
+   [return]/[throw]/[break]/[continue], between a value
+   ending (identifier, [)], [\]]) and a following identifier,
+   [(], [\[] or [+]/[-] (call/index/postfix continuation),
+   and before [(] after [}].  Strings/regex verbatim as
+   above; fail-safe unchanged. *)
+let runtime_ws =
+  match Sys.getenv_opt "SA_JS_RUNTIME_WS" with
+  | Some "1" -> true
+  | _ -> false
+
 let strip_runtime_text s =
   let n = String.length s in
   let out = Buffer.create n in
@@ -30693,16 +30721,59 @@ let strip_runtime_text s =
       Buffer.add_char out '\n';
     line_start := true
   in
+  (* Whitespace-collapse state (runtime_ws only): pending
+     separator strength (0 none, 1 space, 2 newline), last
+     emitted significant char and last identifier word. *)
+  let pending = ref 0 in
+  let last_sig = ref '\000' in
+  let last_word = ref "" in
+  let note_ws strength =
+    if runtime_ws && Buffer.length out > 0 then
+      pending := max !pending strength
+  in
+  let flush_ws next =
+    if runtime_ws && !pending > 0 && Buffer.length out > 0
+    then begin
+      let prev = !last_sig in
+      let need_newline =
+        !pending = 2
+        && (List.mem !last_word
+              [ "return"; "throw"; "break"; "continue" ]
+            || ((is_ident prev || prev = ')' || prev = ']')
+                && (is_ident next || next = '(' || next = '['
+                    || next = '+' || next = '-'))
+            || (prev = '}' && next = '('))
+      in
+      let need_space =
+        (is_ident prev && is_ident next)
+        || (prev >= '0' && prev <= '9' && next = '.')
+        || (prev = '+' && next = '+')
+        || (prev = '-' && next = '-')
+        || (prev = '/' && (next = '/' || next = '*'))
+      in
+      if need_newline then Buffer.add_char out '\n'
+      else if need_space then Buffer.add_char out ' '
+    end;
+    pending := 0
+  in
+  let emit_sig c =
+    flush_ws c;
+    Buffer.add_char out c;
+    last_sig := c;
+    if not (is_ident c) then last_word := ""
+  in
   while !ok && !i < n do
     let c = s.[!i] in
     if c = '\n' then begin
-      emit_newline ();
+      if runtime_ws then note_ws 2 else emit_newline ();
+      line_start := true;
       incr i
     end
     else if c = ' ' || c = '\t' || c = '\r' then begin
       (* Intra-line whitespace: kept, but it is not a token and
          must not reset the regex/divide state. *)
-      if not !line_start then Buffer.add_char out c;
+      if runtime_ws then note_ws 1
+      else if not !line_start then Buffer.add_char out c;
       incr i
     end
     else if c = '`' then ok := false
@@ -30721,13 +30792,14 @@ let strip_runtime_text s =
       if !j + 1 >= n then ok := false
       else begin
         i := !j + 2;
-        if !spanned then emit_newline ()
+        if runtime_ws then note_ws (if !spanned then 2 else 1)
+        else if !spanned then emit_newline ()
         else if not !line_start then Buffer.add_char out ' '
       end
     end
     else if c = '"' || c = '\'' then begin
       let q = c in
-      Buffer.add_char out c;
+      emit_sig c;
       incr i;
       let closed = ref false in
       while !ok && not !closed && !i < n do
@@ -30745,13 +30817,15 @@ let strip_runtime_text s =
         else if d = '\n' then ok := false
       done;
       if not !closed then ok := false;
+      last_sig := q;
+      last_word := "";
       line_start := false;
       prev_value := true
     end
     else if c = '/' && not !prev_value then begin
       (* Regex literal: copy verbatim, honouring escapes and
          character classes. *)
-      Buffer.add_char out c;
+      emit_sig c;
       incr i;
       let in_class = ref false in
       let closed = ref false in
@@ -30772,9 +30846,12 @@ let strip_runtime_text s =
         else if d = '\n' then ok := false
       done;
       if not !closed then ok := false;
+      last_sig := '/';
+      last_word := "";
       (* Flags. *)
       while !i < n && is_ident s.[!i] do
         Buffer.add_char out s.[!i];
+        last_sig := s.[!i];
         incr i
       done;
       line_start := false;
@@ -30786,13 +30863,16 @@ let strip_runtime_text s =
         incr j
       done;
       let word = String.sub s !i (!j - !i) in
+      flush_ws c;
       Buffer.add_string out word;
+      last_sig := word.[String.length word - 1];
+      last_word := word;
       i := !j;
       line_start := false;
       prev_value := not (List.mem word keywords)
     end
     else begin
-      Buffer.add_char out c;
+      emit_sig c;
       incr i;
       line_start := false;
       if c = ')' || c = ']' then prev_value := true
@@ -30801,6 +30881,7 @@ let strip_runtime_text s =
       then begin
         (* Postfix ++/--: still a value. *)
         Buffer.add_char out c;
+        last_sig := c;
         incr i
       end
       else prev_value := false
