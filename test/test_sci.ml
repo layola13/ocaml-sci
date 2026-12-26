@@ -38248,7 +38248,101 @@ let test_build_obj_stdin_framed () =
     in
     report "build-obj-stdin framed rejects truncated header"
       (c8 <> 0 && contains err8 "truncated header")
-      (Printf.sprintf "rc trunchead=%d err=%s" c8 err8)
+      (Printf.sprintf "rc trunchead=%d err=%s" c8 err8);
+    (* Crate namespace: same unit name in different crates must
+       not collide (duplicate key, --out-dir file, SAOBJ1 echo),
+       while same crate+name still duplicates and a traversal
+       crate is refused.  Legacy frames above stay unchanged. *)
+    let frame_c crate (name, src) =
+      Printf.sprintf "SAUNIT1 %s %d %d %d\n%s%s%s" Sa_version.cache_tag
+        (String.length crate) (String.length name) (String.length src)
+        crate name src
+    in
+    let util_a =
+      ("util.sa",
+       "@helper(x: i64) -> i64:\nL_E:\n    r = add x, 2\n    !x\n    return r\n")
+    in
+    let util_b =
+      ("util.sa",
+       "@helper(x: i64) -> i64:\nL_E:\n    r = mul x, 3\n    !x\n    return r\n")
+    in
+    let crate_frames =
+      frame_c "alpha" util_a ^ frame_c "beta" util_b
+      ^ frame ("util.sa", snd util_a)
+    in
+    let (c9, out9, _err9) = run_frames "crate" crate_frames in
+    let alpha_o = Filename.concat out9 "5_alpha__util.o" in
+    let beta_o = Filename.concat out9 "4_beta__util.o" in
+    let legacy_o = Filename.concat out9 "util.o" in
+    report "build-obj-stdin framed same name different crate no collision"
+      (c9 = 0 && Sys.file_exists alpha_o && Sys.file_exists beta_o
+       && Sys.file_exists legacy_o && read alpha_o = read legacy_o
+       && read alpha_o <> read beta_o)
+      (Printf.sprintf "rc crate=%d" c9);
+    let crate_stdout = Filename.concat dir "crate_stdout.bin" in
+    let crate_in = Filename.concat dir "crate_in.bin" in
+    write crate_in crate_frames;
+    let c10 =
+      Sys.command
+        (Printf.sprintf "%s build-obj-stdin --framed -o - < %s > %s"
+           (Filename.quote main_exe) (Filename.quote crate_in)
+           (Filename.quote crate_stdout))
+    in
+    let parse_crate_objs data =
+      let rec go pos acc =
+        if pos >= String.length data then List.rev acc
+        else
+          let nl = String.index_from data pos '\n' in
+          let header = String.sub data pos (nl - pos) in
+          (match String.split_on_char ' ' header with
+           | [ "SAOBJ1"; ver; cls; nls; ols; _fb ]
+             when ver = Sa_version.cache_tag ->
+               let cl = int_of_string cls in
+               let nlen = int_of_string nls in
+               let olen = int_of_string ols in
+               let crate = String.sub data (nl + 1) cl in
+               let name = String.sub data (nl + 1 + cl) nlen in
+               let obj = String.sub data (nl + 1 + cl + nlen) olen in
+               go (nl + 1 + cl + nlen + olen) ((crate, name, obj) :: acc)
+           | [ "SAOBJ1"; ver; nls; ols; _fb ]
+             when ver = Sa_version.cache_tag ->
+               let nlen = int_of_string nls in
+               let olen = int_of_string ols in
+               let name = String.sub data (nl + 1) nlen in
+               let obj = String.sub data (nl + 1 + nlen) olen in
+               go (nl + 1 + nlen + olen) (("", name, obj) :: acc)
+           | _ -> failwith ("bad SAOBJ1 header: " ^ header))
+      in
+      go 0 []
+    in
+    let crate_objs =
+      match read crate_stdout with
+      | Some data -> (try parse_crate_objs data with _ -> [])
+      | None -> []
+    in
+    report "build-obj-stdin framed crate echoed in SAOBJ1"
+      (c10 = 0
+       && List.map (fun (c, n, _o) -> (c, n)) crate_objs
+          = [ ("alpha", "util.sa"); ("beta", "util.sa"); ("", "util.sa") ]
+       && (match crate_objs with
+           | [ (_, _, a); (_, _, b); (_, _, l) ] -> a = l && a <> b
+           | _ -> false))
+      (Printf.sprintf "rc crate_stdout=%d objs=%d" c10
+         (List.length crate_objs));
+    let (c11, _out11, err11) =
+      run_frames "cratedup"
+        (frame_c "alpha" util_a ^ frame_c "alpha" util_b)
+    in
+    report "build-obj-stdin framed same crate+name still duplicate"
+      (c11 <> 0 && contains err11 "duplicate unit name: alpha/util.sa")
+      (Printf.sprintf "rc cratedup=%d err=%s" c11 err11);
+    let (c12, out12, err12) =
+      run_frames "cratebad" (frame_c "../evil" util_a)
+    in
+    report "build-obj-stdin framed rejects traversal crate"
+      (c12 <> 0 && contains err12 "bad crate name"
+       && not (Sys.file_exists (Filename.concat out12 "util.o")))
+      (Printf.sprintf "rc cratebad=%d err=%s" c12 err12)
   end
 
 let () =

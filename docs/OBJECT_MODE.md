@@ -34,9 +34,18 @@ test_sla --dump-sa unit.sla | sa build-obj-stdin --name unit.sa -o unit.o
 # 如 sa=0.1.0+epoch1）；版本不符或无版本字段的旧帧在读帧体前响亮
 # 拒绝整跑（防升级/降级假绿），前端须按后端版本发帧。
 # name 必须是纯 basename 且流内唯一；单 unit 仍受源码 cap。
+# 同名 unit 属不同 crate 时用可选 crate 字段（旧四字段帧不变，
+# 兼容旧前端；crate 只作 namespace 身份，不改 SA 符号名）：
+#   SAUNIT1 <sa_version> <crate_len> <name_len> <src_len>\n<crate><name><src>
+# crate 限 [A-Za-z0-9._-]+、1..128 字节；唯一性按 (crate,name)，
+# 无 crate 的旧帧与任一 crate 同名也不碰撞。--out-dir 发布名：
+# 旧帧 <unit>.o，crate 帧 <crate_len>_<crate>__<unit>.o
+# （长度前缀使 mangling 单射，如 alpha/util 与 beta/util 分开）。
 sa build-obj-stdin --framed --out-dir units/ < frames.bin
 # 或 -o - 回帧流供进程内消费（fallback=1 表示该 unit 走了 as 回退）：
 #   SAOBJ1 <sa_version> <name_len> <obj_len> <fallback>\n<name bytes><obj bytes>
+# crate 帧同形回显：SAOBJ1 <sa_version> <crate_len> <name_len>
+#   <obj_len> <fallback>\n<crate bytes><name bytes><obj bytes>
 sa build-obj-stdin --framed -o - < frames.bin > objs.bin
 # 坏帧/坏 unit 整跑失败：已发布的 unit 完整保留，坏 unit 不发布。
 # 等价门：framed 每份 .o 与单 unit build-obj-stdin 逐字节一致
