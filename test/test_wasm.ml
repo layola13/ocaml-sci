@@ -2395,5 +2395,53 @@ L_ENTRY:
     w = zext s as i64
     return w
 |} "console.log(e.f(4294967295n).toString())" "4294967295";
+  (* Cluster 22: block-local copy/constant propagation --
+     const forwarding into a fold, copy forwarding into a
+     self-sub, dead store overwritten before read, and a
+     loop-carried value that must NOT be forwarded across
+     the block boundary. *)
+  check_run "propagate const fold" {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    a = add 20, 0
+    b = add a, 22
+    c = add b, x
+    return c
+|} "console.log(e.f(0n).toString())" "42";
+  check_run "propagate copy self sub" {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    a = add x, 0
+    d = sub a, x
+    r = add d, 42
+    return r
+|} "console.log(e.f(987654321n).toString())" "42";
+  check_run "propagate dead store" {|
+@f(x: i64) -> i64:
+L_ENTRY:
+    a = add 1, 0
+    a = add x, 41
+    return a
+|} "console.log(e.f(1n).toString())" "42";
+  check_run "propagate loop carried not forwarded" {|
+@main() -> i32:
+L_ENTRY:
+    i = add 0, 0
+    s = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge i, 5
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    s = add s, 2
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !done
+    r = add s, 32
+    t = trunc r as i32
+    return t
+|} "console.log(e.main())" "42";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
