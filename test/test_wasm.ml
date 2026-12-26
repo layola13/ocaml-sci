@@ -1917,7 +1917,8 @@ L_NO:
      ^ "console.log('linked')}catch(e){console.log(e.message)}")
     ("sa-wasm: sync http server unavailable in glue default host "
      ^ "(accept cannot block): sa_http_server_new; "
-     ^ "supply host.sa_http_server_new");
+     ^ "seed options.httpServerRequests or supply "
+     ^ "host.sa_http_server_new");
   check_glue "default host disabled missing loud"
     ("@extern npm_totalmem() -> u64\n"
      ^ "@f() -> u64:\nL_ENTRY:\n    r = call @npm_totalmem()\n"
@@ -1926,5 +1927,134 @@ L_NO:
      ^ "{defaultHost:false});console.log('linked')}"
      ^ "catch(e){console.log(e.message)}")
     "sa-wasm: missing host extern: npm_totalmem";
+
+  check_glue "default host signal/dl/sqlite synthetic"
+    {|
+@const LIB = utf8:"libdemo.so\0"
+@const SYM = utf8:"demo_entry\0"
+@extern signal(sig: i32, handler: ptr) -> i32
+@extern dlopen(*path: ptr, flags: i32) -> ptr
+@extern dlsym(*handle: ptr, *symbol: ptr) -> ptr
+@extern dlclose(*handle: ptr) -> i32
+@extern sqlite3_prepare(*db: ptr, *sql: ptr, len: i32, *out: ptr) -> i32
+@extern sqlite3_step(*stmt: ptr) -> i32
+@extern sqlite3_finalize(*stmt: ptr) -> i32
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    store slot+0, 0 as u64
+    r1 = call @signal(2, 0)
+    ok1 = eq r1, 2
+    bad = call @signal(0, 0)
+    ok2 = eq bad, -1
+    h = call @dlopen(*LIB, 2)
+    ok3 = ne h, 0
+    sym = call @dlsym(*h, *SYM)
+    ok4 = ne sym, 0
+    sym2 = call @dlsym(*h, *SYM)
+    ok5 = eq sym, sym2
+    closed = call @dlclose(*h)
+    ok6 = eq closed, 0
+    prep = call @sqlite3_prepare(*slot, *LIB, 4, *slot)
+    ok7 = eq prep, 0
+    step = call @sqlite3_step(*slot)
+    ok8 = eq step, 101
+    fin = call @sqlite3_finalize(*slot)
+    ok9 = eq fin, 0
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    sum = add sum, ok9
+    ok = eq sum, 9
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs','cap_host']);"
+     ^ "console.log(api.instance.exports.main())")
+    "42";
+  check_glue "default host http server seeded queue"
+    {|
+@const HOST = utf8:"127.0.0.1"
+@const HDR = utf8:"content-type"
+@const CHUNK = utf8:"data: first\n\n"
+@extern sa_http_server_new(&out_server: ptr) -> u32
+@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32
+@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32
+@extern sa_http_server_req_get_path(req: ptr, &out_path: ptr, &out_len: ptr) -> u32
+@extern sa_http_server_req_get_header(req: ptr, &key: ptr, key_len: u64, &out_val: ptr, &out_len: ptr) -> u32
+@extern sa_http_server_resp_stream_new(req: ptr, status: u16, &out_resp: ptr) -> u32
+@extern sa_http_server_resp_stream_write(resp: ptr, &body: ptr, body_len: u64) -> u32
+@extern sa_http_server_resp_stream_end(resp: ptr) -> u32
+@extern sa_http_server_resp_stream_free(^resp: ptr) -> u32
+@extern sa_http_server_req_free(^req: ptr) -> u32
+@extern sa_http_server_free(^server: ptr) -> u32
+@main() -> i32:
+L_ENTRY:
+    sslot = stack_alloc 8
+    rslot = stack_alloc 8
+    pslot = stack_alloc 8
+    lslot = stack_alloc 8
+    hslot = stack_alloc 8
+    hlslot = stack_alloc 8
+    wslot = stack_alloc 8
+    store sslot+0, 0 as u64
+    store rslot+0, 0 as u64
+    so = ptr_add sslot, 0
+    st1 = call @sa_http_server_new(&so)
+    server = load sslot+0 as u64
+    st2 = call @sa_http_server_start(server, &HOST, 9, 18091)
+    ro = ptr_add rslot, 0
+    st3 = call @sa_http_server_accept(server, &ro)
+    req = load rslot+0 as u64
+    po = ptr_add pslot, 0
+    lo = ptr_add lslot, 0
+    st4 = call @sa_http_server_req_get_path(req, &po, &lo)
+    plen = load lslot+0 as u64
+    ho = ptr_add hslot, 0
+    hlo = ptr_add hlslot, 0
+    st5 = call @sa_http_server_req_get_header(req, &HDR, 12, &ho, &hlo)
+    hlen = load hlslot+0 as u64
+    wo = ptr_add wslot, 0
+    st6 = call @sa_http_server_resp_stream_new(req, 200, &wo)
+    resp = load wslot+0 as u64
+    st7 = call @sa_http_server_resp_stream_write(resp, &CHUNK, 13)
+    st8 = call @sa_http_server_resp_stream_end(resp)
+    sum = add st1, st2
+    sum = add sum, st3
+    sum = add sum, st4
+    sum = add sum, st5
+    sum = add sum, st6
+    sum = add sum, st7
+    sum = add sum, st8
+    ok1 = eq sum, 0
+    ok2 = eq plen, 7
+    ok3 = eq hlen, 10
+    ok = and ok1, ok2
+    ok = and ok, ok3
+    call @sa_http_server_resp_stream_free(^resp)
+    call @sa_http_server_req_free(^req)
+    call @sa_http_server_free(^server)
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_net'],"
+     ^ "{httpServerRequests:[{path:'/stream',"
+     ^ "headers:{'Content-Type':'text/plain'},body:''}]});"
+     ^ "const rc=api.instance.exports.main();"
+     ^ "const rs=api.httpServerResponses();"
+     ^ "console.log(rc+':'+rs.length+':'+rs[0].status+':'"
+     ^ "+JSON.stringify(rs[0].body))")
+    "42:1:200:\"data: first\\n\\n\"";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

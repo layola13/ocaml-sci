@@ -1223,12 +1223,24 @@ let do_build_wasm opts pos =
            exit 1
        | None -> false
      in
+     (* SA_WASM_STAGE=0..4 selects the shrink stage for A/B
+        size/perf readings (cluster 15); default is stage 4
+        (full shrink), matching emit_wasm. *)
+     let stage =
+       match Sys.getenv_opt "SA_WASM_STAGE" with
+       | None -> 4
+       | Some v ->
+           (match int_of_string_opt v with
+            | Some n when n >= 0 && n <= 4 -> n
+            | _ ->
+                Printf.eprintf
+                  "error: build-wasm: SA_WASM_STAGE=%s unknown (want 0..4)\n%!"
+                  v;
+                exit 1)
+     in
      write_file out
-       (if try_table_form then Emit_wasm.emit_wasm_try_table m
-        else Emit_wasm.emit_wasm m);
-     let glue =
-       if try_table_form then Emit_wasm.emit_glue_try_table m
-       else Emit_wasm.emit_glue m in
+       (Emit_wasm.emit_wasm_stage_exn stage try_table_form m);
+     let glue = Emit_wasm.emit_glue_stage_exn stage try_table_form m in
      if glue <> "" then write_file (out ^ ".glue.mjs") glue
    with Emit_wasm.Emit_error msg ->
      Printf.eprintf "error: build-wasm: %s\n%!" msg;

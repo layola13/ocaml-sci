@@ -4901,6 +4901,15 @@ function saDefaultHost(ctx) {
   const httpResps = new Map();
   const httpReaders = new Map();
   const httpOps = new Map();
+  const sigHandlers = new Map();
+  const dlLibs = new Map();
+  const dlSyms = new Map();
+  const sqliteStmts = new Map();
+  const httpServers = new Map();
+  const httpServerReqs = new Map();
+  const httpServerResps = new Map();
+  const serverQueue = (opts.httpServerRequests || []).slice();
+  ctx.httpServerResponses = [];
   const mem = () => new Uint8Array(ctx.instance.exports.memory.buffer);
   const readBytes = (ptr, len) =>
     mem().slice(Number(ptr), Number(ptr) + Number(len));
@@ -4917,6 +4926,32 @@ function saDefaultHost(ctx) {
       .setBigUint64(Number(ptr), BigInt(v), true);
   };
   const newHandle = (v) => { const h = nextHandle++; handles.set(h, v); return BigInt(h); };
+  // Bump-allocate bytes in linear memory (same heap pointer the
+  // module uses; grow failure throws, never wraps).
+  const allocBytes = (bytes) => {
+    const heap = ctx.instance.exports.sa_heap_ptr;
+    const ptr = heap.value;
+    const end = ptr + bytes.length;
+    const have = ctx.instance.exports.memory.buffer.byteLength;
+    if (end > have) {
+      const pages = Math.ceil((end - have) / 65536);
+      let grown;
+      try { grown = ctx.instance.exports.memory.grow(pages); }
+      catch (e) { grown = -1; }
+      if (grown === -1)
+        throw new Error("sa-wasm: memory grow failed in default host");
+    }
+    heap.value = (end + 7) & ~7;
+    mem().set(bytes, ptr);
+    return ptr;
+  };
+  const writeStrOut = (outPtr, outLen, str) => {
+    const bytes = new TextEncoder().encode(str);
+    const ptr = allocBytes(bytes);
+    writeU64(outPtr, ptr);
+    writeU64(outLen, bytes.length);
+    return 0;
+  };
   const getHandle = (h, kind) => {
     const v = handles.get(Number(h));
     if (!v || (kind && v.kind !== kind))
@@ -5262,6 +5297,125 @@ function saDefaultHost(ctx) {
       if (resp.body.length > 0) writeBytes(buf, resp.body);
       return 0;
     },
+    // signal/dl/sqlite (cluster 15): synthetic handle tables
+    // mirroring the interp stubs.  No OS signal is delivered, no
+    // native library is loaded, no database file is touched --
+    // registration/lookup/step shapes only, disclosed in docs.
+    signal: (sig, handler) => {
+      const n = Number(sig);
+      if (!Number.isInteger(n) || n < 1 || n > 64) return -1;
+      sigHandlers.set(n, handler);
+      return n;
+    },
+    dlopen: (pathPtr, flags) => {
+      const h = nextHandle++;
+      dlLibs.set(h, { path: readCStr(pathPtr), flags: Number(flags) });
+      return BigInt(h);
+    },
+    dlsym: (handle, symPtr) => {
+      if (!dlLibs.has(Number(handle))) return 0n;
+      const name = readCStr(symPtr);
+      const key = Number(handle) + ":" + name;
+      if (!dlSyms.has(key)) dlSyms.set(key, nextHandle++);
+      return BigInt(dlSyms.get(key));
+    },
+    dlclose: (handle) => dlLibs.delete(Number(handle)) ? 0 : -1,
+    sqlite3_prepare: (db, sqlPtr, len, stmtOut) => {
+      const h = nextHandle++;
+      sqliteStmts.set(h, { sql: readStr(sqlPtr, Math.max(0, Number(len))),
+        stepped: false });
+      return 0;
+    },
+    sqlite3_step: (stmt) => {
+      const st = sqliteStmts.get(Number(stmt));
+      if (st) st.stepped = true;
+      return 101;
+    },
+    sqlite3_finalize: (stmt) => {
+      sqliteStmts.delete(Number(stmt));
+      return 0;
+    },
+    // http server (cluster 15): accept cannot block synchronously,
+    // so the default host serves caller-seeded requests from
+    // options.httpServerRequests = [{path, headers, body}, ...]
+    // and collects responses for api.httpServerResponses().  No
+    // socket is opened; an empty queue throws loudly at accept.
+    sa_http_server_new: (outPtr) => {
+      if (!outPtr) return 2;
+      const h = nextHandle++;
+      httpServers.set(h, { started: false });
+      writeU64(outPtr, h); return 0;
+    },
+    sa_http_server_start: (server, hostPtr, hostLen, port) => {
+      const srv = httpServers.get(Number(server));
+      if (!srv) return 2;
+      srv.started = true;
+      srv.host = readStr(hostPtr, hostLen);
+      srv.port = Number(port);
+      return 0;
+    },
+    sa_http_server_accept: (server, outReq) => {
+      if (!httpServers.has(Number(server)) || !outReq) return 2;
+      const seed = serverQueue.shift();
+      if (!seed)
+        throw new Error("sa-wasm: http server accept with empty " +
+          "seeded queue (options.httpServerRequests); sync accept " +
+          "cannot block -- seed a request or supply host " +
+          "sa_http_server_accept");
+      const h = nextHandle++;
+      httpServerReqs.set(h, {
+        path: seed.path || "/",
+        headers: seed.headers || {},
+        body: seed.body || "" });
+      writeU64(outReq, h); return 0;
+    },
+    sa_http_server_req_get_path: (req, outPtr, outLen) => {
+      const r = httpServerReqs.get(Number(req));
+      if (!r || !outPtr || !outLen) return 2;
+      return writeStrOut(outPtr, outLen, r.path);
+    },
+    sa_http_server_req_get_header: (req, kPtr, kLen, outPtr, outLen) => {
+      const r = httpServerReqs.get(Number(req));
+      if (!r || !outPtr || !outLen) return 2;
+      const key = readStr(kPtr, kLen).toLowerCase();
+      for (const [k, v] of Object.entries(r.headers))
+        if (k.toLowerCase() === key)
+          return writeStrOut(outPtr, outLen, String(v));
+      return 1;
+    },
+    sa_http_server_req_get_body: (req, outPtr, outLen) => {
+      const r = httpServerReqs.get(Number(req));
+      if (!r || !outPtr || !outLen) return 2;
+      return writeStrOut(outPtr, outLen, r.body);
+    },
+    sa_http_server_resp_stream_new: (req, status, outResp) => {
+      if (!httpServerReqs.has(Number(req)) || !outResp) return 2;
+      const h = nextHandle++;
+      httpServerResps.set(h, { status: Number(status), chunks: [] });
+      writeU64(outResp, h); return 0;
+    },
+    sa_http_server_resp_stream_write: (resp, bodyPtr, bodyLen) => {
+      const r = httpServerResps.get(Number(resp));
+      if (!r) return 2;
+      r.chunks.push(readBytes(bodyPtr, bodyLen));
+      return 0;
+    },
+    sa_http_server_resp_stream_flush: (resp) =>
+      httpServerResps.has(Number(resp)) ? 0 : 2,
+    sa_http_server_resp_stream_end: (resp) => {
+      const r = httpServerResps.get(Number(resp));
+      if (!r) return 2;
+      const total = r.chunks.reduce((a, c) => a + c.length, 0);
+      const body = new Uint8Array(total);
+      let pos = 0;
+      for (const c of r.chunks) { body.set(c, pos); pos += c.length; }
+      ctx.httpServerResponses.push({ status: r.status,
+        body: new TextDecoder("utf-8").decode(body) });
+      return 0;
+    },
+    sa_http_server_resp_stream_free: freeFrom(httpServerResps),
+    sa_http_server_req_free: freeFrom(httpServerReqs),
+    sa_http_server_free: freeFrom(httpServers),
   };
 }
 export async function instantiateSaWasm(bytes, host = {}, grants = [],
@@ -5277,10 +5431,11 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
   if (missing.length && options.defaultHost !== false) {
     const names = missing.map((ext) => ext.name);
     const server = names.find((n) => n.startsWith("sa_http_server"));
-    if (server)
+    if (server && !(options.httpServerRequests
+        && options.httpServerRequests.length))
       throw new Error("sa-wasm: sync http server unavailable in " +
         "glue default host (accept cannot block): " + server +
-        "; supply host." + server);
+        "; seed options.httpServerRequests or supply host." + server);
     const needFs = names.some((n) => n.startsWith("fd_")
       || n.startsWith("sa_fd_") || n === "mmap" || n === "munmap");
     const needHttp = names.some((n) => n.startsWith("sa_http_client")
@@ -5377,6 +5532,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
     arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
     hostError() { return ctx.lastError; },
+    httpServerResponses() { return ctx.httpServerResponses || []; },
 %s  };
 }
 |} (cap_arr required) (String.concat "," entries)

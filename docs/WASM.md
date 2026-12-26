@@ -27,8 +27,12 @@ glue 做 marshalling + 默认 host（cluster 14）：capability grant 检查、
 hash（真 SHA-256）/userInfo JS 句柄表、JS callback 队列纯 JS 可跑浏览器；
 fd/sa_fd/mmap 形 Node fs 同步实现（浏览器无 node:fs，实例化响亮拒绝）；
 http client 同步 send Node 下走 curl 子进程（浏览器无同步 fetch，
-send 返回错误码 2、`hostError()` 说明）；http server accept 不能同步阻塞，
-默认 host 实例化响亮拒绝，须调用方供给。`fd_read(fd)` ABI 无缓冲区：
+send 返回错误码 2、`hostError()` 说明）；signal/dlopen 家族/sqlite3 三件套
+为合成句柄表（cluster 15，镜像 interp 桩：不投递 OS 信号、不加载原生库、
+不碰数据库文件）；http server accept 不能同步阻塞，默认 host 伺服调用方
+seed 的请求队列 `options.httpServerRequests=[{path,headers,body}]`、
+响应经 `api.httpServerResponses()` 取回（不开 socket；无 seed 实例化
+响亮拒绝，队列空 accept 响亮 throw）。`fd_read(fd)` ABI 无缓冲区：
 读 4096 scratch 返回计数（interp 桩恒返 3，181 demo 因此与 interp 差一形）。
 mmap(fd,len) 为快照形（pread 入线性内存，非活映射）。
 
@@ -83,24 +87,63 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 
 - sa_std 全量 287 个 .sa 逐个 build-wasm：ok 281，发射类缺口清零；
   残余 6 为前端 borrow verify（UseAfterMove，`check`/`build-asm` 同样拒绝，非 wasm 缺口）。
-- 语料 @main 1936 程序：comparable（extern ⊆ `sa_print_bytes`）1898，
-  interp vs Node wasm stdout/rc 逐字对拍全 match；build-fail 6 全前端预期拒绝；
-  interp-timeout 4（http server 阻塞 ×2 + 有限慢跑误报 ×2）。
-- test_wasm 126/126（Node）；Chrome for Testing 159 headless 真机探针每簇跑通。
-- cluster 14 默认 host 差分：496–501/965–968/182/301 与 interp 逐字 match
-  （12/13），181 因 interp fd_read 桩恒返 3 与真 fs 读 /dev/null 返 0 差一形。
+- 语料 @main 1936 程序全数定性（cluster 15 残余 38 逐个清）：
+  comparable（extern ⊆ `sa_print_bytes`）1898 interp vs Node wasm 逐字全 match；
+  externs-other 28 经默认 host 全可跑，27 与 interp 逐字 match，
+  181 差一形（interp `fd_read` 桩恒返 3，真 fs 读 /dev/null 返 0，披露）；
+  interp-timeout 4 中 http server ×2 以 seeded 队列跑通（输出与 demo 逻辑
+  期望逐字，响应体 `data: first\n\ndata: second\n\n`），
+  minim_task107 ×2 有限慢跑（interp ~8s rc=0，wasm ~17–35ms rc=0，match）；
+  build-fail 6 全前端预期拒绝 demo（cyclic import ×2 / DuplicateDef ×2 /
+  CapabilityMismatch / bare crossdir import，非 wasm 缺口）。
+  合计 1930 可跑、1929 match、1 已披露差形、6 前端拒绝。
+- test_wasm 128/128（Node）；Chrome for Testing 159 headless 真机探针每簇跑通
+  （cluster 15：183/185/186/302 seeded 浏览器内逐字）。
 
-## 残余真 host extern 定性（cluster 13，语料 16 个唯一 demo）
+## 残余 38 定性表（cluster 15，1936 语料口径）
+
+| 类 | 数 | 定性 |
+|---|---|---|
+| build-fail | 6 | 前端预期拒绝 demo（205/207/226/227/243/502），非 wasm 缺口 |
+| interp-timeout | 4 | 302 http server ×2 seeded 队列清；minim_task107 ×2 慢跑误报，wasm/interp 均 rc=0 |
+| externs-other | 28 | 默认 host 全覆盖（下表），27 match + 181 已披露差形 |
 
 | 类 | demo | extern | 定性 |
 |---|---|---|---|
 | cap_fs | 181 fd RAII / 182 mmap | `fd_open`/`fd_read`/`fd_close`/`mmap`/`munmap` | 默认 host Node fs 同步（cluster 14），浏览器响亮拒绝 |
-| cap_host | 183 signal | `signal` | 进程信号，host 供给 |
-| cap_fs | 185 dlopen | `dlopen`/`dlsym`/`dlclose` | 动态加载代码，host 供给 |
-| cap_fs | 186 sqlite | `sqlite3_prepare`/`sqlite3_step`/`sqlite3_finalize` | 数据库文件，host 供给 |
-| cap_net | 301 http client / 302 http server | `sa_http_client_*`（12）/ `sa_http_server_*`（13） | client 默认 host Node curl 同步（cluster 14），浏览器 send 错误码；server 须 host 供给 |
+| cap_host | 183 signal | `signal` | 合成句柄表（cluster 15），不投递 OS 信号 |
+| cap_fs | 185 dlopen | `dlopen`/`dlsym`/`dlclose` | 合成句柄表（cluster 15），不加载原生库 |
+| cap_fs | 186 sqlite | `sqlite3_prepare`/`sqlite3_step`/`sqlite3_finalize` | 合成句柄表（cluster 15），step 恒 101，不碰 DB 文件 |
+| cap_net | 301 http client / 302 http server | `sa_http_client_*`（12）/ `sa_http_server_*`（13） | client Node curl 同步（cluster 14）；server seeded 队列（cluster 15），真 socket 须 host 供给 |
 | cap_host | 496–501 npm os/path/util | `npm_totalmem`/`npm_parallelism`/`npm_isabs`/`npm_iseq`/`npm_ns_isabs`/`npm_ns_iseq` | 默认 host 纯 JS（cluster 14） |
 | cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | 默认 host JS 句柄表（cluster 14） |
+
+真 host 残余（默认 host 不做、须调用方供给）：真 OS 信号投递、真动态加载、
+真 sqlite、http server 真 socket accept、websocket/SSE。websocket/SSE 在
+1936 语料中无 demo（cluster 14 定性时列入，语料内计数为 0）。
+
+## 性能读数（cluster 15，Node v24.22.1，stage 0 vs 4）
+
+`SA_WASM_STAGE=0..4` 选 shrink 级（默认 4）。冷编为 build-wasm 进程
+中位（5 次），instantiate/run 为 Node 中位（20 次，去首）。
+
+| prog | stage | wasm B | glue B | 冷编 ms | instantiate ms | run ms |
+|---|---|---|---|---|---|---|
+| hello | 0 | 559 | 30974 | 23.56 | 0.119 | 0.013 |
+| hello | 4 | 559 | 30974 | 21.17 | 0.112 | 0.006 |
+| fib | 0 | 718 | 30982 | 20.95 | 0.130 | 0.010 |
+| fib | 4 | 712 | 30982 | 21.44 | 0.077 | 0.006 |
+| vtable | 0 | 1063 | 30982 | 21.3 | 0.097 | 0.004 |
+| vtable | 4 | 1057 | 30982 | 21.94 | 0.112 | 0.006 |
+| 964_multipart | 0 | 27346 | 32231 | 27.75 | 0.432 | 0.086 |
+| 964_multipart | 4 | 22305 | 31800 | 52.11 | 0.256 | 0.082 |
+| minim_task107 | 0 | 1052 | 30909 | 11.86 | 0.402 | 22.425 |
+| minim_task107 | 4 | 1037 | 30909 | 12.61 | 0.338 | 16.578 |
+| 302_http_server | 0 | 4025 | 32589 | 22.02 | 0.178 | 0.047 |
+| 302_http_server | 4 | 3993 | 32589 | 24.62 | 0.265 | 0.078 |
+
+glue 约 31KB（默认 host 全面，cluster 14/15）；shrink 对大模块体积
+收益明显（964: 27346→22305，-18%），小模块近零。
 
 ## 已知限制（诚实留债）
 
