@@ -1210,8 +1210,25 @@ let do_build_wasm opts pos =
     | None -> replace_extension path ".wasm"
   in
   (try
-     write_file out (Emit_wasm.emit_wasm m);
-     let glue = Emit_wasm.emit_glue m in
+     (* SA_WASM_EXN=try_table selects the cluster-7 second
+        exception form (panic throws sa_exn_tag); default is
+        the exn-flag + trap form. *)
+     let try_table_form =
+       match Sys.getenv_opt "SA_WASM_EXN" with
+       | Some "try_table" -> true
+       | Some other ->
+           Printf.eprintf
+             "error: build-wasm: SA_WASM_EXN=%s unknown (want try_table)\n%!"
+             other;
+           exit 1
+       | None -> false
+     in
+     write_file out
+       (if try_table_form then Emit_wasm.emit_wasm_try_table m
+        else Emit_wasm.emit_wasm m);
+     let glue =
+       if try_table_form then Emit_wasm.emit_glue_try_table m
+       else Emit_wasm.emit_glue m in
      if glue <> "" then write_file (out ^ ".glue.mjs") glue
    with Emit_wasm.Emit_error msg ->
      Printf.eprintf "error: build-wasm: %s\n%!" msg;

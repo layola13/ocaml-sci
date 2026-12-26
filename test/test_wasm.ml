@@ -665,5 +665,79 @@ let () =
      ^ "console.log(a+','+b+','+(h0===h1)+','"
      ^ "+(e.sa_heap_ptr.value===h0))")
     "42,42,true,true";
+  (* cluster 7: census-driven fixes + try_table form *)
+  check_imports "register reused at i32 then i64 widths"
+    (("@extern host_code() -> i32\n"
+      ^ "@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n"
+      ^ "    c = eq v, want\n    br c -> L_Y, L_N\n"
+      ^ "L_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n"
+      ^ "@main() -> i64:\nL_ENTRY:\n"
+      ^ "    r = call @host_code()\n"
+      ^ "    c = call @chk(r, 7)\n"
+      ^ "    r = add r, 35\n"
+      ^ "    s = add r, c\n    return s\n"))
+    "{sa:{host_code:()=>7}}"
+    "console.log(e.main().toString())" "43";
+  check_run "assert_pred holds + assume family nop"
+    ("@f() -> i64:\nL_ENTRY:\n    x = add 40, 2\n"
+     ^ "    assert_pred x lt 100\n"
+     ^ "    assume_pred x gt 0 from contract:bounds:1\n"
+     ^ "    return x\n")
+    "console.log(e.f().toString())" "42";
+  check_run "assert_pred failure exn code 191"
+    ("@f() -> i64:\nL_ENTRY:\n    x = add 40, 2\n"
+     ^ "    assert_pred x lt 10\n    return 0\n")
+    ("try{e.f();console.log('notrap')}catch(err){"
+     ^ "console.log(e.sa_exn_flag.value+','+e.sa_exn_code.value)}")
+    "1,191";
+  check_run "float literal f64.const"
+    "@f() -> f64:\nL_ENTRY:\n    return 1.5\n"
+    "console.log(e.f())" "1.5";
+  (* try_table second form: panic throws sa_exn_tag, trap and
+     JS host throw stay distinct; exn globals still set *)
+  let check_try_table name src imports_js js want =
+    match
+      (try Ok (Emit_wasm.emit_wasm_try_table
+                 (Flattener.parse_string src))
+       with e -> Error (Printexc.to_string e))
+    with
+    | Error msg -> report name false ("emit: " ^ msg)
+    | Ok wasm ->
+        let status, out = run_node_imports wasm imports_js js in
+        report name (status = Unix.WEXITED 0 && out = want)
+          (Printf.sprintf "out=%S want=%S" out want)
+  in
+  check_try_table "try_table panic_msg throws sa_exn_tag"
+    ("@const MSG = utf8:\"boom\\n\"\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    panic_msg(42, &MSG, 5)\n")
+    "{}"
+    ("try{e.f();console.log('nothrow')}catch(err){"
+     ^ "const t=e.sa_exn_tag;"
+     ^ "console.log((err instanceof WebAssembly.Exception)+','"
+     ^ "+err.is(t)+','+err.getArg(t,0)+','+err.getArg(t,2)+','"
+     ^ "+e.sa_exn_flag.value+','+e.sa_exn_code.value)}")
+    "true,true,42,5,1,42";
+  check_try_table "try_table bounds trap is not sa_exn"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n    v = load p+0 as i64\n"
+     ^ "    return v\n")
+    "{}"
+    ("try{e.f(4294968320n);console.log('notrap')}catch(err){"
+     ^ "console.log((err instanceof WebAssembly.Exception)+','"
+     ^ "+e.sa_exn_flag.value)}")
+    "false,0";
+  check_try_table "try_table host JS throw is not sa_exn"
+    ("@extern host_boom() -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @host_boom()\n"
+     ^ "    return r\n")
+    "{sa:{host_boom:()=>{throw new Error('host')}}}"
+    ("try{e.f();console.log('nothrow')}catch(err){"
+     ^ "console.log((err instanceof WebAssembly.Exception)+','"
+     ^ "+err.message+','+e.sa_exn_flag.value)}")
+    "false,host,0";
+  check_try_table "try_table normal return unchanged"
+    "@f() -> i64:\nL_ENTRY:\n    return 42\n"
+    "{}"
+    "console.log(e.f().toString()+','+e.sa_exn_flag.value)"
+    "42,0";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
