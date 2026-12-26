@@ -3398,7 +3398,8 @@ and static_ty ctx env (e : expr) : ty option =
             | "pop" | "pop_front" ->
                 Some (Enum_ty (opt_enum_name elem))
             | "push" | "push_back" | "rotate_left"
-            | "rotate_right" -> Some (Prim Sa_types.Void)
+            | "rotate_right" | "reserve" ->
+                Some (Prim Sa_types.Void)
             | "len" -> Some (Prim Sa_types.I32)
             | "clone" -> Some (Vec_ty elem)
             | "remove" -> Some elem
@@ -3410,10 +3411,14 @@ and static_ty ctx env (e : expr) : ty option =
             | "len" -> Some (Prim Sa_types.I32)
             | "clone" -> Some (Slice_ty elem)
             | "iter" | "into_iter" -> Some (Iter_ty elem)
+            | "as_ptr" -> Some (Ref_ty elem)
             | _ -> None)
        | Some (Prim Sa_types.Ptr) ->
            (match mname with
             | "len" -> Some (Prim Sa_types.U64)
+            | "as_bytes" | "bytes" ->
+                Some (Slice_ty (Prim Sa_types.U8))
+            | "as_ptr" -> Some (Ref_ty (Prim Sa_types.U8))
             | _ -> None)
        | Some (Ref_ty elem) | Some (Mut_ref_ty elem) ->
            (match mname with
@@ -3440,16 +3445,23 @@ and static_ty ctx env (e : expr) : ty option =
             | "filter" -> Some (Vec_ty elem)
             | "copied" -> Some (Iter_ty elem)
             | _ -> None)
-       | Some (Map_ty _ as ty) ->
+       | Some (Map_ty (_, keyref) as ty) ->
            (match mname with
             | "clone" -> Some ty
             | "insert" | "clear" -> Some (Prim Sa_types.Void)
             | "contains_key" -> Some (Prim Sa_types.I1)
             | "len" -> Some (Prim Sa_types.I32)
+            | "keys" ->
+                Some
+                  (Vec_ty
+                     (match !keyref with
+                      | Some I32_key -> Prim Sa_types.I32
+                      | _ -> Prim Sa_types.Ptr))
+            | "values" -> Some (Vec_ty (Prim Sa_types.I32))
             | _ -> None)
        | Some (Set_ty _ as ty) ->
            (match mname with
-            | "clone" -> Some ty
+            | "clone" | "union" -> Some ty
             | "clear" -> Some (Prim Sa_types.Void)
             | "insert" | "contains" | "remove" ->
                 Some (Prim Sa_types.I1)
@@ -9252,6 +9264,97 @@ and vec_home_alloc ctx =
   vec_store_root_idx ctx home idx;
   home
 
+(* Face6 (Zig stdlib copy): [Vec::with_capacity(n)] home --
+   buffer preallocated for [cap] elements, length 0, capacity
+   exactly [cap] (referee @sa_vec_with_capacity).  The alloc
+   carries 8 spare bytes so a zero capacity never allocates
+   a zero-size block. *)
+and vec_home_alloc_cap ctx stride cap_text =
+  let home = fresh_reg ctx in
+  emit ctx ((home) ^ " = stack_alloc 32");
+  note_fresh_home home;
+  let bytes = fresh_reg ctx in
+  emit ctx
+    ((bytes) ^ " = mul " ^ (cap_text) ^ ", "
+     ^ string_of_int (stride));
+  let allocn = fresh_reg ctx in
+  emit ctx ((allocn) ^ " = add " ^ (bytes) ^ ", 8");
+  let buf = fresh_reg ctx in
+  emit ctx ((buf) ^ " = alloc " ^ (allocn));
+  emit ctx ("store " ^ (home) ^ "+0, " ^ (buf) ^ " as ptr");
+  emit ctx ("store " ^ (home) ^ "+8, 0 as u64");
+  emit ctx ("store " ^ (home) ^ "+16, " ^ (cap_text) ^ " as u64");
+  let idx = vec_root_add ctx home buf in
+  vec_store_root_idx ctx home idx;
+  home
+
+(* Face6: [v.reserve(additional)] (referee @sa_vec_reserve):
+   grow geometrically until capacity covers len+additional;
+   elements move verbatim (word copy), the old buffer is
+   freed through a fresh home load like the push grow.  A
+   reserve already covered by the capacity is a no-op. *)
+and vec_reserve ctx home stride add_text =
+  let len = vec_load_len ctx home in
+  let need = fresh_reg ctx in
+  emit ctx ((need) ^ " = add " ^ (len) ^ ", " ^ (add_text));
+  let l_cond = fresh_label ctx "VRES_COND" in
+  let l_body = fresh_label ctx "VRES_BODY" in
+  let l_done = fresh_label ctx "VRES_DONE" in
+  emit_label ctx l_cond;
+  let cap = vec_load_cap ctx home in
+  let more = fresh_reg ctx in
+  emit ctx ((more) ^ " = ult " ^ (cap) ^ ", " ^ (need));
+  emit_terminator ctx
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_done));
+  emit_label ctx l_body;
+  let newcap = fresh_reg ctx in
+  emit ctx ((newcap) ^ " = mul " ^ (cap) ^ ", 2");
+  let small = fresh_reg ctx in
+  emit ctx ((small) ^ " = ult " ^ (newcap) ^ ", 4");
+  let l_cap4 = fresh_label ctx "VRES_CAP4" in
+  let l_capneed = fresh_label ctx "VRES_CAPNEED" in
+  emit_terminator ctx
+    ("br " ^ (small) ^ " -> " ^ (l_cap4) ^ ", " ^ (l_capneed));
+  emit_label ctx l_cap4;
+  emit ctx ((newcap) ^ " = 4 as u64");
+  emit_terminator ctx ("jmp " ^ (l_capneed));
+  emit_label ctx l_capneed;
+  let short = fresh_reg ctx in
+  emit ctx ((short) ^ " = ult " ^ (newcap) ^ ", " ^ (need));
+  let l_setneed = fresh_label ctx "VRES_SETNEED" in
+  let l_alloc = fresh_label ctx "VRES_ALLOC" in
+  emit_terminator ctx
+    ("br " ^ (short) ^ " -> " ^ (l_setneed) ^ ", " ^ (l_alloc));
+  emit_label ctx l_setneed;
+  emit ctx ((newcap) ^ " = " ^ (need));
+  emit_terminator ctx ("jmp " ^ (l_alloc));
+  emit_label ctx l_alloc;
+  let bytes = fresh_reg ctx in
+  emit ctx
+    ((bytes) ^ " = mul " ^ (newcap) ^ ", "
+     ^ string_of_int (stride));
+  let newbuf = fresh_reg ctx in
+  emit ctx ((newbuf) ^ " = alloc " ^ (bytes));
+  let oldbuf = vec_load_buf ctx home in
+  let nbytes = fresh_reg ctx in
+  emit ctx
+    ((nbytes) ^ " = mul " ^ (len) ^ ", "
+     ^ string_of_int (stride));
+  ctx.need_str_build <- true;
+  emit ctx
+    ("call @__sla_copy_bytes(" ^ (newbuf) ^ ", "
+     ^ ((borrow_text oldbuf)) ^ ", " ^ (nbytes) ^ ")");
+  let fr = fresh_reg ctx in
+  emit ctx ((fr) ^ " = ptr_add " ^ (oldbuf) ^ ", 0");
+  ctx.need_mem_free_extern <- true;
+  emit ctx ("call @sa_mem_free(" ^ (fr) ^ ")");
+  emit ctx ("!" ^ (fr));
+  emit ctx ("store " ^ (home) ^ "+0, " ^ (newbuf) ^ " as ptr");
+  emit ctx ("store " ^ (home) ^ "+16, " ^ (newcap) ^ " as u64");
+  emit ctx ("store " ^ (home) ^ "+24, 0 as u64");
+  emit_terminator ctx ("jmp " ^ (l_cond));
+  emit_label ctx l_done
+
 (* Heap temp batch: a Vec/Map/Set return out-home must not
    pre-alloc a buffer: a move return overwrites the home
    words and the initial alloc8 leaked once per call.  A
@@ -11812,6 +11915,165 @@ and coll_copy_into ctx span dst src (ty : ty) =
   emit ctx ("store " ^ (dst) ^ "+0, " ^ (dst_buf) ^ " as ptr");
   emit ctx ("store " ^ (dst) ^ "+8, " ^ (n) ^ " as u64");
   emit ctx ("store " ^ (dst) ^ "+16, " ^ (n) ^ " as u64")
+
+(* Face6: [m.keys()] / [m.values()] as values (referee
+   MAP_KEYS / MAP_VALUES / BTREE_MAP_KEYS): a fresh Vec of
+   the entry keys (string keys deep-copied, so the Vec
+   outlives the map) or of the i32 values, in entry order.
+   B-tree keys come out sorted via the snapshot sort, the
+   same order key iteration uses.  An as-yet-uninferred key
+   type (empty map) defaults the key Vec to string elements;
+   the length is 0 either way. *)
+and coll_keys_values ctx span home is_map kind keyref which =
+  let key =
+    match !keyref with Some k -> k | None -> Str_key
+  in
+  let src =
+    if which = `Keys && kind = Btree && !keyref <> None then begin
+      let tmp = vec_home_alloc ctx in
+      coll_copy_into ctx span tmp home
+        (if is_map then Map_ty (kind, keyref)
+         else Set_ty (kind, keyref));
+      coll_sort_snapshot ctx tmp is_map key;
+      tmp
+    end else home
+  in
+  let stride = coll_stride is_map key in
+  let elem =
+    match which with
+    | `Values -> Prim Sa_types.I32
+    | `Keys -> (
+        match key with
+        | Str_key -> Prim Sa_types.Ptr
+        | I32_key -> Prim Sa_types.I32)
+  in
+  let vstride = vec_elem_stride ctx span elem in
+  let n = vec_load_len ctx src in
+  let src_buf = vec_load_buf ctx src in
+  let dst = vec_home_alloc_cap ctx vstride n in
+  let dst_buf = vec_load_buf ctx dst in
+  let i = fresh_reg ctx in
+  emit ctx ((i) ^ " = 0 as u64");
+  let l_cond = fresh_label ctx "CKV_COND" in
+  let l_body = fresh_label ctx "CKV_BODY" in
+  let l_end = fresh_label ctx "CKV_END" in
+  emit_label ctx l_cond;
+  let more = fresh_reg ctx in
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (n));
+  emit_terminator ctx
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
+  emit_label ctx l_body;
+  let soff = fresh_reg ctx in
+  emit ctx
+    ((soff) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
+  let sp = fresh_reg ctx in
+  emit ctx ((sp) ^ " = ptr_add " ^ (src_buf) ^ ", " ^ (soff));
+  let doff = fresh_reg ctx in
+  emit ctx
+    ((doff) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (vstride));
+  let dp = fresh_reg ctx in
+  emit ctx ((dp) ^ " = ptr_add " ^ (dst_buf) ^ ", " ^ (doff));
+  (match (which, key) with
+   | `Keys, Str_key ->
+       let kp = fresh_reg ctx in
+       emit ctx ((kp) ^ " = load " ^ (sp) ^ "+0 as ptr");
+       let kl = fresh_reg ctx in
+       emit ctx ((kl) ^ " = load " ^ (sp) ^ "+8 as u64");
+       let (nkp, nkl) = coll_copy_key_bytes ctx kp kl in
+       emit ctx ("store " ^ (dp) ^ "+0, " ^ (nkp) ^ " as ptr");
+       emit ctx ("store " ^ (dp) ^ "+8, " ^ (nkl) ^ " as u64")
+   | `Keys, I32_key ->
+       let k = fresh_reg ctx in
+       emit ctx ((k) ^ " = load " ^ (sp) ^ "+0 as i32");
+       emit ctx ("store " ^ (dp) ^ "+0, " ^ (k) ^ " as i32")
+   | `Values, _ ->
+       let voff = match key with Str_key -> 16 | I32_key -> 4 in
+       let v = fresh_reg ctx in
+       emit ctx
+         ((v) ^ " = load " ^ (sp) ^ "+" ^ string_of_int (voff)
+          ^ " as i32");
+       emit ctx ("store " ^ (dp) ^ "+0, " ^ (v) ^ " as i32"));
+  emit ctx ("!" ^ (sp));
+  emit ctx ("!" ^ (dp));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
+  emit_label ctx l_end;
+  emit ctx ("store " ^ (dst) ^ "+8, " ^ (n) ^ " as u64");
+  (Reg dst, Vec_ty elem)
+
+(* Face6: [s.union(other)] (referee SET_UNION, HashSet
+   only): a fresh set holding the receiver's elements plus
+   every element of [other] not already present; neither
+   operand is consumed or mutated. *)
+and coll_union ctx env (e : expr) home kind keyref other_e =
+  let (ohome, oty) = lower_coll_value ctx env other_e in
+  let (okind, okeyref) =
+    match oty with
+    | Set_ty (k, kr) -> (k, kr)
+    | _ ->
+        err e.espan
+          ("union argument has type " ^ ((ty_name oty))
+           ^ ", expected a set of the same kind")
+  in
+  if okind <> kind then
+    err e.espan "union argument is a set of a different kind";
+  (match (!keyref, !okeyref) with
+   | Some a, Some b when a <> b ->
+       err e.espan "union argument has a different key type"
+   | None, Some b -> keyref := Some b
+   | _ -> ());
+  let dst = vec_home_alloc ctx in
+  (match !keyref with
+   | Some _ ->
+       coll_copy_into ctx e.espan dst home (Set_ty (kind, keyref))
+   | None -> ());
+  (match !okeyref with
+   | None -> ()
+   | Some key ->
+       let stride = coll_stride false key in
+       let n = vec_load_len ctx ohome in
+       let obuf = vec_load_buf ctx ohome in
+       let i = fresh_reg ctx in
+       emit ctx ((i) ^ " = 0 as u64");
+       let l_cond = fresh_label ctx "CUN_COND" in
+       let l_body = fresh_label ctx "CUN_BODY" in
+       let l_end = fresh_label ctx "CUN_END" in
+       emit_label ctx l_cond;
+       let more = fresh_reg ctx in
+       emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (n));
+       emit_terminator ctx
+         ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
+       emit_label ctx l_body;
+       let off = fresh_reg ctx in
+       emit ctx
+         ((off) ^ " = mul " ^ (i) ^ ", "
+          ^ string_of_int (stride));
+       let ep = fresh_reg ctx in
+       emit ctx ((ep) ^ " = ptr_add " ^ (obuf) ^ ", " ^ (off));
+       let keymat =
+         match key with
+         | Str_key ->
+             let kp = fresh_reg ctx in
+             emit ctx ((kp) ^ " = load " ^ (ep) ^ "+0 as ptr");
+             let kl = fresh_reg ctx in
+             emit ctx ((kl) ^ " = load " ^ (ep) ^ "+8 as u64");
+             `Str (kp, kl)
+         | I32_key ->
+             let k = fresh_reg ctx in
+             emit ctx ((k) ^ " = load " ^ (ep) ^ "+0 as i32");
+             `I32 k
+       in
+       coll_lookup ctx dst false key keymat
+         (fun hep l_e ->
+            emit ctx ("!" ^ (hep));
+            emit_terminator ctx ("jmp " ^ (l_e)))
+         (fun () ->
+            coll_append ctx e.espan dst false key keymat None);
+       emit ctx ("!" ^ (ep));
+       emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+       emit_terminator ctx ("jmp " ^ (l_cond));
+       emit_label ctx l_end);
+  (Reg dst, Set_ty (kind, keyref))
 
 (* Sort a B-tree snapshot's entries by string key (bubble
    sort over the snapshot buffer, swapping whole entries):
@@ -15957,7 +16219,31 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
      which this subset does not model for maps.  Only
      intercepted when the receiver is statically a map, so
      a plain-Option [remove] method elsewhere is untouched. *)
-  | Method_call (mrecv, "remove", [ k ]), "unwrap_or_default", []
+  | Method_call (mrecv, "get", [ k ]),
+    (("is_some" | "is_none") as qname), []
+    when (match static_ty ctx env mrecv with
+          | Some (Map_ty _) -> true
+          | _ -> false) ->
+      (* Face6: [m.get(k).is_some()] / [.is_none()] (referee
+         Option query on MAP_TRY_GET) is the contains_key
+         test, negated for is_none. *)
+      let (home, ty) = lower_coll_value ctx env mrecv in
+      let (kind, keyref) =
+        match ty with
+        | Map_ty (kind, keyref) -> (kind, keyref)
+        | _ -> err e.espan "get().is_some() needs a map receiver"
+      in
+      let (opnd, _ty) =
+        coll_contains ctx env e home true kind keyref k
+      in
+      if qname = "is_some" then (opnd, Prim Sa_types.I1)
+      else begin
+        let r = fresh_reg ctx in
+        emit ctx ((r) ^ " = eq " ^ (operand_text opnd) ^ ", 0");
+        (Reg r, Prim Sa_types.I1)
+      end
+  | Method_call (mrecv, ("remove" | "del"), [ k ]),
+    "unwrap_or_default", []
     when (match static_ty ctx env mrecv with
           | Some (Map_ty _) -> true
           | _ -> false) ->
@@ -15966,7 +16252,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            let (home, _ty) = lower_coll_value ctx env mrecv in
            coll_remove_or ctx env e home kind keyref k None
        | _ -> err e.espan "internal: remove chain receiver")
-  | Method_call (mrecv, "remove", [ k ]), "unwrap_or", [ d ]
+  | Method_call (mrecv, ("remove" | "del"), [ k ]), "unwrap_or", [ d ]
     when (match static_ty ctx env mrecv with
           | Some (Map_ty _) -> true
           | _ -> false) ->
@@ -15975,7 +16261,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            let (home, _ty) = lower_coll_value ctx env mrecv in
            coll_remove_or ctx env e home kind keyref k (Some d)
        | _ -> err e.espan "internal: remove chain receiver")
-  | Method_call (mrecv, "remove", _), _, _
+  | Method_call (mrecv, ("remove" | "del"), _), _, _
     when (match static_ty ctx env mrecv with
           | Some (Map_ty _) -> true
           | _ -> false) ->
@@ -16095,7 +16381,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
               sla unit 10 subset as a value; use \
               m.get(k).copied().unwrap_or_default() or \
               .unwrap_or(v)"
-       | "remove", _ ->
+       | ("remove" | "del"), _ ->
            err e.espan
              "remove(k) returns an Option, which is not in \
               the sla subset as a value; use \
@@ -16118,25 +16404,30 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            coll_copy_into ctx e.espan dst home (Map_ty (kind, keyref));
            (Reg dst, Map_ty (kind, keyref))
        | "clone", _ -> err e.espan "clone takes no arguments"
-       | "keys", _ ->
-           err e.espan
-             "keys() is not a value in the sla subset; iterate \
-              it with 'for k in m.keys()' or 'for k in keys(m)'"
-       | "values", _ ->
-           err e.espan
-             "values() iteration is not in the sla subset (only \
-              key iteration 'for k in m.keys()' / 'for k in \
-              keys(m)')"
+       | "keys", [] ->
+           coll_keys_values ctx e.espan home true kind keyref `Keys
+       | "keys", _ -> err e.espan "keys takes no arguments"
+       | "values", [] ->
+           if kind = Btree then
+             err e.espan
+               "BTreeMap has no values() in the sla subset \
+                (the referee surface is HashMap.values() and \
+                BTreeMap.keys())"
+           else
+             coll_keys_values ctx e.espan home true kind keyref
+               `Values
+       | "values", _ -> err e.espan "values takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "%s has no method '%s' in sla unit 10 (the map \
                  method surface is insert, \
                  get(k).copied().unwrap_or_default()/\
-                 unwrap_or(v), \
+                 unwrap_or(v), get(k).is_some()/is_none(), \
                  remove(k).unwrap_or_default()/unwrap_or(v), \
-                 contains_key, clear, len, clone, and key \
-                 iteration 'for k in m.keys()')"
+                 contains_key, clear, len, clone, keys, \
+                 values (HashMap), and key iteration 'for k \
+                 in m.keys()')"
                 (coll_kind_name true kind) mname))
   | Some (Set_ty (kind, keyref)) ->
       let (home, _ty) = lower_coll_value ctx env recv in
@@ -16170,6 +16461,14 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            coll_copy_into ctx e.espan dst home (Set_ty (kind, keyref));
            (Reg dst, Set_ty (kind, keyref))
        | "clone", _ -> err e.espan "clone takes no arguments"
+       | "union", [ other ] ->
+           if kind = Btree then
+             err e.espan
+               "BTreeSet has no union() in the sla subset \
+                (the referee surface is HashSet.union(other))"
+           else coll_union ctx env e home kind keyref other
+       | "union", _ ->
+           err e.espan "union takes exactly one argument"
        | "keys", _ ->
            err e.espan
              "keys() is not a value in the sla subset; iterate \
@@ -16184,8 +16483,8 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
              (Printf.sprintf
                 "%s has no method '%s' in sla unit 10 (the set \
                  method surface is insert, contains, remove, \
-                 clear, len, clone, and key iteration 'for k in \
-                 s.keys()')"
+                 clear, len, clone, union (HashSet), and key \
+                 iteration 'for k in s.keys()')"
                 (coll_kind_name false kind) mname))
   | Some (Vec_ty elem) ->
       (* Structural mutation may reallocate the buffer (push) or move
@@ -16194,7 +16493,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
       if
         List.mem mname
           [ "push"; "push_back"; "remove"; "pop";
-            "rotate_left"; "rotate_right" ]
+            "rotate_left"; "rotate_right"; "reserve" ]
       then
         (match place_of_expr recv with
          | Some place ->
@@ -16392,12 +16691,26 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | "sum", [] ->
            iter_sum ctx e (vec_iter_make ctx home) elem
        | "sum", _ -> err e.espan "sum takes no arguments"
+       | "reserve", [ arg ] ->
+           let (kopnd, kty) =
+             lower_expr ctx env ~expected:(Some (Prim Sa_types.U64))
+               arg
+           in
+           let kopnd =
+             coerce ctx arg.espan kopnd kty (Prim Sa_types.U64)
+           in
+           let kreg = fst (ptr_reg_of ctx kopnd) in
+           vec_reserve ctx home
+             (vec_elem_stride ctx e.espan elem) kreg;
+           (Imm "0", Prim Sa_types.Void)
+       | "reserve", _ ->
+           err e.espan "Vec.reserve takes exactly one argument"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "Vec has no method '%s' in sla unit 8 (the Vec \
                  method surface is push, len, clone, remove, \
-                 iter and pop().unwrap())"
+                 reserve, iter and pop().unwrap())"
                 mname))
   | Some (Slice_ty elem) ->
       (match (mname, args) with
@@ -16426,11 +16739,16 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
             Iter_ty elem)
        | ("iter" | "into_iter"), _ ->
            err e.espan "iter takes no arguments"
+       | "as_ptr", [] ->
+           let (ptr, _len, _e) = slice_pair ctx env recv in
+           (Reg ptr, Ref_ty elem)
+       | "as_ptr", _ -> err e.espan "as_ptr takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "slice has no method '%s' in sla unit 21 (the \
-                 slice method surface is len, clone and iter)"
+                 slice method surface is len, clone, iter and \
+                 as_ptr)"
                 mname))
   | Some (Iter_ty elem) ->
       let (desc, _elem) = lower_iter_value ctx env recv in
@@ -16964,11 +17282,25 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
              (wrap ctx e.espan (Reg len_text) Sa_types.U64,
               Prim Sa_types.U64)
        | "len", _ -> err e.espan "len takes no arguments"
+       | ("as_bytes" | "bytes"), [] ->
+           (* Face6: [s.as_bytes()] / [s.bytes()] (referee
+              STRING_BUF_AS_BYTES / STR_AS_BYTES): a byte-slice
+              view of the string bytes, no copy. *)
+           let (text, len_text) = string_operand ctx env recv in
+           Hashtbl.replace ctx.str_lens text len_text;
+           (Reg text, Slice_ty (Prim Sa_types.U8))
+       | ("as_bytes" | "bytes"), _ ->
+           err e.espan "as_bytes takes no arguments"
+       | "as_ptr", [] ->
+           let (text, _len) = string_operand ctx env recv in
+           (Reg text, Ref_ty (Prim Sa_types.U8))
+       | "as_ptr", _ -> err e.espan "as_ptr takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "ptr/string has no method '%s' in the sla subset \
-                 (len is modelled)" mname))
+                 (len, as_bytes/bytes and as_ptr are modelled)"
+                mname))
   | Some (Ref_ty elem) | Some (Mut_ref_ty elem) ->
       (match (mname, args) with
        | ("add" | "sub"), [ karg ] ->
@@ -17130,17 +17462,38 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
           "VecDeque::from takes one array literal in the sla            subset"
   end else
   if List.mem tname [ "Vec"; "VecDeque" ] then begin
-    if mname <> "new" then
+    if mname <> "new" && not (tname = "Vec" && mname = "with_capacity")
+    then
       err e.espan
         (Printf.sprintf
            "Vec has no associated function '%s' in sla unit 8 \
-            (Vec::new() is the constructor)"
+            (Vec::new() and Vec::with_capacity(n) are the \
+            constructors)"
            mname);
-    if args <> [] then err e.espan "Vec::new() takes no arguments";
+    let cap_arg =
+      match (mname, args) with
+      | "new", [] -> None
+      | "new", _ -> err e.espan "Vec::new() takes no arguments"
+      | "with_capacity", [ a ] -> Some a
+      | _ ->
+          err e.espan
+            "Vec::with_capacity takes exactly one argument"
+    in
+    let make_home elem =
+      vec_check_elem ctx e.espan elem;
+      match cap_arg with
+      | None -> vec_home_alloc ctx
+      | Some a ->
+          let (kopnd, kty) =
+            lower_expr ctx env ~expected:(Some (Prim Sa_types.U64)) a
+          in
+          let kopnd = coerce ctx a.espan kopnd kty (Prim Sa_types.U64) in
+          let kreg = fst (ptr_reg_of ctx kopnd) in
+          vec_home_alloc_cap ctx
+            (vec_elem_stride ctx e.espan elem) kreg
+    in
     match expected with
-    | Some (Vec_ty elem) ->
-        vec_check_elem ctx e.espan elem;
-        (Reg (vec_home_alloc ctx), Vec_ty elem)
+    | Some (Vec_ty elem) -> (Reg (make_home elem), Vec_ty elem)
     | Some ty ->
         err e.espan
           ("Vec::new() used where " ^ ((ty_name ty)) ^ " was expected")
@@ -17150,14 +17503,13 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
            (a later [push], or an expected-type flow in the
            same function) lowers at the refined type; a
            binding that is never refined keeps the loud
-           unit 8 rejection. *)
+           unit 8 rejection.  Face6: [Vec::with_capacity(n)]
+           refines the same way. *)
         (match
            Hashtbl.find_opt ctx.vec_infer
              ((ctx.cur_fname) ^ ":" ^ string_of_int (e.espan.start) ^ ":" ^ string_of_int (e.espan.stop))
          with
-         | Some elem ->
-             vec_check_elem ctx e.espan elem;
-             (Reg (vec_home_alloc ctx), Vec_ty elem)
+         | Some elem -> (Reg (make_home elem), Vec_ty elem)
          | None ->
              err e.espan
                "cannot infer the Vec element type of Vec::new() in \
@@ -18174,15 +18526,62 @@ and lower_call ctx env ~expected (e : expr) name args =
             | Some (Map_ty _) | Some (Set_ty _) -> true
             | _ -> false)
         | _ -> false)
-  then
-    err e.espan
-      (if name = "keys" then
-         "keys(m) is not a value in the sla subset; iterate it \
-          with 'for k in keys(m)' or 'for k in m.keys()'"
-       else
-         "values(m) iteration is not in the sla subset (only \
-          key iteration 'for k in keys(m)' / 'for k in \
-          m.keys()')")
+  then begin
+    (* Face6: the bare [keys(m)] / [values(m)] spellings are
+       the same value forms as [m.keys()] / [m.values()]
+       (the referee call node does not distinguish them);
+       [for k in keys(m)] still parses as key iteration. *)
+    match args with
+    | [ a ] -> (
+        match static_ty ctx env a with
+        | Some (Map_ty (kind, keyref)) ->
+            if name = "values" && kind = Btree then
+              err e.espan
+                "BTreeMap has no values() in the sla subset \
+                 (the referee surface is HashMap.values() and \
+                 BTreeMap.keys())"
+            else begin
+              let (home, _ty) = lower_coll_value ctx env a in
+              coll_keys_values ctx e.espan home true kind keyref
+                (if name = "keys" then `Keys else `Values)
+            end
+        | _ ->
+            err e.espan
+              "keys(s) is not a value in the sla subset; \
+               iterate it with 'for k in keys(s)' or 'for k \
+               in s.keys()'")
+    | _ -> err e.espan "keys/values take exactly one argument"
+  end else if
+    name = "reserve"
+    && (not (Hashtbl.mem ctx.sigs name))
+    && (match args with
+        | [ a; _ ] -> (
+            match static_ty ctx env a with
+            | Some (Vec_ty _) -> true
+            | _ -> false)
+        | _ -> false)
+  then begin
+    (* Face6: bare [reserve(v, additional)], the referee's
+       binary spelling of [v.reserve(additional)]. *)
+    match args with
+    | [ a; narg ] -> (
+        match static_ty ctx env a with
+        | Some (Vec_ty elem) ->
+            let (home, _elem) = lower_vec_value ctx env a in
+            let (kopnd, kty) =
+              lower_expr ctx env ~expected:(Some (Prim Sa_types.U64))
+                narg
+            in
+            let kopnd =
+              coerce ctx narg.espan kopnd kty (Prim Sa_types.U64)
+            in
+            let kreg = fst (ptr_reg_of ctx kopnd) in
+            vec_reserve ctx home
+              (vec_elem_stride ctx e.espan elem) kreg;
+            (Imm "0", Prim Sa_types.Void)
+        | _ -> err e.espan "reserve needs a Vec first argument")
+    | _ -> err e.espan "reserve takes exactly two arguments"
+  end
   else if name = "__str_slice" then begin
     (* Substring/slice expression: a (ptr, len) view value;
        against a String expectation the bytes are heap-copied
@@ -24332,7 +24731,8 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
                (match record_of name with
                 | Some r -> refine r elem
                 | None -> ())
-           | Assoc_call (("Vec" | "VecDeque"), "new", []) ->
+           | Assoc_call (("Vec" | "VecDeque"), "new", [])
+           | Assoc_call ("Vec", "with_capacity", [ _ ]) ->
                refine (rec_for_span e.espan) elem
            | Method_call (recv, "clone", []) ->
                refine_from_expected expected recv
@@ -24601,7 +25001,8 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
       match s.sdesc with
       | Let (name, ann, value) ->
           (match (ann, value.edesc) with
-           | None, Assoc_call (("Vec" | "VecDeque"), "new", []) ->
+           | None, (Assoc_call (("Vec" | "VecDeque"), "new", [])
+                   | Assoc_call ("Vec", "with_capacity", [ _ ])) ->
                let r = rec_for_span value.espan in
                records := (name, r) :: !records;
                (match !(r.vi_elem) with

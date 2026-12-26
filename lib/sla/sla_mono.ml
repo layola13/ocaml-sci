@@ -1819,6 +1819,8 @@ and resolve_using_ext ctx subst env span recv mname args :
               List.mem mname
                 [ "len"; "push"; "pop"; "insert"; "remove"; "get";
                   "contains"; "contains_key"; "clear"; "clone";
+                  "reserve"; "union"; "keys"; "values";
+                  "as_bytes"; "bytes"; "as_ptr"; "del";
                   "iter"; "borrow"; "borrow_mut"; "into_raw";
                   "is_some"; "is_none"; "is_ok"; "is_err"; "unwrap";
                   "unwrap_or"; "unwrap_or_else";

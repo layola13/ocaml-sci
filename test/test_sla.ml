@@ -2038,9 +2038,9 @@ let test_unit6 () =
   expect_sla_error "reject unknown type name"
     "fn f(x: Nope) -> i32 { return 0; } fn main() -> i32 { return 0; }"
     "not declared";
-  expect_sla_error "reject Vec assoc call"
+  expect_sla_error "reject Vec with_capacity unrefined"
     "@import \"sa_std/io/print.sai\" fn main() -> i32 { let v = Vec::with_capacity(4); return 0; }"
-    "no associated function"
+    "cannot infer the Vec element type"
 
 (* ------------------------------------------------------------------ *)
 (* Unit 7: computed strings (format values, templates, concat,      *)
@@ -3096,14 +3096,14 @@ let test_unit10 () =
        m.remove(k).unwrap_or_default(); m.insert(\"z\", 26); }; \
      println(\"{},{},{},{}\", u, snap, len(m), len(s)); return 0; }"
     0 "5,bac,1,4\n";
-  expect_sla_error "reject keys bare value"
+  expect_run "keys method value (face6)"
     "fn main() -> i32 { let m = HashMap::new(); \
-     m.insert(\"a\", 1); let ks = m.keys(); return 0; }"
-    "keys() is not a value";
-  expect_sla_error "reject keys free bare value"
+     m.insert(\"a\", 1); let ks = m.keys(); return ks.len(); }"
+    1;
+  expect_run "keys free bare value (face6)"
     "fn main() -> i32 { let m = HashMap::new(); \
-     m.insert(\"a\", 1); let ks = keys(m); return 0; }"
-    "keys(m) is not a value";
+     m.insert(\"a\", 1); let ks = keys(m); return ks.len(); }"
+    1;
   expect_sla_error "reject values iteration"
     "fn main() -> i32 { let m = HashMap::new(); \
      m.insert(\"a\", 1); let t: i32 = 0; \
@@ -8656,6 +8656,131 @@ let test_face5_macro_attr () =
      fn main() -> i32 { return 0; }"
     "duplicate @derive(EQ)"
 
+
+(* Face6 (Zig stdlib copy): Vec::with_capacity / reserve,
+   HashSet.union, HashMap.keys/values + BTreeMap.keys as
+   values, String.as_bytes/bytes/as_ptr, slice as_ptr,
+   get(k).is_some/is_none, del alias.  Shapes mirror the
+   referee p1 corpus (test_unit_p1_hashset_union,
+   test_unit_p1_hashmap_keys_values,
+   test_unit_p1_btreemap_keys, DEF-2 as_bytes). *)
+let test_face6_stdlib () =
+  expect_run "face6 vec with_capacity annotated"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::with_capacity(4); \
+     v.push(10); v.push(20); v.push(30); \
+     return v.len() * 100 + v[0] + v[2]; }"
+    340;
+  expect_run "face6 vec with_capacity inferred then grow past cap"
+    "fn main() -> i32 { let v = Vec::with_capacity(2); \
+     let i = 0; while i < 10 { v.push(i); i = i + 1; } \
+     return v.len() * 100 + v[9]; }"
+    1009;
+  expect_run "face6 vec with_capacity zero"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::with_capacity(0); \
+     v.push(7); return v[0]; }"
+    7;
+  expect_run "face6 vec reserve keeps elements"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     v.push(1); v.push(2); v.reserve(100); v.push(3); \
+     v.reserve(0); return v.len() * 100 + v[0] * 10 + v[2]; }"
+    313;
+  expect_run "face6 vec reserve bare form"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     reserve(v, 50); v.push(5); return v[0]; }"
+    5;
+  expect_run "face6 vec reserve string elements"
+    "fn main() -> i32 { let v: Vec<string> = Vec::new(); \
+     v.push(\"ab\"); v.reserve(10); v.push(\"cde\"); \
+     return len(v[0]) * 10 + len(v[1]); }"
+    23;
+  expect_run "face6 hashset union"
+    "fn main() -> i32 { let s = HashSet::new(); \
+     s.insert(5); s.insert(9); let b = HashSet::new(); \
+     b.insert(7); b.insert(9); let u = s.union(b); \
+     let n = 0; if u.contains(5) { n = n + 1; } \
+     if u.contains(7) { n = n + 1; } \
+     if u.contains(9) { n = n + 1; } \
+     if u.contains(1) { n = n + 10; } \
+     return len(u) * 10 + n + len(s); }"
+    35;
+  expect_run "face6 hashset union string keys operands intact"
+    "fn main() -> i32 { let s = HashSet::new(); \
+     s.insert(\"a\"); let b = HashSet::new(); \
+     b.insert(\"b\"); b.insert(\"a\"); let u = s.union(b); \
+     let n = 0; if u.contains(\"a\") { n = n + 1; } \
+     if u.contains(\"b\") { n = n + 1; } \
+     return len(u) * 10 + n + len(s) + len(b); }"
+    25;
+  expect_run "face6 hashmap keys values"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); m.insert(\"b\", 2); \
+     let ks = m.keys(); let vs = m.values(); \
+     return ks.len() * 100 + vs.len() * 10 + vs.iter().sum(); }"
+    223;
+  expect_run "face6 hashmap keys content outlives clear"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"alpha\", 1); m.insert(\"beta\", 2); \
+     let ks = m.keys(); m.clear(); \
+     return len(ks[0]) + len(ks[1]); }"
+    9;
+  expect_run "face6 hashmap keys values empty"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); m.clear(); \
+     let ks = m.keys(); let vs = m.values(); \
+     return ks.len() * 10 + vs.len(); }"
+    0;
+  expect_run "face6 hashmap int keys values bare forms"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(3, 30); m.insert(1, 10); \
+     let ks = keys(m); let vs = values(m); \
+     return ks.iter().sum() * 100 + vs.iter().sum(); }"
+    440;
+  expect_run "face6 btreemap keys sorted"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"b\", 2); m.insert(\"a\", 1); m.insert(\"c\", 3); \
+     let ks = m.keys(); \
+     return ks.len() * 1000 + len(ks[0]) * 100 \
+       + m.get(ks[0]).copied().unwrap_or_default() * 10 \
+       + m.get(ks[2]).copied().unwrap_or_default(); }"
+    3113;
+  expect_sla_error "face6 btreemap values rejected"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"a\", 1); let vs = m.values(); return vs.len(); }"
+    "BTreeMap has no values";
+  expect_sla_error "face6 btreeset union rejected"
+    "fn main() -> i32 { let s = BTreeSet::new(); \
+     s.insert(\"a\"); let u = s.union(s); return len(u); }"
+    "BTreeSet has no union";
+  expect_run "face6 string as_bytes"
+    "fn main() -> i32 { let s = \"hello\"; let bs = s.as_bytes(); \
+     return bs.len() * 100 + bs[0] as i32 + bs[4] as i32; }"
+    715;
+  expect_run "face6 string bytes alias computed"
+    "fn main() -> i32 { let s = format(\"a{}\", 42); \
+     let bs = s.bytes(); return bs.len() * 10 + bs[1] as i32; }"
+    82;
+  expect_run "face6 get is_some is_none"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); let n = 0; \
+     if m.get(\"a\").is_some() { n = n + 1; } \
+     if m.get(\"z\").is_none() { n = n + 10; } \
+     if m.get(\"z\").is_some() { n = n + 100; } \
+     return n; }"
+    11;
+  expect_run "face6 del alias"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 7); \
+     let old = m.del(\"a\").unwrap_or_default(); \
+     return old * 10 + len(m); }"
+    70;
+  expect_run "face6 for keys still iterates"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(1, 10); m.insert(2, 20); let total = 0; \
+     for k in m.keys() { total = total + k; } \
+     for k in keys(m) { total = total + k; } \
+     return total; }"
+    6
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -8701,5 +8826,6 @@ let () =
       test_bh_sublang ();
       test_face5_macro_attr ();
       test_face3_ownership ();
+      test_face6_stdlib ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

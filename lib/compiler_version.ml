@@ -26,17 +26,16 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 25 (* face8 cap/extern (2026-12-26,
-   rebased over face5/face7): extern prototype/definition
-   @capability/@fails mismatch is now rejected (was silent
-   cap laundering), extern "C-unwind" accepted as C, opaque
-   [struct S;] + [*S] handle surface; accept/reject surface
-   changes, so older entries must not false-hit; epoch 24
-   was face7 decl-target materialization ([@target-begin]
-   blocks reduce to the native variant before parsing);
+let cache_epoch = 26 (* Face6 Zig stdlib copy (2026-12-26):
+   Vec::with_capacity / Vec.reserve, HashSet.union,
+   HashMap.keys/values + BTreeMap.keys as values,
+   String.as_bytes/bytes/as_ptr, slice as_ptr,
+   get(k).is_some/is_none and del alias change the
+   accept/reject surface; epoch 25 was face8 cap/extern
+   (proto/def contract, C-unwind, opaque struct);
+   epoch 24 was face7 decl-target materialization;
    epoch 23 was face5 zig-copy (@check_hook J-5 + @derive
-   spellings); epoch 22 was the C14c double-free fix
-   (2026-12-26):
+   spellings); epoch 22 was C14c double-free fix:
    Vec assignment clears the destination buffer word after
    the overwrite release so [vec_copy_into] does not free
    the old root a second time; epoch 21 was cold30: copy_aggregate

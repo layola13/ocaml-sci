@@ -754,7 +754,16 @@ and parse_postfix st =
               Index (base, { edesc = Int_lit (lexeme, None); espan = sp });
             espan = sp }
     | _ ->
-        let field = expect_ident st "a field or method name" in
+        (* Face6: [union] is a declaration keyword but also
+           the HashSet method name ([s.union(other)]); after
+           a dot it reads as a plain method name. *)
+        let field =
+          match kind st with
+          | Sla_lexer.Keyword "union" ->
+              advance st;
+              "union"
+          | _ -> expect_ident st "a field or method name"
+        in
         (* Turbofish method call [recv.m<T>(args)] (S4c app
            bodies: [arr.iter().collect<String>()]).  The type
            argument rides in the method name as [m<mangled>];
