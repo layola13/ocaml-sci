@@ -228225,7 +228225,99 @@ L_ENTRY:
      Emit_c.emit_c_opt ~shrink:false ~constpool:false m
      = Emit_c.emit_c_full m
      && String.length (Emit_c.emit_c_opt ~shrink:true ~constpool:true m)
-        < String.length (Emit_c.emit_c_full m))
+        < String.length (Emit_c.emit_c_full m));
+  (* blocklist80 (98175): knife 3, shrink verdict
+     defaults to the block list, escape env back to
+     the text verdict, chunk-span emission keeps the
+     trailing-newline attachment byte-identical *)
+  check "blocklist80 default_list_eq_text_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
+     = Emit_c.shrink_c ~extra_roots:[] text);
+  check "blocklist80 escape_env_text_bytes"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_list =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     by_list
+     = Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
+     && by_text = Emit_c.shrink_c ~extra_roots:[] text
+     && by_list = by_text);
+  check "blocklist80 ws_attachment_byte_eq_pure"
+    (let src =
+       {|@main() -> i32:
+L_ENTRY:
+    return 0
+|}
+     in
+     let m = shrink76_load src in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
+     = Emit_c.shrink_c ~extra_roots:[] text);
+  check "blocklist80 exportonly_extra_roots_list"
+    (let src =
+       {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const HI_MSG = utf8:"hi\n"
+@export greet() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&HI_MSG, 3)
+    return 7
+@helper() -> i32:
+L_ENTRY:
+    return 1
+|}
+     in
+     let m = shrink76_load src in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let roots = [ "sa_greet"; "sa_helper" ] in
+     let with_roots =
+       Emit_c.shrink_c_blocklist ~extra_roots:roots text blocks
+     in
+     with_roots = Emit_c.shrink_c ~extra_roots:roots text
+     && Util.contains with_roots "sa_helper"
+     && not
+          (Util.contains
+             (Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks)
+             "sa_helper"));
+  check "blocklist80 gap_untagged_root_keep"
+    (let m = shrink76_load shrink76_hello in
+     let (text, _) = Emit_c.emit_c_full_blocks m in
+     Emit_c.shrink_c_blocklist ~extra_roots:[] text [] = text);
+  check "blocklist80 coarse_delegation_and_report"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let a = Emit_c.blocklist_analyze ~extra_roots:[] text blocks in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist80_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"text_only\":0"
+       && Util.contains line "\"list_only\":0"
+     in
+     a.Emit_c.bla_coarse_chunks > 0
+     && a.Emit_c.bla_gap_bytes = 0
+     && with_report = without && reported)
 
 let () =
   test_emit_c ();
