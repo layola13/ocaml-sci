@@ -32345,8 +32345,11 @@ let bigint_alias =
   | Some "0" -> false
   | _ -> true
 
-(* BigInt alias threshold extension (js66 audit, A/B
-   default OFF; SA_JS_BIGINT_ALIAS_EXT=1 enables): the
+(* BigInt alias threshold extension (js66 audit, default
+   on since 2026-12-27 per muse DM98039 three口径-negative
+   rule after harness 24/24 default/ext;
+   SA_JS_BIGINT_ALIAS_EXT=0 disables, restoring the js65
+   connect 3,601,468 B byte-identical): the
    js44 estimated-saving threshold (> 1000 B) leaves the
    next-wide literal on the js65 connect (3,601,468 B)
    unaliased -- [(288230376151711751n)] at 36 sites,
@@ -32371,8 +32374,8 @@ let bigint_alias =
    [$L1]->[$e] rename -24,140/-928/+214. *)
 let bigint_alias_ext =
   match Sys.getenv_opt "SA_JS_BIGINT_ALIAS_EXT" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Default on since 2026-12-27 (js51 retest on the js50
    connect 3,734,064 B: raw -26,311 B / gzip9 -1,061 B /
@@ -32667,7 +32670,7 @@ let alias_rename_body body =
         else incr j
       done;
       (* BigInt aliases: estimated raw saving > 1000 B
-         (> 500 B with SA_JS_BIGINT_ALIAS_EXT=1, js66). *)
+         (> 500 B unless SA_JS_BIGINT_ALIAS_EXT=0, js66). *)
       let alias_of = Hashtbl.create 16 in
       let alias_defs = Buffer.create 128 in
       if bigint_alias then begin
