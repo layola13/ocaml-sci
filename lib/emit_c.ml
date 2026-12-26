@@ -4692,8 +4692,9 @@ let block_kind_name = function
    types, preprocessor lines, comment fragments) are
    declared roots.  What the family anchors is the
    defined-name set and the droppable/root verdict;
-   chunk spans and reference lists still come from
-   the text classifier, disclosed as such.
+   at segment83 chunk spans and reference lists still
+   came from the text classifier (references moved
+   source-side at segment84, spans at segment85).
 
    Segment84 (98591): the family also declares, on the
    source side, its reference table: [fam_refs] maps
@@ -55571,8 +55572,9 @@ let blocklist_analyze_families ~extra_roots (text : string)
               alignment holds (shadow dual: zero diff
               shapes+corpus, misalignment counts zero).
               Unaligned entries keep the segment82 fine
-              entry verdict.  Reference lists and chunk
-              spans remain classifier-derived. *)
+              entry verdict.  (Reference lists moved
+              source-side at segment84, chunk spans
+              inside the families at segment85.) *)
            let fam_home =
              family_aligned_home text families pos entry
            in
@@ -55649,7 +55651,37 @@ let blocklist_analyze_families ~extra_roots (text : string)
                       end;
                       Some (lo, hi))
            in
-           ignore span_source;
+           (* segment85 cut: a family-aligned entry's
+              verdict-unit span, fine-entry span and
+              emission segment read the source piece
+              registration, guarded per entry: only an
+              exact source/chunk span match is taken
+              from the source; ws-diff, mismatch or a
+              missing piece keeps the classifier chunk
+              span and is counted -- a stale piece split
+              falls back, never silently mis-cuts.
+              Shadow dual before the cut: span_exact =
+              span_covered (1274 shapes, 38095 corpus),
+              ws_diff/mismatch/missing all zero. *)
+           let (unit_lo, unit_hi) =
+             match (fam_home, span_source) with
+             | Some _, Some (lo, hi)
+               when lo = c.sc_start && hi = c.sc_stop ->
+                 incr span_from_family;
+                 span_map :=
+                   (c.sc_start, lo, hi) :: !span_map;
+                 (match !fine_entries with
+                  | _ :: rest ->
+                      fine_entries :=
+                        { entry with bstart = lo; bstop = hi }
+                        :: rest
+                  | [] -> ());
+                 (lo, hi)
+             | Some _, _ ->
+                 incr span_fallback;
+                 (entry.bstart, entry.bstop)
+             | None, _ -> (entry.bstart, entry.bstop)
+           in
            (* segment84 cut: a family-aligned entry's
               verdict-unit reference list reads the
               declared family reference table, guarded
@@ -55664,7 +55696,8 @@ let blocklist_analyze_families ~extra_roots (text : string)
               missing/extra and closure missing/extra all
               zero on eleven shapes and the 363-case
               corpus.  Unaligned entries keep classifier
-              references; chunk spans remain classifier. *)
+              references.  (Chunk spans inside the
+              families moved source-side at segment85.) *)
            let unit_refs =
              match fam_home with
              | Some f ->
@@ -55736,7 +55769,7 @@ let blocklist_analyze_families ~extra_roots (text : string)
                  (entry.bnames, entry.bdroppable, entry.broot)
            in
            units :=
-             ( entry.bstart, entry.bstop, unit_names,
+             ( unit_lo, unit_hi, unit_names,
                unit_droppable, unit_root, unit_refs,
                b.bkind, false, c.sc_names, c.sc_droppable )
              :: !units
@@ -56633,6 +56666,17 @@ let shrink_c_blocklist_map_fine_families ~extra_roots
      length) so constpool can attribute occurrences in
      the shrunk text back to registered blocks *)
   let kept_map = ref [] in
+  (* segment85: emission segment of a family-aligned
+     chunk reads its source piece span (guarded exact
+     in the analysis; fallback chunks are absent from
+     the map and keep their classifier chunk span) *)
+  let span_by_start : (int, int * int) Hashtbl.t =
+    Hashtbl.create 256
+  in
+  List.iter
+    (fun (chunk_start, lo, hi) ->
+       Hashtbl.replace span_by_start chunk_start (lo, hi))
+    a.bla_span_map;
   Array.iter
     (fun c ->
        let unit_idx =
@@ -56651,11 +56695,15 @@ let shrink_c_blocklist_map_fine_families ~extra_roots
          | None -> true (* unassigned: conservative root *)
        in
        if keep then begin
+         let (seg_lo, seg_hi) =
+           match Hashtbl.find_opt span_by_start c.sc_start with
+           | Some (lo, hi) -> (lo, hi)
+           | None -> (c.sc_start, c.sc_stop)
+         in
          kept_map :=
-           (Buffer.length buf, c.sc_start, c.sc_stop - c.sc_start)
+           (Buffer.length buf, seg_lo, seg_hi - seg_lo)
            :: !kept_map;
-         Buffer.add_substring buf text c.sc_start
-           (c.sc_stop - c.sc_start)
+         Buffer.add_substring buf text seg_lo (seg_hi - seg_lo)
        end)
     a.bla_chunks;
   (Buffer.contents buf, List.rev !kept_map, a.bla_fine_entries,
