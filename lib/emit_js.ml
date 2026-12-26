@@ -30749,7 +30749,9 @@ let inline_cond =
    with SA_JS_INLINE_COND=1 connect 4,065,515 B 24/24).
    Default output is byte-identical to that stacked form;
    SA_JS_FALLTHROUGH=0 (with inline also 0) restores
-   4,430,973 B. *)
+   4,430,973 B.  Post-flip harness 24/24 JS byte-exact in
+   both default and both-=0 modes (connect 4,065,515 /
+   4,430,973 B). *)
 let fallthrough_body =
   compact_body
   &&
