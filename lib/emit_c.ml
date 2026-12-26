@@ -54837,8 +54837,9 @@ let blocklist_dual ~extra_roots (text : string)
    (coarse/gap chunks are their own unit, fine chunks
    take their block's verdict), replicating the text
    verdict's trailing-newline attachment byte for byte. *)
-let shrink_c_blocklist ~extra_roots (text : string)
-    (blocks : block_entry list) : string =
+let shrink_c_blocklist_map ~extra_roots (text : string)
+    (blocks : block_entry list)
+    : string * (int * int * int) list =
   let a = blocklist_analyze ~extra_roots text blocks in
   let fine_by_start : (int, int) Hashtbl.t = Hashtbl.create 64 in
   let chunk_by_start : (int, int) Hashtbl.t = Hashtbl.create 1024 in
@@ -54861,6 +54862,10 @@ let shrink_c_blocklist ~extra_roots (text : string)
     go c.sc_start
   in
   let buf = Buffer.create (String.length text) in
+  (* segment81: kept-chunk map (out_start, full_start,
+     length) so constpool can attribute occurrences in
+     the shrunk text back to registered blocks *)
+  let kept_map = ref [] in
   Array.iter
     (fun c ->
        let unit_idx =
@@ -54878,11 +54883,19 @@ let shrink_c_blocklist ~extra_roots (text : string)
              (not droppable) || a.bla_reach.(idx)
          | None -> true (* unassigned: conservative root *)
        in
-       if keep then
+       if keep then begin
+         kept_map :=
+           (Buffer.length buf, c.sc_start, c.sc_stop - c.sc_start)
+           :: !kept_map;
          Buffer.add_substring buf text c.sc_start
-           (c.sc_stop - c.sc_start))
+           (c.sc_stop - c.sc_start)
+       end)
     a.bla_chunks;
-  Buffer.contents buf
+  (Buffer.contents buf, List.rev !kept_map)
+
+let shrink_c_blocklist ~extra_roots (text : string)
+    (blocks : block_entry list) : string =
+  fst (shrink_c_blocklist_map ~extra_roots text blocks)
 
 (* Segment77 constant pool (muse 97813): duplicate string
    literals are pooled as object-like macros
@@ -54903,8 +54916,50 @@ let shrink_c_blocklist ~extra_roots (text : string)
    is skipped.  User @const byte arrays are not deduped:
    distinct const address identity / registry base-size
    lookup make aliasing doubtful (registered). *)
-let constpool_c (text : string) : string =
+(* Segment81 knife 4 (muse 98274): constpool candidate
+   scope/retention by the block list.  Literal lexing
+   (comments, char literals, preprocessor lines,
+   prefixed literals) is unchanged; what moves to the
+   list is attribution: an occurrence is a candidate
+   only if the kept-chunk map places it inside a
+   registered block (fine blocks by registration,
+   coarse blocks delegated to the text classifier as
+   in knife 3), while gap/Untagged occurrences are
+   conservatively retained (never counted, never
+   replaced).  The profitability gate is the segment77
+   exact accounting, unchanged. *)
+type constpool_stats = {
+  cp_candidates : int;
+  cp_fine : int;
+  cp_coarse : int;
+  cp_gap : int;
+  cp_pooled : int;
+  cp_replacements : int;
+  cp_retained : int;
+}
+
+type constpool_result = {
+  cpr_output : string;
+  cpr_stats : constpool_stats;
+  cpr_candidates : int list;
+  cpr_pooled_lits : string list;
+  cpr_replacements : int list;
+}
+
+let constpool_gen
+    ~(classify : int -> int -> [ `Fine | `Coarse | `Gap ])
+    (text : string) : constpool_result =
   let n = String.length text in
+  let empty_stats =
+    { cp_candidates = 0; cp_fine = 0; cp_coarse = 0; cp_gap = 0;
+      cp_pooled = 0; cp_replacements = 0; cp_retained = 0 }
+  in
+  let bail_result retained =
+    { cpr_output = text;
+      cpr_stats = { empty_stats with cp_retained = retained };
+      cpr_candidates = []; cpr_pooled_lits = [];
+      cpr_replacements = [] }
+  in
   let contains needle =
     let ln = String.length needle in
     let rec go i =
@@ -54913,7 +54968,7 @@ let constpool_c (text : string) : string =
     in
     ln = 0 || go 0
   in
-  if contains "SA_CPOOL_" then text
+  if contains "SA_CPOOL_" then bail_result 0
   else begin
     let is_id c =
       (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
@@ -54990,7 +55045,9 @@ let constpool_c (text : string) : string =
             in
             if not prefixed then
               occ :=
-                (start, stop, String.sub text start (stop - start))
+                ( start, stop,
+                  String.sub text start (stop - start),
+                  classify start stop )
                 :: !occ;
             i := stop
           end
@@ -54998,26 +55055,29 @@ let constpool_c (text : string) : string =
         else incr i
       end
     done;
-    if !bail then text
+    if !bail then bail_result (List.length !occ)
     else begin
       let occ = List.rev !occ in
+      let cand =
+        List.filter (fun (_, _, _, cls) -> cls <> `Gap) occ
+      in
       let counts : (string, int) Hashtbl.t = Hashtbl.create 64 in
       List.iter
-        (fun (_, _, lit) ->
+        (fun (_, _, lit, _) ->
            let v =
              match Hashtbl.find_opt counts lit with
              | Some v -> v
              | None -> 0
            in
            Hashtbl.replace counts lit (v + 1))
-        occ;
+        cand;
       (* assign pool names in first-occurrence order, only
          where the exact accounting is positive:
          saving = v*len - define_line - v*name_len *)
       let pool : (string, string) Hashtbl.t = Hashtbl.create 16 in
       let defines = ref [] in
       List.iter
-        (fun (_, _, lit) ->
+        (fun (_, _, lit, _) ->
            if not (Hashtbl.mem pool lit) then begin
              let v = Hashtbl.find counts lit in
              if v > 1 then begin
@@ -55041,16 +55101,37 @@ let constpool_c (text : string) : string =
                end
              end
            end)
-        occ;
-      if !defines = [] then text
+        cand;
+      let stats pooled replacements =
+        { cp_candidates = List.length cand;
+          cp_fine =
+            List.length
+              (List.filter (fun (_, _, _, c) -> c = `Fine) occ);
+          cp_coarse =
+            List.length
+              (List.filter (fun (_, _, _, c) -> c = `Coarse) occ);
+          cp_gap =
+            List.length
+              (List.filter (fun (_, _, _, c) -> c = `Gap) occ);
+          cp_pooled = pooled; cp_replacements = replacements;
+          cp_retained = List.length occ - replacements }
+      in
+      let pooled_lits =
+        Hashtbl.fold (fun lit _ acc -> lit :: acc) pool []
+      in
+      if !defines = [] then
+        { cpr_output = text; cpr_stats = stats 0 0;
+          cpr_candidates =
+            List.map (fun (start, _, _, _) -> start) cand;
+          cpr_pooled_lits = []; cpr_replacements = [] }
       else begin
         let defines = List.rev !defines in
         let first_pooled =
           List.fold_left
-            (fun acc (start, _, lit) ->
+            (fun acc (start, _, lit, _) ->
                if Hashtbl.mem pool lit then min acc start
                else acc)
-            n occ
+            n cand
         in
         let insert_at =
           match String.index_opt text '\n' with
@@ -55067,20 +55148,104 @@ let constpool_c (text : string) : string =
         in
         emit_until insert_at;
         List.iter (Buffer.add_string buf) defines;
+        let replacements = ref [] in
         List.iter
-          (fun (start, stop, lit) ->
+          (fun (start, stop, lit, _) ->
              match Hashtbl.find_opt pool lit with
              | Some name ->
+                 replacements := start :: !replacements;
                  emit_until start;
                  Buffer.add_string buf name;
                  pos := stop
              | None -> ())
-          occ;
+          cand;
         emit_until n;
-        Buffer.contents buf
+        { cpr_output = Buffer.contents buf;
+          cpr_stats =
+            stats (List.length pooled_lits)
+              (List.length !replacements);
+          cpr_candidates =
+            List.map (fun (start, _, _, _) -> start) cand;
+          cpr_pooled_lits = pooled_lits;
+          cpr_replacements = List.rev !replacements }
       end
     end
   end
+
+let constpool_c (text : string) : string =
+  (constpool_gen ~classify:(fun _ _ -> `Fine) text).cpr_output
+
+(* list attribution: map a shrunk-text occurrence back
+   to the full text through the kept-chunk map, then to
+   its registered block; straddling a kept-chunk or
+   block boundary, a pp block, or no block at all is
+   gap (conservative retention) *)
+let constpool_c_blocklist ~(map : (int * int * int) list)
+    (blocks : block_entry list) (text : string)
+    : constpool_result =
+  let classify start stop =
+    let seg =
+      List.find_opt
+        (fun (out_start, _, len) ->
+           start >= out_start && stop <= out_start + len)
+        map
+    in
+    match seg with
+    | None -> `Gap
+    | Some (out_start, full_start, _) ->
+        let fstart = full_start + (start - out_start) in
+        let fstop = full_start + (stop - out_start) in
+        (match
+           List.find_opt
+             (fun b -> fstart >= b.bstart && fstop <= b.bstop)
+             blocks
+         with
+         | None -> `Gap
+         | Some b when b.bkind = Bk_pp -> `Gap
+         | Some b when b.bcoarse -> `Coarse
+         | Some _ -> `Fine)
+  in
+  constpool_gen ~classify text
+
+type constpool_dual_result = {
+  cpd_stats : constpool_stats;
+  cpd_cand_text_only : int;
+  cpd_cand_list_only : int;
+  cpd_pool_text_only : int;
+  cpd_pool_list_only : int;
+  cpd_repl_text_only : int;
+  cpd_repl_list_only : int;
+  cpd_byte_eq : bool;
+}
+
+(* shadow dual on the canonical scope: the block-list
+   shrunk text, text-method pool vs list-method pool *)
+let constpool_dual ~extra_roots (text : string)
+    (blocks : block_entry list) : constpool_dual_result =
+  let (shrunk, map) =
+    shrink_c_blocklist_map ~extra_roots text blocks
+  in
+  let by_text =
+    constpool_gen ~classify:(fun _ _ -> `Fine) shrunk
+  in
+  let by_list = constpool_c_blocklist ~map blocks shrunk in
+  let diff a b =
+    List.length (List.filter (fun x -> not (List.mem x b)) a)
+  in
+  { cpd_stats = by_list.cpr_stats;
+    cpd_cand_text_only =
+      diff by_text.cpr_candidates by_list.cpr_candidates;
+    cpd_cand_list_only =
+      diff by_list.cpr_candidates by_text.cpr_candidates;
+    cpd_pool_text_only =
+      diff by_text.cpr_pooled_lits by_list.cpr_pooled_lits;
+    cpd_pool_list_only =
+      diff by_list.cpr_pooled_lits by_text.cpr_pooled_lits;
+    cpd_repl_text_only =
+      diff by_text.cpr_replacements by_list.cpr_replacements;
+    cpd_repl_list_only =
+      diff by_list.cpr_replacements by_text.cpr_replacements;
+    cpd_byte_eq = by_text.cpr_output = by_list.cpr_output }
 
 let emit_c_opt ~shrink ~constpool (m : module_) : string =
   let (text, blocks) = emit_c_full_blocks m in
@@ -55103,10 +55268,32 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
   (match Sys.getenv_opt "SA_EMIT_C_BLOCKLIST_REPORT" with
    | Some path when path <> "" ->
        let dr = blocklist_dual ~extra_roots text blocks in
+       (* segment81: constpool shadow dual merged into
+          the report line; read-only, canonical scope
+          (block-list shrunk text) in every mode *)
+       let cp = constpool_dual ~extra_roots text blocks in
+       let st = cp.cpd_stats in
+       let json =
+         let base = dr.dr_json in
+         let stem =
+           if String.length base > 0
+              && base.[String.length base - 1] = '}'
+           then String.sub base 0 (String.length base - 1)
+           else base
+         in
+         Printf.sprintf
+           "%s,\"cp_candidates\":%d,\"cp_fine\":%d,            \"cp_coarse\":%d,\"cp_gap\":%d,\"cp_pooled\":%d,            \"cp_replacements\":%d,\"cp_retained\":%d,            \"cp_cand_text_only\":%d,\"cp_cand_list_only\":%d,            \"cp_pool_text_only\":%d,\"cp_pool_list_only\":%d,            \"cp_repl_text_only\":%d,\"cp_repl_list_only\":%d,            \"cp_byte_eq\":%b}"
+           stem st.cp_candidates st.cp_fine st.cp_coarse st.cp_gap
+           st.cp_pooled st.cp_replacements st.cp_retained
+           cp.cpd_cand_text_only cp.cpd_cand_list_only
+           cp.cpd_pool_text_only cp.cpd_pool_list_only
+           cp.cpd_repl_text_only cp.cpd_repl_list_only
+           cp.cpd_byte_eq
+       in
        let oc =
          open_out_gen [ Open_append; Open_creat; Open_text ] 0o644 path
        in
-       output_string oc dr.dr_json;
+       output_string oc json;
        output_char oc '\n';
        close_out oc
    | _ -> ());
