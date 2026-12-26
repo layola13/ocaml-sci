@@ -1670,7 +1670,18 @@ let probe_externs =
     "sa_std_ssh_server_bind_close";
     "sa_std_ssh_server_channel_accept";
     "sa_std_ssh_server_channel_exec";
-    "sa_std_ssh_server_session_close" ]
+    "sa_std_ssh_server_session_close";
+    (* oi1 (97341): ws client 8 + tls add_ca helpers live
+       in the probe block *)
+    "sa_std_ws_client_supported";
+    "sa_std_ws_client_connect";
+    "sa_std_ws_client_add_ca_file";
+    "sa_std_tls_client_add_ca_file";
+    "sa_std_ws_client_send_text";
+    "sa_std_ws_client_send_binary";
+    "sa_std_ws_client_ping";
+    "sa_std_ws_client_recv";
+    "sa_std_ws_client_close" ]
 
 (* E-class multipart names whose core definition needs the
    sa_cx_mp_*/sa_nh_* helper block *)
