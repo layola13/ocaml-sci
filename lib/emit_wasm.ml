@@ -6501,7 +6501,8 @@ let glue_filter_default_host (extern_names : string list)
         "fsFlushAuthorized"; "fsRestoreAuthorized";
         "fsRevokeAuthorized"; "fsClearAuthorized";
         "fsOpfsLoad"; "fsOpfsFlush"; "fsStorageEstimate";
-        "fsInstallAutoFlush"; "\000seed"]
+        "fsInstallAutoFlush"; "fsCheckExternal";
+        "fsReloadExternal"; "\000seed"]
      else [])
     @ (if need_http then ["httpSendAsync"; "prefetchHttp"] else [])
     @ (if need_ws then ["websocketSent"] else [])
@@ -6549,6 +6550,8 @@ let glue_filter_default_host (extern_names : string list)
                  || starts "    fsOpfs" line
                  || starts "    fsStorage" line
                  || starts "    fsInstallAutoFlush" line
+                 || starts "    fsCheckExternal" line
+                 || starts "    fsReloadExternal" line
                  || starts "    fsClear" line) && not need_auth)
         && not (starts "    websocketSent()" line && not need_ws)
         && not (starts "    httpServerResponses()" line
@@ -6575,7 +6578,9 @@ let glue_filter_default_host (extern_names : string list)
      "fsFlushAuthorized";
      "fsRestoreAuthorized"; "fsRevokeAuthorized";
      "fsClearAuthorized"; "fsOpfsLoad"; "fsOpfsFlush";
-     "fsStorageEstimate"; "fsInstallAutoFlush"] in
+     "fsStorageEstimate"; "fsInstallAutoFlush";
+     "authExternalScan"; "fsCheckExternal";
+     "fsReloadExternal"] in
   let lines, auth_chunk =
     if not need_auth then (lines, None)
     else begin
@@ -6618,7 +6623,8 @@ let glue_filter_default_host (extern_names : string list)
          "        \"fsRestoreAuthorized\", \"fsRevokeAuthorized\",";
          "        \"fsClearAuthorized\", \"fsOpfsLoad\",";
          "        \"fsOpfsFlush\", \"fsStorageEstimate\",";
-         "        \"fsInstallAutoFlush\"];";
+         "        \"fsInstallAutoFlush\", \"fsCheckExternal\",";
+         "        \"fsReloadExternal\"];";
          "      const prev = {};";
          "      for (const n of faces) prev[n] = ctx[n];";
          "      try {";
@@ -6643,7 +6649,8 @@ let glue_filter_default_host (extern_names : string list)
              "fsFlushAuthorized"; "fsRestoreAuthorized";
              "fsRevokeAuthorized"; "fsClearAuthorized";
              "fsOpfsLoad"; "fsOpfsFlush";
-             "fsStorageEstimate"; "fsInstallAutoFlush"] in
+             "fsStorageEstimate"; "fsInstallAutoFlush";
+             "fsCheckExternal"; "fsReloadExternal"] in
       let chunk_lines = ref [] in
       let stub_done = ref false in
       let rec extract in_host cur_auth acc = function
@@ -7565,8 +7572,10 @@ function saDefaultHost(ctx) {
       const e = new Error("sa-wasm: authorized flush " +
         "conflict: " + conflicts.map((c) => c.path + " (" +
           c.reason + ")").join(", ") +
-        "; nothing written -- re-authorize/restore to " +
-        "reload, or flush {force:true} to overwrite");
+        "; nothing written -- fsCheckExternal() to " +
+        "inspect, fsReloadExternal() to take the " +
+        "external version, or flush {force:true} to " +
+        "overwrite");
       e.conflicts = conflicts;
       throw e;
     }
@@ -7651,6 +7660,137 @@ function saDefaultHost(ctx) {
     flushed.deleted = deleted;
     flushed.created = createdPaths;
     return flushed;
+  };
+  // Cluster 37: external-change inspection + reload.
+  // Flush conflict (cluster 27) previously left only
+  // force-overwrite or re-authorize/restore -- and
+  // re-preload silently discards local dirty edits.
+  // fsCheckExternal scans authorized/OPFS handles
+  // (size/mtime vs base snapshot, same detection as
+  // flush) with no writes and no overlay mutation:
+  // conflicts = dirty+external, externalChanges =
+  // clean+external, missing = getFile failed,
+  // pendingDeletes, dirty = local-only edits.
+  // fsReloadExternal takes the external version into
+  // overlay+base: clean files reload freely; dirty or
+  // pending-delete files are refused (listed, local
+  // version kept) unless {discardDirty:true} -- the
+  // explicit user choice to drop local edits.  Missing
+  // external files are listed and never delete the
+  // overlay.  Over-cap reload candidates reject loud
+  // before anything is reloaded.  Arg: path string or
+  // {path, opfsOnly, discardDirty, maxFileBytes}.
+  const authExternalScan = async (options) => {
+    const only = options.path ? normPath(options.path)
+      : null;
+    if (options.path && !only)
+      throw new Error("sa-wasm: authorized path escapes " +
+        "root: " + options.path);
+    if (!authHandles.size && !authRoots.length)
+      throw new Error("sa-wasm: no authorized handles; " +
+        "call fsAuthorizeFile/fsAuthorizeDirectory, " +
+        "fsRestoreAuthorized or fsOpfsLoad first");
+    if (only && !authHandles.has(only))
+      throw new Error("sa-wasm: no authorized handles " +
+        "for " + only);
+    const opfsOnly = options.opfsOnly === true;
+    const rows = [];
+    for (const [norm, handle] of authHandles) {
+      if (only && norm !== only) continue;
+      if (opfsOnly && !opfsPaths.has(norm)) continue;
+      const cur = authOverlay.get(norm);
+      const base = authBase.get(norm);
+      const deleted = !cur || cur.deleted === true;
+      const dirty = !deleted && !cur.dir
+        && (!base || !bytesEqual(cur.bytes, base.bytes));
+      let file = null, missing = false, error = null;
+      try { file = await handle.getFile(); }
+      catch (e) {
+        missing = true;
+        error = String(e && e.message ? e.message : e);
+      }
+      const externalSize = file ? (file.size ?? null)
+        : null;
+      const external = missing || (!!base && !!file
+        && (externalSize !== base.size
+          || (base.lastModified !== null
+            && (file.lastModified ?? null)
+              !== base.lastModified)));
+      rows.push({ path: norm, handle, cur, base, dirty,
+        deleted, dir: !!(cur && cur.dir), external,
+        missing, error, externalSize,
+        localSize: cur && !cur.dir ? cur.bytes.length
+          : null,
+        baseSize: base ? base.size : null,
+        opfs: opfsPaths.has(norm) });
+    }
+    return rows;
+  };
+  ctx.fsCheckExternal = async (arg) => {
+    const options = typeof arg === "string"
+      ? { path: arg } : (arg || {});
+    const rows = await authExternalScan(options);
+    const view = (r) => ({ path: r.path, opfs: r.opfs,
+      dirty: r.dirty, deleted: r.deleted,
+      reason: r.missing ? "missing-external"
+        : "external-modified",
+      baseSize: r.baseSize, localSize: r.localSize,
+      externalSize: r.externalSize, error: r.error });
+    return {
+      checked: rows.length,
+      conflicts: rows.filter((r) => r.external
+        && (r.dirty || r.deleted)).map(view),
+      externalChanges: rows.filter((r) => r.external
+        && !r.dirty && !r.deleted && !r.missing)
+        .map(view),
+      missing: rows.filter((r) => r.missing).map(view),
+      pendingDeletes: rows.filter((r) => r.deleted)
+        .map((r) => r.path),
+      dirty: rows.filter((r) => r.dirty && !r.external)
+        .map((r) => r.path),
+    };
+  };
+  ctx.fsReloadExternal = async (arg) => {
+    const options = typeof arg === "string"
+      ? { path: arg } : (arg || {});
+    const caps = authCaps(options);
+    const rows = await authExternalScan(options);
+    const discard = options.discardDirty === true;
+    const plan = [], refused = [], missing = [];
+    for (const r of rows) {
+      if (r.missing) { missing.push(r.path); continue; }
+      if (!r.external || r.dir) continue;
+      if ((r.dirty || r.deleted) && !discard) {
+        refused.push({ path: r.path,
+          reason: r.deleted ? "pending-delete"
+            : "dirty-local" });
+        continue;
+      }
+      const limit = options.maxFileBytes
+        ?? (r.opfs ? 67108864 : caps.maxFileBytes);
+      if (r.externalSize !== null
+          && r.externalSize > limit)
+        throw new Error("sa-wasm: external file " + r.path
+          + " is " + r.externalSize + " bytes, over "
+          + "maxFileBytes " + limit
+          + "; nothing reloaded");
+      plan.push(r);
+    }
+    const reloaded = [];
+    for (const r of plan) {
+      const f = await r.handle.getFile();
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      authOverlay.set(r.path, { dir: false,
+        bytes: bytes.slice(), deleted: false });
+      authBase.set(r.path, { size: f.size ?? bytes.length,
+        lastModified: f.lastModified ?? null,
+        bytes: bytes.slice() });
+      if (storage) storage.removeItem(fsPrefix + r.path);
+      reloaded.push({ path: r.path, size: bytes.length,
+        discardedDirty: r.dirty || r.deleted });
+    }
+    return { reloaded, refused, missing,
+      checked: rows.length };
   };
   ctx.fsRestoreAuthorized = async (options = {}) => {
     if (!webMode())
@@ -9739,6 +9879,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsOpfsFlush(path) { if (!ctx.fsOpfsFlush) throw new Error("sa-wasm: fsOpfsFlush needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsOpfsFlush(path); },
     fsStorageEstimate(options) { if (!ctx.fsStorageEstimate) throw new Error("sa-wasm: fsStorageEstimate needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsStorageEstimate(options); },
     fsInstallAutoFlush(options) { if (!ctx.fsInstallAutoFlush) throw new Error("sa-wasm: fsInstallAutoFlush needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallAutoFlush(options); },
+    fsCheckExternal(options) { if (!ctx.fsCheckExternal) throw new Error("sa-wasm: fsCheckExternal needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCheckExternal(options); },
+    fsReloadExternal(options) { if (!ctx.fsReloadExternal) throw new Error("sa-wasm: fsReloadExternal needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReloadExternal(options); },
     websocketSent() { return ctx.websocketSent || []; },
     exitCode() { return ctx.exitCode ?? null; },
     memoryPages() {

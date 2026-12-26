@@ -3999,6 +3999,84 @@ L_NO:
      ^ "+d.opfs.dirty.length+','+af.dirty().total+','"
      ^ "+handle._get())")
     "0,1,notes/hello.txt,0,0,hello-v2!";
+  (* Cluster 37: external-change check + reload.  Dirty +
+     external is a conflict: check reports it without
+     mutation, reload refuses (local kept) until explicit
+     discardDirty; clean + external reloads freely. *)
+  check_glue "external check conflict reload discard"
+    auth_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const handle=mkFile('hello.txt','hello-web');"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'ext1',indexedDB:idb});"
+     ^ "await api.fsAuthorizeFile("
+     ^ "{picker:async()=>[handle],path:'notes/hello.txt'});"
+     ^ "api.instance.exports.write_v2();"
+     ^ "handle._setData('external!!');"
+     ^ "const chk=await api.fsCheckExternal();"
+     ^ "const c=chk.conflicts[0]||{};"
+     ^ "const ref=await api.fsReloadExternal();"
+     ^ "const extAfterRefuse=handle._get();"
+     ^ "const chk2=await api.fsCheckExternal();"
+     ^ "const dis=await api.fsReloadExternal("
+     ^ "{discardDirty:true});"
+     ^ "const chk3=await api.fsCheckExternal();"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "handle._setData('hello-web');"
+     ^ "const chk4=await api.fsCheckExternal();"
+     ^ "const free=await api.fsReloadExternal();"
+     ^ "console.log(chk.checked+','+chk.conflicts.length"
+     ^ "+','+c.path+','+c.reason+','+c.baseSize"
+     ^ "+','+c.localSize+','+c.externalSize"
+     ^ "+','+ref.refused.length+','+ref.refused[0].reason"
+     ^ "+','+ref.reloaded.length+','+extAfterRefuse"
+     ^ "+','+chk2.conflicts.length"
+     ^ "+','+dis.reloaded.length+','+dis.reloaded[0].size"
+     ^ "+','+dis.reloaded[0].discardedDirty"
+     ^ "+','+chk3.conflicts.length+','+chk3.dirty.length"
+     ^ "+','+fl.skippedClean.length"
+     ^ "+','+chk4.externalChanges.length"
+     ^ "+','+free.reloaded.length"
+     ^ "+','+free.reloaded[0].discardedDirty"
+     ^ "+','+api.instance.exports.read_it())")
+    "1,1,notes/hello.txt,external-modified,9,9,10,1,dirty-local,0,external!!,1,1,10,true,0,0,1,1,1,false,42";
+  check_glue "external opfs reload missing overcap"
+    webfs_src
+    (shim_js ^ fake_handle_js
+     ^ "const hello=mkFile('hello.txt','hello-XXX');"
+     ^ "const notes=mkDir('notes',[['hello.txt',hello]]);"
+     ^ "const root=mkDir('',[['notes',notes]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'ext2'});"
+     ^ "let e0='';try{await api.fsCheckExternal()}"
+     ^ "catch(e){e0=e.message}"
+     ^ "await api.fsOpfsLoad({opfsRoot:root});"
+     ^ "hello._setData('hello-web');"
+     ^ "const chk=await api.fsCheckExternal({opfsOnly:true});"
+     ^ "const rel=await api.fsReloadExternal({opfsOnly:true});"
+     ^ "const r1=api.instance.exports.read_it();"
+     ^ "const origGet=hello.getFile;"
+     ^ "hello.getFile=async()=>{throw new Error('gone')};"
+     ^ "const chk2=await api.fsCheckExternal({opfsOnly:true});"
+     ^ "const rel2=await api.fsReloadExternal("
+     ^ "{opfsOnly:true,discardDirty:true});"
+     ^ "const r2=api.instance.exports.read_it();"
+     ^ "hello.getFile=origGet;"
+     ^ "hello._setData('0123456789ABCDEF');"
+     ^ "let e1='';try{await api.fsReloadExternal("
+     ^ "{opfsOnly:true,maxFileBytes:4})}"
+     ^ "catch(e){e1=e.message}"
+     ^ "console.log(e0.includes('no authorized handles')"
+     ^ "+','+chk.externalChanges.length"
+     ^ "+','+chk.conflicts.length+','+rel.reloaded.length"
+     ^ "+','+r1+','+chk2.missing.length"
+     ^ "+','+chk2.missing[0].reason"
+     ^ "+','+rel2.missing.join('|')"
+     ^ "+','+rel2.reloaded.length+','+r2"
+     ^ "+','+e1.includes('nothing reloaded')"
+     ^ "+','+api.instance.exports.read_it()+','+store.size)")
+    "true,1,0,1,42,1,missing-external,notes/hello.txt,0,42,true,42,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
