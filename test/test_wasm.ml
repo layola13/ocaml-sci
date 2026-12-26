@@ -3648,8 +3648,79 @@ L_NO:
     return 0
 |} in
   report "glue slim e2e shape bytes recorded"
-    (String.length e2e_glue > 40000
-     && String.length e2e_glue < 65000)
+    (* cluster 31 segment reachability: 60497 -> ~39.8KB *)
+    (String.length e2e_glue > 30000
+     && String.length e2e_glue < 45000
+     && glue_has e2e_glue "authOverlay"
+     && glue_has e2e_glue "ctx.fsAuthorizeFile"
+     && glue_has e2e_glue "ctx.httpSendAsync"
+     && not (glue_has e2e_glue "wsConnect")
+     && not (glue_has e2e_glue "ssePost")
+     && not (glue_has e2e_glue "descriptorAlloc")
+     && not (glue_has e2e_glue "openEntry"))
     (Printf.sprintf "e2e glue %d bytes" (String.length e2e_glue));
+  (* Cluster 31: per-face segment probes.  Fetch-only keeps the
+     sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
+     fs-only keeps simulated+authorized fs, drops http/ws;
+     mmap-only no longer drags the authorized overlay in. *)
+  let g_fetch = glue_of {|
+@const URL = utf8:"http://example.test/x"
+@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> u32
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 64
+    lslot = stack_alloc 8
+    bo = ptr_add buf, 0
+    lo = ptr_add lslot, 0
+    fst = call @sa_http_fetch_bytes(&URL, 21, &bo, 64, &lo)
+    return fst
+|} in
+  report "glue slim fetch-only segments"
+    (glue_has g_fetch "function httpSend"
+     && glue_has g_fetch "ctx.httpSendAsync"
+     && not (glue_has g_fetch "authOverlay")
+     && not (glue_has g_fetch "wsConnect")
+     && not (glue_has g_fetch "ssePost")
+     && not (glue_has g_fetch "openEntry")
+     && not (glue_has g_fetch "descriptorAlloc")
+     && String.length g_fetch < 20000)
+    (Printf.sprintf "fetch glue %d bytes" (String.length g_fetch));
+  let g_fs = glue_of {|
+@const P = utf8:"notes/hello.txt"
+@const DATA = utf8:"hello-web"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&P, 15, &DATA, 9)
+    return st
+|} in
+  report "glue slim fs-only segments"
+    (glue_has g_fs "authOverlay"
+     && glue_has g_fs "ctx.fsAuthorizeFile"
+     && glue_has g_fs "ctx.webFsFiles"
+     && not (glue_has g_fs "wsConnect")
+     && not (glue_has g_fs "function httpSend")
+     && not (glue_has g_fs "descriptorAlloc")
+     && not (glue_has g_fs "openEntry")
+     && String.length g_fs < 45000)
+    (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
+  let g_mmap = glue_of {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 1048576, 3, 34, -1, 0)
+    u = call @munmap(p, 1048576)
+    return u
+|} in
+  report "glue slim mmap-only no authorized overlay"
+    (* mmap/munmap are builtin-runtime faces: no default host *)
+    (glue_has g_mmap "defaultHostExterns = []"
+     && not (glue_has g_mmap "saDefaultHost")
+     && not (glue_has g_mmap "authOverlay")
+     && not (glue_has g_mmap "fsAuthorizeFile")
+     && not (glue_has g_mmap "function httpSend")
+     && String.length g_mmap < 15000)
+    (Printf.sprintf "mmap glue %d bytes" (String.length g_mmap));
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
