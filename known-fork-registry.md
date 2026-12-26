@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=116
+counts: entries=23 candidates=0 tombstones=18 change_log=117
 layers: A=24 B=12 C=5
-registry_sha256: 38b69304290fb7f861cb6771db196b63272f1bb5a44947b5399a3c3533832eb2
+registry_sha256: 1affd853920ac0cee269078c93263e7140176eaf51f66de20b0cfe4f6ce02476
 
 ## entries
 
@@ -3620,6 +3620,16 @@ registry_sha256: 38b69304290fb7f861cb6771db196b63272f1bb5a44947b5399a3c3533832eb
   "note": "emit_c产物级shrink段(muse97687+用户2026-12-26令moonbit结论落地):probe导出根闭包未达占比hello39.61%/std37.68%/pure51.16%/vtable29.96%,opt-in shrink默认关(默认路径字节等价pin,build-c --shrink开)只剪未达static函数/全局/原型,根含main/SA_WEAK/SA_CORE_LINK/构造子/@export/无main全定义,hello58323->35049 std68127->42281 pure7062->3449,478语料C总量32383311->17623955(-45.58%,363例无一变大)且默认/shrink两扫类别逐项同match345/mismatch0/timeout10静默0未解释0,冷编cc中位hello170.5->160.8ms/std274.6->273.7/pure19.6->19.6噪声内中性偏小降不冒充收益,二进制基本同(cc本就DCE),pin shrink76 10名净增10 suite2290/0分段定版;entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log115->116;下一刀常量池去重(用户令序),再后need_out/registry细粒度门控登记",
   "ruling_relay": 97687,
   "segment": "shrink76-emit-c-shrink",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "-",
+  "note": "emit_c shrink默认开+常量池去重段(muse97813):刀一shrink默认开,逃生SA_EMIT_C_SHRINK=0/--shrink=0/--no-shrink,修##粘贴宏impl误剪与无分号wrapper块合并误剪及static定义生成宏wrapper块可剪(detach56177->17270);probe常量池重复占比小(语料宏池净省估3178/17623449=0.018%)判定正收益才入池;刀二常量池宏池去重默认开,逃生SA_EMIT_C_CONSTPOOL=0/--constpool=0/--no-constpool,与shrink逃生独立,预处理行/注释/前缀不替换,SA_CPOOL_碰撞整池跳过;两逃生同开十一形逐字节回段76默认关基线(语料C总量逃生32383311与段76默认总量同),默认开语料C总量17615524(-45.60%对逃生,363例无一变大),常量池实测净省3178(34例改善0例变差,单独pool_only净省4562),478默认开扫首扫match343/timeout12,差异2例29755ec96b/e1c00fe092串行复跑3次均match定版match345/mismatch0/timeout10静默0未解释0,二进制三边cc -O2:shrink使hello21608->21512/std26984->26896/detach16504->16232,常量池二进制增量0(cc本就合并字面量),冷编噪声内中性,RSS噪声内无差;pin shrink77 21名净增21 suite2311/0分段定版(A1872+B426+尾13,非full);entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log116->117;残差登记:预处理行字面量不池化,@const数组不去重(地址身份/registry基址语义存疑),数字字面量无池化形态",
+  "ruling_relay": 97813,
+  "segment": "shrink77-shrink-default-constpool",
   "type": "改"
 }
 ```
