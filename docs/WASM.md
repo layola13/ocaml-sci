@@ -445,6 +445,55 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   external-added-folded|Collide flushErr=
   delete-folded-sibling|collide both=true→移除后
   deleted=Collide lsKeys=0。
+- **lion/komodo 探针四项（cluster 42）**：①
+  `emptyAdoptionPossible` 生命周期：标记跨同 flush
+  后续中止保留，`dirty()` 每作用域
+  `emptyAdoptionPossible` 表可见，下一次**成功**
+  flush 结果 `result.emptyAdoptionPossible`（数组）
+  报告后清空——重试只见 skippedClean 也不丢归属
+  警告；中止错误带 `error.emptyAdoptionPossible`。
+  已建目录入 base 集，中止重试 `createdDirs` 只剩
+  未建部分收敛。② 排除名折叠匹配（NFC+小写：
+  `.GIT`/`Node_Modules` 同样排除，普通文件同名亦
+  排除）；`{allowPaths:[...]}` 路径 allowlist
+  （精确路径或目录前缀绕过排除，祖先目录仅为到达
+  allowlist 路径而遍历、其内非 allowlist 兄弟仍
+  排除，allowlist 目录本身整棵纳入）；枚举上限：
+  预载 `skipped` 默认上限 1000
+  （`{maxSkippedPaths}`，溢出计 `skippedTruncated`），
+  外部扫描回传 `excludedPaths` 路径清单默认上限
+  100（`{maxExcludedPaths}`，溢出计
+  `excludedTruncated`，`excluded` 计数仍全量）。
+  ③ 折叠对内容：`local-folded-duplicate` 冲突带
+  `localSize`/`collidesSize`/`contentsDiffer`；
+  覆盖范围扩到 dirty 预载文件之间（komodo 双
+  dirty：两边都改不同内容零写冲突，不再后写静默
+  覆盖先写）；删一侧前可用新面
+  `api.fsOverlayFiles()` 快照 overlay 字节恢复被删
+  侧（`webFsFiles` 仍不含 overlay，这是显式
+  opt-in 副本）；双折叠兄弟**都**待删时
+  `confirmDeletes` 不再误拦（精确名双删放行），
+  只删一侧仍 `delete-folded-sibling` 守卫。④
+  `resurrected` 中止保留：标记只在 flush 成功后
+  清空，中止错误 `error.resurrected` 带全量在域
+  标记，`dirty()`/重试结果不漏报；删-建循环
+  Set 去重单条；`dirty()` 新增 `attentionPaths`/
+  `attentionTotal`（全部表并集，含 resurrected 与
+  emptyAdoptionPossible）——只看 `total` 的消费方
+  在 total=0 时会漏报这两类标记，判干净须看
+  attention。面在懒 chunk（fsOverlayFiles 在主
+  glue）；实测同 e2e37 形 wasm 2610B 不变、主 glue
+  25923→**26478B**、chunk 51185→**56138B**；
+  test_wasm **223/223**（219 不退化 +4）；Chrome
+  159 真 OPFS main=42 files=node_modules/keep.txt|
+  keep.txt|collide.txt|Collide.txt（allowlist 载入）
+  skipped=node_modules/other.txt skippedTruncated=1
+  resurrected=keep.txt total=0 attention=1
+  conflict=local-folded-duplicate:true
+  snap=upper-content|lower
+  deleted=collide.txt|Collide.txt bothGone=true
+  excluded=3 excludedPaths=node_modules/other.txt
+  excludedTruncated=2 lsKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
