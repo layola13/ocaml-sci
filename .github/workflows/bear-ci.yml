@@ -51,8 +51,11 @@ jobs:
         # status differs. Stop it and verify the port is closed;
         # fail loudly here rather than skipping the probes.
         run: |
-          sudo systemctl stop ssh sshd 2>/dev/null || true
+          sudo systemctl stop ssh.socket ssh sshd 2>/dev/null || true
           sudo service ssh stop 2>/dev/null || true
+          sudo ss -tlnp | grep -E ':22 ' || true
+          sudo fuser -k 22/tcp 2>/dev/null || true
+          sleep 1
           if ss -tln | grep -qE '127\.0\.0\.1:22 |\[::1\]:22 |0\.0\.0\.0:22 |\[::\]:22 '; then
             echo "::error::port 22 still listening"; ss -tlnp || ss -tln; exit 1
           fi
