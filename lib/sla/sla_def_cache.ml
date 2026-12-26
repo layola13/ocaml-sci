@@ -5178,6 +5178,11 @@ let expanded_fingerprint ~root ~deps =
    [expand_source] lowering before any import source may
    enter the cache, whole fallback on any doubt. *)
 type textual_blocker =
+  | Target_conditional of string
+      (* face7: a dep carries [@target-begin] blocks; raw-text
+         concatenation/splice would keep both variants, while
+         expand_source materializes one -- refuse and let the
+         whole route compile it *)
   | Non_sla_import of string
   | Duplicate_import of string
   | Missing_dep of string
@@ -5203,6 +5208,13 @@ let textual_expansion_audit ~root ~deps =
   in
   let root_paths = import_paths root in
   let dep_paths = List.map fst deps in
+  if Sla_decl_target.contains_target_blocks root then
+    add (Target_conditional "<root>");
+  List.iter
+    (fun (p, src) ->
+       if Sla_decl_target.contains_target_blocks src then
+         add (Target_conditional p))
+    deps;
   (match import_eligibility root with
    | Refused_imports refused ->
        List.iter (fun p -> add (Non_sla_import p)) refused
@@ -6859,6 +6871,16 @@ let try_dep_splice ~cache_dir ~key ~root ~tdeps ~expand_prog :
      | _ -> ());
     None
   in
+  (* face7: raw dep text with [@target-begin] blocks splices
+     both variants; expand_source materializes one.  Refuse
+     and let the caller mint whole. *)
+  if
+    Sla_decl_target.contains_target_blocks root
+    || List.exists
+         (fun (_, c) -> Sla_decl_target.contains_target_blocks c)
+         tdeps
+  then refuse "target_conditional"
+  else
   try
     match load_graph_manifest ~cache_dir ~key with
     | None -> refuse "no_manifest"

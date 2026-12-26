@@ -12949,7 +12949,13 @@ let lookup_modelled_sla path =
    surface of every file reached; phase two parses each file
    seeded with that surface and splices declarations in at
    each import point, each canonical path merged once. *)
-let expand_source ~dir src : program =
+let expand_source ?(decl_target = Sla_decl_target.Native) ~dir src
+    : program =
+  (* Target-conditional declarations materialize per file,
+     root and every disk import alike, before tokenizing
+     (referee plugin_import_expand decl_target threading);
+     modelled surfaces are synthetic and carry no markers. *)
+  let src = Sla_decl_target.materialize decl_target src in
   seeded_span_counter := 0;
   (* Phase one: graph walk + surface union.  Step 74: the
      token stream of every file reached is kept for phase
@@ -12987,7 +12993,10 @@ let expand_source ~dir src : program =
            | Some file ->
                let key = canonical file in
                if not (Hashtbl.mem files key) then begin
-                 let fsrc = read_file file in
+                 let fsrc =
+                   Sla_decl_target.materialize decl_target
+                     (read_file file)
+                 in
                  Hashtbl.add files key (file, fsrc, []);
                  let ctoks =
                    walk ~dir:(Filename.dirname file) fsrc

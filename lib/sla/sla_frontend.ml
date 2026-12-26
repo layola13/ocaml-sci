@@ -1,19 +1,30 @@
 (* SLA frontend entry points: source -> SA text, and source ->
    verified SA module through the existing ocaml-sci pipeline. *)
 
-let compile_to_sa ?filename src =
+let compile_to_sa ?filename
+    ?(decl_target = Sla_decl_target.Native) src =
+  (* Target-conditional declarations reduce to this target's
+     variant before anything else sees the source (referee:
+     native everywhere except build-wasm).  Materializing the
+     root here means the defcache below only ever keys on
+     marker-free text; disk deps with markers are refused by
+     the defcache audit/splice guards and take [whole], where
+     expand_source materializes them.  A wasm32 compile never
+     touches the native-keyed defcache. *)
+  let src = Sla_decl_target.materialize decl_target src in
   let whole () =
     let prog =
       match filename with
       | Some f when f <> "<sla>" && f <> "<test>" ->
-          Sla_import.expand_source ~dir:(Filename.dirname f) src
+          Sla_import.expand_source ~decl_target
+            ~dir:(Filename.dirname f) src
       | _ ->
           (* In-memory source: still expand imports so modelled
              sa_std surfaces (sai externs, status.sla consts)
              resolve exactly as for a file; unmodelled imports
              keep their Import declaration for the lowering's
              resolved-surface check. *)
-          Sla_import.expand_source ~dir:"." src
+          Sla_import.expand_source ~decl_target ~dir:"." src
     in
     Sla_lower.lower_program prog
   in
@@ -35,6 +46,7 @@ let compile_to_sa ?filename src =
   match filename with
   | Some f
     when f <> "<sla>" && f <> "<test>"
+         && decl_target = Sla_decl_target.Native
          && Sla_def_cache.enabled_of_env () ->
       if Sla_def_cache.has_import src then
         fst

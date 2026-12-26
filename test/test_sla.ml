@@ -8141,7 +8141,105 @@ let test_bg_cli () =
        [ lintdir; "--max-lines"; "0" ] = 1);
   check "bg lint help succeeds"
     (Sla_cli.run_lint ~out:sink ~err:sink [ "--help" ] = 0);
-  close_out sink
+  close_out sink;
+  (* face7 decl-target materialization (referee
+     decl_materialize golden corpus shape): native everywhere
+     except build-wasm's wasm32, loud named errors, identity
+     without markers. *)
+  let decl_src =
+    "fn flags() -> i32 {\n// @target-begin\n// @target native\n\
+     \    return 16418;\n// @target wasm32\n    return 34;\n\
+     // @target-end\n}\nfn main() -> i32 { return flags(); }\n"
+  in
+  check "decl-target native selects native variant"
+    (bg_contains
+       (Sla_decl_target.materialize Sla_decl_target.Native decl_src)
+       "return 16418;"
+     && not
+          (bg_contains
+             (Sla_decl_target.materialize Sla_decl_target.Native
+                decl_src)
+             "return 34;"));
+  check "decl-target wasm32 selects wasm32 variant"
+    (bg_contains
+       (Sla_decl_target.materialize Sla_decl_target.Wasm32 decl_src)
+       "return 34;"
+     && not
+          (bg_contains
+             (Sla_decl_target.materialize Sla_decl_target.Wasm32
+                decl_src)
+             "16418"));
+  check "decl-target identity without markers"
+    (Sla_decl_target.materialize Sla_decl_target.Wasm32
+       "fn main() -> i32 { return 0; }\n"
+     = "fn main() -> i32 { return 0; }\n");
+  let decl_err name target src needle =
+    match
+      (try
+         ignore (Sla_decl_target.materialize target src);
+         `Ok
+       with Sla_error.Error (_, msg) -> `Err msg)
+    with
+    | `Err msg -> report name (bg_contains msg needle) msg
+    | `Ok -> report name false "materialized but error expected"
+  in
+  decl_err "decl-target missing variant rejected"
+    Sla_decl_target.Wasm32
+    "// @target-begin\n// @target native\nfn f() -> i32 { return 1; }\n\
+     // @target-end\n"
+    "MissingTargetVariant";
+  decl_err "decl-target duplicate variant rejected"
+    Sla_decl_target.Native
+    "// @target-begin\n// @target native\nfn f() -> i32 { return 1; }\n\
+     // @target native\nfn f() -> i32 { return 1; }\n\
+     // @target wasm32\nfn f() -> i32 { return 2; }\n// @target-end\n"
+    "DuplicateTargetVariant";
+  decl_err "decl-target unknown target rejected"
+    Sla_decl_target.Native
+    "// @target-begin\n// @target mips\nfn f() -> i32 { return 1; }\n\
+     // @target-end\n"
+    "UnknownTargetName";
+  decl_err "decl-target empty selected section rejected"
+    Sla_decl_target.Native
+    "// @target-begin\n// @target native\n// @target wasm32\n\
+     fn f() -> i32 { return 2; }\n// @target-end\n"
+    "EmptyTargetSection";
+  decl_err "decl-target stray end rejected" Sla_decl_target.Native
+    "// @target-end\n" "EndWithoutTargetBlock";
+  decl_err "decl-target unterminated rejected"
+    Sla_decl_target.Native
+    "// @target-begin\n// @target native\nfn f() -> i32 { return 1; }\n"
+    "UnterminatedTargetBlock";
+  decl_err "decl-target nested rejected" Sla_decl_target.Native
+    "// @target-begin\n// @target-begin\n// @target native\n\
+     fn f() -> i32 { return 1; }\n// @target-end\n"
+    "NestedTargetBlock";
+  decl_err "decl-target content outside section rejected"
+    Sla_decl_target.Native
+    "// @target-begin\nfn f() -> i32 { return 1; }\n\
+     // @target native\nfn f() -> i32 { return 1; }\n\
+     // @target wasm32\nfn f() -> i32 { return 2; }\n// @target-end\n"
+    "ContentOutsideTargetSection";
+  (* End to end: native compile runs the native variant, JS/C
+     emit it, WASM emits the wasm32 variant. *)
+  let (code, _) = Sla_frontend.run_main decl_src in
+  check "decl-target native run exit is native variant"
+    (code = 16418 mod 256 || code = 16418);
+  check "decl-target js emits native variant"
+    (bg_contains
+       (Sla_cli.emit_js ~filename:"<test>" ~format:`Esm decl_src)
+       "16418");
+  check "decl-target c emits native variant"
+    (bg_contains (Sla_cli.emit_c ~filename:"<test>" decl_src) "16418");
+  let decl_wasm = Sla_cli.emit_wasm ~filename:"<test>" decl_src in
+  check "decl-target wasm emits wasm32 variant"
+    (String.length decl_wasm > 8
+     && String.sub decl_wasm 0 4 = "\x00asm"
+     && not (bg_contains decl_wasm "\x12\x40")
+     (* 16418 as LEB128 would be 0x92 0x80 0x01; the wasm32
+        variant returns 34, so the native constant's bytes
+        must be absent *)
+     && not (bg_contains decl_wasm "\x92\x80\x01"))
 (* BH sublanguage/shader/comptime (referee J-1): registration
    is load-bearing, shader declarations check alongside SLA
    code and lower to no SA, named diagnostics match the

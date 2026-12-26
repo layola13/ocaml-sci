@@ -26,7 +26,15 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 23 (* face5 zig-copy (2026-12-26): @check_hook (J-5) decl + macro_param_audit and @derive case-insensitive aliases / neutral annotations change the accept/reject surface; epoch 22 was C14c double-free fix:
+let cache_epoch = 24 (* face7 decl-target materialization
+   (2026-12-26, rebased over face5): [@target-begin] blocks
+   now reduce to the native variant (wasm32 for build-wasm)
+   before parsing, in root and disk imports; accept/reject
+   surface and emitted SA change for marker files, and
+   defcache textual/splice routes refuse marker graphs, so
+   older entries must not false-hit; epoch 23 was face5
+   zig-copy (@check_hook J-5 + @derive spellings); epoch 22
+   was the C14c double-free fix:
    Vec assignment clears the destination buffer word after
    the overwrite release so [vec_copy_into] does not free
    the old root a second time; epoch 21 was cold30: copy_aggregate

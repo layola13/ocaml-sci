@@ -11,10 +11,14 @@
    values, fixed arrays and plain structs (JS/C), functions and
    impl methods, if/while/for/break/continue, switch, casts,
    [println]/[print] with [{}] placeholders, [len], [str_eq],
-   [panic].  Every program is first run through the full native
-   frontend ([Sla_frontend.compile_to_sa]) so type/semantic
-   errors are the native ones; anything outside the subset then
-   raises [Unsupported] loudly -- never a silent miscompile.
+   [panic].  Target-conditional declarations ([@target-begin]
+   blocks) materialize first: wasm32 for build-wasm, native
+   for build-js/build-c (face7, referee decl_materialize).
+   Every program is then run through the full frontend
+   ([Sla_frontend.compile_to_sa]) on that variant so
+   type/semantic errors are the frontend's; anything outside
+   the subset then raises [Unsupported] loudly -- never a
+   silent miscompile.
    Generics, enums/match, Vec/Map/Set, closures, borrows, async,
    externs and @import-ed bodies are outside the subset (the
    imported/macro call is rejected by name).  [unsafe { ... }] is
@@ -2442,9 +2446,17 @@ and wasm_stmt st env stmt =
 (* ================= top-level emitters ================= *)
 
 let prepare target filename src =
-  (* Native validation first: semantic errors are the native
-     frontend's, subset rejections come after. *)
-  ignore (Sla_frontend.compile_to_sa ~filename src);
+  (* Target-conditional declarations materialize to wasm32
+     for build-wasm and native for build-js/build-c, exactly
+     the referee's compile options; validation then runs the
+     frontend on that variant, subset rejections after. *)
+  let decl_target =
+    match target with
+    | Wasm -> Sla_decl_target.Wasm32
+    | Js _ | C -> Sla_decl_target.Native
+  in
+  let src = Sla_decl_target.materialize decl_target src in
+  ignore (Sla_frontend.compile_to_sa ~filename ~decl_target src);
   let prog = Sla_parser.parse_source src in
   let ctx = build_ctx target prog in
   List.iter (check_func_signature ctx) (emitted_funcs ctx);
