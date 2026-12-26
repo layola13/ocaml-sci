@@ -26,7 +26,12 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 18 (* cold26 dispatch sort (2026-12-26): the
+let cache_epoch = 19 (* RefCell sync (2026-12-26): BEAR
+   84cfc5912 + 3f4637f0 dynamic-index borrow aliasing and
+   inline RefCell borrow conflicts / deref writeback change
+   accept/reject surface and emitted SA shape for deref
+   cases, so older entries must not false-hit; epoch 18 was
+   cold26 dispatch sort: the
    [sla build] Exe fork pool now dispatches units largest-first
    (same entry-bytes key as the build-sla/build-asm batches;
    results re-sorted by original index, so link order and
