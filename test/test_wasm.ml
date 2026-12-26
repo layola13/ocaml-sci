@@ -51,6 +51,16 @@ let check_run name src js want =
         report name (status = Unix.WEXITED 0 && out = want)
           (Printf.sprintf "out=%S want=%S" out want)
 
+let check_trap name src js =
+  match
+    (try Ok (Emit_wasm.emit_wasm (Flattener.parse_string src))
+     with e -> Error (Printexc.to_string e))
+  with
+  | Error msg -> report name false ("emit: " ^ msg)
+  | Ok wasm ->
+      let status, _ = run_node wasm js in
+      report name (status <> Unix.WEXITED 0) "no trap"
+
 let check_err name src =
   match
     (try ignore (Emit_wasm.emit_wasm (Flattener.parse_string src)); `Ok
@@ -81,7 +91,101 @@ let () =
   check_err "extern call loud"
     ("@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
      ^ "@main() -> i32:\nL_ENTRY:\n    call @sa_print_bytes(0, 0)\n    return 0\n");
-  check_err "alloc loud (cluster 2)"
-    "@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n    return 0\n";
+  (* cluster 2: linear memory.  Word = i64 (tagged int
+     unchanged); ptr = i64 register holding a zero-extended
+     i32 linear-memory offset; null = 0; heap bump from 1024,
+     8-aligned, zero-filled, grows on demand. *)
+  check_run "alloc/store/load i64"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 16\n"
+     ^ "    store p+0, 42 as i64\n    store p+8, 7 as i64\n"
+     ^ "    a = load p+0 as i64\n    b = load p+8 as i64\n"
+     ^ "    s = add a, b\n    return s\n")
+    "console.log(e.f().toString())" "49";
+  check_run "alloc zero-filled + distinct"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n    q = alloc 8\n"
+     ^ "    store p+0, 5 as i64\n    a = load q+0 as i64\n"
+     ^ "    d = sub q, p\n    s = add a, d\n    return s\n")
+    "console.log(e.f().toString())" "8";
+  check_run "widths sign/zero extend"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, -1 as i8\n    a = load p+0 as i8\n"
+     ^ "    b = load p+0 as u8\n    s = add a, b\n    return s\n")
+    "console.log(e.f().toString())" "254";
+  check_run "ptr store/load + ptr_add"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 16\n    q = alloc 8\n"
+     ^ "    store q+0, 99 as i64\n    store p+0, q as ptr\n"
+     ^ "    r = load p+0 as ptr\n    v = load r+0 as i64\n"
+     ^ "    p2 = ptr_add p, 8\n    store p2+0, 1 as i64\n"
+     ^ "    w = load p+8 as i64\n    s = add v, w\n    return s\n")
+    "console.log(e.f().toString())" "100";
+  check_run "memset/memcpy"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 16\n    q = alloc 16\n"
+     ^ "    memset p, 65, 4\n    memcpy q, p, 4\n"
+     ^ "    a = load q+3 as u8\n    return a\n")
+    "console.log(e.f().toString())" "65";
+  check_run "grow past one page"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 200000\n"
+     ^ "    q = ptr_add p, 199992\n    store q+0, 1234 as i64\n"
+     ^ "    v = load q+0 as i64\n    return v\n")
+    "console.log(e.f().toString())" "1234";
+  check_trap "ptr_add negative traps"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    q = ptr_add p, -4096\n    return q\n")
+    "e.f()";
+  check_trap "ptr_add huge traps"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    q = ptr_add p, 5000000000\n    return q\n")
+    "e.f()";
+  check_trap "huge alloc traps"
+    "@f() -> i64:\nL_ENTRY:\n    p = alloc 5000000000\n    return p\n"
+    "e.f()";
+  check_trap "memcpy overflow traps"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 16\n    q = alloc 16\n"
+     ^ "    memcpy q, p, 5000000000\n    return 0\n")
+    "e.f()";
+  check_run "bool/char extension"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, 1 as i1\n    a = load p+0 as i1\n"
+     ^ "    store p+1, 128 as u8\n    b = load p+1 as u8\n"
+     ^ "    store p+2, 255 as u8\n    c = load p+2 as i8\n"
+     ^ "    s = add a, b\n    t = add s, c\n    return t\n")
+    "console.log(e.f().toString())" "128";
+  check_run "bump pages reading (release debt)"
+    (let buf = Buffer.create 4096 in
+     Buffer.add_string buf "@f() -> i64:\nL_ENTRY:\n";
+     for i = 0 to 49 do
+       Buffer.add_string buf
+         (Printf.sprintf "    p%d = alloc 4096\n    !p%d\n" i i)
+     done;
+     Buffer.add_string buf "    return 0\n";
+     Buffer.contents buf)
+    "e.f();console.log(e.memory.buffer.byteLength)" "262144";
+  (* browser caliber (BEAR six nails): no WASI assumed,
+     memory exported as "memory", non-shared; JS glue only
+     marshals.  Verified via Node V8 WebAssembly +
+     instantiateStreaming(Response) as browser-equivalent
+     instantiation; real-browser engine run still owed and
+     disclosed.  Grow invalidates buffer: glue re-acquires. *)
+  check_run "browser streaming+grow buffer reacquire"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 200000\n"
+     ^ "    store p+0, 77 as i64\n    v = load p+0 as i64\n"
+     ^ "    return v\n")
+    ("const before=e.memory.buffer.byteLength;"
+     ^ "const r=e.f();const after=e.memory.buffer.byteLength;"
+     ^ "const view=new DataView(e.memory.buffer);"
+     ^ "console.log(before+','+after+','+r.toString()+','"
+     ^ "+view.getBigInt64(1024,true).toString())")
+    "65536,262144,77,77";
+  check_run "bigint untag large"
+    ("@f(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n"
+     ^ "    return s\n")
+    "console.log(((e.f(9007199254740993n*2n+1n)-1n)/2n).toString())"
+    "9007199254740993";
+  check_err "load f64 loud"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    v = load p+0 as f64\n    return 0\n");
+  check_err "atomic loud"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    v = atomic_load p+0 as i64 seq_cst\n    return v\n");
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

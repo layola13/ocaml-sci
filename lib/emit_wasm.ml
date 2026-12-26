@@ -1,12 +1,16 @@
 (* SA -> WebAssembly backend (Sunny, 2026-12-26; user order
    overrides the ASM-only scope note in AGENTS.md).
-   Cluster 1: defined functions over integer scalars
-   (i32/i64 params, locals, binary/unary integer ops,
-   direct calls between defined functions, return), exported
-   by name, run under Node WebAssembly.  Anything outside the
-   cluster fails loudly with Emit_error; no silent fallback.
-   Next clusters: linear memory, then extern capability
-   imports (host/runtime/WASI surface is xiaohuoche's). *)
+   Cluster 1: integer scalars.  Cluster 2: linear memory
+   (wasm32 only, no WasmGC/JS-string per BEAR ruling).
+   Memory layout: 0..1024 null guard + reserved static area
+   (no statics yet, heap never overlaps it), heap bump from
+   1024, 8-aligned, zero-filled, memory.grow on demand.
+   Word = i64 (tagged int unchanged); ptr = i64 register
+   holding a zero-extended i32 linear offset; null = 0.
+   Bounds violations trap, never wrap.  Release is a no-op
+   (bump never reclaims; page-growth debt disclosed).
+   Anything outside the clusters fails loudly.  Next:
+   extern capability imports, then shrink (A/B gated). *)
 
 open Syntax
 
@@ -89,6 +93,21 @@ let binop_byte w = function
   | Op_sge -> if w = I32 then 0x4e else 0x59
   | Op_uge -> if w = I32 then 0x4f else 0x5a
   | op -> err ("op " ^ op_kind_name op ^ " outside wasm cluster 1")
+
+let load_op = function
+  | Sa_types.I8 -> Some (0x2c, true) | Sa_types.I1 | Sa_types.U8 -> Some (0x2d, false)
+  | Sa_types.I16 -> Some (0x2e, true) | Sa_types.U16 -> Some (0x2f, false)
+  | Sa_types.I32 -> Some (0x28, true) | Sa_types.U32 -> Some (0x28, false)
+  | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr | Sa_types.Blob_handle ->
+      Some (0x29, true)
+  | _ -> None
+
+let store_op = function
+  | Sa_types.I1 | Sa_types.I8 | Sa_types.U8 -> Some 0x3a
+  | Sa_types.I16 | Sa_types.U16 -> Some 0x3b
+  | Sa_types.I32 | Sa_types.U32 -> Some 0x36
+  | Sa_types.I64 | Sa_types.U64 | Sa_types.Ptr | Sa_types.Blob_handle -> Some 0x37
+  | _ -> None
 
 let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     (index_of : (string, int) Hashtbl.t) (sg : func_sig) : Buffer.t =
@@ -214,6 +233,110 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
          | None, Sa_types.Void -> ()
          | _ -> err ("return shape mismatch in " ^ sg.fname));
         Buffer.add_char body '\x0f'
+    | Alloc { dst; size; _ } ->
+        let sz = declare "$alloc_sz" I64 in
+        let nw = declare "$alloc_new" I64 in
+        let pt = declare "$alloc_ptr" I32 in
+        let di = declare dst I64 in
+        let b c = Buffer.add_char body (Char.chr c) in
+        let lg i = b 0x20; uleb body i in
+        let ls i = b 0x21; uleb body i in
+        let imm64 v = b 0x42; sleb64 body v in
+        let trap_if () = b 0x04; b 0x40; b 0x00; b 0x0b in
+        b 0x23; uleb body 0; ls pt;
+        emit_value I64 size; ls sz;
+        lg sz; imm64 0L; b 0x53; trap_if ();
+        (* new = heap + align8(size), i64 checked vs i32 space *)
+        lg pt; b 0xad; lg sz; imm64 7L; b 0x7c;
+        imm64 (-8L); b 0x83; b 0x7c; ls nw;
+        lg nw; imm64 4294967296L; b 0x55; trap_if ();
+        (* grow if new > memory.size * 65536 *)
+        lg nw; b 0x3f; b 0x00; b 0xad; imm64 65536L; b 0x7e; b 0x55;
+        b 0x04; b 0x40;
+        lg nw; b 0x3f; b 0x00; b 0xad; imm64 65536L; b 0x7e; b 0x7d;
+        imm64 65535L; b 0x7c; imm64 65536L; b 0x80; b 0xa7;
+        b 0x40; b 0x00; b 0x41; sleb64 body (-1L); b 0x46; trap_if ();
+        b 0x0b;
+        lg nw; b 0xa7; b 0x24; uleb body 0;
+        lg pt; b 0xad; ls di
+    | Load { dst; base; offset; ty; _ } ->
+        (match load_op ty with
+         | None -> err ("load type " ^ Sa_types.prim_type_name ty
+                        ^ " outside wasm cluster 2")
+         | Some (op, signed) ->
+             if offset < 0L || offset > 4294967295L then
+               err "load offset out of i32 range";
+             let di = declare dst I64 in
+             emit_value I64 (Reg base);
+             Buffer.add_char body '\xa7';
+             Buffer.add_char body (Char.chr op);
+             uleb body 0; uleb body (Int64.to_int offset);
+             if op <> 0x29 then
+               Buffer.add_char body (if signed then '\xac' else '\xad');
+             Buffer.add_char body '\x21'; uleb body di)
+    | Store { base; offset; value; ty; _ } ->
+        let ty = match ty with Some t -> t
+          | None -> if value_width value = I64 then Sa_types.I64 else Sa_types.I32 in
+        (match store_op ty with
+         | None -> err ("store type " ^ Sa_types.prim_type_name ty
+                        ^ " outside wasm cluster 2")
+         | Some op ->
+             if offset < 0L || offset > 4294967295L then
+               err "store offset out of i32 range";
+             emit_value I64 (Reg base);
+             Buffer.add_char body '\xa7';
+             if op = 0x37 then emit_value I64 value
+             else begin
+               emit_value (value_width value) value;
+               if value_width value = I64 then Buffer.add_char body '\xa7'
+             end;
+             Buffer.add_char body (Char.chr op);
+             uleb body 0; uleb body (Int64.to_int offset))
+    | Ptr_add { dst; base; off } ->
+        let di = declare dst I64 in
+        let tmp = declare "$ptr_tmp" I64 in
+        let b c = Buffer.add_char body (Char.chr c) in
+        emit_value I64 (Reg base); emit_value I64 off; b 0x7c;
+        b 0x21; uleb body tmp;
+        b 0x20; uleb body tmp; b 0x42; sleb64 body 0L; b 0x53;
+        b 0x04; b 0x40; b 0x00; b 0x0b;
+        b 0x20; uleb body tmp; b 0x42; sleb64 body 4294967295L; b 0x55;
+        b 0x04; b 0x40; b 0x00; b 0x0b;
+        b 0x20; uleb body tmp; b 0x21; uleb body di
+    | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+        let b c = Buffer.add_char body (Char.chr c) in
+        let chk v =
+          let tmp = declare "$mem_tmp" I64 in
+          emit_value I64 v; b 0x21; uleb body tmp;
+          b 0x20; uleb body tmp; b 0x42; sleb64 body 0L; b 0x53;
+          b 0x04; b 0x40; b 0x00; b 0x0b;
+          emit_value I64 n; b 0x20; uleb body tmp; b 0x7c;
+          b 0x42; sleb64 body 4294967296L; b 0x55;
+          b 0x04; b 0x40; b 0x00; b 0x0b
+        in
+        chk dst; chk src;
+        emit_value I64 dst; b 0xa7;
+        emit_value I64 src; b 0xa7;
+        emit_value I64 n; b 0xa7;
+        b 0xfc; uleb body 10; b 0x00; b 0x00
+    | Memset { dst; val_byte; n } ->
+        let b c = Buffer.add_char body (Char.chr c) in
+        let tmp = declare "$mem_tmp" I64 in
+        emit_value I64 dst; b 0x21; uleb body tmp;
+        b 0x20; uleb body tmp; b 0x42; sleb64 body 0L; b 0x53;
+        b 0x04; b 0x40; b 0x00; b 0x0b;
+        emit_value I64 n; b 0x20; uleb body tmp; b 0x7c;
+        b 0x42; sleb64 body 4294967296L; b 0x55;
+        b 0x04; b 0x40; b 0x00; b 0x0b;
+        b 0x20; uleb body tmp; b 0xa7;
+        emit_value I64 val_byte; b 0xa7;
+        emit_value I64 n; b 0xa7;
+        b 0xfc; uleb body 11; b 0x00
+    | Borrow { dst; src; _ } | Raw_cast { dst; src }
+    | Assume_safe { dst; src } ->
+        let di = declare dst I64 in
+        emit_value I64 (Reg src);
+        Buffer.add_char body '\x21'; uleb body di
     | Release _ | Move_inst _ -> ()
     | other ->
         err ("instruction " ^ inst_kind_name (kind_tag other)
@@ -269,11 +392,26 @@ let emit_wasm (m : module_) : string =
   let sec = Buffer.create 64 in
   vec sec func_type_idxs (fun buf i -> uleb buf i);
   section out 3 sec;
+  let sec = Buffer.create 16 in
+  vec sec [ () ] (fun buf () ->
+      Buffer.add_char buf '\x00'; uleb buf 1);
+  section out 5 sec;
+  let sec = Buffer.create 16 in
+  vec sec [ () ] (fun buf () ->
+      Buffer.add_char buf '\x7f'; Buffer.add_char buf '\x01';
+      Buffer.add_char buf '\x41'; sleb64 buf 1024L;
+      Buffer.add_char buf '\x0b');
+  section out 6 sec;
   let sec = Buffer.create 64 in
-  vec sec defined (fun buf sg ->
-      name buf sg.fname; Buffer.add_char buf '\x00';
-      uleb buf (Hashtbl.find index_of sg.fname));
+  uleb sec (List.length defined + 1);
+  name sec "memory"; Buffer.add_char sec '\x02'; uleb sec 0;
+  List.iter (fun sg ->
+      name sec sg.fname; Buffer.add_char sec '\x00';
+      uleb sec (Hashtbl.find index_of sg.fname)) defined;
   section out 7 sec;
+  let sec = Buffer.create 8 in
+  uleb sec 0;
+  section out 12 sec;
   let sec = Buffer.create 256 in
   vec sec bodies (fun buf b -> uleb buf (Buffer.length b); Buffer.add_buffer buf b);
   section out 10 sec;
