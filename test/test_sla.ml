@@ -4465,6 +4465,34 @@ let test_unit19 () =
      if len(b.xs) != 2 { return 2; }; \
      if b.xs[1] != 6 { return 3; }; return 7; }"
     7;
+  expect_run "fixed array indexed owned field copy inside loop"
+    "struct LoopRow { data: Vec<i32> } \
+     struct LoopCopy { data: Vec<i32> } \
+     fn take(v: Vec<i32>) -> u64 { return len(v); } \
+     fn main() -> i32 { \
+     let a: Vec<i32> = Vec::new(); a.push(10); \
+     let b: Vec<i32> = Vec::new(); b.push(20); \
+     let rows = [LoopRow { data: a }, LoopRow { data: b }]; \
+     let i: i64 = 0; while i < 2 { \
+     let copy = LoopCopy { data: rows[i].data }; \
+     if take(copy.data) != 1 { return 1; }; \
+     if take(rows[i].data) != 1 { return 1; }; \
+     i = i + 1; }; \
+     if len(rows[0].data) != 1 { return 2; }; \
+     if len(rows[1].data) != 1 { return 3; }; return 7; }"
+    7;
+  expect_sla_error "reject vec indexed field move across loop"
+    "struct LoopRow { data: Vec<i32> } \
+     fn take(v: Vec<i32>) -> u64 { return len(v); } \
+     fn main() -> i32 { let rows: Vec<LoopRow> = Vec::new(); \
+     let a: Vec<i32> = Vec::new(); a.push(10); \
+     rows.push(LoopRow { data: a }); \
+     let b: Vec<i32> = Vec::new(); b.push(20); \
+     rows.push(LoopRow { data: b }); \
+     let i: i64 = 0; while i < 2 { \
+     if take(rows[i].data) != 1 { return 1; }; \
+     i = i + 1; }; return 0; }"
+    "LoopConditionalConsume";
   expect_run "vec param by value across loop stays live"
     "fn eq2(left: Vec<i32>, right: Vec<i32>) -> bool { \
      if len(left) != len(right) { return false; }; \

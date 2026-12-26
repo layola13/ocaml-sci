@@ -26,7 +26,10 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 19 (* RefCell sync (2026-12-26): BEAR
+let cache_epoch = 20 (* corpus-ownership merge (2026-12-26):
+   fixed-array indexed aggregate field copy no longer marks the
+   source element moved (3ee42789), changing accept/reject
+   surface; epoch 19 was RefCell sync: BEAR
    84cfc5912 + 3f4637f0 dynamic-index borrow aliasing and
    inline RefCell borrow conflicts / deref writeback change
    accept/reject surface and emitted SA shape for deref
