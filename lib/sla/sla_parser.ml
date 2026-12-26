@@ -1388,20 +1388,20 @@ and parse_primary st =
       { edesc = Closure (params, body); espan = sp }
   | Sla_lexer.Keyword "if" -> parse_if st
   | Sla_lexer.Keyword "unsafe" ->
-      (* [unsafe { ... }] is transparent in this subset (unit
-         21 S1c2): the block's tail value is the expression's
-         value; statement sequences ride an [if true] block
-         expression. *)
+      (* Preserve the safety scope through monomorphization and lowering. *)
       advance st;
       let b = parse_block st in
-      (match (b.stmts, b.tail) with
-       | [], Some e -> e
-       | [], None -> { edesc = Bool_lit true; espan = sp }
-       | _ ->
-           { edesc =
-               If_expr
-                 ( { edesc = Bool_lit true; espan = sp }, b, None );
-             espan = sp })
+      let body =
+        match (b.stmts, b.tail) with
+        | [], Some e -> e
+        | [], None -> { edesc = Bool_lit true; espan = sp }
+        | _ ->
+            { edesc =
+                If_expr
+                  ( { edesc = Bool_lit true; espan = sp }, b, None );
+              espan = sp }
+      in
+      { edesc = Call (unsafe_block_intrinsic, [ body ]); espan = sp }
   | Sla_lexer.Keyword "match" -> parse_match st
   | Sla_lexer.Keyword "switch" -> parse_switch st
   | Sla_lexer.Template_start -> parse_template st

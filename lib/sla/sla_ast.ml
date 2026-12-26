@@ -147,6 +147,9 @@ type binop =
 
 type unop = Neg | Not | Bit_not
 
+(* Parser-only marker preserved through generic AST rewrites.  Its NUL prefix
+   cannot be written by SLA source, so it cannot be forged by user code. *)
+let unsafe_block_intrinsic = "\000sla_unsafe_block"
 type expr = { edesc : expr_desc; espan : Sla_error.span }
 
 and expr_desc =

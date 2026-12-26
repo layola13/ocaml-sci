@@ -594,9 +594,12 @@ let rec gen_hash g ty a : stmt list * expr =
           (Cast
              ( expr g
                  (Call
-                    ( "PTR_BYTE_AT",
-                      [ expr g (Call ("STR_PTR", [ ident g s ]));
-                        ident g i ] )),
+                    ( unsafe_block_intrinsic,
+                      [ expr g
+                          (Call
+                             ( "PTR_BYTE_AT",
+                               [ expr g (Call ("STR_PTR", [ ident g s ]));
+                                 ident g i ] )) ] )),
                Prim Sa_types.I64 ))
       in
       let body =

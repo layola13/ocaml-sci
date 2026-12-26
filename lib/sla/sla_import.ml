@@ -1722,8 +1722,8 @@ let modelled_sa : (string * modelled_sa_entry) list =
         [ "macro PTR_COPY_BYTES(dst, src, byte_count) { \
              let __pcb_i: u64 = 0; \
              while __pcb_i < byte_count { \
-               PTR_BYTE_PUT(dst, __pcb_i, \
-                            PTR_BYTE_AT(src, __pcb_i)); \
+               unsafe { PTR_BYTE_PUT(dst, __pcb_i, \
+                            PTR_BYTE_AT(src, __pcb_i)); }; \
                __pcb_i = __pcb_i + 1; } }" ] );
     (* The Vec macro surface the app bodies reach is
        [VEC_AS_SLICE], a lowering builtin (the slice-view
@@ -1744,9 +1744,9 @@ let modelled_sa_suffixes : (string * modelled_sa_entry) list =
   [ ( "imported_assigned_output_macros.sa",
       sa_entry
         [ "macro SLA_IMPORTED_ASSIGNED_PTR_NEW(out_p: ptr, v) { \
-             out_p = RAW_ALLOC(8); PTR_WRITE_U64(out_p, v); }";
+             out_p = RAW_ALLOC(8); unsafe { PTR_WRITE_U64(out_p, v); }; }";
           "macro SLA_IMPORTED_ASSIGNED_PTR_GET(out_v: u64, p) { \
-             out_v = PTR_READ_U64(p); }";
+             out_v = unsafe { PTR_READ_U64(p) }; }";
           "macro SLA_IMPORTED_ASSIGNED_U64_STEP(out_db: u64, v) { \
              let __step_t = v + 7; out_db = __step_t; }";
           "macro SLA_IMPORTED_ASSIGNED_U64_PAIR(out_status: u64, out_db: u64, v) { \
@@ -1765,13 +1765,13 @@ let modelled_sa_suffixes : (string * modelled_sa_entry) list =
     ( "pkgjson/ptr_helpers.sa",
       sa_entry
         [ "macro SLA_BYTE_AT(out_byte: u8, base, offset) { \
-             out_byte = PTR_BYTE_AT(base, offset); }";
+             out_byte = unsafe { PTR_BYTE_AT(base, offset) }; }";
           "macro SLA_PTR_ADD(out_ptr: ptr, base, offset) { \
              out_ptr = PTR_BYTE_ADD(base, offset); }";
           "macro SLA_BUF_ALLOC(out_ptr: ptr, size) { \
              out_ptr = RAW_ALLOC(size); }";
           "macro SLA_BYTE_PUT(base, offset, value) { \
-             PTR_BYTE_PUT(base, offset, value); }" ] );
+             unsafe { PTR_BYTE_PUT(base, offset, value); }; }" ] );
     ( "pkgjson/fs_helpers.sa",
       sa_entry ~sa_deps:[ "sa_std/fs.sa" ]
         [ "macro SLA_FS_EXISTS(out_exists: i32, path, path_len) { \
@@ -4073,7 +4073,7 @@ fn proxy_range_str(p: ptr, off: u64, n: u64) -> String {
     let out: String = format("");
     let i: u64 = 0;
     while i < n {
-        let b: u8 = PTR_BYTE_AT(p, off + i);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, off + i) };
         let one_arr: [u8; 1] = [b];
         let one_str: String = one_arr.iter().collect<String>();
         out = format("{}{}", out, one_str);
@@ -4099,7 +4099,7 @@ fn proxy_lower_range(p: ptr, off: u64, n: u64) -> String {
         };
         let i: u64 = 0;
         while i < chunk {
-            buf[i] = proxy_lower_byte(PTR_BYTE_AT(p, off + done + i));
+            buf[i] = proxy_lower_byte(unsafe { PTR_BYTE_AT(p, off + done + i) });
             i = i + 1;
         }
         let bp: ptr = PTR_BYTE_ADD(&buf, 0);
@@ -4119,14 +4119,14 @@ fn proxy_trim_str(s: String) -> String {
     let n: u64 = len(s);
     let lo: u64 = 0;
     while lo < n {
-        if !proxy_is_space(PTR_BYTE_AT(p, lo)) {
+        if !proxy_is_space(unsafe { PTR_BYTE_AT(p, lo) }) {
             break;
         };
         lo = lo + 1;
     }
     let hi: u64 = n;
     while hi > lo {
-        if !proxy_is_space(PTR_BYTE_AT(p, hi - 1)) {
+        if !proxy_is_space(unsafe { PTR_BYTE_AT(p, hi - 1) }) {
             break;
         };
         hi = hi - 1;
@@ -4138,7 +4138,7 @@ fn proxy_trim_str(s: String) -> String {
 fn proxy_find_byte(p: ptr, n: u64, from: u64, b: u8) -> i64 {
     let i: u64 = from;
     while i < n {
-        if PTR_BYTE_AT(p, i) == b {
+        if unsafe { PTR_BYTE_AT(p, i) } == b {
             return i as i64;
         };
         i = i + 1;
@@ -4155,7 +4155,7 @@ fn proxy_range_eq_lower(p: ptr, off: u64, n: u64, lit: String) -> bool {
     let lp: ptr = STR_PTR(lit);
     let i: u64 = 0;
     while i < n {
-        if proxy_lower_byte(PTR_BYTE_AT(p, off + i)) != PTR_BYTE_AT(lp, i) {
+        if proxy_lower_byte(unsafe { PTR_BYTE_AT(p, off + i) }) != unsafe { PTR_BYTE_AT(lp, i) } {
             return false;
         };
         i = i + 1;
@@ -4299,7 +4299,7 @@ fn proxy_parse_port(p: ptr, off: u64, n: u64) -> Result<u32, i32> {
     let value: u32 = 0;
     let i: u64 = 0;
     while i < n {
-        let b: u8 = PTR_BYTE_AT(p, off + i);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, off + i) };
         if !proxy_is_digit(b) {
             return Err(SA_STD_ERR_INVALID_ARGUMENT);
         };
@@ -4317,14 +4317,14 @@ fn proxy_parse_port(p: ptr, off: u64, n: u64) -> Result<u32, i32> {
 fn proxy_check_percent(p: ptr, off: u64, n: u64) -> bool {
     let i: u64 = 0;
     while i < n {
-        if PTR_BYTE_AT(p, off + i) == 37 {
+        if unsafe { PTR_BYTE_AT(p, off + i) } == 37 {
             if i + 2 >= n {
                 return false;
             };
-            if proxy_hex_val(PTR_BYTE_AT(p, off + i + 1)) < 0 {
+            if proxy_hex_val(unsafe { PTR_BYTE_AT(p, off + i + 1) }) < 0 {
                 return false;
             };
-            if proxy_hex_val(PTR_BYTE_AT(p, off + i + 2)) < 0 {
+            if proxy_hex_val(unsafe { PTR_BYTE_AT(p, off + i + 2) }) < 0 {
                 return false;
             };
             i = i + 3;
@@ -4343,7 +4343,7 @@ fn proxy_split_authority(p: ptr, n: u64, start: u64, default_port: u32) -> Resul
     // The authority ends at the first '/', '?' or '#'.
     let auth_end: u64 = start;
     while auth_end < n {
-        let b: u8 = PTR_BYTE_AT(p, auth_end);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, auth_end) };
         if b == 47 || b == 63 || b == 35 {
             break;
         };
@@ -4360,7 +4360,7 @@ fn proxy_split_authority(p: ptr, n: u64, start: u64, default_port: u32) -> Resul
     let last_at: i64 = -1;
     let scan: u64 = start;
     while scan < auth_end {
-        if PTR_BYTE_AT(p, scan) == 64 {
+        if unsafe { PTR_BYTE_AT(p, scan) } == 64 {
             last_at = scan as i64;
         };
         scan = scan + 1;
@@ -4398,7 +4398,7 @@ fn proxy_split_authority(p: ptr, n: u64, start: u64, default_port: u32) -> Resul
     if hostport_off >= auth_end {
         return Err(SA_STD_ERR_INVALID_ARGUMENT);
     };
-    if PTR_BYTE_AT(p, hostport_off) == 91 {
+    if unsafe { PTR_BYTE_AT(p, hostport_off) } == 91 {
         // Bracketed IPv6 literal: host is inside the brackets.
         let close: i64 = proxy_find_byte(p, auth_end, hostport_off + 1, 93);
         if close < 0 {
@@ -4408,7 +4408,7 @@ fn proxy_split_authority(p: ptr, n: u64, start: u64, default_port: u32) -> Resul
         host_off = hostport_off + 1;
         host_len = c - host_off;
         if c + 1 < auth_end {
-            if PTR_BYTE_AT(p, c + 1) != 58 {
+            if unsafe { PTR_BYTE_AT(p, c + 1) } != 58 {
                 return Err(SA_STD_ERR_INVALID_ARGUMENT);
             };
             if c + 2 < auth_end {
@@ -4430,7 +4430,7 @@ fn proxy_split_authority(p: ptr, n: u64, start: u64, default_port: u32) -> Resul
         let first_colon: u64 = auth_end;
         let i: u64 = hostport_off;
         while i < auth_end {
-            if PTR_BYTE_AT(p, i) == 58 {
+            if unsafe { PTR_BYTE_AT(p, i) } == 58 {
                 if colons == 0 {
                     first_colon = i;
                 };
@@ -4468,7 +4468,7 @@ fn proxy_split_authority(p: ptr, n: u64, start: u64, default_port: u32) -> Resul
     // byte or space means the URL was malformed).
     let hi: u64 = 0;
     while hi < host_len {
-        let b: u8 = PTR_BYTE_AT(p, host_off + hi);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, host_off + hi) };
         if b <= 32 || b == 127 {
             return Err(SA_STD_ERR_INVALID_ARGUMENT);
         };
@@ -4540,12 +4540,12 @@ fn http_proxy_parse(url: String) -> Result<ProxyUrl, i32> {
     if c + 2 >= n {
         return Err(SA_STD_ERR_INVALID_ARGUMENT);
     };
-    if PTR_BYTE_AT(p, c + 1) != 47 || PTR_BYTE_AT(p, c + 2) != 47 {
+    if unsafe { PTR_BYTE_AT(p, c + 1) } != 47 || unsafe { PTR_BYTE_AT(p, c + 2) } != 47 {
         return Err(SA_STD_ERR_INVALID_ARGUMENT);
     };
     let si: u64 = 0;
     while si < c {
-        let b: u8 = PTR_BYTE_AT(p, si);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, si) };
         let alnum: bool = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
         if !alnum && b != 43 && b != 45 && b != 46 {
             return Err(SA_STD_ERR_INVALID_ARGUMENT);
@@ -4579,10 +4579,10 @@ fn http_proxy_parse(url: String) -> Result<ProxyUrl, i32> {
     // Remainder after the authority: empty, or a path of exactly
     // "/" (a query or fragment after it is tolerated).
     if a.end < n {
-        if PTR_BYTE_AT(p, a.end) == 47 {
+        if unsafe { PTR_BYTE_AT(p, a.end) } == 47 {
             let path_end: u64 = a.end;
             while path_end < n {
-                let b: u8 = PTR_BYTE_AT(p, path_end);
+                let b: u8 = unsafe { PTR_BYTE_AT(p, path_end) };
                 if b == 63 || b == 35 {
                     break;
                 };
@@ -4596,7 +4596,7 @@ fn http_proxy_parse(url: String) -> Result<ProxyUrl, i32> {
     let raw: Vec<u8> = Vec::new();
     let ri: u64 = 0;
     while ri < n {
-        raw.push(PTR_BYTE_AT(p, ri));
+        raw.push(unsafe { PTR_BYTE_AT(p, ri) });
         ri = ri + 1;
     }
     return Ok(ProxyUrl {
@@ -4773,7 +4773,7 @@ fn proxy_split_target(url: String) -> Result<ProxyTarget, i32> {
     if c + 2 >= n {
         return Err(SA_STD_ERR_INVALID_ARGUMENT);
     };
-    if PTR_BYTE_AT(p, c + 1) != 47 || PTR_BYTE_AT(p, c + 2) != 47 {
+    if unsafe { PTR_BYTE_AT(p, c + 1) } != 47 || unsafe { PTR_BYTE_AT(p, c + 2) } != 47 {
         return Err(SA_STD_ERR_INVALID_ARGUMENT);
     };
     let kind: u32 = 0;
@@ -4799,7 +4799,7 @@ fn proxy_split_target(url: String) -> Result<ProxyTarget, i32> {
     let host: Vec<u8> = Vec::new();
     let hi: u64 = 0;
     while hi < a.host_len {
-        host.push(PTR_BYTE_AT(p, a.host_off + hi));
+        host.push(unsafe { PTR_BYTE_AT(p, a.host_off + hi) });
         hi = hi + 1;
     }
     return Ok(ProxyTarget { kind: kind, host: host, port: a.port });
@@ -4822,7 +4822,7 @@ fn proxy_target_host_str(tg: ProxyTarget) -> String {
 fn proxy_ranges_eq(p1: ptr, off1: u64, p2: ptr, off2: u64, n: u64) -> bool {
     let i: u64 = 0;
     while i < n {
-        if PTR_BYTE_AT(p1, off1 + i) != PTR_BYTE_AT(p2, off2 + i) {
+        if unsafe { PTR_BYTE_AT(p1, off1 + i) } != unsafe { PTR_BYTE_AT(p2, off2 + i) } {
             return false;
         };
         i = i + 1;
@@ -4838,7 +4838,7 @@ fn proxy_dot_suffix_match(hp: ptr, h_off: u64, hn: u64, sp: ptr, s_off: u64, sn:
     if hn <= sn {
         return false;
     };
-    if PTR_BYTE_AT(hp, h_off + hn - sn - 1) != 46 {
+    if unsafe { PTR_BYTE_AT(hp, h_off + hn - sn - 1) } != 46 {
         return false;
     };
     return proxy_ranges_eq(hp, h_off + hn - sn, sp, s_off, sn);
@@ -4850,7 +4850,7 @@ fn proxy_entry_matches(e: String, hp: ptr, h_off: u64, hn: u64, host_is_ip: bool
     let ep: ptr = STR_PTR(e);
     let en: u64 = len(e);
     if en == 1 {
-        if PTR_BYTE_AT(ep, 0) == 42 {
+        if unsafe { PTR_BYTE_AT(ep, 0) } == 42 {
             return true;
         };
     };
@@ -4878,7 +4878,7 @@ fn proxy_entry_matches(e: String, hp: ptr, h_off: u64, hn: u64, host_is_ip: bool
     let eh_len: u64 = en;
     let has_eport: bool = false;
     let eport: u32 = 0;
-    if PTR_BYTE_AT(ep, 0) == 91 {
+    if unsafe { PTR_BYTE_AT(ep, 0) } == 91 {
         let close: i64 = proxy_find_byte(ep, en, 1, 93);
         if close < 0 {
             return false;
@@ -4887,7 +4887,7 @@ fn proxy_entry_matches(e: String, hp: ptr, h_off: u64, hn: u64, host_is_ip: bool
         eh_off = 1;
         eh_len = c - 1;
         if c + 1 < en {
-            if PTR_BYTE_AT(ep, c + 1) != 58 {
+            if unsafe { PTR_BYTE_AT(ep, c + 1) } != 58 {
                 return false;
             };
             if c + 2 < en {
@@ -4908,7 +4908,7 @@ fn proxy_entry_matches(e: String, hp: ptr, h_off: u64, hn: u64, host_is_ip: bool
         let first_colon: u64 = en;
         let i: u64 = 0;
         while i < en {
-            if PTR_BYTE_AT(ep, i) == 58 {
+            if unsafe { PTR_BYTE_AT(ep, i) } == 58 {
                 if colons == 0 {
                     first_colon = i;
                 };
@@ -4958,12 +4958,12 @@ fn proxy_entry_matches(e: String, hp: ptr, h_off: u64, hn: u64, host_is_ip: bool
     // subdomains only; a plain entry matches the domain itself
     // and every subdomain.
     if eh_len >= 2 {
-        if PTR_BYTE_AT(ep, eh_off) == 42 && PTR_BYTE_AT(ep, eh_off + 1) == 46 {
+        if unsafe { PTR_BYTE_AT(ep, eh_off) } == 42 && unsafe { PTR_BYTE_AT(ep, eh_off + 1) } == 46 {
             return proxy_dot_suffix_match(hp, h_off, hn, ep, eh_off + 2, eh_len - 2);
         };
     };
     if eh_len >= 1 {
-        if PTR_BYTE_AT(ep, eh_off) == 46 {
+        if unsafe { PTR_BYTE_AT(ep, eh_off) } == 46 {
             return proxy_dot_suffix_match(hp, h_off, hn, ep, eh_off + 1, eh_len - 1);
         };
     };
@@ -4986,7 +4986,7 @@ fn http_proxy_no_proxy_matches(no_proxy: String, host: String, port: u32) -> boo
     let h_off: u64 = 0;
     let hn: u64 = hn_all;
     if hn_all >= 2 {
-        if PTR_BYTE_AT(hp, 0) == 91 && PTR_BYTE_AT(hp, hn_all - 1) == 93 {
+        if unsafe { PTR_BYTE_AT(hp, 0) } == 91 && unsafe { PTR_BYTE_AT(hp, hn_all - 1) } == 93 {
             h_off = 1;
             hn = hn_all - 2;
         };
@@ -5011,7 +5011,7 @@ fn http_proxy_no_proxy_matches(no_proxy: String, host: String, port: u32) -> boo
     while !done {
         let e_end: u64 = pos;
         while e_end < nn {
-            if PTR_BYTE_AT(np, e_end) == 44 {
+            if unsafe { PTR_BYTE_AT(np, e_end) } == 44 {
                 break;
             };
             e_end = e_end + 1;
@@ -5019,14 +5019,14 @@ fn http_proxy_no_proxy_matches(no_proxy: String, host: String, port: u32) -> boo
         // Trim the entry's surrounding whitespace.
         let lo: u64 = pos;
         while lo < e_end {
-            if !proxy_is_space(PTR_BYTE_AT(np, lo)) {
+            if !proxy_is_space(unsafe { PTR_BYTE_AT(np, lo) }) {
                 break;
             };
             lo = lo + 1;
         }
         let hi: u64 = e_end;
         while hi > lo {
-            if !proxy_is_space(PTR_BYTE_AT(np, hi - 1)) {
+            if !proxy_is_space(unsafe { PTR_BYTE_AT(np, hi - 1) }) {
                 break;
             };
             hi = hi - 1;
@@ -5725,7 +5725,7 @@ fn http_proxy_tunnel_socks5(proxy: ProxyUrl, target_host: String, target_port: u
         let up: ptr = STR_PTR(user);
         let ui: u64 = 0;
         while ui < len(user) {
-            auth[2 + ui] = PTR_BYTE_AT(up, ui);
+            auth[2 + ui] = unsafe { PTR_BYTE_AT(up, ui) };
             ui = ui + 1;
         }
         let pbase: u64 = 2 + len(user);
@@ -5733,7 +5733,7 @@ fn http_proxy_tunnel_socks5(proxy: ProxyUrl, target_host: String, target_port: u
         let pp: ptr = STR_PTR(pass);
         let pi: u64 = 0;
         while pi < len(pass) {
-            auth[pbase + 1 + pi] = PTR_BYTE_AT(pp, pi);
+            auth[pbase + 1 + pi] = unsafe { PTR_BYTE_AT(pp, pi) };
             pi = pi + 1;
         }
         let aw: i32 = proxy_write_all(PROXY_TRANSPORT_TCP, stream, PTR_BYTE_ADD(&auth, 0), pbase + 1 + len(pass));
@@ -5811,7 +5811,7 @@ fn http_proxy_tunnel_socks5(proxy: ProxyUrl, target_host: String, target_port: u
         let tp: ptr = STR_PTR(target_host);
         let ti: u64 = 0;
         while ti < hn {
-            req[5 + ti] = PTR_BYTE_AT(tp, ti);
+            req[5 + ti] = unsafe { PTR_BYTE_AT(tp, ti) };
             ti = ti + 1;
         }
         tn = 5 + hn;
@@ -6177,14 +6177,14 @@ fn ipv4_parse(text: String) -> Option<u32> {
         if i >= n {
             return None;
         };
-        let first: u8 = PTR_BYTE_AT(p, i);
+        let first: u8 = unsafe { PTR_BYTE_AT(p, i) };
         if first < 48 || first > 57 {
             return None;
         };
         let value: u32 = 0;
         let digits: u64 = 0;
         while i < n {
-            let b: u8 = PTR_BYTE_AT(p, i);
+            let b: u8 = unsafe { PTR_BYTE_AT(p, i) };
             if b < 48 || b > 57 {
                 break;
             };
@@ -6210,7 +6210,7 @@ fn ipv4_parse(text: String) -> Option<u32> {
             if i >= n {
                 return None;
             };
-            if PTR_BYTE_AT(p, i) != 46 {
+            if unsafe { PTR_BYTE_AT(p, i) } != 46 {
                 return None;
             };
             i = i + 1;
@@ -6519,8 +6519,8 @@ fn ipv6_parse(text: String) -> Option<Ipv6Addr> {
         return None;
     };
     // A leading ':' must be the "::" opener.
-    if PTR_BYTE_AT(p, 0) == 58 {
-        if n < 2 || PTR_BYTE_AT(p, 1) != 58 {
+    if unsafe { PTR_BYTE_AT(p, 0) } == 58 {
+        if n < 2 || unsafe { PTR_BYTE_AT(p, 1) } != 58 {
             return None;
         };
         saw_compress = true;
@@ -6538,7 +6538,7 @@ fn ipv6_parse(text: String) -> Option<Ipv6Addr> {
         let digits: u64 = 0;
         let is_quad: bool = false;
         while i < n {
-            let b: u8 = PTR_BYTE_AT(p, i);
+            let b: u8 = unsafe { PTR_BYTE_AT(p, i) };
             let hv: i32 = ip_hex_val(b);
             if hv < 0 {
                 break;
@@ -6554,7 +6554,7 @@ fn ipv6_parse(text: String) -> Option<Ipv6Addr> {
             return None;
         };
         // Embedded quad? A '.' after the digits starts one.
-        if i < n && PTR_BYTE_AT(p, i) == 46 {
+        if i < n && unsafe { PTR_BYTE_AT(p, i) } == 46 {
             is_quad = true;
             // Reparse from seg_start as dotted quad.
             let quad: u32 = 0;
@@ -6564,14 +6564,14 @@ fn ipv6_parse(text: String) -> Option<Ipv6Addr> {
                 if j >= n {
                     return None;
                 };
-                let fb: u8 = PTR_BYTE_AT(p, j);
+                let fb: u8 = unsafe { PTR_BYTE_AT(p, j) };
                 if fb < 48 || fb > 57 {
                     return None;
                 };
                 let pv: u32 = 0;
                 let pd: u64 = 0;
                 while j < n {
-                    let bb: u8 = PTR_BYTE_AT(p, j);
+                    let bb: u8 = unsafe { PTR_BYTE_AT(p, j) };
                     if bb < 48 || bb > 57 {
                         break;
                     };
@@ -6591,7 +6591,7 @@ fn ipv6_parse(text: String) -> Option<Ipv6Addr> {
                 quad = (quad << 8) | pv;
                 part = part + 1;
                 if part < 4 {
-                    if j >= n || PTR_BYTE_AT(p, j) != 46 {
+                    if j >= n || unsafe { PTR_BYTE_AT(p, j) } != 46 {
                         return None;
                     };
                     j = j + 1;
@@ -6632,11 +6632,11 @@ fn ipv6_parse(text: String) -> Option<Ipv6Addr> {
         if i >= n {
             break;
         };
-        if PTR_BYTE_AT(p, i) != 58 {
+        if unsafe { PTR_BYTE_AT(p, i) } != 58 {
             return None;
         };
         // ':' separator; "::" switches to the tail side once.
-        if i + 1 < n && PTR_BYTE_AT(p, i + 1) == 58 {
+        if i + 1 < n && unsafe { PTR_BYTE_AT(p, i + 1) } == 58 {
             if saw_compress {
                 return None;
             };
@@ -6692,7 +6692,7 @@ fn ipv6_to_string(addr: Ipv6Addr) -> String {
         let pn: u64 = len(prefix);
         let t: u64 = 0;
         while t < pn {
-            let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(pp, t)];
+            let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(pp, t) }];
             let pb_str_0: String = pb_arr_0.iter().collect<String>();
             out = format("{}{}", out, pb_str_0);
             t = t + 1;
@@ -6877,7 +6877,7 @@ fn ip_addr_parse(text: String) -> Option<IpAddr> {
     let i: u64 = 0;
     let is_v6: bool = false;
     while i < n {
-        if PTR_BYTE_AT(p, i) == 58 {
+        if unsafe { PTR_BYTE_AT(p, i) } == 58 {
             is_v6 = true;
             break;
         };
@@ -7219,7 +7219,7 @@ fn ip_prefix_parse(text: String) -> Option<IpPrefix> {
     let slash: i64 = -1;
     let i: u64 = 0;
     while i < n {
-        if PTR_BYTE_AT(p, i) == 47 {
+        if unsafe { PTR_BYTE_AT(p, i) } == 47 {
             slash = i as i64;
             break;
         };
@@ -7231,7 +7231,7 @@ fn ip_prefix_parse(text: String) -> Option<IpPrefix> {
     let addr_text: String = format("");
     let a: u64 = 0;
     while a < (slash as u64) {
-        let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(p, a)];
+        let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(p, a) }];
         let pb_str_0: String = pb_arr_0.iter().collect<String>();
         addr_text = format("{}{}", addr_text, pb_str_0);
         a = a + 1;
@@ -7250,7 +7250,7 @@ fn ip_prefix_parse(text: String) -> Option<IpPrefix> {
     let digits: u64 = 0;
     let j: u64 = (slash as u64) + 1;
     while j < n {
-        let b: u8 = PTR_BYTE_AT(p, j);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, j) };
         if b < 48 || b > 57 {
             return None;
         };
@@ -7277,7 +7277,7 @@ fn ip_prefix_to_string(p: IpPrefix) -> String {
     let an: u64 = len(addr_text);
     let i: u64 = 0;
     while i < an {
-        let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(ap, i)];
+        let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(ap, i) }];
         let pb_str_0: String = pb_arr_0.iter().collect<String>();
         out = format("{}{}", out, pb_str_0);
         i = i + 1;
@@ -10061,7 +10061,7 @@ fn url_dup_range(p: ptr, start: u64, end: u64) -> String {
     let out: String = format("");
     let i: u64 = start;
     while i < end {
-        let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(p, i)];
+        let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(p, i) }];
         let pb_str_0: String = pb_arr_0.iter().collect<String>();
         out = format("{}{}", out, pb_str_0);
         i = i + 1;
@@ -10117,7 +10117,7 @@ fn url_hex_upper(v: u64) -> u8 {
 fn url_find_byte(p: ptr, start: u64, end: u64, b: u8) -> i64 {
     let i: u64 = start;
     while i < end {
-        if PTR_BYTE_AT(p, i) == b {
+        if unsafe { PTR_BYTE_AT(p, i) } == b {
             return i as i64;
         };
         i = i + 1;
@@ -10130,7 +10130,7 @@ fn url_rfind_byte(p: ptr, start: u64, end: u64, b: u8) -> i64 {
     let i: u64 = end;
     while i > start {
         i = i - 1;
-        if PTR_BYTE_AT(p, i) == b {
+        if unsafe { PTR_BYTE_AT(p, i) } == b {
             return i as i64;
         };
     }
@@ -10145,7 +10145,7 @@ fn url_range_eq(pa: ptr, a_start: u64, a_end: u64, sb: String) -> bool {
     };
     let i: u64 = 0;
     while i < nb {
-        if PTR_BYTE_AT(pa, a_start + i) != PTR_BYTE_AT(pb, i) {
+        if unsafe { PTR_BYTE_AT(pa, a_start + i) } != unsafe { PTR_BYTE_AT(pb, i) } {
             return false;
         };
         i = i + 1;
@@ -10162,7 +10162,7 @@ fn url_strings_eq(a: String, b: String) -> bool {
     };
     let i: u64 = 0;
     while i < na {
-        if PTR_BYTE_AT(pa, i) != PTR_BYTE_AT(pb, i) {
+        if unsafe { PTR_BYTE_AT(pa, i) } != unsafe { PTR_BYTE_AT(pb, i) } {
             return false;
         };
         i = i + 1;
@@ -10192,7 +10192,7 @@ fn url_quote_mode(text: String, mode: u32) -> String {
     let out: String = format("");
     let i: u64 = 0;
     while i < n {
-        let b: u8 = PTR_BYTE_AT(p, i);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, i) };
         let keep: bool = false;
         if url_is_unreserved(b) {
             keep = true;
@@ -10266,13 +10266,13 @@ fn url_unquote_mode(text: String, plus_as_space: bool) -> Result<String, i32> {
     let out: String = format("");
     let i: u64 = 0;
     while i < n {
-        let b: u8 = PTR_BYTE_AT(p, i);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, i) };
         if b == 37 {
             if i + 2 >= n {
                 return Err(SA_STD_ERR_INVALID_ARGUMENT);
             };
-            let hi: i32 = url_hex_val(PTR_BYTE_AT(p, i + 1));
-            let lo: i32 = url_hex_val(PTR_BYTE_AT(p, i + 2));
+            let hi: i32 = url_hex_val(unsafe { PTR_BYTE_AT(p, i + 1) });
+            let lo: i32 = url_hex_val(unsafe { PTR_BYTE_AT(p, i + 2) });
             if hi < 0 || lo < 0 {
                 return Err(SA_STD_ERR_INVALID_ARGUMENT);
             };
@@ -10315,7 +10315,7 @@ fn url_bytes_eq(pa: ptr, na: u64, pb: ptr, nb: u64) -> bool {
     };
     let i: u64 = 0;
     while i < na {
-        if PTR_BYTE_AT(pa, i) != PTR_BYTE_AT(pb, i) {
+        if unsafe { PTR_BYTE_AT(pa, i) } != unsafe { PTR_BYTE_AT(pb, i) } {
             return false;
         };
         i = i + 1;
@@ -10329,7 +10329,7 @@ fn url_ranges_eq(p: ptr, a_start: u64, a_len: u64, q: ptr, b_start: u64, b_len: 
     };
     let i: u64 = 0;
     while i < a_len {
-        if PTR_BYTE_AT(p, a_start + i) != PTR_BYTE_AT(q, b_start + i) {
+        if unsafe { PTR_BYTE_AT(p, a_start + i) } != unsafe { PTR_BYTE_AT(q, b_start + i) } {
             return false;
         };
         i = i + 1;
@@ -10346,11 +10346,11 @@ fn url_decode_or_raw(text: String, plus_as_space: bool) -> String {
     let n: u64 = len(text);
     let i: u64 = 0;
     while i < n {
-        if PTR_BYTE_AT(p, i) == 37 {
+        if unsafe { PTR_BYTE_AT(p, i) } == 37 {
             if i + 2 >= n {
                 return url_dup_range(p, 0, n);
             };
-            if url_hex_val(PTR_BYTE_AT(p, i + 1)) < 0 || url_hex_val(PTR_BYTE_AT(p, i + 2)) < 0 {
+            if url_hex_val(unsafe { PTR_BYTE_AT(p, i + 1) }) < 0 || url_hex_val(unsafe { PTR_BYTE_AT(p, i + 2) }) < 0 {
                 return url_dup_range(p, 0, n);
             };
             i = i + 3;
@@ -10361,10 +10361,10 @@ fn url_decode_or_raw(text: String, plus_as_space: bool) -> String {
     let out: String = format("");
     let j: u64 = 0;
     while j < n {
-        let b: u8 = PTR_BYTE_AT(p, j);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, j) };
         if b == 37 {
-            let hi: i32 = url_hex_val(PTR_BYTE_AT(p, j + 1));
-            let lo: i32 = url_hex_val(PTR_BYTE_AT(p, j + 2));
+            let hi: i32 = url_hex_val(unsafe { PTR_BYTE_AT(p, j + 1) });
+            let lo: i32 = url_hex_val(unsafe { PTR_BYTE_AT(p, j + 2) });
             let pb_arr_0: [u8; 1] = [((hi * 16 + lo) as u8)];
             let pb_str_0: String = pb_arr_0.iter().collect<String>();
             out = format("{}{}", out, pb_str_0);
@@ -10396,7 +10396,7 @@ fn url_query_count(query: String) -> u64 {
     let seg_nonempty: bool = false;
     let i: u64 = 0;
     while i < n {
-        if PTR_BYTE_AT(p, i) == 38 {
+        if unsafe { PTR_BYTE_AT(p, i) } == 38 {
             if seg_nonempty {
                 count = count + 1;
             };
@@ -10421,7 +10421,7 @@ fn url_query_pair_spans(p: ptr, n: u64, index: u64) -> UrlPairSpans {
         let at_end: bool = i == n;
         let at_sep: bool = false;
         if !at_end {
-            if PTR_BYTE_AT(p, i) == 38 {
+            if unsafe { PTR_BYTE_AT(p, i) } == 38 {
                 at_sep = true;
             };
         };
@@ -10513,7 +10513,7 @@ fn url_query_encode_pair(key: String, value: String, has_value: bool) -> String 
     let kn: u64 = len(ek);
     let i: u64 = 0;
     while i < kn {
-        let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(kp, i)];
+        let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(kp, i) }];
         let pb_str_0: String = pb_arr_0.iter().collect<String>();
         out = format("{}{}", out, pb_str_0);
         i = i + 1;
@@ -10527,7 +10527,7 @@ fn url_query_encode_pair(key: String, value: String, has_value: bool) -> String 
         let vn: u64 = len(ev);
         let j: u64 = 0;
         while j < vn {
-            let pb_arr_2: [u8; 1] = [PTR_BYTE_AT(vp, j)];
+            let pb_arr_2: [u8; 1] = [unsafe { PTR_BYTE_AT(vp, j) }];
             let pb_str_2: String = pb_arr_2.iter().collect<String>();
             out = format("{}{}", out, pb_str_2);
             j = j + 1;
@@ -10544,7 +10544,7 @@ fn url_query_append_pair(query: String, key: String, value: String, has_value: b
     let qn: u64 = len(query);
     let i: u64 = 0;
     while i < qn {
-        let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(qp, i)];
+        let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(qp, i) }];
         let pb_str_0: String = pb_arr_0.iter().collect<String>();
         out = format("{}{}", out, pb_str_0);
         i = i + 1;
@@ -10559,7 +10559,7 @@ fn url_query_append_pair(query: String, key: String, value: String, has_value: b
     let pn: u64 = len(pair);
     let j: u64 = 0;
     while j < pn {
-        let pb_arr_2: [u8; 1] = [PTR_BYTE_AT(pp, j)];
+        let pb_arr_2: [u8; 1] = [unsafe { PTR_BYTE_AT(pp, j) }];
         let pb_str_2: String = pb_arr_2.iter().collect<String>();
         out = format("{}{}", out, pb_str_2);
         j = j + 1;
@@ -10617,7 +10617,7 @@ fn url_parse(text: String) -> Result<Url, i32> {
     let n: u64 = len(text);
     let i: u64 = 0;
     while i < n {
-        let b: u8 = PTR_BYTE_AT(p, i);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, i) };
         if b < 32 || b == 127 {
             return Err(SA_STD_ERR_INVALID_ARGUMENT);
         };
@@ -10641,11 +10641,11 @@ fn url_parse(text: String) -> Result<Url, i32> {
     let scheme: String = format("");
     let pos: u64 = 0;
     if n > 0 {
-        if url_is_alpha(PTR_BYTE_AT(p, 0)) {
+        if url_is_alpha(unsafe { PTR_BYTE_AT(p, 0) }) {
             let j: u64 = 1;
             let scanning: bool = true;
             while scanning && j < main_end {
-                let b: u8 = PTR_BYTE_AT(p, j);
+                let b: u8 = unsafe { PTR_BYTE_AT(p, j) };
                 if b == 58 {
                     scheme = url_dup_range(p, 0, j);
                     pos = j + 1;
@@ -10669,7 +10669,7 @@ fn url_parse(text: String) -> Result<Url, i32> {
     let port: u32 = 0;
     let has_auth_prefix: bool = false;
     if pos + 1 < main_end {
-        if PTR_BYTE_AT(p, pos) == 47 && PTR_BYTE_AT(p, pos + 1) == 47 {
+        if unsafe { PTR_BYTE_AT(p, pos) } == 47 && unsafe { PTR_BYTE_AT(p, pos + 1) } == 47 {
             has_auth_prefix = true;
         };
     };
@@ -10678,7 +10678,7 @@ fn url_parse(text: String) -> Result<Url, i32> {
         let auth_start: u64 = pos + 2;
         let auth_end: u64 = auth_start;
         while auth_end < main_end {
-            let b: u8 = PTR_BYTE_AT(p, auth_end);
+            let b: u8 = unsafe { PTR_BYTE_AT(p, auth_end) };
             if b == 47 || b == 63 {
                 break;
             };
@@ -10696,7 +10696,7 @@ fn url_parse(text: String) -> Result<Url, i32> {
         // host / port.
         let bracketed: bool = false;
         if hp_start < auth_end {
-            if PTR_BYTE_AT(p, hp_start) == 91 {
+            if unsafe { PTR_BYTE_AT(p, hp_start) } == 91 {
                 bracketed = true;
             };
         };
@@ -10709,7 +10709,7 @@ fn url_parse(text: String) -> Result<Url, i32> {
             host = url_dup_range(p, hp_start, (close as u64) + 1);
             let after: u64 = (close as u64) + 1;
             if after < auth_end {
-                if PTR_BYTE_AT(p, after) != 58 {
+                if unsafe { PTR_BYTE_AT(p, after) } != 58 {
                     return Err(SA_STD_ERR_INVALID_ARGUMENT);
                 };
                 let pv = url_parse_port(p, after + 1, auth_end);
@@ -10783,7 +10783,7 @@ fn url_parse_port(p: ptr, start: u64, end: u64) -> Result<i64, i32> {
     let value: i64 = 0;
     let i: u64 = start;
     while i < end {
-        let b: u8 = PTR_BYTE_AT(p, i);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, i) };
         if !url_is_digit(b) {
             return Err(SA_STD_ERR_INVALID_ARGUMENT);
         };
@@ -10861,7 +10861,7 @@ fn url_to_string(u: &Url) -> String {
     if sn > 0 {
         let i: u64 = 0;
         while i < sn {
-            let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(sp, i)];
+            let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(sp, i) }];
             let pb_str_0: String = pb_arr_0.iter().collect<String>();
             out = format("{}{}", out, pb_str_0);
             i = i + 1;
@@ -10882,7 +10882,7 @@ fn url_to_string(u: &Url) -> String {
             let un: u64 = len(u.userinfo);
             let i: u64 = 0;
             while i < un {
-                let pb_arr_4: [u8; 1] = [PTR_BYTE_AT(up, i)];
+                let pb_arr_4: [u8; 1] = [unsafe { PTR_BYTE_AT(up, i) }];
                 let pb_str_4: String = pb_arr_4.iter().collect<String>();
                 out = format("{}{}", out, pb_str_4);
                 i = i + 1;
@@ -10895,7 +10895,7 @@ fn url_to_string(u: &Url) -> String {
         let hn: u64 = len(u.host);
         let i: u64 = 0;
         while i < hn {
-            let pb_arr_6: [u8; 1] = [PTR_BYTE_AT(hp, i)];
+            let pb_arr_6: [u8; 1] = [unsafe { PTR_BYTE_AT(hp, i) }];
             let pb_str_6: String = pb_arr_6.iter().collect<String>();
             out = format("{}{}", out, pb_str_6);
             i = i + 1;
@@ -10919,7 +10919,7 @@ fn url_to_string(u: &Url) -> String {
     let pn: u64 = len(u.path);
     let i: u64 = 0;
     while i < pn {
-        let pb_arr_9: [u8; 1] = [PTR_BYTE_AT(pp, i)];
+        let pb_arr_9: [u8; 1] = [unsafe { PTR_BYTE_AT(pp, i) }];
         let pb_str_9: String = pb_arr_9.iter().collect<String>();
         out = format("{}{}", out, pb_str_9);
         i = i + 1;
@@ -10932,7 +10932,7 @@ fn url_to_string(u: &Url) -> String {
         let qn: u64 = len(u.query);
         let j: u64 = 0;
         while j < qn {
-            let pb_arr_11: [u8; 1] = [PTR_BYTE_AT(qp, j)];
+            let pb_arr_11: [u8; 1] = [unsafe { PTR_BYTE_AT(qp, j) }];
             let pb_str_11: String = pb_arr_11.iter().collect<String>();
             out = format("{}{}", out, pb_str_11);
             j = j + 1;
@@ -10946,7 +10946,7 @@ fn url_to_string(u: &Url) -> String {
         let fn2: u64 = len(u.fragment);
         let j: u64 = 0;
         while j < fn2 {
-            let pb_arr_13: [u8; 1] = [PTR_BYTE_AT(fp, j)];
+            let pb_arr_13: [u8; 1] = [unsafe { PTR_BYTE_AT(fp, j) }];
             let pb_str_13: String = pb_arr_13.iter().collect<String>();
             out = format("{}{}", out, pb_str_13);
             j = j + 1;
@@ -10964,7 +10964,7 @@ fn url_is_abs(u: &Url) -> bool {
 fn url_host_name(u: &Url) -> String {
     let p: ptr = STR_PTR(u.host);
     let n: u64 = len(u.host);
-    if n >= 2 && PTR_BYTE_AT(p, 0) == 91 && PTR_BYTE_AT(p, n - 1) == 93 {
+    if n >= 2 && unsafe { PTR_BYTE_AT(p, 0) } == 91 && unsafe { PTR_BYTE_AT(p, n - 1) } == 93 {
         return url_dup_range(p, 1, n - 1);
     };
     return url_dup_range(p, 0, n);
@@ -11023,20 +11023,20 @@ fn url_remove_dot_segments(path: String) -> String {
     let i: u64 = 0;
     while i < n {
         // "../" and "./" prefixes are dropped.
-        if i + 2 < n && PTR_BYTE_AT(p, i) == 46 && PTR_BYTE_AT(p, i + 1) == 46 && PTR_BYTE_AT(p, i + 2) == 47 {
+        if i + 2 < n && unsafe { PTR_BYTE_AT(p, i) } == 46 && unsafe { PTR_BYTE_AT(p, i + 1) } == 46 && unsafe { PTR_BYTE_AT(p, i + 2) } == 47 {
             i = i + 3;
             continue;
         };
-        if i + 1 < n && PTR_BYTE_AT(p, i) == 46 && PTR_BYTE_AT(p, i + 1) == 47 {
+        if i + 1 < n && unsafe { PTR_BYTE_AT(p, i) } == 46 && unsafe { PTR_BYTE_AT(p, i + 1) } == 47 {
             i = i + 2;
             continue;
         };
         // "/./" collapses to "/"; a trailing "/." becomes "/".
-        if i + 2 < n && PTR_BYTE_AT(p, i) == 47 && PTR_BYTE_AT(p, i + 1) == 46 && PTR_BYTE_AT(p, i + 2) == 47 {
+        if i + 2 < n && unsafe { PTR_BYTE_AT(p, i) } == 47 && unsafe { PTR_BYTE_AT(p, i + 1) } == 46 && unsafe { PTR_BYTE_AT(p, i + 2) } == 47 {
             i = i + 2;
             continue;
         };
-        if i + 1 == n - 1 && PTR_BYTE_AT(p, i) == 47 && PTR_BYTE_AT(p, i + 1) == 46 {
+        if i + 1 == n - 1 && unsafe { PTR_BYTE_AT(p, i) } == 47 && unsafe { PTR_BYTE_AT(p, i + 1) } == 46 {
             let pb_arr_0: [u8; 1] = [47];
             let pb_str_0: String = pb_arr_0.iter().collect<String>();
             out = format("{}{}", out, pb_str_0);
@@ -11044,12 +11044,12 @@ fn url_remove_dot_segments(path: String) -> String {
             continue;
         };
         // "/../" collapses to "/" and pops; trailing "/.." same.
-        if i + 3 < n && PTR_BYTE_AT(p, i) == 47 && PTR_BYTE_AT(p, i + 1) == 46 && PTR_BYTE_AT(p, i + 2) == 46 && PTR_BYTE_AT(p, i + 3) == 47 {
+        if i + 3 < n && unsafe { PTR_BYTE_AT(p, i) } == 47 && unsafe { PTR_BYTE_AT(p, i + 1) } == 46 && unsafe { PTR_BYTE_AT(p, i + 2) } == 46 && unsafe { PTR_BYTE_AT(p, i + 3) } == 47 {
             out = url_pop_last_segment(out);
             i = i + 3;
             continue;
         };
-        if i + 2 == n - 1 && PTR_BYTE_AT(p, i) == 47 && PTR_BYTE_AT(p, i + 1) == 46 && PTR_BYTE_AT(p, i + 2) == 46 {
+        if i + 2 == n - 1 && unsafe { PTR_BYTE_AT(p, i) } == 47 && unsafe { PTR_BYTE_AT(p, i + 1) } == 46 && unsafe { PTR_BYTE_AT(p, i + 2) } == 46 {
             out = url_pop_last_segment(out);
             let pb_arr_1: [u8; 1] = [47];
             let pb_str_1: String = pb_arr_1.iter().collect<String>();
@@ -11058,26 +11058,26 @@ fn url_remove_dot_segments(path: String) -> String {
             continue;
         };
         // "." and ".." as the whole remainder are dropped.
-        if i + 1 == n && PTR_BYTE_AT(p, i) == 46 {
+        if i + 1 == n && unsafe { PTR_BYTE_AT(p, i) } == 46 {
             i = n;
             continue;
         };
-        if i + 2 == n && PTR_BYTE_AT(p, i) == 46 && PTR_BYTE_AT(p, i + 1) == 46 {
+        if i + 2 == n && unsafe { PTR_BYTE_AT(p, i) } == 46 && unsafe { PTR_BYTE_AT(p, i + 1) } == 46 {
             i = n;
             continue;
         };
         // Move the first segment: optional leading '/', then up
         // to (not including) the next '/'.
         let seg_start: u64 = i;
-        if PTR_BYTE_AT(p, i) == 47 {
+        if unsafe { PTR_BYTE_AT(p, i) } == 47 {
             i = i + 1;
         };
-        while i < n && PTR_BYTE_AT(p, i) != 47 {
+        while i < n && unsafe { PTR_BYTE_AT(p, i) } != 47 {
             i = i + 1;
         }
         let k: u64 = seg_start;
         while k < i {
-            let pb_arr_2: [u8; 1] = [PTR_BYTE_AT(p, k)];
+            let pb_arr_2: [u8; 1] = [unsafe { PTR_BYTE_AT(p, k) }];
             let pb_str_2: String = pb_arr_2.iter().collect<String>();
             out = format("{}{}", out, pb_str_2);
             k = k + 1;
@@ -11134,7 +11134,7 @@ fn url_userinfo(user: String, password: Option<String>) -> String {
     let en: u64 = len(eu);
     let i: u64 = 0;
     while i < en {
-        let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(ep, i)];
+        let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(ep, i) }];
         let pb_str_0: String = pb_arr_0.iter().collect<String>();
         out = format("{}{}", out, pb_str_0);
         i = i + 1;
@@ -11157,7 +11157,7 @@ fn url_userinfo(user: String, password: Option<String>) -> String {
         let wn: u64 = len(ew);
         let j: u64 = 0;
         while j < wn {
-            let pb_arr_2: [u8; 1] = [PTR_BYTE_AT(wp, j)];
+            let pb_arr_2: [u8; 1] = [unsafe { PTR_BYTE_AT(wp, j) }];
             let pb_str_2: String = pb_arr_2.iter().collect<String>();
             out = format("{}{}", out, pb_str_2);
             j = j + 1;
@@ -11208,7 +11208,7 @@ fn url_redacted(u: &Url) -> String {
     if sn > 0 {
         let i: u64 = 0;
         while i < sn {
-            let pb_arr_0: [u8; 1] = [PTR_BYTE_AT(sp, i)];
+            let pb_arr_0: [u8; 1] = [unsafe { PTR_BYTE_AT(sp, i) }];
             let pb_str_0: String = pb_arr_0.iter().collect<String>();
             out = format("{}{}", out, pb_str_0);
             i = i + 1;
@@ -11227,7 +11227,7 @@ fn url_redacted(u: &Url) -> String {
         let ui_end: u64 = colon as u64;
         let i: u64 = 0;
         while i < ui_end {
-            let pb_arr_4: [u8; 1] = [PTR_BYTE_AT(p, i)];
+            let pb_arr_4: [u8; 1] = [unsafe { PTR_BYTE_AT(p, i) }];
             let pb_str_4: String = pb_arr_4.iter().collect<String>();
             out = format("{}{}", out, pb_str_4);
             i = i + 1;
@@ -11257,7 +11257,7 @@ fn url_redacted(u: &Url) -> String {
         let hn: u64 = len(u.host);
         let j: u64 = 0;
         while j < hn {
-            let pb_arr_12: [u8; 1] = [PTR_BYTE_AT(hp, j)];
+            let pb_arr_12: [u8; 1] = [unsafe { PTR_BYTE_AT(hp, j) }];
             let pb_str_12: String = pb_arr_12.iter().collect<String>();
             out = format("{}{}", out, pb_str_12);
             j = j + 1;
@@ -11281,7 +11281,7 @@ fn url_redacted(u: &Url) -> String {
     let pn: u64 = len(u.path);
     let i: u64 = 0;
     while i < pn {
-        let pb_arr_15: [u8; 1] = [PTR_BYTE_AT(pp, i)];
+        let pb_arr_15: [u8; 1] = [unsafe { PTR_BYTE_AT(pp, i) }];
         let pb_str_15: String = pb_arr_15.iter().collect<String>();
         out = format("{}{}", out, pb_str_15);
         i = i + 1;
@@ -11294,7 +11294,7 @@ fn url_redacted(u: &Url) -> String {
         let qn: u64 = len(u.query);
         let j: u64 = 0;
         while j < qn {
-            let pb_arr_17: [u8; 1] = [PTR_BYTE_AT(qp, j)];
+            let pb_arr_17: [u8; 1] = [unsafe { PTR_BYTE_AT(qp, j) }];
             let pb_str_17: String = pb_arr_17.iter().collect<String>();
             out = format("{}{}", out, pb_str_17);
             j = j + 1;
@@ -11308,7 +11308,7 @@ fn url_redacted(u: &Url) -> String {
         let fn2: u64 = len(u.fragment);
         let j: u64 = 0;
         while j < fn2 {
-            let pb_arr_19: [u8; 1] = [PTR_BYTE_AT(fp, j)];
+            let pb_arr_19: [u8; 1] = [unsafe { PTR_BYTE_AT(fp, j) }];
             let pb_str_19: String = pb_arr_19.iter().collect<String>();
             out = format("{}{}", out, pb_str_19);
             j = j + 1;
@@ -11329,7 +11329,7 @@ fn url_request_uri(u: &Url) -> String {
     } else {
         let i: u64 = 0;
         while i < pn {
-            let pb_arr_1: [u8; 1] = [PTR_BYTE_AT(pp, i)];
+            let pb_arr_1: [u8; 1] = [unsafe { PTR_BYTE_AT(pp, i) }];
             let pb_str_1: String = pb_arr_1.iter().collect<String>();
             out = format("{}{}", out, pb_str_1);
             i = i + 1;
@@ -11343,7 +11343,7 @@ fn url_request_uri(u: &Url) -> String {
         let qn: u64 = len(u.query);
         let j: u64 = 0;
         while j < qn {
-            let pb_arr_3: [u8; 1] = [PTR_BYTE_AT(qp, j)];
+            let pb_arr_3: [u8; 1] = [unsafe { PTR_BYTE_AT(qp, j) }];
             let pb_str_3: String = pb_arr_3.iter().collect<String>();
             out = format("{}{}", out, pb_str_3);
             j = j + 1;
@@ -11375,7 +11375,7 @@ fn url_merge_paths(base: &Url, ref_path: String) -> String {
             let end: u64 = (slash as u64) + 1;
             let i: u64 = 0;
             while i < end {
-                let pb_arr_1: [u8; 1] = [PTR_BYTE_AT(bp, i)];
+                let pb_arr_1: [u8; 1] = [unsafe { PTR_BYTE_AT(bp, i) }];
                 let pb_str_1: String = pb_arr_1.iter().collect<String>();
                 out = format("{}{}", out, pb_str_1);
                 i = i + 1;
@@ -11384,7 +11384,7 @@ fn url_merge_paths(base: &Url, ref_path: String) -> String {
     };
     let j: u64 = 0;
     while j < rn {
-        let pb_arr_2: [u8; 1] = [PTR_BYTE_AT(rp, j)];
+        let pb_arr_2: [u8; 1] = [unsafe { PTR_BYTE_AT(rp, j) }];
         let pb_str_2: String = pb_arr_2.iter().collect<String>();
         out = format("{}{}", out, pb_str_2);
         j = j + 1;
@@ -11459,7 +11459,7 @@ fn url_resolve(base: &Url, ref_text: String) -> Result<Url, i32> {
             t_query = url_dup_range(STR_PTR(base.query), 0, len(base.query));
         };
     } else {
-        if PTR_BYTE_AT(rp, 0) == 47 {
+        if unsafe { PTR_BYTE_AT(rp, 0) } == 47 {
             t_path = url_remove_dot_segments(url_dup_range(STR_PTR(r.path), 0, len(r.path)));
         } else {
             let rel_copy: String = url_dup_range(STR_PTR(r.path), 0, len(r.path));
@@ -11519,7 +11519,7 @@ fn url_lower_dup(s: String) -> String {
     let out: String = format("");
     let i: u64 = 0;
     while i < n {
-        let b: u8 = PTR_BYTE_AT(p, i);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, i) };
         if b >= 65 && b <= 90 {
             let pb_arr_0: [u8; 1] = [b + 32];
             let pb_str_0: String = pb_arr_0.iter().collect<String>();
@@ -11542,10 +11542,10 @@ fn url_pct_normalize(s: String) -> String {
     let out: String = format("");
     let i: u64 = 0;
     while i < n {
-        let b: u8 = PTR_BYTE_AT(p, i);
+        let b: u8 = unsafe { PTR_BYTE_AT(p, i) };
         if b == 37 && i + 2 < n {
-            let hi: i32 = url_hex_val(PTR_BYTE_AT(p, i + 1));
-            let lo: i32 = url_hex_val(PTR_BYTE_AT(p, i + 2));
+            let hi: i32 = url_hex_val(unsafe { PTR_BYTE_AT(p, i + 1) });
+            let lo: i32 = url_hex_val(unsafe { PTR_BYTE_AT(p, i + 2) });
             if hi >= 0 && lo >= 0 {
                 let v: u8 = (hi * 16 + lo) as u8;
                 if url_is_unreserved(v) {
@@ -11709,8 +11709,8 @@ fn url_relativize(base: &Url, target: &Url) -> String {
     let bn: u64 = len(b_path);
     let tp: ptr = STR_PTR(t_path);
     let tn: u64 = len(t_path);
-    let base_abs: bool = bn > 0 && PTR_BYTE_AT(bp, 0) == 47;
-    let target_abs: bool = tn > 0 && PTR_BYTE_AT(tp, 0) == 47;
+    let base_abs: bool = bn > 0 && unsafe { PTR_BYTE_AT(bp, 0) } == 47;
+    let target_abs: bool = tn > 0 && unsafe { PTR_BYTE_AT(tp, 0) } == 47;
     if !base_abs || !target_abs {
         if target_abs {
             let pathref: Url = Url {
@@ -11811,7 +11811,7 @@ fn url_relativize(base: &Url, target: &Url) -> String {
     let ups: u64 = 0;
     let scan: u64 = bcur;
     while scan < base_dir_end {
-        if PTR_BYTE_AT(bp, scan) == 47 {
+        if unsafe { PTR_BYTE_AT(bp, scan) } == 47 {
             ups = ups + 1;
         };
         scan = scan + 1;
@@ -11844,7 +11844,7 @@ fn url_relativize(base: &Url, target: &Url) -> String {
     } else {
         let i: u64 = 0;
         while i < rem_len {
-            let pb_arr_5: [u8; 1] = [PTR_BYTE_AT(tp, rem_start + i)];
+            let pb_arr_5: [u8; 1] = [unsafe { PTR_BYTE_AT(tp, rem_start + i) }];
             let pb_str_5: String = pb_arr_5.iter().collect<String>();
             out = format("{}{}", out, pb_str_5);
             i = i + 1;
@@ -11870,7 +11870,7 @@ fn url_relativize(base: &Url, target: &Url) -> String {
     };
     let i: u64 = 0;
     while i < outn {
-        let pb_arr_8: [u8; 1] = [PTR_BYTE_AT(outp, i)];
+        let pb_arr_8: [u8; 1] = [unsafe { PTR_BYTE_AT(outp, i) }];
         let pb_str_8: String = pb_arr_8.iter().collect<String>();
         result = format("{}{}", result, pb_str_8);
         i = i + 1;
@@ -11883,7 +11883,7 @@ fn url_relativize(base: &Url, target: &Url) -> String {
         let qn: u64 = len(t_query);
         let j: u64 = 0;
         while j < qn {
-            let pb_arr_10: [u8; 1] = [PTR_BYTE_AT(qp, j)];
+            let pb_arr_10: [u8; 1] = [unsafe { PTR_BYTE_AT(qp, j) }];
             let pb_str_10: String = pb_arr_10.iter().collect<String>();
             result = format("{}{}", result, pb_str_10);
             j = j + 1;
@@ -11897,7 +11897,7 @@ fn url_relativize(base: &Url, target: &Url) -> String {
         let fn2: u64 = len(t_fragment);
         let j: u64 = 0;
         while j < fn2 {
-            let pb_arr_12: [u8; 1] = [PTR_BYTE_AT(fp, j)];
+            let pb_arr_12: [u8; 1] = [unsafe { PTR_BYTE_AT(fp, j) }];
             let pb_str_12: String = pb_arr_12.iter().collect<String>();
             result = format("{}{}", result, pb_str_12);
             j = j + 1;

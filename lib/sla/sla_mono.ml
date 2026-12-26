@@ -845,6 +845,8 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
                           ( List.map (fun (p : param) -> p.pty) f.params,
                             f.ret_ty ))
                  | None -> None)))
+  | Call (name, [ inner ]) when name = unsafe_block_intrinsic ->
+      infer_ty ctx subst env inner
   | Call ("str_eq", _) -> Some (Prim Sa_types.I1)
   | Call ("println", _) -> Some (Prim Sa_types.Void)
   | Call ("panic", _) -> Some (Prim Sa_types.Void)
@@ -2031,6 +2033,11 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
       let m = register_res ctx ok_ty err_ty in
       let v' = rewrite_expr ctx subst env ~expected:(Some payload) v in
       mk (Enum_lit (m, cname, [ ("0", v') ]))
+  | Call (name, [ inner ]) when name = unsafe_block_intrinsic ->
+      mk
+        (Call
+           (name,
+            [ rewrite_expr ctx subst env ~expected inner ]))
   | Call (name, args) ->
       (match List.assoc_opt name env with
        | Some (Closure_ty _) ->
