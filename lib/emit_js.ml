@@ -30671,8 +30671,10 @@ function __hsrv_ws_free(h, v2) {
    future runtime shape this lexer does not understand degrades
    to size, never to wrong code.
 
-   Runtime whitespace collapse (js58 audit, SA_JS_RUNTIME_WS=1,
-   default off): the strip above keeps intra-line spaces and
+   Runtime whitespace collapse (js58 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule after
+   harness 24/24 both modes; SA_JS_RUNTIME_WS=0 disables):
+   the strip above keeps intra-line spaces and
    one newline per line; retained runtime on connect is
    43,904 B with 4,596 code spaces + 1,237 newlines.
    Collapsing each whitespace run to nothing (or one space /
@@ -30695,8 +30697,8 @@ function __hsrv_ws_free(h, v2) {
    above; fail-safe unchanged. *)
 let runtime_ws =
   match Sys.getenv_opt "SA_JS_RUNTIME_WS" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let strip_runtime_text s =
   let n = String.length s in
