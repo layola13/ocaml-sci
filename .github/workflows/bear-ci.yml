@@ -44,6 +44,19 @@ jobs:
             libngtcp2-dev libngtcp2-crypto-gnutls-dev \
             libnghttp3-dev libtree-sitter-dev libsecret-1-0 \
             libbrotli1 libzstd1 libgnutls30
+      - name: Ensure no sshd on 127.0.0.1:22
+        # ssh probe / asm e2e probe4 expect client_connect to
+        # 127.0.0.1:22 to fail with Net(7). If the runner image
+        # runs sshd, the handshake reaches a real server and the
+        # status differs. Stop it and verify the port is closed;
+        # fail loudly here rather than skipping the probes.
+        run: |
+          sudo systemctl stop ssh sshd 2>/dev/null || true
+          sudo service ssh stop 2>/dev/null || true
+          if ss -tln | grep -qE '127\.0\.0\.1:22 |\[::1\]:22 |0\.0\.0\.0:22 |\[::\]:22 '; then
+            echo "::error::port 22 still listening"; ss -tlnp || ss -tln; exit 1
+          fi
+          echo "port 22 closed"
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: 4.14.1
