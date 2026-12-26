@@ -133,7 +133,24 @@
    classification for the residual true-host surface
    (fd/sqlite/dl -> cap_fs, signal/npm/js-handle ->
    wasm-only cap_host) encoded in import module names
-   and the sa.capability section. *)
+   and the sa.capability section.
+   Cluster 14: glue default host (npm/js-handle pure JS,
+   fd via Node fs sync, http client sync; caller wins,
+   grant check first).  Cluster 15: residual 38 accounted
+   (1936 corpus: 1930 runnable, 1929 match, 1 disclosed
+   fd_read shape, 6 frontend-reject demos), signal/dl/
+   sqlite synthetic handles mirroring interp stubs, http
+   server seeded queue, perf readings in docs/WASM.md.
+   Cluster 16: glue on-demand default-host faces (hello
+   glue -81%).  Cluster 17: fallthrough dispatch (next
+   block transfer emits nothing; loop bench -59%).
+   Cluster 18: structured control flow -- reducible CFGs
+   emit nested block/loop/if (forward targets are block
+   constructs closing before the target, natural loops are
+   loop constructs, back edge = br continue); irreducible
+   shapes fall back to dispatch, counted in the
+   sa.controlflow custom section, never silent.
+   SA_WASM_NO_STRUCTURED=1 forces dispatch for A/B. *)
 
 open Syntax
 
@@ -256,6 +273,15 @@ let store_op = function
   | Sa_types.F64 -> Some 0x39
   | Sa_types.F32 -> Some 0x38
   | _ -> None
+
+(* Cluster 18: structured control flow counters -- every
+   function is counted as structured or dispatch-fallback,
+   never silently; the counts land in a sa.controlflow
+   custom section (and stderr under SA_WASM_STRUCTURED_STATS). *)
+let fst3 (a, _, _) = a
+
+let structured_funcs = ref 0
+let dispatch_funcs = ref 0
 
 let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     (index_of : (string, int) Hashtbl.t)
@@ -485,12 +511,149 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
   let blocks = Array.of_list (List.rev !blocks) in
   let nblocks = Array.length blocks in
   if nblocks = 0 then err ("empty function " ^ sg.fname);
-  let pc = declare "$pc" I32 in
   let block_of nm =
     match Hashtbl.find_opt label_block nm with
     | Some i -> i
     | None -> err ("jump to undefined label " ^ nm ^ " in " ^ sg.fname)
   in
+  (* Cluster 18 structured control flow (clean-room; MoonBit
+     join-point/contification direction taken to its wasm
+     form): when the CFG is reducible in layout order, emit
+     nested block/loop/if instead of pc dispatch.  Forward
+     jump targets get a block construct that closes just
+     before the target block (br exits it onto the target);
+     each natural loop [header..latch] gets a loop construct
+     (back edge = br to the loop, i.e. continue; exits br to
+     the forward target block).  Constructs nest by region:
+     a target block inside a loop range opens inside that
+     loop, the header's own target block opens outside it.
+     Shapes that do not fit -- entry into a loop middle,
+     backward jump to a non-header, non-contiguous or
+     non-laminar loop ranges, unreachable blocks -- fall
+     back to the cluster 3/17 dispatch and are counted in
+     sa.controlflow, never silently.  SA_WASM_NO_STRUCTURED=1
+     forces dispatch (A/B).  Emission stays in layout order,
+     so prim/provenance tracking is unchanged. *)
+  let succ = Array.make nblocks [] in
+  Array.iteri (fun bi insts ->
+    let term =
+      List.fold_left (fun acc inst ->
+        if is_terminator inst then Some inst else acc) None insts in
+    succ.(bi) <- (match term with
+      | Some (Jmp t) -> [ block_of t ]
+      | Some (Br { then_label; else_label; _ }) ->
+          [ block_of then_label; block_of else_label ]
+      | Some (Br_null { null_label; notnull_label; _ }) ->
+          [ block_of null_label; block_of notnull_label ]
+      | Some _ -> []
+      | None -> if bi + 1 < nblocks then [ bi + 1 ] else [])) blocks;
+  let preds = Array.make nblocks [] in
+  Array.iteri (fun bi ts ->
+    List.iter (fun t -> preds.(t) <- bi :: preds.(t)) ts) succ;
+  let reachable = Array.make nblocks false in
+  let rec reach i =
+    if not reachable.(i) then begin
+      reachable.(i) <- true; List.iter reach succ.(i)
+    end in
+  reach 0;
+  (* dominators, iterative over reachable blocks *)
+  let dom = Array.init nblocks (fun i ->
+    Array.init nblocks (fun j -> i = 0 && j = 0 || i <> 0)) in
+  let dom_changed = ref true in
+  while !dom_changed do
+    dom_changed := false;
+    for i = 1 to nblocks - 1 do
+      if reachable.(i) then begin
+        let rp = List.filter (fun p -> reachable.(p)) preds.(i) in
+        (match rp with
+         | [] -> ()
+         | p0 :: rest ->
+             let nd = Array.copy dom.(p0) in
+             List.iter (fun p ->
+               for j = 0 to nblocks - 1 do
+                 nd.(j) <- nd.(j) && dom.(p).(j)
+               done) rest;
+             nd.(i) <- true;
+             if nd <> dom.(i) then begin
+               dom.(i) <- nd; dom_changed := true
+             end)
+      end
+    done
+  done;
+  (* natural loops from back edges (target dominates source) *)
+  let loop_body : (int, bool array) Hashtbl.t = Hashtbl.create 8 in
+  Array.iteri (fun bi ts ->
+    List.iter (fun t ->
+      if reachable.(bi) && dom.(bi).(t) && t <= bi then begin
+        let body = match Hashtbl.find_opt loop_body t with
+          | Some b -> b
+          | None -> let b = Array.make nblocks false in
+                    Hashtbl.replace loop_body t b; b in
+        body.(t) <- true;
+        let rec walk i =
+          if not body.(i) then begin
+            body.(i) <- true;
+            List.iter walk preds.(i)
+          end in
+        walk bi
+      end) ts) succ;
+  let loops =
+    Hashtbl.fold (fun h body acc ->
+      let s = ref h in
+      Array.iteri (fun i inb -> if inb && i > !s then s := i) body;
+      (h, !s, body) :: acc) loop_body []
+    |> List.sort compare in
+  let structured_ok = ref
+    (Sys.getenv_opt "SA_WASM_NO_STRUCTURED" = None
+     && Array.for_all (fun r -> r) reachable) in
+  (* loop ranges contiguous and laminar *)
+  List.iter (fun (h, s, body) ->
+    for i = h to s do
+      if not body.(i) then structured_ok := false
+    done) loops;
+  List.iter (fun (h1, s1, _) ->
+    List.iter (fun (h2, s2, _) ->
+      if h1 < h2 && h2 <= s1 && s1 < s2 then
+        structured_ok := false) loops) loops;
+  let is_header t = List.exists (fun (h, _, _) -> h = t) loops in
+  let in_loop i (h, s, _) = h <= i && i <= s in
+  Array.iteri (fun bi ts ->
+    List.iter (fun t ->
+      if t <= bi
+         && not (is_header t
+                 && List.exists (fun lp ->
+                      fst3 lp = t && in_loop bi lp) loops)
+      then structured_ok := false;
+      (* entry into a loop middle from outside the loop *)
+      List.iter (fun ((h, s, _) as lp) ->
+        if h < t && t <= s && not (in_loop bi lp)
+        then structured_ok := false) loops) ts) succ;
+  let structured = !structured_ok in
+  if structured then incr structured_funcs else incr dispatch_funcs;
+  (* forward targets needing a block construct *)
+  let fwd_targets =
+    let acc = ref [] in
+    Array.iteri (fun bi ts ->
+      List.iter (fun t ->
+        if t > bi + 1 && not (List.mem t !acc) then acc := t :: !acc) ts)
+      succ;
+    !acc in
+  (* innermost loop region containing target block t as a
+     non-header member; None = top region *)
+  let region_of t =
+    let best = ref None in
+    List.iter (fun (h, s, _) ->
+      if h < t && t <= s then
+        (match !best with
+         | Some (bh, _) when bh >= h -> ()
+         | _ -> best := Some (h, s))) loops;
+    !best in
+  let targets_in_region region =
+    List.filter (fun t -> region_of t = region) fwd_targets
+    |> List.sort (fun a b -> compare b a) in
+  (* open construct stack, innermost first: (is_loop, id) *)
+  let cstack : (bool * int) list ref = ref [] in
+  let pc = if structured then -1 else declare "$pc" I32 in
   let saw_return = ref false in
   let b_ c = Buffer.add_char body (Char.chr c) in
   (* Stack-exit restore, narrow safe form (cluster 6): when a
@@ -521,14 +684,40 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
   (match stack_ckpt with
    | Some ck -> b_ 0x23; uleb body 0; b_ 0x21; uleb body ck
    | None -> ());
-  b_ 0x03; b_ 0x40;
-  for _ = 1 to nblocks do b_ 0x02; b_ 0x40 done;
-  b_ 0x20; uleb body pc; b_ 0x0e;
-  uleb body nblocks;
-  for i = 0 to nblocks - 1 do uleb body i done;
-  uleb body (nblocks - 1);
+  if structured then begin
+    (* open top-region forward-target blocks, outermost
+       (largest target) first *)
+    List.iter (fun t ->
+      b_ 0x02; b_ 0x40; cstack := (false, t) :: !cstack)
+      (targets_in_region None)
+  end else begin
+    b_ 0x03; b_ 0x40;
+    for _ = 1 to nblocks do b_ 0x02; b_ 0x40 done;
+    b_ 0x20; uleb body pc; b_ 0x0e;
+    uleb body nblocks;
+    for i = 0 to nblocks - 1 do uleb body i done;
+    uleb body (nblocks - 1)
+  end;
   Array.iteri (fun bi insts ->
-    b_ 0x0b;
+    if structured then begin
+      (* close this block's forward-target construct just
+         before its code, then open a loop construct if this
+         block is a natural-loop header, with the loop
+         region's target blocks inside it *)
+      if List.mem bi fwd_targets then begin
+        (match !cstack with
+         | (false, t) :: rest when t = bi -> cstack := rest
+         | _ -> err ("structured block stack mismatch in " ^ sg.fname));
+        b_ 0x0b
+      end;
+      List.iter (fun (h, s, _) ->
+        if h = bi then begin
+          b_ 0x03; b_ 0x40; cstack := (true, h) :: !cstack;
+          List.iter (fun t ->
+            b_ 0x02; b_ 0x40; cstack := (false, t) :: !cstack)
+            (targets_in_region (Some (h, s)))
+        end) loops
+    end else b_ 0x0b;
     (* Cluster 17 fallthrough: block bi's code sits just before
        block bi+1's code (nested-block dispatch layout), so a
        transfer to the next block is a natural fallthrough --
@@ -536,11 +725,23 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
        Measured on the 10M-iteration loop bench (evidence
        cluster17). *)
     let goto ?(extra = 0) target =
-      if target <> bi + 1 then begin
-        b_ 0x41; sleb64 body (Int64.of_int target);
-        b_ 0x21; uleb body pc;
-        b_ 0x0c; uleb body (nblocks - 1 - bi + extra)
-      end
+      if target <> bi + 1 then
+        if structured then begin
+          (* forward: br out of the target block construct;
+             back edge: br to the loop construct (continue) *)
+          let construct =
+            if target <= bi then (true, target) else (false, target) in
+          let rec depth d = function
+            | [] -> err ("structured goto target not open in "
+                         ^ sg.fname)
+            | x :: _ when x = construct -> d
+            | _ :: rest -> depth (d + 1) rest in
+          b_ 0x0c; uleb body (depth 0 !cstack + extra)
+        end else begin
+          b_ 0x41; sleb64 body (Int64.of_int target);
+          b_ 0x21; uleb body pc;
+          b_ 0x0c; uleb body (nblocks - 1 - bi + extra)
+        end
     in
     let terminated = ref false in
     List.iter (fun inst ->
@@ -989,6 +1190,18 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           goto ~extra:1 eb;
           Buffer.add_char body '\x0b'
+        end else if structured then begin
+          emit_value (type_of_reg cond) (Reg cond);
+          if type_of_reg cond = I64 then begin
+            Buffer.add_char body '\x42'; sleb64 body 0L;
+            Buffer.add_char body '\x52'
+          end;
+          Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+          goto ~extra:1 tb;
+          Buffer.add_char body '\x05';
+          goto ~extra:1 eb;
+          Buffer.add_char body '\x0b';
+          Buffer.add_char body '\x00'
         end else begin
           emit_value (type_of_reg cond) (Reg cond);
           if type_of_reg cond = I64 then begin
@@ -1021,6 +1234,15 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           goto ~extra:1 nnb;
           Buffer.add_char body '\x0b'
+        end else if structured then begin
+          emit_value I64 (Reg reg);
+          Buffer.add_char body '\x50';
+          Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+          goto ~extra:1 nb;
+          Buffer.add_char body '\x05';
+          goto ~extra:1 nnb;
+          Buffer.add_char body '\x0b';
+          Buffer.add_char body '\x00'
         end else begin
           emit_value I64 (Reg reg);
           Buffer.add_char body '\x50';
@@ -1336,13 +1558,32 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
       if bi + 1 >= nblocks then
         err ("fallthrough past last block in " ^ sg.fname);
       goto (bi + 1)
-    end
+    end;
+    if structured then
+      (* close loop constructs whose latch is this block,
+         innermost (largest header) first *)
+      List.iter (fun (h, s, _) ->
+        if s = bi then begin
+          (match !cstack with
+           | (true, t) :: rest when t = h -> cstack := rest
+           | _ -> err ("structured loop stack mismatch in "
+                       ^ sg.fname));
+          b_ 0x0b
+        end)
+        (List.sort (fun (a, _, _) (b, _, _) -> compare b a) loops)
   ) blocks;
   if not !saw_return then err ("no return in " ^ sg.fname);
-  Buffer.add_char body '\x00';
-  Buffer.add_char body '\x0b';
-  Buffer.add_char body '\x00';
-  Buffer.add_char body '\x0b';
+  if structured then begin
+    if !cstack <> [] then
+      err ("structured constructs left open in " ^ sg.fname);
+    Buffer.add_char body '\x00';
+    Buffer.add_char body '\x0b'
+  end else begin
+    Buffer.add_char body '\x00';
+    Buffer.add_char body '\x0b';
+    Buffer.add_char body '\x00';
+    Buffer.add_char body '\x0b'
+  end;
   let extra =
     Hashtbl.fold (fun _ (i, w) acc -> if i >= n_params then (i, w) :: acc else acc)
       locals [] |> List.sort compare |> List.map snd
@@ -5787,6 +6028,8 @@ let emit_glue_stage (stage : int) (m0 : module_) : string =
 
 let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
     (m0 : module_) : string =
+  let cf_structured0 = !structured_funcs in
+  let cf_dispatch0 = !dispatch_funcs in
   let prepared = prepare stage m0 in
   let m = prepared.pmodule in
   let defined = defined_of m in
@@ -6172,6 +6415,19 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
      ^ "closure {code_index, ncaptures, captures @16}\n"
      ^ "memory maximum=16384 pages\n");
   section out 0 payload;
+  (* Cluster 18: structured vs dispatch-fallback counts for
+     this module, in the artifact -- fallback is never silent *)
+  let payload = Buffer.create 64 in
+  name payload "sa.controlflow";
+  Buffer.add_string payload
+    (Printf.sprintf "structured_funcs=%d dispatch_funcs=%d\n"
+       (!structured_funcs - cf_structured0)
+       (!dispatch_funcs - cf_dispatch0));
+  section out 0 payload;
+  if Sys.getenv_opt "SA_WASM_STRUCTURED_STATS" <> None then
+    Printf.eprintf "sa-wasm controlflow structured=%d dispatch=%d\n%!"
+      (!structured_funcs - cf_structured0)
+      (!dispatch_funcs - cf_dispatch0);
   Buffer.contents out
 
 let emit_wasm_stage (stage : int) (m0 : module_) : string =
