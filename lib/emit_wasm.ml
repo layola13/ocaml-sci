@@ -9,6 +9,17 @@
    holding a zero-extended i32 linear offset; null = 0.
    Bounds violations trap, never wrap.  Release is a no-op
    (bump never reclaims; page-growth debt disclosed).
+   Cluster 3 (xiaohuoche, 2026-12-26): control flow via
+   basic-block dispatch (loop + br_table on a pc local; all
+   values live in locals so void branches are stack-balanced
+   by construction -- switch is an eq+br chain in SA, the
+   MoonBit unit-drop discipline clean-room), fallible
+   results as multi-value (status i64, value) mirroring the
+   ASM eax/rdx convention, panic mirroring the ASM exn flag
+   in exported globals (SA exception vs wasm trap vs JS
+   throw stay three distinct classes; try_table deferred,
+   see evidence), static consts packed in a data segment
+   from 1024 with heap start = max(1024, align8(static end)).
    Anything outside the clusters fails loudly.  Next:
    extern capability imports, then shrink (A/B gated). *)
 
@@ -110,7 +121,8 @@ let store_op = function
   | _ -> None
 
 let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
-    (index_of : (string, int) Hashtbl.t) (sg : func_sig) : Buffer.t =
+    (index_of : (string, int) Hashtbl.t)
+    (const_addr : (string, int) Hashtbl.t) (sg : func_sig) : Buffer.t =
   let body = Buffer.create 256 in
   let locals : (string, int * wty) Hashtbl.t = Hashtbl.create 32 in
   let next_local = ref 0 in
@@ -141,11 +153,20 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         end else begin
           Buffer.add_char body '\x42'; sleb64 body v
         end
+    | Const_ref nm ->
+        (match Hashtbl.find_opt const_addr nm with
+         | Some addr ->
+             if w = I32 then begin
+               Buffer.add_char body '\x41'; sleb64 body (Int64.of_int addr)
+             end else begin
+               Buffer.add_char body '\x42'; sleb64 body (Int64.of_int addr)
+             end
+         | None -> err ("undefined const &" ^ nm ^ " in " ^ sg.fname))
     | _ -> err ("value form outside wasm cluster 1 in " ^ sg.fname)
   in
   let value_width = function
     | Reg nm -> type_of_reg nm
-    | Imm _ | Imm_u _ -> I64
+    | Imm _ | Imm_u _ | Const_ref _ -> I64
     | _ -> err ("value form outside wasm cluster 1 in " ^ sg.fname)
   in
   (* Base range nail (BEAR semantic review 2026-12-26, item 1):
@@ -163,17 +184,59 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     b 0x04; b 0x40; b 0x00; b 0x0b;
     b 0x20; uleb body tmp; b 0xa7
   in
-  let n = Array.length m.insts in
-  let stop = ref n in
-  for i = sg.entry + 1 to n - 1 do
-    if !stop = n then
-      (match kind_tag m.insts.(i).body with
-       | Func_decl | Ffi_wrapper_decl | Test_decl | Gpu_decl -> stop := i
-       | _ -> ())
+  let stop = snd (func_range m sg) in
+  (* Basic-block dispatch (cluster 3): split at labels and
+     after terminators, loop + br_table on $pc.  Join points
+     are blocks; loops are backward pc assignments -- the
+     contification idea (no return_call) at emit level. *)
+  let blocks : body list list ref = ref [] in
+  let cur : body list ref = ref [] in
+  let label_block : (string, int) Hashtbl.t = Hashtbl.create 16 in
+  let flush () =
+    blocks := List.rev !cur :: !blocks; cur := [] in
+  for i = sg.entry to stop - 1 do
+    let b = m.insts.(i).body in
+    (match b with
+     | Label nm ->
+         if !cur <> [] then flush ();
+         if Hashtbl.mem label_block nm then
+           err ("duplicate label " ^ nm ^ " in " ^ sg.fname);
+         Hashtbl.replace label_block nm (List.length !blocks)
+     | _ -> ());
+    cur := b :: !cur;
+    if is_terminator b then flush ()
   done;
+  if !cur <> [] then flush ();
+  let blocks = Array.of_list (List.rev !blocks) in
+  let nblocks = Array.length blocks in
+  if nblocks = 0 then err ("empty function " ^ sg.fname);
+  let pc = declare "$pc" I32 in
+  let block_of nm =
+    match Hashtbl.find_opt label_block nm with
+    | Some i -> i
+    | None -> err ("jump to undefined label " ^ nm ^ " in " ^ sg.fname)
+  in
   let saw_return = ref false in
-  for i = sg.entry to !stop - 1 do
-    match m.insts.(i).body with
+  let b_ c = Buffer.add_char body (Char.chr c) in
+  (* clear exn flag on entry; panic sets it before trapping *)
+  b_ 0x41; sleb64 body 0L; b_ 0x24; uleb body 1;
+  b_ 0x03; b_ 0x40;
+  for _ = 1 to nblocks do b_ 0x02; b_ 0x40 done;
+  b_ 0x20; uleb body pc; b_ 0x0e;
+  uleb body nblocks;
+  for i = 0 to nblocks - 1 do uleb body i done;
+  uleb body (nblocks - 1);
+  Array.iteri (fun bi insts ->
+    b_ 0x0b;
+    let goto target =
+      b_ 0x41; sleb64 body (Int64.of_int target);
+      b_ 0x21; uleb body pc;
+      b_ 0x0c; uleb body (nblocks - 1 - bi)
+    in
+    let terminated = ref false in
+    List.iter (fun inst ->
+    if not !terminated then
+    match inst with
     | Label _ -> ()
     | Assign { dst; src } ->
         let w = value_width src in
@@ -231,6 +294,21 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                  emit_value (wty_of_prim_exn func p.pty) arg.aval)
                args callee.params;
              Buffer.add_char body '\x10'; uleb body idx;
+             if callee.return_fallible then begin
+               (* multi-value (status, value): value on top *)
+               (match dst with
+                | Some d ->
+                    if callee.return_ty <> Sa_types.Void then begin
+                      let di = declare d (wty_of_prim_exn func callee.return_ty) in
+                      Buffer.add_char body '\x21'; uleb body di
+                    end;
+                    let si = declare (d ^ "$status") I64 in
+                    Buffer.add_char body '\x21'; uleb body si
+                | None ->
+                    if callee.return_ty <> Sa_types.Void then
+                      Buffer.add_char body '\x1a';
+                    Buffer.add_char body '\x1a')
+             end else
              (match dst, callee.return_ty with
               | Some d, ty when ty <> Sa_types.Void ->
                   let di = declare d (wty_of_prim_exn func ty) in
@@ -241,13 +319,106 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
          | _ -> err ("call to undefined/extern " ^ func
                      ^ " outside wasm cluster 1 (extern capability)"))
     | Return v ->
-        saw_return := true;
+        saw_return := true; terminated := true;
+        if sg.return_fallible then begin
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          (match v, sg.return_ty with
+           | Some value, ty when ty <> Sa_types.Void ->
+               emit_value (wty_of_prim_exn sg.fname ty) value
+           | None, Sa_types.Void -> ()
+           | _ -> err ("return shape mismatch in " ^ sg.fname))
+        end else
         (match v, sg.return_ty with
          | Some value, ty when ty <> Sa_types.Void ->
              emit_value (wty_of_prim_exn sg.fname ty) value
          | None, Sa_types.Void -> ()
          | _ -> err ("return shape mismatch in " ^ sg.fname));
         Buffer.add_char body '\x0f'
+    | Jmp target -> terminated := true; goto (block_of target)
+    | Br { cond; then_label; else_label } ->
+        terminated := true;
+        emit_value (type_of_reg cond) (Reg cond);
+        if type_of_reg cond = I64 then begin
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x52'
+        end;
+        Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+        b_ 0x41; sleb64 body (Int64.of_int (block_of then_label));
+        b_ 0x21; uleb body pc;
+        Buffer.add_char body '\x05';
+        b_ 0x41; sleb64 body (Int64.of_int (block_of else_label));
+        b_ 0x21; uleb body pc;
+        Buffer.add_char body '\x0b';
+        b_ 0x0c; uleb body (nblocks - 1 - bi)
+    | Br_null { reg; null_label; notnull_label } ->
+        terminated := true;
+        emit_value I64 (Reg reg);
+        Buffer.add_char body '\x50';
+        Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+        b_ 0x41; sleb64 body (Int64.of_int (block_of null_label));
+        b_ 0x21; uleb body pc;
+        Buffer.add_char body '\x05';
+        b_ 0x41; sleb64 body (Int64.of_int (block_of notnull_label));
+        b_ 0x21; uleb body pc;
+        Buffer.add_char body '\x0b';
+        b_ 0x0c; uleb body (nblocks - 1 - bi)
+    | Panic code ->
+        saw_return := true; terminated := true;
+        b_ 0x41; sleb64 body 1L; b_ 0x24; uleb body 1;
+        emit_value I64 code; b_ 0x24; uleb body 2;
+        b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 3;
+        b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 4;
+        b_ 0x00
+    | Panic_msg { code; msg; len } ->
+        saw_return := true; terminated := true;
+        b_ 0x41; sleb64 body 1L; b_ 0x24; uleb body 1;
+        emit_value I64 code; b_ 0x24; uleb body 2;
+        (match msg with
+         | Some mv -> emit_value I64 mv
+         | None -> b_ 0x42; sleb64 body 0L);
+        b_ 0x24; uleb body 3;
+        (match len with
+         | Some lv -> emit_value I64 lv
+         | None -> b_ 0x42; sleb64 body 0L);
+        b_ 0x24; uleb body 4;
+        b_ 0x00
+    | Early_return ->
+        saw_return := true; terminated := true;
+        if not sg.return_fallible then
+          err ("early_return in non-fallible " ^ sg.fname);
+        b_ 0x42; sleb64 body 1L;
+        if sg.return_ty <> Sa_types.Void then begin
+          let w = wty_of_prim_exn sg.fname sg.return_ty in
+          emit_value w (Imm 0L)
+        end;
+        b_ 0x0f
+    | Try_op { dst; src } ->
+        if not sg.return_fallible then
+          err ("try (?) propagation in non-fallible " ^ sg.fname);
+        let si = declare (src ^ "$status") I64 in
+        b_ 0x20; uleb body si; b_ 0x50;
+        b_ 0x04; b_ 0x40;
+        (* status = 0: dst = payload (src local already holds it) *)
+        let di = declare dst I64 in
+        emit_value I64 (Reg src); b_ 0x21; uleb body di;
+        b_ 0x05;
+        b_ 0x20; uleb body si;
+        if sg.return_ty <> Sa_types.Void then
+          emit_value I64 (Reg src);
+        b_ 0x0f;
+        b_ 0x0b
+    | Try_bare src ->
+        if not sg.return_fallible then
+          err ("try (?) propagation in non-fallible " ^ sg.fname);
+        let si = declare (src ^ "$status") I64 in
+        b_ 0x20; uleb body si; b_ 0x50;
+        b_ 0x04; b_ 0x40;
+        b_ 0x05;
+        b_ 0x20; uleb body si;
+        if sg.return_ty <> Sa_types.Void then
+          emit_value I64 (Reg src);
+        b_ 0x0f;
+        b_ 0x0b
     | Alloc { dst; size; _ } ->
         let sz = declare "$alloc_sz" I64 in
         let nw = declare "$alloc_new" I64 in
@@ -348,14 +519,26 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     | Borrow { dst; src; _ } | Raw_cast { dst; src }
     | Assume_safe { dst; src } ->
         let di = declare dst I64 in
-        emit_value I64 (Reg src);
+        if Hashtbl.mem const_addr src then
+          emit_value I64 (Const_ref src)
+        else
+          emit_value I64 (Reg src);
         Buffer.add_char body '\x21'; uleb body di
     | Release _ | Move_inst _ -> ()
     | other ->
         err ("instruction " ^ inst_kind_name (kind_tag other)
              ^ " outside wasm cluster 1 in " ^ sg.fname)
-  done;
+    ) insts;
+    if not !terminated then begin
+      if bi + 1 >= nblocks then
+        err ("fallthrough past last block in " ^ sg.fname);
+      goto (bi + 1)
+    end
+  ) blocks;
   if not !saw_return then err ("no return in " ^ sg.fname);
+  Buffer.add_char body '\x00';
+  Buffer.add_char body '\x0b';
+  Buffer.add_char body '\x00';
   Buffer.add_char body '\x0b';
   let extra =
     Hashtbl.fold (fun _ (i, w) acc -> if i >= n_params then (i, w) :: acc else acc)
@@ -383,8 +566,9 @@ let emit_wasm (m : module_) : string =
   let type_index sg =
     let key =
       (List.map (fun p -> wty_of_prim_exn sg.fname p.pty) sg.params,
-       if sg.return_ty = Sa_types.Void then []
-       else [ wty_of_prim_exn sg.fname sg.return_ty ])
+       (if sg.return_fallible then [ I64 ] else [])
+       @ (if sg.return_ty = Sa_types.Void then []
+          else [ wty_of_prim_exn sg.fname sg.return_ty ]))
     in
     let rec find i = function
       | [] -> types := !types @ [ key ]; List.length !types - 1
@@ -393,7 +577,31 @@ let emit_wasm (m : module_) : string =
     in find 0 !types
   in
   let func_type_idxs = List.map type_index defined in
-  let bodies = List.map (emit_func m sigs index_of) defined in
+  (* Static consts: packed data from 1024, 8-aligned each;
+     heap start = max(1024, align8(static end)) so heap never
+     overlaps statics (BEAR layout nail).  String literal
+     pool is compile-time packed (MoonBit pool idea, linear
+     memory form: zero runtime materialisation). *)
+  let const_addr = Hashtbl.create 16 in
+  let static_buf = Buffer.create 256 in
+  let static_cursor = ref 1024 in
+  List.iter (fun c ->
+      (match c.ckind with
+       | Utf8 | Hex | Repeat -> ()
+       | VTable | Struct_ ->
+           err ("const " ^ c.cname ^ " kind outside wasm cluster 3"));
+      let aligned = (!static_cursor + 7) land (-8) in
+      for _ = !static_cursor to aligned - 1 do
+        Buffer.add_char static_buf '\x00' done;
+      static_cursor := aligned;
+      if Hashtbl.mem const_addr c.cname then
+        err ("duplicate const " ^ c.cname);
+      Hashtbl.replace const_addr c.cname aligned;
+      Buffer.add_string static_buf c.cbytes;
+      static_cursor := aligned + String.length c.cbytes)
+    m.consts;
+  let heap_start = max 1024 ((!static_cursor + 7) land (-8)) in
+  let bodies = List.map (emit_func m sigs index_of const_addr) defined in
   let out = Buffer.create 1024 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
   let sec = Buffer.create 64 in
@@ -407,25 +615,47 @@ let emit_wasm (m : module_) : string =
   section out 3 sec;
   let sec = Buffer.create 16 in
   vec sec [ () ] (fun buf () ->
-      Buffer.add_char buf '\x00'; uleb buf 1);
+      Buffer.add_char buf '\x00';
+      uleb buf (max 1 ((heap_start + 65535) / 65536)));
   section out 5 sec;
-  let sec = Buffer.create 16 in
-  vec sec [ () ] (fun buf () ->
-      Buffer.add_char buf '\x7f'; Buffer.add_char buf '\x01';
-      Buffer.add_char buf '\x41'; sleb64 buf 1024L;
-      Buffer.add_char buf '\x0b');
+  (* globals: 0 heap ptr i32, 1 exn_flag i32, 2 exn_code i64,
+     3 exn_msg_ptr i64, 4 exn_msg_len i64 *)
+  let sec = Buffer.create 32 in
+  uleb sec 5;
+  Buffer.add_char sec '\x7f'; Buffer.add_char sec '\x01';
+  Buffer.add_char sec '\x41'; sleb64 sec (Int64.of_int heap_start);
+  Buffer.add_char sec '\x0b';
+  Buffer.add_char sec '\x7f'; Buffer.add_char sec '\x01';
+  Buffer.add_char sec '\x41'; sleb64 sec 0L; Buffer.add_char sec '\x0b';
+  for _ = 1 to 3 do
+    Buffer.add_char sec '\x7e'; Buffer.add_char sec '\x01';
+    Buffer.add_char sec '\x42'; sleb64 sec 0L; Buffer.add_char sec '\x0b'
+  done;
   section out 6 sec;
   let sec = Buffer.create 64 in
-  uleb sec (List.length defined + 1);
+  uleb sec (List.length defined + 5);
   name sec "memory"; Buffer.add_char sec '\x02'; uleb sec 0;
+  name sec "sa_exn_flag"; Buffer.add_char sec '\x03'; uleb sec 1;
+  name sec "sa_exn_code"; Buffer.add_char sec '\x03'; uleb sec 2;
+  name sec "sa_exn_msg_ptr"; Buffer.add_char sec '\x03'; uleb sec 3;
+  name sec "sa_exn_msg_len"; Buffer.add_char sec '\x03'; uleb sec 4;
   List.iter (fun sg ->
       name sec sg.fname; Buffer.add_char sec '\x00';
       uleb sec (Hashtbl.find index_of sg.fname)) defined;
   section out 7 sec;
   let sec = Buffer.create 8 in
-  uleb sec 0;
+  uleb sec (if Buffer.length static_buf > 0 then 1 else 0);
   section out 12 sec;
   let sec = Buffer.create 256 in
   vec sec bodies (fun buf b -> uleb buf (Buffer.length b); Buffer.add_buffer buf b);
   section out 10 sec;
+  if Buffer.length static_buf > 0 then begin
+    let sec = Buffer.create (Buffer.length static_buf + 16) in
+    uleb sec 1;
+    uleb sec 0;
+    Buffer.add_char sec '\x41'; sleb64 sec 1024L; Buffer.add_char sec '\x0b';
+    uleb sec (Buffer.length static_buf);
+    Buffer.add_buffer sec static_buf;
+    section out 11 sec
+  end;
   Buffer.contents out

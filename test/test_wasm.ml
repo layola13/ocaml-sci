@@ -210,5 +210,89 @@ let () =
     ("@f(p: ptr) -> i64:\nL_ENTRY:\n    q = alloc 16\n"
      ^ "    memcpy p, q, 0\n    return 0\n")
     "e.f(4294968320n)";
+
+  (* cluster 3: control flow dispatch, exn flag, statics *)
+  check_run "loop sum 1..100"
+    ("@f() -> i64:\nL_ENTRY:\n    i = 1\n    acc = 0\n"
+     ^ "L_LOOP:\n    done = sgt i, 100\n    br done -> L_DONE, L_BODY\n"
+     ^ "L_BODY:\n    acc = add acc, i\n    i = add i, 1\n    jmp L_LOOP\n"
+     ^ "L_DONE:\n    return acc\n")
+    "console.log(e.f().toString())" "5050";
+  check_run "br if/else i64 cond"
+    ("@f(a: i64) -> i64:\nL_ENTRY:\n    br a -> L_Y, L_N\n"
+     ^ "L_Y:\n    return 1\nL_N:\n    return 2\n")
+    "console.log(e.f(5n)+','+e.f(0n))" "1,2";
+  check_run "switch chain void branches"
+    ("@sink(a: i64) -> void:\nL_ENTRY:\n    return\n"
+     ^ "@f(a: i64) -> i64:\nL_ENTRY:\n    c0 = eq a, 0\n"
+     ^ "    br c0 -> L_0, L_C1\n"
+     ^ "L_C1:\n    c1 = eq a, 1\n    br c1 -> L_1, L_D\n"
+     ^ "L_0:\n    call @sink(a)\n    return 10\n"
+     ^ "L_1:\n    call @sink(a)\n    return 11\n"
+     ^ "L_D:\n    return 99\n")
+    "console.log(e.f(0n)+','+e.f(1n)+','+e.f(7n))" "10,11,99";
+  check_run "br_null"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n    br_null p -> L_NULL, L_OK\n"
+     ^ "L_NULL:\n    return 0\nL_OK:\n    v = load p+0 as i64\n    return v\n")
+    ("console.log(e.f(0n).toString());"
+     ^ "new DataView(e.memory.buffer).setBigInt64(2048,33n,true);"
+     ^ "console.log(e.f(2048n).toString())") "0\n33";
+  check_run "nested loops"
+    ("@f() -> i64:\nL_ENTRY:\n    i = 0\n    acc = 0\n"
+     ^ "L_OUT:\n    od = sge i, 10\n    br od -> L_DONE, L_IN0\n"
+     ^ "L_IN0:\n    j = 0\n"
+     ^ "L_IN:\n    id = sge j, 10\n    br id -> L_NEXT, L_BODY\n"
+     ^ "L_BODY:\n    acc = add acc, 1\n    j = add j, 1\n    jmp L_IN\n"
+     ^ "L_NEXT:\n    i = add i, 1\n    jmp L_OUT\n"
+     ^ "L_DONE:\n    return acc\n")
+    "console.log(e.f().toString())" "100";
+  check_err "jump undefined label loud"
+    "@f() -> i64:\nL_ENTRY:\n    jmp L_NOPE\n";
+  check_run "panic sets exn flag+code"
+    "@f() -> i64:\nL_ENTRY:\n    panic(1701)\n"
+    ("try{e.f();console.log('notrap')}catch(err){"
+     ^ "console.log(e.sa_exn_flag.value+','+e.sa_exn_code.value)}")
+    "1,1701";
+  check_run "wasm trap leaves exn flag 0"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n    v = load p+0 as i64\n"
+     ^ "    return v\n")
+    ("try{e.f(4294968320n);console.log('notrap')}catch(err){"
+     ^ "console.log(e.sa_exn_flag.value)}")
+    "0";
+  check_run "panic_msg ptr+len"
+    ("@const MSG = utf8:\"boom\\n\"\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    panic_msg(42, &MSG, 5)\n")
+    ("try{e.f()}catch(err){const p=Number(e.sa_exn_msg_ptr.value);"
+     ^ "const l=Number(e.sa_exn_msg_len.value);"
+     ^ "const bytes=new Uint8Array(e.memory.buffer,p,l);"
+     ^ "console.log(e.sa_exn_code.value+','+new TextDecoder().decode(bytes))}")
+    "42,boom";
+  check_run "fallible try success"
+    ("@g(a: i64) -> i64!:\nL_ENTRY:\n    return a\n"
+     ^ "@f() -> i64!:\nL_ENTRY:\n    r = call @g(41)\n"
+     ^ "    v = ? r\n    s = add v, 1\n    return s\n")
+    "console.log(e.f().join(','))" "0,42";
+  check_run "fallible early_return propagates"
+    ("@g() -> i64!:\nL_ENTRY:\n    early_return\n"
+     ^ "@f() -> i64!:\nL_ENTRY:\n    r = call @g()\n"
+     ^ "    v = ? r\n    return v\n")
+    "console.log(e.f().join(','))" "1,0";
+  check_run "static string bytes + heap after statics"
+    ("@const MSG = utf8:\"hello\"\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    p = &MSG\n"
+     ^ "    a = load p+0 as u8\n    b = load p+4 as u8\n"
+     ^ "    q = alloc 8\n    d = sub q, p\n"
+     ^ "    s = add a, b\n    t = add s, d\n    return t\n")
+    "console.log(e.f().toString())" "223";
+  check_run "large static const heap disjoint"
+    (let big = String.make 5000 'A' in
+     "@const BIG = utf8:\"" ^ big ^ "\"\n"
+     ^ "@const TAIL = utf8:\"Z\"\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    p = &TAIL\n"
+     ^ "    a = load p+0 as u8\n    q = alloc 8\n"
+     ^ "    store q+0, 7 as i64\n    v = load q+0 as i64\n"
+     ^ "    b = load p+0 as u8\n    s = add a, b\n"
+     ^ "    t = add s, v\n    return t\n")
+    "console.log(e.f().toString())" "187";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
