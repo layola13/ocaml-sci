@@ -2530,5 +2530,438 @@ L_ENTRY:
      && String.length full > String.length compact + 100)
     (Printf.sprintf "full=%d compact=%d"
        (String.length full) (String.length compact));
+  (* cluster 25: web host (localStorage virtual FS, fetch
+     async face, seeded prefetch, websocket/SSE handle tables).
+     Node side uses a Map-backed localStorage shim; Chrome
+     real-browser probe is in the cluster evidence. *)
+  let shim_js =
+    "const store=new Map();"
+    ^ "const shim={getItem:k=>store.has(k)?store.get(k):null,"
+    ^ "setItem:(k,v)=>store.set(k,String(v)),"
+    ^ "removeItem:k=>store.delete(k),"
+    ^ "key:i=>[...store.keys()][i]??null,"
+    ^ "get length(){return store.size}};" in
+  let webfs_src = {|
+@const P = utf8:"notes/hello.txt"
+@const DATA = utf8:"hello-web"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_read_file(&path: ptr, path_len: u64, max_bytes: u64) -> u64!
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64
+@extern sa_fs_read_buffer_data(buffer: u64) -> &ptr
+@write_it() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&P, 15, &DATA, 9)
+    return st
+@read_it() -> i32:
+L_ENTRY:
+    h = call @sa_fs_read_file(&P, 15, 1024)
+    v = ? h
+    n = call @sa_fs_read_buffer_len(v)
+    ok1 = eq n, 9
+    d = call @sa_fs_read_buffer_data(v)
+    b0 = load d+0 as u8
+    w0 = zext b0 as u64
+    ok2 = eq w0, 104
+    sum = add ok1, ok2
+    ok = eq sum, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|} in
+  check_glue "web fs localStorage write read cross-instance prefix"
+    webfs_src
+    (shim_js
+     ^ "const a=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'probe'});"
+     ^ "const w=a.instance.exports.write_it();"
+     ^ "const b=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'probe'});"
+     ^ "const r=b.instance.exports.read_it();"
+     ^ "const c=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'other'});"
+     ^ "const miss=c.instance.exports.read_it();"
+     ^ "console.log(w+','+r+','+miss+','"
+     ^ "+Object.keys(b.webFsFiles()).join('|')+','"
+     ^ "+[...store.keys()].join('|'))")
+    "0,42,3,notes/hello.txt,sa-fs:probe|notes/hello.txt";
+  check_glue "web fs quota loud file unchanged"
+    webfs_src
+    (shim_js
+     ^ "const a=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'q',fsQuotaBytes:10000});"
+     ^ "const w1=a.instance.exports.write_it();"
+     ^ "const b=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'q',fsQuotaBytes:10});"
+     ^ "const w2=b.instance.exports.write_it();"
+     ^ "const err=String(b.hostError()).includes('quota');"
+     ^ "const r=b.instance.exports.read_it();"
+     ^ "console.log(w1+','+w2+','+err+','+r)")
+    "0,6,true,42";
+  check_glue "web fs fd sa_fd sa_fs_file faces"
+    {|
+@const P = utf8:"a.txt"
+@const PZ = utf8:"a.txt\0"
+@const DATA = utf8:"abcde"
+@extern sa_fs_file_open(&path: ptr, path_len: u64, flags: u32) -> i32
+@extern sa_fd_write(fd: i64, &buf: ptr, len: u64) -> i64
+@extern sa_fd_read(fd: i64, &buf: ptr, cap: u64) -> i64
+@extern sa_fs_file_seek(file: u64, whence: u32, offset: i64) -> i32
+@extern sa_fs_file_close(file: u64) -> i32
+@extern fd_open(*path: ptr) -> i32
+@extern fd_read(fd: i32) -> i32
+@extern fd_close(fd: i32) -> i32
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 16
+    fd = call @sa_fs_file_open(&P, 5, 14)
+    ok1 = sgt fd, 2
+    fdw = zext fd as u64
+    nw = call @sa_fd_write(fdw, &DATA, 5)
+    ok2 = eq nw, 5
+    sk = call @sa_fs_file_seek(fdw, 0, 0)
+    ok3 = eq sk, 0
+    bo = ptr_add buf, 0
+    nr = call @sa_fd_read(fdw, &bo, 16)
+    ok4 = eq nr, 5
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok5 = eq w0, 97
+    cl = call @sa_fs_file_close(fdw)
+    ok6 = eq cl, 0
+    fd2 = call @fd_open(*PZ)
+    ok7 = sgt fd2, 2
+    n2 = call @fd_read(fd2)
+    ok8 = eq n2, 5
+    c2 = call @fd_close(fd2)
+    ok9 = eq c2, 0
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    sum = add sum, ok9
+    ok = eq sum, 9
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'fd'});"
+     ^ "console.log(api.instance.exports.main())")
+    "42";
+  let dir_src = {|
+@const D = utf8:"a/b"
+@const F = utf8:"a/b/f.txt"
+@const G = utf8:"a/b/g.txt"
+@const DATA = utf8:"xyz"
+@extern sa_fs_mkdir_p(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_read_dir_json(&path: ptr, path_len: u64, max_entries: u64) -> u64!
+@extern sa_fs_dir_buffer_len(buffer: u64) -> u64
+@extern sa_fs_dir_buffer_data(buffer: u64) -> &ptr
+@extern sa_fs_rename(&from_path: ptr, from_len: u64, &to_path: ptr, to_len: u64) -> i32
+@extern sa_fs_metadata(&path: ptr, path_len: u64) -> u64!
+@extern sa_fs_metadata_len(metadata: u64) -> u64
+@extern sa_fs_metadata_is_file(metadata: u64) -> u8
+@extern sa_fs_metadata_free(metadata: u64) -> i32!
+@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    s1 = call @sa_fs_mkdir_p(&D, 3)
+    ok1 = eq s1, 0
+    s2 = call @sa_fs_write_file(&F, 9, &DATA, 3)
+    ok2 = eq s2, 0
+    h = call @sa_fs_read_dir_json(&D, 3, 16)
+    v = ? h
+    n = call @sa_fs_dir_buffer_len(v)
+    ok3 = sgt n, 10
+    d = call @sa_fs_dir_buffer_data(v)
+    b0 = load d+0 as u8
+    w0 = zext b0 as u64
+    ok4 = eq w0, 123
+    s3 = call @sa_fs_rename(&F, 9, &G, 9)
+    ok5 = eq s3, 0
+    mh = call @sa_fs_metadata(&G, 9)
+    mv = ? mh
+    ml = call @sa_fs_metadata_len(mv)
+    ok6 = eq ml, 3
+    isf = call @sa_fs_metadata_is_file(mv)
+    ok7 = eq isf, 1
+    mf = call @sa_fs_metadata_free(mv)
+    mfv = ? mf
+    ok8 = eq mfv, 0
+    s4 = call @sa_fs_remove_file(&G, 9)
+    ok9 = eq s4, 0
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    sum = add sum, ok9
+    ok = eq sum, 9
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|} in
+  check_glue "web fs dir rename metadata faces" dir_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'dir'});"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+Object.keys(api.webFsFiles()).length)")
+    "42,0";
+  check_glue "node fs sa_fs faces same program" dir_src
+    ("import {mkdtempSync,existsSync} from 'node:fs';"
+     ^ "import {tmpdir} from 'node:os';"
+     ^ "import {join} from 'node:path';"
+     ^ "const root=mkdtempSync(join(tmpdir(),'sa-wasm25-'));"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{fsRoot:root});"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+existsSync(join(root,'a','b')))")
+    "42,true";
+  check_glue "web http seeded prefetch sync unseeded loud"
+    {|
+@const URL = utf8:"http://example.test/x"
+@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> u32
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 64
+    lslot = stack_alloc 8
+    store lslot+0, 0 as u64
+    bo = ptr_add buf, 0
+    lo = ptr_add lslot, 0
+    st = call @sa_http_fetch_bytes(&URL, 21, &bo, 64, &lo)
+    ok1 = eq st, 0
+    br ok1 -> L_OK, L_ERR
+L_OK:
+    n = load lslot+0 as u64
+    ok2 = eq n, 6
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok3 = eq w0, 115
+    sum = add ok2, ok3
+    ok = eq sum, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+L_ERR:
+    return st
+|}
+    ("const seed=[{url:'http://example.test/x',status:200,"
+     ^ "body:'seeded'}];"
+     ^ "const a=await instantiateSaWasm(bytes,{},['cap_net'],"
+     ^ "{webHost:true,httpPrefetch:seed});"
+     ^ "const r1=a.instance.exports.main();"
+     ^ "const b=await instantiateSaWasm(bytes,{},['cap_net'],"
+     ^ "{webHost:true});"
+     ^ "const r2=b.instance.exports.main();"
+     ^ "console.log(r1+','+r2+','"
+     ^ "+String(b.hostError()).includes('prefetch'))")
+    "42,6,true";
+  check_glue "web http async fetch prefetchHttp send_async"
+    {|
+@const URL = utf8:"http://127.0.0.1:18092/echo"
+@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> u32
+@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32
+@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32
+@extern sa_http_client_req_send_async(req: ptr, &out_op: ptr) -> u32
+@extern sa_http_client_async_poll(op: ptr, &out_done: ptr) -> u32
+@extern sa_http_client_async_take_response(op: ptr, &out_resp: ptr) -> u32
+@extern sa_http_client_resp_status(resp: ptr) -> u16
+@export start() -> i64:
+L_ENTRY:
+    cslot = stack_alloc 8
+    qslot = stack_alloc 8
+    oslot = stack_alloc 8
+    store cslot+0, 0 as u64
+    store qslot+0, 0 as u64
+    store oslot+0, 0 as u64
+    co = ptr_add cslot, 0
+    st1 = call @sa_http_client_new(0, &co)
+    client = load cslot+0 as u64
+    qo = ptr_add qslot, 0
+    st2 = call @sa_http_client_req_new(client, 1, &URL, 27, &qo)
+    req = load qslot+0 as u64
+    oo = ptr_add oslot, 0
+    st3 = call @sa_http_client_req_send_async(req, &oo)
+    op = load oslot+0 as u64
+    return op
+@export finish(op: i64) -> i32:
+L_ENTRY:
+    dslot = stack_alloc 8
+    rslot = stack_alloc 8
+    store dslot+0, 0 as u64
+    store rslot+0, 0 as u64
+    do_ = ptr_add dslot, 0
+    st1 = call @sa_http_client_async_poll(op, &do_)
+    done = load dslot+0 as u8
+    ok1 = eq done, 1
+    br ok1 -> L_TAKE, L_NO
+L_TAKE:
+    ro = ptr_add rslot, 0
+    st2 = call @sa_http_client_async_take_response(op, &ro)
+    ok2 = eq st2, 0
+    resp = load rslot+0 as u64
+    status = call @sa_http_client_resp_status(resp)
+    ok3 = eq status, 200
+    sum = add ok2, ok3
+    ok = eq sum, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 64
+    lslot = stack_alloc 8
+    store lslot+0, 0 as u64
+    bo = ptr_add buf, 0
+    lo = ptr_add lslot, 0
+    st = call @sa_http_fetch_bytes(&URL, 27, &bo, 64, &lo)
+    ok1 = eq st, 0
+    n = load lslot+0 as u64
+    ok2 = eq n, 2
+    sum = add ok1, ok2
+    ok = eq sum, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("import {spawn} from 'node:child_process';"
+     ^ "const srv=spawn(process.execPath,['-e',\"require('http')"
+     ^ ".createServer((q,s)=>s.end('ok')).listen(18092,'127.0.0.1')\"],"
+     ^ "{stdio:'ignore'});"
+     ^ "await new Promise(r=>setTimeout(r,300));"
+     ^ "try{const api=await instantiateSaWasm(bytes,{},['cap_net'],"
+     ^ "{webHost:true});"
+     ^ "const op=api.instance.exports.start();"
+     ^ "await new Promise(r=>setTimeout(r,400));"
+     ^ "const fin=api.instance.exports.finish(op);"
+     ^ "const pre=await api.prefetchHttp("
+     ^ "'http://127.0.0.1:18092/echo');"
+     ^ "const main=api.instance.exports.main();"
+     ^ "const direct=await api.httpSendAsync("
+     ^ "'http://127.0.0.1:18092/echo');"
+     ^ "console.log(fin+','+pre.status+','+main+','+direct.text())}"
+     ^ "finally{srv.kill()}")
+    "42,200,42,ok";
+  check_glue "web websocket sse seeded handle tables"
+    {|
+@const WSURL = utf8:"ws://example.test/chat"
+@const SSEURL = utf8:"http://example.test/sse"
+@const BODY = utf8:"{}"
+@const KEY = utf8:"k"
+@const PING = utf8:"ping"
+@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32
+@extern sa_http_client_websocket_connect(client: ptr, &url: ptr, url_len: u64, &out_ws: ptr) -> u32
+@extern sa_http_websocket_poll_v2(ws: ptr, interests: u32, timeout_ms: u32, &out_events: ptr) -> u32
+@extern sa_http_websocket_read(ws: ptr, max_len: u64, &out_opcode: ptr, &out_ptr: ptr, &out_len: ptr) -> u32
+@extern sa_http_websocket_write(ws: ptr, opcode: u8, &data: ptr, data_len: u64) -> u32
+@extern sa_http_client_sse_post(&url: ptr, url_len: u64, &body: ptr, body_len: u64, &key: ptr, key_len: u64, &out_handle: ptr) -> u32
+@extern sa_http_client_sse_poll(handle: ptr, &out_done: ptr) -> u32
+@extern sa_http_client_sse_status(handle: ptr) -> u16
+@extern sa_http_client_sse_read(handle: ptr, &buf: ptr, buf_cap: u64, &out_len: ptr) -> u32
+@main() -> i32:
+L_ENTRY:
+    cslot = stack_alloc 8
+    wslot = stack_alloc 8
+    eslot = stack_alloc 8
+    oslot = stack_alloc 8
+    pslot = stack_alloc 8
+    lslot = stack_alloc 8
+    hslot = stack_alloc 8
+    dslot = stack_alloc 8
+    buf = stack_alloc 64
+    store cslot+0, 0 as u64
+    store wslot+0, 0 as u64
+    store eslot+0, 0 as u64
+    store oslot+0, 0 as u64
+    store pslot+0, 0 as u64
+    store lslot+0, 0 as u64
+    store hslot+0, 0 as u64
+    store dslot+0, 0 as u64
+    co = ptr_add cslot, 0
+    st1 = call @sa_http_client_new(0, &co)
+    client = load cslot+0 as u64
+    wo = ptr_add wslot, 0
+    st2 = call @sa_http_client_websocket_connect(client, &WSURL, 22, &wo)
+    ok1 = eq st2, 0
+    ws = load wslot+0 as u64
+    eo = ptr_add eslot, 0
+    st3 = call @sa_http_websocket_poll_v2(ws, 1, 0, &eo)
+    ev = load eslot+0 as u64
+    ok2 = eq ev, 1
+    oo = ptr_add oslot, 0
+    po = ptr_add pslot, 0
+    lo = ptr_add lslot, 0
+    st4 = call @sa_http_websocket_read(ws, 64, &oo, &po, &lo)
+    ok3 = eq st4, 0
+    opcode = load oslot+0 as u64
+    ok4 = eq opcode, 1
+    mlen = load lslot+0 as u64
+    ok5 = eq mlen, 2
+    dp = load pslot+0 as u64
+    b0 = load dp+0 as u8
+    w0 = zext b0 as u64
+    ok6 = eq w0, 104
+    st5 = call @sa_http_websocket_write(ws, 1, &PING, 4)
+    ok7 = eq st5, 0
+    ho = ptr_add hslot, 0
+    st6 = call @sa_http_client_sse_post(&SSEURL, 23, &BODY, 2, &KEY, 1, &ho)
+    ok8 = eq st6, 0
+    handle = load hslot+0 as u64
+    do_ = ptr_add dslot, 0
+    st7 = call @sa_http_client_sse_poll(handle, &do_)
+    done = load dslot+0 as u8
+    ok9 = eq done, 1
+    status = call @sa_http_client_sse_status(handle)
+    ok10 = eq status, 200
+    store lslot+0, 0 as u64
+    bo = ptr_add buf, 0
+    st8 = call @sa_http_client_sse_read(handle, &bo, 64, &lo)
+    n = load lslot+0 as u64
+    ok11 = eq n, 9
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    sum = add sum, ok9
+    sum = add sum, ok10
+    sum = add sum, ok11
+    ok = eq sum, 11
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_net'],"
+     ^ "{webHost:true,websocketMessages:['hi'],"
+     ^ "sseChunks:['data: x\\n\\n']});"
+     ^ "const main=api.instance.exports.main();"
+     ^ "const sent=api.websocketSent();"
+     ^ "console.log(main+','+sent.length+','"
+     ^ "+new TextDecoder().decode(sent[0].data))")
+    "42,1,ping";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
