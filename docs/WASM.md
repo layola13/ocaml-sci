@@ -261,6 +261,31 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   test_wasm（并发 6 面 imp=1/inst=1、import 失败后
   写回 chunk 重试成功、install 首抛后重试成功）。
   实测同 e2e 形主 glue 23374→**23532B**（+158B）。
+- **懒 chunk 残余两项 + OPFS 大文件层（cluster 34，
+  muse 98592）**：① `options.authFsModuleUrl` getter
+  抛错与 import/install 失败同口径——响亮 reject、
+  不缓存、条件恢复后真重试（计数探针 gets=2/imp=1/
+  inst=1）；② install 部分副作用（先覆写部分 ctx 面
+  再抛）失败时面覆写回滚到 stub wrapper，无半装面
+  可调用，重试 install 幂等重跑（探针 PARTIAL 不泄漏、
+  inst=2 成功）。③ OPFS：模拟 localStorage 约
+  5MB/源、授权面需手势，OPFS
+  （`navigator.storage.getDirectory`）源私有、配额
+  GB 级、无手势。`api.fsOpfsLoad({path?,subdir?,
+  createSubdir?,caps?,confirmPreload?})` 预载进同一
+  内存 overlay（不入 localStorage），同步面不变；
+  `api.fsOpfsFlush({force?,confirmDeletes?})` 走同一
+  dirty-only/冲突/删除语义但作用域限 OPFS（不写授权
+  文件），新建文件落 OPFS；`api.fsStorageEstimate(
+  {persist?})` 回 `{usage,quota,persisted}`。caps
+  默认 64MiB/文件、256MiB 总、1000 文件（overlay
+  内存 bound，披露），超限响亮零预载、skipped 列明，
+  排除表同授权目录。OPFS 面同在懒 chunk
+  `sa-authfs.mjs`；revoke/clear 只清 overlay，OPFS
+  内容留盘、下次 load 回来。实测同 e2e 形主 glue
+  23532→**24729B**、chunk 22430B（仅真用授权/OPFS
+  时加载）；Chrome 159 真 OPFS 预载→main=42→flush
+  写回 hello-web、localStorage 键 0、quota>0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
@@ -270,13 +295,12 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   instantiate 1.47ms / run 10.55ms，Chrome 159 真机 rc=42
   （virtual-time 下 instantiate 读数失真，披露）。
 
-OPFS / IndexedDB 评估（未落地，成文）：两者皆异步 API（OPFS
-`getFileHandle/createWritable`、IndexedDB 事务），同步 extern 面接不上；
-可行形是 async 预载——启动时把工作集载入内存 FS、写时脏标记、退出/定时
-回写，代价是崩溃丢未回写数据 + 预载体积/时延，且 OPFS 同步访问句柄
-（`createSyncAccessHandle`）仅 Worker 内可用。结论：小文件/配置/存档类
-localStorage 先行（同步、跨会话、零预载）；大文件（>~3MB）或二进制流
-场景出现时再上 OPFS 预载形，届时以同一虚拟 FS 接口换后端，SA 面不变。
+OPFS 已落地（cluster 34，见上条）：async 预载形——工作集载入
+内存 overlay、dirty flush 回写，代价是崩溃丢未回写数据 + 预载
+体积/时延；OPFS 同步访问句柄（`createSyncAccessHandle`）仅
+Worker 内可用，未用。IndexedDB 仍只存授权句柄。小文件/配置/
+存档类 localStorage（同步、跨会话、零预载）；大文件走 OPFS；
+真本地文件走用户授权。三层同虚拟 FS 接口，SA 面不变。
 
 ### 网络请求：fetch 异步面 + seeded 预取
 

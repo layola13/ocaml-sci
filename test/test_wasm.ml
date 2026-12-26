@@ -3762,6 +3762,111 @@ L_NO:
      ^ "console.log(e1+','+ok+','+cached+','"
      ^ "+globalThis.__imp+','+globalThis.__inst)")
     "install boom,A,F,1,2";
+  (* Cluster 34 (muse 98592): opts getter throw is a
+     retryable load failure; partial install side effects
+     roll back so retry re-runs install idempotently. *)
+  check_glue "authorized-fs opts getter throw retry succeeds"
+    auth_src
+    (shim_js ^ write_probe
+     ^ "let gets=0;"
+     ^ "const options={localStorage:shim,fsRoot:'authgetter',"
+     ^ "get authFsModuleUrl(){gets++;"
+     ^ "if(gets===1)throw new Error('getter boom');"
+     ^ "return './probe-authfs.mjs'}};"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "options);"
+     ^ "let e1='';try{await api.fsAuthorizeFile()}"
+     ^ "catch(e){e1=e.message}"
+     ^ "const ok=await api.fsAuthorizeFile();"
+     ^ "const cached=await api.fsFlushAuthorized();"
+     ^ "console.log(e1+','+ok+','+cached+','+gets+','"
+     ^ "+globalThis.__imp+','+globalThis.__inst)")
+    "getter boom,A,F,2,1,1";
+  check_glue "authorized-fs partial install rollback idempotent"
+    auth_src
+    (shim_js
+     ^ "fs.writeFileSync(new URL('./probe-authfs.mjs',"
+     ^ "import.meta.url),\""
+     ^ "globalThis.__imp=(globalThis.__imp||0)+1;"
+     ^ "export function installAuthFs(env){"
+     ^ "globalThis.__inst=(globalThis.__inst||0)+1;"
+     ^ "env.ctx.fsAuthorizeFile=async()=>'PARTIAL';"
+     ^ "env.ctx.fsOpfsLoad=async()=>'PARTIAL';"
+     ^ "if(globalThis.__inst===1)"
+     ^ "throw new Error('partial boom');"
+     ^ "const f=n=>async()=>n;"
+     ^ "env.ctx.fsAuthorizeFile=f('A');"
+     ^ "env.ctx.fsFlushAuthorized=f('F');"
+     ^ "return env.ctx}\");"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authpartial',"
+     ^ "authFsModuleUrl:'./probe-authfs.mjs'});"
+     ^ "let e1='';try{await api.fsAuthorizeFile()}"
+     ^ "catch(e){e1=e.message}"
+     ^ "const ok=await api.fsAuthorizeFile();"
+     ^ "const again=await api.fsFlushAuthorized();"
+     ^ "console.log(e1+','+ok+','+again+','"
+     ^ "+globalThis.__imp+','+globalThis.__inst)")
+    "partial boom,A,F,1,2";
+  (* Cluster 34: OPFS large-file layer.  Fake OPFS root
+     injected (Node has no navigator.storage); Chrome probe
+     uses the real OPFS.  Preload into memory overlay
+     (localStorage stays empty), dirty flush writeback,
+     created-file flush, estimate, loud unavailable /
+     not-loaded / over-cap. *)
+  check_glue "opfs load read flush writeback estimate"
+    webfs_src
+    (shim_js ^ fake_handle_js
+     ^ "const hello=mkFile('hello.txt','hello-XXX');"
+     ^ "const notes=mkDir('notes',[['hello.txt',hello]]);"
+     ^ "const root=mkDir('',[['notes',notes]]);"
+     ^ "const sm={getDirectory:async()=>root,"
+     ^ "estimate:async()=>({usage:123,quota:456789}),"
+     ^ "persisted:async()=>false,"
+     ^ "persist:async()=>true};"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'opfs1'});"
+     ^ "let e0='';try{await api.fsOpfsFlush()}"
+     ^ "catch(e){e0=e.message}"
+     ^ "const info=await api.fsOpfsLoad({storageManager:sm});"
+     ^ "const r=api.instance.exports.read_it();"
+     ^ "const w=api.instance.exports.write_it();"
+     ^ "const clean=await api.fsOpfsFlush();"
+     ^ "const est=await api.fsStorageEstimate("
+     ^ "{storageManager:sm,persist:true});"
+     ^ "console.log(e0.includes('no OPFS loaded')+','"
+     ^ "+info.files.length+','+info.totalBytes+','+r+','+w"
+     ^ "+','+clean.length+','+clean.skippedClean.length"
+     ^ "+','+hello._get()+','+store.size"
+     ^ "+','+est.usage+','+est.quota+','+est.persisted)")
+    "true,1,9,42,0,1,0,hello-web,0,123,456789,true";
+  check_glue "opfs created flush and loud caps"
+    webfs_src
+    (shim_js ^ fake_handle_js
+     ^ "const root=mkDir('',[]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'opfs2'});"
+     ^ "let e1='';try{await api.fsOpfsLoad()}"
+     ^ "catch(e){e1=e.message}"
+     ^ "const info=await api.fsOpfsLoad({opfsRoot:root});"
+     ^ "const w=api.instance.exports.write_it();"
+     ^ "const flushed=await api.fsOpfsFlush();"
+     ^ "const made=root._map.get('notes')._map.get('hello.txt');"
+     ^ "const big=mkDir('',[['big.bin',mkFile('big.bin','0123456789')]]);"
+     ^ "let e2='';try{await api.fsOpfsLoad("
+     ^ "{opfsRoot:big,maxFileBytes:4})}"
+     ^ "catch(e){e2=e.message}"
+     ^ "let e3='';try{await api.fsOpfsLoad("
+     ^ "{opfsRoot:big,maxTotalBytes:4})}"
+     ^ "catch(e){e3=e.message}"
+     ^ "console.log(e1.includes('OPFS unavailable')+','"
+     ^ "+info.files.length+','+w+','+flushed.length"
+     ^ "+','+flushed.created.join('|')+','+made._get()"
+     ^ "+','+(e2==='')+','+e3.includes('over cap')"
+     ^ "+','+store.size)")
+    (* maxFileBytes skip is listed not fatal (e2 load
+       succeeds, file skipped); total cap rejects loud *)
+    "true,0,0,1,notes/hello.txt,hello-web,true,true,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
