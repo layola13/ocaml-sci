@@ -4713,8 +4713,12 @@ let block_kind_name = function
    names) carry no verdict-unit edge in the generated
    text (unit names are sa_*/main/sys_argc/_getpid;
    the closure-missing counter guards exactly that),
-   so they are not part of the declared table.  Chunk
-   spans still come from the text classifier. *)
+   so they are not part of the declared table.
+
+   Segment85 (98703): chunk spans inside the six
+   families move source-side (per-definition pieces,
+   below); spans outside the families still come from
+   the text classifier, disclosed as such. *)
 type family_decl = {
   fam_name : string;
   fam_droppable_names : string list;
@@ -4724,10 +4728,32 @@ type family_decl = {
   fam_unnamed_refs : string list;
 }
 
+(* Segment85 (98703): per-definition pieces.  Each need_*
+   family literal is authored as a list of per-definition
+   pieces (one definition / pp line / type chunk per
+   piece, leading comment and whitespace attached to the
+   piece it precedes, trailing whitespace attached to the
+   last piece); [emit_family_pieces] records each piece's
+   span at emit time.  [fp_core_stop] excludes the piece's
+   trailing whitespace (only the last piece carries any),
+   matching the chunk convention that trailing whitespace
+   belongs to the following chunk; [fs_ws_prefix] is the
+   whitespace immediately before the family in the buffer,
+   which the chunk convention attaches to the family's
+   first chunk.  The source span of a piece is therefore
+   [fp_start - (fs_ws_prefix if first), fp_core_stop). *)
+type family_piece = {
+  fp_start : int;
+  fp_stop : int;
+  fp_core_stop : int;
+}
+
 type family_span = {
   fs_decl : family_decl;
   fs_start : int;
   fs_stop : int;
+  fs_pieces : family_piece list;
+  fs_ws_prefix : int;
 }
 
 let need_registry_decl : family_decl =
@@ -5020,12 +5046,48 @@ let emit_c_full_blocks_families (m : module_)
      time; [emit] itself is unchanged, so bytes are
      identical with or without the recording *)
   let families83 : family_span list ref = ref [] in
-  let emit_family (decl : family_decl) (lit : string) =
+  (* segment85: emit a family as per-definition pieces,
+     recording each piece span; concatenation of the
+     pieces plus the trailing newline [emit] added is
+     byte-identical to the former single literal *)
+  let emit_family_pieces (decl : family_decl)
+      (pieces : string list) =
     let start = Buffer.length buf in
-    emit lit;
+    let is_ws c =
+      c = ' ' || c = '\t' || c = '\n' || c = '\r'
+    in
+    let rec ws_prefix i =
+      if i > 0 && is_ws (Buffer.nth buf (i - 1)) then
+        ws_prefix (i - 1)
+      else start - i
+    in
+    let prefix = ws_prefix start in
+    let rec go acc = function
+      | [] -> List.rev acc
+      | p :: rest ->
+          let s = Buffer.length buf in
+          Buffer.add_string buf p;
+          let e = Buffer.length buf in
+          let rec trail i =
+            if i > s && is_ws p.[i - s - 1] then trail (i - 1)
+            else i
+          in
+          (* only the last piece's trailing whitespace
+             belongs to the following chunk; a pp piece's
+             trailing newline is its own chunk byte *)
+          go
+            ({ fp_start = s; fp_stop = e;
+               fp_core_stop =
+                 (if rest = [] then trail e else e) }
+             :: acc)
+            rest
+    in
+    let spans = go [] pieces in
+    Buffer.add_char buf '\n';
     families83 :=
       { fs_decl = decl; fs_start = start;
-        fs_stop = Buffer.length buf }
+        fs_stop = Buffer.length buf; fs_pieces = spans;
+        fs_ws_prefix = prefix }
       :: !families83
   in
   let defined =
@@ -6697,17 +6759,25 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
   let need_out = core_declared || builtin_stage in
   let need_checked = has_mem_inst || mem_declared in
   let need_fast = has_mem_inst in
-  if need_registry then emit_family need_registry_decl {|struct sa_reg_ent { void *ptr; uint64_t size; };
-static struct sa_reg_ent *sa_reg_tab SA_UNUSED;
-static uint64_t sa_reg_cap SA_UNUSED;
-static uint64_t sa_reg_n SA_UNUSED;
-static int sa_reg_ready SA_UNUSED;
-static void sa_reg_init(void);
+  if need_registry then emit_family_pieces need_registry_decl
+    [ {|struct sa_reg_ent { void *ptr; uint64_t size; };|};
+    {|
+static struct sa_reg_ent *sa_reg_tab SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_cap SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_n SA_UNUSED;|};
+    {|
+static int sa_reg_ready SA_UNUSED;|};
+    {|
+static void sa_reg_init(void);|};
+    {|
 static SA_INLINE uint64_t sa_reg_hash(void *p) {
   uint64_t x = (uint64_t)(uintptr_t)p >> 4;
   x *= 2654435761ULL;
   return x ^ (x >> 29);
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_grow(void) {
   uint64_t ncap = sa_reg_cap ? sa_reg_cap * 2 : 256;
   struct sa_reg_ent *nt =
@@ -6728,7 +6798,8 @@ static SA_UNUSED void sa_reg_grow(void) {
      and this keeps alloc/free accounting exact */
   sa_reg_tab = nt;
   sa_reg_cap = ncap;
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE int64_t sa_reg_exact(void *p) {
   if (!p || !sa_reg_cap) return -1;
   uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
@@ -6737,7 +6808,8 @@ static SA_UNUSED SA_INLINE int64_t sa_reg_exact(void *p) {
     j = (j + 1) & (sa_reg_cap - 1);
   }
   return -1;
-}
+}|};
+    {|
 /* Cut 4c: interior interval lookup.  sa_reg_lookup now
    answers remaining bytes for any pointer inside (or at
    the end of) a registered block, not only the exact base,
@@ -6765,13 +6837,20 @@ static SA_UNUSED SA_INLINE int64_t sa_reg_exact(void *p) {
    Registry tables are malloc'd and old tables leaked on
    grow, same alloc/free accounting as the exact table. */
 struct sa_reg_page_ent { uint64_t page; void *base;
-                         uint64_t size; };
-static struct sa_reg_page_ent *sa_reg_ptab SA_UNUSED;
-static uint64_t sa_reg_pcap SA_UNUSED;
-static uint64_t sa_reg_pn SA_UNUSED;
-static struct sa_reg_ent *sa_reg_large SA_UNUSED;
-static uint64_t sa_reg_large_n SA_UNUSED;
-static uint64_t sa_reg_large_cap SA_UNUSED;
+                         uint64_t size; };|};
+    {|
+static struct sa_reg_page_ent *sa_reg_ptab SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_pcap SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_pn SA_UNUSED;|};
+    {|
+static struct sa_reg_ent *sa_reg_large SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_large_n SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_large_cap SA_UNUSED;|};
+    {|
 /* 1-entry interior memo: the last interior (or exact) hit
    block, so repeated interior accesses into one block skip
    the crowded-page scan (measured same-block interior
@@ -6797,39 +6876,62 @@ static uint64_t sa_reg_large_cap SA_UNUSED;
    prove an access in-bounds.  The fast predicate stays
    lock-free (one relaxed atomic load); slow paths take
    sa_cx_glock.  Windows: plain statics (Q6 fork). */
-static uint64_t sa_reg_gen SA_UNUSED;
+static uint64_t sa_reg_gen SA_UNUSED;|};
+    {|
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
     && !defined(_WIN32)
-static _Thread_local void *sa_reg_memo_base SA_UNUSED;
-static _Thread_local uint64_t sa_reg_memo_size SA_UNUSED;
-static _Thread_local uint64_t sa_reg_memo_gen SA_UNUSED;
+|};
+    {|static _Thread_local void *sa_reg_memo_base SA_UNUSED;|};
+    {|
+static _Thread_local uint64_t sa_reg_memo_size SA_UNUSED;|};
+    {|
+static _Thread_local uint64_t sa_reg_memo_gen SA_UNUSED;|};
+    {|
 #elif defined(__GNUC__) && !defined(_WIN32)
-static __thread void *sa_reg_memo_base SA_UNUSED;
-static __thread uint64_t sa_reg_memo_size SA_UNUSED;
-static __thread uint64_t sa_reg_memo_gen SA_UNUSED;
+|};
+    {|static __thread void *sa_reg_memo_base SA_UNUSED;|};
+    {|
+static __thread uint64_t sa_reg_memo_size SA_UNUSED;|};
+    {|
+static __thread uint64_t sa_reg_memo_gen SA_UNUSED;|};
+    {|
 #else
-static void *sa_reg_memo_base SA_UNUSED;
-static uint64_t sa_reg_memo_size SA_UNUSED;
-static uint64_t sa_reg_memo_gen SA_UNUSED;
+|};
+    {|static void *sa_reg_memo_base SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_memo_size SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_memo_gen SA_UNUSED;|};
+    {|
 #endif
-static SA_UNUSED SA_INLINE void sa_reg_gen_bump(void) {
+|};
+    {|static SA_UNUSED SA_INLINE void sa_reg_gen_bump(void) {
   __atomic_fetch_add(&sa_reg_gen, 1, __ATOMIC_RELAXED);
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE void sa_reg_memo_stamp(void) {
   sa_reg_memo_gen =
       __atomic_load_n(&sa_reg_gen, __ATOMIC_RELAXED);
-}
+}|};
+    {|
 /* whether the memo block is a byte @const (shadow-routed):
    the inline fast paths below must not bare-access it */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
     && !defined(_WIN32)
-static _Thread_local int sa_reg_memo_const SA_UNUSED;
+|};
+    {|static _Thread_local int sa_reg_memo_const SA_UNUSED;|};
+    {|
 #elif defined(__GNUC__) && !defined(_WIN32)
-static __thread int sa_reg_memo_const SA_UNUSED;
+|};
+    {|static __thread int sa_reg_memo_const SA_UNUSED;|};
+    {|
 #else
-static int sa_reg_memo_const SA_UNUSED;
+|};
+    {|static int sa_reg_memo_const SA_UNUSED;|};
+    {|
 #endif
-static SA_INLINE void sa_reg_memo_invalidate(void *p,
+|};
+    {|static SA_INLINE void sa_reg_memo_invalidate(void *p,
                                              uint64_t size) {
   uintptr_t a = (uintptr_t)p;
   uintptr_t b = (uintptr_t)sa_reg_memo_base;
@@ -6838,7 +6940,8 @@ static SA_INLINE void sa_reg_memo_invalidate(void *p,
     sa_reg_memo_size = 0;
     sa_reg_memo_const = 0;
   }
-}
+}|};
+    {|
 /* Byte @const blocks emit as static const arrays (.rodata),
    but the interpreter materializes them as ordinary writable
    zero-grown Bytes blocks and the referee only rejects a
@@ -6879,11 +6982,16 @@ static SA_UNUSED SA_INLINE int sa_cx_inbound_fast(void *base,
   d = a - b;
   return d <= sa_reg_memo_size &&
          (uint64_t)off + (uint64_t)need <= sa_reg_memo_size - d;
-}
-struct sa_const_ent { void *base; uint64_t size; };
-static struct sa_const_ent *sa_const_tab SA_UNUSED;
-static uint64_t sa_const_cap SA_UNUSED;
-static uint64_t sa_const_n SA_UNUSED;
+}|};
+    {|
+struct sa_const_ent { void *base; uint64_t size; };|};
+    {|
+static struct sa_const_ent *sa_const_tab SA_UNUSED;|};
+    {|
+static uint64_t sa_const_cap SA_UNUSED;|};
+    {|
+static uint64_t sa_const_n SA_UNUSED;|};
+    {|
 static SA_UNUSED int64_t sa_const_size(void *base) {
   uint64_t j;
   if (!base || !sa_const_cap) return -1;
@@ -6894,7 +7002,8 @@ static SA_UNUSED int64_t sa_const_size(void *base) {
     j = (j + 1) & (sa_const_cap - 1);
   }
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_const_add_impl(void *base, uint64_t size) {
   uint64_t j;
   if (!base) return;
@@ -6922,12 +7031,14 @@ static SA_UNUSED void sa_const_add_impl(void *base, uint64_t size) {
   if (!sa_const_tab[j].base) sa_const_n++;
   sa_const_tab[j].base = base;
   sa_const_tab[j].size = size;
-}
+}|};
+    {|
 static SA_UNUSED void sa_const_add(void *base, uint64_t size) {
   sa_cx_glock();
   sa_const_add_impl(base, size);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 /* Exact-base funnel predicate: the alternating in/out
    funnel shape thrashes the 1-entry memo (stage input sets
@@ -6950,7 +7061,8 @@ static SA_UNUSED SA_INLINE int sa_cx_exact_inbound(void *p,
       !(sa_const_n && sa_const_size(p) >= 0);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 /* Slack-store shadow overflow table: bytes at block offsets
    >= the registered size live in a side buffer keyed by block
    base (indexed by absolute block offset; the in-bounds part
@@ -6965,14 +7077,19 @@ static SA_UNUSED SA_INLINE int sa_cx_exact_inbound(void *p,
    growth) keeps the entry: reads below the new size use
    real memory, slack above it stays live.  Tables malloc'd,
    old tables leaked on grow, same accounting as registry. */
-struct sa_shadow_ent { void *base; char *buf; uint64_t cap; };
-static struct sa_shadow_ent *sa_shadow_tab SA_UNUSED;
-static uint64_t sa_shadow_cap SA_UNUSED;
-static uint64_t sa_shadow_n SA_UNUSED;
+struct sa_shadow_ent { void *base; char *buf; uint64_t cap; };|};
+    {|
+static struct sa_shadow_ent *sa_shadow_tab SA_UNUSED;|};
+    {|
+static uint64_t sa_shadow_cap SA_UNUSED;|};
+    {|
+static uint64_t sa_shadow_n SA_UNUSED;|};
+    {|
 /* live shadow entries (sa_shadow_n counts occupied slots
    incl tombstones): the alloc/free fast path skips its
    shadow probe entirely while this is zero */
-static uint64_t sa_shadow_live SA_UNUSED;
+static uint64_t sa_shadow_live SA_UNUSED;|};
+    {|
 static SA_UNUSED struct sa_shadow_ent *sa_shadow_find(void *base) {
   uint64_t j;
   if (!base || !sa_shadow_cap) return 0;
@@ -6982,7 +7099,8 @@ static SA_UNUSED struct sa_shadow_ent *sa_shadow_find(void *base) {
     j = (j + 1) & (sa_shadow_cap - 1);
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_shadow_grow(void) {
   uint64_t ncap = sa_shadow_cap ? sa_shadow_cap * 2 : 64;
   struct sa_shadow_ent *nt = (struct sa_shadow_ent *)
@@ -7001,7 +7119,8 @@ static SA_UNUSED void sa_shadow_grow(void) {
   }
   sa_shadow_tab = nt;
   sa_shadow_cap = ncap;
-}
+}|};
+    {|
 static SA_UNUSED struct sa_shadow_ent *sa_shadow_ensure(
     void *base, uint64_t end) {
   struct sa_shadow_ent *e = sa_shadow_find(base);
@@ -7047,7 +7166,8 @@ static SA_UNUSED struct sa_shadow_ent *sa_shadow_ensure(
     e->cap = ncap;
   }
   return e;
-}
+}|};
+    {|
 static SA_UNUSED void sa_shadow_drop(void *base) {
   struct sa_shadow_ent *e = sa_shadow_find(base);
   if (!e) return;
@@ -7056,17 +7176,21 @@ static SA_UNUSED void sa_shadow_drop(void *base) {
   e->buf = 0;
   e->cap = 0;
   e->base = (void *)(uintptr_t)1;
-}
+}|};
+    {|
 /* raw libc entry points: the fortified string.h wrappers
    warn (and can abort) when inlining proves a length past
    the known allocation, which is exactly the slack shape
    these helpers exist to absorb */
 static void *(*volatile sa_raw_memcpy)(void *, const void *, size_t)
-  SA_UNUSED = memcpy;
+  SA_UNUSED = memcpy;|};
+    {|
 static void *(*volatile sa_raw_memset)(void *, int, size_t)
-  SA_UNUSED = memset;
+  SA_UNUSED = memset;|};
+    {|
 static void *(*volatile sa_raw_memmove)(void *, const void *, size_t)
-  SA_UNUSED = memmove;
+  SA_UNUSED = memmove;|};
+    {|
 static SA_UNUSED void sa_shadow_write_impl(void *blk, uint64_t blk_size,
                                       uint64_t at, const void *src,
                                       uint64_t n) {
@@ -7087,12 +7211,14 @@ static SA_UNUSED void sa_shadow_write_impl(void *blk, uint64_t blk_size,
     struct sa_shadow_ent *e = sa_shadow_ensure(blk, at + n);
     sa_raw_memcpy(e->buf + at, src, (size_t)n);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_shadow_write(void *blk, uint64_t blk_size, uint64_t at, const void *src, uint64_t n) {
   sa_cx_glock();
   sa_shadow_write_impl(blk, blk_size, at, src, n);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 static SA_UNUSED void sa_shadow_read_impl(void *blk, uint64_t blk_size,
                                      uint64_t at, void *dst,
@@ -7126,12 +7252,14 @@ static SA_UNUSED void sa_shadow_read_impl(void *blk, uint64_t blk_size,
       sa_raw_memcpy(dst, e->buf + at, (size_t)k);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_shadow_read(void *blk, uint64_t blk_size, uint64_t at, void *dst, uint64_t n) {
   sa_cx_glock();
   sa_shadow_read_impl(blk, blk_size, at, dst, n);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 static SA_UNUSED void sa_shadow_memset_impl(void *blk,
                                        uint64_t blk_size,
@@ -7153,19 +7281,24 @@ static SA_UNUSED void sa_shadow_memset_impl(void *blk,
     struct sa_shadow_ent *e = sa_shadow_ensure(blk, at + n);
     sa_raw_memset(e->buf + at, byte, (size_t)n);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_shadow_memset(void *blk, uint64_t blk_size, uint64_t at, int byte, uint64_t n) {
   sa_cx_glock();
   sa_shadow_memset_impl(blk, blk_size, at, byte, n);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 #define SA_REG_PAGE_SHIFT 12
-#define SA_REG_LARGE_MIN 65536ULL
-static SA_INLINE uint64_t sa_reg_page_hash(uint64_t page) {
+|};
+    {|#define SA_REG_LARGE_MIN 65536ULL
+|};
+    {|static SA_INLINE uint64_t sa_reg_page_hash(uint64_t page) {
   uint64_t x = page * 2654435761ULL;
   return x ^ (x >> 29);
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_page_grow(void) {
   uint64_t ncap = sa_reg_pcap ? sa_reg_pcap * 2 : 256;
   struct sa_reg_page_ent *nt = (struct sa_reg_page_ent *)
@@ -7185,7 +7318,8 @@ static SA_UNUSED void sa_reg_page_grow(void) {
   }
   sa_reg_ptab = nt;
   sa_reg_pcap = ncap;
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_page_add(uint64_t page, void *base,
                                       uint64_t size) {
   uint64_t j, tomb = UINT64_MAX;
@@ -7208,7 +7342,8 @@ static SA_UNUSED void sa_reg_page_add(uint64_t page, void *base,
   sa_reg_ptab[j].page = page;
   sa_reg_ptab[j].base = base;
   sa_reg_ptab[j].size = size;
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_page_remove(uint64_t page,
                                          void *base) {
   uint64_t j;
@@ -7223,7 +7358,8 @@ static SA_UNUSED void sa_reg_page_remove(uint64_t page,
     }
     j = (j + 1) & (sa_reg_pcap - 1);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_large_add(void *base,
                                        uint64_t size) {
   uint64_t lo = 0, hi = sa_reg_large_n;
@@ -7253,7 +7389,8 @@ static SA_UNUSED void sa_reg_large_add(void *base,
   sa_reg_large[lo].ptr = base;
   sa_reg_large[lo].size = size;
   sa_reg_large_n++;
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_large_remove(void *base) {
   uint64_t lo = 0, hi = sa_reg_large_n;
   while (lo < hi) {
@@ -7268,7 +7405,8 @@ static SA_UNUSED void sa_reg_large_remove(void *base) {
               sizeof *sa_reg_large);
     sa_reg_large_n--;
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_interval_add(void *p,
                                           uint64_t size) {
   uintptr_t a = (uintptr_t)p;
@@ -7280,7 +7418,8 @@ static SA_UNUSED void sa_reg_interval_add(void *p,
   uint64_t last = (uint64_t)((a + size) >> SA_REG_PAGE_SHIFT);
   for (uint64_t pg = first; pg <= last; pg++)
     sa_reg_page_add(pg, p, size);
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_interval_remove(void *p,
                                              uint64_t size) {
   uintptr_t a = (uintptr_t)p;
@@ -7292,7 +7431,8 @@ static SA_UNUSED void sa_reg_interval_remove(void *p,
   uint64_t last = (uint64_t)((a + size) >> SA_REG_PAGE_SHIFT);
   for (uint64_t pg = first; pg <= last; pg++)
     sa_reg_page_remove(pg, p);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_reg_interior_ex(void *p, void **out_base,
                                             uint64_t *out_size) {
   uintptr_t a = (uintptr_t)p;
@@ -7339,7 +7479,8 @@ static SA_UNUSED int64_t sa_reg_interior_ex(void *p, void **out_base,
     }
   }
   return -1;
-}
+}|};
+    {|
 /* Unknown-pointer B, minimal surface (muse 80248): corpus
    programs form exact/interior/end derived pointers and
    access slack through interior bases (registry + shadow
@@ -7370,10 +7511,14 @@ static SA_UNUSED int64_t sa_reg_interior_ex(void *p, void **out_base,
    host pointers carry no
    provenance and stay bare: host dereference is used
    surface and the two are indistinguishable. */
-struct sa_derived_ent { void *key; void *base; uint64_t size; };
-static struct sa_derived_ent *sa_derived_tab SA_UNUSED;
-static uint64_t sa_derived_cap SA_UNUSED;
-static uint64_t sa_derived_n SA_UNUSED;
+struct sa_derived_ent { void *key; void *base; uint64_t size; };|};
+    {|
+static struct sa_derived_ent *sa_derived_tab SA_UNUSED;|};
+    {|
+static uint64_t sa_derived_cap SA_UNUSED;|};
+    {|
+static uint64_t sa_derived_n SA_UNUSED;|};
+    {|
 static SA_UNUSED struct sa_derived_ent *sa_derived_find(void *p) {
   uint64_t j;
   if (!p || !sa_derived_cap) return 0;
@@ -7383,7 +7528,8 @@ static SA_UNUSED struct sa_derived_ent *sa_derived_find(void *p) {
     j = (j + 1) & (sa_derived_cap - 1);
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_derived_insert(void *key, void *base,
                                         uint64_t size) {
   uint64_t j;
@@ -7419,7 +7565,8 @@ static SA_UNUSED void sa_derived_insert(void *key, void *base,
   sa_derived_tab[j].key = key;
   sa_derived_tab[j].base = base;
   sa_derived_tab[j].size = size;
-}
+}|};
+    {|
 /* Called only after exact/interior resolution missed: a
    known out-of-range derived pointer or freed base loud-
    rejects here, so every checked path (load/store/atomic/
@@ -7437,7 +7584,8 @@ static SA_UNUSED void sa_derived_check(void *p) {
     }
     sa_panic(101);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_add_impl(void *p, uint64_t size) {
   int64_t old;
   if (!p) return;
@@ -7462,12 +7610,14 @@ static SA_UNUSED void sa_reg_add_impl(void *p, uint64_t size) {
   if (!sa_reg_tab[j].ptr) sa_reg_n++;
   sa_reg_tab[j].ptr = p;
   sa_reg_tab[j].size = size;
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
   sa_cx_glock();
   sa_reg_add_impl(p, size);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 static SA_UNUSED void sa_reg_remove_impl(void *p) {
   int64_t old;
@@ -7492,12 +7642,14 @@ static SA_UNUSED void sa_reg_remove_impl(void *p) {
     }
     j = (j + 1) & (sa_reg_cap - 1);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_remove(void *p) {
   sa_cx_glock();
   sa_reg_remove_impl(p);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 static SA_UNUSED int64_t sa_reg_lookup_raw(void *p, void **out_base,
                                           uint64_t *out_size) {
@@ -7542,20 +7694,23 @@ static SA_UNUSED int64_t sa_reg_lookup_raw(void *p, void **out_base,
     return 0;
   }
   return sa_reg_interior_ex(p, out_base, out_size);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_reg_lookup_ex_impl(void *p, void **out_base,
                                           uint64_t *out_size) {
   int64_t r = sa_reg_lookup_raw(p, out_base, out_size);
   if (r < 0 && p) sa_derived_check(p);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_reg_lookup_ex(void *p, void **out_base, uint64_t *out_size) {
   int64_t r;
   sa_cx_glock();
   r = sa_reg_lookup_ex_impl(p, out_base, out_size);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 /* Pointer arithmetic formation: resolve the base without
    trapping (a past-tail base may legitimately round-trip
@@ -7581,27 +7736,31 @@ static SA_UNUSED SA_INLINE void *sa_derived_ptr_impl(void *base,
   if (r >= b && r - b <= blk_size) return res;
   sa_derived_insert(res, blk, blk_size);
   return res;
-}
+}|};
+    {|
 static SA_UNUSED void * sa_derived_ptr(void *base, int64_t off) {
   void * r;
   sa_cx_glock();
   r = sa_derived_ptr_impl(base, off);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED int64_t sa_reg_lookup_impl(void *p) {
   void *blk;
   uint64_t blk_size;
   return sa_reg_lookup_ex(p, &blk, &blk_size);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_reg_lookup(void *p) {
   int64_t r;
   sa_cx_glock();
   r = sa_reg_lookup_impl(p);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 /* Alloc/free inline fast path (perf baseline suggestion 3:
    allocfree 128 ns/iter gcc, registry helper call chain the
@@ -7683,7 +7842,8 @@ static SA_UNUSED SA_INLINE void *sa_reg_alloc_impl(uint64_t size) {
     sa_reg_memo_stamp();
   }
   return p;
-}
+}|};
+    {|
 static SA_UNUSED void * sa_reg_alloc(uint64_t size) {
   void * r;
   /* heap alloc outside [0, 1GiB] panics 107 like the
@@ -7698,7 +7858,8 @@ static SA_UNUSED void * sa_reg_alloc(uint64_t size) {
   r = sa_reg_alloc_impl(size);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED SA_INLINE void sa_reg_free_impl(void *p) {
   sa_reg_gen_bump();
@@ -7751,15 +7912,17 @@ static SA_UNUSED SA_INLINE void sa_reg_free_impl(void *p) {
   }
   sa_reg_remove(p);
   free(p);
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_free(void *p) {
   sa_cx_glock();
   sa_reg_free_impl(p);
   sa_cx_gunlock();
 }
 
-|};
-  if need_frame then emit_family need_frame_decl {|/* stack_alloc registration: alloca blocks register on the
+|} ];
+  if need_frame then emit_family_pieces need_frame_decl
+    [ {|/* stack_alloc registration: alloca blocks register on the
    frame stack; every return path pops to the frame mark and
    unregisters.  The interpreter zero-initialises stack blocks
    like heap blocks and panics 107 outside [0, 1 GiB]; the
@@ -7770,31 +7933,47 @@ static SA_UNUSED void sa_reg_free(void *p) {
    worker must not pop the main thread's frames). */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
     && !defined(_WIN32)
-static _Thread_local void **sa_reg_frame_tab SA_UNUSED;
-static _Thread_local uint64_t sa_reg_frame_n SA_UNUSED;
-static _Thread_local uint64_t sa_reg_frame_cap SA_UNUSED;
+|};
+    {|static _Thread_local void **sa_reg_frame_tab SA_UNUSED;|};
+    {|
+static _Thread_local uint64_t sa_reg_frame_n SA_UNUSED;|};
+    {|
+static _Thread_local uint64_t sa_reg_frame_cap SA_UNUSED;|};
+    {|
 #elif defined(__GNUC__) && !defined(_WIN32)
-static __thread void **sa_reg_frame_tab SA_UNUSED;
-static __thread uint64_t sa_reg_frame_n SA_UNUSED;
-static __thread uint64_t sa_reg_frame_cap SA_UNUSED;
+|};
+    {|static __thread void **sa_reg_frame_tab SA_UNUSED;|};
+    {|
+static __thread uint64_t sa_reg_frame_n SA_UNUSED;|};
+    {|
+static __thread uint64_t sa_reg_frame_cap SA_UNUSED;|};
+    {|
 #else
-static void **sa_reg_frame_tab SA_UNUSED;
-static uint64_t sa_reg_frame_n SA_UNUSED;
-static uint64_t sa_reg_frame_cap SA_UNUSED;
+|};
+    {|static void **sa_reg_frame_tab SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_frame_n SA_UNUSED;|};
+    {|
+static uint64_t sa_reg_frame_cap SA_UNUSED;|};
+    {|
 #endif
-static SA_UNUSED uint64_t sa_reg_frame_mark(void) {
+|};
+    {|static SA_UNUSED uint64_t sa_reg_frame_mark(void) {
   return sa_reg_frame_n;
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_frame_pop(uint64_t mark) {
   while (sa_reg_frame_n > mark) {
     sa_reg_frame_n--;
     sa_reg_remove(sa_reg_frame_tab[sa_reg_frame_n]);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_reg_stack_check(uint64_t size) {
   if ((int64_t)size < 0 || (int64_t)size > SA_CX_DATA_MAX)
     sa_panic(107);
-}
+}|};
+    {|
 static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
   if (size) memset(p, 0, (size_t)size);
   sa_reg_add(p, size);
@@ -7815,25 +7994,39 @@ static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
   sa_reg_frame_tab[sa_reg_frame_n++] = p;
   return p;
 }
-|};
-  if need_stage then emit_family need_stage_decl {|/* residual17: staging ring is
+|} ];
+  if need_stage then emit_family_pieces need_stage_decl
+    [ {|/* residual17: staging ring is
    per-thread; a staged pointer is only held within one
    funnel call on one thread. */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
     && !defined(_WIN32)
-static _Thread_local char *sa_stage_buf[4] SA_UNUSED;
-static _Thread_local uint64_t sa_stage_cap[4] SA_UNUSED;
-static _Thread_local unsigned sa_stage_next SA_UNUSED;
+|};
+    {|static _Thread_local char *sa_stage_buf[4] SA_UNUSED;|};
+    {|
+static _Thread_local uint64_t sa_stage_cap[4] SA_UNUSED;|};
+    {|
+static _Thread_local unsigned sa_stage_next SA_UNUSED;|};
+    {|
 #elif defined(__GNUC__) && !defined(_WIN32)
-static __thread char *sa_stage_buf[4] SA_UNUSED;
-static __thread uint64_t sa_stage_cap[4] SA_UNUSED;
-static __thread unsigned sa_stage_next SA_UNUSED;
+|};
+    {|static __thread char *sa_stage_buf[4] SA_UNUSED;|};
+    {|
+static __thread uint64_t sa_stage_cap[4] SA_UNUSED;|};
+    {|
+static __thread unsigned sa_stage_next SA_UNUSED;|};
+    {|
 #else
-static char *sa_stage_buf[4] SA_UNUSED;
-static uint64_t sa_stage_cap[4] SA_UNUSED;
-static unsigned sa_stage_next SA_UNUSED;
+|};
+    {|static char *sa_stage_buf[4] SA_UNUSED;|};
+    {|
+static uint64_t sa_stage_cap[4] SA_UNUSED;|};
+    {|
+static unsigned sa_stage_next SA_UNUSED;|};
+    {|
 #endif
-static SA_UNUSED void *sa_cx_stage_slow_impl(const void *p, int64_t len) {
+|};
+    {|static SA_UNUSED void *sa_cx_stage_slow_impl(const void *p, int64_t len) {
   void *blk;
   uint64_t blk_size;
   if (!p || len <= 0) return (void *)p;
@@ -7863,14 +8056,16 @@ static SA_UNUSED void *sa_cx_stage_slow_impl(const void *p, int64_t len) {
                  sa_stage_buf[slot] + avail,
                  (uint64_t)(len - avail));
   return sa_stage_buf[slot];
-}
+}|};
+    {|
 static SA_UNUSED void * sa_cx_stage_slow(const void *p, int64_t len) {
   void * r;
   sa_cx_glock();
   r = sa_cx_stage_slow_impl(p, len);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 /* Staging fast path (perf baseline suggestion 4 split:
    stage+out_copy tax ~30 of 60 ns/iter gcc on a cheap
@@ -7887,13 +8082,15 @@ static SA_UNUSED SA_INLINE void *sa_cx_stage(const void *p,
     return (void *)p;
   return sa_cx_stage_slow(p, len);
 }
-|};
-  if need_out then emit_family need_out_decl {|static SA_UNUSED int sa_cx_out_ok_slow(const void *p, int64_t need) {
+|} ];
+  if need_out then emit_family_pieces need_out_decl
+    [ {|static SA_UNUSED int sa_cx_out_ok_slow(const void *p, int64_t need) {
   int64_t avail;
   if (!p || need <= 0) return 1;
   avail = sa_reg_lookup((void *)p);
   return avail < 0 || need <= avail;
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE int sa_cx_out_ok(const void *p,
                                             int64_t need) {
   if (!p || need <= 0) return 1;
@@ -7901,7 +8098,8 @@ static SA_UNUSED SA_INLINE int sa_cx_out_ok(const void *p,
       sa_cx_exact_inbound((void *)p, need))
     return 1;
   return sa_cx_out_ok_slow(p, need);
-}
+}|};
+    {|
 /* Same-block alias for in-place writers.  True
    begin-inside-begin nesting on one block is unreachable
    from the SA surface: no converted arm (sock parse x2,
@@ -7936,7 +8134,8 @@ static SA_UNUSED int sa_cx_overlap(const void *a, int64_t an,
   if (!a || !b || an <= 0 || bn <= 0) return 0;
   if (x < y) return y - x < (uint64_t)an;
   return x - y < (uint64_t)bn;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_alias_snapshot(const void *src,
                                             int64_t len) {
   void *p;
@@ -7944,7 +8143,8 @@ static SA_UNUSED void *sa_cx_alias_snapshot(const void *src,
   p = malloc((size_t)len);
   if (p) sa_raw_memcpy(p, src, (size_t)len);
   return p;
-}
+}|};
+    {|
 /* Funnel-out shadow alignment: an exact-need destination in a
    registered block smaller than the write no longer returns
    the cut 2 sentinel; the in-bounds prefix lands in real
@@ -7981,12 +8181,14 @@ static SA_UNUSED void sa_cx_out_copy_slow_impl(void *out, const void *src,
   sa_shadow_write(blk, blk_size, blk_size - (uint64_t)avail,
                   src, (uint64_t)n);
   free(snap);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_out_copy_slow(void *out, const void *src, int64_t n) {
   sa_cx_glock();
   sa_cx_out_copy_slow_impl(out, src, n);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 /* Funnel-out fast path: an in-bounds non-const destination
    with a non-overlapping source is a bare memmove, exactly
@@ -8004,7 +8206,8 @@ static SA_UNUSED SA_INLINE void sa_cx_out_copy(void *out,
     return;
   }
   sa_cx_out_copy_slow(out, src, n);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_out_zero_slow_impl(void *out, int64_t n) {
   void *blk;
   uint64_t blk_size;
@@ -8017,12 +8220,14 @@ static SA_UNUSED void sa_cx_out_zero_slow_impl(void *out, int64_t n) {
   }
   sa_shadow_memset(blk, blk_size, blk_size - (uint64_t)avail,
                    0, (uint64_t)n);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_out_zero_slow(void *out, int64_t n) {
   sa_cx_glock();
   sa_cx_out_zero_slow_impl(out, n);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 static SA_UNUSED SA_INLINE void sa_cx_out_zero(void *out,
                                                int64_t n) {
@@ -8033,7 +8238,8 @@ static SA_UNUSED SA_INLINE void sa_cx_out_zero(void *out,
     return;
   }
   sa_cx_out_zero_slow(out, n);
-}
+}|};
+    {|
 /* In-place exact-need writers: begin returns a writable
    contiguous pointer (the shadow buffer at the block offset
    when the registered block is too small, with the real
@@ -8060,14 +8266,16 @@ static SA_UNUSED void *sa_cx_out_begin_slow_impl(void *out, int64_t need) {
   if (avail > 0 && sa_const_size(blk) < 0)
     sa_raw_memcpy(e->buf + at, out, (size_t)avail);
   return e->buf + at;
-}
+}|};
+    {|
 static SA_UNUSED void * sa_cx_out_begin_slow(void *out, int64_t need) {
   void * r;
   sa_cx_glock();
   r = sa_cx_out_begin_slow_impl(out, need);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED SA_INLINE void *sa_cx_out_begin(void *out,
                                                  int64_t need) {
@@ -8076,7 +8284,8 @@ static SA_UNUSED SA_INLINE void *sa_cx_out_begin(void *out,
       sa_cx_exact_inbound(out, need))
     return out;
   return sa_cx_out_begin_slow(out, need);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_out_end_slow_impl(void *out, int64_t need,
                                     void *w) {
   void *blk;
@@ -8091,19 +8300,22 @@ static SA_UNUSED void sa_cx_out_end_slow_impl(void *out, int64_t need,
   k = (uint64_t)avail < (uint64_t)need ? (uint64_t)avail
                                        : (uint64_t)need;
   if (k) sa_raw_memcpy(out, w, (size_t)k);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_out_end_slow(void *out, int64_t need, void *w) {
   sa_cx_glock();
   sa_cx_out_end_slow_impl(out, need, w);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 static SA_UNUSED SA_INLINE void sa_cx_out_end(void *out,
                                               int64_t need,
                                               void *w) {
   if (!out || !w || w == out || need <= 0) return;
   sa_cx_out_end_slow(out, need, w);
-}
+}|};
+    {|
 /* Fixed-size out slots: a registered block smaller than the
    slot width shadow-writes the overshoot (the interpreter
    zero-grows and the write lands; load reads it back).
@@ -8111,21 +8323,26 @@ static SA_UNUSED SA_INLINE void sa_cx_out_end(void *out,
    previously crashed; skipping is the safe side). */
 static SA_UNUSED SA_INLINE void sa_cx_slot64(void *p, uint64_t v) {
   if (p) sa_cx_out_copy(p, &v, 8);
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE void sa_cx_slot32(void *p, uint32_t v) {
   if (p) sa_cx_out_copy(p, &v, 4);
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE void sa_cx_slot8(void *p, uint8_t v) {
   if (p) sa_cx_out_copy(p, &v, 1);
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE void sa_cx_slotf64(void *p, double v) {
   if (p) sa_cx_out_copy(p, &v, 8);
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE void sa_cx_slotptr(void *p, void *v) {
   if (p) sa_cx_out_copy(p, &v, 8);
 }
-|};
-  if need_checked then emit_family need_checked_decl {|/* Cut 4a: instruction-level load / atomic_load checked-zero.
+|} ];
+  if need_checked then emit_family_pieces need_checked_decl
+    [ {|/* Cut 4a: instruction-level load / atomic_load checked-zero.
    Exact-base registered block: in-bounds bytes read raw, the
    past-end part zero-fills (interpreter zero-grow, exact);
    negative / past-cap offsets panic 101 like check_bounds;
@@ -8157,14 +8374,16 @@ static SA_UNUSED uint64_t sa_cx_load_bits_impl(void *base, int64_t off,
                  (blk_size - (uint64_t)avail) + (uint64_t)off,
                  &v, (uint64_t)width);
   return v;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_load_bits(void *base, int64_t off, int width) {
   uint64_t r;
   sa_cx_glock();
   r = sa_cx_load_bits_impl(base, off, width);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED uint64_t sa_cx_atomic_load_bits_impl(void *base,
                                                  int64_t off,
@@ -8193,14 +8412,16 @@ static SA_UNUSED uint64_t sa_cx_atomic_load_bits_impl(void *base,
   default:
     return __atomic_load_n((uint64_t *)((char *)base + off), ord);
   }
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base, int64_t off, int width, int ord) {
   uint64_t r;
   sa_cx_glock();
   r = sa_cx_atomic_load_bits_impl(base, off, width, ord);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 /* Slack-store shadow writes (muse ruled do, closing the
    cut 4b panic-101 divergence): instruction-level stores
@@ -8230,7 +8451,8 @@ static SA_UNUSED int sa_cx_resolve(void *base, int64_t off,
     sa_panic(101);
   *at = (*blk_size - (uint64_t)avail) + (uint64_t)off;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_store_bits_impl(void *base, int64_t off,
                                        int width, uint64_t v) {
   void *blk;
@@ -8240,12 +8462,14 @@ static SA_UNUSED void sa_cx_store_bits_impl(void *base, int64_t off,
     return;
   }
   sa_shadow_write(blk, blk_size, at, &v, (uint64_t)width);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_store_bits(void *base, int64_t off, int width, uint64_t v) {
   sa_cx_glock();
   sa_cx_store_bits_impl(base, off, width, v);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 static SA_UNUSED void sa_cx_atomic_store_bits_impl(void *base,
                                               int64_t off,
@@ -8276,12 +8500,14 @@ static SA_UNUSED void sa_cx_atomic_store_bits_impl(void *base,
     __atomic_store_n((uint64_t *)((char *)base + off), v, ord);
     break;
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_atomic_store_bits(void *base, int64_t off, int width, int ord, uint64_t v) {
   sa_cx_glock();
   sa_cx_atomic_store_bits_impl(base, off, width, ord, v);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 /* Slack rmw/cmpxchg: return 1 when the access straddles or
    sits in the slack (handled through the shadow), 0 when
@@ -8322,14 +8548,16 @@ static SA_UNUSED int sa_cx_rmw_slack_impl(void *base, int64_t off,
   sa_shadow_write(blk, blk_size, at, &win, (uint64_t)width);
   *old_out = ext;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rmw_slack(void *base, int64_t off, int width, int is_signed, int op, uint64_t operand, uint64_t *old_out) {
   int r;
   sa_cx_glock();
   r = sa_cx_rmw_slack_impl(base, off, width, is_signed, op, operand, old_out);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED int sa_cx_cmpxchg_slack_impl(void *base, int64_t off,
                                          int width, int is_signed,
@@ -8355,14 +8583,16 @@ static SA_UNUSED int sa_cx_cmpxchg_slack_impl(void *base, int64_t off,
     *ok_out = 0;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_cmpxchg_slack(void *base, int64_t off, int width, int is_signed, uint64_t expected, uint64_t new_value, uint64_t *old_out, int *ok_out) {
   int r;
   sa_cx_glock();
   r = sa_cx_cmpxchg_slack_impl(base, off, width, is_signed, expected, new_value, old_out, ok_out);
   sa_cx_gunlock();
   return r;
-}
+}|};
+    {|
 
 static SA_UNUSED void sa_cx_memcpy_dst_impl(void *dst, const void *src,
                                        int64_t n) {
@@ -8391,12 +8621,14 @@ static SA_UNUSED void sa_cx_memcpy_dst_impl(void *dst, const void *src,
     }
   }
   sa_shadow_write(blk, blk_size, at, src, (uint64_t)n);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_memcpy_dst(void *dst, const void *src, int64_t n) {
   sa_cx_glock();
   sa_cx_memcpy_dst_impl(dst, src, n);
   sa_cx_gunlock();
-}
+}|};
+    {|
 
 static SA_UNUSED void sa_cx_memset_dst_impl(void *dst, int byte,
                                        int64_t n) {
@@ -8408,15 +8640,17 @@ static SA_UNUSED void sa_cx_memset_dst_impl(void *dst, int byte,
     return;
   }
   sa_shadow_memset(blk, blk_size, at, byte, (uint64_t)n);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte, int64_t n) {
   sa_cx_glock();
   sa_cx_memset_dst_impl(dst, byte, n);
   sa_cx_gunlock();
 }
 
-|};
-  if need_fast then emit_family need_fast_decl {|/* Inline mem fast path (perf baseline 2026-12-18: per-word
+|} ];
+  if need_fast then emit_family_pieces need_fast_decl
+    [ {|/* Inline mem fast path (perf baseline 2026-12-18: per-word
    load/store paid a registry hash probe plus shadow
    const-probe and volatile memcpy calls, ~23 ns/iter gcc
    vs 0.7 bare).  When the 1-entry memo block is non-const
@@ -8436,11 +8670,16 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte, int64_t n) {
    const array / small alloc at some call sites and would
    warn, or abort, on the branch the memo check excludes) */
 #if defined(__GNUC__) || defined(__clang__)
-struct sa_packed64 { uint64_t v; } __attribute__((packed));
-struct sa_packed32 { uint32_t v; } __attribute__((packed));
-struct sa_packed16 { uint16_t v; } __attribute__((packed));
+|};
+    {|struct sa_packed64 { uint64_t v; } __attribute__((packed));|};
+    {|
+struct sa_packed32 { uint32_t v; } __attribute__((packed));|};
+    {|
+struct sa_packed16 { uint16_t v; } __attribute__((packed));|};
+    {|
 #endif
-static SA_INLINE uint64_t sa_cx_load_fast(void *base, int64_t off,
+|};
+    {|static SA_INLINE uint64_t sa_cx_load_fast(void *base, int64_t off,
                                           int width) {
   if (sa_cx_inbound_fast(base, off, width)) {
     char *q = (char *)base + off;
@@ -8462,7 +8701,8 @@ static SA_INLINE uint64_t sa_cx_load_fast(void *base, int64_t off,
 #endif
   }
   return sa_cx_load_bits(base, off, width);
-}
+}|};
+    {|
 static SA_INLINE void sa_cx_store_fast(void *base, int64_t off,
                                        int width, uint64_t v) {
   if (sa_cx_inbound_fast(base, off, width)) {
@@ -8481,7 +8721,8 @@ static SA_INLINE void sa_cx_store_fast(void *base, int64_t off,
     return;
   }
   sa_cx_store_bits(base, off, width, v);
-}
+}|};
+    {|
 static SA_INLINE uint64_t sa_cx_atomic_load_fast(void *base,
                                                  int64_t off,
                                                  int width, int ord) {
@@ -8500,7 +8741,8 @@ static SA_INLINE uint64_t sa_cx_atomic_load_fast(void *base,
     }
   }
   return sa_cx_atomic_load_bits(base, off, width, ord);
-}
+}|};
+    {|
 static SA_INLINE void sa_cx_atomic_store_fast(void *base,
                                               int64_t off, int width,
                                               int ord, uint64_t v) {
@@ -8527,7 +8769,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
   }
   sa_cx_atomic_store_bits(base, off, width, ord, v);
 }
-|};
+|} ];
   List.iter
     (fun (name, _, _, text) ->
        if List.mem name r22_selected then emit text)
@@ -55136,6 +55378,33 @@ type bl_analysis = {
   bla_ref_decl_missing : int;
   bla_ref_fallback : int;
   bla_ref_examples : string list;
+  (* segment85 (98703): source-side per-definition piece
+     span shadow accounting over family-aligned entries.
+     [bla_span_covered] counts aligned entries whose
+     first non-whitespace byte lies in a registered
+     piece; [bla_span_exact] those whose source span
+     (first piece extended by the family whitespace
+     prefix, last piece cut at its core stop) equals the
+     classifier chunk span byte for byte;
+     [bla_span_ws_diff] those differing only in
+     whitespace bytes; [bla_span_mismatch] the rest (the
+     dangerous direction); [bla_span_missing] aligned
+     entries in no piece.  [bla_span_from_family] counts
+     entries whose verdict-unit span is actually read
+     from the piece registration (0 while shadow only);
+     [bla_span_fallback] counts aligned entries kept on
+     the chunk span by the per-entry guard. *)
+  bla_span_covered : int;
+  bla_span_exact : int;
+  bla_span_ws_diff : int;
+  bla_span_mismatch : int;
+  bla_span_missing : int;
+  bla_span_from_family : int;
+  bla_span_fallback : int;
+  bla_span_examples : string list;
+  (* (chunk_start, source_lo, source_hi) for entries
+     whose emission segment reads the source span *)
+  bla_span_map : (int * int * int) list;
 }
 
 let blocklist_analyze_families ~extra_roots (text : string)
@@ -55178,6 +55447,15 @@ let blocklist_analyze_families ~extra_roots (text : string)
   let ref_decl_missing = ref 0 in
   let ref_from_family = ref 0 in
   let ref_fallback = ref 0 in
+  let span_covered = ref 0 in
+  let span_exact = ref 0 in
+  let span_ws_diff = ref 0 in
+  let span_mismatch = ref 0 in
+  let span_missing = ref 0 in
+  let span_from_family = ref 0 in
+  let span_fallback = ref 0 in
+  let span_examples = ref [] in
+  let span_map = ref [] in
   let coarse_chunks = ref 0 in
   let ambig_chunks = ref 0 in
   let ambig_bytes = ref 0 in
@@ -55298,6 +55576,80 @@ let blocklist_analyze_families ~extra_roots (text : string)
            let fam_home =
              family_aligned_home text families pos entry
            in
+           (* segment85 shadow: source piece span vs
+              classifier chunk span for this aligned
+              entry; verdict spans unchanged while
+              shadow only *)
+           let span_source =
+             match fam_home with
+             | None -> None
+             | Some f ->
+                 let rec find first = function
+                   | [] -> None
+                   | p :: rest ->
+                       if pos >= p.fp_start
+                          && pos < p.fp_core_stop
+                       then Some (first, p)
+                       else find false rest
+                 in
+                 (match find true f.fs_pieces with
+                  | None ->
+                      incr span_missing;
+                      if List.length !span_examples < 5 then
+                        span_examples :=
+                          Printf.sprintf "%s:%s:no-piece"
+                            f.fs_decl.fam_name entry.bname
+                          :: !span_examples;
+                      None
+                  | Some (first, p) ->
+                      incr span_covered;
+                      let lo =
+                        if first then
+                          p.fp_start - f.fs_ws_prefix
+                        else p.fp_start
+                      in
+                      let hi = p.fp_core_stop in
+                      let is_ws_at i =
+                        i >= 0 && i < n
+                        && (text.[i] = ' ' || text.[i] = '\t'
+                            || text.[i] = '\n'
+                            || text.[i] = '\r')
+                      in
+                      let ws_only lo1 hi1 lo2 hi2 =
+                        let rec range_ws i j =
+                          i >= j
+                          || (is_ws_at i && range_ws (i + 1) j)
+                        in
+                        range_ws (min lo1 lo2) (max lo1 lo2)
+                        && range_ws (min hi1 hi2) (max hi1 hi2)
+                      in
+                      if lo = c.sc_start && hi = c.sc_stop
+                      then incr span_exact
+                      else if
+                        ws_only lo hi c.sc_start c.sc_stop
+                      then begin
+                        incr span_ws_diff;
+                        if List.length !span_examples < 5 then
+                          span_examples :=
+                            Printf.sprintf
+                              "%s:%s:ws-diff:[%d,%d)!=[%d,%d)"
+                              f.fs_decl.fam_name entry.bname
+                              lo hi c.sc_start c.sc_stop
+                            :: !span_examples
+                      end
+                      else begin
+                        incr span_mismatch;
+                        if List.length !span_examples < 5 then
+                          span_examples :=
+                            Printf.sprintf
+                              "%s:%s:mismatch:[%d,%d)!=[%d,%d)"
+                              f.fs_decl.fam_name entry.bname
+                              lo hi c.sc_start c.sc_stop
+                            :: !span_examples
+                      end;
+                      Some (lo, hi))
+           in
+           ignore span_source;
            (* segment84 cut: a family-aligned entry's
               verdict-unit reference list reads the
               declared family reference table, guarded
@@ -55656,7 +56008,16 @@ let blocklist_analyze_families ~extra_roots (text : string)
     bla_ref_closure_extra_entry = !ref_closure_extra_entry;
     bla_ref_decl_missing = !ref_decl_missing;
     bla_ref_fallback = !ref_fallback;
-    bla_ref_examples = List.rev !ref_examples }
+    bla_ref_examples = List.rev !ref_examples;
+    bla_span_covered = !span_covered;
+    bla_span_exact = !span_exact;
+    bla_span_ws_diff = !span_ws_diff;
+    bla_span_mismatch = !span_mismatch;
+    bla_span_missing = !span_missing;
+    bla_span_from_family = !span_from_family;
+    bla_span_fallback = !span_fallback;
+    bla_span_examples = List.rev !span_examples;
+    bla_span_map = List.rev !span_map }
 
 let blocklist_analyze ~extra_roots (text : string)
     (blocks : block_entry list) : bl_analysis =
@@ -56170,6 +56531,10 @@ let blocklist_dual_families ~extra_roots (text : string)
        \"ref_closure_missing\":%d,\
        \"ref_closure_extra_entry\":%d,\
        \"ref_decl_missing\":%d,\"ref_fallback\":%d,\
+       \"span_covered\":%d,\"span_exact\":%d,\
+       \"span_ws_diff\":%d,\"span_mismatch\":%d,\
+       \"span_missing\":%d,\"span_from_family\":%d,\
+       \"span_fallback\":%d,\"span_examples\":[%s],\
        \"ref_examples\":[%s],\
        \"fam_examples\":[%s]}"
       n (List.length blocks) (Array.length units)
@@ -56207,7 +56572,12 @@ let blocklist_dual_families ~extra_roots (text : string)
       a.bla_ref_group_missing a.bla_ref_group_extra
       a.bla_ref_group_mismatch a.bla_ref_closure_missing
       a.bla_ref_closure_extra_entry a.bla_ref_decl_missing
-      a.bla_ref_fallback
+      a.bla_ref_fallback a.bla_span_covered a.bla_span_exact
+      a.bla_span_ws_diff a.bla_span_mismatch
+      a.bla_span_missing a.bla_span_from_family
+      a.bla_span_fallback
+      (String.concat ","
+         (List.map (Printf.sprintf "%S") a.bla_span_examples))
       (String.concat ","
          (List.map (Printf.sprintf "%S") a.bla_ref_examples))
       (String.concat ","

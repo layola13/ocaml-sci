@@ -228680,7 +228680,8 @@ L_ENTRY:
          fam_refs = []; fam_unnamed_refs = [] }
      in
      let fam =
-       { Emit_c.fs_decl = decl; fs_start = 0; fs_stop = 80 }
+       { Emit_c.fs_decl = decl; fs_start = 0; fs_stop = 80;
+         fs_pieces = []; fs_ws_prefix = 0 }
      in
      let entry bname bnames bdroppable broot bstart bstop =
        { Emit_c.bname; bnames; bdeps = []; bdroppable; broot;
@@ -228699,7 +228700,8 @@ L_ENTRY:
      let fam2 =
        { Emit_c.fs_decl =
            { decl with Emit_c.fam_name = "need_synth2" };
-         fs_start = 40; fs_stop = 100 }
+         fs_start = 40; fs_stop = 100;
+         fs_pieces = []; fs_ws_prefix = 0 }
      in
      let r2 = Emit_c.family_align text [ fam; fam2 ] fine in
      r.Emit_c.fr_aligned = 2
@@ -228761,7 +228763,8 @@ L_ENTRY:
              fam_droppable_names = [ "f" ];
              fam_root_names = []; fam_unnamed_root = true;
          fam_refs = []; fam_unnamed_refs = [] };
-         fs_start = 0; fs_stop = len }
+         fs_start = 0; fs_stop = len;
+           fs_pieces = []; fs_ws_prefix = 0 }
      in
      let r_aligned =
        Emit_c.constpool_c_blocklist_fine_families
@@ -228930,7 +228933,8 @@ L_ENTRY:
                fam_root_names = []; fam_unnamed_root = true;
                fam_refs = [ ("sa_foo", refs) ];
                fam_unnamed_refs = [] };
-           fs_start = 0; fs_stop = len }
+           fs_start = 0; fs_stop = len;
+           fs_pieces = []; fs_ws_prefix = 0 }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
