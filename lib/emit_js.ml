@@ -32596,6 +32596,305 @@ let comma_break_body body =
     end
   end
 
+(* Dispatch-CFG liveness for a dead temp [x] assigned at
+   [pos] and used up to [span_end] (js54, shared by
+   cmp-inline js55 and temp-inline): safe iff [x] is not
+   read after the use in its case block before a rewrite,
+   and not live-in to any successor block (edges:
+   [$p=N;break], [$p=..?A:B;break], and fallthrough
+   over-approximated).  Textual occurs-after alone is
+   unsound: a loop-carried temp read at a case head
+   textually before its assignment executes after it on
+   the back edge (js54 hello hang: [d=f;j=d!=0] in
+   case+3; js55 cmp counterexample T,9 vs T,1).
+   Straight-line spans (no case labels) keep the
+   occurs-after criterion; spans containing a nested
+   closure keep every site. *)
+let dispatch_dead_temp ~body ~enclosing ~contains
+    ~occurs_after ~skip_span ~is_ident x pos span_end =
+  let n = String.length body in
+  match enclosing pos with
+  | None -> false
+  | Some (op, cl) ->
+      let seg = String.sub body op (cl - op) in
+      if contains "=>" seg || contains "function" seg
+      then false
+      else begin
+        (* case/default label positions in span *)
+        let labels = ref [] in
+        let k = ref op in
+        while !k < cl do
+          let c = body.[!k] in
+          if
+            c = '"' || c = '\''
+            || (c = '/' && !k + 1 < n
+                && (body.[!k + 1] = '/'
+                    || body.[!k + 1] = '*'))
+          then skip_span k
+          else if
+            c = 'c' && !k + 5 <= cl
+            && String.sub body !k 5 = "case+"
+            && (!k = 0
+                || not (is_ident body.[!k - 1]))
+          then begin
+            let j = ref (!k + 5) in
+            let num = ref 0 in
+            let any = ref false in
+            while
+              !j < cl && body.[!j] >= '0'
+              && body.[!j] <= '9'
+            do
+              num :=
+                (!num * 10)
+                + (Char.code body.[!j]
+                   - Char.code '0');
+              any := true;
+              incr j
+            done;
+            if !any && !j < cl && body.[!j] = ':'
+            then labels := (!k, Some !num) :: !labels;
+            k := !j
+          end
+          else if
+            c = 'd' && !k + 8 <= cl
+            && String.sub body !k 8 = "default:"
+            && (!k = 0
+                || not (is_ident body.[!k - 1]))
+          then begin
+            labels := (!k, None) :: !labels;
+            k := !k + 8
+          end
+          else incr k
+        done;
+        match List.rev !labels with
+        | [] -> not (occurs_after x span_end cl)
+        | labs ->
+            let starts =
+              Array.of_list
+                (op :: List.map fst labs)
+            in
+            let nb = Array.length starts in
+            let block_end i =
+              if i + 1 < nb then starts.(i + 1)
+              else cl
+            in
+            let label_idx num =
+              let rec go i = function
+                | [] -> None
+                | (_, Some m) :: _ when m = num ->
+                    Some (i + 1)
+                | _ :: rest -> go (i + 1) rest
+              in
+              go 0 labs
+            in
+            (* successors per block *)
+            let succ = Array.make nb [] in
+            for i = 0 to nb - 1 do
+              let bs = starts.(i) in
+              let be = block_end i in
+              let edges = ref [] in
+              if i + 1 < nb then
+                edges := (i + 1) :: !edges;
+              let k = ref bs in
+              while !k + 3 <= be do
+                if
+                  body.[!k] = '$'
+                  && String.sub body !k 3 = "$p="
+                then begin
+                  (* scan to ';' for ?A:B or N;break *)
+                  let j = ref (!k + 3) in
+                  while
+                    !j < be && body.[!j] <> ';'
+                    && body.[!j] <> '{'
+                    && body.[!j] <> '}'
+                  do
+                    incr j
+                  done;
+                  if
+                    !j + 6 <= be
+                    && String.sub body !j 6
+                       = ";break"
+                  then begin
+                    let rhs =
+                      String.sub body (!k + 3)
+                        (!j - !k - 3)
+                    in
+                    let nums =
+                      let acc = ref [] in
+                      let t = ref 0 in
+                      while
+                        !t < String.length rhs
+                      do
+                        if
+                          rhs.[!t] >= '0'
+                          && rhs.[!t] <= '9'
+                        then begin
+                          let num = ref 0 in
+                          while
+                            !t
+                            < String.length rhs
+                            && rhs.[!t] >= '0'
+                            && rhs.[!t] <= '9'
+                          do
+                            num :=
+                              (!num * 10)
+                              + (Char.code rhs.[!t]
+                                 - Char.code '0');
+                            incr t
+                          done;
+                          acc := !num :: !acc
+                        end
+                        else incr t
+                      done;
+                      !acc
+                    in
+                    (* plain N, or ternary ?A:B:
+                       every number that is a case
+                       label is an edge (overapprox
+                       for cond numbers) *)
+                    List.iter
+                      (fun num ->
+                        match label_idx num with
+                        | Some bi ->
+                            edges := bi :: !edges
+                        | None -> ())
+                      nums
+                  end;
+                  k := !j
+                end
+                else incr k
+              done;
+              succ.(i) <- !edges
+            done;
+            (* use/kill for x per block *)
+            let lx = String.length x in
+            let use = Array.make nb false in
+            let kill = Array.make nb false in
+            for i = 0 to nb - 1 do
+              let bs = starts.(i) in
+              let be = block_end i in
+              let written = ref false in
+              let k = ref bs in
+              while !k + lx <= be do
+                let c = body.[!k] in
+                if
+                  c = '"' || c = '\''
+                  || (c = '/' && !k + 1 < n
+                      && (body.[!k + 1] = '/'
+                          || body.[!k + 1] = '*'))
+                then skip_span k
+                else if
+                  String.sub body !k lx = x
+                  && (!k = 0
+                      || (not
+                            (is_ident body.[!k - 1]))
+                         && body.[!k - 1] <> '.')
+                  && (!k + lx >= n
+                      || not (is_ident body.[!k + lx]))
+                then begin
+                  let rest =
+                    if !k + lx < n then
+                      body.[!k + lx]
+                    else '\000'
+                  in
+                  let rest2 =
+                    if !k + lx + 1 < n then
+                      body.[!k + lx + 1]
+                    else '\000'
+                  in
+                  if
+                    rest = '=' && rest2 <> '='
+                    && rest2 <> '>'
+                  then begin
+                    written := true;
+                    kill.(i) <- true
+                  end
+                  else if not !written then
+                    use.(i) <- true;
+                  k := !k + lx
+                end
+                else incr k
+              done
+            done;
+            let live = Array.make nb false in
+            let changed = ref true in
+            while !changed do
+              changed := false;
+              for i = 0 to nb - 1 do
+                let v =
+                  use.(i)
+                  || ((not kill.(i))
+                      && List.exists
+                           (fun s -> live.(s))
+                           succ.(i))
+                in
+                if v <> live.(i) then begin
+                  live.(i) <- v;
+                  changed := true
+                end
+              done
+            done;
+            (* site block *)
+            let bi = ref (-1) in
+            for i = 0 to nb - 1 do
+              if starts.(i) <= pos
+                 && pos < block_end i
+              then bi := i
+            done;
+            if !bi < 0 then false
+            else begin
+              let be = block_end !bi in
+              let read_after = ref false in
+              let k = ref span_end in
+              let stop = ref false in
+              while
+                (not !stop) && !k + lx <= be
+              do
+                let c = body.[!k] in
+                if
+                  c = '"' || c = '\''
+                  || (c = '/' && !k + 1 < n
+                      && (body.[!k + 1] = '/'
+                          || body.[!k + 1] = '*'))
+                then skip_span k
+                else if
+                  String.sub body !k lx = x
+                  && (!k = 0
+                      || (not
+                            (is_ident body.[!k - 1]))
+                         && body.[!k - 1] <> '.')
+                  && (!k + lx >= n
+                      || not (is_ident body.[!k + lx]))
+                then begin
+                  let rest =
+                    if !k + lx < n then
+                      body.[!k + lx]
+                    else '\000'
+                  in
+                  let rest2 =
+                    if !k + lx + 1 < n then
+                      body.[!k + lx + 1]
+                    else '\000'
+                  in
+                  if
+                    rest = '=' && rest2 <> '='
+                    && rest2 <> '>'
+                  then stop := true
+                  else begin
+                    read_after := true;
+                    stop := true
+                  end
+                end
+                else incr k
+              done;
+              (not !read_after)
+              && not
+                   (List.exists
+                      (fun s -> live.(s))
+                      succ.(!bi))
+            end
+      end
+
 (* cmp-inline (js53 audit, default on since 2026-12-27
    per muse DM98039 three口径-negative rule after harness
    24/24 both modes; SA_JS_CMP_INLINE=0 disables): micro-cuts exhausted, the
@@ -32607,9 +32906,12 @@ let comma_break_body body =
    [if(!x)] with OP [==]/[!=] -> flipped operator, other
    negated operators -> [if(!(lhs OP rhs))] (never the
    arithmetic negation, which differs on NaN).  Only sites
-   whose temp has no later whole-word occurrence in the
-   enclosing function span are rewritten (6,395 of 6,458;
-   20 read-later and 43 outside any function span stay).
+   whose temp is dead under dispatch-CFG liveness
+   ([dispatch_dead_temp], js55) are rewritten.  The js53
+   textual occurs-after criterion (6,395 of 6,458 sites)
+   was unsound for loop-carried cmp temps read at a case
+   head via a back edge (counterexample: stale T,9 vs
+   T,1); js55 reuses the js54 CFG criterion.
    Simulated on the js52 connect: raw -43,837 B /
    gzip9 -15,784 B / brotli11 -3,840 B, three口径-negative.
    Rejected sims: exn-dispatch header absorption
@@ -32828,6 +33130,10 @@ let cmp_inline_body body =
           in
           go from
         in
+        let safe_temp =
+          dispatch_dead_temp ~body ~enclosing ~contains
+            ~occurs_after ~skip_span ~is_ident
+        in
         (* try to parse [x=lhs OP rhs|0;if(!?x)] at [pos];
            returns (replacement, span_end) *)
         let parse pos =
@@ -32982,10 +33288,7 @@ let cmp_inline_body body =
           in
           match parsed with
           | Some (x, repl, span_end)
-            when (match enclosing !i with
-                  | None -> false
-                  | Some (_, cl) ->
-                      not (occurs_after x span_end cl)) ->
+            when safe_temp x !i span_end ->
               Buffer.add_string out repl;
               i := span_end;
               prev_sig := ')'
@@ -33267,288 +33570,9 @@ let temp_inline_body body =
            Straight-line spans (no case labels) keep the
            occurs-after criterion; spans containing a
            nested closure keep every site. *)
-        let safe_temp x pos span_end =
-          match enclosing pos with
-          | None -> false
-          | Some (op, cl) ->
-              let seg = String.sub body op (cl - op) in
-              if contains "=>" seg || contains "function" seg
-              then false
-              else begin
-                (* case/default label positions in span *)
-                let labels = ref [] in
-                let k = ref op in
-                while !k < cl do
-                  let c = body.[!k] in
-                  if
-                    c = '"' || c = '\''
-                    || (c = '/' && !k + 1 < n
-                        && (body.[!k + 1] = '/'
-                            || body.[!k + 1] = '*'))
-                  then skip_span k
-                  else if
-                    c = 'c' && !k + 5 <= cl
-                    && String.sub body !k 5 = "case+"
-                    && (!k = 0
-                        || not (is_ident body.[!k - 1]))
-                  then begin
-                    let j = ref (!k + 5) in
-                    let num = ref 0 in
-                    let any = ref false in
-                    while
-                      !j < cl && body.[!j] >= '0'
-                      && body.[!j] <= '9'
-                    do
-                      num :=
-                        (!num * 10)
-                        + (Char.code body.[!j]
-                           - Char.code '0');
-                      any := true;
-                      incr j
-                    done;
-                    if !any && !j < cl && body.[!j] = ':'
-                    then labels := (!k, Some !num) :: !labels;
-                    k := !j
-                  end
-                  else if
-                    c = 'd' && !k + 8 <= cl
-                    && String.sub body !k 8 = "default:"
-                    && (!k = 0
-                        || not (is_ident body.[!k - 1]))
-                  then begin
-                    labels := (!k, None) :: !labels;
-                    k := !k + 8
-                  end
-                  else incr k
-                done;
-                match List.rev !labels with
-                | [] -> not (occurs_after x span_end cl)
-                | labs ->
-                    let starts =
-                      Array.of_list
-                        (op :: List.map fst labs)
-                    in
-                    let nb = Array.length starts in
-                    let block_end i =
-                      if i + 1 < nb then starts.(i + 1)
-                      else cl
-                    in
-                    let label_idx num =
-                      let rec go i = function
-                        | [] -> None
-                        | (_, Some m) :: _ when m = num ->
-                            Some (i + 1)
-                        | _ :: rest -> go (i + 1) rest
-                      in
-                      go 0 labs
-                    in
-                    (* successors per block *)
-                    let succ = Array.make nb [] in
-                    for i = 0 to nb - 1 do
-                      let bs = starts.(i) in
-                      let be = block_end i in
-                      let edges = ref [] in
-                      if i + 1 < nb then
-                        edges := (i + 1) :: !edges;
-                      let k = ref bs in
-                      while !k + 3 <= be do
-                        if
-                          body.[!k] = '$'
-                          && String.sub body !k 3 = "$p="
-                        then begin
-                          (* scan to ';' for ?A:B or N;break *)
-                          let j = ref (!k + 3) in
-                          while
-                            !j < be && body.[!j] <> ';'
-                            && body.[!j] <> '{'
-                            && body.[!j] <> '}'
-                          do
-                            incr j
-                          done;
-                          if
-                            !j + 6 <= be
-                            && String.sub body !j 6
-                               = ";break"
-                          then begin
-                            let rhs =
-                              String.sub body (!k + 3)
-                                (!j - !k - 3)
-                            in
-                            let nums =
-                              let acc = ref [] in
-                              let t = ref 0 in
-                              while
-                                !t < String.length rhs
-                              do
-                                if
-                                  rhs.[!t] >= '0'
-                                  && rhs.[!t] <= '9'
-                                then begin
-                                  let num = ref 0 in
-                                  while
-                                    !t
-                                    < String.length rhs
-                                    && rhs.[!t] >= '0'
-                                    && rhs.[!t] <= '9'
-                                  do
-                                    num :=
-                                      (!num * 10)
-                                      + (Char.code rhs.[!t]
-                                         - Char.code '0');
-                                    incr t
-                                  done;
-                                  acc := !num :: !acc
-                                end
-                                else incr t
-                              done;
-                              !acc
-                            in
-                            (* plain N, or ternary ?A:B:
-                               every number that is a case
-                               label is an edge (overapprox
-                               for cond numbers) *)
-                            List.iter
-                              (fun num ->
-                                match label_idx num with
-                                | Some bi ->
-                                    edges := bi :: !edges
-                                | None -> ())
-                              nums
-                          end;
-                          k := !j
-                        end
-                        else incr k
-                      done;
-                      succ.(i) <- !edges
-                    done;
-                    (* use/kill for x per block *)
-                    let lx = String.length x in
-                    let use = Array.make nb false in
-                    let kill = Array.make nb false in
-                    for i = 0 to nb - 1 do
-                      let bs = starts.(i) in
-                      let be = block_end i in
-                      let written = ref false in
-                      let k = ref bs in
-                      while !k + lx <= be do
-                        let c = body.[!k] in
-                        if
-                          c = '"' || c = '\''
-                          || (c = '/' && !k + 1 < n
-                              && (body.[!k + 1] = '/'
-                                  || body.[!k + 1] = '*'))
-                        then skip_span k
-                        else if
-                          String.sub body !k lx = x
-                          && (!k = 0
-                              || (not
-                                    (is_ident body.[!k - 1]))
-                                 && body.[!k - 1] <> '.')
-                          && (!k + lx >= n
-                              || not (is_ident body.[!k + lx]))
-                        then begin
-                          let rest =
-                            if !k + lx < n then
-                              body.[!k + lx]
-                            else '\000'
-                          in
-                          let rest2 =
-                            if !k + lx + 1 < n then
-                              body.[!k + lx + 1]
-                            else '\000'
-                          in
-                          if
-                            rest = '=' && rest2 <> '='
-                            && rest2 <> '>'
-                          then begin
-                            written := true;
-                            kill.(i) <- true
-                          end
-                          else if not !written then
-                            use.(i) <- true;
-                          k := !k + lx
-                        end
-                        else incr k
-                      done
-                    done;
-                    let live = Array.make nb false in
-                    let changed = ref true in
-                    while !changed do
-                      changed := false;
-                      for i = 0 to nb - 1 do
-                        let v =
-                          use.(i)
-                          || ((not kill.(i))
-                              && List.exists
-                                   (fun s -> live.(s))
-                                   succ.(i))
-                        in
-                        if v <> live.(i) then begin
-                          live.(i) <- v;
-                          changed := true
-                        end
-                      done
-                    done;
-                    (* site block *)
-                    let bi = ref (-1) in
-                    for i = 0 to nb - 1 do
-                      if starts.(i) <= pos
-                         && pos < block_end i
-                      then bi := i
-                    done;
-                    if !bi < 0 then false
-                    else begin
-                      let be = block_end !bi in
-                      let read_after = ref false in
-                      let k = ref span_end in
-                      let stop = ref false in
-                      while
-                        (not !stop) && !k + lx <= be
-                      do
-                        let c = body.[!k] in
-                        if
-                          c = '"' || c = '\''
-                          || (c = '/' && !k + 1 < n
-                              && (body.[!k + 1] = '/'
-                                  || body.[!k + 1] = '*'))
-                        then skip_span k
-                        else if
-                          String.sub body !k lx = x
-                          && (!k = 0
-                              || (not
-                                    (is_ident body.[!k - 1]))
-                                 && body.[!k - 1] <> '.')
-                          && (!k + lx >= n
-                              || not (is_ident body.[!k + lx]))
-                        then begin
-                          let rest =
-                            if !k + lx < n then
-                              body.[!k + lx]
-                            else '\000'
-                          in
-                          let rest2 =
-                            if !k + lx + 1 < n then
-                              body.[!k + lx + 1]
-                            else '\000'
-                          in
-                          if
-                            rest = '=' && rest2 <> '='
-                            && rest2 <> '>'
-                          then stop := true
-                          else begin
-                            read_after := true;
-                            stop := true
-                          end
-                        end
-                        else incr k
-                      done;
-                      (not !read_after)
-                      && not
-                           (List.exists
-                              (fun s -> live.(s))
-                              succ.(!bi))
-                    end
-              end
+        let safe_temp =
+          dispatch_dead_temp ~body ~enclosing ~contains
+            ~occurs_after ~skip_span ~is_ident
         in
         (* try [x=EXPR;USE] at [pos]; (x, replacement, end) *)
         let parse pos =
