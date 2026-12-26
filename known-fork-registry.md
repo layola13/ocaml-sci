@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=115
+counts: entries=23 candidates=0 tombstones=18 change_log=116
 layers: A=24 B=12 C=5
-registry_sha256: d1c8292e38555957cf865a1bd5d6b9500932eeb7165e050e96612075eb028fcd
+registry_sha256: 38b69304290fb7f861cb6771db196b63272f1bb5a44947b5399a3c3533832eb2
 
 ## entries
 
@@ -3610,6 +3610,16 @@ registry_sha256: d1c8292e38555957cf865a1bd5d6b9500932eeb7165e050e96612075eb028fc
   "note": "自选最弱面第七十五段(muse97341,面界sa_std_ws client8名+sa_std_tls_client_add_ca_file共9名):KF-NBR-01 gaps ws client/tls add_ca守卫真修复,ASM活ws-slot检修未知句柄send/recv-5 close0形,connect len65536帽+https拒,tls add_ca PEM扫描修非PEM返0,interp len全i64帽修plus32 PANIC OOB+句柄i63+send len16MiB帽,emit_c镜像9名守卫形weak stub145->136,probe before107形match0/fork107/静默105->after107形match107/fork0/段内静默0,pin oi1 10名+asm text净增11 suite2280/0分段定版,478 match345/mismatch0/timeout10静默0未解释0;entries/candidates/tombstones 23/0/18不变(邻面其余点null-OOB/累积帽仍在,不退役),change_log114->115;残差活ws路形/tls add_ca ASM PEM首8192字节界/abort面与bcrypt/rsa/ed25519/ecdsa sign-verify规格面登记",
   "ruling_relay": 97341,
   "segment": "oi1-std-ws-client-guard",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "-",
+  "note": "emit_c产物级shrink段(muse97687+用户2026-12-26令moonbit结论落地):probe导出根闭包未达占比hello39.61%/std37.68%/pure51.16%/vtable29.96%,opt-in shrink默认关(默认路径字节等价pin,build-c --shrink开)只剪未达static函数/全局/原型,根含main/SA_WEAK/SA_CORE_LINK/构造子/@export/无main全定义,hello58323->35049 std68127->42281 pure7062->3449,478语料C总量32383311->17623955(-45.58%,363例无一变大)且默认/shrink两扫类别逐项同match345/mismatch0/timeout10静默0未解释0,冷编cc中位hello170.5->160.8ms/std274.6->273.7/pure19.6->19.6噪声内中性偏小降不冒充收益,二进制基本同(cc本就DCE),pin shrink76 10名净增10 suite2290/0分段定版;entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log115->116;下一刀常量池去重(用户令序),再后need_out/registry细粒度门控登记",
+  "ruling_relay": 97687,
+  "segment": "shrink76-emit-c-shrink",
   "type": "改"
 }
 ```
