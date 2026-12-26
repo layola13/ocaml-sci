@@ -26,7 +26,7 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 22 (* C14c double-free fix (2026-12-26):
+let cache_epoch = 23 (* face5 zig-copy (2026-12-26): @check_hook (J-5) decl + macro_param_audit and @derive case-insensitive aliases / neutral annotations change the accept/reject surface; epoch 22 was C14c double-free fix:
    Vec assignment clears the destination buffer word after
    the overwrite release so [vec_copy_into] does not free
    the old root a second time; epoch 21 was cold30: copy_aggregate

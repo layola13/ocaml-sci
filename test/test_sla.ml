@@ -4851,7 +4851,7 @@ let test_s4d () =
     7;
   expect_sla_error "s4d derive Ord rejected loudly"
     "@derive(Ord) struct C { n: i32 } fn main() -> i32 { return 0; }"
-    "@derive(Ord) is not in the sla unit 21 S4d subset";
+    "derived ordering (ord/PartialOrd) is";
   expect_sla_error "s4d derive Copy Vec field rejected loudly"
     "@derive(Copy) struct C { xs: Vec<i32> } \
      fn main() -> i32 { return 0; }"
@@ -8307,6 +8307,75 @@ let test_bh_sublang () =
     0 "-2147483648\n"
 
 
+
+(* Face5 zig-copy: macro/attribute/contract surface.
+   @check_hook (referee J-5) and @derive referee spellings. *)
+let test_face5_macro_attr () =
+  expect_tests_pass "face5 check_hook audit passes when params used"
+    "@check_hook macro_param_audit; \
+     macro add_into(out: i64, x: i64, y: i64) { out = x + y; } \
+     @test \"check hook passes\"() { \
+       let r: i64 = 0; add_into(r, 20, 22); \
+       if r != 42 { panic(61101); }; }"
+    1;
+  expect_sla_error "face5 check_hook unknown hook rejected"
+    "@check_hook no_such_hook; fn f() -> i64 { return 0; }"
+    "UnknownCheckHook";
+  expect_sla_error "face5 check_hook unused macro param rejected"
+    "@check_hook macro_param_audit; \
+     macro add_into(out: i64, x: i64, y: i64) { out = x + x; } \
+     fn f() -> i64 { let r: i64 = 0; add_into(r, 1, 2); return r; }"
+    "MacroParamUnused";
+  expect_sla_error "face5 check_hook shadowed param still unused"
+    "@check_hook macro_param_audit; \
+     macro add_into(out: i64, x: i64) { \
+       let x: i64 = 5; out = x + x; } \
+     fn f() -> i64 { let r: i64 = 0; add_into(r, 1); return r; }"
+    "MacroParamUnused";
+  expect_run "face5 unused macro param without hook is opt-in clean"
+    "macro add_into(out: i64, x: i64, y: i64) { out = x + x; } \
+     fn main() -> i32 { let r: i64 = 0; add_into(r, 3, 9); \
+       if r != 6 { return 1; }; return 7; }"
+    7;
+  expect_run "face5 check_hook for binder shadows, param used after"
+    "@check_hook macro_param_audit; \
+     macro m(out: i64, x: i64) { \
+       let acc: i64 = 0; \
+       for x in 0..3 { acc = acc + x; }; \
+       out = acc + x; } \
+     fn main() -> i32 { let r: i64 = 0; m(r, 39); \
+       if r != 42 { return 1; }; return 7; }"
+    7;
+  expect_run "face5 derive lowercase eq hash debug copy mixed"
+    "@derive(copy, eq, hash, debug) \
+     struct E { id: i32, gen: i32 } \
+     fn main() -> i32 { \
+       let a = E { id: 7, gen: 3 }; \
+       let b = E { id: 7, gen: 3 }; \
+       let c = E { id: 7, gen: 4 }; \
+       if !a.eq(b) { return 1; }; \
+       if a.eq(c) { return 2; }; \
+       if a.hash() != b.hash() { return 3; }; \
+       if a.hash() == c.hash() { return 4; }; \
+       if len(a.debug()) == 0 { return 5; }; return 7; }"
+    7;
+  expect_run "face5 derive unknown names are neutral annotations"
+    "@derive(Alpha) struct One { value: i32 } \
+     @derive(Beta, Gamma) struct Two { left: i32, right: i32 } \
+     fn main() -> i32 { \
+       let one = One { value: 3 }; \
+       let two = Two { left: 5, right: 9 }; \
+       if one.value + two.left + two.right != 17 { return 1; }; \
+       return 7; }"
+    7;
+  expect_sla_error "face5 derive ord rejected loudly not annotated"
+    "@derive(ord) struct C { n: i32 } fn main() -> i32 { return 0; }"
+    "derived ordering (ord/PartialOrd) is";
+  expect_sla_error "face5 derive duplicate after canonicalisation"
+    "@derive(eq, EQ) struct C { n: i32 } \
+     fn main() -> i32 { return 0; }"
+    "duplicate @derive(EQ)"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -8350,5 +8419,6 @@ let () =
       test_ay_sa_volume ();
       test_bg_cli ();
       test_bh_sublang ();
+      test_face5_macro_attr ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

@@ -649,6 +649,12 @@ type decl =
          consumes and drops the declaration *)
   | Sublanguage_reg of string * Sla_error.span
   | Shader of shader_decl
+  | Check_hook of string * Sla_error.span
+      (* [@check_hook <name>;] (face5, referee J-5
+         independent_check_hooks): attaches a named read-only
+         checker hook (Sla_check_hooks).  Unknown names are
+         UnknownCheckHook at check time, not a silent no-op;
+         the only registered hook is [macro_param_audit]. *)
 
 type program = { decls : decl list }
 

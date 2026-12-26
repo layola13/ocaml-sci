@@ -3009,35 +3009,53 @@ let synthesize_derive_enum_impl _st (ed : enum_decl) names =
 
 let parse_derive_decl st =
   expect_sym st Sla_lexer.L_paren "'(' after @derive";
+  (* Face5 (referee derive surface): derive names match
+     case-insensitively (lowering_rules.deriveNameMatches),
+     [eq] is the referee spelling of the equality derive
+     (structHasDerive: [eq] also matches a [PartialEq]
+     derive), and an unrecognised name is a language-neutral
+     annotation (test_unit_derive_component: @derive(Alpha)
+     carries no semantics), not an error.  [ord]/[PartialOrd]
+     are recognised by the referee (lexicographic ordering)
+     but not synthesised here, so they stay a loud rejection
+     rather than a silent annotation. *)
+  let canonical name =
+    match String.lowercase_ascii name with
+    | "clone" -> Some "Clone"
+    | "debug" -> Some "Debug"
+    | "partialeq" -> Some "PartialEq"
+    | "eq" -> Some "Eq"
+    | "hash" -> Some "Hash"
+    | "default" -> Some "Default"
+    | "copy" -> Some "Copy"
+    | "ord" | "partialord" ->
+        err st
+          (Printf.sprintf
+             "@derive(%s): derived ordering (ord/PartialOrd) is \
+              not in the sla derive subset yet (no lexicographic \
+              compare synthesis); remove it or compare fields \
+              explicitly"
+             name)
+    | _ -> None
+  in
   let names = ref [] in
+  let raw_names = ref [] in
   let rec loop () =
     match kind st with
     | Sla_lexer.Symbol Sla_lexer.R_paren -> advance st
     | Sla_lexer.Ident name ->
         advance st;
-        (* S4c app bodies spell it @derive(copy): a no-op marker
-           (struct values already copy by value), distinct from
-           S4d @derive(Copy) validation/synthesis below. *)
-        if
-          not
-            (List.mem name
-               [ "Clone"; "Debug"; "PartialEq"; "Eq"; "Hash";
-                 "Default"; "Copy"; "copy" ])
-        then
-          err st
-            (Printf.sprintf
-               "@derive(%s) is not in the sla unit 21 S4d subset \
-                (only @derive(Clone), @derive(Debug), \
-                @derive(PartialEq), @derive(Eq), @derive(Hash), \
-                @derive(Default) and @derive(Copy) are supported)"
-               name);
-        if List.mem name !names then
-          err st
-            (Printf.sprintf
-               "Redeclaration: duplicate @derive(%s) in sla \
-                unit 21 S4d"
-               name);
-        names := name :: !names;
+        raw_names := name :: !raw_names;
+        (match canonical name with
+         | Some canon ->
+             if List.mem canon !names then
+               err st
+                 (Printf.sprintf
+                    "Redeclaration: duplicate @derive(%s) in sla \
+                     unit 21 S4d"
+                    name);
+             names := canon :: !names
+         | None -> ());
         ignore (accept_sym st Sla_lexer.Comma);
         loop ()
     | _ ->
@@ -3047,12 +3065,16 @@ let parse_derive_decl st =
              (Sla_lexer.describe (cur st)))
   in
   loop ();
-  if !names = [] then
+  if !raw_names = [] then
     err st "@derive() with no derive name is not in the sla unit 21 S4d subset";
   ignore (accept_kw st "pub");
   let names =
-    if !names = [ "copy" ] then []
-    else List.map (fun n -> if n = "copy" then "Copy" else n) !names
+    (* S4c app bodies spell it @derive(copy): a sole lowercase
+       [copy] is a no-op marker (struct values already copy by
+       value), distinct from S4d @derive(Copy)
+       validation/synthesis; mixed with other derives it is
+       the Copy derive (referee @derive(copy, eq, ...)). *)
+    if !raw_names = [ "copy" ] then [] else !names
   in
   match kind st with
   | Sla_lexer.Keyword "struct" -> (
@@ -3525,6 +3547,18 @@ let parse_decl st : decl list =
            if not (List.mem kind_name st.sublanguages) then
              st.sublanguages <- kind_name :: st.sublanguages;
            [Sublanguage_reg (kind_name, sp)]
+       | Sla_lexer.Ident "check_hook" ->
+           (* [@check_hook <name>;] (face5, referee J-5): the
+              parser only records the attachment; unknown hook
+              names are diagnosed by the checker
+              (UnknownCheckHook), mirroring the referee. *)
+           advance st;
+           let hook_name =
+             expect_ident st "a check hook name after @check_hook"
+           in
+           expect_sym st Sla_lexer.Semicolon
+             "';' after @check_hook attachment";
+           [Check_hook (hook_name, sp)]
        | Sla_lexer.Ident "derive" ->
            advance st;
            parse_derive_decl st
@@ -4051,7 +4085,7 @@ let desugar_defers (prog : program) : program =
                 i.imethods }
     | Macro m -> Macro { m with mbody = process_block [] m.mbody }
     | Const c -> Const { c with cvalue = process_expr [] c.cvalue }
-    | (Import _ | Struct _ | Enum _ | Using _ | Sublanguage_reg _ | Shader _) as d -> d
+    | (Import _ | Struct _ | Enum _ | Using _ | Sublanguage_reg _ | Shader _ | Check_hook _) as d -> d
   in
   { decls = List.map process_decl prog.decls }
 

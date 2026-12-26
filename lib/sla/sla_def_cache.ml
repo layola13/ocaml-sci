@@ -3867,6 +3867,7 @@ let decl_signature = function
   | Sla_ast.Using (prefix, _) -> ("using", prefix)
   | Sla_ast.Sublanguage_reg (kind, _) -> ("sublanguage", kind)
   | Sla_ast.Shader sh -> ("shader", sh.Sla_ast.shname)
+  | Sla_ast.Check_hook (name, _) -> ("check_hook", name)
 
 let split_signature d =
   let strip prefix =

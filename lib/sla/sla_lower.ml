@@ -25641,6 +25641,16 @@ let lower_program (prog : program) : string =
            Hashtbl.add macros m.mname m
        | _ -> ())
     prog.decls;
+  (* Check hooks (face5, referee J-5): attached hooks run
+     read-only over the macro registry; an unregistered name
+     is UnknownCheckHook, never a silent no-op. *)
+  List.iter
+    (fun d ->
+       match d with
+       | Check_hook (name, span) ->
+           Sla_check_hooks.run span name macros
+       | _ -> ())
+    prog.decls;
   List.iter
     (fun d ->
        match d with
@@ -25823,7 +25833,7 @@ let lower_program (prog : program) : string =
              im.imethods
        | Test t -> lower_test ctx t
        | Import _ | Struct _ | Enum _ | Const _ | Macro _
-       | Using _ | Sublanguage_reg _ | Shader _ -> ())
+       | Using _ | Sublanguage_reg _ | Shader _ | Check_hook _ -> ())
     prog.decls;
   (* Unit 19 fix4: emit the generated deep-copy helpers for
      recursive aggregate types.  Each body is the same byte copy
