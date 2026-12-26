@@ -26,11 +26,11 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 15 (* BEAR sync merge (bear-ocaml-asm 43233c55):
-   rel8 relaxation, COMDAT helpers, panic stubs and fmt-handle
-   validation change emitted asm/.o for the same input+env,
-   orphaning pre-merge cache entries; epoch 14 was the cold-stack
-   merge (cold4 default inline budget body<=16/depth2 off/+256) *)
+let cache_epoch = 16 (* unsafe boundary (2026-12-26): raw-pointer
+   dereference / raw memory access / C-string scan / pointer
+   arithmetic now require an [unsafe] block, so entries minted
+   for sources that used them bare must not false-hit; epoch 15
+   was the BEAR sync merge (bear-ocaml-asm 43233c55) *)
 
 let version_string = "ocaml-sci " ^ version
 

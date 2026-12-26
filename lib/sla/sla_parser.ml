@@ -1388,20 +1388,13 @@ and parse_primary st =
       { edesc = Closure (params, body); espan = sp }
   | Sla_lexer.Keyword "if" -> parse_if st
   | Sla_lexer.Keyword "unsafe" ->
-      (* [unsafe { ... }] is transparent in this subset (unit
-         21 S1c2): the block's tail value is the expression's
-         value; statement sequences ride an [if true] block
-         expression. *)
+      (* [unsafe { ... }] keeps its scope marker (2026-12-26):
+         lowering gates raw-pointer operations on being
+         lexically inside this node.  The block's tail value
+         is the expression's value. *)
       advance st;
       let b = parse_block st in
-      (match (b.stmts, b.tail) with
-       | [], Some e -> e
-       | [], None -> { edesc = Bool_lit true; espan = sp }
-       | _ ->
-           { edesc =
-               If_expr
-                 ( { edesc = Bool_lit true; espan = sp }, b, None );
-             espan = sp })
+      { edesc = Unsafe_expr b; espan = sp }
   | Sla_lexer.Keyword "match" -> parse_match st
   | Sla_lexer.Keyword "switch" -> parse_switch st
   | Sla_lexer.Template_start -> parse_template st
@@ -1932,7 +1925,7 @@ and parse_block st =
                     tail := Some e; advance st
                 | _ ->
                     (match e.edesc with
-                     | If_expr _ | Match_expr _ | Switch_expr _ ->
+                     | If_expr _ | Match_expr _ | Switch_expr _ | Unsafe_expr _ ->
                          stmts :=
                            { sdesc = Expr_stmt e; sspan = e.espan } :: !stmts;
                          loop ()
@@ -3853,7 +3846,7 @@ let desugar_defers (prog : program) : program =
             "defer: await in a deferred call is not in the \
              async subset (await into a local first)"
       | If_expr _ | Match_expr _ | Switch_expr _ | Closure _
-      | Apply _ ->
+      | Apply _ | Unsafe_expr _ ->
           Sla_error.error e.espan
             "defer: argument expression of this shape cannot be \
              deferred in this batch"
@@ -3985,6 +3978,7 @@ let desugar_defers (prog : program) : program =
           If_expr
             ( pe cond, process_block chain then_b,
               Option.map (process_block chain) else_b )
+      | Unsafe_expr b -> Unsafe_expr (process_block chain b)
       | Match_expr (scrut, arms) ->
           Match_expr
             ( pe scrut,

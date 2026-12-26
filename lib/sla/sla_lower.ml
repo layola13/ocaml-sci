@@ -416,6 +416,16 @@ type ctx = {
     Hashtbl.t;
   (* inline expansion depth guard (unit 12) *)
   mutable closure_depth : int;
+  (* unsafe boundary (2026-12-26): lexical [unsafe { ... }]
+     nesting depth in the function currently being lowered.
+     Raw-pointer dereference, raw memory access intrinsics,
+     C-string NUL scans and typed/raw pointer arithmetic
+     require depth > 0 ([require_unsafe]); creating or
+     storing a pointer does not.  Reset at each function
+     entry; modelled std bodies arrive wrapped in an
+     [Unsafe_expr] by Sla_import, so trusted std internals
+     pass while user code must write the marker. *)
+  mutable unsafe_depth : int;
   (* unit 19 fix4: aggregate types whose deep copy is currently
      being expanded inline.  Re-entering one of them (a recursive
      type such as [items: Vec<RNode>]) would expand forever at
@@ -653,6 +663,12 @@ let fresh_label ctx tag =
   "L_SLA_" ^ tag ^ "_" ^ string_of_int ctx.label_counter
 
 let err span msg = Sla_error.error span msg
+
+let require_unsafe ctx span what =
+  if ctx.unsafe_depth = 0 then
+    err span
+      (what
+       ^ " requires an unsafe block (wrap it in unsafe { ... })")
 
 (* Capability contract helpers (muse 84677/84954, bear 85048
    spelling).  Only the builtin @capability/@fails/@handle
@@ -3094,6 +3110,29 @@ and static_ty ctx env (e : expr) : ty option =
                  | _ -> None)
             | None -> None)
        | _ -> None)
+  | Unsafe_expr b -> (
+      (* Extend [env] with the block's own [let] bindings, like
+         [block_tail_static_ty], so a tail naming a block-local
+         Vec/struct/array/string binding static-types. *)
+      let env =
+        List.fold_left
+          (fun env (s : stmt) ->
+             match s.sdesc with
+             | Let (name, ann, value) ->
+                 let ty =
+                   match ann with
+                   | Some t -> Some t
+                   | None -> static_ty ctx env value
+                 in
+                 (match ty with
+                  | Some t -> (name, ("", t, true)) :: env
+                  | None -> env)
+             | _ -> env)
+          env b.stmts
+      in
+      match b.tail with
+      | Some t -> static_ty ctx env t
+      | None -> Some (Prim Sa_types.I1))
   | Ref e' | Ref_mut e' ->
       (match static_ty ctx env e' with
        | Some t -> Some (Ref_ty t)
@@ -3725,6 +3764,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
     | Nullish (a, b) ->
         walk_expr shadowed a;
         walk_expr shadowed b
+    | Unsafe_expr b -> walk_block shadowed b
     | Some_ctor v | Ok_ctor v | Err_ctor v | Await v -> walk_expr shadowed v
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> ()
@@ -4166,6 +4206,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
           let (st, falls) = walk_expr breaks shadowed st a in
           if falls then walk_expr breaks shadowed st b
           else (st, falls)
+      | Unsafe_expr b -> walk_block breaks shadowed st b
       | Some_ctor v | Ok_ctor v | Err_ctor v ->
           walk_expr breaks shadowed st v
       | Closure (ps, body) ->
@@ -4364,6 +4405,7 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
              ( subst_expr env recv, ph,
                subst_expr ((ph, Macro_subst_ident ph) :: env) template ))
     | Nullish (a, b) -> mk (Nullish (subst_expr env a, subst_expr env b))
+    | Unsafe_expr b -> mk (Unsafe_expr (subst_block env b))
     | Some_ctor v -> mk (Some_ctor (subst_expr env v))
     | Ok_ctor v -> mk (Ok_ctor (subst_expr env v))
     | Err_ctor v -> mk (Err_ctor (subst_expr env v))
@@ -4589,6 +4631,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
       | Nullish (a, b) ->
           scan_expr shadow a;
           scan_expr shadow b
+      | Unsafe_expr b -> scan_block shadow b
       | Index (a, i) ->
           scan_expr shadow a;
           scan_expr shadow i
@@ -4803,6 +4846,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
     | Nullish (a, b) ->
         scan_expr shadow a;
         scan_expr shadow b
+    | Unsafe_expr b -> scan_block shadow b
     | Index (a, i) ->
         scan_expr shadow a;
         scan_expr shadow i
@@ -5411,8 +5455,12 @@ and deref_pointer ctx env (e : expr) : string * ty option =
   | Deref inner ->
       let (addr, pointee) = deref_pointer ctx env inner in
       (match pointee with
-       | Some (Box_ty elem) | Some (Refcell_ty elem)
+       | Some (Box_ty elem) | Some (Refcell_ty elem) ->
+           let r = fresh_reg ctx in
+           emit ctx ((r) ^ " = load " ^ (addr) ^ "+0 as ptr");
+           (r, Some elem)
        | Some (Ref_ty elem) | Some (Mut_ref_ty elem) ->
+           require_unsafe ctx e.espan "typed pointer dereference";
            let r = fresh_reg ctx in
            emit ctx ((r) ^ " = load " ^ (addr) ^ "+0 as ptr");
            (r, Some elem)
@@ -5421,6 +5469,7 @@ and deref_pointer ctx env (e : expr) : string * ty option =
            emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r addr);
            (addr_of ctx r 16, Some elem)
        | Some Raw_ptr ->
+           require_unsafe ctx e.espan "raw pointer dereference";
            let r = fresh_reg ctx in
            emit ctx ((r) ^ " = load " ^ (addr) ^ "+0 as ptr");
            (r, None)
@@ -5438,6 +5487,14 @@ and deref_pointer ctx env (e : expr) : string * ty option =
   | Borrow inner ->
       let (opnd, ty) = lower_borrow_move ctx env e inner in
       pointer_of_value ctx e.espan opnd ty
+  | Method_call (recv, ("borrow" | "borrow_mut"), [])
+    when (match static_ty ctx env recv with
+          | Some (Refcell_ty _) -> true
+          | _ -> false) ->
+      (* [ *cell.borrow() ] reads through a checked borrow,
+         not a raw/typed pointer. *)
+      let (opnd, ty) = lower_expr ctx env ~expected:None e in
+      pointer_of_value ~gate:false ctx e.espan opnd ty
   | Ref place | Ref_mut place -> 
       let (addr, pointee) = ref_value_addr ctx env place in
       (addr, Some pointee)
@@ -5445,10 +5502,20 @@ and deref_pointer ctx env (e : expr) : string * ty option =
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       pointer_of_value ctx e.espan opnd ty
 
-and pointer_of_value ctx span (opnd : operand) (ty : ty)
+and pointer_of_value ?(gate = true) ctx span (opnd : operand) (ty : ty)
     : string * ty option =
   match ty with
-  | Box_ty elem | Refcell_ty elem | Ref_ty elem | Mut_ref_ty elem ->
+  | Box_ty elem | Refcell_ty elem ->
+      let (base, _mat) = ptr_reg_of ctx opnd in
+      (base, Some elem)
+  | Ref_ty elem | Mut_ref_ty elem ->
+      (* A typed pointer value (an [as_ptr]/[.add] result, or
+         a stored [&T]) dereferences only inside [unsafe];
+         borrow places and [&] parameters never reach here
+         (they resolve through [ref_slots]/[ref_params]), and
+         a [RefCell] borrow passes [gate:false]. *)
+      if gate then
+        require_unsafe ctx span "typed pointer dereference";
       let (base, _mat) = ptr_reg_of ctx opnd in
       (base, Some elem)
   | Rc_ty (_, elem) ->
@@ -5457,6 +5524,8 @@ and pointer_of_value ctx span (opnd : operand) (ty : ty)
       let (base, _mat) = ptr_reg_of ctx opnd in
       (addr_of ctx base 16, Some elem)
   | Raw_ptr ->
+      if gate then
+        require_unsafe ctx span "raw pointer dereference";
       let (base, _mat) = ptr_reg_of ctx opnd in
       (base, None)
   | _ ->
@@ -6834,6 +6903,29 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
       let r = fresh_reg ctx in
       emit ctx ((r) ^ " = not " ^ ((operand_text opnd)));
       (wrap ctx e.espan (Reg r) ty, Prim ty)
+  | Unsafe_expr b ->
+      (* Same block-value semantics the transparent desugar
+         had, now under the unsafe depth the gated operations
+         check: a lone tail lowers directly (so
+         [unsafe { if c { ... } }] in statement position stays
+         a statement-if, not a value-if), an empty block is
+         [true], and a statement sequence rides an [if true]
+         block expression (the synthetic node lets [lower_if]
+         recognise the unreachable else edge). *)
+      ctx.unsafe_depth <- ctx.unsafe_depth + 1;
+      Fun.protect
+        ~finally:(fun () -> ctx.unsafe_depth <- ctx.unsafe_depth - 1)
+        (fun () ->
+           match (b.stmts, b.tail) with
+           | [], None ->
+               lower_expr ctx env ~expected
+                 { edesc = Bool_lit true; espan = e.espan }
+           | [], Some t -> lower_expr ctx env ~expected t
+           | _ ->
+               let cond = { edesc = Bool_lit true; espan = e.espan } in
+               lower_if ctx env ~expected
+                 { edesc = If_expr (cond, b, None); espan = e.espan }
+                 cond b None)
   | If_expr (cond, then_b, else_b) ->
       lower_if ctx env ~expected e cond then_b else_b
   | Struct_lit (name, fields, update) ->
@@ -7088,7 +7180,7 @@ and string_operand ctx env (e : expr) : string * string =
                 (* A raw ptr read as a C string: known length
                    wins, otherwise a NUL scan (unit 20). *)
                 let (base, mat) = ptr_reg_of ctx (Reg reg) in
-                let l = cstr_len_reg ctx base in
+                let l = cstr_len_reg ctx e.espan base in
                 if mat then emit ctx ("!" ^ (base));
                 (reg, l)
             | None ->
@@ -7104,7 +7196,7 @@ and string_operand ctx env (e : expr) : string * string =
             | _ ->
                 err e.espan
                   ("undefined variable '" ^ (name) ^ "'")))
-  | If_expr _ | Match_expr _ ->
+  | If_expr _ | Match_expr _ | Unsafe_expr _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:(Some (Prim Sa_types.Ptr)) e in
       if ty <> Prim Sa_types.Ptr then
         err e.espan "expected a string-valued if/match expression";
@@ -7129,7 +7221,7 @@ and string_operand ctx env (e : expr) : string * string =
             | Some len_text -> (text, len_text)
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
-                let l = cstr_len_reg ctx base in
+                let l = cstr_len_reg ctx e.espan base in
                 if mat then emit ctx ("!" ^ (base));
                 (text, l))
        | _ ->
@@ -7176,7 +7268,7 @@ and string_operand ctx env (e : expr) : string * string =
             | Some len_text -> (text, len_text)
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
-                let l = cstr_len_reg ctx base in
+                let l = cstr_len_reg ctx e.espan base in
                 if mat then emit ctx ("!" ^ (base));
                 (text, l))
        | Some _ ->
@@ -7199,7 +7291,7 @@ and string_operand ctx env (e : expr) : string * string =
             | Some len_text -> (text, len_text)
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
-                let l = cstr_len_reg ctx base in
+                let l = cstr_len_reg ctx e.espan base in
                 if mat then emit ctx ("!" ^ (base));
                 (text, l))
        | _ ->
@@ -7443,7 +7535,7 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
                   | Some _ -> ()
                   | None ->
                       let (base, mat) = ptr_reg_of ctx opnd in
-                      let l = cstr_len_reg ctx base in
+                      let l = cstr_len_reg ctx e.espan base in
                       if mat then emit ctx ("!" ^ (base));
                       Hashtbl.replace ctx.str_lens text l);
                  opnd
@@ -7680,7 +7772,7 @@ and lower_array_value ctx env (e : expr) : string * ty * int =
       (match ty with
        | Array_ty (elem, n) -> (operand_text opnd, elem, n)
        | _ -> err e.espan "internal: array literal did not lower to an array")
-  | If_expr _ ->
+  | If_expr _ | Unsafe_expr _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (match ty with
        | Array_ty (elem, n) -> (operand_text opnd, elem, n)
@@ -10101,7 +10193,8 @@ and lower_vec_value ctx env ?expected (e : expr) : string * ty =
            err e.espan
              "Vec::new() needs a Vec<T> type annotation at this \
               position in sla unit 8")
-  | Call _ | Method_call _ | Assoc_call _ | If_expr _ | Match_expr _ ->
+  | Call _ | Method_call _ | Assoc_call _ | If_expr _ | Match_expr _
+  | Unsafe_expr _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (match ty with
        | Vec_ty elem -> (operand_text opnd, elem)
@@ -11722,7 +11815,7 @@ and lower_coll_value ctx env (e : expr) : string * ty =
   | Assoc_call (("HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"), _, _) ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (operand_text opnd, ty)
-  | Call _ | Method_call _ | If_expr _ | Match_expr _ ->
+  | Call _ | Method_call _ | If_expr _ | Match_expr _ | Unsafe_expr _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (match ty with
        | Map_ty _ | Set_ty _ -> (operand_text opnd, ty)
@@ -12281,6 +12374,7 @@ and ensure_ret_view ctx : unit =
         | Opt_chain (recv, _, template) ->
             union (expr_origins env recv) (expr_origins env template)
         | Nullish (a, b) -> union (expr_origins env a) (expr_origins env b)
+        | Unsafe_expr b -> block_tail_origins env b
         | Binary _ | Unary _ | Cast _ | Await _ -> []
       and block_tail_origins env (b : block) : int list =
         let env = scan_block env b in
@@ -13367,7 +13461,7 @@ and aggregate_home ctx env (e : expr) : string * ty =
                 (ty_name bty)))
   | Struct_lit _ | Enum_lit _ | Call _ | Method_call _
   | Assoc_call _ | If_expr _ | Match_expr _ | Deref _ | Try _
-  | Opt_chain _ | Nullish _ ->
+  | Opt_chain _ | Nullish _ | Unsafe_expr _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (match ty with
        | Struct_ty _ | Enum_ty _ -> (operand_text opnd, ty)
@@ -16693,6 +16787,8 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
   | Some (Ref_ty elem) | Some (Mut_ref_ty elem) ->
       (match (mname, args) with
        | ("add" | "sub"), [ karg ] ->
+           require_unsafe ctx e.espan
+             "typed pointer arithmetic (.add/.sub)";
            let (opnd, _ty) = lower_expr ctx env ~expected:None recv in
            let (base, _mat) = ptr_reg_of ctx opnd in
            let (kopnd, kty) =
@@ -17781,7 +17877,8 @@ and lower_raw_ptr_arg ctx env (a : expr) : operand =
       err a.espan
         ("expected a raw ptr, got " ^ ((ty_name ty)))
 
-and cstr_len_reg ctx base =
+and cstr_len_reg ctx span base =
+  require_unsafe ctx span "C string scan (NUL-terminated raw ptr length)";
   ctx.need_cstr_len_helper <- true;
   let r = fresh_reg ctx in
   emit ctx
@@ -18121,6 +18218,8 @@ and lower_call ctx env ~expected (e : expr) name args =
      | [ a ] ->
          (match static_ty ctx env a with
           | Some Raw_ptr ->
+              require_unsafe ctx e.espan
+                "C string scan (STR_LEN on a raw ptr)";
               let (text, len_text) = string_operand ctx env a in
               ignore text;
               let is_digits =
@@ -18143,6 +18242,7 @@ and lower_call ctx env ~expected (e : expr) name args =
                  Prim Sa_types.U64))
      | _ -> err e.espan "STR_LEN takes exactly one argument")
   end else if name = "PTR_BYTE_ADD" then begin
+    require_unsafe ctx e.espan "raw pointer arithmetic (PTR_BYTE_ADD)";
     (match args with
      | [ p; n ] ->
          let popnd = lower_raw_ptr_arg ctx env p in
@@ -18159,6 +18259,7 @@ and lower_call ctx env ~expected (e : expr) name args =
          (Reg r, Raw_ptr)
      | _ -> err e.espan "PTR_BYTE_ADD takes exactly two arguments")
   end else if name = "PTR_READ_U8" then begin
+    require_unsafe ctx e.espan "raw memory access (PTR_READ_U8)";
     (match args with
      | [ p ] ->
          let popnd = lower_raw_ptr_arg ctx env p in
@@ -18179,6 +18280,7 @@ and lower_call ctx env ~expected (e : expr) name args =
          (Reg r, Raw_ptr)
      | _ -> err e.espan "PTR_NULL takes no arguments")
   end else if name = "PTR_READ_U64" then begin
+    require_unsafe ctx e.espan "raw memory access (PTR_READ_U64)";
     (match args with
      | [ p ] ->
          let popnd = lower_raw_ptr_arg ctx env p in
@@ -18192,6 +18294,7 @@ and lower_call ctx env ~expected (e : expr) name args =
          (Reg r, Prim Sa_types.U64)
      | _ -> err e.espan "PTR_READ_U64 takes exactly one argument")
   end else if name = "PTR_BYTE_AT" then begin
+    require_unsafe ctx e.espan "raw memory access (PTR_BYTE_AT)";
     (match args with
      | [ p; n ] ->
          let popnd = lower_raw_ptr_arg ctx env p in
@@ -18210,6 +18313,7 @@ and lower_call ctx env ~expected (e : expr) name args =
          (Reg r, Prim Sa_types.U8)
      | _ -> err e.espan "PTR_BYTE_AT takes exactly two arguments")
   end else if name = "PTR_BYTE_PUT" then begin
+    require_unsafe ctx e.espan "raw memory access (PTR_BYTE_PUT)";
     (* Store counterpart of [PTR_BYTE_AT] (unit 21 slice
        S3b): the SA [SLA_BYTE_PUT] macro body is [ptr_add] +
        [store u8] + release of the address temp; the release
@@ -18242,6 +18346,7 @@ and lower_call ctx env ~expected (e : expr) name args =
          (Reg r, Prim Sa_types.I32)
      | _ -> err e.espan "PTR_BYTE_PUT takes exactly three arguments")
   end else if name = "PTR_WRITE_U64" then begin
+    require_unsafe ctx e.espan "raw memory access (PTR_WRITE_U64)";
     (* Store counterpart of [PTR_READ_U64] (unit 21 slice
        S3b): [store u64] at the raw ptr, releasing a
        [ptr_add] base register like the read side. *)
@@ -18314,6 +18419,8 @@ and lower_call ctx env ~expected (e : expr) name args =
                 (int_operand e.espan len None ty ~neg:false, Prim ty)
               else (wrap ctx e.espan (Reg len) ty, Prim ty)
           | Some Raw_ptr ->
+              require_unsafe ctx e.espan
+                "C string scan (len on a raw ptr)";
               (* len on a raw ptr: a known string length wins,
                  otherwise a NUL scan (referee DEF-2 caliber),
                  never a slice field.  [string_operand] carries
@@ -21497,6 +21604,7 @@ and arena_check ctx env (b : block) =
     | Nullish (a, b) ->
         walk_expr env ~sink:false ~capture a;
         walk_expr env ~sink:false ~capture b
+    | Unsafe_expr b -> walk_block env ~capture b
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
     | None_ctor -> ()
   and walk_block env ~capture (b : block) =
@@ -24156,6 +24264,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
       | Opt_chain (recv, _ph, template) ->
           walk_expr recv; walk_expr template
       | Nullish (a, b) -> walk_expr a; walk_expr b
+      | Unsafe_expr b -> ignore (walk_block_ty b)
       | Some_ctor e' -> walk_expr e'
       | Ok_ctor e' -> walk_expr e'
       | Err_ctor e' -> walk_expr e'
@@ -24282,7 +24391,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
        | None -> ())
     recs_by_key
 
-let lower_func ctx (f : func_decl) =
+let lower_func_body ctx (f : func_decl) =
   (* Unit 18: String move state is per function. *)
   Hashtbl.clear ctx.str_moved;
   Hashtbl.clear ctx.str_literal;
@@ -25000,6 +25109,24 @@ let lower_func ctx (f : func_decl) =
     Buffer.add_char ctx.out '\n'
   end
 
+(* Unsafe boundary (2026-12-26): a body that is exactly one
+   [unsafe { ... }] tail — the Sla_import wrap of modelled-std
+   bodies, or a user function written that way — lowers its
+   inner block as the function body under the unsafe depth.
+   Routing it through the tail-value helpers instead changed
+   the value shape: Vec/struct/array/string tails lost their
+   type (the helpers lower with [expected=None] and block-let
+   tails do not always static-type), which broke std apps
+   (redis/jwt/smtp/dns/sse/http_proxy/ip/url). *)
+let lower_func ctx (f : func_decl) =
+  match f.body with
+  | { stmts = []; tail = Some { edesc = Unsafe_expr b; _ } } ->
+      ctx.unsafe_depth <- ctx.unsafe_depth + 1;
+      Fun.protect
+        ~finally:(fun () -> ctx.unsafe_depth <- ctx.unsafe_depth - 1)
+        (fun () -> lower_func_body ctx { f with body = b })
+  | _ -> lower_func_body ctx f
+
 let lower_test ctx (t : test_decl) =
   (* A test body is a fresh function scope with no
      parameters: mirror [lower_func]'s per-function resets
@@ -25339,6 +25466,7 @@ let lower_program (prog : program) : string =
       va_cursors = Hashtbl.create 4;
       closure_lits = Hashtbl.create 16;
       closure_depth = 0;
+      unsafe_depth = 0;
       copy_expanding = [];
       copy_helpers = Hashtbl.create 4;
       dc_heavy_cache = Hashtbl.create 64;

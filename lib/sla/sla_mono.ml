@@ -1023,6 +1023,7 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
       (match infer_ty ctx subst env e' with
        | Some t -> Some (Ref_ty t)
        | None -> None)
+  | Unsafe_expr b -> block_tail_ty ctx subst env b
   | If_expr (_, then_b, else_b) ->
       (match block_tail_ty ctx subst env then_b with
        | Some _ as t -> t
@@ -2338,6 +2339,8 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
         (Cast
            ( rewrite_expr ctx subst env ~expected:None e',
              resolve_ty ctx subst e.espan ty ))
+  | Unsafe_expr b ->
+      mk (Unsafe_expr (rewrite_block ctx subst env ~expected b))
   | If_expr (cond, then_b, else_b) ->
       mk
         (If_expr

@@ -368,7 +368,7 @@ let rec infer ctx (env : env) (e : expr) : sty =
   | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
       unsupported "Option/Result constructors are outside the %s CLI subset"
         (target_name ctx.target)
-  | Await _ | Opt_chain _ | Nullish _ ->
+  | Await _ | Opt_chain _ | Nullish _ | Unsafe_expr _ ->
       unsupported "async/optional-chaining expressions are outside the %s CLI subset"
         (target_name ctx.target)
 

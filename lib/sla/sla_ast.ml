@@ -276,6 +276,18 @@ and expr_desc =
          The receiver evaluates once; the template (method
          arguments and index included) evaluates only on the
          [Some] edge. *)
+  | Unsafe_expr of block
+      (* [unsafe { ... }] (2026-12-26, user decision via muse
+         96078/96203): the scope marker is preserved, no longer
+         transparent.  Raw-pointer dereference, raw memory
+         access (the [PTR_READ_*]/[PTR_BYTE_AT]/[PTR_BYTE_PUT]/
+         [PTR_WRITE_U64] intrinsics), C-string scans (a NUL
+         scan of a raw ptr) and typed/raw pointer arithmetic
+         ([.add]/[.sub], [PTR_BYTE_ADD]) are only legal inside
+         an [unsafe] block; creating or storing a pointer
+         stays legal everywhere.  The block's tail value is
+         the expression's value (a tail-less block yields
+         [true], the pre-existing transparent reading). *)
   | Nullish of expr * expr
       (* nullish coalescing [lhs ?? rhs] (2026-12-24): [lhs]
          must be a builtin [Option<T>].  With [rhs : T] the

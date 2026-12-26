@@ -590,14 +590,22 @@ let rec gen_hash g ty a : stmt list * expr =
       let s = fresh g "h" in
       let i = fresh g "h" in
       let byte =
+        (* Compiler-synthesized raw read over a string this
+           generated body owns: trusted, under [unsafe]. *)
         expr g
-          (Cast
-             ( expr g
-                 (Call
-                    ( "PTR_BYTE_AT",
-                      [ expr g (Call ("STR_PTR", [ ident g s ]));
-                        ident g i ] )),
-               Prim Sa_types.I64 ))
+          (Unsafe_expr
+             { stmts = [];
+               tail =
+                 Some
+                   (expr g
+                      (Cast
+                         ( expr g
+                             (Call
+                                ( "PTR_BYTE_AT",
+                                  [ expr g
+                                      (Call ("STR_PTR", [ ident g s ]));
+                                    ident g i ] )),
+                           Prim Sa_types.I64 ))) })
       in
       let body =
         { stmts =
