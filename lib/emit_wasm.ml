@@ -6572,28 +6572,41 @@ let glue_filter_default_host (extern_names : string list)
   let lines, auth_chunk =
     if not need_auth then (lines, None)
     else begin
+      (* cluster 33 (lion): the in-flight promise is stored
+         before any user code runs (opts getter / import /
+         install), so concurrent first calls share exactly
+         one import+install; ANY failure (import or install)
+         clears the slot identity-guarded before rejecting,
+         so a later call truly retries instead of replaying
+         a cached rejection.  Success stays cached. *)
       let stub =
         ["  let authFsPromise = null;";
          "  const loadAuthFs = () => {";
-         "    if (!authFsPromise)";
-         "      authFsPromise = (async () => {";
-         "        const url = opts.authFsModuleUrl";
-         "          || new URL(\"./sa-authfs.mjs\", import.meta.url);";
-         "        let mod;";
-         "        try { mod = await import(url); }";
-         "        catch (e) {";
-         "          authFsPromise = null;";
-         "          throw new Error(\"sa-wasm: authorized-fs chunk \" +";
-         "            \"failed to load from \" + url + \": \" +";
-         "            (e && e.message ? e.message : e) +";
-         "            \" (deploy sa-authfs.mjs beside the glue or \" +";
-         "            \"set options.authFsModuleUrl)\");";
-         "        }";
-         "        return mod.installAuthFs({ opts, ctx, webMode,";
-         "          normPath, authOverlay, authHandles, authBase,";
-         "          authRoots, underAuthRoot, storage, fsPrefix });";
-         "      })();";
-         "    return authFsPromise;";
+         "    if (authFsPromise) return authFsPromise;";
+         "    let resolve, reject;";
+         "    const p = new Promise((res, rej) => {";
+         "      resolve = res; reject = rej; });";
+         "    authFsPromise = p;";
+         "    (async () => {";
+         "      const url = opts.authFsModuleUrl";
+         "        || new URL(\"./sa-authfs.mjs\", import.meta.url);";
+         "      let mod;";
+         "      try { mod = await import(url); }";
+         "      catch (e) {";
+         "        throw new Error(\"sa-wasm: authorized-fs chunk \" +";
+         "          \"failed to load from \" + url + \": \" +";
+         "          (e && e.message ? e.message : e) +";
+         "          \" (deploy sa-authfs.mjs beside the glue or \" +";
+         "          \"set options.authFsModuleUrl)\");";
+         "      }";
+         "      return mod.installAuthFs({ opts, ctx, webMode,";
+         "        normPath, authOverlay, authHandles, authBase,";
+         "        authRoots, underAuthRoot, storage, fsPrefix });";
+         "    })().then(resolve, (e) => {";
+         "      if (authFsPromise === p) authFsPromise = null;";
+         "      reject(e);";
+         "    });";
+         "    return p;";
          "  };"]
         @ List.map (fun n ->
             "  ctx." ^ n ^ " = async (...a) =>\n"

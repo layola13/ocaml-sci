@@ -251,6 +251,16 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   2610B + 主 glue **23374B**（38932→23374，-39.9%）
   + 懒 chunk 17348B（仅真用授权时加载；部署总字节
   40722B，stub/header +1790B 披露）。
+- **懒 chunk 加载语义（cluster 33，lion 待证）**：并发
+  首次授权面调用共享同一次 import+install（in-flight
+  promise 在任何用户代码——opts getter/import/install——
+  运行前即存槽）；import 或 install 任一失败都不缓存
+  （identity-guarded 清槽后 reject），条件恢复后下一次
+  调用真重试（install 失败重试时模块走 import 缓存、
+  install 重跑）；成功才缓存。计数探针 chunk 入
+  test_wasm（并发 6 面 imp=1/inst=1、import 失败后
+  写回 chunk 重试成功、install 首抛后重试成功）。
+  实测同 e2e 形主 glue 23374→**23532B**（+158B）。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

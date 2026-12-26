@@ -3692,6 +3692,76 @@ L_NO:
      ^ "console.log((e1.includes('authorized-fs chunk'))+','"
      ^ "+(e2.includes('authorized-fs chunk')))")
     "true,true";
+  (* Cluster 33 (lion): lazy-chunk load semantics probes.
+     A counting probe chunk (top-level delay widens the
+     in-flight window) proves concurrent first calls share
+     exactly one import+install, and failures (import or
+     install) are not cached: a later call retries for real
+     and succeeds once the condition recovers. *)
+  let probe_chunk =
+    "globalThis.__imp=(globalThis.__imp||0)+1;"
+    ^ "await new Promise(r=>setTimeout(r,60));"
+    ^ "export function installAuthFs(env){"
+    ^ "globalThis.__inst=(globalThis.__inst||0)+1;"
+    ^ "const f=n=>async()=>n;"
+    ^ "return{fsAuthorizeFile:f('A'),fsAuthorizeDirectory:f('D'),"
+    ^ "fsFlushAuthorized:f('F'),fsRestoreAuthorized:f('R'),"
+    ^ "fsRevokeAuthorized:f('V'),fsClearAuthorized:f('C')}}" in
+  let write_probe =
+    "fs.writeFileSync(new URL('./probe-authfs.mjs',"
+    ^ "import.meta.url),\"" ^ probe_chunk ^ "\");" in
+  check_glue "authorized-fs concurrent first load once"
+    auth_src
+    (shim_js ^ write_probe
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authconc',"
+     ^ "authFsModuleUrl:'./probe-authfs.mjs'});"
+     ^ "const rs=await Promise.all([api.fsAuthorizeFile(),"
+     ^ "api.fsAuthorizeDirectory(),api.fsFlushAuthorized(),"
+     ^ "api.fsRestoreAuthorized(),api.fsRevokeAuthorized(),"
+     ^ "api.fsClearAuthorized()]);"
+     ^ "const again=await api.fsFlushAuthorized();"
+     ^ "console.log(rs.join(',')+','+again+','"
+     ^ "+globalThis.__imp+','+globalThis.__inst)")
+    "A,D,F,R,V,C,F,1,1";
+  check_glue "authorized-fs import failure retry succeeds"
+    auth_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authretry',"
+     ^ "authFsModuleUrl:'./probe-authfs.mjs'});"
+     ^ "const settled=await Promise.allSettled("
+     ^ "[api.fsAuthorizeFile(),api.fsFlushAuthorized()]);"
+     ^ "const loud=settled.map(s=>s.status==='rejected'"
+     ^ "&&s.reason.message.includes('authorized-fs chunk'));"
+     ^ write_probe
+     ^ "const ok=await api.fsAuthorizeFile();"
+     ^ "console.log(loud.join(',')+','+ok+','"
+     ^ "+globalThis.__imp+','+globalThis.__inst)")
+    "true,true,A,1,1";
+  check_glue "authorized-fs install failure retry succeeds"
+    auth_src
+    (shim_js
+     ^ "fs.writeFileSync(new URL('./probe-authfs.mjs',"
+     ^ "import.meta.url),\""
+     ^ "globalThis.__imp=(globalThis.__imp||0)+1;"
+     ^ "export function installAuthFs(env){"
+     ^ "globalThis.__inst=(globalThis.__inst||0)+1;"
+     ^ "if(globalThis.__inst===1)"
+     ^ "throw new Error('install boom');"
+     ^ "const f=n=>async()=>n;"
+     ^ "return{fsAuthorizeFile:f('A'),"
+     ^ "fsFlushAuthorized:f('F')}}\");"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authinst',"
+     ^ "authFsModuleUrl:'./probe-authfs.mjs'});"
+     ^ "let e1='';try{await api.fsAuthorizeFile()}"
+     ^ "catch(e){e1=e.message}"
+     ^ "const ok=await api.fsAuthorizeFile();"
+     ^ "const cached=await api.fsFlushAuthorized();"
+     ^ "console.log(e1+','+ok+','+cached+','"
+     ^ "+globalThis.__imp+','+globalThis.__inst)")
+    "install boom,A,F,1,2";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
