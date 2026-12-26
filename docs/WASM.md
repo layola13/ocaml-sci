@@ -17,9 +17,20 @@ const api = await instantiateSaWasm(fs.readFileSync('prog.wasm'), host, grants);
 const rc = api.instance.exports.main();
 ```
 
-glue 只做 marshalling：capability grant 检查、缺 host 响亮报错（不静默 stub）、
-host throw 包裹为 JS throw、`readString(ptr,len)`（ptr+len UTF-8，重取 view）、
-BigInt `tagInt/untagInt`、`makeClosure`、`arenaCheckpoint/arenaRestore`。
+glue 做 marshalling + 默认 host（cluster 14）：capability grant 检查、
+缺 host 响亮报错（不静默 stub）、host throw 包裹为 JS throw、
+`readString(ptr,len)`（ptr+len UTF-8，重取 view）、BigInt `tagInt/untagInt`、
+`makeClosure`、`arenaCheckpoint/arenaRestore`、`hostError()`。
+调用方未供给的 extern 由默认 host 填（调用方优先，grant 检查在前；
+`options.defaultHost:false` 关闭，`{fsRoot}` 限 fd_open 路径、
+`{username}`、`{httpTimeoutMs}`）：npm os/path/util 形、EventEmitter/
+hash（真 SHA-256）/userInfo JS 句柄表、JS callback 队列纯 JS 可跑浏览器；
+fd/sa_fd/mmap 形 Node fs 同步实现（浏览器无 node:fs，实例化响亮拒绝）；
+http client 同步 send Node 下走 curl 子进程（浏览器无同步 fetch，
+send 返回错误码 2、`hostError()` 说明）；http server accept 不能同步阻塞，
+默认 host 实例化响亮拒绝，须调用方供给。`fd_read(fd)` ABI 无缓冲区：
+读 4096 scratch 返回计数（interp 桩恒返 3，181 demo 因此与 interp 差一形）。
+mmap(fd,len) 为快照形（pread 入线性内存，非活映射）。
 
 ## 布局（`sa.layout` custom section 同步声明）
 
@@ -75,19 +86,21 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 - 语料 @main 1936 程序：comparable（extern ⊆ `sa_print_bytes`）1898，
   interp vs Node wasm stdout/rc 逐字对拍全 match；build-fail 6 全前端预期拒绝；
   interp-timeout 4（http server 阻塞 ×2 + 有限慢跑误报 ×2）。
-- test_wasm 119/119（Node）；Chrome for Testing 159 headless 真机探针每簇跑通。
+- test_wasm 126/126（Node）；Chrome for Testing 159 headless 真机探针每簇跑通。
+- cluster 14 默认 host 差分：496–501/965–968/182/301 与 interp 逐字 match
+  （12/13），181 因 interp fd_read 桩恒返 3 与真 fs 读 /dev/null 返 0 差一形。
 
 ## 残余真 host extern 定性（cluster 13，语料 16 个唯一 demo）
 
 | 类 | demo | extern | 定性 |
 |---|---|---|---|
-| cap_fs | 181 fd RAII / 182 mmap | `fd_open`/`fd_read`/`fd_close`（182 另 `mmap`/`munmap` 已内建匿名形，fd 形仍 host） | 真文件描述符，host 供给 |
+| cap_fs | 181 fd RAII / 182 mmap | `fd_open`/`fd_read`/`fd_close`/`mmap`/`munmap` | 默认 host Node fs 同步（cluster 14），浏览器响亮拒绝 |
 | cap_host | 183 signal | `signal` | 进程信号，host 供给 |
 | cap_fs | 185 dlopen | `dlopen`/`dlsym`/`dlclose` | 动态加载代码，host 供给 |
 | cap_fs | 186 sqlite | `sqlite3_prepare`/`sqlite3_step`/`sqlite3_finalize` | 数据库文件，host 供给 |
-| cap_net | 301 http client / 302 http server | `sa_http_client_*`（12）/ `sa_http_server_*`（13） | 真网络，host 供给（302 interp 阻塞等连接） |
-| cap_host | 496–501 npm os/path/util | `npm_totalmem`/`npm_parallelism`/`npm_isabs`/`npm_iseq`/`npm_ns_isabs`/`npm_ns_iseq` | JS host 运行时，host 供给 |
-| cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | JS 对象句柄，host 供给 |
+| cap_net | 301 http client / 302 http server | `sa_http_client_*`（12）/ `sa_http_server_*`（13） | client 默认 host Node curl 同步（cluster 14），浏览器 send 错误码；server 须 host 供给 |
+| cap_host | 496–501 npm os/path/util | `npm_totalmem`/`npm_parallelism`/`npm_isabs`/`npm_iseq`/`npm_ns_isabs`/`npm_ns_iseq` | 默认 host 纯 JS（cluster 14） |
+| cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | 默认 host JS 句柄表（cluster 14） |
 
 ## 已知限制（诚实留债）
 
