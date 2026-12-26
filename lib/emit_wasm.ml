@@ -289,6 +289,353 @@ let dispatch_funcs = ref 0
 let locals_before = ref 0
 let locals_after = ref 0
 
+(* Cluster 21: byte-level peephole over the finished function
+   body.  The body is decoded into instructions (raw bytes
+   kept); an opcode outside the decoder's table bails the
+   whole function unchanged, never a partial rewrite.  Every
+   rule is a local identity on adjacent instructions:
+   set+get same slot -> tee, get+set same slot -> nothing,
+   tee+drop -> set, pure producer (get/const/ref.func)+drop
+   -> nothing, br 0 directly before its construct's end ->
+   fallthrough (never for a loop target, where br 0 is
+   continue), const-identity binops (x+0, x-0, x|0, x^0,
+   x&-1, shifts by 0), wrap/extend cancellation and
+   idempotent extends, const through wrap/extend, integer
+   const folding (div/rem excluded: trap semantics), and
+   same-slot get/get integer identities.  Counts go to
+   stderr under SA_WASM_STRUCTURED_STATS only (payload cost,
+   cluster 20); SA_WASM_NO_PEEPHOLE=1 forces the raw form
+   for A/B. *)
+let peephole_rewrites = ref 0
+
+type pinstr = { pop : int; parg : int; parg64 : int64;
+                paux : int; praw : string }
+
+let peephole_body (src : string) : string =
+  let n = String.length src in
+  let pos = ref 0 in
+  let byte () =
+    if !pos >= n then raise Exit;
+    let c = Char.code src.[!pos] in incr pos; c in
+  let uleb_r () =
+    let rec go shift acc =
+      let b = byte () in
+      let acc = acc lor ((b land 0x7f) lsl shift) in
+      if b land 0x80 = 0 then acc
+      else if shift >= 28 then raise Exit
+      else go (shift + 7) acc in
+    go 0 0 in
+  let sleb_r bits =
+    let rec go shift acc =
+      let b = byte () in
+      let acc =
+        Int64.logor acc
+          (Int64.shift_left (Int64.of_int (b land 0x7f)) shift) in
+      if b land 0x80 = 0 then
+        if shift + 7 < bits && b land 0x40 <> 0 then
+          Int64.logor acc (Int64.shift_left (-1L) (shift + 7))
+        else acc
+      else if shift >= bits then raise Exit
+      else go (shift + 7) acc in
+    go 0 0L in
+  (* construct kinds: 0 func 1 block 2 loop 3 if/try *)
+  let stack = ref [ 0 ] in
+  let decode () =
+    let acc = ref [] in
+    while !pos < n do
+      let start = !pos in
+      let op = byte () in
+      let arg = ref 0 in
+      let arg64 = ref 0L in
+      let aux = ref (-1) in
+      (match op with
+       | 0x00 | 0x01 | 0x0a | 0x0f | 0x19 | 0x1a | 0x1b
+       | 0xd1 -> ()
+       | 0x05 ->
+           (match !stack with
+            | 3 :: rest -> stack := 3 :: rest
+            | _ -> raise Exit)
+       | 0x0b ->
+           (match !stack with
+            | _ :: rest -> stack := rest
+            | [] -> raise Exit)
+       | 0x02 | 0x03 | 0x04 | 0x06 ->
+           ignore (sleb_r 33);
+           stack := (match op with 0x03 -> 2 | 0x02 -> 1 | _ -> 3)
+                    :: !stack
+       | 0x1f ->
+           ignore (sleb_r 33);
+           let cnt = uleb_r () in
+           for _ = 1 to cnt do
+             let kind = byte () in
+             if kind = 0 || kind = 1 then ignore (uleb_r ());
+             ignore (uleb_r ())
+           done;
+           stack := 3 :: !stack
+       | 0x07 | 0x08 | 0x09 -> arg := uleb_r ()
+       | 0x18 ->
+           arg := uleb_r ();
+           (match !stack with
+            | _ :: rest -> stack := rest | [] -> raise Exit)
+       | 0x0c | 0x0d ->
+           arg := uleb_r ();
+           aux := (match List.nth_opt !stack !arg with
+                   | Some k -> k | None -> raise Exit)
+       | 0x0e ->
+           let cnt = uleb_r () in
+           for _ = 0 to cnt do ignore (uleb_r ()) done
+       | 0x10 | 0x12 | 0x14 | 0x15 -> arg := uleb_r ()
+       | 0x11 | 0x13 -> arg := uleb_r (); ignore (uleb_r ())
+       | 0x1c ->
+           let cnt = uleb_r () in
+           for _ = 1 to cnt do ignore (byte ()) done
+       | 0x20 | 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 ->
+           arg := uleb_r ()
+       | _ when op >= 0x28 && op <= 0x3e ->
+           ignore (uleb_r ()); ignore (uleb_r ())
+       | 0x3f | 0x40 -> ignore (byte ())
+       | 0x41 -> arg64 := sleb_r 32
+       | 0x42 -> arg64 := sleb_r 64
+       | 0x43 -> for _ = 1 to 4 do ignore (byte ()) done
+       | 0x44 -> for _ = 1 to 8 do ignore (byte ()) done
+       | _ when op >= 0x45 && op <= 0xc4 -> ()
+       | 0xd0 -> ignore (sleb_r 33)
+       | 0xd2 -> arg := uleb_r ()
+       | 0xfc ->
+           let sub = uleb_r () in
+           arg := sub;
+           (match sub with
+            | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 -> ()
+            | 8 | 10 | 12 | 14 -> ignore (uleb_r ()); ignore (uleb_r ())
+            | 9 | 11 | 13 | 15 | 16 | 17 -> ignore (uleb_r ())
+            | _ -> raise Exit)
+       | _ -> raise Exit);
+      acc := { pop = op; parg = !arg; parg64 = !arg64;
+               paux = !aux;
+               praw = String.sub src start (!pos - start) }
+             :: !acc
+    done;
+    if !stack <> [] then raise Exit;
+    List.rev !acc in
+  let mk op arg =
+    let b = Buffer.create 8 in
+    Buffer.add_char b (Char.chr op); uleb b arg;
+    { pop = op; parg = arg; parg64 = 0L; paux = -1;
+      praw = Buffer.contents b } in
+  let mkc64 v =
+    let b = Buffer.create 12 in
+    Buffer.add_char b '\x42'; sleb64 b v;
+    { pop = 0x42; parg = 0; parg64 = v; paux = -1;
+      praw = Buffer.contents b } in
+  let mkc32 v =
+    let b = Buffer.create 8 in
+    Buffer.add_char b '\x41'; sleb64 b v;
+    { pop = 0x41; parg = 0; parg64 = v; paux = -1;
+      praw = Buffer.contents b } in
+  let mkop op =
+    { pop = op; parg = 0; parg64 = 0L; paux = -1;
+      praw = String.make 1 (Char.chr op) } in
+  let sext bits v =
+    let s = 64 - bits in
+    Int64.shift_right (Int64.shift_left v s) s in
+  let fold64 op a b =
+    match op with
+    | 0x7c -> Some (mkc64 (Int64.add a b))
+    | 0x7d -> Some (mkc64 (Int64.sub a b))
+    | 0x7e -> Some (mkc64 (Int64.mul a b))
+    | 0x83 -> Some (mkc64 (Int64.logand a b))
+    | 0x84 -> Some (mkc64 (Int64.logor a b))
+    | 0x85 -> Some (mkc64 (Int64.logxor a b))
+    | 0x86 -> Some (mkc64 (Int64.shift_left a
+                             (Int64.to_int b land 63)))
+    | 0x87 -> Some (mkc64 (Int64.shift_right a
+                             (Int64.to_int b land 63)))
+    | 0x88 -> Some (mkc64 (Int64.shift_right_logical a
+                             (Int64.to_int b land 63)))
+    | 0x51 -> Some (mkc32 (if a = b then 1L else 0L))
+    | 0x52 -> Some (mkc32 (if a <> b then 1L else 0L))
+    | 0x53 -> Some (mkc32 (if a < b then 1L else 0L))
+    | 0x54 -> Some (mkc32 (if Int64.unsigned_compare a b < 0
+                           then 1L else 0L))
+    | 0x55 -> Some (mkc32 (if a > b then 1L else 0L))
+    | 0x56 -> Some (mkc32 (if Int64.unsigned_compare a b > 0
+                           then 1L else 0L))
+    | 0x57 -> Some (mkc32 (if a <= b then 1L else 0L))
+    | 0x58 -> Some (mkc32 (if Int64.unsigned_compare a b <= 0
+                           then 1L else 0L))
+    | 0x59 -> Some (mkc32 (if a >= b then 1L else 0L))
+    | 0x5a -> Some (mkc32 (if Int64.unsigned_compare a b >= 0
+                           then 1L else 0L))
+    | _ -> None in
+  let fold32 op a b =
+    let a = sext 32 a and b = sext 32 b in
+    let r v = Some (mkc32 (sext 32 v)) in
+    match op with
+    | 0x6a -> r (Int64.add a b)
+    | 0x6b -> r (Int64.sub a b)
+    | 0x6c -> r (Int64.mul a b)
+    | 0x71 -> r (Int64.logand a b)
+    | 0x72 -> r (Int64.logor a b)
+    | 0x73 -> r (Int64.logxor a b)
+    | 0x74 -> r (Int64.shift_left a (Int64.to_int b land 31))
+    | 0x75 -> r (Int64.shift_right a (Int64.to_int b land 31))
+    | 0x76 -> r (Int64.shift_right_logical
+                   (Int64.logand a 0xffffffffL)
+                   (Int64.to_int b land 31))
+    | 0x46 -> Some (mkc32 (if a = b then 1L else 0L))
+    | 0x47 -> Some (mkc32 (if a <> b then 1L else 0L))
+    | 0x48 -> Some (mkc32 (if a < b then 1L else 0L))
+    | 0x49 -> Some (mkc32 (if Int64.unsigned_compare
+                                 (Int64.logand a 0xffffffffL)
+                                 (Int64.logand b 0xffffffffL) < 0
+                           then 1L else 0L))
+    | 0x4a -> Some (mkc32 (if a > b then 1L else 0L))
+    | 0x4b -> Some (mkc32 (if Int64.unsigned_compare
+                                 (Int64.logand a 0xffffffffL)
+                                 (Int64.logand b 0xffffffffL) > 0
+                           then 1L else 0L))
+    | 0x4c -> Some (mkc32 (if a <= b then 1L else 0L))
+    | 0x4d -> Some (mkc32 (if Int64.unsigned_compare
+                                 (Int64.logand a 0xffffffffL)
+                                 (Int64.logand b 0xffffffffL) <= 0
+                           then 1L else 0L))
+    | 0x4e -> Some (mkc32 (if a >= b then 1L else 0L))
+    | 0x4f -> Some (mkc32 (if Int64.unsigned_compare
+                                 (Int64.logand a 0xffffffffL)
+                                 (Int64.logand b 0xffffffffL) >= 0
+                           then 1L else 0L))
+    | _ -> None in
+  let rec rewrite = function
+    | [] -> []
+    | { pop = 0x01; _ } :: rest ->
+        incr peephole_rewrites; rewrite rest
+    | a :: b :: c :: rest
+      when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
+           && (match c.pop with
+               | 0x7d | 0x85 -> true | _ -> false) ->
+        incr peephole_rewrites; mkc64 0L :: rewrite rest
+    | a :: b :: c :: rest
+      when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
+           && (match c.pop with
+               | 0x6b | 0x73 -> true | _ -> false) ->
+        incr peephole_rewrites; mkc32 0L :: rewrite rest
+    | a :: b :: c :: rest
+      when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
+           && (match c.pop with
+               | 0x51 | 0x46 | 0x57 | 0x58 | 0x59 | 0x5a
+               | 0x4c | 0x4d | 0x4e | 0x4f -> true
+               | _ -> false) ->
+        incr peephole_rewrites; mkc32 1L :: rewrite rest
+    | a :: b :: c :: rest
+      when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
+           && (match c.pop with
+               | 0x52 | 0x47 | 0x53 | 0x54 | 0x55 | 0x56
+               | 0x48 | 0x49 | 0x4a | 0x4b -> true
+               | _ -> false) ->
+        incr peephole_rewrites; mkc32 0L :: rewrite rest
+    | a :: b :: c :: rest
+      when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
+           && (match c.pop with
+               | 0x83 | 0x84 | 0x71 | 0x72 -> true
+               | _ -> false) ->
+        incr peephole_rewrites; a :: rewrite rest
+    | a :: b :: c :: rest
+      when a.pop = 0x42 && b.pop = 0x42 ->
+        (match fold64 c.pop a.parg64 b.parg64 with
+         | Some r -> incr peephole_rewrites; r :: rewrite rest
+         | None -> a :: rewrite (b :: c :: rest))
+    | a :: b :: c :: rest
+      when a.pop = 0x41 && b.pop = 0x41 ->
+        (match fold32 c.pop a.parg64 b.parg64 with
+         | Some r -> incr peephole_rewrites; r :: rewrite rest
+         | None -> a :: rewrite (b :: c :: rest))
+    | a :: b :: rest
+      when a.pop = 0x21 && b.pop = 0x20 && a.parg = b.parg ->
+        incr peephole_rewrites; mk 0x22 a.parg :: rewrite rest
+    | a :: b :: rest
+      when a.pop = 0x20 && b.pop = 0x21 && a.parg = b.parg ->
+        incr peephole_rewrites; rewrite rest
+    | a :: b :: rest when a.pop = 0x22 && b.pop = 0x1a ->
+        incr peephole_rewrites; mk 0x21 a.parg :: rewrite rest
+    | a :: b :: rest
+      when b.pop = 0x1a
+           && (match a.pop with
+               | 0x20 | 0x23 | 0x41 | 0x42 | 0x43 | 0x44 | 0xd2
+                 -> true
+               | _ -> false) ->
+        incr peephole_rewrites; rewrite rest
+    | a :: b :: rest
+      when a.pop = 0x0c && a.parg = 0 && a.paux <> 2
+           && b.pop = 0x0b ->
+        incr peephole_rewrites; b :: rewrite rest
+    | a :: b :: rest
+      when a.pop = 0x42 && a.parg64 = 0L
+           && (match b.pop with
+               | 0x7c | 0x7d | 0x84 | 0x85 | 0x86 | 0x87 | 0x88
+                 -> true
+               | _ -> false) ->
+        incr peephole_rewrites; rewrite rest
+    | a :: b :: rest
+      when a.pop = 0x42 && a.parg64 = -1L && b.pop = 0x83 ->
+        incr peephole_rewrites; rewrite rest
+    | a :: b :: rest
+      when a.pop = 0x41 && a.parg64 = 0L
+           && (match b.pop with
+               | 0x6a | 0x6b | 0x72 | 0x73 | 0x74 | 0x75 | 0x76
+                 -> true
+               | _ -> false) ->
+        incr peephole_rewrites; rewrite rest
+    | a :: b :: rest
+      when a.pop = 0x41 && a.parg64 = -1L && b.pop = 0x71 ->
+        incr peephole_rewrites; rewrite rest
+    | a :: b :: rest
+      when (a.pop = 0xac || a.pop = 0xad) && b.pop = 0xa7 ->
+        incr peephole_rewrites; rewrite rest
+    | a :: b :: rest when a.pop = 0xa7 && b.pop = 0xac ->
+        incr peephole_rewrites; mkop 0xc2 :: rewrite rest
+    | a :: b :: rest
+      when a.pop = b.pop
+           && (match a.pop with
+               | 0xc0 | 0xc1 | 0xc2 | 0xc3 | 0xc4 -> true
+               | _ -> false) ->
+        incr peephole_rewrites; a :: rewrite rest
+    | a :: b :: rest when a.pop = 0x41 && b.pop = 0xad ->
+        incr peephole_rewrites;
+        mkc64 (Int64.logand a.parg64 0xffffffffL) :: rewrite rest
+    | a :: b :: rest when a.pop = 0x41 && b.pop = 0xac ->
+        incr peephole_rewrites;
+        mkc64 (sext 32 a.parg64) :: rewrite rest
+    | a :: b :: rest when a.pop = 0x42 && b.pop = 0xa7 ->
+        incr peephole_rewrites;
+        mkc32 (sext 32 a.parg64) :: rewrite rest
+    | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc0 ->
+        incr peephole_rewrites;
+        mkc64 (sext 8 a.parg64) :: rewrite rest
+    | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc1 ->
+        incr peephole_rewrites;
+        mkc64 (sext 16 a.parg64) :: rewrite rest
+    | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc2 ->
+        incr peephole_rewrites;
+        mkc64 (sext 32 a.parg64) :: rewrite rest
+    | a :: b :: rest
+      when (a.pop = 0x42 && b.pop = 0x50)
+           || (a.pop = 0x41 && b.pop = 0x45) ->
+        incr peephole_rewrites;
+        mkc32 (if a.parg64 = 0L then 1L else 0L) :: rewrite rest
+    | a :: rest -> a :: rewrite rest in
+  try
+    let instrs = decode () in
+    let rec fixpoint cur =
+      let before = !peephole_rewrites in
+      let next = rewrite cur in
+      if !peephole_rewrites = before then next
+      else fixpoint next in
+    let out = Buffer.create n in
+    List.iter (fun i -> Buffer.add_string out i.praw)
+      (fixpoint instrs);
+    Buffer.contents out
+  with Exit -> src
+
 let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     (index_of : (string, int) Hashtbl.t)
@@ -1605,6 +1952,13 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     Buffer.add_char body '\x00';
     Buffer.add_char body '\x0b'
   end;
+  let body =
+    if Sys.getenv_opt "SA_WASM_NO_PEEPHOLE" <> None then body
+    else begin
+      let b = Buffer.create (Buffer.length body) in
+      Buffer.add_string b (peephole_body (Buffer.contents body));
+      b
+    end in
   (* dedup by index: coalesced slots share one declaration *)
   let extra =
     Hashtbl.fold (fun _ (i, w) acc -> if i >= n_params then (i, w) :: acc else acc)
@@ -6309,6 +6663,7 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
   let cf_dispatch0 = !dispatch_funcs in
   let cf_locals_before0 = !locals_before in
   let cf_locals_after0 = !locals_after in
+  let cf_peephole0 = !peephole_rewrites in
   let prepared = prepare stage m0 in
   let m = prepared.pmodule in
   let defined = defined_of m in
@@ -6755,10 +7110,11 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
   section out 0 payload;
   if Sys.getenv_opt "SA_WASM_STRUCTURED_STATS" <> None then
     Printf.eprintf
-      "sa-wasm controlflow structured=%d dispatch=%d consts=%d>%d\n%!"
+      "sa-wasm controlflow structured=%d dispatch=%d consts=%d>%d peephole=%d\n%!"
       (!structured_funcs - cf_structured0)
       (!dispatch_funcs - cf_dispatch0)
-      !const_bytes_before !const_bytes_after;
+      !const_bytes_before !const_bytes_after
+      (!peephole_rewrites - cf_peephole0);
   Buffer.contents out
 
 let emit_wasm_stage (stage : int) (m0 : module_) : string =
