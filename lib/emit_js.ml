@@ -30703,9 +30703,47 @@ let arg_sep = if compact_body then "," else ", "
    rejected: -32,697 B raw but +17,367 B gzip9 / +1,793 B
    brotli11 on connect, because the repeated [?0:] pattern
    compresses better than the varied arithmetic.  Default
-   output is byte-identical. *)
+   output is byte-identical.
+   Invariant (BEAR review 2026-12-26): eligibility requires
+   the defining instruction to be *immediately* before the
+   branch terminator in the same block, the register's sole
+   write and the branch its sole read function-wide, and the
+   defining form a plain expression (load without pair
+   guard, copy, borrow/cast, pointer add -- never a call).
+   Adjacency means no call or other side effect can sit
+   between definition and branch, so moving the expression
+   into the branch condition evaluates it once at the same
+   program point, in the same order, with the same
+   truthiness; a trapping load traps at the same point.
+   A definition separated from the branch by any instruction
+   (e.g. a call) or defined by a call never inlines; the
+   positive-control probe in js40-fallthrough pins this. *)
 let inline_cond =
   match Sys.getenv_opt "SA_JS_INLINE_COND" with
+  | Some "1" -> true
+  | _ -> false
+
+(* Fallthrough case merging (startup parse/size, A/B opt-in
+   SA_JS_FALLTHROUGH=1, default off; requires compact body):
+   case/break census on connect (2026-12-26, compact+prune
+   default, 4,430,973 B): 48,328 [case+N:] labels = 368,988 B
+   and 35,659 [break;] = 213,954 B, 582,942 B together.
+   34,016 of 34,071 ternary branches have one arm equal to
+   the next textual case, and 33,670 of those next cases are
+   referenced only by that branch.  Such a sole-reference
+   next block needs no label: the branch becomes
+   [if(c){$p=A;break;}] (or negated) and falls through into
+   the merged block; likewise a sole-reference jump-to-next
+   or unterminated predecessor drops the label.  The if-form
+   alone is longer than the ternary by [4 - digits(next)]
+   (~+77,802 B over connect); dropping the label (avg
+   7.6 B) plus renumbering only labelled cases makes the
+   combination net negative (~-183,140 B census estimate).
+   Default output is byte-identical. *)
+let fallthrough_body =
+  compact_body
+  &&
+  match Sys.getenv_opt "SA_JS_FALLTHROUGH" with
   | Some "1" -> true
   | _ -> false
 
@@ -31105,6 +31143,11 @@ type ctx = {
      defining instruction emits nothing and the branch reads
      the expression instead of the register. *)
   inline_conds : (string, string) Hashtbl.t;
+  (* [fallthrough_body]: set while emitting a block whose
+     next textual kept block is merged (label dropped, number
+     [-1]); a [Br]/[Br_null] with exactly one arm [-1] emits
+     the if-form and falls through on the other outcome. *)
+  mutable br_fall : bool;
   (* Swapped to the body buffer while generating, so the
      runtime prelude can be pruned against the finished body
      (see [prune_runtime]). *)
@@ -36252,19 +36295,53 @@ let inst_js ctx jump next body =
       if t = next then ("", true)
       else (Printf.sprintf "$p=%d;break;" t, true)
   | Br { cond; then_label; else_label } ->
-      (Printf.sprintf "$p=%s?%d:%d;break;"
-         (match Hashtbl.find_opt ctx.inline_conds cond with
-          | Some e -> e
-          | None -> reg_name ctx cond)
-         (jump then_label) (jump else_label),
-       true)
+      let c =
+        match Hashtbl.find_opt ctx.inline_conds cond with
+        | Some e -> e
+        | None -> reg_name ctx cond
+      in
+      let t = jump then_label and e = jump else_label in
+      if ctx.br_fall && e = -1 && t <> -1 then
+        (Printf.sprintf "if(%s){$p=%d;break;}" c t, true)
+      else if ctx.br_fall && t = -1 && e <> -1 then
+        let neg =
+          if
+            String.for_all
+              (fun ch ->
+                (ch >= 'a' && ch <= 'z')
+                || (ch >= 'A' && ch <= 'Z')
+                || (ch >= '0' && ch <= '9')
+                || ch = '_' || ch = '$')
+              c
+          then "!" ^ c
+          else "!(" ^ c ^ ")"
+        in
+        (Printf.sprintf "if(%s){$p=%d;break;}" neg e, true)
+      else (Printf.sprintf "$p=%s?%d:%d;break;" c t e, true)
   | Br_null { reg; null_label; notnull_label } ->
-      (Printf.sprintf "$p=%s?%d:%d;break;"
-         (match Hashtbl.find_opt ctx.inline_conds reg with
-          | Some e -> e
-          | None -> reg_name ctx reg)
-         (jump notnull_label) (jump null_label),
-       true)
+      let c =
+        match Hashtbl.find_opt ctx.inline_conds reg with
+        | Some e -> e
+        | None -> reg_name ctx reg
+      in
+      let t = jump notnull_label and e = jump null_label in
+      if ctx.br_fall && e = -1 && t <> -1 then
+        (Printf.sprintf "if(%s){$p=%d;break;}" c t, true)
+      else if ctx.br_fall && t = -1 && e <> -1 then
+        let neg =
+          if
+            String.for_all
+              (fun ch ->
+                (ch >= 'a' && ch <= 'z')
+                || (ch >= 'A' && ch <= 'Z')
+                || (ch >= '0' && ch <= '9')
+                || ch = '_' || ch = '$')
+              c
+          then "!" ^ c
+          else "!(" ^ c ^ ")"
+        in
+        (Printf.sprintf "if(%s){$p=%d;break;}" neg e, true)
+      else (Printf.sprintf "$p=%s?%d:%d;break;" c t e, true)
   | Call { dst; func; args } -> (call_js ctx dst func args, false)
   | Call_indirect { dst; fn; args; carried_sig = _ } ->
       (* Function values are 1-based indices into [__fns] (0 = null),
@@ -37559,6 +37636,43 @@ let emit_function ctx sig_ =
       let entry = resolve 0 in
       if entry < nblocks then refs.(entry) <- refs.(entry) + 1
     end;
+    (* [fallthrough_body]: a kept block whose only entry is
+       fallthrough from the immediately preceding textual kept
+       block (sole-reference branch arm / jump-to-next, or
+       unterminated predecessor with zero references; entry is
+       counted in [refs], so the entry block never merges)
+       drops its label and merges into the predecessor case.
+       Merged blocks get number [-1], which only the
+       predecessor's terminator can produce. *)
+    let merged = Array.make nblocks false in
+    if fallthrough_body then begin
+      let rec go = function
+        | prev :: (i :: _ as rest) ->
+            let sole =
+              match snd eff.(prev) with
+              | Some (Br { then_label; else_label; _ }) ->
+                  let t = resolve (jump then_label) in
+                  let e = resolve (jump else_label) in
+                  refs.(i) = 1 && (t = i) <> (e = i)
+              | Some (Br_null { null_label; notnull_label; _ }) ->
+                  let t = resolve (jump notnull_label) in
+                  let e = resolve (jump null_label) in
+                  refs.(i) = 1 && (t = i) <> (e = i)
+              | Some (Jmp label) ->
+                  refs.(i) = 1 && resolve (jump label) = i
+              | None -> refs.(i) = 0
+              | Some _ -> false
+            in
+            if sole then merged.(i) <- true;
+            go rest
+        | _ -> ()
+      in
+      go kept_list
+    end;
+    let labelled =
+      List.filter (fun i -> not merged.(i)) kept_list
+    in
+    let nlabels = List.length labelled in
     let number = Array.make nblocks nkept in
     if compact_body then begin
       let ranked =
@@ -37566,18 +37680,20 @@ let emit_function ctx sig_ =
           (fun a b ->
             if refs.(a) <> refs.(b) then compare refs.(b) refs.(a)
             else compare a b)
-          kept_list
+          labelled
       in
-      List.iteri (fun n i -> number.(i) <- n) ranked
+      List.iteri (fun n i -> number.(i) <- n) ranked;
+      List.iter (fun i -> if merged.(i) then number.(i) <- -1)
+        kept_list
     end
     else List.iter (fun i -> number.(i) <- i) kept_list;
     let jump' label =
       let r = resolve (jump label) in
-      if r >= nblocks then nkept else number.(r)
+      if r >= nblocks then nlabels else number.(r)
     in
     let entry_num =
       let r = resolve 0 in
-      if r >= nblocks then nkept else number.(r)
+      if r >= nblocks then nlabels else number.(r)
     in
     if regs <> [] then
       emit ctx
@@ -37590,22 +37706,34 @@ let emit_function ctx sig_ =
     Array.iteri
       (fun i block ->
         if kept.(i) then begin
-          emit ctx
-            (if compact_body then
-               Printf.sprintf "case+%d:\n" number.(i)
-             else Printf.sprintf "case %d:\n" i);
+          if not merged.(i) then
+            emit ctx
+              (if compact_body then
+                 Printf.sprintf "case+%d:\n" number.(i)
+               else Printf.sprintf "case %d:\n" i);
           (* [next] for [inst_js]'s jump-to-next elision is the
              number of the next *textual* kept case (fallthrough
              enters it), not [resolve (i+1)]: a jump through a
-             dropped trampoline to elsewhere must still emit. *)
-          let next =
+             dropped trampoline to elsewhere must still emit.
+             A merged next block has number [-1] and arms the
+             branch if-form via [ctx.br_fall]. *)
+          let next_block =
             let rec find j =
-              if j >= nblocks then nkept
-              else if kept.(j) then number.(j)
+              if j >= nblocks then None
+              else if kept.(j) then Some j
               else find (j + 1)
             in
             find (i + 1)
           in
+          let next =
+            match next_block with
+            | None -> nlabels
+            | Some j -> number.(j)
+          in
+          ctx.br_fall <-
+            (match next_block with
+             | Some j -> merged.(j)
+             | None -> false);
           let terminated = ref false in
           List.iter
             (fun inst ->
@@ -37615,8 +37743,9 @@ let emit_function ctx sig_ =
                 if term then terminated := true
               end)
             block;
+          ctx.br_fall <- false;
           if not !terminated && i = nblocks - 1 then
-            emit ctx (Printf.sprintf "$p=%d;break;\n" nkept)
+            emit ctx (Printf.sprintf "$p=%d;break;\n" nlabels)
         end)
       blocks;
     emit ctx "default:$z($p);\n}\n}\n"
@@ -37713,6 +37842,7 @@ let emit_js ?(test_mode = false) m ~format =
       small_regs = Hashtbl.create 64;
       pair_regs = Hashtbl.create 64;
       inline_conds = Hashtbl.create 64;
+      br_fall = false;
       out = Buffer.create 8192;
     }
   in
