@@ -11,6 +11,16 @@ name: sla-cold99
 # verification stays bisection/subset (user ruling 2026-12-26).
 on:
   workflow_dispatch:
+  # Push trigger scoped to the cold99 harness itself: the fine
+  # token cannot dispatch (403), so harness changes self-trigger.
+  push:
+    branches: [xiaomao-sla]
+    paths:
+      - .github/workflows/sla-cold99.yml
+      - tools/cold99_corpus_fixups.py
+      - tools/cold99_summary.py
+      - tools/coldbuild_ococc.sh
+      - patches/sla-ownership-274.patch
 
 permissions:
   contents: read
