@@ -223878,6 +223878,1225 @@ L_D:
     return 42
 |} in
      panb1_count t "sa_std_tls_shaped_start_tls:" = 1 && panb1_count t "cmp qword ptr [rbp+24], 2147483647" = 1 && panb1_count t "mov eax, 55" = 1);
+  (* og1 (96597): sa_std_ssh client/session/channel/
+     sftp/buffer 17 names guard (buffer data/len/free
+     already three-end consistent, shrunk); ASM session/
+     channel handle heap-range guard before magic (wild
+     handle segfaulted 113 shapes), interp connect host
+     len non-empty 255 cap + port u32 truncation +
+     session/channel handle i63, emit_c mirrors 14 names
+     (was weak stub): supported flags 3, connect
+     guard-then 7, session/channel bad handle 2 with out
+     slots untouched.  Probe 203 shapes match27/fork176/
+     silent63 -> match203/fork0/silent0.  Live dial/
+     handshake/auth/exec/sftp/channel io is residual;
+     server 10 names next segment (shared srv_valid
+     heap guard also covers them). *)
+  try4_all "og1 sup_live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ssh_supported(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 conn_len_256"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ssh_client_connect(&hb, 256, 9, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 conn_port_plus32"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ssh_client_connect(&LOOP, 9, 4294967305, &slot)
+    c = call @chk(st, 7)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 fp_bad_unk"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ssh_hostkey_fingerprint(424242, &buf, 64, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 authpw_cross_cfg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_ssh_auth_password(h, &USER, 1, &DATA, 5)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_server_name(h, &DATA, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 exec_bad_neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ssh_exec(n1, &DATA, 5, &slot, &slot2, &buf)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 sftpr_nulls_bad"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ssh_sftp_read(424242, &np, 0, &np)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 sftpst_cross_buf"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_status_json(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chkne(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_ssh_sftp_stat(h2, &DATA, 5, &slot, &slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_tls_server_buffer_len(h2)
+    c = call @chk(v, 88)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 chw_nulls_bad"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ssh_channel_write(424242, 0, &np, 0, &np)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "og1 chclose_cross_bit63flip"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    t = add h, h63
+    st = call @sa_std_ssh_channel_close(t)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_server_name(h, &DATA, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "og1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LOCAL = utf8:"localhost"
+@const DATA = utf8:"hello"
+@const USER = utf8:"u"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ssh_supported(&out: ptr) -> i32
+@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out: ptr) -> i32
+@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32
+@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub: ptr, pub_len: u64, &priv: ptr, priv_len: u64, &pass: ptr, pass_len: u64) -> i32
+@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32
+@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32
+@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32
+@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32
+@extern sa_std_ssh_session_close(session: ptr) -> i32
+@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32
+@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32
+@extern sa_std_ssh_channel_close(channel: ptr) -> i32
+@extern sa_std_ssh_buffer_data(h: u64) -> ptr
+@extern sa_std_ssh_buffer_len(h: u64) -> u64
+@extern sa_std_ssh_buffer_free(h: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ssh_exec(n1, &DATA, 5, &slot, &slot2, &buf)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|} in
+     panb1_count t "sa_std_ssh_exec:" = 1 && panb1_count t "lea rcx, [rax + 1090500848]" = 10);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
