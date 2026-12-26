@@ -195,6 +195,31 @@ let rec parse_ty ?(sugar_ok = true) st =
 
 and parse_ty_primary ?(sugar_ok = true) st =
   match kind st with
+  | Sla_lexer.Symbol Sla_lexer.Asterisk ->
+      (* face8 typed raw pointer [*S] (referee FFI spelling,
+         rosetta115 [*Opaque]): collapses to the untyped
+         [ptr] / Raw_ptr surface -- the pointee name is
+         documentation for the FFI handle, no deref or field
+         access is implied (those stay unsafe ptr ops).
+         Only a declared struct/enum name (optionally
+         generic, [struct Rc<T>;] shape) may be pointed at;
+         [*i32] and friends stay loud. *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Ident name
+         when List.mem name st.struct_names
+              || List.mem name st.enum_names ->
+           advance st;
+           if accept_sym st Sla_lexer.Less_than then begin
+             ignore (parse_ty_args ~sugar_ok st);
+             expect_gt st "pointee type arguments"
+           end;
+           Raw_ptr
+       | _ ->
+           unsupported st
+             "typed raw pointers to non-struct types (*T; \
+              only *<declared struct/enum> / ptr is in the \
+              face8 subset)")
   | Sla_lexer.Ident ("Box" as name)
     when not (List.mem name st.struct_names) ->
       (* Builtin [Box<T>] (unit 21 S2a2); a user-declared
@@ -2289,12 +2314,19 @@ let parse_struct_decl st =
   expect_kw st "struct";
   let sname = expect_ident st "a struct name" in
   let stparams = parse_tparams st in
-  (match kind st with
-   | Sla_lexer.Symbol Sla_lexer.Semicolon ->
-       unsupported st "opaque structs (struct S;)"
-   | Sla_lexer.Symbol Sla_lexer.L_paren ->
-       unsupported st "tuple structs (struct S(T, ...))"
-   | _ -> ());
+  match kind st with
+  | Sla_lexer.Symbol Sla_lexer.Semicolon ->
+      (* face8 opaque struct ([struct S;] / [struct S<T>;],
+         referee is_opaque): external layout, no fields; only
+         [*S] / [ptr] handles may travel (mono rejects
+         by-value use, construction and field access). *)
+      advance st;
+      Struct
+        { sname; stparams; sfields = []; sopaque = true;
+          sspan = sp }
+  | Sla_lexer.Symbol Sla_lexer.L_paren ->
+      unsupported st "tuple structs (struct S(T, ...))"
+  | _ ->
   expect_sym st Sla_lexer.L_brace "'{' after struct name";
   let saved_tparams = st.tparams in
   st.tparams <- stparams;
@@ -2313,7 +2345,9 @@ let parse_struct_decl st =
   loop ();
   st.tparams <- saved_tparams;
   ignore (accept_sym st Sla_lexer.Semicolon);
-  Struct { sname; stparams; sfields = List.rev !fields; sspan = sp }
+  Struct
+    { sname; stparams; sfields = List.rev !fields;
+      sopaque = false; sspan = sp }
 
 let parse_discriminant st =
   (* After [=]: optional minus, decimal digits with [_]
@@ -2636,8 +2670,10 @@ let parse_const_decl st =
   expect_sym st Sla_lexer.Semicolon "';' after const declaration";
   Const { cname; cty; cvalue; cspan = sp }
 
-(* After [extern]: an optional ABI string (only ["C"] is in
-   this subset), then either a block of prototypes
+(* After [extern]: an optional ABI string (["C"] and
+   ["C-unwind"], face8: the referee accepts any ABI name and
+   treats C-unwind as a C ABI for variadics; this subset
+   keeps other names loud), then either a block of prototypes
    ([extern "C" { fn f(...); ... }]) or a single function
    (prototype or definition).  Returns the declarations. *)
 let parse_extern_rest ?(fno_mangle = false) st =
@@ -2645,9 +2681,10 @@ let parse_extern_rest ?(fno_mangle = false) st =
    | Sla_lexer.String_lit raw ->
        advance st;
        let abi = decode_string st raw in
-       if abi <> "C" then
+       if abi <> "C" && abi <> "C-unwind" then
          unsupported st
-           (Printf.sprintf "extern \"%s\" ABI (only \"C\")" abi)
+           (Printf.sprintf
+              "extern \"%s\" ABI (only \"C\" / \"C-unwind\")" abi)
    | _ -> ());
   match kind st with
   | Sla_lexer.Symbol Sla_lexer.L_brace ->
@@ -3135,9 +3172,11 @@ let rec parse_mod_decl st prefix : decl list =
            | Sla_lexer.String_lit raw ->
                advance st;
                let abi = decode_string st raw in
-               if abi <> "C" then
+               if abi <> "C" && abi <> "C-unwind" then
                  unsupported st
-                   (Printf.sprintf "extern \"%s\" ABI (only \"C\")" abi)
+                   (Printf.sprintf
+                      "extern \"%s\" ABI (only \"C\" / \"C-unwind\")"
+                      abi)
            | _ -> ());
         if accept_kw st "inline" then
           unsupported st "inline module functions";

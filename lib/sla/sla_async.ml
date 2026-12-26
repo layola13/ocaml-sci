@@ -1592,7 +1592,7 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
           in
           ctx.bt_decls <-
             Struct
-              { sname = arg_struct; stparams = [];
+              { sname = arg_struct; stparams = []; sopaque = false;
                 sfields = cap_fields; sspan = span }
             :: ctx.bt_decls;
           let entry_env =
@@ -3149,7 +3149,7 @@ let runtime_structs =
     List.init n_slots (fun i -> (slot_name i, i64_ty))
   in
   [ Struct
-      { sname = "__SlaFut"; stparams = [];
+      { sname = "__SlaFut"; stparams = []; sopaque = false;
         sfields =
           [ ("kind", i64_ty); ("stage", i64_ty); ("value", i64_ty) ]
           @ slot_fields
@@ -3157,25 +3157,25 @@ let runtime_structs =
               ("child2", Vec_ty fut_struct_ty) ];
         sspan = dummy };
     Struct
-      { sname = "__SlaTask"; stparams = [];
+      { sname = "__SlaTask"; stparams = []; sopaque = false;
         sfields =
           [ ("fut", fut_struct_ty); ("ready", i64_ty);
             ("result", i64_ty) ];
         sspan = dummy };
     Struct
-      { sname = "__SlaExec"; stparams = [];
+      { sname = "__SlaExec"; stparams = []; sopaque = false;
         sfields = [ ("tasks", Vec_ty task_struct_ty) ];
         sspan = dummy };
     Struct
-      { sname = "__SlaPair"; stparams = [];
+      { sname = "__SlaPair"; stparams = []; sopaque = false;
         sfields = [ ("left", i64_ty); ("right", i64_ty) ];
         sspan = dummy };
     Struct
-      { sname = "__SlaEither"; stparams = [];
+      { sname = "__SlaEither"; stparams = []; sopaque = false;
         sfields = [ ("side", i64_ty); ("value", i64_ty) ];
         sspan = dummy };
     Struct
-      { sname = "__SlaPoll"; stparams = [];
+      { sname = "__SlaPoll"; stparams = []; sopaque = false;
         sfields = [ ("ready", i64_ty); ("value", i64_ty) ];
         sspan = dummy } ]
 
@@ -4244,7 +4244,7 @@ let transform_program (prog : program) : program =
                  |> List.sort compare
                in
                Struct
-                 { sname = "__BtDyn_" ^ trait; stparams = [];
+                 { sname = "__BtDyn_" ^ trait; stparams = []; sopaque = false;
                    sfields = [ ("tag", i64_ty); ("data", i64_ty) ];
                    sspan = dummy }
                :: List.map
@@ -4349,11 +4349,11 @@ let transform_program (prog : program) : program =
       List.concat_map
         (fun elem ->
            [ Struct
-               { sname = mutex_struct_name elem; stparams = [];
+               { sname = mutex_struct_name elem; stparams = []; sopaque = false;
                  sfields = [ ("handle", i64_ty); ("data", i64_ty) ];
                  sspan = dummy };
              Struct
-               { sname = guard_struct_name elem; stparams = [];
+               { sname = guard_struct_name elem; stparams = []; sopaque = false;
                  sfields = [ ("handle", i64_ty); ("data", i64_ty) ];
                  sspan = dummy } ])
         ctx.bt_mutex_elems

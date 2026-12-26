@@ -6365,6 +6365,128 @@ let test_cap_contract () =
        return ext_read() + ext_read(); }\n\
      fn main() -> i32 { return 0; }"
     "used more than once";
+  (* face8 cap/extern P0: cap-annotated extern prototype +
+     definition pair, native sample shape (sla build exit 42
+     verified on the face8 samples; here the SA shape and the
+     interpreter run lock it).  The definition is the pair
+     representative and carries the hidden token parameters;
+     the prototype must not re-emit as @extern. *)
+  expect_run "face8 cap extern proto+def runs 42"
+    "@capability(fs) extern fn ext_read(x: i32) -> i32;\n\
+     @capability(fs) extern fn ext_read(x: i32) -> i32 \
+       { return x + 1; }\n\
+     @capability(fs) fn main() -> i32 { return ext_read(41); }"
+    42;
+  expect_run "face8 plain extern proto+def runs 42 (control)"
+    "extern fn ext_read(x: i32) -> i32;\n\
+     extern fn ext_read(x: i32) -> i32 { return x + 1; }\n\
+     fn main() -> i32 { return ext_read(41); }"
+    42;
+  expect_run "face8 capability(none) extern proto+def runs 42"
+    "@capability(none) extern fn ext_read(x: i32) -> i32;\n\
+     @capability(none) extern fn ext_read(x: i32) -> i32 \
+       { return x + 1; }\n\
+     fn main() -> i32 { return ext_read(41); }"
+    42;
+  sa_contains "face8 cap extern pair emits single export with tokens"
+    "@capability(fs) extern fn ext_read(x: i32) -> i32;\n\
+     @capability(fs) extern fn ext_read(x: i32) -> i32 \
+       { return x + 1; }\n\
+     @capability(fs) fn main() -> i32 { return ext_read(41); }"
+    [ "@export ext_read(x: i32, __sla_cap_fs: cap_fs(i64), \
+       __sla_cap_net_none: cap_net_none(i64)) -> i32:";
+      "call @ext_read(41, __sla_cap_fs, 0)" ];
+  (* face8: a prototype annotation is never silently
+     dropped by pairing (was native cap laundering). *)
+  expect_sla_error "face8 reject cap proto with plain definition"
+    "@capability(fs) extern fn ext_read(x: i32) -> i32;\n\
+     extern fn ext_read(x: i32) -> i32 { return x + 1; }\n\
+     fn main() -> i32 { return ext_read(41); }"
+    "disagree on @capability";
+  expect_sla_error "face8 reject plain proto with cap definition"
+    "extern fn ext_read(x: i32) -> i32;\n\
+     @capability(fs) extern fn ext_read(x: i32) -> i32 \
+       { return x + 1; }\n\
+     @capability(fs) fn main() -> i32 { return ext_read(41); }"
+    "disagree on @capability";
+  expect_sla_error "face8 reject cap set mismatch proto vs def"
+    "@capability(fs) extern fn ext_read(x: i32) -> i32;\n\
+     @capability(net) extern fn ext_read(x: i32) -> i32 \
+       { return x + 1; }\n\
+     @capability(fs) fn main() -> i32 { return ext_read(41); }"
+    "disagree on @capability";
+  expect_sla_error "face8 reject fails mismatch proto vs def"
+    "@fails(io) extern fn ext_read(x: i32) -> i32;\n\
+     extern fn ext_read(x: i32) -> i32 { return x + 1; }\n\
+     fn main() -> i32 { return ext_read(41); }"
+    "disagree on @fails";
+  expect_run "face8 cap set order-insensitive pair runs 42"
+    "@capability(fs, net) extern fn ext_read(x: i32) -> i32;\n\
+     @capability(net, fs) extern fn ext_read(x: i32) -> i32 \
+       { return x + 1; }\n\
+     @capability(fs, net) fn main() -> i32 \
+       { return ext_read(41); }"
+    42;
+  (* face8 P1: extern "C-unwind" is a C ABI (referee
+     isCAbiName), including variadics and module members. *)
+  expect_run "face8 extern C-unwind proto+def runs 42"
+    "extern \"C-unwind\" fn ext_read(x: i32) -> i32;\n\
+     extern \"C-unwind\" fn ext_read(x: i32) -> i32 \
+       { return x + 1; }\n\
+     fn main() -> i32 { return ext_read(41); }"
+    42;
+  expect_run "face8 extern C-unwind variadic runs 42"
+    "extern \"C-unwind\" { fn vsum(n: i32, ...) -> i32; }\n\
+     extern \"C-unwind\" fn vsum(n: i32, args: ...) -> i32 \
+       { return n; }\n\
+     fn main() -> i32 { return vsum(42, 1, 2); }"
+    42;
+  expect_sla_error "face8 reject other extern ABI names"
+    "extern \"system\" fn ext_read(x: i32) -> i32;\n\
+     fn main() -> i32 { return 0; }"
+    "only \"C\" / \"C-unwind\"";
+  (* face8 P1: opaque struct handles. *)
+  expect_run "face8 opaque handle pass-through runs 42"
+    "struct Opaque;\n\
+     extern \"C\" fn make_handle() -> *Opaque;\n\
+     extern \"C\" fn make_handle() -> *Opaque \
+       { return 0 as ptr; }\n\
+     extern \"C\" fn use_handle(h: *Opaque) -> i32;\n\
+     extern \"C\" fn use_handle(h: *Opaque) -> i32 \
+       { return 42; }\n\
+     fn main() -> i32 { let h: *Opaque = make_handle(); \
+       return use_handle(h); }"
+    42;
+  expect_run "face8 generic opaque handle runs 42"
+    "struct Rc<T>;\n\
+     extern fn get() -> *Rc<i32>;\n\
+     extern fn get() -> *Rc<i32> { return 0 as ptr; }\n\
+     fn main() -> i32 { let h: *Rc<i32> = get(); return 42; }"
+    42;
+  expect_sla_error "face8 reject opaque construction"
+    "struct Opaque;\n\
+     fn main() -> i32 { let o = Opaque {}; return 0; }"
+    "cannot be constructed";
+  expect_sla_error "face8 reject opaque by-value parameter"
+    "struct Opaque;\n\
+     fn f(o: Opaque) -> i32 { return 0; }\n\
+     fn main() -> i32 { return 0; }"
+    "cannot be used by value";
+  expect_sla_error "face8 reject opaque struct field"
+    "struct Opaque;\n\
+     struct Wrap { o: Opaque }\n\
+     fn main() -> i32 { return 0; }"
+    "cannot be used by value";
+  expect_sla_error "face8 reject opaque field access"
+    "struct Opaque;\n\
+     extern fn get() -> *Opaque;\n\
+     fn main() -> i32 { let h: *Opaque = get(); \
+       return h.x; }"
+    "only structs have fields";
+  expect_sla_error "face8 reject typed raw pointer to prim"
+    "extern fn f(p: *i32) -> i32;\n\
+     fn main() -> i32 { return 0; }"
+    "typed raw pointers to non-struct types";
   (* contract metadata lines pass the flattener end to end:
      registration + assume_cap grant + token call *)
   expect_run "capability annotated program runs through flattener"

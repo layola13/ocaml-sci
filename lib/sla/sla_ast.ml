@@ -502,6 +502,12 @@ type struct_decl = {
       (* generic type parameters (unit 13); empty for plain
          structs and for monomorphized instantiations *)
   sfields : (string * ty) list;
+  sopaque : bool;
+      (* [struct S;] (face8, referee is_opaque): layout is
+         external/unknown, [sfields] is empty.  The type may
+         only travel behind a raw pointer ([*S] / [ptr], the
+         FFI handle shape); by-value use, construction and
+         field access are loud errors in monomorphization. *)
   sspan : Sla_error.span;
 }
 

@@ -67,6 +67,10 @@ type ctx = {
   genums : (string, enum_decl) Hashtbl.t;
   gfns : (string, func_decl) Hashtbl.t;
   plain_structs : (string, struct_decl) Hashtbl.t;
+  opaque_structs : (string, unit) Hashtbl.t;
+      (* face8 [struct S;] names (plain and generic),
+         collected before any [resolve_ty] so by-value use
+         is rejected regardless of declaration order *)
   plain_enums : (string, enum_decl) Hashtbl.t;
   fn_sigs : (string, func_decl) Hashtbl.t;
   ov_sets : (string, func_decl list) Hashtbl.t;
@@ -420,7 +424,14 @@ let rec resolve_ty ctx subst span ty =
                 "Option takes exactly one type argument, got %d"
                 (List.length args)))
   | Generic_ty (name, args) ->
-      if Hashtbl.mem ctx.gstructs name then begin
+      if Hashtbl.mem ctx.opaque_structs name then
+        err span
+          (Printf.sprintf
+             "opaque struct '%s' cannot be used by value \
+              (face8: its layout is external; pass a *%s / ptr \
+              handle instead)"
+             name name)
+      else if Hashtbl.mem ctx.gstructs name then begin
         let args' = List.map (resolve_ty ctx subst span) args in
         Struct_ty (instantiate_struct ctx span name args')
       end else if Hashtbl.mem ctx.genums name then begin
@@ -442,7 +453,14 @@ let rec resolve_ty ctx subst span ty =
               in sla unit 13"
              name)
   | Struct_ty name ->
-      if Hashtbl.mem ctx.gstructs name then
+      if Hashtbl.mem ctx.opaque_structs name then
+        err span
+          (Printf.sprintf
+             "opaque struct '%s' cannot be used by value \
+              (face8: its layout is external; pass a *%s / ptr \
+              handle instead)"
+             name name)
+      else if Hashtbl.mem ctx.gstructs name then
         err span
           (Printf.sprintf
              "generic struct '%s' needs type arguments in sla \
@@ -509,7 +527,7 @@ and instantiate_struct ctx span name args =
     Hashtbl.remove ctx.struct_in_progress mangled;
     let decl =
       { sname = mangled; stparams = []; sfields = fields;
-        sspan = template.sspan }
+        sopaque = template.sopaque; sspan = template.sspan }
     in
     Hashtbl.add ctx.inst_structs mangled decl;
     Hashtbl.replace ctx.inst_info mangled (name, args);
@@ -2117,6 +2135,13 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
       in
       mk (Call (mangled, args'))
   | Generic_struct_lit (name, targs, fields, update) ->
+      if Hashtbl.mem ctx.opaque_structs name then
+        err e.espan
+          (Printf.sprintf
+             "opaque struct '%s' cannot be constructed \
+              (face8: its layout is external; obtain a *%s / \
+              ptr handle from the FFI surface)"
+             name name);
       let targs' = List.map (resolve_ty ctx subst e.espan) targs in
       let mangled = instantiate_struct ctx e.espan name targs' in
       let decl_fields =
@@ -2139,6 +2164,13 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
       in
       mk (Struct_lit (mangled, fields', update'))
   | Struct_lit (name, fields, update) ->
+      if Hashtbl.mem ctx.opaque_structs name then
+        err e.espan
+          (Printf.sprintf
+             "opaque struct '%s' cannot be constructed \
+              (face8: its layout is external; obtain a *%s / \
+              ptr handle from the FFI surface)"
+             name name);
       if Hashtbl.mem ctx.gstructs name then
         err e.espan
           (Printf.sprintf
@@ -3464,6 +3496,13 @@ let process_fn_queue ctx =
    A generic target with no type arguments stays the loud
    generic-impl reject at the call site. *)
 let impl_target ctx (im : impl_decl) : string * ty =
+  if Hashtbl.mem ctx.opaque_structs im.itype then
+    err im.ispan
+      (Printf.sprintf
+         "impl for opaque struct '%s' is not in the face8 \
+          subset (its layout is external; wrap the *%s / ptr \
+          handle in a plain struct to attach methods)"
+         im.itype im.itype);
   match im.itype_args with
   | [] ->
       if Hashtbl.mem ctx.plain_structs im.itype then
@@ -3526,6 +3565,7 @@ let make_ctx (prog : program) ~validate =
     { gstructs = Hashtbl.create 8; genums = Hashtbl.create 8;
       gfns = Hashtbl.create 8;
       plain_structs = Hashtbl.create ty_cap;
+      opaque_structs = Hashtbl.create 8;
       plain_enums = Hashtbl.create ty_cap;
       fn_sigs = Hashtbl.create fn_cap; ov_sets = Hashtbl.create 8;
       fn_out = Hashtbl.create fn_cap;
@@ -3549,6 +3589,13 @@ let make_ctx (prog : program) ~validate =
           prog.decls;
       using_scopes = ref [] }
   in
+  List.iter
+    (fun d ->
+       match d with
+       | Struct sd when sd.sopaque ->
+           Hashtbl.replace ctx.opaque_structs sd.sname ()
+       | _ -> ())
+    prog.decls;
   (* Collect templates first so plain declarations can
      instantiate them. *)
   List.iter
@@ -3754,7 +3801,54 @@ let make_ctx (prog : program) ~validate =
                 | [], [ d ] -> d
                 | [ p ], [] -> p
                 | [ p ], [ d ] ->
-                    if p.is_extern && d.is_extern && p.ret_ty = d.ret_ty
+                    (* face8 cap/extern: the prototype is
+                       dropped in favour of the definition, so
+                       its contract annotations must agree with
+                       the definition's exactly (as sets;
+                       [None] legacy vs [Some []] explicit-none
+                       differ -- the hidden token parameters
+                       differ).  Before this check a
+                       [@capability(fs)] prototype paired with
+                       a plain definition silently dropped the
+                       capability charge (native laundering
+                       sample, face8 P0).  Mirrors the referee
+                       externPrototypePairsWith consistency
+                       rule, extended to the contract surface. *)
+                    let same_kinds a b =
+                      match (a, b) with
+                      | None, None -> true
+                      | Some xs, Some ys ->
+                          List.sort compare xs
+                          = List.sort compare ys
+                      | _ -> false
+                    in
+                    if
+                      p.is_extern && d.is_extern
+                      && p.ret_ty = d.ret_ty
+                      && not (same_kinds p.fcaps d.fcaps)
+                    then
+                      err d.fspan
+                        (Printf.sprintf
+                           "Redeclaration: extern prototype of \
+                            `%s` and its definition disagree on \
+                            @capability (annotate both with the \
+                            same capability set; a prototype \
+                            annotation is never silently dropped)"
+                           name)
+                    else if
+                      p.is_extern && d.is_extern
+                      && p.ret_ty = d.ret_ty
+                      && not (same_kinds p.ffails d.ffails)
+                    then
+                      err d.fspan
+                        (Printf.sprintf
+                           "Redeclaration: extern prototype of \
+                            `%s` and its definition disagree on \
+                            @fails (annotate both with the same \
+                            failure set; a prototype annotation \
+                            is never silently dropped)"
+                           name)
+                    else if p.is_extern && d.is_extern && p.ret_ty = d.ret_ty
                     then begin
                       Hashtbl.replace ctx.fn_out
                         (fn_out_key p.fname p) None;
