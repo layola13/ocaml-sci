@@ -31049,8 +31049,24 @@ let f_rename =
   | Some "1" -> true
   | _ -> false
 
+(* Frequent runtime-helper alias (js45, A/B default off;
+   SA_JS_HELPER_RENAME=1 enables): remaining-composition
+   audit of the js44 bigint-only connect (3,798,610 B)
+   measured renaming the top-10 [__*] runtime identifiers
+   in the body to unused [$<letter>] aliases (const defs
+   prepended, runtime definitions untouched) at raw
+   -10,381 B / gzip9 -1,139 B / brotli11 -1,274 B as a
+   text transform; wider renames (top-20+) and the other
+   audited cuts (case+ drop, ;} drop, default-drop,
+   |0 drop)反涨 brotli11 and are not taken.  Same
+   code-region / dynamic-surface guards as above. *)
+let helper_rename =
+  match Sys.getenv_opt "SA_JS_HELPER_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
 let alias_rename_body body =
-  if not (bigint_alias || f_rename) then body
+  if not (bigint_alias || f_rename || helper_rename) then body
   else begin
     let n = String.length body in
     let is_ident c =
@@ -31154,6 +31170,7 @@ let alias_rename_body body =
       (* Census in code regions. *)
       let big_counts = Hashtbl.create 64 in
       let f_calls = Hashtbl.create 1024 in
+      let helper_counts = Hashtbl.create 256 in
       let bump tbl k =
         Hashtbl.replace tbl k
           (1 + (match Hashtbl.find_opt tbl k with
@@ -31195,6 +31212,10 @@ let alias_rename_body body =
             String.length name >= 2 && name.[0] = 'F'
             && !k < n && body.[!k] = '(' && code.(!k)
           then bump f_calls name;
+          if
+            String.length name >= 4 && name.[0] = '_'
+            && name.[1] = '_'
+          then bump helper_counts name;
           j := !k
         end
         else incr j
@@ -31265,6 +31286,40 @@ let alias_rename_body body =
               incr pi
             end)
           (take 200 cands)
+      end;
+      (* Frequent-helper alias: top-10 [__*] by saving. *)
+      if helper_rename then begin
+        let pool = ref [] in
+        String.iter
+          (fun a ->
+            let name = "$" ^ String.make 1 a in
+            if not (Hashtbl.mem used name) then
+              pool := name :: !pool)
+          "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let pool = Array.of_list (List.rev !pool) in
+        let cands =
+          Hashtbl.fold
+            (fun h cnt acc ->
+              (cnt * (String.length h - 2), h) :: acc)
+            helper_counts []
+          |> List.sort (fun (a, _) (b, _) -> compare b a)
+        in
+        let rec take k = function
+          | [] -> []
+          | _ when k <= 0 -> []
+          | x :: xs -> x :: take (k - 1) xs
+        in
+        let pi = ref 0 in
+        List.iter
+          (fun (saving, h) ->
+            if saving > 200 && !pi < Array.length pool then begin
+              let name = pool.(!pi) in
+              incr pi;
+              Hashtbl.replace rename_of h name;
+              Buffer.add_string alias_defs
+                ("const " ^ name ^ "=" ^ h ^ ";")
+            end)
+          (take 10 cands)
       end;
       if Hashtbl.length alias_of = 0 && Hashtbl.length rename_of = 0
       then body
