@@ -236,6 +236,34 @@ def borrow_splits(text):
         "    tw_app_set_form_prompt(\n"
         "        w, &ctx[0].state, false, &form_view);", text)
     total += n
+    # tw_app_tick(w, ctx, &ctx[0].state): overlapping borrows.
+    # framed-clean dropped the st parameter; body reads state
+    # through ctx[0].state instead.
+    m = re.search(r"fn tw_app_tick\(([^)]*)\)([^{]*)\{", text)
+    if m and re.search(r"\bst\s*:", m.group(1)):
+        depth, j = 1, m.end()
+        while j < len(text) and depth > 0:
+            c = text[j]
+            if c == '"':
+                j += 1
+                while j < len(text) and text[j] != '"':
+                    if text[j] == "\\":
+                        j += 1
+                    j += 1
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+            j += 1
+        body = re.sub(r"\bst\b", "ctx[0].state", text[m.end():j - 1])
+        params = [p for p in split_args(m.group(1))
+                  if not re.match(r"\s*st\s*:", p)]
+        text = (text[:m.start()]
+                + f"fn tw_app_tick({','.join(params)}){m.group(2)}"
+                + "{" + body + "}" + text[j:])
+        text, n = re.subn(r"tw_app_tick\(w, ctx, &ctx\[0\]\.state\)",
+                          "tw_app_tick(w, ctx)", text)
+        total += 1 + n
     if total:
         print(f"fixup borrow-splits={total}")
     return text, total
