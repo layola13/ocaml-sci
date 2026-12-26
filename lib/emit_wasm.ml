@@ -123,7 +123,17 @@
    thread/goroutine synchronous runtime -- see
    [inject_thread_runtime] below for the model and the
    disclosed limits (no wall-clock waits, supervised sink
-   never called, sa_thr_exit traps). *)
+   never called, sa_thr_exit traps).
+   Cluster 13 (xiaohuoche, 2026-12-26): compress
+   (gzip/zlib/raw stored deflate) and multipart
+   (parse/builder/buffer) builtin runtime in the same
+   handwritten-SA merged module, mirroring interp
+   semantics (brotli fmt=4 returns 8; builder boundary
+   carries the handle, not the pid); capability
+   classification for the residual true-host surface
+   (fd/sqlite/dl -> cap_fs, signal/npm/js-handle ->
+   wasm-only cap_host) encoded in import module names
+   and the sa.capability section. *)
 
 open Syntax
 
@@ -1299,13 +1309,41 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
   Buffer.add_buffer out body;
   out
 
-(* Extern capability imports (cluster 3b).  Capability mask
-   aligned with cap-dump: backend classification
+(* Extern capability imports (cluster 3b; classification
+   extended cluster 13).  Capability mask aligned with
+   cap-dump: backend classification
    (Cap_contract.extern_cap_mask, FS/NET prefix table) plus
-   cap tokens declared on the extern signature.  The mask is
-   encoded in the import module name so instantiation with
-   an ungranted capability fails loudly (LinkError) instead
-   of silently stubbing. *)
+   cap tokens declared on the extern signature, plus the
+   wasm-side classification below for the residual true-host
+   surface cap-dump leaves unclassified (proposal to
+   muse/bear, cluster 13): fd_*/sqlite3_*/dlopen family ->
+   cap_fs (filesystem / code loaded from it); signal, the
+   npm_* and sa_js_* families and the exact JS-handle demo
+   names -> cap_host, a wasm-only third class (bit 4; the
+   cap_contract annotation surface stays FS/NET, so no
+   frontend check changes).  The mask is encoded in the
+   import module name so instantiation with an ungranted
+   capability fails loudly (LinkError) instead of silently
+   stubbing. *)
+let cap_host_bit = 4
+
+let wasm_extern_cap_mask name =
+  let starts p =
+    String.length name >= String.length p
+    && String.sub name 0 (String.length p) = p in
+  let mask = ref 0 in
+  if starts "fd_" || starts "sqlite3_"
+     || List.mem name [ "dlopen"; "dlsym"; "dlclose" ]
+  then mask := !mask lor Cap_contract.cap_fs_bit;
+  if starts "npm_" || starts "sa_js_"
+     || List.mem name
+          [ "signal"; "ee_new"; "ee_on"; "ee_emit";
+            "ee_max_listeners"; "os_user_info"; "ui_username";
+            "hash_new"; "hash_update"; "hash_digest";
+            "buf_length" ]
+  then mask := !mask lor cap_host_bit;
+  !mask
+
 let extern_cap_mask (sg : func_sig) : int =
   let declared =
     List.fold_left (fun acc p ->
@@ -1315,13 +1353,23 @@ let extern_cap_mask (sg : func_sig) : int =
         | _ -> acc) 0 sg.params
   in
   declared lor Cap_contract.extern_cap_mask sg.fname
+  lor wasm_extern_cap_mask sg.fname
 
 let cap_module_name mask =
-  match mask with
-  | 0 -> "sa"
-  | 1 -> "sa_cap_fs"
-  | 2 -> "sa_cap_net"
-  | _ -> "sa_cap_fs_net"
+  if mask = 0 then "sa"
+  else
+    "sa"
+    ^ (if mask land Cap_contract.cap_fs_bit <> 0 then "_cap_fs" else "")
+    ^ (if mask land Cap_contract.cap_net_bit <> 0 then "_cap_net" else "")
+    ^ (if mask land cap_host_bit <> 0 then "_cap_host" else "")
+
+let cap_mask_names mask =
+  let parts =
+    (if mask land Cap_contract.cap_fs_bit <> 0 then [ "cap_fs" ] else [])
+    @ (if mask land Cap_contract.cap_net_bit <> 0 then [ "cap_net" ] else [])
+    @ (if mask land cap_host_bit <> 0 then [ "cap_host" ] else [])
+  in
+  match parts with [] -> "none" | _ -> String.concat "+" parts
 
 (* On-demand import registry: only externs actually called
    from defined functions are imported (first-use order). *)
@@ -1351,6 +1399,7 @@ let collect_externs (m : module_) (defined : func_sig list)
 let cap_names_list mask =
   (if mask land Cap_contract.cap_fs_bit <> 0 then [ "cap_fs" ] else [])
   @ (if mask land Cap_contract.cap_net_bit <> 0 then [ "cap_net" ] else [])
+  @ (if mask land cap_host_bit <> 0 then [ "cap_host" ] else [])
 
 (* Shrink (cluster 4), BEAR order: reachability ->
    capability-sensitive dedup -> single-use inline ->
@@ -2499,6 +2548,1507 @@ L_ENTRY:
 @sa_fmt_buffer_free(buffer: u64) -> i32:
 L_ENTRY:
     return 0
+@const SA_WASM_MP_BOUNDARY_EQ = utf8:"boundary="
+@const SA_WASM_MP_DISP = utf8:"content-disposition"
+@const SA_WASM_MP_CTYPE = utf8:"content-type"
+@const SA_WASM_MP_NAME = utf8:"name"
+@const SA_WASM_MP_FILENAME = utf8:"filename"
+@const SA_WASM_MP_HDR_END = utf8:"\r\n\r\n"
+@const SA_WASM_MP_BND_PREFIX = utf8:"----sa-std-multipart-0-"
+@const SA_WASM_MP_CT_PREFIX = utf8:"multipart/form-data; boundary="
+@const SA_WASM_MP_DASHES = utf8:"--"
+@const SA_WASM_MP_CRLF = utf8:"\r\n"
+@const SA_WASM_MP_FIELD_MID = utf8:"\r\nContent-Disposition: form-data; name=\""
+@const SA_WASM_MP_FILE_MID1 = utf8:"\"; filename=\""
+@const SA_WASM_MP_FILE_MID2 = utf8:"\"\r\nContent-Type: "
+@const SA_WASM_MP_HDR_SEP = utf8:"\"\r\n\r\n"
+@sa_wasm_cz_byte(p: i64, i: i64) -> i64:
+L_ENTRY:
+    q = ptr_add p, i
+    b = load q+0 as u8
+    w = zext b as u64
+    return w
+@sa_wasm_cz_putc(p: i64, i: i64, c: i64) -> void:
+L_ENTRY:
+    q = ptr_add p, i
+    store q+0, c as u8
+    return
+@sa_wasm_cz_find(hay: i64, hlen: i64, ndl: i64, nlen: i64, start: i64) -> i64:
+L_ENTRY:
+    z = eq nlen, 0
+    br z -> L_START, L_LOOP
+L_START:
+    return start
+L_LOOP:
+    i = add start, 0
+    jmp L_COND
+L_COND:
+    lim = sub hlen, nlen
+    more = sle i, lim
+    br more -> L_TRY, L_NO
+L_TRY:
+    j = 0 as i64
+    jmp L_JCOND
+L_JCOND:
+    jmore = slt j, nlen
+    br jmore -> L_JBODY, L_HIT
+L_JBODY:
+    hp = add i, j
+    hb = call @sa_wasm_cz_byte(hay, hp)
+    nb = call @sa_wasm_cz_byte(ndl, j)
+    same = eq hb, nb
+    br same -> L_JNEXT, L_NEXT
+L_JNEXT:
+    j = add j, 1
+    jmp L_JCOND
+L_NEXT:
+    i = add i, 1
+    jmp L_COND
+L_HIT:
+    return i
+L_NO:
+    return -1
+@sa_wasm_cz_lower(c: i64) -> i64:
+L_ENTRY:
+    ge = sge c, 65
+    br ge -> L_HI, L_SAME
+L_HI:
+    le = sle c, 90
+    br le -> L_DOWN, L_SAME
+L_DOWN:
+    r = add c, 32
+    return r
+L_SAME:
+    return c
+@sa_wasm_cz_memeq_ci(a: i64, alen: i64, b: i64, blen: i64) -> i64:
+L_ENTRY:
+    same_len = eq alen, blen
+    br same_len -> L_LOOP, L_NO
+L_LOOP:
+    i = 0 as i64
+    jmp L_COND
+L_COND:
+    more = slt i, alen
+    br more -> L_BODY, L_YES
+L_BODY:
+    ab = call @sa_wasm_cz_byte(a, i)
+    bb = call @sa_wasm_cz_byte(b, i)
+    la = call @sa_wasm_cz_lower(ab)
+    lb = call @sa_wasm_cz_lower(bb)
+    same = eq la, lb
+    br same -> L_NEXT, L_NO
+L_NEXT:
+    i = add i, 1
+    jmp L_COND
+L_YES:
+    return 1
+L_NO:
+    return 0
+@sa_wasm_cz_crc32(p: i64, len: i64) -> i64:
+L_ENTRY:
+    crc = 4294967295 as i64
+    i = 0 as i64
+    jmp L_COND
+L_COND:
+    more = slt i, len
+    br more -> L_BODY, L_FIN
+L_BODY:
+    b = call @sa_wasm_cz_byte(p, i)
+    crc = xor crc, b
+    k = 0 as i64
+    jmp L_KCOND
+L_KCOND:
+    kmore = slt k, 8
+    br kmore -> L_KBODY, L_NEXT
+L_KBODY:
+    lsb = and crc, 1
+    crc = shr crc, 1
+    z = eq lsb, 0
+    br z -> L_KNEXT, L_POLY
+L_POLY:
+    crc = xor crc, 3988292384
+    jmp L_KNEXT
+L_KNEXT:
+    k = add k, 1
+    jmp L_KCOND
+L_NEXT:
+    i = add i, 1
+    jmp L_COND
+L_FIN:
+    r = xor crc, 4294967295
+    return r
+@sa_wasm_cz_adler(p: i64, len: i64) -> i64:
+L_ENTRY:
+    a = 1 as i64
+    b = 0 as i64
+    i = 0 as i64
+    jmp L_COND
+L_COND:
+    more = slt i, len
+    br more -> L_BODY, L_FIN
+L_BODY:
+    byte = call @sa_wasm_cz_byte(p, i)
+    a = add a, byte
+    a = rem a, 65521
+    b = add b, a
+    b = rem b, 65521
+    i = add i, 1
+    jmp L_COND
+L_FIN:
+    hi = shl b, 16
+    r = or hi, a
+    return r
+@sa_wasm_cz_stored_size(len: i64) -> i64:
+L_ENTRY:
+    chunks = div len, 65535
+    chunks = add chunks, 1
+    hdr = mul chunks, 5
+    r = add len, hdr
+    return r
+@sa_wasm_cz_stored_write(dst: i64, pos: i64, src: i64, len: i64) -> i64:
+L_ENTRY:
+    off = 0 as i64
+    jmp L_LOOP
+L_LOOP:
+    rem = sub len, off
+    chunk = add rem, 0
+    big = sgt chunk, 65535
+    br big -> L_CAP, L_LAST
+L_CAP:
+    chunk = 65535
+    jmp L_LAST
+L_LAST:
+    end = add off, chunk
+    last = sge end, len
+    br last -> L_ONE, L_ZERO
+L_ONE:
+    call @sa_wasm_cz_putc(dst, pos, 1)
+    jmp L_HDR
+L_ZERO:
+    call @sa_wasm_cz_putc(dst, pos, 0)
+    jmp L_HDR
+L_HDR:
+    lo = and chunk, 255
+    p1 = add pos, 1
+    call @sa_wasm_cz_putc(dst, p1, lo)
+    hi = shr chunk, 8
+    hi = and hi, 255
+    p2 = add pos, 2
+    call @sa_wasm_cz_putc(dst, p2, hi)
+    nlo = xor lo, 255
+    p3 = add pos, 3
+    call @sa_wasm_cz_putc(dst, p3, nlo)
+    nhi = xor hi, 255
+    p4 = add pos, 4
+    call @sa_wasm_cz_putc(dst, p4, nhi)
+    dpos = add pos, 5
+    dd = ptr_add dst, dpos
+    ss = ptr_add src, off
+    memcpy dd, ss, chunk
+    pos = add dpos, chunk
+    off = add off, chunk
+    done = sge off, len
+    br done -> L_FIN, L_LOOP
+L_FIN:
+    return pos
+@sa_wasm_cz_stored_len(src: i64, len: i64, start: i64) -> i64:
+L_ENTRY:
+    pos = add start, 0
+    out = 0 as i64
+    jmp L_LOOP
+L_LOOP:
+    need = add pos, 5
+    ok = sle need, len
+    br ok -> L_HDR, L_ERR
+L_HDR:
+    hdr = call @sa_wasm_cz_byte(src, pos)
+    t = shr hdr, 1
+    t = and t, 3
+    bad = ne t, 0
+    br bad -> L_ERR, L_LEN
+L_LEN:
+    p1 = add pos, 1
+    lo = call @sa_wasm_cz_byte(src, p1)
+    p2 = add pos, 2
+    hi = call @sa_wasm_cz_byte(src, p2)
+    hi = shl hi, 8
+    clen = or lo, hi
+    cend = add need, clen
+    ok2 = sle cend, len
+    br ok2 -> L_ADV, L_ERR
+L_ADV:
+    out = add out, clen
+    pos = add cend, 0
+    fin = and hdr, 1
+    z = eq fin, 0
+    br z -> L_LOOP, L_DONE
+L_DONE:
+    return out
+L_ERR:
+    return -1
+@sa_wasm_cz_stored_copy(dst: i64, src: i64, len: i64, start: i64) -> void:
+L_ENTRY:
+    pos = add start, 0
+    out = 0 as i64
+    jmp L_LOOP
+L_LOOP:
+    p1 = add pos, 1
+    lo = call @sa_wasm_cz_byte(src, p1)
+    p2 = add pos, 2
+    hi = call @sa_wasm_cz_byte(src, p2)
+    hi = shl hi, 8
+    clen = or lo, hi
+    dpos = add pos, 5
+    dd = ptr_add dst, out
+    ss = ptr_add src, dpos
+    memcpy dd, ss, clen
+    out = add out, clen
+    pos = add dpos, clen
+    hdrpos = sub dpos, 5
+    hdr = call @sa_wasm_cz_byte(src, hdrpos)
+    fin = and hdr, 1
+    z = eq fin, 0
+    br z -> L_LOOP, L_DONE
+L_DONE:
+    return
+@sa_wasm_cz_buf_wrap(kind: i64, data: i64, len: i64) -> i64:
+L_ENTRY:
+    h = call @sa_wasm_thr_new(kind, 32)
+    obj = call @sa_wasm_thr_check(h, kind)
+    store obj+16, data as i64
+    store obj+24, len as i64
+    return h
+@sa_wasm_cz_le32(dst: i64, pos: i64, v: i64) -> void:
+L_ENTRY:
+    b0 = and v, 255
+    call @sa_wasm_cz_putc(dst, pos, b0)
+    t = shr v, 8
+    b1 = and t, 255
+    p1 = add pos, 1
+    call @sa_wasm_cz_putc(dst, p1, b1)
+    t = shr v, 16
+    b2 = and t, 255
+    p2 = add pos, 2
+    call @sa_wasm_cz_putc(dst, p2, b2)
+    t = shr v, 24
+    b3 = and t, 255
+    p3 = add pos, 3
+    call @sa_wasm_cz_putc(dst, p3, b3)
+    return
+@sa_wasm_cz_be32(dst: i64, pos: i64, v: i64) -> void:
+L_ENTRY:
+    t = shr v, 24
+    b0 = and t, 255
+    call @sa_wasm_cz_putc(dst, pos, b0)
+    t = shr v, 16
+    b1 = and t, 255
+    p1 = add pos, 1
+    call @sa_wasm_cz_putc(dst, p1, b1)
+    t = shr v, 8
+    b2 = and t, 255
+    p2 = add pos, 2
+    call @sa_wasm_cz_putc(dst, p2, b2)
+    b3 = and v, 255
+    p3 = add pos, 3
+    call @sa_wasm_cz_putc(dst, p3, b3)
+    return
+@sa_std_compress_supported(&out_flags: ptr) -> i32:
+L_ENTRY:
+    store out_flags+0, 1 as u32
+    return 0
+@sa_std_compress_encode(format: u32, &data: ptr, data_len: u64, &out_handle: ptr) -> i32:
+L_ENTRY:
+    f = zext format as u64
+    is1 = eq f, 1
+    br is1 -> L_GZIP, L_F2
+L_F2:
+    is2 = eq f, 2
+    br is2 -> L_ZLIB, L_F3
+L_F3:
+    is3 = eq f, 3
+    br is3 -> L_RAW, L_F4
+L_F4:
+    is4 = eq f, 4
+    br is4 -> L_EIGHT, L_ONE
+L_EIGHT:
+    return 8
+L_ONE:
+    return 1
+L_RAW:
+    ssize = call @sa_wasm_cz_stored_size(data_len)
+    out = alloc ssize
+    endpos = call @sa_wasm_cz_stored_write(out, 0, data, data_len)
+    h = call @sa_wasm_cz_buf_wrap(101, out, endpos)
+    store out_handle+0, h as u64
+    return 0
+L_GZIP:
+    ssize2 = call @sa_wasm_cz_stored_size(data_len)
+    total = add ssize2, 18
+    out2 = alloc total
+    call @sa_wasm_cz_putc(out2, 0, 31)
+    call @sa_wasm_cz_putc(out2, 1, 139)
+    call @sa_wasm_cz_putc(out2, 2, 8)
+    call @sa_wasm_cz_putc(out2, 3, 0)
+    call @sa_wasm_cz_putc(out2, 4, 0)
+    call @sa_wasm_cz_putc(out2, 5, 0)
+    call @sa_wasm_cz_putc(out2, 6, 0)
+    call @sa_wasm_cz_putc(out2, 7, 0)
+    call @sa_wasm_cz_putc(out2, 8, 0)
+    call @sa_wasm_cz_putc(out2, 9, 255)
+    endpos2 = call @sa_wasm_cz_stored_write(out2, 10, data, data_len)
+    crc = call @sa_wasm_cz_crc32(data, data_len)
+    call @sa_wasm_cz_le32(out2, endpos2, crc)
+    ipos = add endpos2, 4
+    isize = and data_len, 4294967295
+    call @sa_wasm_cz_le32(out2, ipos, isize)
+    total2 = add endpos2, 8
+    h2 = call @sa_wasm_cz_buf_wrap(101, out2, total2)
+    store out_handle+0, h2 as u64
+    return 0
+L_ZLIB:
+    ssize3 = call @sa_wasm_cz_stored_size(data_len)
+    total3 = add ssize3, 6
+    out3 = alloc total3
+    call @sa_wasm_cz_putc(out3, 0, 120)
+    call @sa_wasm_cz_putc(out3, 1, 1)
+    endpos3 = call @sa_wasm_cz_stored_write(out3, 2, data, data_len)
+    ad = call @sa_wasm_cz_adler(data, data_len)
+    call @sa_wasm_cz_be32(out3, endpos3, ad)
+    total4 = add endpos3, 4
+    h3 = call @sa_wasm_cz_buf_wrap(101, out3, total4)
+    store out_handle+0, h3 as u64
+    return 0
+@sa_std_compress_decode(format: u32, &data: ptr, data_len: u64, &out_handle: ptr) -> i32:
+L_ENTRY:
+    f = zext format as u64
+    is1 = eq f, 1
+    br is1 -> L_GZIP, L_F2
+L_F2:
+    is2 = eq f, 2
+    br is2 -> L_ZLIB, L_F3
+L_F3:
+    is3 = eq f, 3
+    br is3 -> L_RAW, L_F4
+L_F4:
+    is4 = eq f, 4
+    br is4 -> L_EIGHT, L_ONE
+L_EIGHT:
+    return 8
+L_ONE:
+    return 1
+L_RAW:
+    start = 0 as i64
+    jmp L_DECODE
+L_ZLIB:
+    short = slt data_len, 2
+    br short -> L_ONE, L_ZOK
+L_ZOK:
+    start = 2 as i64
+    jmp L_DECODE
+L_GZIP:
+    short2 = slt data_len, 18
+    br short2 -> L_ONE, L_GHDR
+L_GHDR:
+    m0 = call @sa_wasm_cz_byte(data, 0)
+    ok0 = eq m0, 31
+    br ok0 -> L_G1, L_ONE
+L_G1:
+    m1 = call @sa_wasm_cz_byte(data, 1)
+    ok1 = eq m1, 139
+    br ok1 -> L_G2, L_ONE
+L_G2:
+    m2 = call @sa_wasm_cz_byte(data, 2)
+    ok2 = eq m2, 8
+    br ok2 -> L_GFLG, L_ONE
+L_GFLG:
+    flg = call @sa_wasm_cz_byte(data, 3)
+    pos = 10 as i64
+    hasx = and flg, 4
+    z = eq hasx, 0
+    br z -> L_GNAME, L_GEXTRA
+L_GEXTRA:
+    need = add pos, 2
+    ok3 = sle need, data_len
+    br ok3 -> L_GXLEN, L_ONE
+L_GXLEN:
+    lo = call @sa_wasm_cz_byte(data, pos)
+    p1 = add pos, 1
+    hi = call @sa_wasm_cz_byte(data, p1)
+    hi = shl hi, 8
+    xlen = or lo, hi
+    pos = add need, xlen
+    jmp L_GNAME
+L_GNAME:
+    hasn = and flg, 8
+    z2 = eq hasn, 0
+    br z2 -> L_GCOMMENT, L_GNSKIP
+L_GNSKIP:
+    more = slt pos, data_len
+    br more -> L_GNCHK, L_GNDONE
+L_GNCHK:
+    c = call @sa_wasm_cz_byte(data, pos)
+    nz = ne c, 0
+    br nz -> L_GNINC, L_GNDONE
+L_GNINC:
+    pos = add pos, 1
+    jmp L_GNSKIP
+L_GNDONE:
+    pos = add pos, 1
+    jmp L_GCOMMENT
+L_GCOMMENT:
+    hasc = and flg, 16
+    z3 = eq hasc, 0
+    br z3 -> L_GCRC, L_GCSKIP
+L_GCSKIP:
+    more2 = slt pos, data_len
+    br more2 -> L_GCCHK, L_GCDONE
+L_GCCHK:
+    c2 = call @sa_wasm_cz_byte(data, pos)
+    nz2 = ne c2, 0
+    br nz2 -> L_GCINC, L_GCDONE
+L_GCINC:
+    pos = add pos, 1
+    jmp L_GCSKIP
+L_GCDONE:
+    pos = add pos, 1
+    jmp L_GCRC
+L_GCRC:
+    hash = and flg, 2
+    z4 = eq hash, 0
+    br z4 -> L_GPOS, L_GSKIP2
+L_GSKIP2:
+    pos = add pos, 2
+    jmp L_GPOS
+L_GPOS:
+    ok4 = sle pos, data_len
+    br ok4 -> L_GSTART, L_ONE
+L_GSTART:
+    start = add pos, 0
+    jmp L_DECODE
+L_DECODE:
+    outlen = call @sa_wasm_cz_stored_len(data, data_len, start)
+    bad = slt outlen, 0
+    br bad -> L_ONE, L_ALLOC
+L_ALLOC:
+    asize = add outlen, 0
+    z5 = eq asize, 0
+    br z5 -> L_ONEBYTE, L_DOALLOC
+L_ONEBYTE:
+    asize = 1
+    jmp L_DOALLOC
+L_DOALLOC:
+    out = alloc asize
+    call @sa_wasm_cz_stored_copy(out, data, data_len, start)
+    h = call @sa_wasm_cz_buf_wrap(101, out, outlen)
+    store out_handle+0, h as u64
+    return 0
+@sa_std_compress_buffer_data(buffer: u64) -> ptr:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(buffer, 101)
+    br_null obj -> L_NULL, L_HAVE
+L_HAVE:
+    p = load obj+16 as i64
+    return p
+L_NULL:
+    return 0
+@sa_std_compress_buffer_len(buffer: u64) -> u64:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(buffer, 101)
+    br_null obj -> L_ZERO, L_HAVE
+L_HAVE:
+    n = load obj+24 as i64
+    return n
+L_ZERO:
+    return 0
+@sa_std_compress_buffer_free(^buffer: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(buffer, 101)
+    br_null obj -> L_TWO, L_HAVE
+L_HAVE:
+    call @sa_wasm_thr_clear(buffer)
+    return 0
+L_TWO:
+    return 2
+@sa_wasm_mp_is_ws(c: i64) -> i64:
+L_ENTRY:
+    sp = eq c, 32
+    br sp -> L_YES, L_TAB
+L_TAB:
+    tb = eq c, 9
+    br tb -> L_YES, L_NO
+L_YES:
+    return 1
+L_NO:
+    return 0
+@sa_wasm_mp_write_out(src: i64, len: i64, out: i64, cap: i64, out_len: i64) -> i32:
+L_ENTRY:
+    store out_len+0, len as u64
+    small = slt cap, len
+    br small -> L_NINE, L_COPY
+L_COPY:
+    memcpy out, src, len
+    return 0
+L_NINE:
+    return 9
+@sa_wasm_mp_hdr(hdrs: i64, hlen: i64, name: i64, nlen: i64, slots: i64) -> i64:
+L_ENTRY:
+    pos = 0 as i64
+    jmp L_LOOP
+L_LOOP:
+    more = slt pos, hlen
+    br more -> L_LINE, L_NO
+L_LINE:
+    e = add pos, 0
+    jmp L_ECOND
+L_ECOND:
+    emore = slt e, hlen
+    br emore -> L_ECHK, L_EEND
+L_ECHK:
+    c = call @sa_wasm_cz_byte(hdrs, e)
+    nl = eq c, 10
+    br nl -> L_EEND, L_EINC
+L_EINC:
+    e = add e, 1
+    jmp L_ECOND
+L_EEND:
+    lend = add e, 0
+    has = sgt lend, pos
+    br has -> L_CR, L_COLON
+L_CR:
+    lasti = sub lend, 1
+    lc = call @sa_wasm_cz_byte(hdrs, lasti)
+    iscr = eq lc, 13
+    br iscr -> L_STRIP, L_COLON
+L_STRIP:
+    lend = sub lend, 1
+    jmp L_COLON
+L_COLON:
+    ci = add pos, 0
+    jmp L_CCOND
+L_CCOND:
+    cmore = slt ci, lend
+    br cmore -> L_CCHK, L_NEXT
+L_CCHK:
+    cc = call @sa_wasm_cz_byte(hdrs, ci)
+    iscolon = eq cc, 58
+    br iscolon -> L_NAME, L_CINC
+L_CINC:
+    ci = add ci, 1
+    jmp L_CCOND
+L_NAME:
+    ns = add pos, 0
+    ne2 = add ci, 0
+    jmp L_NTRIML
+L_NTRIML:
+    nmore = slt ns, ne2
+    br nmore -> L_NLCHK, L_NTRIMR
+L_NLCHK:
+    nc = call @sa_wasm_cz_byte(hdrs, ns)
+    ws = call @sa_wasm_mp_is_ws(nc)
+    z = eq ws, 0
+    br z -> L_NTRIMR, L_NLINC
+L_NLINC:
+    ns = add ns, 1
+    jmp L_NTRIML
+L_NTRIMR:
+    rmore = sgt ne2, ns
+    br rmore -> L_NRCHK, L_CMP
+L_NRCHK:
+    ri = sub ne2, 1
+    rc = call @sa_wasm_cz_byte(hdrs, ri)
+    ws2 = call @sa_wasm_mp_is_ws(rc)
+    z2 = eq ws2, 0
+    br z2 -> L_CMP, L_NRDEC
+L_NRDEC:
+    ne2 = sub ne2, 1
+    jmp L_NTRIMR
+L_CMP:
+    np = ptr_add hdrs, ns
+    nln = sub ne2, ns
+    same = call @sa_wasm_cz_memeq_ci(np, nln, name, nlen)
+    z3 = eq same, 0
+    br z3 -> L_NEXT, L_VALUE
+L_VALUE:
+    vs = add ci, 1
+    ve = add lend, 0
+    jmp L_VTRIML
+L_VTRIML:
+    vmore = slt vs, ve
+    br vmore -> L_VLCHK, L_VTRIMR
+L_VLCHK:
+    vc = call @sa_wasm_cz_byte(hdrs, vs)
+    ws3 = call @sa_wasm_mp_is_ws(vc)
+    z4 = eq ws3, 0
+    br z4 -> L_VTRIMR, L_VLINC
+L_VLINC:
+    vs = add vs, 1
+    jmp L_VTRIML
+L_VTRIMR:
+    vrmore = sgt ve, vs
+    br vrmore -> L_VRCHK, L_STORE
+L_VRCHK:
+    vri = sub ve, 1
+    vrc = call @sa_wasm_cz_byte(hdrs, vri)
+    ws4 = call @sa_wasm_mp_is_ws(vrc)
+    z5 = eq ws4, 0
+    br z5 -> L_STORE, L_VRDEC
+L_VRDEC:
+    ve = sub ve, 1
+    jmp L_VTRIMR
+L_STORE:
+    vp = ptr_add hdrs, vs
+    store slots+0, vp as i64
+    vlen = sub ve, vs
+    store slots+8, vlen as i64
+    return 1
+L_NEXT:
+    pos = add e, 1
+    jmp L_LOOP
+L_NO:
+    return 0
+@sa_wasm_mp_param(disp: i64, dlen: i64, param: i64, plen: i64, slots: i64) -> i64:
+L_ENTRY:
+    start = 0 as i64
+    jmp L_LOOP
+L_LOOP:
+    i = call @sa_wasm_cz_find(disp, dlen, param, plen, start)
+    neg = slt i, 0
+    br neg -> L_NO, L_PREV
+L_PREV:
+    z = eq i, 0
+    br z -> L_EQ, L_PREVCHK
+L_PREVCHK:
+    pi = sub i, 1
+    pc = call @sa_wasm_cz_byte(disp, pi)
+    semi = eq pc, 59
+    br semi -> L_EQ, L_PREVWS
+L_PREVWS:
+    ws = call @sa_wasm_mp_is_ws(pc)
+    z2 = eq ws, 0
+    br z2 -> L_SKIP, L_EQ
+L_SKIP:
+    start = add i, plen
+    jmp L_LOOP
+L_EQ:
+    j = add i, plen
+    jmp L_SKIPWS
+L_SKIPWS:
+    more = slt j, dlen
+    br more -> L_WSCHK, L_SKIP
+L_WSCHK:
+    c = call @sa_wasm_cz_byte(disp, j)
+    ws2 = call @sa_wasm_mp_is_ws(c)
+    z3 = eq ws2, 0
+    br z3 -> L_EQCHK, L_WSINC
+L_WSINC:
+    j = add j, 1
+    jmp L_SKIPWS
+L_EQCHK:
+    c2 = call @sa_wasm_cz_byte(disp, j)
+    iseq = eq c2, 61
+    br iseq -> L_VAL, L_SKIP
+L_VAL:
+    j = add j, 1
+    jmp L_SKIPWS2
+L_SKIPWS2:
+    more2 = slt j, dlen
+    br more2 -> L_WS2CHK, L_TOKEN
+L_WS2CHK:
+    c3 = call @sa_wasm_cz_byte(disp, j)
+    ws3 = call @sa_wasm_mp_is_ws(c3)
+    z4 = eq ws3, 0
+    br z4 -> L_QUOTE, L_WS2INC
+L_WS2INC:
+    j = add j, 1
+    jmp L_SKIPWS2
+L_QUOTE:
+    c4 = call @sa_wasm_cz_byte(disp, j)
+    isq = eq c4, 34
+    br isq -> L_QSCAN, L_TOKEN
+L_QSCAN:
+    vs = add j, 1
+    k = add vs, 0
+    jmp L_QCOND
+L_QCOND:
+    kmore = slt k, dlen
+    br kmore -> L_QCHK, L_NO
+L_QCHK:
+    qc = call @sa_wasm_cz_byte(disp, k)
+    isq2 = eq qc, 34
+    br isq2 -> L_QSTORE, L_QINC
+L_QINC:
+    k = add k, 1
+    jmp L_QCOND
+L_QSTORE:
+    vp = ptr_add disp, vs
+    store slots+0, vp as i64
+    vlen = sub k, vs
+    store slots+8, vlen as i64
+    return 1
+L_TOKEN:
+    vs2 = add j, 0
+    k2 = add j, 0
+    jmp L_TCOND
+L_TCOND:
+    tmore = slt k2, dlen
+    br tmore -> L_TCHK, L_TSTORE
+L_TCHK:
+    tc = call @sa_wasm_cz_byte(disp, k2)
+    semi2 = eq tc, 59
+    br semi2 -> L_TSTORE, L_TWS
+L_TWS:
+    ws4 = call @sa_wasm_mp_is_ws(tc)
+    z5 = eq ws4, 0
+    br z5 -> L_TINC, L_TSTORE
+L_TINC:
+    k2 = add k2, 1
+    jmp L_TCOND
+L_TSTORE:
+    vp2 = ptr_add disp, vs2
+    store slots+0, vp2 as i64
+    vlen2 = sub k2, vs2
+    store slots+8, vlen2 as i64
+    return 1
+L_NO:
+    return 0
+@sa_wasm_mp_part(handle: i64, index: i64) -> i64:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 102)
+    br_null obj -> L_NO, L_HAVE
+L_HAVE:
+    cnt = load obj+24 as i64
+    neg = slt index, 0
+    br neg -> L_NO, L_HI
+L_HI:
+    hi = sge index, cnt
+    br hi -> L_NO, L_PTR
+L_PTR:
+    parts = load obj+16 as i64
+    off = mul index, 80
+    part = ptr_add parts, off
+    return part
+L_NO:
+    return 0
+@sa_std_multipart_parse(&body: ptr, body_len: u64, &content_type: ptr, content_type_len: u64, &out_handle: ptr) -> i32:
+L_ENTRY:
+    store out_handle+0, 0 as u64
+    slots = alloc 128
+    memset slots, 0, 128
+    bnd = &SA_WASM_MP_BOUNDARY_EQ
+    bi = call @sa_wasm_cz_find(content_type, content_type_len, bnd, 9, 0)
+    neg = slt bi, 0
+    br neg -> L_NOBND, L_BNDREST
+L_NOBND:
+    i = 0 as i64
+    jmp L_SCANCOND
+L_SCANCOND:
+    more = slt i, content_type_len
+    br more -> L_SCANCHK, L_TRIMALL
+L_SCANCHK:
+    c = call @sa_wasm_cz_byte(content_type, i)
+    slash = eq c, 47
+    br slash -> L_INVALID, L_SEMI
+L_SEMI:
+    semi = eq c, 59
+    br semi -> L_INVALID, L_SCANINC
+L_SCANINC:
+    i = add i, 1
+    jmp L_SCANCOND
+L_TRIMALL:
+    lo = 0 as i64
+    hi = add content_type_len, 0
+    jmp L_TLCOND
+L_TLCOND:
+    tmore = slt lo, hi
+    br tmore -> L_TLCHK, L_TRCOND
+L_TLCHK:
+    tc = call @sa_wasm_cz_byte(content_type, lo)
+    ws = call @sa_wasm_mp_is_ws(tc)
+    z = eq ws, 1
+    br z -> L_TLINC, L_TLCR
+L_TLCR:
+    cr = eq tc, 13
+    br cr -> L_TLINC, L_TLLF
+L_TLLF:
+    lf = eq tc, 10
+    br lf -> L_TLINC, L_TRCOND
+L_TLINC:
+    lo = add lo, 1
+    jmp L_TLCOND
+L_TRCOND:
+    rmore = sgt hi, lo
+    br rmore -> L_TRCHK, L_BNDSTORE
+L_TRCHK:
+    ri = sub hi, 1
+    rc = call @sa_wasm_cz_byte(content_type, ri)
+    ws2 = call @sa_wasm_mp_is_ws(rc)
+    z2 = eq ws2, 1
+    br z2 -> L_TRDEC, L_TRCR
+L_TRCR:
+    cr2 = eq rc, 13
+    br cr2 -> L_TRDEC, L_TRLF
+L_TRLF:
+    lf2 = eq rc, 10
+    br lf2 -> L_TRDEC, L_BNDSTORE
+L_TRDEC:
+    hi = sub hi, 1
+    jmp L_TRCOND
+L_BNDSTORE:
+    bp = ptr_add content_type, lo
+    store slots+0, bp as i64
+    bl = sub hi, lo
+    store slots+8, bl as i64
+    jmp L_BNDCHK
+L_BNDREST:
+    rs = add bi, 9
+    re = add content_type_len, 0
+    jmp L_RTLCOND
+L_RTLCOND:
+    rmore2 = slt rs, re
+    br rmore2 -> L_RTLCHK, L_RTRCOND
+L_RTLCHK:
+    rc2 = call @sa_wasm_cz_byte(content_type, rs)
+    ws3 = call @sa_wasm_mp_is_ws(rc2)
+    z3 = eq ws3, 0
+    br z3 -> L_RTRCOND, L_RTLINC
+L_RTLINC:
+    rs = add rs, 1
+    jmp L_RTLCOND
+L_RTRCOND:
+    rrmore = sgt re, rs
+    br rrmore -> L_RTRCHK, L_BNDVAL
+L_RTRCHK:
+    rri = sub re, 1
+    rrc = call @sa_wasm_cz_byte(content_type, rri)
+    ws4 = call @sa_wasm_mp_is_ws(rrc)
+    z4 = eq ws4, 0
+    br z4 -> L_BNDVAL, L_RTRDEC
+L_RTRDEC:
+    re = sub re, 1
+    jmp L_RTRCOND
+L_BNDVAL:
+    empty = sge rs, re
+    br empty -> L_BNDEMPTY, L_BNDQ
+L_BNDEMPTY:
+    store slots+0, content_type as i64
+    store slots+8, 0 as i64
+    jmp L_BNDCHK
+L_BNDQ:
+    qc = call @sa_wasm_cz_byte(content_type, rs)
+    isq = eq qc, 34
+    br isq -> L_BNDQSCAN, L_BNDTOKEN
+L_BNDQSCAN:
+    k = add rs, 1
+    jmp L_QCOND
+L_QCOND:
+    kmore = slt k, re
+    br kmore -> L_QCHK, L_INVALID
+L_QCHK:
+    qc2 = call @sa_wasm_cz_byte(content_type, k)
+    isq2 = eq qc2, 34
+    br isq2 -> L_QSTORE, L_QINC
+L_QINC:
+    k = add k, 1
+    jmp L_QCOND
+L_QSTORE:
+    vs = add rs, 1
+    vp = ptr_add content_type, vs
+    store slots+0, vp as i64
+    vlen = sub k, vs
+    store slots+8, vlen as i64
+    jmp L_BNDCHK
+L_BNDTOKEN:
+    k2 = add rs, 0
+    jmp L_TCOND
+L_TCOND:
+    tmore2 = slt k2, re
+    br tmore2 -> L_TCHK, L_TSTORE
+L_TCHK:
+    tc2 = call @sa_wasm_cz_byte(content_type, k2)
+    semi2 = eq tc2, 59
+    br semi2 -> L_TSTORE, L_TWS
+L_TWS:
+    ws5 = call @sa_wasm_mp_is_ws(tc2)
+    z5 = eq ws5, 1
+    br z5 -> L_TSTORE, L_TCR
+L_TCR:
+    cr3 = eq tc2, 13
+    br cr3 -> L_TSTORE, L_TLF
+L_TLF:
+    lf3 = eq tc2, 10
+    br lf3 -> L_TSTORE, L_TINC
+L_TINC:
+    k2 = add k2, 1
+    jmp L_TCOND
+L_TSTORE:
+    tp = ptr_add content_type, rs
+    store slots+0, tp as i64
+    tlen = sub k2, rs
+    store slots+8, tlen as i64
+    jmp L_BNDCHK
+L_BNDCHK:
+    blen = load slots+8 as i64
+    z6 = eq blen, 0
+    br z6 -> L_INVALID, L_BNDHI
+L_BNDHI:
+    big = sgt blen, 200
+    br big -> L_INVALID, L_DELIM
+L_DELIM:
+    bptr = load slots+0 as i64
+    dlen = add blen, 2
+    delim = alloc dlen
+    call @sa_wasm_cz_putc(delim, 0, 45)
+    call @sa_wasm_cz_putc(delim, 1, 45)
+    dd = ptr_add delim, 2
+    memcpy dd, bptr, blen
+    asize = add body_len, 0
+    z7 = eq asize, 0
+    br z7 -> L_ONEBYTE, L_COPYBODY
+L_ONEBYTE:
+    asize = 1
+    jmp L_COPYBODY
+L_COPYBODY:
+    copy = alloc asize
+    memcpy copy, body, body_len
+    store slots+16, copy as i64
+    first = call @sa_wasm_cz_find(copy, body_len, delim, dlen, 0)
+    neg2 = slt first, 0
+    br neg2 -> L_INVALID, L_CURSOR
+L_CURSOR:
+    cursor = add first, dlen
+    store slots+24, cursor as i64
+    store slots+32, delim as i64
+    store slots+40, dlen as i64
+    jmp L_LOOP
+L_LOOP:
+    cursor2 = load slots+24 as i64
+    need = add cursor2, 2
+    ok = sle need, body_len
+    br ok -> L_ENDCHK, L_CRLFREQ
+L_ENDCHK:
+    c1 = call @sa_wasm_cz_byte(copy, cursor2)
+    d1 = eq c1, 45
+    br d1 -> L_END2, L_CRLFREQ
+L_END2:
+    ci1 = add cursor2, 1
+    c2 = call @sa_wasm_cz_byte(copy, ci1)
+    d2 = eq c2, 45
+    br d2 -> L_SUCCESS, L_CRLFREQ
+L_CRLFREQ:
+    ok2 = sle need, body_len
+    br ok2 -> L_CRLFCHK, L_INVALID
+L_CRLFCHK:
+    c3 = call @sa_wasm_cz_byte(copy, cursor2)
+    iscr = eq c3, 13
+    br iscr -> L_LFCHK, L_INVALID
+L_LFCHK:
+    ci2 = add cursor2, 1
+    c4 = call @sa_wasm_cz_byte(copy, ci2)
+    islf = eq c4, 10
+    br islf -> L_HDRS, L_INVALID
+L_HDRS:
+    hstart = add cursor2, 2
+    store slots+48, hstart as i64
+    hendc = &SA_WASM_MP_HDR_END
+    hend = call @sa_wasm_cz_find(copy, body_len, hendc, 4, hstart)
+    neg3 = slt hend, 0
+    br neg3 -> L_INVALID, L_CONTENT
+L_CONTENT:
+    store slots+56, hend as i64
+    cstart = add hend, 4
+    delim2 = load slots+32 as i64
+    dlen2 = load slots+40 as i64
+    ndelim = call @sa_wasm_cz_find(copy, body_len, delim2, dlen2, cstart)
+    neg4 = slt ndelim, 0
+    br neg4 -> L_INVALID, L_CEND
+L_CEND:
+    cend = add ndelim, 0
+    room = sub ndelim, cstart
+    has2 = sge room, 2
+    br has2 -> L_CRLFSTRIP, L_DISP
+L_CRLFSTRIP:
+    si = sub ndelim, 2
+    sc = call @sa_wasm_cz_byte(copy, si)
+    iscr2 = eq sc, 13
+    br iscr2 -> L_LFSTRIP, L_DISP
+L_LFSTRIP:
+    si2 = sub ndelim, 1
+    sc2 = call @sa_wasm_cz_byte(copy, si2)
+    islf2 = eq sc2, 10
+    br islf2 -> L_STRIP, L_DISP
+L_STRIP:
+    cend = sub ndelim, 2
+    jmp L_DISP
+L_DISP:
+    disp = alloc 64
+    memset disp, 0, 64
+    hp = ptr_add copy, hstart
+    hlen = sub hend, hstart
+    dname = &SA_WASM_MP_DISP
+    found = call @sa_wasm_mp_hdr(hp, hlen, dname, 19, disp)
+    z8 = eq found, 0
+    br z8 -> L_INVALID, L_NAME
+L_NAME:
+    dp = load disp+0 as i64
+    dl = load disp+8 as i64
+    pname = &SA_WASM_MP_NAME
+    nslots = ptr_add disp, 16
+    found2 = call @sa_wasm_mp_param(dp, dl, pname, 4, nslots)
+    z9 = eq found2, 0
+    br z9 -> L_INVALID, L_FILENAME
+L_FILENAME:
+    pfname = &SA_WASM_MP_FILENAME
+    fslots = ptr_add disp, 32
+    found3 = call @sa_wasm_mp_param(dp, dl, pfname, 8, fslots)
+    z10 = eq found3, 0
+    br z10 -> L_FNABSENT, L_CT
+L_FNABSENT:
+    store disp+32, 0 as i64
+    store disp+40, -1 as i64
+    jmp L_CT
+L_CT:
+    ctname = &SA_WASM_MP_CTYPE
+    cslots = ptr_add disp, 48
+    found4 = call @sa_wasm_mp_hdr(hp, hlen, ctname, 12, cslots)
+    z11 = eq found4, 0
+    br z11 -> L_CTABSENT, L_APPEND
+L_CTABSENT:
+    store disp+48, 0 as i64
+    store disp+56, -1 as i64
+    jmp L_APPEND
+L_APPEND:
+    cnt = load slots+72 as i64
+    cap = load slots+80 as i64
+    room2 = slt cnt, cap
+    br room2 -> L_FILL, L_GROW
+L_GROW:
+    newcap = mul cap, 2
+    z12 = eq newcap, 0
+    br z12 -> L_CAP4, L_GROWALLOC
+L_CAP4:
+    newcap = 4
+    jmp L_GROWALLOC
+L_GROWALLOC:
+    nbytes = mul newcap, 80
+    nparts = alloc nbytes
+    memset nparts, 0, nbytes
+    oparts = load slots+64 as i64
+    br_null oparts -> L_GROWSTORE, L_GROWCOPY
+L_GROWCOPY:
+    obytes = mul cnt, 80
+    memcpy nparts, oparts, obytes
+    jmp L_GROWSTORE
+L_GROWSTORE:
+    store slots+64, nparts as i64
+    store slots+80, newcap as i64
+    jmp L_FILL
+L_FILL:
+    parts = load slots+64 as i64
+    poff = mul cnt, 80
+    part = ptr_add parts, poff
+    np2 = load disp+16 as i64
+    store part+0, np2 as i64
+    nl2 = load disp+24 as i64
+    store part+8, nl2 as i64
+    fp2 = load disp+32 as i64
+    store part+16, fp2 as i64
+    fl2 = load disp+40 as i64
+    store part+24, fl2 as i64
+    cp2 = load disp+48 as i64
+    store part+32, cp2 as i64
+    cl2 = load disp+56 as i64
+    store part+40, cl2 as i64
+    store part+48, hp as i64
+    store part+56, hlen as i64
+    bodyp = ptr_add copy, cstart
+    store part+64, bodyp as i64
+    bodyl = sub cend, cstart
+    store part+72, bodyl as i64
+    ncnt = add cnt, 1
+    store slots+72, ncnt as i64
+    jmp L_ADVANCE
+L_ADVANCE:
+    ncur = add ndelim, dlen2
+    store slots+24, ncur as i64
+    jmp L_LOOP
+L_SUCCESS:
+    h = call @sa_wasm_thr_new(102, 32)
+    obj = call @sa_wasm_thr_check(h, 102)
+    fparts = load slots+64 as i64
+    store obj+16, fparts as i64
+    fcnt = load slots+72 as i64
+    store obj+24, fcnt as i64
+    store out_handle+0, h as u64
+    return 0
+L_INVALID:
+    return 1
+@sa_std_multipart_free(^handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 102)
+    br_null obj -> L_TWO, L_HAVE
+L_HAVE:
+    call @sa_wasm_thr_clear(handle)
+    return 0
+L_TWO:
+    return 2
+@sa_std_multipart_count(handle: u64) -> u64:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 102)
+    br_null obj -> L_ZERO, L_HAVE
+L_HAVE:
+    n = load obj+24 as i64
+    return n
+L_ZERO:
+    return 0
+@sa_wasm_mp_part_field(handle: i64, index: i64, field: i64, out: i64, cap: i64, out_len: i64) -> i32:
+L_ENTRY:
+    part = call @sa_wasm_mp_part(handle, index)
+    br_null part -> L_THREE, L_HAVE
+L_HAVE:
+    foff = mul field, 16
+    fp = ptr_add part, foff
+    src = load fp+0 as i64
+    len = load fp+8 as i64
+    absent = slt len, 0
+    br absent -> L_ABSENT, L_WRITE
+L_ABSENT:
+    store out_len+0, 0 as u64
+    return 100
+L_WRITE:
+    st = call @sa_wasm_mp_write_out(src, len, out, cap, out_len)
+    return st
+L_THREE:
+    return 3
+@sa_std_multipart_part_name(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32:
+L_ENTRY:
+    st = call @sa_wasm_mp_part_field(handle, index, 0, out, cap, out_len)
+    return st
+@sa_std_multipart_part_filename(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32:
+L_ENTRY:
+    st = call @sa_wasm_mp_part_field(handle, index, 1, out, cap, out_len)
+    return st
+@sa_std_multipart_part_content_type(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32:
+L_ENTRY:
+    st = call @sa_wasm_mp_part_field(handle, index, 2, out, cap, out_len)
+    return st
+@sa_std_multipart_part_header(handle: u64, index: u64, &name: ptr, name_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32:
+L_ENTRY:
+    part = call @sa_wasm_mp_part(handle, index)
+    br_null part -> L_THREE, L_HAVE
+L_HAVE:
+    hp = load part+48 as i64
+    hlen = load part+56 as i64
+    slots = alloc 16
+    memset slots, 0, 16
+    found = call @sa_wasm_mp_hdr(hp, hlen, name, name_len, slots)
+    z = eq found, 0
+    br z -> L_THREE, L_WRITE
+L_WRITE:
+    src = load slots+0 as i64
+    len = load slots+8 as i64
+    st = call @sa_wasm_mp_write_out(src, len, out, cap, out_len)
+    return st
+L_THREE:
+    return 3
+@sa_std_multipart_part_body(handle: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32:
+L_ENTRY:
+    part = call @sa_wasm_mp_part(handle, index)
+    br_null part -> L_THREE, L_HAVE
+L_HAVE:
+    bp = load part+64 as i64
+    store out_ptr+0, bp as ptr
+    bl = load part+72 as i64
+    store out_len+0, bl as u64
+    return 0
+L_THREE:
+    return 3
+@sa_wasm_mp_ensure(bobj: i64, addlen: i64) -> void:
+L_ENTRY:
+    len = load bobj+40 as i64
+    cap = load bobj+48 as i64
+    need = add len, addlen
+    ok = sge cap, need
+    br ok -> L_DONE, L_GROW
+L_GROW:
+    newcap = mul cap, 2
+    small = slt newcap, need
+    br small -> L_NEED, L_MIN
+L_NEED:
+    newcap = add need, 0
+    jmp L_MIN
+L_MIN:
+    tiny = slt newcap, 64
+    br tiny -> L_64, L_ALLOC
+L_64:
+    newcap = 64
+    jmp L_ALLOC
+L_ALLOC:
+    nbody = alloc newcap
+    obody = load bobj+32 as i64
+    br_null obody -> L_STORE, L_COPY
+L_COPY:
+    memcpy nbody, obody, len
+    jmp L_STORE
+L_STORE:
+    store bobj+32, nbody as i64
+    store bobj+48, newcap as i64
+    return
+L_DONE:
+    return
+@sa_wasm_mp_append(bobj: i64, src: i64, len: i64) -> void:
+L_ENTRY:
+    call @sa_wasm_mp_ensure(bobj, len)
+    body = load bobj+32 as i64
+    blen = load bobj+40 as i64
+    dst = ptr_add body, blen
+    memcpy dst, src, len
+    nlen = add blen, len
+    store bobj+40, nlen as i64
+    return
+@sa_wasm_mp_putc(bobj: i64, c: i64) -> void:
+L_ENTRY:
+    call @sa_wasm_mp_ensure(bobj, 1)
+    body = load bobj+32 as i64
+    blen = load bobj+40 as i64
+    call @sa_wasm_cz_putc(body, blen, c)
+    nlen = add blen, 1
+    store bobj+40, nlen as i64
+    return
+@sa_wasm_mp_append_esc(bobj: i64, src: i64, len: i64) -> void:
+L_ENTRY:
+    i = 0 as i64
+    jmp L_COND
+L_COND:
+    more = slt i, len
+    br more -> L_BODY, L_DONE
+L_BODY:
+    c = call @sa_wasm_cz_byte(src, i)
+    cr = eq c, 13
+    br cr -> L_NEXT, L_LF
+L_LF:
+    lf = eq c, 10
+    br lf -> L_NEXT, L_QUOTE
+L_QUOTE:
+    q = eq c, 34
+    br q -> L_ESC, L_BACK
+L_BACK:
+    bs = eq c, 92
+    br bs -> L_ESC, L_PUT
+L_ESC:
+    call @sa_wasm_mp_putc(bobj, 92)
+    jmp L_PUT
+L_PUT:
+    call @sa_wasm_mp_putc(bobj, c)
+    jmp L_NEXT
+L_NEXT:
+    i = add i, 1
+    jmp L_COND
+L_DONE:
+    return
+@sa_wasm_mp_builder(handle: i64) -> i64:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 103)
+    return obj
+@sa_std_multipart_builder_new(&out_handle: ptr) -> i32:
+L_ENTRY:
+    h = call @sa_wasm_thr_new(103, 64)
+    obj = call @sa_wasm_thr_check(h, 103)
+    bnd = alloc 64
+    memset bnd, 0, 64
+    prefix = &SA_WASM_MP_BND_PREFIX
+    memcpy bnd, prefix, 23
+    digits = alloc 32
+    memset digits, 0, 32
+    v = add h, 0
+    pos = 32 as i64
+    jmp L_DLOOP
+L_DLOOP:
+    d = rem v, 10
+    q = div v, 10
+    pos = sub pos, 1
+    ch = add d, 48
+    call @sa_wasm_cz_putc(digits, pos, ch)
+    done = eq q, 0
+    br done -> L_DCOPY, L_DNEXT
+L_DNEXT:
+    v = add q, 0
+    jmp L_DLOOP
+L_DCOPY:
+    dlen = sub 32, pos
+    dst = ptr_add bnd, 23
+    src = ptr_add digits, pos
+    memcpy dst, src, dlen
+    blen = add 23, dlen
+    store obj+16, bnd as i64
+    store obj+24, blen as i64
+    store out_handle+0, h as u64
+    return 0
+@sa_std_multipart_builder_free(^handle: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(handle, 103)
+    br_null obj -> L_TWO, L_HAVE
+L_HAVE:
+    call @sa_wasm_thr_clear(handle)
+    return 0
+L_TWO:
+    return 2
+@sa_wasm_mp_builder_open(handle: i64) -> i64:
+L_ENTRY:
+    obj = call @sa_wasm_mp_builder(handle)
+    br_null obj -> L_NO, L_HAVE
+L_HAVE:
+    fin = load obj+56 as i64
+    z = eq fin, 0
+    br z -> L_OPEN, L_FIN
+L_OPEN:
+    return obj
+L_FIN:
+    return -1
+L_NO:
+    return 0
+@sa_std_multipart_builder_add_field(handle: u64, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_mp_builder_open(handle)
+    z = eq obj, 0
+    br z -> L_TWO, L_FINCHK
+L_FINCHK:
+    neg = slt obj, 0
+    br neg -> L_ONE, L_APPEND
+L_APPEND:
+    dashes = &SA_WASM_MP_DASHES
+    call @sa_wasm_mp_append(obj, dashes, 2)
+    bnd = load obj+16 as i64
+    blen = load obj+24 as i64
+    call @sa_wasm_mp_append(obj, bnd, blen)
+    mid = &SA_WASM_MP_FIELD_MID
+    call @sa_wasm_mp_append(obj, mid, 40)
+    call @sa_wasm_mp_append_esc(obj, name, name_len)
+    sep = &SA_WASM_MP_HDR_SEP
+    call @sa_wasm_mp_append(obj, sep, 5)
+    call @sa_wasm_mp_append(obj, value, value_len)
+    crlf = &SA_WASM_MP_CRLF
+    call @sa_wasm_mp_append(obj, crlf, 2)
+    return 0
+L_TWO:
+    return 2
+L_ONE:
+    return 1
+@sa_std_multipart_builder_add_file(handle: u64, &name: ptr, name_len: u64, &filename: ptr, filename_len: u64, &content_type: ptr, content_type_len: u64, &data: ptr, data_len: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_mp_builder_open(handle)
+    z = eq obj, 0
+    br z -> L_TWO, L_FINCHK
+L_FINCHK:
+    neg = slt obj, 0
+    br neg -> L_ONE, L_APPEND
+L_APPEND:
+    dashes = &SA_WASM_MP_DASHES
+    call @sa_wasm_mp_append(obj, dashes, 2)
+    bnd = load obj+16 as i64
+    blen = load obj+24 as i64
+    call @sa_wasm_mp_append(obj, bnd, blen)
+    mid = &SA_WASM_MP_FIELD_MID
+    call @sa_wasm_mp_append(obj, mid, 40)
+    call @sa_wasm_mp_append_esc(obj, name, name_len)
+    mid1 = &SA_WASM_MP_FILE_MID1
+    call @sa_wasm_mp_append(obj, mid1, 13)
+    call @sa_wasm_mp_append_esc(obj, filename, filename_len)
+    mid2 = &SA_WASM_MP_FILE_MID2
+    call @sa_wasm_mp_append(obj, mid2, 17)
+    call @sa_wasm_mp_append(obj, content_type, content_type_len)
+    crlf = &SA_WASM_MP_CRLF
+    call @sa_wasm_mp_append(obj, crlf, 2)
+    call @sa_wasm_mp_append(obj, crlf, 2)
+    call @sa_wasm_mp_append(obj, data, data_len)
+    call @sa_wasm_mp_append(obj, crlf, 2)
+    return 0
+L_TWO:
+    return 2
+L_ONE:
+    return 1
+@sa_std_multipart_builder_boundary(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_mp_builder(handle)
+    br_null obj -> L_TWO, L_HAVE
+L_HAVE:
+    src = load obj+16 as i64
+    len = load obj+24 as i64
+    st = call @sa_wasm_mp_write_out(src, len, out, cap, out_len)
+    return st
+L_TWO:
+    return 2
+@sa_std_multipart_builder_content_type(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_mp_builder(handle)
+    br_null obj -> L_TWO, L_HAVE
+L_HAVE:
+    blen = load obj+24 as i64
+    total = add blen, 30
+    tmp = alloc total
+    prefix = &SA_WASM_MP_CT_PREFIX
+    memcpy tmp, prefix, 30
+    bnd = load obj+16 as i64
+    dst = ptr_add tmp, 30
+    memcpy dst, bnd, blen
+    st = call @sa_wasm_mp_write_out(tmp, total, out, cap, out_len)
+    return st
+L_TWO:
+    return 2
+@sa_std_multipart_builder_finish(handle: u64, &out_handle: ptr) -> i32:
+L_ENTRY:
+    store out_handle+0, 0 as u64
+    obj = call @sa_wasm_mp_builder(handle)
+    br_null obj -> L_TWO, L_HAVE
+L_HAVE:
+    fin = load obj+56 as i64
+    nz = ne fin, 0
+    br nz -> L_ONE, L_FINISH
+L_FINISH:
+    store obj+56, 1 as i64
+    dashes = &SA_WASM_MP_DASHES
+    call @sa_wasm_mp_append(obj, dashes, 2)
+    bnd = load obj+16 as i64
+    blen = load obj+24 as i64
+    call @sa_wasm_mp_append(obj, bnd, blen)
+    call @sa_wasm_mp_append(obj, dashes, 2)
+    crlf = &SA_WASM_MP_CRLF
+    call @sa_wasm_mp_append(obj, crlf, 2)
+    body = load obj+32 as i64
+    blen2 = load obj+40 as i64
+    h = call @sa_wasm_cz_buf_wrap(104, body, blen2)
+    store out_handle+0, h as u64
+    return 0
+L_TWO:
+    return 2
+L_ONE:
+    return 1
+@sa_std_multipart_buffer_data(buffer: u64) -> &ptr:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(buffer, 104)
+    br_null obj -> L_NULL, L_HAVE
+L_HAVE:
+    p = load obj+16 as i64
+    return p
+L_NULL:
+    return 0
+@sa_std_multipart_buffer_len(buffer: u64) -> u64:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(buffer, 104)
+    br_null obj -> L_ZERO, L_HAVE
+L_HAVE:
+    n = load obj+24 as i64
+    return n
+L_ZERO:
+    return 0
+@sa_std_multipart_buffer_free(^buffer: u64) -> i32:
+L_ENTRY:
+    obj = call @sa_wasm_thr_check(buffer, 104)
+    br_null obj -> L_TWO, L_HAVE
+L_HAVE:
+    call @sa_wasm_thr_clear(buffer)
+    return 0
+L_TWO:
+    return 2
 |}
 
 let thread_runtime_deps = function
@@ -2508,6 +4058,8 @@ let thread_runtime_deps = function
 let is_thread_helper name =
   String.length name >= 12 && String.sub name 0 12 = "sa_wasm_thr_"
   || String.length name >= 13 && String.sub name 0 13 = "sa_wasm_chan_"
+  || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_cz_"
+  || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_mp_"
 
 let inject_thread_runtime (m : module_) : module_ =
   let defined = defined_of m in
@@ -2566,8 +4118,8 @@ let inject_thread_runtime (m : module_) : module_ =
   else begin
     let rt = Lazy.force rt in
     if List.exists (fun s -> is_thread_helper s.fname) m.sigs
-       || List.exists (fun c -> c.cname = "SA_WASM_THR_STATE"
-                                || c.cname = "SA_WASM_CHAN_CLOSED_MSG")
+       || List.exists (fun c -> String.length c.cname >= 8
+                                && String.sub c.cname 0 8 = "SA_WASM_")
             m.consts
     then err "thread runtime name collision (sa_wasm_thr_/SA_WASM_ names)";
     let keep = ref wanted in
@@ -3704,10 +5256,10 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
     List.iter (fun sg ->
         Buffer.add_string payload
           (Printf.sprintf "extern %s capability=%s module=%s\n"
-             sg.fname (Cap_contract.mask_names (extern_cap_mask sg))
+             sg.fname (cap_mask_names (extern_cap_mask sg))
              (cap_module_name (extern_cap_mask sg)))) externs;
     Buffer.add_string payload
-      (Printf.sprintf "required=%s\n" (Cap_contract.mask_names required));
+      (Printf.sprintf "required=%s\n" (cap_mask_names required));
     section out 0 payload
   end;
   let payload = Buffer.create 256 in

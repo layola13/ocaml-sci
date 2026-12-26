@@ -47,11 +47,21 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 ## extern capability import
 
 - 只导入被 call 的 extern（按需登记）；capability mask 对齐 cap-dump，
-  编进 import module 名：`sa` / `sa_cap_fs` / `sa_cap_net` / `sa_cap_fs_net`。
-- 未授予 capability 实例化 LinkError 响亮失败；`sa.capability` custom section
-  列 extern 与 required 并集。
+  编进 import module 名：`sa` / `sa_cap_fs` / `sa_cap_net` / `sa_cap_fs_net`，
+  另 wasm 侧第三类 `cap_host`（bit 4，module 名后缀 `_cap_host` 可与 fs/net 组合）。
+- 归类（cluster 13，提案待 muse/bear 裁定）：`fd_*`/`sqlite3_*`/`dlopen`/`dlsym`/
+  `dlclose` → `cap_fs`；`signal`、`npm_*`、`sa_js_*` 及 JS-handle 精确名
+  （`ee_new`/`ee_on`/`ee_emit`/`ee_max_listeners`/`os_user_info`/`ui_username`/
+  `hash_new`/`hash_update`/`hash_digest`/`buf_length`）→ `cap_host`。
+  `cap_contract` 注解面仍只有 FS/NET，前端校验不变。
+- 未授予 capability 实例化 LinkError 响亮失败（glue 先 grant 检查响亮 throw）；
+  `sa.capability` custom section 列 extern 与 required 并集，module 名同步。
 - 线程面（`sa_task_*`/`sa_chan_*`/`sa_sync_*`/`sa_coop_*`/`pthread_*`/`sa_thr_*`，
   共 55 个）内建同步运行时随模块发射，不需 host；不假装并行（见限制）。
+- compress（gzip/zlib/raw stored deflate，brotli fmt=4 返回 8）与 multipart
+  （parse/builder/buffer 全面）内建运行时随模块发射，镜像 interp 语义
+  （builder boundary 为 `----sa-std-multipart-0-<handle>`，interp 含 pid，
+  boundary 不入可比数据）；签名不符的同名 extern 仍走 host import。
 
 ## shrink（默认全开，`emit_wasm_stage 0..4` 可分级）
 
@@ -62,8 +72,22 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 
 - sa_std 全量 287 个 .sa 逐个 build-wasm：ok 281，发射类缺口清零；
   残余 6 为前端 borrow verify（UseAfterMove，`check`/`build-asm` 同样拒绝，非 wasm 缺口）。
-- test_wasm 98/98（Node）；差分对拍 interp vs Node wasm 25 样本全一致
-  （23 输出/rc 逐字 + 2 双 trap）；Chrome for Testing 159 headless 真机探针每簇跑通。
+- 语料 @main 1936 程序：comparable（extern ⊆ `sa_print_bytes`）1898，
+  interp vs Node wasm stdout/rc 逐字对拍全 match；build-fail 6 全前端预期拒绝；
+  interp-timeout 4（http server 阻塞 ×2 + 有限慢跑误报 ×2）。
+- test_wasm 119/119（Node）；Chrome for Testing 159 headless 真机探针每簇跑通。
+
+## 残余真 host extern 定性（cluster 13，语料 16 个唯一 demo）
+
+| 类 | demo | extern | 定性 |
+|---|---|---|---|
+| cap_fs | 181 fd RAII / 182 mmap | `fd_open`/`fd_read`/`fd_close`（182 另 `mmap`/`munmap` 已内建匿名形，fd 形仍 host） | 真文件描述符，host 供给 |
+| cap_host | 183 signal | `signal` | 进程信号，host 供给 |
+| cap_fs | 185 dlopen | `dlopen`/`dlsym`/`dlclose` | 动态加载代码，host 供给 |
+| cap_fs | 186 sqlite | `sqlite3_prepare`/`sqlite3_step`/`sqlite3_finalize` | 数据库文件，host 供给 |
+| cap_net | 301 http client / 302 http server | `sa_http_client_*`（12）/ `sa_http_server_*`（13） | 真网络，host 供给（302 interp 阻塞等连接） |
+| cap_host | 496–501 npm os/path/util | `npm_totalmem`/`npm_parallelism`/`npm_isabs`/`npm_iseq`/`npm_ns_isabs`/`npm_ns_iseq` | JS host 运行时，host 供给 |
+| cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | JS 对象句柄，host 供给 |
 
 ## 已知限制（诚实留债）
 
