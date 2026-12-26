@@ -7,3 +7,8 @@
  (name obj_encode_test)
  (modules obj_encode_test)
  (libraries sci))
+
+(executable
+ (name test_wasm)
+ (modules test_wasm)
+ (libraries sci unix))
