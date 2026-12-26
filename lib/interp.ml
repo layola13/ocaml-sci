@@ -569,7 +569,14 @@ type interp = {
 let interp_max_bytes () =
   match Sys.getenv_opt "SA_INTERP_MAX_BYTES" with
   | Some v -> (try max 4096 (int_of_string v) with _ -> 268435456)
-  | None -> 268435456
+  | None ->
+      (* mirror the ASM build-time arena size when selected *)
+      (match Sys.getenv_opt "SA_HEAP_MB" with
+       | Some v ->
+           (match int_of_string_opt v with
+            | Some mb when mb >= 4 && mb <= 8192 -> mb * 1048576
+            | _ -> 268435456)
+       | None -> 268435456)
 
 let block_put it id bytes =
   let old =
@@ -7076,6 +7083,34 @@ let json_escape_str s =
   Buffer.add_char buf '"';
   Buffer.contents buf
 
+(* /proc/self/cmdline is NUL-separated with a trailing NUL.  Empty
+   arguments are real argv entries and must be preserved; only the
+   final separator's empty tail is dropped. *)
+let proc_self_args () =
+  let raw =
+    try
+      let fd = Unix.openfile "/proc/self/cmdline" [Unix.O_RDONLY] 0 in
+      let buf = Buffer.create 256 in
+      let chunk = Bytes.create 4096 in
+      let rec loop () =
+        let n = Unix.read fd chunk 0 4096 in
+        if n > 0 then begin
+          Buffer.add_substring buf (Bytes.sub_string chunk 0 n) 0 n;
+          loop ()
+        end
+      in
+      loop ();
+      Unix.close fd;
+      Buffer.contents buf
+    with _ -> ""
+  in
+  if raw = "" then []
+  else
+    let parts = String.split_on_char '\000' raw in
+    if raw.[String.length raw - 1] = '\000' then
+      (match List.rev parts with _ :: rest -> List.rev rest | [] -> [])
+    else parts
+
 let json_string_array parts =
   "[" ^ String.concat "," (List.map json_escape_str parts) ^ "]"
 
@@ -8363,25 +8398,44 @@ let aes_encrypt_block (w, nr) input =
   String.init 16 (fun i -> Char.chr s.(i))
 
 let ghash_mul x h =
-  let z = Bytes.make 16 '\000' in
-  let v = Bytes.of_string h in
-  for i = 0 to 127 do
-    if (Char.code x.[i / 8] lsr (7 - (i mod 8))) land 1 = 1 then
-      for j = 0 to 15 do
-        Bytes.set z j (Char.chr (Char.code (Bytes.get z j) lxor Char.code (Bytes.get v j)))
-      done;
-    let lsb = Char.code (Bytes.get v 15) land 1 in
-    for j = 15 downto 1 do
-      Bytes.set v j
-        (Char.chr
-           ((Char.code (Bytes.get v j) lsr 1)
-            lor ((Char.code (Bytes.get v (j - 1)) land 1) lsl 7)))
+  let get64 s off =
+    let r = ref 0L in
+    for i = 0 to 7 do
+      r := Int64.logor (Int64.shift_left !r 8)
+             (Int64.of_int (Char.code s.[off + i]))
     done;
-    Bytes.set v 0 (Char.chr (Char.code (Bytes.get v 0) lsr 1));
-    if lsb = 1 then
-      Bytes.set v 0 (Char.chr (Char.code (Bytes.get v 0) lxor 0xe1))
+    !r
+  in
+  let xhi = ref (get64 x 0) and xlo = ref (get64 x 8) in
+  let vhi = ref (get64 h 0) and vlo = ref (get64 h 8) in
+  let zhi = ref 0L and zlo = ref 0L in
+  for _ = 1 to 128 do
+    if Int64.shift_right_logical !xhi 63 <> 0L then begin
+      zhi := Int64.logxor !zhi !vhi;
+      zlo := Int64.logxor !zlo !vlo
+    end;
+    xhi := Int64.logor (Int64.shift_left !xhi 1)
+             (Int64.shift_right_logical !xlo 63);
+    xlo := Int64.shift_left !xlo 1;
+    let lsb = Int64.logand !vlo 1L in
+    vlo := Int64.logor (Int64.shift_right_logical !vlo 1)
+             (Int64.shift_left !vhi 63);
+    vhi := Int64.shift_right_logical !vhi 1;
+    if lsb <> 0L then
+      vhi := Int64.logxor !vhi 0xe100000000000000L
   done;
-  Bytes.to_string z
+  let out = Bytes.make 16 '\000' in
+  let put64 off v =
+    for i = 0 to 7 do
+      Bytes.set out (off + i)
+        (Char.chr
+           (Int64.to_int
+              (Int64.logand (Int64.shift_right_logical v (8 * (7 - i))) 0xffL)))
+    done
+  in
+  put64 0 !zhi;
+  put64 8 !zlo;
+  Bytes.to_string out
 
 let ghash h aad ct =
   let y = ref (String.make 16 '\000') in
@@ -8933,6 +8987,155 @@ let x25519 scalar u_bytes =
   let p_minus_2 = "\x7f" ^ String.make 30 '\xff' ^ "\xeb" in
   let zinv = bn_modexp !z2 p_minus_2 x25519_p in
   rev (bn_to_bytes (bn_mulmod !x2 zinv x25519_p) 32)
+
+(* ECDSA P-384 verification for sa_ecdsa_p384_verify*, generic bn
+   Jacobian arithmetic mirroring .Lq_verify_core semantics:
+   None = invalid public key, Some valid = outcome. *)
+let p384_of_hex h =
+  let n = String.length h / 2 in
+  let b = Bytes.create n in
+  let nib c =
+    if c >= '0' && c <= '9' then Char.code c - 48
+    else if c >= 'a' && c <= 'f' then Char.code c - 87
+    else Char.code c - 55
+  in
+  for i = 0 to n - 1 do
+    Bytes.set b i (Char.chr (nib h.[2 * i] * 16 + nib h.[2 * i + 1]))
+  done;
+  bn_resize (bn_of_bytes (Bytes.to_string b)) 13
+
+let p384_p = p384_of_hex
+  "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff"
+let p384_b = p384_of_hex
+  "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef"
+let p384_gx = p384_of_hex
+  "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7"
+let p384_gy = p384_of_hex
+  "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f"
+let p384_n = p384_of_hex
+  "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973"
+let p384_zero = bn_of_int 0 13
+let p384_one = bn_of_int 1 13
+
+let p384_ecdsa_verify pk_xy digest sig_rs =
+  let fmul a b = bn_mulmod a b p384_p in
+  let fadd a b = bn_addmod a b p384_p in
+  let fsub a b = bn_submod a b p384_p in
+  let qx = bn_resize (bn_of_bytes (String.sub pk_xy 0 48)) 13 in
+  let qy = bn_resize (bn_of_bytes (String.sub pk_xy 48 48)) 13 in
+  let rhs =
+    fadd (fsub (fmul (fmul qx qx) qx) (fadd (fadd qx qx) qx)) p384_b
+  in
+  if bn_cmp qx p384_p >= 0 || bn_cmp qy p384_p >= 0
+     || bn_cmp (fmul qy qy) rhs <> 0
+  then None
+  else begin
+    let r = bn_resize (bn_of_bytes (String.sub sig_rs 0 48)) 13 in
+    let s_ = bn_resize (bn_of_bytes (String.sub sig_rs 48 48)) 13 in
+    if bn_is_zero r || bn_cmp r p384_n >= 0 || bn_is_zero s_
+       || bn_cmp s_ p384_n >= 0
+    then Some false
+    else begin
+      let e0 = bn_resize (bn_of_bytes digest) 13 in
+      let e =
+        if bn_cmp e0 p384_n >= 0 then bn_submod e0 p384_n p384_n else e0
+      in
+      let n_minus_2 =
+        "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xc7\x63\x4d\x81\xf4\x37\x2d\xdf\x58\x1a\x0d\xb2\x48\xb0\xa7\x7a\xec\xec\x19\x6a\xcc\xc5\x29\x71"
+      in
+      let w = bn_modexp s_ n_minus_2 p384_n in
+      let u1 = bn_mulmod e w p384_n in
+      let u2 = bn_mulmod r w p384_n in
+      let double (x, y, z) =
+        if bn_is_zero z || bn_is_zero y then (p384_one, p384_one, p384_zero)
+        else begin
+          let delta = fmul z z in
+          let gamma = fmul y y in
+          let beta = fmul x gamma in
+          let alpha =
+            let t = fmul (fsub x delta) (fadd x delta) in
+            fadd (fadd t t) t
+          in
+          let beta4 = fadd (fadd beta beta) (fadd beta beta) in
+          let beta8 = fadd beta4 beta4 in
+          let x' = fsub (fmul alpha alpha) beta8 in
+          let z' =
+            let t = fadd y z in
+            fsub (fsub (fmul t t) gamma) delta
+          in
+          let gamma2 = fmul gamma gamma in
+          let gamma8 =
+            let g2 = fadd gamma2 gamma2 in
+            let g4 = fadd g2 g2 in
+            fadd g4 g4
+          in
+          let y' = fsub (fmul alpha (fsub beta4 x')) gamma8 in
+          (x', y', z')
+        end
+      in
+      let add_pt (x1, y1, z1) (x2, y2, z2) =
+        if bn_is_zero z1 then (x2, y2, z2)
+        else if bn_is_zero z2 then (x1, y1, z1)
+        else begin
+          let z1z1 = fmul z1 z1 in
+          let z2z2 = fmul z2 z2 in
+          let u1_ = fmul x1 z2z2 in
+          let u2_ = fmul x2 z1z1 in
+          let s1 = fmul (fmul y1 z2) z2z2 in
+          let s2 = fmul (fmul y2 z1) z1z1 in
+          let h = fsub u2_ u1_ in
+          if bn_is_zero h then
+            if bn_cmp s1 s2 = 0 then double (x1, y1, z1)
+            else (p384_one, p384_one, p384_zero)
+          else begin
+            let r0 = fsub s2 s1 in
+            let rr = fadd r0 r0 in
+            let h2 = fadd h h in
+            let i_ = fmul h2 h2 in
+            let j = fmul h i_ in
+            let v = fmul u1_ i_ in
+            let x3 = fsub (fsub (fmul rr rr) j) (fadd v v) in
+            let s1j = fmul s1 j in
+            let y3 =
+              fsub (fmul rr (fsub v x3)) (fadd s1j s1j)
+            in
+            let zsum = fadd z1 z2 in
+            let z3 =
+              fmul (fsub (fsub (fmul zsum zsum) z1z1) z2z2) h
+            in
+            (x3, y3, z3)
+          end
+        end
+      in
+      let mul_pt scalar pt =
+        let result = ref (p384_one, p384_one, p384_zero) in
+        for i = 383 downto 0 do
+          result := double !result;
+          if (scalar.(i / 30) lsr (i mod 30)) land 1 = 1
+          then result := add_pt !result pt
+        done;
+        !result
+      in
+      let pt =
+        add_pt
+          (mul_pt u1 (p384_gx, p384_gy, p384_one))
+          (mul_pt u2 (qx, qy, p384_one))
+      in
+      match pt with
+      | (_, _, z) when bn_is_zero z -> Some false
+      | (x, _, z) ->
+          let p_minus_2 =
+            "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xfd"
+          in
+          let zinv = bn_modexp z p_minus_2 p384_p in
+          let x_aff = fmul x (fmul zinv zinv) in
+          let v =
+            if bn_cmp x_aff p384_n >= 0
+            then bn_submod x_aff p384_n p384_n else x_aff
+          in
+          Some (bn_cmp v r = 0)
+    end
+  end
 
 let tls_hmac hash block key msg =
   let key = if String.length key > block then hash key else key in
@@ -13692,7 +13895,7 @@ and exec_body it fsig args =
     if trace then
       Printf.eprintf "[trace] %s: %d: %s\n%!" fsig.fname !pc inst.raw_text;
     (match inst.body with
-     | Alloc { dst; size; stack; arena = _ } ->
+     | Alloc { dst; size; stack; nozero; _ } ->
          let n64 = to_int64 (eval_value it frame size) in
          if Int64.compare n64 0L < 0 || Int64.compare n64 0x40000000L > 0 then
            raise (Panic_exn (107, "allocation size out of range"));
@@ -13716,7 +13919,10 @@ and exec_body it fsig args =
            | None ->
                let id = !(it.next_block) in
                incr it.next_block;
-               block_put it id (Bytes.make n '\000');
+               (* nozero: poison fill so a frontend that reads
+                  before storing full coverage fails loudly in
+                  interp instead of only on ASM freelist reuse *)
+               block_put it id (Bytes.make n (if nozero && not stack then '\165' else '\000'));
                if stack then Hashtbl.replace stack_blocks dst id;
                id
          in
@@ -15217,6 +15423,38 @@ and call_builtin it name args =
            done;
            if !found < 0 then VInt (Int64.of_int cnt)
            else VInt (Int64.of_int !found)
+         end
+       with _ -> VInt (to_int64 (need 1)))
+  | "sa_mchr_u8" ->
+      (try
+         let len = Int64.to_int (to_int64 (need 1)) in
+         if len <= 0 || to_int64 (need 0) = 0L then VInt (Int64.of_int (max len 0))
+         else begin
+           let data = bytes_of_ptr it (need 0) len in
+           let b = Char.chr (Int64.to_int (Int64.logand (to_int64 (need 2)) 0xFFL)) in
+           let idx = ref len in
+           for i = 0 to len - 1 do
+             if !idx = len && data.[i] = b then idx := i
+           done;
+           VInt (Int64.of_int !idx)
+         end
+       with _ -> VInt (to_int64 (need 1)))
+  | "sa_mscan_u8" ->
+      (try
+         let len = Int64.to_int (to_int64 (need 1)) in
+         let slen = Int64.to_int (to_int64 (need 3)) in
+         if len <= 0 || slen <= 0 || to_int64 (need 0) = 0L || to_int64 (need 2) = 0L
+         then VInt (Int64.of_int (max len 0))
+         else begin
+           let data = bytes_of_ptr it (need 0) len in
+           let set = bytes_of_ptr it (need 2) slen in
+           let tbl = Array.make 256 false in
+           String.iter (fun c -> tbl.(Char.code c) <- true) set;
+           let idx = ref len in
+           for i = 0 to len - 1 do
+             if !idx = len && tbl.(Char.code data.[i]) then idx := i
+           done;
+           VInt (Int64.of_int !idx)
          end
        with _ -> VInt (to_int64 (need 1)))
   | "sa_esc_html" ->
@@ -19658,7 +19896,7 @@ and call_builtin it name args =
             bytes_of_ptr it (need 0) len
       in
       let (outv, capv, lenv) =
-        if name = "sa_fmt_bool_into" || name = "sa_fmt_bytes_into" ||
+        if name = "sa_fmt_bool_into" ||
            name = "sa_fmt_f64_shortest_into" then
           (need 1, need 2, need 3)
         else (need 2, need 3, need 4)
@@ -19991,7 +20229,8 @@ and call_builtin it name args =
          stdio/cwd; cfg 64B: stdin/stdout/stderr i32 at 0/4/8
          (-1 inherit, -2 /dev/null, -3 close, >=0 dup2 source),
          flags u32 at 12 (1 setsid, 2 keep SIGPIPE disposition,
-         4 close_fds, 8 PATH search; default resets SIGPIPE
+         4 close_fds, 8 PATH search, 16 exec_fail_127,
+         close i32 table at 40/48, reserved 36/56 zero; default resets SIGPIPE
          like spawn), cwd ptr at 16,
          cwd_len u64 at 24, pgid i32 at 32 (0 none, -1 own pid,
          >0 group).  Exec/setup failure returns -errno via an
@@ -20025,13 +20264,35 @@ and call_builtin it name args =
         else None
       in
       let pgid = if has_cfg then Int64.to_int (cfg_off 32 I32) else 0 in
+      let reserved_bad =
+        has_cfg && (cfg_off 36 U32 <> 0L || cfg_off 56 U64 <> 0L) in
+      let close_len =
+        if has_cfg then Int64.to_int (cfg_off 48 U64) else 0 in
+      let close_ptr_v =
+        if has_cfg then
+          (match decode_ptr it cfg_v with
+           | Some (b, o) -> mem_load it (VPtr (b, Int64.add o 40L)) Ptr
+           | None -> null_ptr)
+        else null_ptr in
+      let close_fds =
+        if close_len > 0 && close_len <= 65536
+           && to_int64 close_ptr_v <> 0L then
+          List.init close_len (fun i ->
+            match decode_ptr it close_ptr_v with
+            | Some (b, o) ->
+                Int64.to_int (to_int64 (mem_load it
+                  (VPtr (b, Int64.add o (Int64.of_int (i * 4)))) I32))
+            | None -> -1)
+        else [] in
       let bad_stdio = Array.exists (fun f -> f < -3) stdio in
       if path = "" || argv_len <= 0 || bad_stdio
-         || flags land (lnot 15) <> 0
+         || flags land (lnot 31) <> 0
+         || reserved_bad
+         || close_len < 0 || close_len > 65536
+         || (close_len > 0 && to_int64 close_ptr_v = 0L)
          || (flags land 8 <> 0 && String.length path > 1024)
          || (flags land 1 <> 0 && pgid <> 0)
          || (has_cfg && cfg_off 16 Ptr = 0L && cfg_off 24 U64 <> 0L)
-         || (match cwd with Some "" -> true | _ -> false)
       then begin last_errno_state := 22L; VInt (-22L) end
       else begin
         let argv = proc_parse_argv it (need 2) argv_len in
@@ -20064,10 +20325,10 @@ and call_builtin it name args =
           end
         in
         let total =
-          List.fold_left (fun a x -> a + String.length x + 1)
-            (String.length path + 1
-             + (match cwd with Some c -> String.length c + 1 | None -> 0))
-            (argv @ envp)
+          List.fold_left (fun a x -> a + String.length x)
+            (String.length path
+             + (match cwd with Some c -> String.length c | None -> 0))
+            (argv @ (if to_int64 (need 4) = 0L then [] else envp))
         in
         if total > 1048576 then begin
           last_errno_state := 7L; VInt (-7L)
@@ -20079,38 +20340,50 @@ and call_builtin it name args =
              flush_all ();
              match Unix.fork () with
              | 0 ->
+                 let bit16 = flags land 16 <> 0 in
+                 let prerr () =
+                   (try ignore (Unix.write Unix.stderr
+                      (Bytes.of_string "sa_unix_spawn: exec failed\n") 0 27)
+                    with _ -> ());
+                   Unix._exit 127 in
                  (try
                     Unix.close xerr_r;
-                    if flags land 1 <> 0 then ignore (Unix.setsid ())
-                    else if pgid <> 0 then begin
-                      let r = unix_setpgid 0 (if pgid < 0 then 0 else pgid) in
-                      if r < 0 then
-                        raise (Unix.Unix_error
-                                 ((match -r with
-                                   | 1 -> Unix.EPERM | 3 -> Unix.ESRCH
-                                   | 13 -> Unix.EACCES
-                                   | 22 -> Unix.EINVAL | _ -> Unix.EIO),
-                                  "spawn", ""))
-                    end;
-                    (match cwd with Some c -> Unix.chdir c | None -> ());
+                    if bit16 then Unix.close xerr_w;
                     let targets =
                       [| Unix.stdin; Unix.stdout; Unix.stderr |] in
-                    (* pre-dup all sources >= 10 first so 0/1 swaps
-                       read the original fds *)
-                    let temps =
-                      Array.map
-                        (fun src ->
-                           if src >= 0 then begin
-                             let tmp = unix_dup_min_c src 10 in
-                             if tmp < 0 then
-                               raise (Unix.Unix_error
-                                        (Unix.EBADF, "spawn", ""));
-                             tmp
-                           end else -1)
-                        stdio
-                    in
+                    let temps = Array.make 3 (-1) in
+                    let predup_failed = ref false in
                     Array.iteri
                       (fun i src ->
+                         if src >= 0 then begin
+                           let tmp = unix_dup_min_c src 10 in
+                           if tmp < 0 then predup_failed := true
+                           else temps.(i) <- tmp
+                         end)
+                      stdio;
+                    if !predup_failed then begin
+                      if not bit16 then
+                        raise (Unix.Unix_error (Unix.EBADF, "spawn", ""));
+                      (* establish child stderr first (spec section 10) *)
+                      (match stdio.(2) with
+                       | -1 -> ()
+                       | -3 -> (try Unix.close Unix.stderr with _ -> ())
+                       | -2 ->
+                           (try
+                              let fd = Unix.openfile "/dev/null"
+                                  [Unix.O_WRONLY] 0 in
+                              Unix.dup2 fd Unix.stderr;
+                              if (Obj.magic fd : int) > 2 then Unix.close fd
+                            with _ -> Unix._exit 127)
+                       | _ ->
+                           if temps.(2) < 0 then Unix._exit 127
+                           else (try Unix.dup2 (Obj.magic temps.(2)) Unix.stderr
+                                 with _ -> Unix._exit 127));
+                      prerr ()
+                    end;
+                    List.iter
+                      (fun i ->
+                         let src = stdio.(i) in
                          if src = -3 then Unix.close targets.(i)
                          else if src = -2 then begin
                            let fd =
@@ -20123,7 +20396,26 @@ and call_builtin it name args =
                            Unix.dup2 (Obj.magic temps.(i)) targets.(i);
                            Unix.close (Obj.magic temps.(i))
                          end)
-                      stdio;
+                      [2; 0; 1];
+                    List.iter
+                      (fun fd ->
+                         if fd > 2
+                            && fd <> (Obj.magic xerr_r : int)
+                            && fd <> (Obj.magic xerr_w : int) then
+                           (try Unix.close (Obj.magic fd) with _ -> ()))
+                      close_fds;
+                    if flags land 1 <> 0 then ignore (Unix.setsid ())
+                    else if pgid <> 0 then begin
+                      let r = unix_setpgid 0 (if pgid < 0 then 0 else pgid) in
+                      if r < 0 then
+                        raise (Unix.Unix_error
+                                 ((match -r with
+                                   | 1 -> Unix.EPERM | 3 -> Unix.ESRCH
+                                   | 13 -> Unix.EACCES
+                                   | 22 -> Unix.EINVAL | _ -> Unix.EIO),
+                                  "spawn", ""))
+                    end;
+                    (match cwd with Some c -> Unix.chdir c | None -> ());
                     if flags land 4 <> 0 then
                       unix_close_fds_c (Obj.magic xerr_w);
                     if flags land 2 = 0 then
@@ -20150,20 +20442,26 @@ and call_builtin it name args =
                     in
                     try_exec candidates
                   with Unix.Unix_error (code, _, _) ->
-                    (try
-                       let buf = Bytes.create 4 in
-                       Bytes.set_int32_le buf 0
-                         (Int32.of_int (errno_of_unix_error code));
-                       ignore (Unix.write xerr_w buf 0 4)
-                     with _ -> ());
-                    Unix._exit 127
+                    if bit16 then prerr ()
+                    else begin
+                      (try
+                         let buf = Bytes.create 4 in
+                         Bytes.set_int32_le buf 0
+                           (Int32.of_int (errno_of_unix_error code));
+                         ignore (Unix.write xerr_w buf 0 4)
+                       with _ -> ());
+                      Unix._exit 127
+                    end
                   | _ ->
-                    (try
-                       let buf = Bytes.create 4 in
-                       Bytes.set_int32_le buf 0 5l;
-                       ignore (Unix.write xerr_w buf 0 4)
-                     with _ -> ());
-                    Unix._exit 127)
+                    if bit16 then prerr ()
+                    else begin
+                      (try
+                         let buf = Bytes.create 4 in
+                         Bytes.set_int32_le buf 0 5l;
+                         ignore (Unix.write xerr_w buf 0 4)
+                       with _ -> ());
+                      Unix._exit 127
+                    end)
              | pid ->
                  Unix.close xerr_w;
                  let buf = Bytes.create 4 in
@@ -26983,6 +27281,13 @@ and call_builtin it name args =
               | None -> ());
              Hashtbl.remove it.thread_results raw_i;
              VInt 0L)
+  | "sa_heap_mark" ->
+      (* hark sla-size phase 3: ASM returns the bump cursor and
+         sa_heap_release rewinds it; the interpreter has no bump
+         arena to rewind (host GC reclaims), so mark/release are
+         an explicit no-op pair. *)
+      VInt 0L
+  | "sa_heap_release" -> VInt 0L
   | "sa_time_instant_ns" -> VInt (monotonic_ns ())
   | "sa_time_cpu_ns" ->
       (* CLOCK_PROCESS_CPUTIME_ID equivalent for Sys.time *)
@@ -27155,45 +27460,9 @@ and call_builtin it name args =
        | Some v -> env_descriptor it v
        | None -> VInt 0L)
   | "sa_env_args_json" ->
-      let raw =
-        try
-          let fd = Unix.openfile "/proc/self/cmdline" [Unix.O_RDONLY] 0 in
-          let buf = Buffer.create 256 in
-          let chunk = Bytes.create 4096 in
-          let rec loop () =
-            let n = Unix.read fd chunk 0 4096 in
-            if n > 0 then begin
-              Buffer.add_substring buf (Bytes.sub_string chunk 0 n) 0 n;
-              loop ()
-            end
-          in
-          loop ();
-          Unix.close fd;
-          Buffer.contents buf
-        with _ -> ""
-      in
-      let args = List.filter (fun x -> x <> "") (String.split_on_char '\000' raw) in
-      env_descriptor it (json_string_array args)
+      env_descriptor it (json_string_array (proc_self_args ()))
   | "sa_env_argc" ->
-      let raw =
-        try
-          let fd = Unix.openfile "/proc/self/cmdline" [Unix.O_RDONLY] 0 in
-          let buf = Buffer.create 256 in
-          let chunk = Bytes.create 4096 in
-          let rec loop () =
-            let n = Unix.read fd chunk 0 4096 in
-            if n > 0 then begin
-              Buffer.add_substring buf (Bytes.sub_string chunk 0 n) 0 n;
-              loop ()
-            end
-          in
-          loop ();
-          Unix.close fd;
-          Buffer.contents buf
-        with _ -> ""
-      in
-      let args = List.filter (fun x -> x <> "") (String.split_on_char '\000' raw) in
-      VInt (Int64.of_int (List.length args))
+      VInt (Int64.of_int (List.length (proc_self_args ())))
   | "sa_env_vars_json" ->
       let base =
         List.filter_map
@@ -28288,6 +28557,41 @@ and call_builtin it name args =
                   VInt 0L)
            with _ -> VInt 1L)
       end
+  | "sa_ecdsa_p384_verify" | "sa_ecdsa_p384_verify_prehashed" ->
+      let prehashed = name = "sa_ecdsa_p384_verify_prehashed" in
+      let out_idx = if prehashed then 3 else 4 in
+      if to_int64 (need out_idx) = 0L then VInt 1L
+      else begin
+        mem_store it (need out_idx) U32 (VInt 0L);
+        let mlen = if prehashed then 48 else Int64.to_int (to_int64 (need 2)) in
+        let sig_idx = if prehashed then 2 else 3 in
+        if to_int64 (need 0) = 0L || to_int64 (need sig_idx) = 0L
+           || mlen < 0 || (mlen > 0 && to_int64 (need 1) = 0L)
+        then VInt 1L
+        else
+          (try
+             let pk = bytes_of_ptr it (need 0) 96 in
+             let msg = bytes_of_ptr it (need 1) mlen in
+             let sig_rs = bytes_of_ptr it (need sig_idx) 96 in
+             let digest = if prehashed then msg else sha384_digest msg in
+             (match p384_ecdsa_verify pk digest sig_rs with
+              | None -> VInt 1L
+              | Some valid ->
+                  if valid then mem_store it (need out_idx) U32 (VInt 1L);
+                  VInt 0L)
+           with _ -> VInt 1L)
+      end
+  | "sa_x25519" ->
+      if to_int64 (need 0) = 0L || to_int64 (need 1) = 0L
+         || to_int64 (need 2) = 0L
+      then VInt 1L
+      else
+        (try
+           let scalar = bytes_of_ptr it (need 0) 32 in
+           let u = bytes_of_ptr it (need 1) 32 in
+           write_bytes it (need 2) (x25519 scalar u);
+           VInt 0L
+         with _ -> VInt 1L)
   | "sa_ecdsa_p256_sign" ->
       let mlen = Int64.to_int (to_int64 (need 2)) in
       if to_int64 (need 0) = 0L || to_int64 (need 3) = 0L || mlen < 0

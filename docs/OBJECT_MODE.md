@@ -40,7 +40,7 @@ builtin 发射实现。声明了非 builtin extern 也不会生成 exit-99
 
 1. **`--object` 只出函数和只读常量**：无前奏、无 `_start`、无
    exit-99 桩、无 `.data`/`.bss`。声明过的 extern 留未定义符号。
-   `alloc`/`arena_alloc`/释放走未定义的 `sa_heap_alloc` /
+   `alloc`/`arena_alloc`（含 `_nozero` 形，前端证明存满才可用）/释放走未定义的 `sa_heap_alloc` / `sa_heap_alloc_nozero` /
    `sa_heap_free` / `sa_oom_die`，由运行时对象提供真符号
    （不响亮拒绝，堆助手成真符号）。
 2. **运行时模式出全局符号**：builtin 实现、运行时状态
@@ -49,13 +49,20 @@ builtin 发射实现。声明了非 builtin extern 也不会生成 exit-99
    含 main 的单元不必是运行时那份。`.L*` 内部助手仍是运行时
    本地符号。动态链接的运行时加 `--link=dynamic`（dlopen 家族
    照旧）；`--object` 只支持静态，动态直接报错。
-3. **调用名与定义名对齐**：调用点是裸名（`call ocaml_alloc`），
-   定义标签是 `sa_f_ocaml_alloc`。对象模式下定义单元同时导出
-   裸名别名（`.globl ocaml_alloc` + `.set ocaml_alloc,
-   sa_f_ocaml_alloc`，同址），调用方与 vtable 槽（写 `sa_f_`）
-   都不用改。裸名即导出名：勿与 libc 同名（`main`/`malloc`…）
-   除非有意截获。同一单元内 `foo` 与 `sa_f_foo` 并存会别名
-   碰撞，发射期直接报错点名。
+3. **调用名与定义名对齐（双别名契约，muse 78808）**：跨单元 SA
+   函数在调用单元用无冒号 `@export helper(x: i64) -> i64` 声明，
+   调用点与 vtable 槽都写定义标签 `sa_f_helper`；`@extern` 只留
+   builtin 与真外来 C 符号，调用点写裸名。普通定义只导出
+   `sa_f_<name>`，不再补裸名别名（`.set` 双别名已删，省
+   symtab/strtab）；只有带体 `@export` 与 `@ffi_wrapper` 定义（有意 C 可见/C 入口）保留
+   裸名别名逃生口，对象模式输出尾注 `# bare-name aliases: N`
+   计数。整程序模式下未定义的无冒号 `@export` 声明生成
+   `sa_f_<name>` exit-99 响亮桩。混链注意：旧前端把跨单元声明
+   写成 `@extern` 的单元（裸名引用）与新定义单元链接会
+   undefined 裸名响亮失败，前端须先把跨单元声明翻成无冒号
+   `@export`（二期分类清单），全单元同后端版本重编。带体
+   `@export` 的裸名勿与 libc 同名（`main`/`malloc`…）除非有意
+   截获；其别名与另一定义标签碰撞时发射期报错点名。
 4. **代码指针校验**：整程序模式保留
    `sa_task_spawn`/`sa_task_spawn_supervised` 的
    `[sa_text_begin, sa_text_end]` 范围校验（字节不变）；运行时
@@ -256,3 +263,20 @@ runtime → 编冒烟入口（str_util+json 的 fn main）→ 普通
 0。注意弱副本不做 COMDAT 去重：每份闭包副本的 .text
 都进二进制，整机体积远大于单闭包程序；去重（函数级
 group section）是后续体积工作，不在本线。
+## 出口链一致性（2026-12-21 二进制审计）
+
+后端只产 .s/.o，不调 ld、不 strip；最终链接在打包脚本。
+三条路的加固分工：
+
+- GNU-stack note：object/runtime/whole（含 whole 静态）
+  发射层无条件发，plain ld 即得 PT_GNU_STACK RW。此前
+  whole 静态漏发，sqrequest 链出 RWE 可执行栈，已补。
+- RELRO/BuildID 是链接参数：打包 ld 加
+  `-z relro -z now --build-id=sha1`。object/runtime 的
+  vtable 在 .data.rel.ro，RELRO 段由此成形；whole 静态
+  vtable 在 .rodata（绝对地址、无重定位需求），本就只读。
+- PIE：whole dynamic 路现成（ld -pie + libc）；静态
+  EXEC 无 ASLR，static-pie 自重定位未做，单独立项。
+- strip 与源码路径抹除在打包/前端：符号表 strip 回收，
+  路径字符串是 SA 常量，后端改写等于改语义，前端做
+  路径映射。

@@ -19,8 +19,11 @@ open Sa_types
 
 let is_ffi_wrapper s = s.fkind = Ffi_wrapper
 let is_extern s = s.fkind = External
+let is_export_decl s = s.fkind = Exported_decl
 let is_test s = s.fkind = Test_func
-let has_body s = s.fkind <> External
+(* bodiless declarations: @extern (bare) and colon-less @export
+   (cross-unit, sa_f_ references) *)
+let has_body s = s.fkind <> External && s.fkind <> Exported_decl
 
 let write_header s =
   let b = Buffer.create 64 in
@@ -64,7 +67,7 @@ let write_header s =
      | None -> Buffer.add_string b (prim_type_name s.return_ty));
     if s.return_fallible then Buffer.add_char b '!'
   end;
-  if s.fkind <> External then Buffer.add_char b ':';
+  if has_body s then Buffer.add_char b ':';
   Buffer.contents b
 
 type value =
@@ -216,7 +219,7 @@ let op_is_conversion = function
   | _ -> false
 
 type body =
-  | Alloc of { dst : string; size : value; stack : bool; arena : bool }
+  | Alloc of { dst : string; size : value; stack : bool; arena : bool; nozero : bool }
   | Load of { dst : string; base : string; offset : int64; ty : prim_type; is_take : bool }
   | Store of { base : string; offset : int64; value : value; ty : prim_type option; move : bool }
   | Atomic_load of { dst : string; base : string; offset : int64; ty : prim_type; ordering : atomic_ordering }
@@ -259,9 +262,9 @@ type body =
 
 let kind_tag (b : body) : inst_kind_tag =
   match b with
-  | Alloc { arena = true; dst = _; size = _; stack = _ } -> Arena_alloc
-  | Alloc { stack = false; dst = _; size = _; arena = _ } -> Alloc
-  | Alloc { stack = true; dst = _; size = _; arena = _ } -> Stack_alloc
+  | Alloc { arena = true; _ } -> Arena_alloc
+  | Alloc { stack = false; _ } -> Alloc
+  | Alloc { stack = true; _ } -> Stack_alloc
   | Load { is_take = false; dst = _; base = _; offset = _; ty = _ } -> Load
   | Load { is_take = true; dst = _; base = _; offset = _; ty = _ } -> Take
   | Store _ -> Store
@@ -368,7 +371,7 @@ let find_const m name =
   Hashtbl.find_opt consts name
 
 let func_range m s =
-  if s.fkind = External then (s.entry, s.entry)
+  if not (has_body s) then (s.entry, s.entry)
   else begin
     let (_, _, entries) = module_indexes m in
     (* first entry strictly greater than s.entry (upper bound) *)

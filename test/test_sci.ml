@@ -3055,6 +3055,7 @@ let edimp_src = "@const SPKI = hex:\\x30\\x2a\\x30\\x05\\x06\\x03\\x2b\\x65\\x70
 let p256_src = "@const UNCOMP = hex:\\x30\\x59\\x30\\x13\\x06\\x07\\x2a\\x86\\x48\\xce\\x3d\\x02\\x01\\x06\\x08\\x2a\\x86\\x48\\xce\\x3d\\x03\\x01\\x07\\x03\\x42\\x00\\x04\\x6b\\x17\\xd1\\xf2\\xe1\\x2c\\x42\\x47\\xf8\\xbc\\xe6\\xe5\\x63\\xa4\\x40\\xf2\\x77\\x03\\x7d\\x81\\x2d\\xeb\\x33\\xa0\\xf4\\xa1\\x39\\x45\\xd8\\x98\\xc2\\x96\\x4f\\xe3\\x42\\xe2\\xfe\\x1a\\x7f\\x9b\\x8e\\xe7\\xeb\\x4a\\x7c\\x0f\\x9e\\x16\\x2b\\xce\\x33\\x57\\x6b\\x31\\x5e\\xce\\xcb\\xb6\\x40\\x68\\x37\\xbf\\x51\\xf5\n@const COMP = hex:\\x30\\x39\\x30\\x13\\x06\\x07\\x2a\\x86\\x48\\xce\\x3d\\x02\\x01\\x06\\x08\\x2a\\x86\\x48\\xce\\x3d\\x03\\x01\\x07\\x03\\x22\\x00\\x03\\x6b\\x17\\xd1\\xf2\\xe1\\x2c\\x42\\x47\\xf8\\xbc\\xe6\\xe5\\x63\\xa4\\x40\\xf2\\x77\\x03\\x7d\\x81\\x2d\\xeb\\x33\\xa0\\xf4\\xa1\\x39\\x45\\xd8\\x98\\xc2\\x96\n@const COMPEVEN = hex:\\x30\\x39\\x30\\x13\\x06\\x07\\x2a\\x86\\x48\\xce\\x3d\\x02\\x01\\x06\\x08\\x2a\\x86\\x48\\xce\\x3d\\x03\\x01\\x07\\x03\\x22\\x00\\x02\\x6b\\x17\\xd1\\xf2\\xe1\\x2c\\x42\\x47\\xf8\\xbc\\xe6\\xe5\\x63\\xa4\\x40\\xf2\\x77\\x03\\x7d\\x81\\x2d\\xeb\\x33\\xa0\\xf4\\xa1\\x39\\x45\\xd8\\x98\\xc2\\x96\n@const BADPT = hex:\\x30\\x59\\x30\\x13\\x06\\x07\\x2a\\x86\\x48\\xce\\x3d\\x02\\x01\\x06\\x08\\x2a\\x86\\x48\\xce\\x3d\\x03\\x01\\x07\\x03\\x42\\x00\\x04\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\n@const BADCURVE = hex:\\x30\\x56\\x30\\x10\\x06\\x07\\x2a\\x86\\x48\\xce\\x3d\\x02\\x01\\x06\\x05\\x2b\\x81\\x04\\x00\\x22\\x03\\x42\\x00\\x04\\x6b\\x17\\xd1\\xf2\\xe1\\x2c\\x42\\x47\\xf8\\xbc\\xe6\\xe5\\x63\\xa4\\x40\\xf2\\x77\\x03\\x7d\\x81\\x2d\\xeb\\x33\\xa0\\xf4\\xa1\\x39\\x45\\xd8\\x98\\xc2\\x96\\x4f\\xe3\\x42\\xe2\\xfe\\x1a\\x7f\\x9b\\x8e\\xe7\\xeb\\x4a\\x7c\\x0f\\x9e\\x16\\x2b\\xce\\x33\\x57\\x6b\\x31\\x5e\\xce\\xcb\\xb6\\x40\\x68\\x37\\xbf\\x51\\xf5\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_ecdsa_p256_public_key_from_spki(&der: ptr, der_len: u64, &out_xy: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@chkb(&p: ptr, idx: i64, want: i64) -> i64:\nL_ENTRY:\n    q = add p, idx\n    v = load q+0 as u8\n    !q\n    c = call @chk(v, want)\n    !v\n    return c\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    out = alloc 64\n    r = call @sa_ecdsa_p256_public_key_from_spki(&UNCOMP, 91, &out)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 107)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 31, 150)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 32, 79)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 63, 245)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p256_public_key_from_spki(&COMP, 59, &out)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 107)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 32, 79)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 63, 245)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p256_public_key_from_spki(&COMPEVEN, 59, &out)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 63, 10)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p256_public_key_from_spki(&BADPT, 91, &out)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p256_public_key_from_spki(&BADCURVE, 88, &out)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !out\n    done = eq cnt, 13\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let ecverify_src = "@const PK = hex:\\x60\\xfe\\xd4\\xba\\x25\\x5a\\x9d\\x31\\xc9\\x61\\xeb\\x74\\xc6\\x35\\x6d\\x68\\xc0\\x49\\xb8\\x92\\x3b\\x61\\xfa\\x6c\\xe6\\x69\\x62\\x2e\\x60\\xf2\\x9f\\xb6\\x79\\x03\\xfe\\x10\\x08\\xb8\\xbc\\x99\\xa4\\x1a\\xe9\\xe9\\x56\\x28\\xbc\\x64\\xf2\\xf1\\xb2\\x0c\\x2d\\x7e\\x9f\\x51\\x77\\xa3\\xc2\\x94\\xd4\\x46\\x22\\x99\n@const SIG = hex:\\xef\\xd4\\x8b\\x2a\\xac\\xb6\\xa8\\xfd\\x11\\x40\\xdd\\x9c\\xd4\\x5e\\x81\\xd6\\x9d\\x2c\\x87\\x7b\\x56\\xaa\\xf9\\x91\\xc3\\x4d\\x0e\\xa8\\x4e\\xaf\\x37\\x16\\xf7\\xcb\\x1c\\x94\\x2d\\x65\\x7c\\x41\\xd4\\x36\\xc7\\xa1\\xb6\\xe2\\x9f\\x65\\xf3\\xe9\\x00\\xdb\\xb9\\xaf\\xf4\\x06\\x4d\\xc4\\xab\\x2f\\x84\\x3a\\xcd\\xa8\n@const DIGEST = hex:\\xaf\\x2b\\xdb\\xe1\\xaa\\x9b\\x6e\\xc1\\xe2\\xad\\xe1\\xd6\\x94\\xf4\\x1f\\xc7\\x1a\\x83\\x1d\\x02\\x68\\xe9\\x89\\x15\\x62\\x11\\x3d\\x8a\\x62\\xad\\xd1\\xbf\n@const BADPK = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\n@const ZSIG = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n@const MSG = utf8:\"sample\"\n@const BADMSG = utf8:\"Sample\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32\n@extern sa_ecdsa_p256_verify_prehashed(&pk: ptr, &digest: ptr, &sig: ptr, &out_valid: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    valid = alloc 8\n    r = call @sa_ecdsa_p256_verify(&PK, &MSG, 6, &SIG, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p256_verify(&PK, &BADMSG, 6, &SIG, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p256_verify_prehashed(&PK, &DIGEST, &SIG, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p256_verify(&BADPK, &MSG, 6, &SIG, &valid)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p256_verify(&PK, &MSG, 6, &ZSIG, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !valid\n    done = eq cnt, 10\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let aesgcm_src = "@const KEY256 = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n@const KEY128 = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n@const KEYA = hex:\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\\x07\n@const NONCE = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n@const NONCEA = hex:\\x03\\x03\\x03\\x03\\x03\\x03\\x03\\x03\\x03\\x03\\x03\\x03\n@const PT = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n@const AAD = utf8:\"hdr\"\n@const AADBAD = utf8:\"HDR\"\n@const MSGA = utf8:\"hello gcm world\"\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_aes_gcm_decrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &ct: ptr, ct_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@chkb(&p: ptr, idx: i64, want: i64) -> i64:\nL_ENTRY:\n    q = add p, idx\n    v = load q+0 as u8\n    !q\n    c = call @chk(v, want)\n    !v\n    return c\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    out = alloc 64\n    back = alloc 64\n    olen = alloc 8\n    r = call @sa_aes_gcm_encrypt(&KEY256, 32, &NONCE, &AAD, 0, &PT, 16, &out, 64, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 32)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 206)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 15, 24)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 16, 208)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 31, 25)\n    cnt = add cnt, c\n    !c\n    r = call @sa_aes_gcm_decrypt(&KEY256, 32, &NONCE, &AAD, 0, &out, 32, &back, 64, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 16)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 0, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 15, 0)\n    cnt = add cnt, c\n    !c\n    q = add out, 31\n    tv = load q+0 as u8\n    tv2 = xor tv, 1\n    store q+0, tv2 as u8\n    !q\n    !tv\n    !tv2\n    r = call @sa_aes_gcm_decrypt(&KEY256, 32, &NONCE, &AAD, 0, &out, 32, &back, 64, &olen)\n    c = call @chk(r, 4)\n    cnt = add cnt, c\n    !c\n    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &AAD, 0, &PT, 16, &out, 64, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 3)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 31, 223)\n    cnt = add cnt, c\n    !c\n    r = call @sa_aes_gcm_encrypt(&KEYA, 32, &NONCEA, &AAD, 3, &MSGA, 15, &out, 64, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 31)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 77)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 30, 98)\n    cnt = add cnt, c\n    !c\n    r = call @sa_aes_gcm_decrypt(&KEYA, 32, &NONCEA, &AADBAD, 3, &out, 31, &back, 64, &olen)\n    c = call @chk(r, 4)\n    cnt = add cnt, c\n    !c\n    r = call @sa_aes_gcm_decrypt(&KEYA, 32, &NONCEA, &AAD, 3, &out, 31, &back, 64, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 0, 104)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 14, 100)\n    cnt = add cnt, c\n    !c\n    r = call @sa_aes_gcm_encrypt(&KEY256, 24, &NONCE, &AAD, 0, &PT, 16, &out, 64, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_aes_gcm_encrypt(&KEY256, 32, &NONCE, &AAD, 0, &PT, 16, &out, 10, &olen)\n    c = call @chk(r, 9)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 32)\n    cnt = add cnt, c\n    !c\n    r = call @sa_aes_gcm_decrypt(&KEY256, 32, &NONCE, &AAD, 0, &out, 10, &back, 64, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !out\n    !back\n    !olen\n    done = eq cnt, 26\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+let handshake_src = "@const PK384 = hex:\\x8a\\xe7\\x4c\\x1d\\xc8\\xc8\\x96\\x36\\xc3\\x83\\xe7\\x29\\x64\\x59\\x74\\x9f\\x94\\xac\\xd9\\x0f\\x26\\x65\\x6c\\x79\\x35\\x65\\x5d\\x0d\\xa2\\xff\\xf8\\xde\\xf9\\xfc\\x78\\x97\\x27\\x54\\x62\\x9d\\x4c\\xc4\\xef\\xb2\\x1c\\x8e\\x0c\\xcc\\x95\\x9d\\x58\\xbc\\x84\\x9a\\x9c\\xa3\\x86\\xaa\\x0b\\xf9\\x7a\\xbc\\xf1\\xe3\\xa4\\x6e\\x6c\\xb8\\xd6\\x13\\xa0\\x41\\x72\\xaa\\x71\\x15\\xc7\\x6a\\x8a\\xaf\\xa3\\xdf\\xd0\\xfe\\x2f\\x06\\x9b\\x4d\\x06\\xbb\\x23\\xd6\\x6c\\xd6\\x65\\xa3\n@const SIG384 = hex:\\xb6\\xe0\\x90\\xbe\\x1b\\xd7\\x4d\\x93\\x52\\x98\\xe7\\x8f\\x1f\\xc3\\x18\\xda\\x3e\\x0c\\x6b\\xe7\\x80\\x32\\x81\\x9e\\x65\\x33\\xac\\x77\\x3c\\xbf\\x33\\x1a\\xe1\\xf4\\x95\\x6d\\x70\\xb2\\x58\\x43\\x93\\x38\\x7f\\x83\\x92\\x47\\x00\\xb9\\x43\\xb3\\x74\\x4f\\xec\\x68\\xc0\\xaa\\x31\\xb7\\x46\\xa2\\xa1\\x91\\x8d\\xe1\\xfa\\x5c\\x98\\x3e\\x17\\x53\\xba\\x37\\x51\\x81\\xc7\\x23\\x0f\\x02\\x95\\x7d\\xf0\\x6c\\xbb\\xbc\\xd1\\x25\\x9e\\x2b\\x46\\xaf\\x69\\x64\\xe5\\x54\\x90\\x66\n@const DIG384 = hex:\\x9a\\x90\\x83\\x50\\x5b\\xc9\\x22\\x76\\xae\\xc4\\xbe\\x31\\x26\\x96\\xef\\x7b\\xf3\\xbf\\x60\\x3f\\x4b\\xbd\\x38\\x11\\x96\\xa0\\x29\\xf3\\x40\\x58\\x53\\x12\\x31\\x3b\\xca\\x4a\\x9b\\x5b\\x89\\x0e\\xfe\\xe4\\x2c\\x77\\xb1\\xee\\x25\\xfe\n@const BADPK384 = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\n@const ZSIG384 = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n@const MSG = utf8:\"sample\"\n@const BADMSG = utf8:\"Sample\"\n@const APRIV = hex:\\x08\\x98\\x4e\\x97\\xbd\\x6f\\x4a\\x6b\\x94\\x88\\x50\\xfd\\xf3\\x6f\\xaf\\xa9\\xb7\\xba\\x05\\x6b\\x48\\x30\\x12\\x9f\\x6a\\x48\\x52\\xde\\x36\\x88\\xa6\\x51\n@const BPUB = hex:\\x5f\\x3c\\x04\\x8e\\x43\\xe7\\x6f\\x87\\xfa\\xda\\xb7\\x24\\xf4\\x5a\\x15\\xd0\\xd3\\xbe\\x4d\\x02\\xe8\\x6f\\x7a\\x76\\x03\\x12\\xe9\\x54\\xa4\\xc6\\xd4\\x6e\n@const BASE9 = hex:\\x09\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n@const ZERO32 = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_ecdsa_p384_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32\n@extern sa_ecdsa_p384_verify_prehashed(&pk: ptr, &digest: ptr, &sig: ptr, &out_valid: ptr) -> i32\n@extern sa_x25519(&scalar: ptr, &u: ptr, &out: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@chkb(&p: ptr, idx: i64, want: i64) -> i64:\nL_ENTRY:\n    q = add p, idx\n    v = load q+0 as u8\n    !q\n    c = call @chk(v, want)\n    !v\n    return c\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    valid = alloc 8\n    out = alloc 32\n    r = call @sa_ecdsa_p384_verify(&PK384, &MSG, 6, &SIG384, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p384_verify(&PK384, &BADMSG, 6, &SIG384, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p384_verify_prehashed(&PK384, &DIG384, &SIG384, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p384_verify(&BADPK384, &MSG, 6, &SIG384, &valid)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_ecdsa_p384_verify(&PK384, &MSG, 6, &ZSIG384, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_x25519(&APRIV, &BPUB, &out)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 41)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 1, 244)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 31, 91)\n    cnt = add cnt, c\n    !c\n    r = call @sa_x25519(&APRIV, &BASE9, &out)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 171)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 31, 104)\n    cnt = add cnt, c\n    !c\n    r = call @sa_x25519(&APRIV, &ZERO32, &out)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 31, 0)\n    cnt = add cnt, c\n    !c\n    !valid\n    !out\n    done = eq cnt, 20\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let rsajwk_src = "@const N_SMALL = utf8:\"DKE\"\n@const E_SMALL = utf8:\"EQ\"\n@const N_PAD = utf8:\"DKE=\"\n@const E_BIG = utf8:\"AQAB\"\n@const N_BIG = utf8:\"gBEREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREQ\"\n@const PKCS1_SMALL = hex:\\x30\\x07\\x02\\x02\\x0c\\xa1\\x02\\x01\\x11\n@const BAD_DER = hex:\\x30\\x02\\x02\\x01\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_rsa_jwk_to_spki(&n: ptr, n_len: u64, &e: ptr, e_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_rsa_spki_to_jwk(&der: ptr, der_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@chkb(&p: ptr, idx: i64, want: i64) -> i64:\nL_ENTRY:\n    q = add p, idx\n    v = load q+0 as u8\n    !q\n    c = call @chk(v, want)\n    !v\n    return c\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    out = alloc 512\n    back = alloc 512\n    olen = alloc 8\n    r = call @sa_rsa_jwk_to_spki(&N_SMALL, 3, &E_SMALL, 2, &out, 512, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 29)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 48)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 1, 27)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 17, 3)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 24, 12)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 25, 161)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 28, 17)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_spki_to_jwk(&out, 29, &back, 512, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 32)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 0, 123)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 18, 68)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 19, 75)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 28, 69)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 31, 125)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_spki_to_jwk(&PKCS1_SMALL, 9, &back, 512, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 32)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 18, 68)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_jwk_to_spki(&N_BIG, 342, &E_BIG, 4, &out, 512, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 294)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 1, 130)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 3, 34)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 32, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 33, 128)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 34, 17)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_jwk_to_spki(&N_BIG, 342, &E_BIG, 4, &out, 10, &olen)\n    c = call @chk(r, 9)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 294)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_spki_to_jwk(&out, 294, &back, 512, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 373)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 18, 103)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&back, 372, 125)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_jwk_to_spki(&N_PAD, 4, &E_SMALL, 2, &out, 512, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_spki_to_jwk(&BAD_DER, 4, &back, 512, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !out\n    !back\n    !olen\n    done = eq cnt, 33\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let rsaverify_src = "@const SPKI = hex:\\x30\\x81\\x9f\\x30\\x0d\\x06\\x09\\x2a\\x86\\x48\\x86\\xf7\\x0d\\x01\\x01\\x01\\x05\\x00\\x03\\x81\\x8d\\x00\\x30\\x81\\x89\\x02\\x81\\x81\\x00\\xbc\\x5c\\x0c\\xce\\xa3\\xe3\\x3e\\xca\\x95\\xc8\\x90\\x9d\\xd9\\xdc\\x8e\\xb7\\xa0\\x2e\\x29\\x09\\xd7\\x27\\x09\\x37\\x69\\xdc\\xc7\\xd7\\xbe\\xb9\\x33\\xa6\\x3e\\xa3\\x8c\\xc2\\xe9\\xe8\\x0d\\xbd\\x6b\\x25\\xd9\\x67\\xad\\x44\\xe4\\x49\\xd0\\xd7\\x1b\\x46\\x8f\\xab\\xe5\\x6e\\xd7\\x91\\x4a\\xec\\x2c\\x51\\x64\\xdc\\xef\\x5a\\x6b\\x1a\\x31\\xf4\\x2b\\xcb\\xe7\\x4b\\x78\\xba\\x3f\\x60\\xd1\\xe1\\x08\\xe2\\xe4\\x0e\\x82\\x0f\\x5f\\x8f\\xc5\\x9b\\x05\\xab\\x02\\x92\\x7f\\x9a\\xbd\\xaa\\x48\\xd8\\xa0\\xde\\x0e\\x95\\x2f\\x20\\xd5\\xf8\\x9a\\x3e\\x8b\\xdc\\x06\\xf2\\xb0\\x2c\\x66\\x02\\x76\\x05\\xf7\\x8a\\x62\\x03\\xdc\\x61\\x27\\xc9\\x02\\x03\\x01\\x00\\x01\n@const PKCS1 = hex:\\x30\\x81\\x89\\x02\\x81\\x81\\x00\\xbc\\x5c\\x0c\\xce\\xa3\\xe3\\x3e\\xca\\x95\\xc8\\x90\\x9d\\xd9\\xdc\\x8e\\xb7\\xa0\\x2e\\x29\\x09\\xd7\\x27\\x09\\x37\\x69\\xdc\\xc7\\xd7\\xbe\\xb9\\x33\\xa6\\x3e\\xa3\\x8c\\xc2\\xe9\\xe8\\x0d\\xbd\\x6b\\x25\\xd9\\x67\\xad\\x44\\xe4\\x49\\xd0\\xd7\\x1b\\x46\\x8f\\xab\\xe5\\x6e\\xd7\\x91\\x4a\\xec\\x2c\\x51\\x64\\xdc\\xef\\x5a\\x6b\\x1a\\x31\\xf4\\x2b\\xcb\\xe7\\x4b\\x78\\xba\\x3f\\x60\\xd1\\xe1\\x08\\xe2\\xe4\\x0e\\x82\\x0f\\x5f\\x8f\\xc5\\x9b\\x05\\xab\\x02\\x92\\x7f\\x9a\\xbd\\xaa\\x48\\xd8\\xa0\\xde\\x0e\\x95\\x2f\\x20\\xd5\\xf8\\x9a\\x3e\\x8b\\xdc\\x06\\xf2\\xb0\\x2c\\x66\\x02\\x76\\x05\\xf7\\x8a\\x62\\x03\\xdc\\x61\\x27\\xc9\\x02\\x03\\x01\\x00\\x01\n@const DIGEST = hex:\\x12\\xdc\\xa1\\x53\\x85\\xcb\\x4f\\x96\\x29\\xb0\\x36\\x65\\x61\\xa5\\xed\\xe0\\x4d\\x8a\\x95\\x56\\x05\\xf4\\x1c\\xdc\\x69\\x3d\\x77\\x46\\x21\\xb2\\x3f\\x66\n@const SIG = hex:\\x1f\\x3d\\x29\\xed\\xd2\\xc4\\xe9\\xdc\\x3e\\x38\\xe9\\x4e\\x57\\x3a\\x69\\x3d\\x85\\xd4\\x17\\x24\\x59\\x4c\\x93\\x91\\xb5\\x2b\\xa1\\x57\\xff\\x85\\xd1\\x2f\\xe9\\xd0\\xb9\\xf1\\x50\\xf8\\xc8\\xc8\\x99\\xc4\\x29\\xdc\\xcd\\x80\\x4a\\x71\\x77\\x92\\x51\\xcf\\x55\\x28\\xd7\\xf5\\x8b\\x5a\\x75\\xf7\\x40\\xc5\\x3c\\xbb\\xd4\\x5d\\x17\\x9a\\x3f\\xfe\\x76\\x6f\\x1e\\x2e\\x54\\x7c\\x9b\\x23\\xb2\\xae\\x79\\x89\\x76\\x03\\x4c\\xa6\\xd4\\x14\\x3f\\x26\\x39\\x9b\\x5d\\xa4\\x97\\x57\\xe5\\x67\\x04\\x09\\x9b\\x65\\x66\\x47\\xef\\xf9\\xeb\\x09\\xc0\\x51\\x3a\\x7f\\xa7\\xd0\\xdc\\x12\\xb1\\x32\\xcf\\x0d\\xef\\xfd\\xa4\\xb4\\x93\\x6e\\x7e\\xb0\n@const DIGEST_BAD = hex:\\x13\\xdc\\xa1\\x53\\x85\\xcb\\x4f\\x96\\x29\\xb0\\x36\\x65\\x61\\xa5\\xed\\xe0\\x4d\\x8a\\x95\\x56\\x05\\xf4\\x1c\\xdc\\x69\\x3d\\x77\\x46\\x21\\xb2\\x3f\\x66\n@const BAD_KEY = hex:\\x30\\x02\\x02\\x01\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_rsa_pkcs1_verify(&key: ptr, key_len: u64, hash_alg: u32, &digest: ptr, digest_len: u64, &sig: ptr, sig_len: u64, &out_valid: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    valid = alloc 8\n    r = call @sa_rsa_pkcs1_verify(&SPKI, 162, 0, &DIGEST, 32, &SIG, 128, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i64\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_verify(&PKCS1, 140, 0, &DIGEST, 32, &SIG, 128, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i64\n    c = call @chk(v, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_verify(&SPKI, 162, 0, &DIGEST_BAD, 32, &SIG, 128, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_verify(&SPKI, 162, 0, &DIGEST, 32, &SIG, 127, &valid)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load valid+0 as i64\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_verify(&SPKI, 162, 9, &DIGEST, 32, &SIG, 128, &valid)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_verify(&SPKI, 162, 1, &DIGEST, 32, &SIG, 128, &valid)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_verify(&BAD_KEY, 4, 0, &DIGEST, 32, &SIG, 128, &valid)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !valid\n    done = eq cnt, 11\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
 let rsasign_src = "@const PKCS8 = hex:\\x30\\x82\\x02\\x75\\x02\\x01\\x00\\x30\\x0d\\x06\\x09\\x2a\\x86\\x48\\x86\\xf7\\x0d\\x01\\x01\\x01\\x05\\x00\\x04\\x82\\x02\\x5f\\x30\\x82\\x02\\x5b\\x02\\x01\\x00\\x02\\x81\\x81\\x00\\xbc\\x5c\\x0c\\xce\\xa3\\xe3\\x3e\\xca\\x95\\xc8\\x90\\x9d\\xd9\\xdc\\x8e\\xb7\\xa0\\x2e\\x29\\x09\\xd7\\x27\\x09\\x37\\x69\\xdc\\xc7\\xd7\\xbe\\xb9\\x33\\xa6\\x3e\\xa3\\x8c\\xc2\\xe9\\xe8\\x0d\\xbd\\x6b\\x25\\xd9\\x67\\xad\\x44\\xe4\\x49\\xd0\\xd7\\x1b\\x46\\x8f\\xab\\xe5\\x6e\\xd7\\x91\\x4a\\xec\\x2c\\x51\\x64\\xdc\\xef\\x5a\\x6b\\x1a\\x31\\xf4\\x2b\\xcb\\xe7\\x4b\\x78\\xba\\x3f\\x60\\xd1\\xe1\\x08\\xe2\\xe4\\x0e\\x82\\x0f\\x5f\\x8f\\xc5\\x9b\\x05\\xab\\x02\\x92\\x7f\\x9a\\xbd\\xaa\\x48\\xd8\\xa0\\xde\\x0e\\x95\\x2f\\x20\\xd5\\xf8\\x9a\\x3e\\x8b\\xdc\\x06\\xf2\\xb0\\x2c\\x66\\x02\\x76\\x05\\xf7\\x8a\\x62\\x03\\xdc\\x61\\x27\\xc9\\x02\\x03\\x01\\x00\\x01\\x02\\x81\\x80\\x65\\x1e\\x89\\xa5\\x99\\xa8\\x12\\x7a\\x91\\x84\\xb5\\xd6\\x78\\x32\\x06\\xd0\\x1f\\x87\\x08\\x73\\x06\\xf5\\x26\\xe6\\x7f\\xc7\\x8d\\xe5\\x8d\\xb7\\x41\\x3a\\x1b\\x60\\x93\\xdd\\xc3\\xd2\\xd7\\x25\\x7c\\x53\\x3a\\x6e\\x85\\x3f\\x79\\xcb\\x02\\xf9\\xa7\\xe3\\xee\\x97\\x5a\\xb9\\x71\\xb2\\xc7\\x65\\x18\\xb9\\xad\\x8a\\x5e\\x01\\x82\\xf3\\x10\\x1a\\xb5\\xcc\\xf6\\x2f\\x27\\x6f\\x84\\x28\\x93\\xf7\\xc7\\x15\\xf9\\xd5\\xef\\x18\\xd1\\x7b\\x72\\x0f\\x57\\x16\\xad\\x7a\\x96\\xf9\\xe7\\x79\\x21\\xd9\\xb7\\xa9\\x29\\xbb\\xc5\\x37\\xf1\\x43\\xfb\\x48\\xd8\\xb9\\x1c\\xa4\\x7f\\x61\\x7f\\x07\\xf1\\x48\\xc7\\xd8\\x84\\xc8\\x0d\\x6b\\xb9\\xfd\\x02\\x41\\x00\\xeb\\x59\\x98\\xf2\\xbe\\xfc\\x6e\\x42\\x6e\\xb5\\x8a\\x4a\\xb7\\xd0\\xc5\\x51\\x7a\\x6a\\xcf\\x19\\xd3\\x91\\xfe\\x30\\x3c\\x84\\x70\\xcb\\x4b\\x54\\x23\\xb5\\xc2\\x94\\x39\\xb6\\xa1\\xc2\\xfb\\x52\\xdb\\x96\\x28\\xe3\\x61\\xa5\\xca\\x77\\x18\\xd2\\x5c\\xbb\\x59\\xeb\\x99\\x9b\\xbb\\x61\\xe1\\x3b\\x6f\\x6d\\x49\\xfb\\x02\\x41\\x00\\xcc\\xe2\\xf5\\xa4\\xb7\\x6a\\xbf\\xd4\\xd6\\xa5\\x11\\x98\\xcb\\xca\\x94\\x06\\xf9\\x4b\\x19\\xc7\\xd4\\xd2\\xa3\\x9f\\x16\\xeb\\x13\\x68\\x58\\x4d\\x1e\\x80\\x4f\\x8c\\x6b\\x5c\\x39\\x7b\\xe1\\xfc\\x20\\x21\\x3f\\x43\\x5c\\xed\\xa0\\x1e\\xcc\\x92\\x32\\xee\\x6f\\x89\\xab\\xa6\\xd0\\xe7\\x7c\\x3b\\x29\\xc5\\xce\\x0b\\x02\\x40\\x6f\\x80\\x06\\x57\\x53\\x26\\x72\\xf2\\x64\\x52\\xfb\\xce\\xc4\\x61\\x53\\x6a\\x73\\xad\\xf0\\xaa\\x52\\xb3\\x03\\x13\\x45\\x48\\x95\\xcb\\xaa\\xc7\\x95\\x17\\x82\\xb5\\x08\\xd6\\xbe\\xb2\\x8a\\xb1\\x49\\xb9\\x4d\\x6b\\xd4\\x92\\x60\\x66\\xa6\\x4a\\xdb\\x86\\x23\\x66\\xdc\\x62\\x8c\\x97\\x25\\xc7\\x2b\\xd6\\x42\\x4b\\x02\\x40\\x01\\xac\\x2c\\xa3\\x2e\\x98\\x21\\x7e\\xc4\\x4d\\xce\\xa9\\xf7\\xa7\\xec\\xb3\\x6d\\xdf\\x8e\\x13\\x52\\x8a\\x71\\xa9\\x7f\\xcf\\x65\\x76\\x29\\x9a\\x5f\\x90\\x5e\\x95\\xdf\\xde\\x7d\\xdd\\xa4\\x07\\xa1\\xdf\\x83\\x9b\\xb2\\x2b\\x82\\x6e\\x1d\\xef\\x67\\x99\\x08\\xb2\\x10\\x03\\xa9\\x9a\\xea\\x29\\xb5\\x7a\\x96\\xe7\\x02\\x40\\x42\\xe6\\x25\\x70\\x61\\x32\\xf8\\x17\\x78\\x73\\xa9\\x3d\\x48\\xdb\\xf6\\xe3\\x93\\x10\\x20\\x4f\\xa3\\x93\\x8c\\xd1\\x7d\\x7a\\x37\\x02\\x91\\x2a\\x48\\x11\\xfb\\x8a\\x67\\x0b\\xae\\x7f\\x01\\x6b\\x97\\x0c\\x0a\\x9d\\xe1\\xec\\x02\\xfc\\xb6\\x74\\x4a\\x4c\\x45\\xb9\\xe3\\x20\\xcd\\x1a\\xa3\\x08\\x04\\x69\\x87\\x72\n@const PRIV1 = hex:\\x30\\x82\\x02\\x5b\\x02\\x01\\x00\\x02\\x81\\x81\\x00\\xbc\\x5c\\x0c\\xce\\xa3\\xe3\\x3e\\xca\\x95\\xc8\\x90\\x9d\\xd9\\xdc\\x8e\\xb7\\xa0\\x2e\\x29\\x09\\xd7\\x27\\x09\\x37\\x69\\xdc\\xc7\\xd7\\xbe\\xb9\\x33\\xa6\\x3e\\xa3\\x8c\\xc2\\xe9\\xe8\\x0d\\xbd\\x6b\\x25\\xd9\\x67\\xad\\x44\\xe4\\x49\\xd0\\xd7\\x1b\\x46\\x8f\\xab\\xe5\\x6e\\xd7\\x91\\x4a\\xec\\x2c\\x51\\x64\\xdc\\xef\\x5a\\x6b\\x1a\\x31\\xf4\\x2b\\xcb\\xe7\\x4b\\x78\\xba\\x3f\\x60\\xd1\\xe1\\x08\\xe2\\xe4\\x0e\\x82\\x0f\\x5f\\x8f\\xc5\\x9b\\x05\\xab\\x02\\x92\\x7f\\x9a\\xbd\\xaa\\x48\\xd8\\xa0\\xde\\x0e\\x95\\x2f\\x20\\xd5\\xf8\\x9a\\x3e\\x8b\\xdc\\x06\\xf2\\xb0\\x2c\\x66\\x02\\x76\\x05\\xf7\\x8a\\x62\\x03\\xdc\\x61\\x27\\xc9\\x02\\x03\\x01\\x00\\x01\\x02\\x81\\x80\\x65\\x1e\\x89\\xa5\\x99\\xa8\\x12\\x7a\\x91\\x84\\xb5\\xd6\\x78\\x32\\x06\\xd0\\x1f\\x87\\x08\\x73\\x06\\xf5\\x26\\xe6\\x7f\\xc7\\x8d\\xe5\\x8d\\xb7\\x41\\x3a\\x1b\\x60\\x93\\xdd\\xc3\\xd2\\xd7\\x25\\x7c\\x53\\x3a\\x6e\\x85\\x3f\\x79\\xcb\\x02\\xf9\\xa7\\xe3\\xee\\x97\\x5a\\xb9\\x71\\xb2\\xc7\\x65\\x18\\xb9\\xad\\x8a\\x5e\\x01\\x82\\xf3\\x10\\x1a\\xb5\\xcc\\xf6\\x2f\\x27\\x6f\\x84\\x28\\x93\\xf7\\xc7\\x15\\xf9\\xd5\\xef\\x18\\xd1\\x7b\\x72\\x0f\\x57\\x16\\xad\\x7a\\x96\\xf9\\xe7\\x79\\x21\\xd9\\xb7\\xa9\\x29\\xbb\\xc5\\x37\\xf1\\x43\\xfb\\x48\\xd8\\xb9\\x1c\\xa4\\x7f\\x61\\x7f\\x07\\xf1\\x48\\xc7\\xd8\\x84\\xc8\\x0d\\x6b\\xb9\\xfd\\x02\\x41\\x00\\xeb\\x59\\x98\\xf2\\xbe\\xfc\\x6e\\x42\\x6e\\xb5\\x8a\\x4a\\xb7\\xd0\\xc5\\x51\\x7a\\x6a\\xcf\\x19\\xd3\\x91\\xfe\\x30\\x3c\\x84\\x70\\xcb\\x4b\\x54\\x23\\xb5\\xc2\\x94\\x39\\xb6\\xa1\\xc2\\xfb\\x52\\xdb\\x96\\x28\\xe3\\x61\\xa5\\xca\\x77\\x18\\xd2\\x5c\\xbb\\x59\\xeb\\x99\\x9b\\xbb\\x61\\xe1\\x3b\\x6f\\x6d\\x49\\xfb\\x02\\x41\\x00\\xcc\\xe2\\xf5\\xa4\\xb7\\x6a\\xbf\\xd4\\xd6\\xa5\\x11\\x98\\xcb\\xca\\x94\\x06\\xf9\\x4b\\x19\\xc7\\xd4\\xd2\\xa3\\x9f\\x16\\xeb\\x13\\x68\\x58\\x4d\\x1e\\x80\\x4f\\x8c\\x6b\\x5c\\x39\\x7b\\xe1\\xfc\\x20\\x21\\x3f\\x43\\x5c\\xed\\xa0\\x1e\\xcc\\x92\\x32\\xee\\x6f\\x89\\xab\\xa6\\xd0\\xe7\\x7c\\x3b\\x29\\xc5\\xce\\x0b\\x02\\x40\\x6f\\x80\\x06\\x57\\x53\\x26\\x72\\xf2\\x64\\x52\\xfb\\xce\\xc4\\x61\\x53\\x6a\\x73\\xad\\xf0\\xaa\\x52\\xb3\\x03\\x13\\x45\\x48\\x95\\xcb\\xaa\\xc7\\x95\\x17\\x82\\xb5\\x08\\xd6\\xbe\\xb2\\x8a\\xb1\\x49\\xb9\\x4d\\x6b\\xd4\\x92\\x60\\x66\\xa6\\x4a\\xdb\\x86\\x23\\x66\\xdc\\x62\\x8c\\x97\\x25\\xc7\\x2b\\xd6\\x42\\x4b\\x02\\x40\\x01\\xac\\x2c\\xa3\\x2e\\x98\\x21\\x7e\\xc4\\x4d\\xce\\xa9\\xf7\\xa7\\xec\\xb3\\x6d\\xdf\\x8e\\x13\\x52\\x8a\\x71\\xa9\\x7f\\xcf\\x65\\x76\\x29\\x9a\\x5f\\x90\\x5e\\x95\\xdf\\xde\\x7d\\xdd\\xa4\\x07\\xa1\\xdf\\x83\\x9b\\xb2\\x2b\\x82\\x6e\\x1d\\xef\\x67\\x99\\x08\\xb2\\x10\\x03\\xa9\\x9a\\xea\\x29\\xb5\\x7a\\x96\\xe7\\x02\\x40\\x42\\xe6\\x25\\x70\\x61\\x32\\xf8\\x17\\x78\\x73\\xa9\\x3d\\x48\\xdb\\xf6\\xe3\\x93\\x10\\x20\\x4f\\xa3\\x93\\x8c\\xd1\\x7d\\x7a\\x37\\x02\\x91\\x2a\\x48\\x11\\xfb\\x8a\\x67\\x0b\\xae\\x7f\\x01\\x6b\\x97\\x0c\\x0a\\x9d\\xe1\\xec\\x02\\xfc\\xb6\\x74\\x4a\\x4c\\x45\\xb9\\xe3\\x20\\xcd\\x1a\\xa3\\x08\\x04\\x69\\x87\\x72\n@const DIGEST = hex:\\x12\\xdc\\xa1\\x53\\x85\\xcb\\x4f\\x96\\x29\\xb0\\x36\\x65\\x61\\xa5\\xed\\xe0\\x4d\\x8a\\x95\\x56\\x05\\xf4\\x1c\\xdc\\x69\\x3d\\x77\\x46\\x21\\xb2\\x3f\\x66\n@const OK_MSG = utf8:\"ok\\n\"\n@const ERR_MSG = utf8:\"err\\n\"\n@extern sa_rsa_pkcs1_sign(&key: ptr, key_len: u64, hash_alg: u32, &digest: ptr, digest_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32\n@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@chk(v: i64, want: i64) -> i64:\nL_ENTRY:\n    c = eq v, want\n    br c -> L_Y, L_N\nL_Y:\n    !c\n    return 1\nL_N:\n    !c\n    return 0\n@chkb(&p: ptr, idx: i64, want: i64) -> i64:\nL_ENTRY:\n    q = add p, idx\n    v = load q+0 as u8\n    !q\n    c = call @chk(v, want)\n    !v\n    return c\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    cnt = 0\n    out = alloc 512\n    olen = alloc 8\n    r = call @sa_rsa_pkcs1_sign(&PKCS8, 633, 0, &DIGEST, 32, &out, 512, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 128)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 31)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 64, 212)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 127, 176)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_sign(&PRIV1, 607, 0, &DIGEST, 32, &out, 512, &olen)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 0, 31)\n    cnt = add cnt, c\n    !c\n    c = call @chkb(&out, 127, 176)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_sign(&PKCS8, 633, 0, &DIGEST, 32, &out, 10, &olen)\n    c = call @chk(r, 9)\n    cnt = add cnt, c\n    !c\n    v = load olen+0 as i64\n    c = call @chk(v, 128)\n    cnt = add cnt, c\n    !c\n    r = call @sa_rsa_pkcs1_sign(&PKCS8, 633, 9, &DIGEST, 32, &out, 512, &olen)\n    c = call @chk(r, 1)\n    cnt = add cnt, c\n    !c\n    !out\n    !olen\n    done = eq cnt, 11\n    !cnt\n    br done -> L_OK, L_BAD\nL_OK:\n    !done\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_BAD:\n    !done\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
@@ -5404,6 +5405,39 @@ L_N:\n\
     call @sa_print_bytes(&ERR_MSG, 4)\n\
     return 1\\n"
 
+let pinargs_src =
+  prog
+    "@f(a: i64, b: i64, c: i64, d: i64, e: i64, g: i64, h: i64, i: i64) -> i64:\n\
+L_E:\n\
+    x = add a, b\n\
+    x = add x, c\n\
+    x = add x, d\n\
+    x = add x, e\n\
+    x = add x, g\n\
+    x = add x, h\n\
+    x = add x, i\n\
+    y = add h, i\n\
+    y = add y, h\n\
+    y = add y, i\n\
+    y = add y, h\n\
+    r = add x, y\n\
+    !a\n    !b\n    !c\n    !d\n    !e\n    !g\n    !h\n    !i\n    !x\n    !y\n\
+    return r\n\
+@main() -> i32:\n\
+L_E:\n\
+    v = call @f(1, 2, 3, 4, 5, 6, 100, 1000)\n\
+    ok = eq v, 3421\n\
+    !v\n\
+    br ok -> L_Y, L_N\n\
+L_Y:\n\
+    !ok\n\
+    call @sa_print_bytes(&OK_MSG, 3)\n\
+    return 0\n\
+L_N:\n\
+    !ok\n\
+    call @sa_print_bytes(&ERR_MSG, 4)\n\
+    return 1\n"
+
 let peer_src =
   prog
     "@extern sa_b64dec(&in: ptr, len: u64, &out: ptr) -> u64\n\
@@ -5412,7 +5446,10 @@ let peer_src =
 @extern sa_hexdec_simd(&in: ptr, len: u64, &out: ptr) -> u64\n\
 @extern sa_mfind_u8(&hay: ptr, hlen: u64, &ndl: ptr, nlen: u64) -> u64\n\
 @extern sa_mfind_u32(&data: ptr, cnt: u64, needle: u32) -> u64\n\
+@extern sa_mchr_u8(&in: ptr, len: u64, byte: u64) -> u64\n\
+@extern sa_mscan_u8(&in: ptr, len: u64, &set: ptr, slen: u64) -> u64\n\
 @extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64\n\
+@extern sa_string_index_byte(&hay: ptr, hlen: u64, from: u64, byte: u64) -> i64\n\
 @const B64 = utf8:\"aGVsbG8=\"\n\
 @const B64BAD = utf8:\"aGVs!G8=\"\n\
 @const HEX = utf8:\"48656c6c6f\"\n\
@@ -5421,6 +5458,9 @@ let peer_src =
 @const NDL = utf8:\"wor\"\n\
 @const NDL2 = utf8:\"xyz\"\n\
 @const HTML = utf8:\"<a&b>\"\n\
+@const SET1 = utf8:\"o!\"\n\
+@const SET2 = utf8:\"xyz\"\n\
+@const LONG = utf8:\"0123456789abcdefZ\"\n\
 @chk(v: i64, want: i64) -> i64:\n\
 L_E:\n\
     ok = eq v, want\n\
@@ -5504,6 +5544,61 @@ L_E:\n\
     cnt = add cnt, c\n\
     !c\n\
     !v\n\
+    v = call @sa_mchr_u8(&HAY, 11, 119)\n\
+    c = call @chk(v, 6)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_mchr_u8(&HAY, 11, 122)\n\
+    c = call @chk(v, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_mchr_u8(&HAY, 0, 104)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_mscan_u8(&HAY, 11, &SET1, 2)\n\
+    c = call @chk(v, 4)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_mscan_u8(&HAY, 11, &SET2, 3)\n\
+    c = call @chk(v, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_mscan_u8(&HAY, 11, &SET1, 0)\n\
+    c = call @chk(v, 11)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_string_index_byte(&LONG, 17, 0, 90)\n\
+    c = call @chk(v, 16)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_string_index_byte(&LONG, 17, 10, 97)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_string_index_byte(&LONG, 17, 11, 97)\n\
+    c = call @chk(v, -1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_string_index_byte(&LONG, 17, 18, 48)\n\
+    c = call @chk(v, -1)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
+    v = call @sa_string_index_byte(&LONG, 17, 0, 304)\n\
+    c = call @chk(v, 0)\n\
+    cnt = add cnt, c\n\
+    !c\n\
+    !v\n\
     v = call @sa_esc_html(&HTML, 5, &buf)\n\
     c = call @chk(v, 15)\n\
     cnt = add cnt, c\n\
@@ -5518,7 +5613,7 @@ L_E:\n\
     c = call @chkb(&buf, 11, 38)\n\
     cnt = add cnt, c\n\
     !c\n\
-    ok = eq cnt, 16\n\
+    ok = eq cnt, 27\n\
     !cnt\n\
     !buf\n\
     !arr\n\
@@ -6702,6 +6797,23 @@ let test_interp () =
   expect_run "ed25519 sign" edsign_src 0 "ok\n";
   expect_run "mlkem768 extern" mlkem_src 0 "ok\n";
   expect_run "aes gcm" aesgcm_src 0 "ok\n";
+  expect_run "handshake p384 x25519" handshake_src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" aesgcm_src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "aes-ni/pclmul cpuid dispatch asm"
+       (Util.contains asm ".Laes_features:"
+        && Util.contains asm "cpuid"
+        && Util.contains asm ".Laes_feat_cache:"
+        && Util.contains asm "aesenc xmm0, xmm1"
+        && Util.contains asm "aesenclast xmm0, xmm1"
+        && Util.contains asm "pclmulqdq xmm2, xmm1, 0x00"
+        && Util.contains asm ".Laes_block_sw:"
+        && Util.contains asm ".Laes_gm_sw:")
+       "CPUID census / AES-NI / PCLMUL dispatch or software fallback missing"
+   with e ->
+     report "aes-ni/pclmul cpuid dispatch asm" false (Printexc.to_string e));
   expect_run "rsa jwk spki" rsajwk_src 0 "ok\n";
   expect_run "rsa pkcs1 verify" rsaverify_src 0 "ok\n";
   expect_run "rsa pkcs1 sign" rsasign_src 0 "ok\n";
@@ -6825,6 +6937,7 @@ let test_interp () =
   expect_run "tui core interp" tui_src 0 "ok\n";
   expect_run "sa_std_tls config interp" tls_src 0 "ok\n";
   expect_run "peer helpers interp" peer_src 0 "ok\n";
+  expect_run "pin stack args interp" pinargs_src 0 "ok\n";
   expect_run "probe surface interp"
     (str_replace_all
        (str_replace_all probe_src "c = call @chk(v, 248)"
@@ -6947,8 +7060,11 @@ L_N:\n\
    programs must keep the normal disposition). *)
 (* Object/runtime separate compilation (komodo relay 63146,
    docs/OBJECT_MODE.md): unit objects carry only their own
-   functions (bare-name alias + sa_f_ definition) and read-only
-   constants; externs and heap helpers stay undefined; one runtime
+   functions (sa_f_ definition; bare-name alias only for @export
+   definitions, muse 78808) and read-only constants; cross-unit
+   callees are declared colon-less @export and referenced as
+   sa_f_<name>, @extern stays bare (builtin / foreign); externs
+   and heap helpers stay undefined; one runtime
    object provides _start, builtin globals and state.  The worker
    entry lives in unit A while sa_task_spawn lives in the runtime,
    which also covers the dropped text-bounds check. *)
@@ -6962,7 +7078,7 @@ let test_object_mode () =
   in
   let unit_a =
     "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
-    ^ "@extern helper(x: i64) -> i64\n"
+    ^ "@export helper(x: i64) -> i64\n"
     ^ "@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32\n"
     ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
     ^ "@const ERR_MSG = utf8:\"err\\n\"\n"
@@ -7018,7 +7134,9 @@ let test_object_mode () =
        (not (contains a_asm "_start:")
         && not (contains a_asm "sa_heap:")
         && not (contains a_asm "exits 99")
-        && contains a_asm "call helper"
+        && contains a_asm "call sa_f_helper"
+        && not (contains a_asm "call helper\n")
+        && contains a_asm "call sa_print_bytes"
         && contains a_asm "call sa_heap_alloc")
        "object unit carries runtime material";
      report "runtime mode exports builtin globals"
@@ -7027,6 +7145,92 @@ let test_object_mode () =
         && contains rt_asm ".globl sys_exit"
         && contains rt_asm "_start:")
        "runtime missing globals";
+     (* exit-chain consistency (binary audit 2026-12-21): every
+        emit mode carries the GNU-stack note, whole-static
+        included; without it plain ld marks the stack RWE *)
+     let whole_asm =
+       let m = Compile.load_source ~filename:"<test>" unit_b in
+       ignore (Compile.verify m);
+       Emit_asm.emit_asm m
+     in
+     report "object mode ordinary definition has no bare alias"
+       (contains b_asm "sa_f_helper:"
+        && not (contains b_asm ".set helper,")
+        && contains b_asm "# bare-name aliases: 0")
+       "ordinary definition still exports a bare-name alias";
+     (* @export definition keeps the bare-name escape hatch, counted *)
+     let exp_asm =
+       let m =
+         Compile.load_source ~filename:"<test>"
+           ("@export helper(x: i64) -> i64:\nL_E:\n"
+            ^ "    r = add x, 2\n    !x\n    return r\n")
+       in
+       ignore (Compile.verify m);
+       Emit_asm.emit_asm ~mode:Emit_asm.Object m
+     in
+     report "object mode @export definition keeps counted bare alias"
+       (contains exp_asm ".set helper, sa_f_helper"
+        && contains exp_asm "# bare-name aliases: 1")
+       "@export definition lost its bare-name alias or count";
+     let ffi_asm =
+       let m =
+         Compile.load_source ~filename:"<test>"
+           ("@ffi_wrapper ocaml_thr_create_os(x: i64) -> i64:\nL_E:\n"
+            ^ "    return x\n")
+       in
+       ignore (Compile.verify m);
+       Emit_asm.emit_asm ~mode:Emit_asm.Object m
+     in
+     report "object mode @ffi_wrapper keeps counted bare alias"
+       (contains ffi_asm ".set ocaml_thr_create_os, sa_f_ocaml_thr_create_os"
+        && contains ffi_asm "# bare-name aliases: 1")
+       "@ffi_wrapper definition lost its bare-name alias or count";
+     (* whole mode: undefined cross-unit @export decl gets a loud
+        sa_f_ exit-99 stub, not a bare-name one *)
+     let stub_asm =
+       let m =
+         Compile.load_source ~filename:"<test>"
+           ("@export helper(x: i64) -> i64\n"
+            ^ "@ffi_wrapper main() -> i32:\nL_E:\n"
+            ^ "    r = call @helper(40)\n    !r\n    return 0\n")
+       in
+       ignore (Compile.verify m);
+       Emit_asm.emit_asm m
+     in
+     report "whole mode cross-unit decl stub is sa_f_ exit 99"
+       (contains stub_asm "call sa_f_helper"
+        && contains stub_asm "sa_f_helper:"
+        && contains stub_asm "exits 99"
+        && not (contains stub_asm "\nhelper:"))
+       "cross-unit decl stub missing or bare-named";
+     report "gnu-stack note in object/runtime/whole modes"
+       (contains a_asm ".note.GNU-stack"
+        && contains rt_asm ".note.GNU-stack"
+        && contains whole_asm ".note.GNU-stack")
+       "a mode omits the GNU-stack note (executable stack)";
+     (* SA_HEAP_MB small-arena tier (binary audit 2026-12-21):
+        equ follows the env in whole and object modes (object
+        alloc-inline bounds-checks against it), bad values are
+        a loud emit error, default stays 256MiB *)
+     let heap_equ mode =
+       let m = Compile.load_source ~filename:"<test>" unit_b in
+       ignore (Compile.verify m);
+       Emit_asm.emit_asm ~mode m
+     in
+     Unix.putenv "SA_HEAP_MB" "16";
+     let small_whole = heap_equ Emit_asm.Whole in
+     let small_obj = heap_equ Emit_asm.Object in
+     Unix.putenv "SA_HEAP_MB" "bogus";
+     let bad_rejected =
+       try ignore (heap_equ Emit_asm.Whole); false
+       with Emit_asm.Emit_error _ -> true
+     in
+     Unix.putenv "SA_HEAP_MB" "256";
+     report "SA_HEAP_MB selects arena size, bad value rejected"
+       (contains small_whole ".equ SA_HEAP_BYTES, 16777216"
+        && not (contains small_obj ".equ")
+        && bad_rejected)
+       "SA_HEAP_MB equ missing or bad value accepted";
      let prog = Filename.concat dir "prog" in
      let code =
        Sys.command
@@ -7090,7 +7294,7 @@ let test_object_mode () =
        (Printf.sprintf "ld %d run %d out %S" code run_code got_dyn);
      let dup_src =
        "@foo(x: i64) -> i64:\nL_E:\n    return x\n"
-       ^ "@sa_f_foo(x: i64) -> i64:\nL_E:\n    return x\n"
+       ^ "@export sa_f_foo(x: i64) -> i64:\nL_E:\n    return x\n"
      in
      let dup_rejected =
        try
@@ -7109,7 +7313,6 @@ let test_object_mode () =
         two crates carrying the same closure function *)
      report "object mode function symbols are weak"
        (contains b_asm ".weak sa_f_helper"
-        && contains b_asm ".weak helper"
         && not (contains b_asm ".globl sa_f_helper"))
        "object unit symbols not weak";
      let prog_dup = Filename.concat dir "prog_dup" in
@@ -7230,7 +7433,7 @@ let test_crate_mangling () =
        (contains alpha_asm "sa_f_5alpha_helper:"
         && contains alpha_asm "call sa_f_5alpha_helper"
         && contains alpha_asm ".quad sa_f_5alpha_helper"
-        && contains alpha_asm ".globl alpha_value"
+        && contains alpha_asm ".weak alpha_value"
         && contains alpha_asm "sa_f_alpha_value:"
         && not (contains alpha_asm ".globl helper")
         && not (contains alpha_asm "sa_f_helper:")
@@ -9779,6 +9982,108 @@ let test_asm_e2e () =
              !ok\n\
              call @sa_print_bytes(&ERR_MSG, 4)\n\
              return 1\n\
+         ",
+         0, "ok\n");
+        (* komodo 81653: 64 epolls held at once.  The old fixed
+           16-slot waiter table failed create #17 with status 5,
+           which Unix.select folds into an empty ready set. *)
+        ("epollmany",
+         prelude ^
+         "@extern sa_term_epoll_create(flags: u32, &out_handle: ptr) -> i32\n\
+         @extern sa_term_epoll_ctl(epoll: u64, op: u32, target: u64, events: u32, data: u64) -> i32\n\
+         @extern sa_term_epoll_wait(epoll: u64, &events: ptr, max_events: u64, timeout_ms: i32, &out_count: ptr) -> i32\n\
+         @extern sa_term_epoll_close(epoll: u64) -> i32\n\
+         @ffi_wrapper main() -> i32:\n\
+         L_E:\n\
+             hs = alloc 512\n\
+             slot = alloc 8\n\
+             evbuf = alloc 32\n\
+             i = 0 as i64\n\
+             okc = 0 as i64\n\
+         L_C:\n\
+             more = slt i, 64\n\
+             br more -> L_CB, L_CE\n\
+         L_CB:\n\
+             st = call @sa_term_epoll_create(524288, &slot)\n\
+             z = eq st, 0\n\
+             br z -> L_COK, L_CNX\n\
+         L_COK:\n\
+             h = load slot+0 as u64\n\
+             off = mul i, 8\n\
+             q = ptr_add hs, off\n\
+             store q+0, h as i64\n\
+             okc = add okc, 1\n\
+             !h\n\
+             !q\n\
+             !off\n\
+         L_CNX:\n\
+             !st\n\
+             !z\n\
+             i = add i, 1\n\
+             jmp L_C\n\
+         L_CE:\n\
+             !more\n\
+             all = eq okc, 64\n\
+             br all -> L_W, L_BAD\n\
+         L_W:\n\
+             last = load hs+504 as u64\n\
+             st = call @sa_term_epoll_ctl(last, 1, 2, 4, 777)\n\
+             z = eq st, 0\n\
+             br z -> L_W2, L_BAD2\n\
+         L_W2:\n\
+             st2 = call @sa_term_epoll_wait(last, &evbuf, 4, 100, &slot)\n\
+             cnt = load slot+0 as i64\n\
+             dat = load evbuf+8 as i64\n\
+             good = eq cnt, 1\n\
+             good2 = eq dat, 777\n\
+             both = and good, good2\n\
+             br both -> L_CL, L_BAD3\n\
+         L_CL:\n\
+             i = 0 as i64\n\
+             clc = 0 as i64\n\
+         L_X:\n\
+             more2 = slt i, 64\n\
+             br more2 -> L_XB, L_XE\n\
+         L_XB:\n\
+             off2 = mul i, 8\n\
+             q2 = ptr_add hs, off2\n\
+             h2 = load q2+0 as u64\n\
+             st3 = call @sa_term_epoll_close(h2)\n\
+             z3 = eq st3, 0\n\
+             br z3 -> L_XOK, L_XNX\n\
+         L_XOK:\n\
+             clc = add clc, 1\n\
+         L_XNX:\n\
+             !st3\n\
+             !z3\n\
+             !h2\n\
+             !q2\n\
+             !off2\n\
+             i = add i, 1\n\
+             jmp L_X\n\
+         L_XE:\n\
+             !more2\n\
+             h3 = load hs+504 as u64\n\
+             st4 = call @sa_term_epoll_close(h3)\n\
+             dbl = eq st4, 2\n\
+             clall = eq clc, 64\n\
+             fin = and dbl, clall\n\
+             br fin -> L_OK, L_BAD4\n\
+         L_OK:\n\
+             call @sa_print_bytes(&OK_MSG, 3)\n\
+             return 0\n\
+         L_BAD:\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return okc\n\
+         L_BAD2:\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return 101\n\
+         L_BAD3:\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return 102\n\
+         L_BAD4:\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return 103\n\
          ",
          0, "ok\n");
         ("hash",
@@ -12928,6 +13233,7 @@ let test_asm_e2e () =
     ("edsign", edsign_src, 0, "ok\n");
     ("mlkem768", mlkem_src, 0, "ok\n");
     ("aesgcm", aesgcm_src, 0, "ok\n");
+    ("handshake", handshake_src, 0, "ok\n");
     ("rsajwk", rsajwk_src, 0, "ok\n");
     ("rsaverify", rsaverify_src, 0, "ok\n");
     ("rsasign", rsasign_src, 0, "ok\n");
@@ -12982,6 +13288,7 @@ let test_asm_e2e () =
         ("tui", tui_src, 0, "ok\n");
         ("tls", tls_src, 0, "ok\n");
         ("peer", peer_src, 0, "ok\n");
+        ("pinargs", pinargs_src, 0, "ok\n");
         ("probe", probe_src, 0, "ok\n");
         ("small", small_src, 0, "ok\n");
         ("overlay", overlay_src, 0, "ok\n");
@@ -19337,7 +19644,54 @@ let test_f4_home_slot_recycling () =
           "" ]
   in
   expect_run "f4 home slot escaped home interp" escaped 0 "ok\n";
-  asm_run "f4 home slot escaped home asm" escaped
+  asm_run "f4 home slot escaped home asm" escaped;
+  (* Double-release ABA (xiaomao ai_job_outcomes, 2026-12-20):
+     the SLA deepcopy assignment drops the old home-slot value
+     unconditionally, reallocates during the copy, then drops
+     the same slot again under a guard.  Header/meta validation
+     cannot tell the second release from freeing the live block
+     that reused the address, so a multi-release alias group
+     must not free at all.  Here keep reuses buf's block after
+     the first release; if the second release freed it, churn
+     would reuse and zero it and v would not read 888. *)
+  let aba =
+    prelude
+    ^ String.concat "\n"
+        [ "@ffi_wrapper main() -> i32:";
+          "L_ENTRY:";
+          "    home = stack_alloc 24";
+          "    buf = alloc 64";
+          "    store buf+0, 777 as u64";
+          "    store home+0, buf as ptr";
+          "    store home+8, 0 as u64";
+          "    old1 = load home+0 as ptr";
+          "    !old1";
+          "    keep = alloc 64";
+          "    store keep+0, 888 as u64";
+          "    old2 = load home+0 as ptr";
+          "    !old2";
+          "    churn = alloc 64";
+          "    store churn+0, 999 as u64";
+          "    v = load keep+0 as u64";
+          "    ok = eq v, 888";
+          "    !v";
+          "    !churn";
+          "    !keep";
+          "    !buf";
+          "    !home";
+          "    br ok -> L_OK, L_ERR";
+          "L_OK:";
+          "    !ok";
+          "    call @sa_print_bytes(&OK_MSG, 3)";
+          "    return 0";
+          "L_ERR:";
+          "    !ok";
+          "    call @sa_print_bytes(&ERR_MSG, 4)";
+          "    return 1";
+          "" ]
+  in
+  expect_run "f4 double release aba interp" aba 0 "ok\n";
+  asm_run "f4 double release aba asm" aba
 
 
 (* pf buffer family (quic/dtls/tls/http2/ws/ssh JSON buffers):
@@ -20239,6 +20593,94 @@ let test_fmt_b64_recycling () =
        (Printf.sprintf "code=%d out=[%s]" build out)
    with e -> report "fmt b64 recycling asm" false (Printexc.to_string e))
 
+(* Unproduced fmt handles (muse 80817, ruili residual8): ASM
+   sa_fmt_buffer_len(2^32+3) segfaulted rc139 while interp/emit_c
+   return 0.  len/data/write_to now validate the descriptor shape
+   (in-arena, below bump cursor, 8-aligned, len fits arena) and
+   answer 0/null/2 for unproduced handles; real core-allocator
+   (fmt_i64) and bump (random_uuid) handles still work. *)
+let test_fmt_buffer_unproduced () =
+  let src =
+    prelude
+    ^ {|@extern sa_fmt_i64(v: i64, base: u32) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(buffer: u64) -> i32
+@extern sa_fmt_buffer_write_to(buffer: u64, fd: u64) -> i32
+@extern sa_deno_random_uuid() -> u64
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    n0 = call @sa_fmt_buffer_len(0)
+    n1 = call @sa_fmt_buffer_len(4294967299)
+    n2 = call @sa_fmt_buffer_len(1)
+    p0 = call @sa_fmt_buffer_data(4294967299)
+    w0 = call @sa_fmt_buffer_write_to(4294967299, 1)
+    h = call @sa_fmt_i64(-42, 10)
+    nh = call @sa_fmt_buffer_len(h)
+    ph = call @sa_fmt_buffer_data(h)
+    b0 = load ph+0 as u8
+    u = call @sa_deno_random_uuid()
+    nu = call @sa_fmt_buffer_len(u)
+    f1 = call @sa_fmt_buffer_free(h)
+    ok1 = eq n0, 0
+    ok2 = eq n1, 0
+    ok3 = eq n2, 0
+    ok4 = eq p0, 0
+    ok5 = eq w0, 2
+    ok6 = eq nh, 3
+    ok7 = eq b0, 45
+    ok8 = eq nu, 36
+    ok9 = eq f1, 0
+    a1 = and ok1, ok2
+    a2 = and ok3, ok4
+    a3 = and ok5, ok6
+    a4 = and a1, a2
+    a5 = and a3, ok7
+    a6 = and a5, ok8
+    all = and a4, a6
+    all2 = and all, ok9
+    br all2 -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+  in
+  expect_run "fmt buffer unproduced interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let dir =
+       let b = Filename.temp_file "fmtunp" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let spath = Filename.concat dir "h.s" in
+     let opath = Filename.concat dir "h.o" in
+     let bpath = Filename.concat dir "h" in
+     let outpath = Filename.concat dir "out" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s"
+            opath spath bpath opath bpath outpath)
+     in
+     let out =
+       try
+         let ic = open_in outpath in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "fmt buffer unproduced asm" (build = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" build out)
+   with e -> report "fmt buffer unproduced asm" false (Printexc.to_string e))
+
 (* sa_fmt_bytes_into is five-arg (buf, len, out, cap, &out_len); the
    interp shared _into tail must not treat it as four-arg like
    bool/f64_shortest, which misread cap as out_len and copied nothing. *)
@@ -21033,6 +21475,89 @@ L_BAD2:
 |})
     0 "ok\n"
 
+(* argv empty arguments (sunny 87352 / xiaomao 87363): native
+   sa_env_args_json must preserve empty argv entries (only a null
+   argv pointer is skipped) and sa_env_argc must count them.
+   Probe argv: prog "" middle "" end = 5 entries. *)
+let test_env_args_empty_native () =
+  (try
+     let src =
+       prelude
+       ^ {|@extern sa_env_args_json() -> ptr
+@extern sa_env_argc() -> u64
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    buf = call @sa_env_args_json()
+    isnull = eq buf, 0
+    br isnull -> L_BAD, L_1
+L_1:
+    !isnull
+    len = load buf+0 as u64
+    data = add buf, 16
+    call @sa_print_bytes(&data, len)
+    argc = call @sa_env_argc()
+    ok = eq argc, 5
+    !argc
+    br ok -> L_OK, L_BAD2
+L_OK:
+    !ok
+    return 0
+L_BAD:
+    return 1
+L_BAD2:
+    !ok
+    return 1
+|}
+     in
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let dir =
+       let b = Filename.temp_file "argvempty" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let spath = Filename.concat dir "a.s" in
+     let opath = Filename.concat dir "a.o" in
+     let bpath = Filename.concat dir "a" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then
+       report "env args empty argv native" false "as/ld failed"
+     else begin
+       let (rd, wr) = Unix.pipe () in
+       let pid =
+         Unix.create_process bpath
+           [| bpath; ""; "middle"; ""; "end" |]
+           Unix.stdin wr Unix.stderr
+       in
+       Unix.close wr;
+       let ic = Unix.in_channel_of_descr rd in
+       let out =
+         let buf = Buffer.create 128 in
+         (try while true do Buffer.add_channel buf ic 128 done
+          with End_of_file -> ());
+         Buffer.contents buf
+       in
+       let (_, status) = Unix.waitpid [] pid in
+       (try close_in ic with _ -> ());
+       let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+       let tail = {|,"","middle","","end"]|} in
+       let has_tail =
+         String.length out >= String.length tail
+         && String.sub out (String.length out - String.length tail)
+              (String.length tail) = tail
+       in
+       report "env args empty argv native" (code = 0 && has_tail)
+         (Printf.sprintf "code=%d out=[%s]" code out)
+     end
+   with e -> report "env args empty argv native" false (Printexc.to_string e))
+
 (* growvec overflow threshold must stay in OCaml int (63-bit) domain:
    Int64.to_int (Int64.max_int / 1) truncates to -1, so elem_size=1
    always panicked 1216 in interp (extend had the same truncation).
@@ -21263,9 +21788,15 @@ let test_float_bit_pattern () =
   in
   expect_run "float bit pattern boxed interp" src 0 "ok\n";
   (try
+     (* semantics main is a large straight-line function: under
+        the selective default (komodo 80652) its sites are plain
+        calls, so exercise the fast path in =all mode here and
+        the selection itself separately below *)
+     Unix.putenv "SA_ALLOC_ST_INLINE" "all";
      let m = Compile.load_source ~filename:"<test>" src in
      ignore (Compile.verify m);
      let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
      let dir =
        let base = Filename.temp_file "ocaml_sci_floatbits_" "" in
        (try Sys.remove base with _ -> ());
@@ -21548,6 +22079,1031 @@ let test_arena_alloc () =
          (Printf.sprintf "code=%d out=[%s]" code out)
      end
    with e -> report "arena_alloc asm" false (Printexc.to_string e))
+
+
+let test_alloc_nozero () =
+  let src =
+    prog
+      "@ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    p = alloc_nozero 64\n\
+       \    store p+0, 111 as u64\n\
+       \    store p+56, 222 as u64\n\
+       \    v = load p+0 as u64\n\
+       \    w = load p+56 as u64\n\
+       \    a = eq v, 111\n\
+       \    b = eq w, 222\n\
+       \    c = and a, b\n\
+       \    !p\n\
+       \    !v\n\
+       \    !w\n\
+       \    !a\n\
+       \    !b\n\
+       \    r = arena_alloc_nozero 32\n\
+       \    store r+0, 333 as u64\n\
+       \    u = load r+0 as u64\n\
+       \    e = eq u, 333\n\
+       \    f = and c, e\n\
+       \    !u\n\
+       \    !e\n\
+       \    !c\n\
+       \    br f -> L_OK, L_BAD\n\
+       L_OK:\n\
+       \    !f\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_BAD:\n\
+       \    !f\n\
+       \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+       \    return 1\n"
+  in
+  expect_run "alloc_nozero interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     let has sub =
+       let n = String.length asm and k = String.length sub in
+       let rec go i = i + k <= n && (String.sub asm i k = sub || go (i + 1)) in
+       go 0
+     in
+     report "alloc_nozero asm entry" (has "call .Lsa_heap_alloc_nozero")
+       "nozero entry not called"
+   with e -> report "alloc_nozero asm entry" false (Printexc.to_string e))
+
+(* Heap lock opt-in (komodo startup): sa_heap_mt starts 0 in whole
+   and runtime posture so single-threaded startup alloc/free skip
+   the lock cmpxchg; both clone sites flip it to 1 before the child
+   exists, fork children reset it, dynamic link keeps 1. *)
+let test_heap_mt_lazy () =
+  let src =
+    prog
+      "@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i32\n\
+       @extern sa_unix_fork() -> i32\n\
+       @ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    p = alloc 32\n\
+       \    !p\n\
+       \    return 0\n"
+  in
+  try
+    let m = Compile.load_source ~filename:"<test>" src in
+    ignore (Compile.verify m);
+    let has asm sub =
+      let n = String.length asm and k = String.length sub in
+      let rec go i = i + k <= n && (String.sub asm i k = sub || go (i + 1)) in
+      go 0
+    in
+    let whole = Emit_asm.emit_asm m in
+    let runtime = Emit_asm.emit_asm ~mode:Emit_asm.Runtime m in
+    let dynamic =
+      Emit_asm.emit_asm ~link:Emit_asm.Dynamic ~mode:Emit_asm.Runtime m
+    in
+    report "heap mt lazy whole init 0"
+      (has whole "sa_heap_mt: .quad 0"
+       && not (has whole "sa_heap_mt: .quad 1"))
+      "whole mt init not 0";
+    report "heap mt lazy runtime init 0"
+      (has runtime "sa_heap_mt: .quad 0"
+       && not (has runtime "sa_heap_mt: .quad 1"))
+      "runtime mt init not 0";
+    report "heap mt dynamic init 1"
+      (has dynamic "sa_heap_mt: .quad 1") "dynamic mt init not 1";
+    report "heap mt pthread_spawn sets 1"
+      (has whole
+         "pthread_spawn:\n    mov qword ptr [rip + sa_heap_mt], 1")
+      "pthread_spawn does not set mt";
+    report "heap mt fork child resets 0"
+      (has whole "mov qword ptr [rip + sa_heap_mt], 0")
+      "fork child does not reset mt"
+  with e -> report "heap mt lazy" false (Printexc.to_string e)
+
+(* Alloc bump-inline (komodo startup): fixed <=128B alloc takes the
+   bump inline when single-threaded with an empty class freelist;
+   freelist reuse, zeroing and nozero semantics unchanged.
+   SA_NO_ALLOC_INLINE=1 restores the call path. *)
+let test_alloc_bump_inline () =
+  let src =
+    prog
+      "@ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    i = 0 as i64\n\
+       \    acc = 0 as i64\n\
+       \    jmp L_LOOP\n\
+       L_LOOP:\n\
+       \    p = alloc 32\n\
+       \    z = load p+24 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    store p+0, i as i64\n\
+       \    v = load p+0 as i64\n\
+       \    acc = add acc, v\n\
+       \    !v\n\
+       \    q = alloc 64\n\
+       \    w = load q+56 as u64\n\
+       \    acc = add acc, w\n\
+       \    !w\n\
+       \    store q+0, 7 as i64\n\
+       \    !q\n\
+       \    !p\n\
+       \    r = alloc_nozero 48\n\
+       \    store r+40, 9 as i64\n\
+       \    u = load r+40 as i64\n\
+       \    acc = add acc, u\n\
+       \    !u\n\
+       \    !r\n\
+       \    i = add i, 1\n\
+       \    done = sge i, 100000\n\
+       \    br done -> L_DONE, L_LOOP\n\
+       L_DONE:\n\
+       \    !done\n\
+       \    want = 5000850000 as i64\n\
+       \    ok = eq acc, want\n\
+       \    !acc\n\
+       \    !want\n\
+       \    !i\n\
+       \    br ok -> L_Y, L_N\n\
+       L_Y:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_N:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+       \    return 1\n"
+  in
+  expect_run "alloc bump inline interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "alloc bump inline asm text"
+       (Util.contains asm "alloc_slow"
+        && Util.contains asm "cmp qword ptr [rip + sa_heap_mt], 0")
+       "bump inline not emitted";
+     report "heap free root slim path"
+       (Util.contains asm "call .Lsa_heap_free_root")
+       "release does not use slim free_root";
+     Unix.putenv "SA_NO_ALLOC_INLINE" "1";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_ALLOC_INLINE" "0";
+     report "alloc bump inline SA_NO_ALLOC_INLINE"
+       (not (Util.contains asm_off "alloc_slow"))
+       "SA_NO_ALLOC_INLINE did not restore call path";
+     let arena_src =
+       prog
+         "@ffi_wrapper main() -> i32:\n\
+          L_ENTRY:\n\
+          \    p = arena_alloc 32\n\
+          \    store p+0, 5 as i64\n\
+          \    v = load p+0 as i64\n\
+          \    !v\n\
+          \    return 0\n"
+     in
+     let am = Compile.load_source ~filename:"<test>" arena_src in
+     ignore (Compile.verify am);
+     let aasm = Emit_asm.emit_asm am in
+     report "alloc bump inline arena skips freelist"
+       (Util.contains aasm "alloc_slow"
+        && not (Util.contains aasm "sa_heap_freelist+"))
+       "arena bump still checks freelist";
+     (* dynamic size <=128 bump-inline; >128 falls to call path *)
+     let dyn_src =
+       prog
+         "@ffi_wrapper main() -> i32:\n\
+          L_ENTRY:\n\
+          \    i = 0 as i64\n\
+          \    acc = 0 as i64\n\
+          \    jmp L_LOOP\n\
+          L_LOOP:\n\
+          \    sz = and i, 127\n\
+          \    sz = add sz, 1\n\
+          \    p = alloc sz\n\
+          \    z = load p+24 as u64\n\
+          \    acc = add acc, z\n\
+          \    !z\n\
+          \    store p+0, i as i64\n\
+          \    v = load p+0 as i64\n\
+          \    acc = add acc, v\n\
+          \    !v\n\
+          \    !p\n\
+          \    !sz\n\
+          \    i = add i, 1\n\
+          \    done = sge i, 100000\n\
+          \    br done -> L_DONE, L_LOOP\n\
+          L_DONE:\n\
+          \    !done\n\
+          \    want = 4999950000 as i64\n\
+          \    ok = eq acc, want\n\
+          \    !acc\n\
+          \    !want\n\
+          \    !i\n\
+          \    br ok -> L_Y, L_N\n\
+          L_Y:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n\
+          L_N:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+          \    return 1\n"
+     in
+     expect_run "alloc bump inline dyn interp" dyn_src 0 "ok\n";
+     let dm = Compile.load_source ~filename:"<test>" dyn_src in
+     ignore (Compile.verify dm);
+     let dasm = Emit_asm.emit_asm dm in
+     report "alloc bump inline dyn asm text"
+       (Util.contains dasm "cmp r10, 128"
+        && Util.contains dasm "alloc_cls")
+       "dynamic bump inline not emitted";
+     let ddir =
+       let base = Filename.temp_file "ocaml_sci_dynbump_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let dsp = Filename.concat ddir "dyn.s" in
+     let dop = Filename.concat ddir "dyn.o" in
+     let dbp = Filename.concat ddir "dyn" in
+     let oc = open_out dsp in output_string oc dasm; close_out oc;
+     let dcode = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          dop dsp dbp dop dbp dbp) in
+     let dout =
+       try let ic = open_in (dbp ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc bump inline dyn asm" (dcode = 0 && dout = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" dcode dout);
+     report "alloc freelist pop inline asm text"
+       (Util.contains asm "alloc_bump"
+        && Util.contains dasm "alloc_bump")
+       "freelist pop inline not emitted";
+     (* class-128 inline (fixed 96, dynamic 100, nozero 128):
+        reused blocks must read zero at head/middle/tail, so a
+        wrong freelist index or short zeroing shows up here *)
+     let big_src =
+       prog
+         "@ffi_wrapper main() -> i32:\n\
+          L_ENTRY:\n\
+          \    i = 0 as i64\n\
+          \    acc = 0 as i64\n\
+          \    jmp L_LOOP\n\
+          L_LOOP:\n\
+          \    p = alloc 96\n\
+          \    a = load p+0 as u64\n\
+          \    b = load p+64 as u64\n\
+          \    c = load p+88 as u64\n\
+          \    acc = add acc, a\n\
+          \    acc = add acc, b\n\
+          \    acc = add acc, c\n\
+          \    !a\n\
+          \    !b\n\
+          \    !c\n\
+          \    store p+0, i as i64\n\
+          \    store p+64, i as i64\n\
+          \    store p+88, i as i64\n\
+          \    !p\n\
+          \    sz = 100 as i64\n\
+          \    q = alloc sz\n\
+          \    d = load q+96 as u64\n\
+          \    acc = add acc, d\n\
+          \    !d\n\
+          \    store q+96, i as i64\n\
+          \    !q\n\
+          \    !sz\n\
+          \    r = alloc_nozero 128\n\
+          \    store r+120, 9 as i64\n\
+          \    u = load r+120 as i64\n\
+          \    acc = add acc, u\n\
+          \    !u\n\
+          \    !r\n\
+          \    i = add i, 1\n\
+          \    done = sge i, 100000\n\
+          \    br done -> L_DONE, L_LOOP\n\
+          L_DONE:\n\
+          \    !done\n\
+          \    want = 900000 as i64\n\
+          \    ok = eq acc, want\n\
+          \    !acc\n\
+          \    !want\n\
+          \    !i\n\
+          \    br ok -> L_Y, L_N\n\
+          L_Y:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n\
+          L_N:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+          \    return 1\n"
+     in
+     expect_run "alloc inline 128 interp" big_src 0 "ok\n";
+     let bm = Compile.load_source ~filename:"<test>" big_src in
+     ignore (Compile.verify bm);
+     let basm = Emit_asm.emit_asm bm in
+     report "alloc inline 128 asm text"
+       (Util.contains basm "movaps [rax+112], xmm0"
+        && Util.contains basm "sa_heap_freelist+16")
+       "class-128 inline not emitted";
+     let bdir =
+       let base = Filename.temp_file "ocaml_sci_big128_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let bsp = Filename.concat bdir "big128.s" in
+     let bop = Filename.concat bdir "big128.o" in
+     let bbp = Filename.concat bdir "big128" in
+     let oc = open_out bsp in output_string oc basm; close_out oc;
+     let bcode = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          bop bsp bbp bop bbp bbp) in
+     let bout =
+       try let ic = open_in (bbp ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc inline 128 asm" (bcode = 0 && bout = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" bcode bout);
+     (* poisoned freelist (asm only): UAF write overwrites the
+        safe-linked fd; the next pop decodes garbage into the
+        head, the alloc after must fail inline validation, fall
+        to the template, truncate and bump -- never crash *)
+     let poison_src =
+       prog
+         "@ffi_wrapper main() -> i32:\n\
+          L_ENTRY:\n\
+          \    p = alloc 32\n\
+          \    store p+0, 111 as i64\n\
+          \    !p\n\
+          \    store p+0, 305419896 as i64\n\
+          \    q = alloc 32\n\
+          \    store q+0, 222 as i64\n\
+          \    v = load q+0 as i64\n\
+          \    !q\n\
+          \    r = alloc 32\n\
+          \    z = load r+24 as u64\n\
+          \    store r+0, 333 as i64\n\
+          \    w = load r+0 as i64\n\
+          \    !r\n\
+          \    ok1 = eq v, 222\n\
+          \    ok2 = eq w, 333\n\
+          \    ok3 = eq z, 0\n\
+          \    o1 = and ok1, ok2\n\
+          \    ok = and o1, ok3\n\
+          \    !v\n\
+          \    !w\n\
+          \    !z\n\
+          \    br ok -> L_Y, L_N\n\
+          L_Y:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n\
+          L_N:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+          \    return 1\n"
+     in
+     (* no verify: ownership rightly rejects the UAF store;
+        this probes the allocator template defence in depth *)
+     let pm = Compile.load_source ~filename:"<test>" poison_src in
+     let pasm = Emit_asm.emit_asm pm in
+     let pdir =
+       let base = Filename.temp_file "ocaml_sci_poison_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let psp = Filename.concat pdir "poison.s" in
+     let pop = Filename.concat pdir "poison.o" in
+     let pbp = Filename.concat pdir "poison" in
+     let oc = open_out psp in output_string oc pasm; close_out oc;
+     let pcode = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          pop psp pbp pop pbp pbp) in
+     let pout =
+       try let ic = open_in (pbp ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc freelist poison asm" (pcode = 0 && pout = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" pcode pout);
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_bump_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "bump.s" in
+     let opath = Filename.concat dir "bump.o" in
+     let bpath = Filename.concat dir "bump" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc bump inline asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_NO_ALLOC_INLINE" "0";
+     report "alloc bump inline asm" false (Printexc.to_string e))
+
+(* Alloc/free slim (komodo startup): heap_alloc zeroes 128/256B
+   classes in 64B strides and >=512B classes with rep stosq;
+   heap_free_root keeps the class index in r10 instead of a second
+   bsr.  Churn 200B (class 256) and 1000B (class 1024) blocks:
+   every fresh/reused block must read back zero at head/middle/tail
+   (stale markers would show if zeroing or the freelist index broke). *)
+let test_alloc_free_slim () =
+  let src =
+    prog
+      "@ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    i = 0 as i64\n\
+       \    acc = 0 as i64\n\
+       \    jmp L_LOOP\n\
+       L_LOOP:\n\
+       \    p = alloc 200\n\
+       \    z = load p+0 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load p+64 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load p+128 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load p+192 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    store p+0, i as i64\n\
+       \    store p+192, 7 as i64\n\
+       \    v = load p+192 as u64\n\
+       \    acc = add acc, v\n\
+       \    !v\n\
+       \    !p\n\
+       \    q = alloc 1000\n\
+       \    z = load q+0 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load q+512 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    z = load q+992 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    store q+992, 9 as i64\n\
+       \    !q\n\
+       \    i = add i, 1\n\
+       \    done = sge i, 20000\n\
+       \    br done -> L_DONE, L_LOOP\n\
+       L_DONE:\n\
+       \    !done\n\
+       \    want = 140000 as i64\n\
+       \    ok = eq acc, want\n\
+       \    !acc\n\
+       \    !want\n\
+       \    !i\n\
+       \    br ok -> L_Y, L_N\n\
+       L_Y:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_N:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+       \    return 1\n"
+  in
+  expect_run "alloc free slim interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "alloc zero64/stosq asm text"
+       (Util.contains asm ".Lsa_ha_zero64:"
+        && Util.contains asm "shr rcx, 3\n    cld\n    rep stosq")
+       "64B-stride / stosq zeroing not emitted";
+     report "heap free root single bsr asm text"
+       (Util.contains asm "mov r10, rax"
+        && Util.contains asm "mov [rdx+r10*8], rdi")
+       "free_root class index not kept in r10";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_slim_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "slim.s" in
+     let opath = Filename.concat dir "slim.o" in
+     let bpath = Filename.concat dir "slim" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc free slim asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "alloc free slim asm" false (Printexc.to_string e))
+
+(* wide compare (komodo startup): memcmp >=32B 32B-stride block path
+   and sa_string_starts_with/ends_with qword path must keep exact
+   semantics: first-diff unsigned byte value, diffs at block edges
+   and in the overlapping tail, unaligned bases, needle lengths
+   0/6/7/8/40/100/101, and affix offsets (bytes just outside the
+   needle window must not matter).  Dual route: interp + ASM. *)
+let test_wide_compare () =
+  let steps =
+    [ `Check ("call @memcmp(&a, &b, 32)", 0);
+      `Check ("call @memcmp(&a, &b, 33)", 0);
+      `Check ("call @memcmp(&a, &b, 64)", 0);
+      `Check ("call @memcmp(&a, &b, 100)", 0);
+      `Check ("call @memcmp(&a, &b, 31)", 0);
+      `Stmt "store b+32, 66 as u8";
+      `Check ("call @memcmp(&a, &b, 33)", -1);
+      `Check ("call @memcmp(&a, &b, 32)", 0);
+      `Stmt "store b+32, 65 as u8";
+      `Stmt "store b+63, 66 as u8";
+      `Check ("call @memcmp(&a, &b, 64)", -1);
+      `Check ("call @memcmp(&a, &b, 100)", -1);
+      `Stmt "store b+63, 65 as u8";
+      `Stmt "store b+31, 66 as u8";
+      `Check ("call @memcmp(&a, &b, 64)", -1);
+      `Stmt "store b+31, 65 as u8";
+      `Stmt "store a+40, 255 as u8";
+      `Stmt "store b+40, 0 as u8";
+      `Check ("call @memcmp(&a, &b, 100)", 255);
+      `Stmt "store a+40, 0 as u8";
+      `Stmt "store b+40, 255 as u8";
+      `Check ("call @memcmp(&a, &b, 100)", -255);
+      `Stmt "store a+40, 65 as u8";
+      `Stmt "store b+40, 65 as u8";
+      `Stmt "store b+99, 66 as u8";
+      `Check ("call @memcmp(&a, &b, 100)", -1);
+      `Stmt "store b+99, 65 as u8";
+      `Stmt "a3 = add a, 3";
+      `Stmt "b5 = add b, 5";
+      `Check ("call @memcmp(&a3, &b5, 64)", 0);
+      `Stmt "!a3";
+      `Stmt "!b5";
+      `Stmt "store b+68, 66 as u8";
+      `Stmt "a3 = add a, 3";
+      `Stmt "b5 = add b, 5";
+      `Check ("call @memcmp(&a3, &b5, 64)", -1);
+      `Stmt "!a3";
+      `Stmt "!b5";
+      `Stmt "store b+68, 65 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 1);
+      `Stmt "store b+39, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 0);
+      `Stmt "store b+39, 65 as u8";
+      `Stmt "store b+8, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 0);
+      `Stmt "store b+8, 65 as u8";
+      `Stmt "store a+40, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 1);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 40)", 1);
+      `Stmt "store a+40, 65 as u8";
+      `Stmt "store a+59, 66 as u8";
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 40)", 1);
+      `Stmt "store a+60, 66 as u8";
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 40)", 0);
+      `Stmt "store a+59, 65 as u8";
+      `Stmt "store a+60, 65 as u8";
+      `Stmt "store b+0, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 40)", 0);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 40)", 0);
+      `Stmt "store b+0, 65 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 7)", 1);
+      `Stmt "store b+6, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 7)", 0);
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 6)", 1);
+      `Stmt "store b+6, 65 as u8";
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 7)", 1);
+      `Stmt "store b+6, 66 as u8";
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 7)", 0);
+      `Stmt "store b+6, 65 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 8)", 1);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 8)", 1);
+      `Stmt "store b+7, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 8)", 0);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 8)", 0);
+      `Stmt "store b+7, 65 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 0)", 1);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 0)", 1);
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 101)", 0);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 101)", 0);
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 100)", 1);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 100)", 1);
+      `Stmt "store b+99, 66 as u8";
+      `Check ("call @sa_string_starts_with(&a, 100, &b, 100)", 0);
+      `Check ("call @sa_string_ends_with(&a, 100, &b, 100)", 0);
+      `Stmt "store b+99, 65 as u8" ]
+  in
+  let nchecks =
+    List.length
+      (List.filter (function `Check _ -> true | `Stmt _ -> false) steps)
+  in
+  let body = Buffer.create 8192 in
+  List.iter
+    (function
+      | `Stmt s -> Printf.bprintf body "    %s\n" s
+      | `Check (expr, want) ->
+          Printf.bprintf body
+            "    r = %s\n    c = call @chk(r, %d)\n    cnt = add cnt, c\n    !c\n    !r\n"
+            expr want)
+    steps;
+  let src =
+    prog
+      (Printf.sprintf
+         {|@extern memcmp(&a: ptr, &b: ptr, len: u64) -> i32
+@extern sa_string_starts_with(&hay: ptr, hay_len: u64, &ndl: ptr, ndl_len: u64) -> i64
+@extern sa_string_ends_with(&hay: ptr, hay_len: u64, &ndl: ptr, ndl_len: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    a = alloc 256
+    b = alloc 256
+    cnt = 0 as i64
+    i = 0 as i64
+    jmp L_FILL
+L_FILL:
+    p = add a, i
+    store p+0, 65 as u8
+    !p
+    q = add b, i
+    store q+0, 65 as u8
+    !q
+    i = add i, 1
+    lt = slt i, 128
+    br lt -> L_FILL, L_T1
+L_T1:
+    !lt
+%s    !a
+    !b
+    !i
+    ok = eq cnt, %d
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+         (Buffer.contents body) nchecks)
+  in
+  expect_run "wide compare interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "wide compare asm text"
+       (Util.contains asm ".Lmemcmp_32:"
+        && Util.contains asm ".Lsw_wide:"
+        && Util.contains asm ".Lew_wide:")
+       "32B memcmp / qword affix loops not emitted";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_wcmp_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "wcmp.s" in
+     let opath = Filename.concat dir "wcmp.o" in
+     let bpath = Filename.concat dir "wcmp" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "wide compare asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "wide compare asm" false (Printexc.to_string e))
+
+(* wide scan (komodo startup): sa_string_index_of non-fold needle >=8
+   compares qwords with overlapping tail; sa_str_is_ascii >=8 SWAR
+   high-bit test.  Semantics: first match index, from offset, fold
+   still byte path, needle 0/7/8/40, diffs at tail, ascii high byte
+   at edges.  Dual route: interp + ASM. *)
+let test_wide_scan () =
+  let steps =
+    [ `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", 0);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 8, 0)", 0);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 7, 0)", 0);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 0, 5)", 5);
+      `Stmt "store b+39, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", -1);
+      `Stmt "store a+70, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", 31);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 32)", -1);
+      `Stmt "store a+70, 65 as u8";
+      `Stmt "store b+39, 65 as u8";
+      `Stmt "store b+8, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", -1);
+      `Stmt "store b+8, 65 as u8";
+      `Stmt "store b+0, 97 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", -1);
+      `Check ("call @sa_string_index_of_fold(&a, 100, &b, 40, 0)", 0);
+      `Stmt "store b+0, 65 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 101, 0)", -1);
+      `Check ("call @sa_str_is_ascii(&a, 100)", 1);
+      `Check ("call @sa_str_is_ascii(&a, 8)", 1);
+      `Check ("call @sa_str_is_ascii(&a, 7)", 1);
+      `Check ("call @sa_str_is_ascii(&a, 0)", 1);
+      `Stmt "store a+99, 200 as u8";
+      `Check ("call @sa_str_is_ascii(&a, 100)", 0);
+      `Check ("call @sa_str_is_ascii(&a, 99)", 1);
+      `Stmt "store a+99, 65 as u8";
+      `Stmt "store a+8, 128 as u8";
+      `Check ("call @sa_str_is_ascii(&a, 100)", 0);
+      `Check ("call @sa_str_is_ascii(&a, 8)", 1);
+      `Stmt "store a+8, 65 as u8";
+      `Stmt "store a+0, 255 as u8";
+      `Check ("call @sa_str_is_ascii(&a, 100)", 0);
+      `Stmt "store a+0, 65 as u8";
+      `Stmt "store b+0, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 8, 0)", -1);
+      `Stmt "store a+90, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 8, 0)", 90);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 8, 91)", -1);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 1, 0)", 90);
+      `Stmt "store a+90, 65 as u8";
+      `Stmt "store a+63, 66 as u8";
+      `Check ("call @sa_string_index_of(&a, 100, &b, 8, 0)", 63);
+      `Check ("call @sa_string_index_of(&a, 100, &b, 40, 0)", -1);
+      `Stmt "store a+63, 65 as u8";
+      `Stmt "store b+0, 65 as u8" ]
+  in
+  let nchecks =
+    List.length
+      (List.filter (function `Check _ -> true | `Stmt _ -> false) steps)
+  in
+  let body = Buffer.create 8192 in
+  List.iter
+    (function
+      | `Stmt s -> Printf.bprintf body "    %s\n" s
+      | `Check (expr, want) ->
+          Printf.bprintf body
+            "    r = %s\n    c = call @chk(r, %d)\n    cnt = add cnt, c\n    !c\n    !r\n"
+            expr want)
+    steps;
+  let src =
+    prog
+      (Printf.sprintf
+         {|@extern sa_string_index_of(&hay: ptr, hay_len: u64, &ndl: ptr, ndl_len: u64, from: u64) -> i64
+@extern sa_string_index_of_fold(&hay: ptr, hay_len: u64, &ndl: ptr, ndl_len: u64, from: u64) -> i64
+@extern sa_str_is_ascii(&p: ptr, len: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    a = alloc 256
+    b = alloc 256
+    cnt = 0 as i64
+    i = 0 as i64
+    jmp L_FILL
+L_FILL:
+    p = add a, i
+    store p+0, 65 as u8
+    !p
+    q = add b, i
+    store q+0, 65 as u8
+    !q
+    i = add i, 1
+    lt = slt i, 128
+    br lt -> L_FILL, L_T1
+L_T1:
+    !lt
+%s    !a
+    !b
+    !i
+    ok = eq cnt, %d
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+         (Buffer.contents body) nchecks)
+  in
+  expect_run "wide scan interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "wide scan asm text"
+       (Util.contains asm ".Lio_wide:"
+        && Util.contains asm ".Lio_skip:"
+        && Util.contains asm ".Lsascii_wide:")
+       "qword index_of / SWAR is_ascii loops not emitted";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_wscan_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "wscan.s" in
+     let opath = Filename.concat dir "wscan.o" in
+     let bpath = Filename.concat dir "wscan" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "wide scan asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "wide scan asm" false (Printexc.to_string e))
+
+(* wide copy (komodo startup): IR memcpy/memset forward path is
+   rep movsq/stosq + byte tail.  Sizes 0/1/7/8/9/31/100, memset
+   val_byte masked to al, forward/backward overlap.  Dual route. *)
+let test_wide_copy () =
+  let src =
+    prog
+      {|@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    a = alloc 256
+    b = alloc 256
+    cnt = 0 as i64
+    i = 0 as i64
+    jmp L_FILL
+L_FILL:
+    p = add a, i
+    store p+0, 65 as u8
+    !p
+    i = add i, 1
+    lt = slt i, 128
+    br lt -> L_FILL, L_T1
+L_T1:
+    !lt
+    memset b, 321, 100
+    v = load b+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load b+99 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    memset b, 66, 7
+    v = load b+6 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load b+7 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    memset b, 67, 0
+    v = load b+0 as u8
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    store a+50, 90 as u8
+    memcpy b, a, 100
+    v = load b+50 as u8
+    c = call @chk(v, 90)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load b+99 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    memcpy b, a, 9
+    memcpy b, a, 8
+    memcpy b, a, 1
+    memcpy b, a, 0
+    v = load b+0 as u8
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    store a+5, 90 as u8
+    d = add a, 10
+    memcpy d, a, 50
+    v = load a+15 as u8
+    c = call @chk(v, 90)
+    cnt = add cnt, c
+    !c
+    !v
+    !d
+    memcpy a, d, 50
+    v = load a+5 as u8
+    c = call @chk(v, 90)
+    cnt = add cnt, c
+    !c
+    !v
+    !a
+    !b
+    !i
+    ok = eq cnt, 10
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+  in
+  expect_run "wide copy interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "wide copy asm text"
+       (Util.contains asm "rep movsq" && Util.contains asm "rep stosq")
+       "qword rep copy/set not emitted";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_wcopy_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "wcopy.s" in
+     let opath = Filename.concat dir "wcopy.o" in
+     let bpath = Filename.concat dir "wcopy" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "wide copy asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "wide copy asm" false (Printexc.to_string e))
 
 (* stdlib-mapping backend exits (komodo 59956): raw errno, process CPU
    time, bare-fd IO.  Dual route: interp + ASM must agree. *)
@@ -32227,6 +33783,788 @@ let test_peephole () =
      report "strength pow2 asm" (code = 0 && out = "ok\n")
        (Printf.sprintf "code=%d out=[%s]" code out)
    with e -> report "strength pow2 asm" false (Printexc.to_string e));
+  (* narrow lhs must not tag arithmetic results narrow (komodo
+     71754): u8 load shl 1 holds 9 bits; later lshr/udiv/ult must
+     not mask to 255.  Direct lshr on the u8 itself still masks. *)
+  let src5 = prelude ^
+    "@main() -> i32:\nL_E:\n\
+    \    b = alloc 16\n    store b+0, 255 as u8\n\
+    \    v = load b+0 as u8\n    w = shl v, 1\n    r1 = lshr w, 1\n\
+    \    c1 = eq r1, 255\n    q2 = udiv w, 2\n    c2 = eq q2, 255\n\
+    \    hb = shl v, 56\n    ug = ugt hb, 0\n    c3 = eq ug, 1\n\
+    \    r3 = lshr hb, 56\n    c4 = eq r3, 255\n\
+    \    store b+8, 4294967295 as u32\n    v32 = load b+8 as u32\n\
+    \    w32 = shl v32, 1\n    r32 = lshr w32, 1\n\
+    \    c5 = eq r32, 4294967295\n    d1 = lshr v, 1\n\
+    \    c6 = eq d1, 127\n    s1 = and c1, c2\n    s2 = and c3, c4\n\
+    \    s3 = and c5, c6\n    s4 = and s1, s2\n    ok = and s4, s3\n\
+    \    !v\n    !w\n    !r1\n    !q2\n    !hb\n    !ug\n    !r3\n\
+    \    !v32\n    !w32\n    !r32\n    !d1\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    !b\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    !b\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "narrow widen interp" src5 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src5 in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_narrow_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "narrow.s" in
+     let opath = Filename.concat dir "narrow.o" in
+     let bpath = Filename.concat dir "narrow" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "narrow widen asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "narrow widen asm" false (Printexc.to_string e));
+  (* lazy pin reload (komodo startup): hot regs pinned, call/alloc
+     clobber pins, reads after must see flushed slot values on both
+     branch-merge paths; rewrite revalidates the pin *)
+  let src6 = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n    d = 40 as i64\n\
+    \    i = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, b\n    b = add b, c\n    c = add c, d\n    d = add d, a\n\
+    \    a = add a, c\n    b = add b, d\n    c = add c, a\n    d = add d, b\n\
+    \    i = add i, 1\n    lt = slt i, 10\n    br lt -> L_LOOP, L_MID\n\
+     L_MID:\n\
+    \    x = call @sa_modstate_get_u64(424242)\n    !x\n\
+    \    s1 = add a, b\n    s2 = add c, d\n    s = add s1, s2\n\
+    \    e = eq i, 10\n    br e -> L_CALL, L_SKIP\n\
+     L_CALL:\n\
+    \    y = call @sa_modstate_get_u64(424243)\n    !y\n    jmp L_JOIN\n\
+     L_SKIP:\n\
+    \    a = add a, 1\n    jmp L_JOIN\n\
+     L_JOIN:\n\
+    \    t1 = add a, c\n    t2 = add b, d\n    t = add t1, t2\n\
+    \    buf = alloc 64\n    store buf+0, t as u64\n\
+    \    v = load buf+0 as u64\n    !buf\n\
+    \    a = add a, 100\n    b = add b, 200\n\
+    \    u1 = add a, b\n    u2 = add c, d\n    u = add u1, u2\n\
+    \    z = call @sa_modstate_get_u64(424244)\n    !z\n\
+    \    w1 = add a, d\n    w2 = add b, c\n    w = add w1, w2\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !s\n    !t\n    !v\n    !u\n    !w\n\
+    \    ok1 = eq s, t\n    ok2 = eq v, t\n    ok3 = eq u, w\n\
+    \    ok4 = eq i, 10\n\
+    \    o1 = and ok1, ok2\n    o2 = and ok3, ok4\n    ok = and o1, o2\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "lazy pin reload interp" src6 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6 in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_lazy_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "lazy.s" in
+     let opath = Filename.concat dir "lazy.o" in
+     let bpath = Filename.concat dir "lazy" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "lazy pin reload asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "lazy pin reload asm" false (Printexc.to_string e));
+  (* pin across alloc (komodo startup): sa_heap_alloc preserves
+     every pin register, so hot vars stay pinned across allocs
+     (incl. fifth r15 pin in an alloc/release-only leaf helper) and must
+     keep exact values; buf round-trip checks the alloc itself *)
+  let src6b = prelude ^
+    "@helper() -> i64:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n\
+    \    d = 40 as i64\n    e = 50 as i64\n    i = 0 as i64\n\
+    \    s0 = add a, b\n    s0 = add s0, c\n    s0 = add s0, d\n\
+    \    s0 = add s0, e\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    buf = alloc 64\n    store buf+0, s0 as u64\n\
+    \    v = load buf+0 as u64\n    !buf\n\
+    \    a = add a, 1\n    b = add b, 2\n    c = add c, 3\n\
+    \    d = add d, 4\n    e = add e, 5\n\
+    \    a = sub a, 1\n    b = sub b, 2\n    c = sub c, 3\n\
+    \    d = sub d, 4\n    e = sub e, 5\n\
+    \    i = add i, 1\n    lt = slt i, 50\n    br lt -> L_LOOP, L_DONE\n\
+     L_DONE:\n\
+    \    s1 = add a, b\n    s1 = add s1, c\n    s1 = add s1, d\n\
+    \    s1 = add s1, e\n\
+    \    ok1 = eq s0, s1\n    ok2 = eq v, s0\n    ok3 = eq i, 50\n\
+    \    o1 = and ok1, ok2\n    ok = and o1, ok3\n\
+    \    !a\n    !b\n    !c\n    !d\n    !e\n    !i\n    !s0\n    !s1\n\
+    \    !v\n    return ok\n\
+     @main() -> i32:\nL_E:\n\
+    \    r = call @helper()\n    ok = eq r, 1\n    !r\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "pin across alloc/release interp" src6b 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6b in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_palloc_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "palloc.s" in
+     let opath = Filename.concat dir "palloc.o" in
+     let bpath = Filename.concat dir "palloc" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "pin across alloc/release asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "pin across alloc/release asm" false (Printexc.to_string e));
+  (* dirty-union merge (komodo startup): dirty pins cross branch/
+     label merges without a slot flush; the label adopts the union
+     of dirty pins over incoming edges, so the safepoint flush
+     after a join where only one side dirtied a pin still refreshes
+     its slot before GC root scanning / post-call reads *)
+  let src6c = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n    d = 40 as i64\n\
+    \    i = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, b\n    b = add b, c\n    c = add c, d\n    d = add d, a\n\
+    \    i = add i, 1\n    lt = slt i, 12\n    br lt -> L_LOOP, L_MID\n\
+     L_MID:\n\
+    \    e = eq i, 12\n    br e -> L_A, L_B\n\
+     L_A:\n    a = add a, 1000\n    jmp L_JOIN\n\
+     L_B:\n    b = add b, 2000\n    jmp L_JOIN\n\
+     L_JOIN:\n\
+    \    s0 = add a, b\n    s0 = add s0, c\n    s0 = add s0, d\n\
+    \    x = call @sa_modstate_get_u64(424245)\n    !x\n\
+    \    s1 = add a, b\n    s1 = add s1, c\n    s1 = add s1, d\n\
+    \    a = add a, 7\n    buf = alloc 64\n\
+    \    store buf+0, a as u64\n    v = load buf+0 as u64\n    !buf\n\
+    \    ok2 = eq v, a\n    a = add a, 777\n    p = eq i, 12\n    br p -> L_J2, L_F\n\
+     L_F:\n    y = call @sa_modstate_get_u64(424246)\n    !y\n\
+     L_J2:\n\
+    \    s2 = add a, b\n\
+    \    z = call @sa_modstate_get_u64(424247)\n    !z\n\
+    \    s3 = add a, b\n\
+    \    ok1 = eq s0, s1\n    ok3 = eq i, 12\n\
+    \    ok4 = eq s2, s3\n\
+    \    o1 = and ok1, ok2\n    o2 = and ok3, ok4\n    ok = and o1, o2\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !s0\n    !s1\n    !v\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "dirty union merge interp" src6c 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6c in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_dunion_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "dunion.s" in
+     let opath = Filename.concat dir "dunion.o" in
+     let bpath = Filename.concat dir "dunion" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "dirty union merge asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "dirty union merge asm" false (Printexc.to_string e));
+  (* pin loop weight (komodo startup): loop-invariant x/y (raw
+     score 5, three loop uses each) must outrank straight-line
+     p/q/r (raw score 8, no loop uses) for the four pins *)
+  let src6d = prelude ^
+    "@main() -> i32:\nL_E:\n\
+    \    x = 111111 as i64\n    y = 222222 as i64\n\
+    \    p = 333333 as i64\n    q = 444444 as i64\n    r = 555555 as i64\n\
+    \    a = 0 as i64\n    b = 0 as i64\n    c = 0 as i64\n\
+    \    i = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, x\n    b = add b, y\n    c = add c, x\n\
+    \    a = add a, y\n    b = add b, x\n    c = add c, y\n\
+    \    i = add i, 1\n    lt = slt i, 10\n    br lt -> L_LOOP, L_DONE\n\
+     L_DONE:\n\
+    \    s = add p, q\n    s = add s, r\n    s = add s, p\n    s = add s, q\n\
+    \    s = add s, r\n    s = add s, p\n    s = add s, q\n\
+    \    t = add a, b\n    t = add t, c\n    t = add t, x\n    t = add t, y\n\
+    \    ok1 = sgt s, 0\n    ok2 = sgt t, 0\n    ok = and ok1, ok2\n\
+    \    !x\n    !y\n    !p\n    !q\n    !r\n    !a\n    !b\n    !c\n    !i\n    !s\n    !t\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "pin loop weight interp" src6d 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6d in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let pinned imm =
+       List.exists
+         (fun reg -> Util.contains asm ("mov " ^ reg ^ ", " ^ imm))
+         [ "rbx"; "r12"; "r13"; "r14"; "r15" ]
+     in
+     report "pin loop weight choice"
+       (pinned "111111" && pinned "222222" && not (pinned "333333"))
+       "loop invariants x/y must pin ahead of straight-line p";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_loopw_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "loopw.s" in
+     let opath = Filename.concat dir "loopw.o" in
+     let bpath = Filename.concat dir "loopw" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "pin loop weight asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "pin loop weight asm" false (Printexc.to_string e));
+  (* stale pin arg direct slot read (komodo startup): after an
+     extern call pins are stale and slots authoritative; passing
+     them as register and stack args must read slots straight,
+     values and order exact, twice in a row *)
+  let src6e = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @sum8(p: i64, q: i64, r: i64, s: i64, t: i64, u: i64, v: i64, w: i64) -> i64:\nL_E:\n\
+    \    x = add p, q\n    x = add x, r\n    x = add x, s\n\
+    \    y = mul t, 1000\n    z = mul u, 100\n    y = add y, z\n\
+    \    z = mul v, 10\n    y = add y, z\n    y = add y, w\n\
+    \    x = add x, y\n\
+    \    !p\n    !q\n    !r\n    !s\n    !t\n    !u\n    !v\n    !w\n    !y\n    !z\n\
+    \    return x\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n    d = 40 as i64\n\
+    \    i = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, b\n    b = add b, c\n    c = add c, d\n    d = add d, a\n\
+    \    a = add a, c\n    b = add b, d\n    c = add c, a\n    d = add d, b\n\
+    \    i = add i, 1\n    lt = slt i, 10\n    br lt -> L_LOOP, L_MID\n\
+     L_MID:\n\
+    \    s0 = add a, b\n    s0 = add s0, c\n    s0 = add s0, d\n\
+    \    x = call @sa_modstate_get_u64(424248)\n    !x\n\
+    t0 = add i, 1\n    !t0\n\
+    t1 = add i, 2\n    !t1\n\
+    t2 = add i, 3\n    !t2\n\
+    t3 = add i, 4\n    !t3\n\
+    t4 = add i, 5\n    !t4\n\
+    t5 = add i, 6\n    !t5\n\
+    t6 = add i, 7\n    !t6\n\
+    t7 = add i, 8\n    !t7\n\
+    t8 = add i, 9\n    !t8\n\
+    t9 = add i, 10\n    !t9\n\
+    t10 = add i, 11\n    !t10\n\
+    t11 = add i, 12\n    !t11\n\
+    t12 = add i, 13\n    !t12\n\
+    t13 = add i, 14\n    !t13\n\
+    t14 = add i, 15\n    !t14\n\
+    t15 = add i, 16\n    !t15\n\
+    t16 = add i, 17\n    !t16\n\
+    t17 = add i, 18\n    !t17\n\
+    t18 = add i, 19\n    !t18\n\
+    t19 = add i, 20\n    !t19\n\
+    t20 = add i, 21\n    !t20\n\
+    t21 = add i, 22\n    !t21\n\
+    t22 = add i, 23\n    !t22\n\
+    t23 = add i, 24\n    !t23\n\
+    t24 = add i, 25\n    !t24\n\
+    t25 = add i, 26\n    !t25\n\
+    t26 = add i, 27\n    !t26\n\
+    t27 = add i, 28\n    !t27\n\
+    t28 = add i, 29\n    !t28\n\
+    t29 = add i, 30\n    !t29\n\
+    t30 = add i, 31\n    !t30\n\
+    t31 = add i, 32\n    !t31\n\
+    t32 = add i, 33\n    !t32\n\
+    t33 = add i, 34\n    !t33\n\
+    t34 = add i, 35\n    !t34\n\
+    t35 = add i, 36\n    !t35\n\
+    t36 = add i, 37\n    !t36\n\
+    t37 = add i, 38\n    !t37\n\
+    t38 = add i, 39\n    !t38\n\
+    t39 = add i, 40\n    !t39\n\
+    t40 = add i, 41\n    !t40\n\
+    t41 = add i, 42\n    !t41\n\
+    t42 = add i, 43\n    !t42\n\
+    t43 = add i, 44\n    !t43\n\
+    t44 = add i, 45\n    !t44\n\
+    t45 = add i, 46\n    !t45\n\
+    t46 = add i, 47\n    !t46\n\
+    t47 = add i, 48\n    !t47\n\
+    t48 = add i, 49\n    !t48\n\
+    t49 = add i, 50\n    !t49\n\
+    t50 = add i, 51\n    !t50\n\
+    t51 = add i, 52\n    !t51\n\
+    t52 = add i, 53\n    !t52\n\
+    t53 = add i, 54\n    !t53\n\
+    t54 = add i, 55\n    !t54\n\
+    t55 = add i, 56\n    !t55\n\
+    t56 = add i, 57\n    !t56\n\
+    t57 = add i, 58\n    !t57\n\
+    t58 = add i, 59\n    !t58\n\
+    t59 = add i, 60\n    !t59\n\
+    t60 = add i, 61\n    !t60\n\
+    t61 = add i, 62\n    !t61\n\
+    t62 = add i, 63\n    !t62\n\
+    t63 = add i, 64\n    !t63\n\
+    t64 = add i, 65\n    !t64\n\
+    t65 = add i, 66\n    !t65\n\
+    t66 = add i, 67\n    !t66\n\
+    t67 = add i, 68\n    !t67\n\
+    t68 = add i, 69\n    !t68\n\
+    t69 = add i, 70\n    !t69\n\
+    \    r1 = call @sum8(a, b, c, d, a, b, c, d)\n\
+    \    y = call @sa_modstate_get_u64(424249)\n    !y\n\
+    \    r2 = call @sum8(d, c, b, a, d, c, b, a)\n\
+    \    s1 = add a, b\n    s1 = add s1, c\n    s1 = add s1, d\n\
+    \    e1 = mul a, 1000\n    e2 = mul b, 100\n    e1 = add e1, e2\n\
+    \    e2 = mul c, 10\n    e1 = add e1, e2\n    e1 = add e1, d\n    e1 = add e1, s0\n\
+    \    f1 = mul d, 1000\n    f2 = mul c, 100\n    f1 = add f1, f2\n\
+    \    f2 = mul b, 10\n    f1 = add f1, f2\n    f1 = add f1, a\n    f1 = add f1, s0\n\
+    \    ok1 = eq r1, e1\n    ok2 = eq r2, f1\n    ok3 = eq s0, s1\n\
+    \    o1 = and ok1, ok2\n    ok = and o1, ok3\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !s0\n    !s1\n    !r1\n    !r2\n\
+    \    !e1\n    !e2\n    !f1\n    !f2\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "stale pin arg interp" src6e 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6e in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     Unix.putenv "SA_NO_INLINE" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_stalearg_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "stalearg.s" in
+     let opath = Filename.concat dir "stalearg.o" in
+     let bpath = Filename.concat dir "stalearg" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "stale pin arg direct slot"
+       (Util.contains asm "mov rdi, [rbp-"
+        && Util.contains asm "push qword ptr [rbp-")
+       "stale args must read slots straight, no batch reload";
+     report "stale pin arg asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "stale pin arg asm" false (Printexc.to_string e));
+  (* pure SA callee pin exemption (komodo startup): caller hot
+     pins survive a defined leaf callee (own pins push/popped,
+     alloc inside) and a non-leaf callee via reload; values
+     exact across many alternating calls *)
+  let src6f = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @leafh(x: i64) -> i64:\nL_E:\n\
+    \    p = add x, 1\n    q = add x, 2\n    r = add x, 3\n    s = add x, 4\n\
+    \    j = 0 as i64\n    jmp L_L\n\
+     L_L:\n\
+    \    p = add p, q\n    q = add q, r\n    r = add r, s\n    s = add s, p\n\
+    \    buf = alloc 32\n    store buf+0, p as u64\n\
+    \    v = load buf+0 as u64\n    !buf\n    !v\n\
+    \    j = add j, 1\n    lt = slt j, 5\n    br lt -> L_L, L_D\n\
+     L_D:\n\
+    \    t = add p, q\n    t = add t, r\n    t = add t, s\n\
+    \    !p\n    !q\n    !r\n    !s\n    !j\n    !x\n\
+    \    return t\n\
+     @pureh(x: i64) -> i64:\nL_E:\n\
+    \    t = call @leafh(x)\n\
+    \    !x\n    return t\n\
+     @midh(x: i64) -> i64:\nL_E:\n\
+    \    y = call @sa_modstate_get_u64(424250)\n    !y\n\
+    \    t = call @leafh(x)\n\
+    \    !x\n    return t\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n    d = 40 as i64\n\
+    \    i = 0 as i64\n    acc = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, b\n    b = add b, c\n    c = add c, d\n    d = add d, a\n\
+    \    a = add a, c\n    b = add b, d\n    c = add c, a\n    d = add d, b\n\
+    \    i = add i, 1\n    lt = slt i, 10\n    br lt -> L_LOOP, L_MID\n\
+     L_MID:\n\
+    \    s0 = add a, b\n    s0 = add s0, c\n    s0 = add s0, d\n\
+    \    k = 0 as i64\n    jmp L_CALLS\n\
+     L_CALLS:\n\
+    \    t1 = call @leafh(a)\n    acc = add acc, t1\n    !t1\n\
+    \    t2 = call @midh(b)\n    acc = add acc, t2\n    !t2\n\
+    \    t3 = call @pureh(c)\n    acc = add acc, t3\n    !t3\n\
+    \    s1 = add a, b\n    s1 = add s1, c\n    s1 = add s1, d\n\
+    \    e = eq s1, s0\n    br e -> L_OKC, L_BAD\n\
+     L_OKC:\n\
+    \    !s1\n    !e\n\
+    \    k = add k, 1\n    lt2 = slt k, 20\n    br lt2 -> L_CALLS, L_DONE\n\
+     L_DONE:\n\
+    \    s2 = add a, b\n    s2 = add s2, c\n    s2 = add s2, d\n\
+    \    ok1 = eq s0, s2\n    ok2 = eq k, 20\n    ok3 = sgt acc, 0\n\
+    \    o1 = and ok1, ok2\n    ok = and o1, ok3\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !k\n    !acc\n    !s0\n    !s2\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n\
+     L_BAD:\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "pure callee pin interp" src6f 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6f in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     Unix.putenv "SA_NO_INLINE" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_leafpin_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "leafpin.s" in
+     let opath = Filename.concat dir "leafpin.o" in
+     let bpath = Filename.concat dir "leafpin" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "pure callee pin asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "pure callee pin asm" false (Printexc.to_string e));
+  (* flush elision (komodo startup): dirty pins cross alloc /
+     release / pure call / try without slot stores; impure call
+     still flushes, values exact on both branch-merge paths *)
+  let src6g = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @leafh(x: i64) -> i64:\nL_E:\n\
+    \    t = add x, 1\n    !x\n    return t\n\
+     @h() -> i64!:\nL_E:\n\
+    \    return 7\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n    d = 40 as i64\n\
+    \    i = 0 as i64\n    acc = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, 1\n    b = add b, 2\n    c = add c, 3\n    d = add d, 4\n\
+    \    buf = alloc 32\n    store buf+0, a as u64\n\
+    \    v = load buf+0 as u64\n    !buf\n    acc = add acc, v\n    !v\n\
+    \    t = call @leafh(a)\n    acc = add acc, t\n    !t\n\
+    \    r = call @h()\n    w = ? r\n    acc = add acc, w\n    !r\n    !w\n\
+    \    a = sub a, 1\n    b = sub b, 2\n    c = sub c, 3\n    d = sub d, 4\n\
+    \    i = add i, 1\n    lt = slt i, 30\n    br lt -> L_LOOP, L_MID\n\
+     L_MID:\n\
+    \    s0 = add a, b\n    s0 = add s0, c\n    s0 = add s0, d\n\
+    \    e = eq i, 30\n    br e -> L_A, L_B\n\
+     L_A:\n    a = add a, 1000\n    jmp L_JOIN\n\
+     L_B:\n    b = add b, 2000\n\
+     L_JOIN:\n\
+    \    x = call @sa_modstate_get_u64(424251)\n    !x\n\
+    \    s1 = add a, b\n    s1 = add s1, c\n    s1 = add s1, d\n\
+    \    ok1 = eq s0, 100\n    ok2 = eq s1, 1100\n\
+    \    ok3 = eq acc, 900\n    ok4 = eq i, 30\n\
+    \    o1 = and ok1, ok2\n    o2 = and ok3, ok4\n    ok = and o1, o2\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !acc\n    !s0\n    !s1\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "flush elide interp" src6g 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6g in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_FLUSH_ELIDE" "1";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_FLUSH_ELIDE" "0";
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     Unix.putenv "SA_NO_INLINE" "0";
+     let count sub str =
+       let n = ref 0 in
+       let ls = String.length sub and lt = String.length str in
+       for i = 0 to lt - ls do
+         if String.sub str i ls = sub then incr n
+       done;
+       !n
+     in
+     let flush_stores str =
+       List.fold_left (fun acc reg -> acc + count ("], " ^ reg ^ "\n") str)
+         0 [ "rbx"; "r12"; "r13"; "r14"; "r15" ]
+     in
+     report "flush elide asm text"
+       (flush_stores asm < flush_stores asm_off)
+       (Printf.sprintf "elided=%d off=%d"
+          (flush_stores asm) (flush_stores asm_off));
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_flushelide_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "flushelide.s" in
+     let opath = Filename.concat dir "flushelide.o" in
+     let bpath = Filename.concat dir "flushelide" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "flush elide asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "flush elide asm" false (Printexc.to_string e));
+  (* r15 fifth pin non-leaf (muse 77632 census): five hot vars in
+     a non-leaf main cross pure call, impure extern, alloc/release,
+     try and call_indirect; values exact, main pins r15, and the
+     object-mode text direct-encodes (flush/reload/arg forms) *)
+  let src6h = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @const VT6H = vtable { call = @trip6h }\n\
+     @trip6h(&self: ptr) -> i64:\nL_E:\n\
+    \    v = load self+0 as i64\n    r = mul v, 3\n\
+    \    r = add r, 1\n    !v\n    !self\n    return r\n\
+     @leafh(x: i64) -> i64:\nL_E:\n\
+    \    t = add x, 1\n    !x\n    return t\n\
+     @h() -> i64!:\nL_E:\n\
+    \    return 7\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n\
+    \    d = 40 as i64\n    e = 50 as i64\n    i = 0 as i64\n\
+    \    acc = 0 as i64\n    slot = alloc 16\n\
+    \    store slot+8, &VT6H as ptr\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, 1\n    b = add b, 2\n    c = add c, 3\n\
+    \    d = add d, 4\n    e = add e, 5\n\
+    \    buf = alloc 32\n    store buf+0, a as u64\n\
+    \    v = load buf+0 as u64\n    !buf\n    acc = add acc, v\n    !v\n\
+    \    t = call @leafh(a)\n    acc = add acc, t\n    !t\n\
+    \    x = call @sa_modstate_get_u64(424252)\n    !x\n\
+    \    r = call @h()\n    w = ? r\n    acc = add acc, w\n    !r\n    !w\n\
+    \    store slot+0, i as i64\n\
+    \    fnp = load slot+8 as ptr\n    fn = load fnp+0 as ptr\n\
+    \    cellp = ptr_add slot, 0\n\
+    \    v2 = call_indirect fn(&cellp)\n\
+    \    acc = add acc, v2\n    !v2\n    !fn\n    !fnp\n    !cellp\n\
+    \    a = add a, 1\n    b = add b, 2\n    c = add c, 3\n\
+    \    d = add d, 4\n    e = add e, 5\n\
+    \    a = sub a, 1\n    b = sub b, 2\n    c = sub c, 3\n\
+    \    d = sub d, 4\n    e = sub e, 5\n\
+    \    a = add a, 1\n    b = add b, 2\n    c = add c, 3\n\
+    \    d = add d, 4\n    e = add e, 5\n\
+    \    a = sub a, 1\n    b = sub b, 2\n    c = sub c, 3\n\
+    \    d = sub d, 4\n    e = sub e, 5\n\
+    \    a = sub a, 1\n    b = sub b, 2\n    c = sub c, 3\n\
+    \    d = sub d, 4\n    e = sub e, 5\n\
+    \    i = add i, 1\n    lt = slt i, 30\n    br lt -> L_LOOP, L_DONE\n\
+     L_DONE:\n\
+    \    s = add a, b\n    s = add s, c\n    s = add s, d\n\
+    \    s = add s, e\n\
+    \    ok1 = eq s, 150\n    ok2 = eq i, 30\n    ok3 = eq acc, 2235\n\
+    \    o1 = and ok1, ok2\n    ok = and o1, ok3\n\
+    \    !a\n    !b\n    !c\n    !d\n    !e\n    !i\n    !acc\n    !s\n    !slot\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "r15 nonleaf pin interp" src6h 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6h in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     let obj_asm = Emit_asm.emit_asm ~mode:Emit_asm.Object m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     Unix.putenv "SA_NO_INLINE" "0";
+     let main_at =
+       let needle = "sa_f_main:" in
+       let nl = String.length needle and hl = String.length asm in
+       let rec go i =
+         if i + nl > hl then -1
+         else if String.sub asm i nl = needle then i
+         else go (i + 1)
+       in
+       go 0
+     in
+     report "r15 nonleaf pin chosen"
+       (main_at >= 0
+        && Util.contains
+             (String.sub asm main_at
+                (min 4000 (String.length asm - main_at)))
+             "push r15")
+       "non-leaf main must pin the fifth hot var in r15";
+     report "r15 nonleaf object direct encode"
+       (match Obj_encode.encode_string_classified obj_asm with
+        | Ok _ -> true
+        | Error _ -> false)
+       "object text with r15 pin forms must direct-encode";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_r15pin_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "r15pin.s" in
+     let opath = Filename.concat dir "r15pin.o" in
+     let bpath = Filename.concat dir "r15pin" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "r15 nonleaf pin asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "r15 nonleaf pin asm" false (Printexc.to_string e));
+  (* wide memcmp/strlen (komodo startup): exact unsigned byte
+     diff, n=0, tail overlap, unaligned, strlen alignment *)
+  let src7 = prelude ^
+    "@extern memcmp(&a: ptr, &b: ptr, len: u64) -> i32\n\
+     @extern strlen(&a: ptr) -> u64\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = alloc 128\n    b = alloc 128\n    cnt = 0 as i64\n\
+    \    i = 0 as i64\n    jmp L_FILL\n\
+     L_FILL:\n\
+    \    p = add a, i\n    store p+0, 65 as u8\n    !p\n\
+    \    q = add b, i\n    store q+0, 65 as u8\n    !q\n\
+    \    i = add i, 1\n    lt = slt i, 100\n    br lt -> L_FILL, L_T1\n\
+     L_T1:\n\
+    \    r = call @memcmp(&a, &b, 100)\n    e = eq r, 0\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    r = call @memcmp(&a, &b, 0)\n    e = eq r, 0\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    store b+99, 66 as u8\n\
+    \    r = call @memcmp(&a, &b, 100)\n    e = eq r, -1\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    store b+99, 65 as u8\n    store a+8, 255 as u8\n    store b+8, 0 as u8\n\
+    \    r = call @memcmp(&a, &b, 100)\n    e = eq r, 255\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    store a+8, 0 as u8\n    store b+8, 255 as u8\n\
+    \    r = call @memcmp(&a, &b, 100)\n    e = eq r, -255\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    store a+8, 65 as u8\n    store b+8, 65 as u8\n\
+    \    a3 = add a, 3\n    b5 = add b, 5\n\
+    \    r = call @memcmp(&a3, &b5, 32)\n    e = eq r, 0\n    cnt = add cnt, e\n    !r\n    !e\n    !a3\n    !b5\n\
+    \    store b+36, 66 as u8\n\
+    \    a3 = add a, 3\n    b5 = add b, 5\n\
+    \    r = call @memcmp(&a3, &b5, 32)\n    e = eq r, -1\n    cnt = add cnt, e\n    !r\n    !e\n    !a3\n    !b5\n\
+    \    store b+36, 65 as u8\n    store a+100, 0 as u8\n\
+    \    r = call @strlen(&a)\n    e = eq r, 100\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    a1 = add a, 1\n    r = call @strlen(&a1)\n    e = eq r, 99\n    cnt = add cnt, e\n    !r\n    !e\n    !a1\n\
+    \    a7 = add a, 7\n    r = call @strlen(&a7)\n    e = eq r, 93\n    cnt = add cnt, e\n    !r\n    !e\n    !a7\n\
+    \    store a+0, 0 as u8\n\
+    \    r = call @strlen(&a)\n    e = eq r, 0\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    !a\n    !b\n    !i\n\
+    \    ok = eq cnt, 11\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "wide memcmp strlen interp" src7 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src7 in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_wmc_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "wmc.s" in
+     let opath = Filename.concat dir "wmc.o" in
+     let bpath = Filename.concat dir "wmc" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "wide memcmp strlen asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "wide memcmp strlen asm" false (Printexc.to_string e));
   expect_run "peephole cond-value interp" src2 0 "ok\n";
   (try
      let m = Compile.load_source ~filename:"<test>" src2 in
@@ -32414,6 +34752,187 @@ let test_modstate_hash () =
      report "modstate hash asm" (code = 0 && out = "ok\n")
        (Printf.sprintf "code=%d out=[%s]" code out)
    with e -> report "modstate hash asm" false (Printexc.to_string e))
+
+(* call/apply slimming (komodo startup): stack args push straight
+   from pin/slot/imm homes, call_indirect calls through the fn
+   home, and the epilogue no longer flushes dirty pins into a
+   dying frame.  Weighted 8-arg sum pins stack-arg order; the
+   vtable loop pins indirect dispatch with hot caller vars. *)
+let test_call_slim () =
+  let src = prelude ^
+    "@const VT = vtable { call = @trip }\n\
+     @trip(&self: ptr) -> i64:\n\
+     L_E:\n    v = load self+0 as i64\n    r = mul v, 3\n\
+    \    r = add r, 1\n    !v\n    !self\n    return r\n\
+     @f8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64:\n\
+     L_E:\n    t = mul b, 2\n    t = add t, a\n\
+    \    u = mul c, 3\n    t = add t, u\n    !u\n\
+    \    u = mul d, 4\n    t = add t, u\n    !u\n\
+    \    u = mul e, 5\n    t = add t, u\n    !u\n\
+    \    u = mul f, 6\n    t = add t, u\n    !u\n\
+    \    u = mul g, 7\n    t = add t, u\n    !u\n\
+    \    u = mul h, 8\n    t = add t, u\n    !u\n\
+    \    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !g\n    !h\n\
+    \    return t\n\
+     @main() -> i32:\n\
+     L_E:\n    a = 10 as i64\n    b = 20 as i64\n\
+    \    c = 30 as i64\n    d = 40 as i64\n    i = 0 as i64\n\
+    \    slot = alloc 16\n    store slot+8, &VT as ptr\n\
+    \    jmp L_LOOP\n\
+     L_LOOP:\n    a = add a, b\n    b = add b, c\n\
+    \    c = add c, d\n    d = add d, a\n\
+    \    a = sub a, b\n    b = sub b, c\n\
+    \    c = sub c, d\n    d = sub d, a\n\
+    \    store slot+0, i as i64\n\
+    \    fnp = load slot+8 as ptr\n    fn = load fnp+0 as ptr\n\
+    \    cellp = ptr_add slot, 0\n\
+    \    v = call_indirect fn(&cellp)\n\
+    \    w = mul i, 3\n    w = add w, 1\n\
+    \    e1 = eq v, w\n    !v\n    !w\n    !fn\n    !fnp\n    !cellp\n\
+    \    i = add i, 1\n    lt = slt i, 100\n\
+    \    br lt -> L_LOOP, L_DONE\n\
+     L_DONE:\n    !lt\n\
+    \    r = call @f8(a, b, c, d, 5, 6, 7, i)\n\
+    \    s = mul b, 2\n    s = add s, a\n\
+    \    u = mul c, 3\n    s = add s, u\n    !u\n\
+    \    u = mul d, 4\n    s = add s, u\n    !u\n\
+    \    s = add s, 25\n    s = add s, 36\n    s = add s, 49\n\
+    \    u = mul i, 8\n    s = add s, u\n    !u\n\
+    \    ok1 = eq r, s\n    ok2 = eq i, 100\n\
+    \    ok = and ok1, e1\n    ok = and ok, ok2\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !r\n    !s\n    !slot\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "call slim interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "call slim stack arg push"
+       (Util.contains asm "push 7")
+       "stack imm arg must push from home, no rax round trip";
+     report "call slim indirect operand"
+       (Util.contains asm "call qword ptr [rbp"
+        || List.exists
+             (fun reg -> Util.contains asm ("call " ^ reg ^ "\n"))
+             [ "rbx"; "r12"; "r13"; "r14"; "r15" ])
+       "call_indirect must call through fn home";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_cslim_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "cslim.s" in
+     let opath = Filename.concat dir "cslim.o" in
+     let bpath = Filename.concat dir "cslim" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "call slim asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "call slim asm" false (Printexc.to_string e))
+
+(* inline expansion (komodo startup): Exported-with-body callees
+   inline like Normal (definition/symbol stay), and a body holding
+   call_indirect splices with the indirect call kept verbatim
+   (apply wrapper).  Kill switches restore the calls. *)
+let test_inline_exported_indirect () =
+  let src = prelude ^
+    "@const VT = vtable { call = @trip }\n\
+     @trip(&self: ptr) -> i64:\n\
+     L_E:\n    v = load self+0 as i64\n    r = mul v, 3\n\
+     \    r = add r, 1\n    !v\n    !self\n    return r\n\
+     @export exadd(a: i64, b: i64) -> i64:\n\
+     L_E:\n    t = add a, b\n    t = add t, 7\n\
+     \    !a\n    !b\n    return t\n\
+     @applyv(fn: ptr, cell: ptr) -> i64:\n\
+     L_E:\n    v = call_indirect fn(&cell)\n\
+     \    !fn\n    !cell\n    return v\n\
+     @main() -> i32:\n\
+     L_E:\n    i = 0 as i64\n    s = 0 as i64\n\
+     \    slot = alloc 16\n    store slot+8, &VT as ptr\n\
+     \    jmp L_LOOP\n\
+     L_LOOP:\n    r = call @exadd(i, 10)\n    s = add s, r\n    !r\n\
+     \    store slot+0, i as i64\n\
+     \    fnp = load slot+8 as ptr\n    fn = load fnp+0 as ptr\n\
+     \    cellp = ptr_add slot, 0\n\
+     \    v = call @applyv(fn, cellp)\n    s = add s, v\n    !v\n\
+     \    !fn\n    !fnp\n    !cellp\n\
+     \    i = add i, 1\n    lt = slt i, 1000\n\
+     \    br lt -> L_LOOP, L_DONE\n\
+     L_DONE:\n    !lt\n    ok = sgt s, 0\n\
+     \    !i\n    !s\n    !slot\n\
+     \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "inline exported/indirect interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let plan = Inline_asm.prepare m in
+     report "inline exported/indirect whitelist"
+       (Inline_asm.is_inlineable plan "exadd"
+        && Inline_asm.is_inlineable plan "applyv")
+       "exadd/applyv not inlineable";
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     report "inline exported/indirect asm text"
+       (not (Util.contains asm "call sa_f_exadd")
+        && not (Util.contains asm "call sa_f_applyv")
+        && Util.contains asm "sa_f_exadd:")
+       "calls remain or exported definition gone";
+     Unix.putenv "SA_INLINE_EXPORTED" "0";
+     Unix.putenv "SA_INLINE_INDIRECT" "0";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_INLINE_EXPORTED" "1";
+     Unix.putenv "SA_INLINE_INDIRECT" "1";
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     report "inline exported/indirect switches"
+       (Util.contains asm_off "call sa_f_exadd"
+        && Util.contains asm_off "call sa_f_applyv")
+       "kill switches did not restore calls";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_inlei_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "inlei.s" in
+     let opath = Filename.concat dir "inlei.o" in
+     let bpath = Filename.concat dir "inlei" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "inline exported/indirect asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_INLINE_EXPORTED" "1";
+     Unix.putenv "SA_INLINE_INDIRECT" "1";
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     report "inline exported/indirect asm" false (Printexc.to_string e))
 
 let test_inline_asm () =
   let src = prelude ^
@@ -32860,7 +35379,7 @@ let test_inline_pure_rename () =
      Unix.putenv "SA_PROFILE" "";
      report "inline reject counter"
        (Util.contains line "expanded=2"
-        && Util.contains line "sig_kind=2")
+        && Util.contains line "sig_kind_external=2")
        ("profile line: " ^ line);
      let asm = Emit_asm.emit_asm m in
      report "inline pure-rename asm text"
@@ -33665,7 +36184,9 @@ let test_unix_spawn () =
     \    c = call @chk(pid, -9)\n    cnt = add cnt, c\n    !c\n    !pid\n\
     \    store cfg+4, -1 as i32\n    store cfg+12, 16 as u32\n\
     \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
-    \    c = call @chk(pid, -22)\n    cnt = add cnt, c\n    !c\n    !pid\n\
+    \    pos = sgt pid, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
+    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
+    \    v = load st+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
     \    store cfg+12, 1 as u32\n    store cfg+32, 5 as i32\n\
     \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
     \    c = call @chk(pid, -22)\n    cnt = add cnt, c\n    !c\n    !pid\n\
@@ -33766,8 +36287,130 @@ let test_unix_spawn () =
     r = call @sa_fd_close(fd)
     !r
     !fd
-    \    !np\n    !argv\n    !envp\n    !cfg\n    !slot\n    !buf\n    !st\n\
-    \    ok = eq cnt, 29\n    !cnt\n    br ok -> L_Y, L_N\n\
+    closelist = alloc 32
+    store cfg+0, -2 as i32
+    store cfg+4, -2 as i32
+    store cfg+12, 16 as u32
+    store cfg+16, 0 as u64
+    store cfg+24, 0 as u64
+    store cfg+32, 0 as i32
+    store cfg+36, 0 as u32
+    store cfg+40, 0 as u64
+    store cfg+48, 0 as u64
+    store cfg+56, 0 as u64
+    r = call @sa_std_fs_open_write(&OUTP, 18, 1, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as u64
+    r = call @sa_std_fd_as_raw(h, &slot)
+    !r
+    !h
+    fd = load slot+0 as i32
+    store cfg+8, fd as i32
+    store argv+0, &NOPEP as ptr
+    store argv+8, 20 as u64
+    pid = call @sa_unix_spawn(&NOPEP, 20, &argv, 1, &np, 0, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    w = call @sa_unix_waitpid(pid, &st, 0)
+    c = call @chk(w, pid)
+    cnt = add cnt, c
+    !c
+    !w
+    !pid
+    v = load st+0 as i32
+    c = call @chk(v, 32512)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fd_close(fd)
+    !r
+    !fd
+    r = call @sa_std_fs_open_read(&OUTP, 18, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    h = load slot+0 as u64
+    r = call @sa_std_fd_as_raw(h, &slot)
+    !r
+    !h
+    fd = load slot+0 as i32
+    n = call @sa_fd_read(fd, &buf, 64)
+    c = call @chk(n, 27)
+    cnt = add cnt, c
+    !c
+    !n
+    b0 = load buf+0 as u8
+    c = call @chk(b0, 115)
+    cnt = add cnt, c
+    !c
+    !b0
+    b26 = load buf+26 as u8
+    c = call @chk(b26, 10)
+    cnt = add cnt, c
+    !c
+    !b26
+    store cfg+36, 1 as u32
+    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)
+    c = call @chk(pid, -22)
+    cnt = add cnt, c
+    !c
+    !pid
+    store cfg+36, 0 as u32
+    store cfg+8, -2 as i32
+    store cfg+12, 0 as u32
+    store closelist+0, fd as i32
+    store closelist+4, 0 as i32
+    store closelist+8, 1 as i32
+    store closelist+12, 2 as i32
+    store closelist+16, -5 as i32
+    store closelist+20, fd as i32
+    store cfg+40, closelist as ptr
+    store cfg+48, 6 as u64
+    store argv+0, &SHP as ptr
+    store argv+8, 7 as u64
+    store argv+16, &DASHC as ptr
+    store argv+24, 2 as u64
+    store argv+32, &FDSCRIPT as ptr
+    store argv+40, 42 as u64
+    r = call @sa_std_fs_open_write(&OUTP, 18, 1, &slot)
+    !r
+    h = load slot+0 as u64
+    r = call @sa_std_fd_as_raw(h, &slot)
+    !r
+    !h
+    ofd = load slot+0 as i32
+    store cfg+4, ofd as i32
+    pid = call @sa_unix_spawn(&SHP, 7, &argv, 3, &np, 0, &cfg)
+    pos = sgt pid, 0
+    c = call @chk(pos, 1)
+    cnt = add cnt, c
+    !c
+    !pos
+    w = call @sa_unix_waitpid(pid, &st, 0)
+    !w
+    !pid
+    r = call @sa_fd_close(ofd)
+    !r
+    !ofd
+    r = call @sa_fd_close(fd)
+    !r
+    !fd
+    !np
+    !argv
+    !envp
+    !cfg
+    !slot
+    !buf
+    !st
+
+    \    ok = eq cnt, 40\n    !cnt\n    br ok -> L_Y, L_N\n\
      L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
      L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
   in
@@ -34872,7 +37515,844 @@ let test_cf_ty_slice_dispatch () =
   expect_ok "cf ty assign unvalidated"
     ("@main() -> i32:\n    v = 1 as nosuchty\n    return 0\n")
 
+(* GC write-barrier inline fast path (komodo 77296): call
+   @ocaml_modify_st(st, slot, val) inlines store-first + odd/zero
+   exit + nursery-range + marking checks, slow path only for
+   young-into-old and marking major writes.  The SA program
+   counts slow calls in st+0 (want exactly 2 of 8 modifies) and
+   has the slow path read back [slot] to prove the store landed
+   before the call.  SA_NO_MODIFY_INLINE=1 restores plain calls. *)
+let test_gc_modify_inline () =
+  let contains hay needle =
+    let hn = String.length hay and nn = String.length needle in
+    let rec go i =
+      i + nn <= hn && (String.sub hay i nn = needle || go (i + 1))
+    in
+    nn = 0 || go 0
+  in
+  let src =
+    ""
+    ^ "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+    ^ "@extern ocaml_modify_st(st: ptr, slot: ptr, val: u64) -> void\n"
+    ^ "\n"
+    ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
+    ^ "@const ERR_MSG = utf8:\"err\\n\"\n"
+    ^ "\n"
+    ^ "@ocaml_modify_slow(st: ptr, slot: ptr, val: u64) -> void:\n"
+    ^ "L_ENTRY:\n"
+    ^ "    n = load st+0 as i64\n"
+    ^ "    n = add n, 1\n"
+    ^ "    store st+0, n as i64\n"
+    ^ "    !n\n"
+    ^ "    seen = load slot+0 as i64\n"
+    ^ "    store st+16, seen as i64\n"
+    ^ "    !seen\n"
+    ^ "    return\n"
+    ^ "\n"
+    ^ "@main() -> i32:\n"
+    ^ "L_ENTRY:\n"
+    ^ "    st = alloc 1024\n"
+    ^ "    nursery = alloc 256\n"
+    ^ "    old = alloc 64\n"
+    ^ "    store st+0, 0 as i64\n"
+    ^ "    store st+16, 0 as i64\n"
+    ^ "    store st+840, nursery as ptr\n"
+    ^ "    nend = ptr_add nursery, 256\n"
+    ^ "    store st+848, nend as ptr\n"
+    ^ "    !nend\n"
+    ^ "    store st+872, 0 as i64\n"
+    ^ "    young_slot = ptr_add nursery, 16\n"
+    ^ "    young_val = ptr_add nursery, 32\n"
+    ^ "    old_val = ptr_add old, 32\n"
+    ^ "    fails = 0\n"
+    ^ "    call @ocaml_modify_st(st, old, 41)\n"
+    ^ "    v = load old+0 as i64\n"
+    ^ "    c = eq v, 41\n"
+    ^ "    !v\n"
+    ^ "    br c -> L_C1, L_F1\n"
+    ^ "L_F1:\n"
+    ^ "    fails = add fails, 1\n"
+    ^ "L_C1:\n"
+    ^ "    !c\n"
+    ^ "    call @ocaml_modify_st(st, old, 0)\n"
+    ^ "    call @ocaml_modify_st(st, young_slot, young_val)\n"
+    ^ "    n = load st+0 as i64\n"
+    ^ "    c = eq n, 0\n"
+    ^ "    !n\n"
+    ^ "    br c -> L_C2, L_F2\n"
+    ^ "L_F2:\n"
+    ^ "    fails = add fails, 1\n"
+    ^ "L_C2:\n"
+    ^ "    !c\n"
+    ^ "    call @ocaml_modify_st(st, old, young_val)\n"
+    ^ "    n = load st+0 as i64\n"
+    ^ "    c = eq n, 1\n"
+    ^ "    !n\n"
+    ^ "    br c -> L_C3, L_F3\n"
+    ^ "L_F3:\n"
+    ^ "    fails = add fails, 1\n"
+    ^ "L_C3:\n"
+    ^ "    !c\n"
+    ^ "    seen = load st+16 as i64\n"
+    ^ "    yv = load old+0 as i64\n"
+    ^ "    c = eq seen, yv\n"
+    ^ "    !seen\n"
+    ^ "    !yv\n"
+    ^ "    br c -> L_C4, L_F4\n"
+    ^ "L_F4:\n"
+    ^ "    fails = add fails, 1\n"
+    ^ "L_C4:\n"
+    ^ "    !c\n"
+    ^ "    call @ocaml_modify_st(st, old, old_val)\n"
+    ^ "    store st+872, 1 as i64\n"
+    ^ "    call @ocaml_modify_st(st, old, old_val)\n"
+    ^ "    call @ocaml_modify_st(st, old, 43)\n"
+    ^ "    call @ocaml_modify_st(st, young_slot, young_val)\n"
+    ^ "    n = load st+0 as i64\n"
+    ^ "    c = eq n, 2\n"
+    ^ "    !n\n"
+    ^ "    br c -> L_C5, L_F5\n"
+    ^ "L_F5:\n"
+    ^ "    fails = add fails, 1\n"
+    ^ "L_C5:\n"
+    ^ "    !c\n"
+    ^ "    v = load old+0 as i64\n"
+    ^ "    c = eq v, 43\n"
+    ^ "    !v\n"
+    ^ "    br c -> L_C6, L_F6\n"
+    ^ "L_F6:\n"
+    ^ "    fails = add fails, 1\n"
+    ^ "L_C6:\n"
+    ^ "    !c\n"
+    ^ "    !young_slot\n"
+    ^ "    !young_val\n"
+    ^ "    !old_val\n"
+    ^ "    !old\n"
+    ^ "    !nursery\n"
+    ^ "    !st\n"
+    ^ "    done = eq fails, 0\n"
+    ^ "    !fails\n"
+    ^ "    br done -> L_OK, L_ERR\n"
+    ^ "L_OK:\n"
+    ^ "    !done\n"
+    ^ "    call @sa_print_bytes(&OK_MSG, 3)\n"
+    ^ "    return 0\n"
+    ^ "L_ERR:\n"
+    ^ "    !done\n"
+    ^ "    call @sa_print_bytes(&ERR_MSG, 4)\n"
+    ^ "    return 1\n"
+    ^ "\n"
+  in
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "gc modify inline shape"
+       (contains asm "mov [rsi], rdx"
+        && contains asm "mov rax, [rdi+840]"
+        && contains asm "mov rcx, [rdi+848]"
+        && contains asm "cmp qword ptr [rdi+872], 0"
+        && contains asm "call sa_f_ocaml_modify_slow"
+        && not (contains asm "call ocaml_modify_st"))
+       "modify fast path not inlined as contracted";
+     Unix.putenv "SA_NO_MODIFY_INLINE" "1";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_MODIFY_INLINE" "0";
+     report "gc modify inline env off"
+       (contains asm_off "call ocaml_modify_st"
+        && not (contains asm_off "mov [rsi], rdx"))
+       "SA_NO_MODIFY_INLINE=1 did not restore plain call";
+     let dir =
+       let b = Filename.temp_file "gcmodify" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let spath = Filename.concat dir "modify.s" in
+     let oc = open_out spath in
+     output_string oc asm;
+     close_out oc;
+     let prog = Filename.concat dir "prog" in
+     let code =
+       Sys.command
+         (Printf.sprintf "as -o %s/modify.o %s && ld -o %s %s/modify.o"
+            dir spath prog dir)
+     in
+     report "gc modify inline assembles" (code = 0) "as/ld failed";
+     let code = Sys.command (prog ^ " > /dev/null") in
+     report "gc modify inline semantics" (code = 0)
+       "slow-call count or store-first check failed";
+     (* komodo 78058 regression: a dirty pinned pointer live
+        across an inlined modify, then a label, then an impure
+        call.  The dirty-union dataflow must keep the pin's
+        dirty bit across the modify (emission flushes nothing
+        on the fast path); clearing it dropped the bit at the
+        label, the impure call invalidated without flushing,
+        and the reload read a stale slot -- segfault in the
+        inline ococ build, noinline fine.  Slow path taken
+        here too (young into old) with pins live. *)
+     let src2 =
+       ""
+       ^ "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+       ^ "@extern ocaml_modify_st(st: ptr, slot: ptr, val: u64) -> void\n"
+       ^ "\n"
+       ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
+       ^ "@const ERR_MSG = utf8:\"err\\n\"\n"
+       ^ "\n"
+       ^ "@ocaml_modify_slow(st: ptr, slot: ptr, val: u64) -> void:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    return\n"
+       ^ "\n"
+       ^ "@main() -> i32:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    st = alloc 1024\n"
+       ^ "    nursery = alloc 256\n"
+       ^ "    old = alloc 64\n"
+       ^ "    buf = alloc 64\n"
+       ^ "    store buf+0, 777 as i64\n"
+       ^ "    store st+840, nursery as ptr\n"
+       ^ "    nend = ptr_add nursery, 256\n"
+       ^ "    store st+848, nend as ptr\n"
+       ^ "    !nend\n"
+       ^ "    store st+872, 0 as i64\n"
+       ^ "    p = buf\n"
+       ^ "    a = load p+0 as i64\n"
+       ^ "    b = load p+0 as i64\n"
+       ^ "    c = load p+0 as i64\n"
+       ^ "    d = load p+0 as i64\n"
+       ^ "    s = add a, b\n"
+       ^ "    s = add s, c\n"
+       ^ "    s = add s, d\n"
+       ^ "    !a\n"
+       ^ "    !b\n"
+       ^ "    !c\n"
+       ^ "    !d\n"
+       ^ "    young = ptr_add nursery, 32\n"
+       ^ "    call @ocaml_modify_st(st, old, young)\n"
+       ^ "L_AFTER:\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n"
+       ^ "    v = load p+0 as i64\n"
+       ^ "    ok = eq v, 777\n"
+       ^ "    !v\n"
+       ^ "    !young\n"
+       ^ "    !p\n"
+       ^ "    !s\n"
+       ^ "    !old\n"
+       ^ "    !nursery\n"
+       ^ "    !st\n"
+       ^ "    br ok -> L_OK, L_ERR\n"
+       ^ "L_OK:\n"
+       ^ "    !ok\n"
+       ^ "    return 0\n"
+       ^ "L_ERR:\n"
+       ^ "    !ok\n"
+       ^ "    call @sa_print_bytes(&ERR_MSG, 4)\n"
+       ^ "    return 1\n"
+     in
+     let m2 = Compile.load_source ~filename:"<test>" src2 in
+     ignore (Compile.verify m2);
+     let asm2 = Emit_asm.emit_asm m2 in
+     let spath2 = Filename.concat dir "modify2.s" in
+     let oc = open_out spath2 in
+     output_string oc asm2;
+     close_out oc;
+     let prog2 = Filename.concat dir "prog2" in
+     let code =
+       Sys.command
+         (Printf.sprintf "as -o %s/modify2.o %s && ld -o %s %s/modify2.o"
+            dir spath2 prog2 dir)
+     in
+     report "gc modify inline pin-dirty assembles" (code = 0)
+       "as/ld failed";
+     let code = Sys.command (prog2 ^ " > /dev/null") in
+     report "gc modify inline pin-dirty across label" (code = 0)
+       "dirty pin lost across modify+label+impure call (78058)";
+     (* komodo 79183 regression: a separate-compilation chunk
+        declares only @extern ocaml_modify_st and never mentions
+        ocaml_modify_slow; the backend-synthesized slow call must
+        still name the cross-unit SA definition
+        sa_f_ocaml_modify_slow (dual-alias phase 1 removed the
+        bare-name alias), not the bare name.  An explicit
+        @extern ocaml_modify_slow declaration keeps the bare
+        foreign contract. *)
+     let chunk =
+       ""
+       ^ "@extern ocaml_modify_st(st: ptr, slot: ptr, val: u64) -> void\n"
+       ^ "@main() -> i32:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    st = alloc 1024\n"
+       ^ "    slot = alloc 64\n"
+       ^ "    val = alloc 64\n"
+       ^ "    call @ocaml_modify_st(st, slot, val)\n"
+       ^ "    !val\n"
+       ^ "    !slot\n"
+       ^ "    !st\n"
+       ^ "    return 0\n"
+     in
+     let m3 = Compile.load_source ~filename:"<test>" chunk in
+     ignore (Compile.verify m3);
+     let asm3 = Emit_asm.emit_asm ~mode:Emit_asm.Object m3 in
+     report "gc modify inline undeclared slow is sa_f_ (79183)"
+       (contains asm3 "call sa_f_ocaml_modify_slow"
+        && not (contains asm3 "call ocaml_modify_slow"))
+       "synthesized slow call used bare name in object chunk";
+     let chunk_extern =
+       "@extern ocaml_modify_slow(st: ptr, slot: ptr, val: u64) -> void\n"
+       ^ chunk
+     in
+     let m4 = Compile.load_source ~filename:"<test>" chunk_extern in
+     ignore (Compile.verify m4);
+     let asm4 = Emit_asm.emit_asm ~mode:Emit_asm.Object m4 in
+     report "gc modify inline declared extern slow stays bare"
+       (contains asm4 "call ocaml_modify_slow"
+        && not (contains asm4 "call sa_f_ocaml_modify_slow"))
+       "explicit @extern slow declaration not honoured"
+   with e ->
+     report "gc modify inline" false (Printexc.to_string e))
+
+(* Nursery alloc inline fast path (komodo 79959): call
+   @ocaml_alloc_st(st, n, tag, zero) with constant n/tag/zero,
+   zero=0, 0<=n<=256, tag<>251 inlines the bump; every
+   pre-check hit (pending, flags 72|1, expiring signal
+   countdown, nursery full) falls back to the whole call
+   with no state changed, and non-contract shapes are plain
+   calls.  The SA stub counts slow calls at st+0 and records
+   the last n/tag/zero at st+16/+24/+32; main checks header,
+   bump ptr, bitmap bits, counters st+88/+144/+1272,
+   countdown, and that st+1600 checked is never touched.
+   SA_NO_ALLOC_ST_INLINE=1 restores plain calls. *)
+let test_gc_alloc_st_inline () =
+  let contains hay needle =
+    let hn = String.length hay and nn = String.length needle in
+    let rec go i =
+      i + nn <= hn && (String.sub hay i nn = needle || go (i + 1))
+    in
+    nn = 0 || go 0
+  in
+  let buf = Buffer.create 8192 in
+  let line s = Buffer.add_string buf s; Buffer.add_char buf '\n' in
+  let uid = ref 0 in
+  let chk load want =
+    incr uid;
+    let v = Printf.sprintf "v%d" !uid and c = Printf.sprintf "c%d" !uid in
+    line (Printf.sprintf "    %s = %s" v load);
+    line (Printf.sprintf "    %s = call @chk(%s, %d)" c v want);
+    line (Printf.sprintf "    fails = add fails, %s" c);
+    line (Printf.sprintf "    !%s" v);
+    line (Printf.sprintf "    !%s" c)
+  in
+  let chk_ret reg base want =
+    incr uid;
+    let v = Printf.sprintf "v%d" !uid in
+    line (Printf.sprintf "    %s = sub %s, %s" v reg base);
+    line (Printf.sprintf "    !%s" reg);
+    chk v want
+  in
+  line "@extern sa_print_bytes(&msg: ptr, len: u64) -> void";
+  line "";
+  line "@const OK_MSG = utf8:\"ok\\n\"";
+  line "@const ERR_MSG = utf8:\"err\\n\"";
+  line "";
+  line "@chk(v: i64, want: i64) -> i64:";
+  line "L_ENTRY:";
+  line "    c = eq v, want";
+  line "    br c -> L_Y, L_N";
+  line "L_Y:";
+  line "    !c";
+  line "    return 0";
+  line "L_N:";
+  line "    !c";
+  line "    return 1";
+  line "";
+  line "@ocaml_alloc_st(st: ptr, n: i64, tag: i64, zero: i64) -> i64:";
+  line "L_ENTRY:";
+  line "    cnt = load st+0 as i64";
+  line "    cnt = add cnt, 1";
+  line "    store st+0, cnt as i64";
+  line "    !cnt";
+  line "    store st+16, n as i64";
+  line "    store st+24, tag as i64";
+  line "    store st+32, zero as i64";
+  line "    sent = load st+40 as i64";
+  line "    return sent";
+  line "";
+  line "@main() -> i32:";
+  line "L_ENTRY:";
+  line "    st = alloc 2048";
+  line "    nursery = alloc 4096";
+  line "    bitmap = alloc 256";
+  line "    old = alloc 64";
+  line "    fails = 0";
+  line "    store st+40, old as ptr";
+  line "    store st+840, nursery as ptr";
+  line "    nend = ptr_add nursery, 4096";
+  line "    store st+848, nend as ptr";
+  line "    !nend";
+  line "    store st+856, nursery as ptr";
+  line "    store st+864, bitmap as ptr";
+  line "    store st+872, 1 as i64";
+  line "    store st+792, 7 as i64";
+  line "    store st+1600, 12345 as i64";
+  (* 1: n=2 tag=0 fast *)
+  line "    a1 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a1" "nursery" 8;
+  chk "load nursery+0 as i64" 2048;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 32;
+  chk "load bitmap+0 as u8" 1;
+  chk "load st+88 as i64" 4;
+  chk "load st+144 as i64" 1;
+  chk "load st+1272 as i64" 4;
+  chk "load st+0 as i64" 0;
+  chk "load st+1600 as i64" 12345;
+  (* 2: n=3 tag=5, marking active, no black bit *)
+  line "    a2 = call @ocaml_alloc_st(st, 3, 5, 0)";
+  chk_ret "a2" "nursery" 40;
+  chk "load nursery+32 as i64" 3077;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 64;
+  chk "load bitmap+0 as u8" 17;
+  chk "load st+88 as i64" 8;
+  chk "load st+144 as i64" 2;
+  (* 3: n=0 *)
+  line "    a3 = call @ocaml_alloc_st(st, 0, 0, 0)";
+  chk_ret "a3" "nursery" 72;
+  chk "load nursery+64 as i64" 0;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 80;
+  chk "load bitmap+1 as u8" 1;
+  chk "load st+88 as i64" 10;
+  chk "load st+144 as i64" 3;
+  chk "load st+1272 as i64" 10;
+  (* 4: pending -> slow, no state change *)
+  line "    store st+232, 1 as i64";
+  line "    a4 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a4" "old" 0;
+  chk "load st+0 as i64" 1;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 80;
+  chk "load st+88 as i64" 10;
+  chk "load st+792 as i64" 7;
+  line "    store st+232, 0 as i64";
+  (* 5: flags 64 / 8 / 1 -> slow; flags 2 -> fast *)
+  line "    store st+128, 64 as i64";
+  line "    a5 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a5" "old" 0;
+  line "    store st+128, 8 as i64";
+  line "    a6 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a6" "old" 0;
+  line "    store st+128, 1 as i64";
+  line "    a7 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a7" "old" 0;
+  chk "load st+0 as i64" 4;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 80;
+  line "    store st+128, 2 as i64";
+  line "    a8 = call @ocaml_alloc_st(st, 1, 0, 0)";
+  chk_ret "a8" "nursery" 88;
+  chk "load nursery+80 as i64" 1024;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 96;
+  chk "load bitmap+1 as u8" 5;
+  chk "load st+88 as i64" 12;
+  chk "load st+144 as i64" 4;
+  line "    store st+128, 0 as i64";
+  (* 6: signal handler, countdown 5 -> fast, decremented *)
+  line "    store st+1104, 999 as i64";
+  line "    store st+792, 5 as i64";
+  line "    a9 = call @ocaml_alloc_st(st, 2, 1, 0)";
+  chk_ret "a9" "nursery" 104;
+  chk "load nursery+96 as i64" 2049;
+  chk "load st+792 as i64" 4;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 128;
+  chk "load bitmap+1 as u8" 21;
+  chk "load st+88 as i64" 16;
+  chk "load st+144 as i64" 5;
+  (* 7: countdown expiring -> slow, countdown untouched;
+        handler cleared -> fast, countdown untouched *)
+  line "    store st+792, 1 as i64";
+  line "    a10 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a10" "old" 0;
+  chk "load st+0 as i64" 5;
+  chk "load st+792 as i64" 1;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 128;
+  line "    store st+1104, 0 as i64";
+  line "    a11 = call @ocaml_alloc_st(st, 0, 0, 0)";
+  chk_ret "a11" "nursery" 136;
+  chk "load st+792 as i64" 1;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 144;
+  chk "load bitmap+2 as u8" 1;
+  chk "load st+88 as i64" 18;
+  chk "load st+144 as i64" 6;
+  (* 8: exact fit fast, then full -> slow *)
+  line "    nend = ptr_add nursery, 176";
+  line "    store st+848, nend as ptr";
+  line "    !nend";
+  line "    a12 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a12" "nursery" 152;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 176;
+  chk "load bitmap+2 as u8" 5;
+  chk "load st+88 as i64" 22;
+  chk "load st+144 as i64" 7;
+  line "    a13 = call @ocaml_alloc_st(st, 0, 0, 0)";
+  chk_ret "a13" "old" 0;
+  chk "load st+0 as i64" 6;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 176;
+  chk "load st+88 as i64" 22;
+  line "    nend = ptr_add nursery, 4096";
+  line "    store st+848, nend as ptr";
+  line "    !nend";
+  (* 9: non-contract shapes are plain calls *)
+  line "    a14 = call @ocaml_alloc_st(st, 2, 0, 1)";
+  chk_ret "a14" "old" 0;
+  chk "load st+32 as i64" 1;
+  line "    a15 = call @ocaml_alloc_st(st, 2, 251, 0)";
+  chk_ret "a15" "old" 0;
+  chk "load st+24 as i64" 251;
+  line "    a16 = call @ocaml_alloc_st(st, 257, 0, 0)";
+  chk_ret "a16" "old" 0;
+  chk "load st+16 as i64" 257;
+  (* runtime-valued n: a literal dyn = 2 is constprop-proven
+     and the fast path then legitimately inlines (80131) *)
+  line "    dyn0 = load old+0 as i64";
+  line "    dyn = add dyn0, 2";
+  line "    !dyn0";
+  line "    a17 = call @ocaml_alloc_st(st, dyn, 0, 0)";
+  chk_ret "a17" "old" 0;
+  line "    !dyn";
+  chk "load st+0 as i64" 10;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 176;
+  chk "load st+88 as i64" 22;
+  chk "load st+144 as i64" 7;
+  (* 10: n=256 tag=254 upper bound *)
+  line "    a18 = call @ocaml_alloc_st(st, 256, 254, 0)";
+  chk_ret "a18" "nursery" 184;
+  chk "load nursery+176 as i64" 262398;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 2240;
+  chk "load bitmap+2 as u8" 69;
+  chk "load st+88 as i64" 280;
+  chk "load st+144 as i64" 8;
+  chk "load st+1272 as i64" 280;
+  chk "load st+0 as i64" 10;
+  chk "load st+1600 as i64" 12345;
+  line "    !old";
+  line "    !bitmap";
+  line "    !nursery";
+  line "    !st";
+  line "    done = eq fails, 0";
+  line "    br done -> L_OK, L_ERR";
+  line "L_OK:";
+  line "    !done";
+  line "    !fails";
+  line "    call @sa_print_bytes(&OK_MSG, 3)";
+  line "    return 0";
+  line "L_ERR:";
+  line "    !done";
+  line "    call @sa_print_bytes(&ERR_MSG, 4)";
+  line "    return fails";
+  let src = Buffer.contents buf in
+  (try
+     (* semantics main is a large straight-line function: under
+        the selective default (komodo 80652) its sites are plain
+        calls, so exercise the fast path in =all mode here and
+        the selection itself separately below *)
+     Unix.putenv "SA_ALLOC_ST_INLINE" "all";
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "gc alloc_st inline shape"
+       (contains asm "cmp qword ptr [rdi+232], 0"
+        && contains asm "test qword ptr [rdi+128], 73"
+        && contains asm "cmp qword ptr [rdi+1104], 0"
+        && contains asm "mov rax, [rdi+856]"
+        && contains asm "mov [rdi+856], r8"
+        && contains asm "or byte ptr [r11+r9], r10b"
+        && contains asm "add qword ptr [rdi+1272], "
+        && contains asm "call sa_f_ocaml_alloc_st")
+       "alloc_st fast path not inlined as contracted";
+     Unix.putenv "SA_NO_ALLOC_ST_INLINE" "1";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_ALLOC_ST_INLINE" "0";
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
+     report "gc alloc_st inline env off"
+       (contains asm_off "call sa_f_ocaml_alloc_st"
+        && not (contains asm_off "[rdi+856]"))
+       "SA_NO_ALLOC_ST_INLINE=1 did not restore plain call";
+     let dir =
+       let b = Filename.temp_file "gcallocst" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let run name asm =
+       let spath = Filename.concat dir (name ^ ".s") in
+       let oc = open_out spath in
+       output_string oc asm;
+       close_out oc;
+       let prog = Filename.concat dir name in
+       let code =
+         Sys.command
+           (Printf.sprintf "as -o %s/%s.o %s && ld -o %s %s/%s.o"
+              dir name spath prog dir name)
+       in
+       report ("gc alloc_st " ^ name ^ " assembles") (code = 0)
+         "as/ld failed";
+       Sys.command (prog ^ " > /dev/null")
+     in
+     let sem_code = run "allocst" asm in
+     report "gc alloc_st inline semantics" (sem_code = 0)
+       (Printf.sprintf
+          "header/bitmap/counter/slow-fallback check failed exit=%d"
+          sem_code);
+     (* pin-dirty regression, same shape as modify 78058:
+        dirty pinned pointer live across fast and slow
+        alloc_st, then a label, then an impure call *)
+     let src2 =
+       ""
+       ^ "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+       ^ "\n"
+       ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
+       ^ "@const ERR_MSG = utf8:\"err\\n\"\n"
+       ^ "\n"
+       ^ "@ocaml_alloc_st(st: ptr, n: i64, tag: i64, zero: i64) -> i64:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    sent = load st+40 as i64\n"
+       ^ "    return sent\n"
+       ^ "\n"
+       ^ "@main() -> i32:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    st = alloc 2048\n"
+       ^ "    nursery = alloc 4096\n"
+       ^ "    bitmap = alloc 256\n"
+       ^ "    buf = alloc 64\n"
+       ^ "    store buf+0, 777 as i64\n"
+       ^ "    store st+40, buf as ptr\n"
+       ^ "    store st+840, nursery as ptr\n"
+       ^ "    nend = ptr_add nursery, 4096\n"
+       ^ "    store st+848, nend as ptr\n"
+       ^ "    !nend\n"
+       ^ "    store st+856, nursery as ptr\n"
+       ^ "    store st+864, bitmap as ptr\n"
+       ^ "    p = buf\n"
+       ^ "    a = load p+0 as i64\n"
+       ^ "    b = load p+0 as i64\n"
+       ^ "    c = load p+0 as i64\n"
+       ^ "    d = load p+0 as i64\n"
+       ^ "    s = add a, b\n"
+       ^ "    s = add s, c\n"
+       ^ "    s = add s, d\n"
+       ^ "    !a\n"
+       ^ "    !b\n"
+       ^ "    !c\n"
+       ^ "    !d\n"
+       ^ "    x = call @ocaml_alloc_st(st, 2, 0, 0)\n"
+       ^ "L_AFTER:\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n"
+       ^ "    v = load p+0 as i64\n"
+       ^ "    ok1 = eq v, 777\n"
+       ^ "    !v\n"
+       ^ "    store st+232, 1 as i64\n"
+       ^ "    y = call @ocaml_alloc_st(st, 2, 0, 0)\n"
+       ^ "L_AFTER2:\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n"
+       ^ "    w = load p+0 as i64\n"
+       ^ "    ok2 = eq w, 777\n"
+       ^ "    !w\n"
+       ^ "    ok = and ok1, ok2\n"
+       ^ "    !ok1\n"
+       ^ "    !ok2\n"
+       ^ "    !x\n"
+       ^ "    !y\n"
+       ^ "    !p\n"
+       ^ "    !s\n"
+       ^ "    !buf\n"
+       ^ "    !bitmap\n"
+       ^ "    !nursery\n"
+       ^ "    !st\n"
+       ^ "    br ok -> L_OK, L_ERR\n"
+       ^ "L_OK:\n"
+       ^ "    !ok\n"
+       ^ "    return 0\n"
+       ^ "L_ERR:\n"
+       ^ "    !ok\n"
+       ^ "    call @sa_print_bytes(&ERR_MSG, 4)\n"
+       ^ "    return 1\n"
+     in
+     let m2 = Compile.load_source ~filename:"<test>" src2 in
+     ignore (Compile.verify m2);
+     Unix.putenv "SA_ALLOC_ST_INLINE" "all";
+     let asm2 = Emit_asm.emit_asm m2 in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
+     report "gc alloc_st pin-dirty across label"
+       (run "allocst2" asm2 = 0)
+       "dirty pin lost across alloc_st+label+impure call";
+     (* selective inlining (komodo 80652): default hot inlines
+        small-function and loop sites, not large straight-line
+        sites; =loop drops the small-function site; =all takes
+        every eligible site *)
+     let count_occ hay needle =
+       let hn = String.length hay and nn = String.length needle in
+       let rec go i acc =
+         if i + nn > hn then acc
+         else if String.sub hay i nn = needle then go (i + nn) (acc + 1)
+         else go (i + 1) acc
+       in
+       go 0 0
+     in
+     let sel = Buffer.create 4096 in
+     let sline t =
+       Buffer.add_string sel t; Buffer.add_char sel '\n'
+     in
+     sline "@extern ocaml_alloc_st(st: ptr, n: i64, tag: i64, zero: i64) -> i64";
+     sline "@small(st: ptr) -> i64:";
+     sline "L_ENTRY:";
+     sline "    x = call @ocaml_alloc_st(st, 2, 0, 0)";
+     sline "    return x";
+     sline "@big(st: ptr, v: i64) -> i64:";
+     sline "L_ENTRY:";
+     for _ = 1 to 80 do sline "    v = add v, 1" done;
+     sline "    x = call @ocaml_alloc_st(st, 2, 0, 0)";
+     sline "    y = add x, v";
+     sline "    !x";
+     sline "    !v";
+     sline "    return y";
+     sline "@loopy(st: ptr, cnt: i64) -> i64:";
+     sline "L_ENTRY:";
+     sline "    acc = 0";
+     sline "L_LOOP:";
+     for _ = 1 to 80 do sline "    cnt = add cnt, 1" done;
+     sline "    x = call @ocaml_alloc_st(st, 2, 0, 0)";
+     sline "    !acc";
+     sline "    acc = x";
+     sline "    c = eq cnt, 0";
+     sline "    br c -> L_DONE, L_AGAIN";
+     sline "L_AGAIN:";
+     sline "    !c";
+     sline "    jmp L_LOOP";
+     sline "L_DONE:";
+     sline "    !c";
+     sline "    !cnt";
+     sline "    return acc";
+     let msel =
+       Compile.load_source ~filename:"<test>" (Buffer.contents sel)
+     in
+     ignore (Compile.verify msel);
+     let bump = "mov [rdi+856], r8" in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
+     let asm_hot = Emit_asm.emit_asm msel in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "loop";
+     let asm_loop = Emit_asm.emit_asm msel in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "all";
+     let asm_all = Emit_asm.emit_asm msel in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
+     report "gc alloc_st selective hot/loop/all"
+       (count_occ asm_hot bump = 2
+        && count_occ asm_loop bump = 1
+        && count_occ asm_all bump = 3)
+       (Printf.sprintf "hot=%d loop=%d all=%d inlined sites, want 2/1/3"
+          (count_occ asm_hot bump) (count_occ asm_loop bump)
+          (count_occ asm_all bump));
+     (* object chunk declaring only @extern ocaml_alloc_st:
+        the synthesized slow call is the function itself,
+        bare foreign name *)
+     let chunk =
+       ""
+       ^ "@extern ocaml_alloc_st(st: ptr, n: i64, tag: i64, zero: i64) -> i64\n"
+       ^ "@main() -> i32:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    st = alloc 2048\n"
+       ^ "    x = call @ocaml_alloc_st(st, 2, 0, 0)\n"
+       ^ "    !x\n"
+       ^ "    !st\n"
+       ^ "    return 0\n"
+     in
+     let m3 = Compile.load_source ~filename:"<test>" chunk in
+     ignore (Compile.verify m3);
+     let asm3 = Emit_asm.emit_asm ~mode:Emit_asm.Object m3 in
+     report "gc alloc_st object chunk slow is itself"
+       (contains asm3 "call ocaml_alloc_st"
+        && contains asm3 "mov [rdi+856], r8")
+       "object chunk alloc_st inline/slow shape wrong"
+   with e ->
+     report "gc alloc_st inline" false (Printexc.to_string e))
+
+(* hark sla-size selective port (2026-12-22): density switches and
+   SA_REGALLOC are opt-in; default output must not contain the
+   regalloc zero-init, SA_REGALLOC=1 must shrink slot-heavy code,
+   SLA helpers get COMDAT groups in object mode, and the
+   sa_heap_mark/release pair is an interp no-op. *)
+let test_hark_density () =
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
+    m = 0 || go 0
+  in
+  let src =
+    "@main() -> i64:\nL_ENTRY:\n"
+    ^ "    t = stack_alloc 64\n"
+    ^ "    a = load t+0 as u64\n"
+    ^ "    store t+8, 41 as u64\n"
+    ^ "    c = load t+8 as u64\n"
+    ^ "    e = add a, c\n"
+    ^ "    f = add e, 1\n"
+    ^ "    return f\n"
+  in
+  let emit () =
+    let m = Compile.load_source ~filename:"<test>" src in
+    ignore (Compile.verify m);
+    Emit_asm.emit_asm m
+  in
+  Unix.putenv "SA_REGALLOC" "0";
+  let off = emit () in
+  Unix.putenv "SA_REGALLOC" "1";
+  let on = emit () in
+  Unix.putenv "SA_REGALLOC" "0";
+  report "SA_REGALLOC opt-in: off has no xorps xmm15, on does and shrinks"
+    (not (contains off "xorps xmm15")
+     && contains on "xorps xmm15, xmm15"
+     && contains on "movups [rax], xmm15"
+     && String.length on < String.length off)
+    "regalloc default/zero-init/shrink mismatch";
+  (* H4-H18 port: SA_ABS32_K is non-PIE only, explicit opt-in;
+     density output must not contain OFFSET forms by default *)
+  report "SA_ABS32_K default off: no OFFSET in density output"
+    (not (contains on "OFFSET "))
+    "abs32 leaked into default density output";
+  let helper_src =
+    "@__sla_deepcopy_T(x: i64) -> i64:\nL_E:\n"
+    ^ "    r = add x, 1\n    !x\n    return r\n"
+  in
+  let m = Compile.load_source ~filename:"<test>" helper_src in
+  ignore (Compile.verify m);
+  (* BEAR sync merge: COMDAT helpers are opt-in
+     (SA_COMDAT_HELPERS=1) so the direct .o encoder stays on the
+     canonical sla build path; asm+as users can enable them. *)
+  Unix.putenv "SA_COMDAT_HELPERS" "1";
+  let obj = Emit_asm.emit_asm ~mode:Emit_asm.Object m in
+  Unix.putenv "SA_COMDAT_HELPERS" "";
+  report "SLA helper COMDAT group in object mode"
+    (contains obj ".pushsection .text.sa_f___sla_deepcopy_T"
+     && contains obj "comdat"
+     && contains obj ".popsection")
+    "COMDAT group missing for SLA helper";
+  expect_run "sa_heap_mark/release interp no-op"
+    ("@extern sa_heap_mark() -> i64\n"
+     ^ "@extern sa_heap_release(m: i64) -> i64\n"
+     ^ "@main() -> i32:\nL_E:\n"
+     ^ "    m = call @sa_heap_mark()\n"
+     ^ "    r = call @sa_heap_release(m)\n"
+     ^ "    !r\n    return 0\n")
+    0 ""
+
 let () =
+  test_hark_density ();
   test_tui_pty ();
   test_shaped_profile ();
   test_tree_sitter ();
@@ -34942,6 +38422,8 @@ let () =
   test_inline_pure_rename ();
   test_inline_fallible ();
   test_inline_try_nonfallible ();
+  test_call_slim ();
+  test_inline_exported_indirect ();
   test_constprop_asm ();
   test_unix_proc ();
   test_bidi ();
@@ -34957,6 +38439,8 @@ let () =
   test_sigpipe_asm ();
   test_object_mode ();
   test_crate_mangling ();
+  test_gc_modify_inline ();
+  test_gc_alloc_st_inline ();
   test_obj_parse ();
   test_pg ();
   test_mysql ();
@@ -35000,14 +38484,23 @@ let () =
   test_json_dom_recycling ();
   test_handle_fakes_recycling ();
   test_fmt_b64_recycling ();
+  test_fmt_buffer_unproduced ();
   test_fmt_bytes_into ();
   test_compress_recycling ();
   test_multipart_recycling ();
   test_heap_meta_hardening ();
   test_cons_heap ();
   test_arena_alloc ();
+  test_alloc_nozero ();
+  test_heap_mt_lazy ();
+  test_alloc_bump_inline ();
+  test_alloc_free_slim ();
+  test_wide_compare ();
+  test_wide_scan ();
+  test_wide_copy ();
   test_interp_alloc_cap ();
   test_interp_reserve_env_descriptor ();
+  test_env_args_empty_native ();
   test_growvec_elem1_interp ();
   test_seg80_overlay_recycling ();
   test_float_bit_pattern ();

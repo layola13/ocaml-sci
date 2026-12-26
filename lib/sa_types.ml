@@ -118,20 +118,30 @@ let parse_cap_prefix s =
     | '*' -> (Raw, String.trim (String.sub s 1 (String.length s - 1)))
     | _ -> (By_value, s)
 
-type func_kind = Normal | Ffi_wrapper | External | Exported | Test_func | Gpu
+(* Exported_decl: colon-less @export declaration -- a cross-unit SA
+   function defined in another unit (muse 78808: reuse @export, no
+   new token).  Bodiless like External, but references emit the
+   sa_f_ definition label; External stays bare (builtin / true
+   foreign C symbol).  Exported (with colon) is a definition that
+   intentionally keeps a bare-name alias escape hatch. *)
+type func_kind =
+  | Normal | Ffi_wrapper | External | Exported | Test_func | Gpu
+  | Exported_decl
 
 let func_kind_tag = function
   | Normal -> 0 | Ffi_wrapper -> 1 | External -> 2 | Exported -> 3
-  | Test_func -> 4 | Gpu -> 5
+  | Test_func -> 4 | Gpu -> 5 | Exported_decl -> 6
 
 let func_kind_of_tag = function
   | 0 -> Some Normal | 1 -> Some Ffi_wrapper | 2 -> Some External
   | 3 -> Some Exported | 4 -> Some Test_func | 5 -> Some Gpu
+  | 6 -> Some Exported_decl
   | _ -> None
 
 let func_kind_prefix = function
   | Normal -> "@" | Ffi_wrapper -> "@ffi_wrapper " | External -> "@extern "
-  | Exported -> "@export " | Test_func -> "@test " | Gpu -> "@gpu "
+  | Exported | Exported_decl -> "@export " | Test_func -> "@test "
+  | Gpu -> "@gpu "
 
 type atomic_ordering = Relaxed | Acquire | Release | Acq_rel | Seq_cst
 

@@ -43,6 +43,9 @@ let usage =
   \                        ordinary symbols as sa_f_<len><crate>_<name>\n\
   \        [--jobs N] [--cache-dir DIR] [--out-dir DIR]  batch parallel + cache\n\
   \        [--no-sort]  batch units run largest-first unless --no-sort\n\
+  \        [--strip]  release density mode (H18 regalloc+density switches;\n\
+  \                   ~4.7x build-asm time, smaller .text; NOT default;\n\
+  \                   symbol stripping stays a packaging step)\n\
   \                                           x86-64 GNU assembler output\n\
   \  build-sla <file.sla>... [--object] [--emit-obj] [--cold|--defcache]\n\
   \        [--crate NAME]  single unit: override the crate namespace\n\
@@ -129,6 +132,26 @@ let read_file path =
   in
   close_in ic;
   s
+
+(* Degradable read for our own build artifacts (cache entries and the
+   just-written output being stored into the cache).  Unlike
+   read_file this applies no source cap -- SA_MAX_SOURCE_BYTES guards
+   compiler inputs, and generated .s/.o routinely exceeds it (sweep.s
+   crossed 64 MiB after inline widening) -- and never exits: any
+   failure is None, so callers treat it as a cache miss / skip the
+   store and keep compiling.  read_file's exit 1 cannot be caught by
+   a surrounding try, which is exactly how the sweep gate died. *)
+let read_artifact_opt path =
+  try
+    let ic = open_in_bin path in
+    (try
+       let s = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       Some s
+     with e ->
+       (try close_in ic with _ -> ());
+       raise e)
+  with _ -> None
 
 let load_and_verify path =
   let m = Compile.load_path path in
@@ -574,6 +597,29 @@ let cache_key opts flags path =
           let env name =
             match Sys.getenv_opt name with Some v -> v | None -> ""
           in
+          (* Path-spelling normalization (xiaomao per-crate batch,
+             muse 76765): the same unit reached as a relative path,
+             ./x.sa, dir/../x.sa or an absolute path must hit the
+             same cache entry.  Dependency paths in [parts] and the
+             file names embedded by FILE!/MODULE_PATH! are already
+             Flattener.normalize_path canon, so output bytes do not
+             depend on the caller's spelling; only this tag carried
+             raw spellings (root, SA_PATH/SA_STD_PATH, cwd).  Root
+             and each search-path entry (empty entries dropped,
+             matching Flattener.env_list) are normalized the same
+             way, and cwd is dropped: everything cwd could steer
+             (relative root/search entries, import resolution) is
+             already captured by the normalized root/entries and
+             the resolved dependency manifest, which is recomputed
+             on every run, so a shadowing file appearing later
+             still rekeys via the manifest. *)
+          let norm_env_path name =
+            env name
+            |> String.split_on_char ':'
+            |> List.filter (fun s -> s <> "")
+            |> List.map Flattener.normalize_path
+            |> String.concat ":"
+          in
           let env_tag =
             keys
             |> List.sort_uniq String.compare
@@ -599,7 +645,7 @@ let cache_key opts flags path =
                 String.concat "," flags;
                 Printf.sprintf "fnsize=%d/%d" (Compile.fn_size_warn ())
                   (Compile.fn_size_limit ());
-                "root=" ^ path;
+                "root=" ^ Flattener.normalize_path path;
                 "crate=" ^ (match opt_value opts "crate" with
                             | Some v -> v | None -> "");
                 "noinline=" ^ env "SA_NO_INLINE";
@@ -607,15 +653,60 @@ let cache_key opts flags path =
                 "inlmulti=" ^ env "SA_INLINE_MULTI_CALL";
                 "inlfall=" ^ env "SA_INLINE_FALLIBLE";
                 "inldepth2=" ^ env "SA_INLINE_DEPTH2";
+                "inlexported=" ^ env "SA_INLINE_EXPORTED";
+                "inlindirect=" ^ env "SA_INLINE_INDIRECT";
                 "inlmaxbody=" ^ env "SA_INLINE_MAX_BODY";
                 "inlmaxadded=" ^ env "SA_INLINE_MAX_ADDED";
                 "inlmaxinner=" ^ env "SA_INLINE_MAX_INNER_CALLS";
                 "noconstprop=" ^ env "SA_NO_CONSTPROP";
-                "sa_path=" ^ env "SA_PATH";
-                "sa_std_path=" ^ env "SA_STD_PATH";
+                "noregalloc=" ^ env "SA_NO_REGALLOC";
+                "noallocinline=" ^ env "SA_NO_ALLOC_INLINE";
+                "noflushelide=" ^ env "SA_NO_FLUSH_ELIDE";
+                "nomodifyinline=" ^ env "SA_NO_MODIFY_INLINE";
+                "allocstinline=v2:" ^ env "SA_ALLOC_ST_INLINE"
+                ^ "/" ^ env "SA_NO_ALLOC_ST_INLINE";
+                "norel8=" ^ env "SA_NO_REL8";
+                (* Every other env switch that can change emitted
+                   bytes (muse 84480): the H18 density bundle is
+                   injected by --strip re-exec, which strips the
+                   flag itself, so without these the density tier
+                   and the default tier collided on one cache
+                   entry.  Pure timing/stats switches
+                   (SA_PROFILE, SA_OBJ_STATS, SA_REGALLOC_TIMING,
+                   census/debug prints) stay out: they do not
+                   change output (SA_PIN_CENSUS is in: it forces the
+                   clobber scan and can drop the fifth pin).  When
+                   adding a new emit switch,
+                   add it here. *)
+                String.concat ","
+                  (List.map
+                     (fun k -> k ^ "=" ^ env k)
+                     [ "SA_ABS32_K"; "SA_ALLOC_DIE";
+                       "SA_COMDAT_ALL_SLA"; "SA_CONST_COMDAT";
+                       "SA_CS_FRAME"; "SA_CS_MIN_GAIN";
+                       "SA_CS_PRESERVE"; "SA_CS_PROMOTE"; "SA_DEAD";
+                       "SA_DTLS_DEBUG"; "SA_EPI_STUB";
+                       "SA_FRAME_SHRINK"; "SA_FRAME_SORT";
+                       "SA_FUNCTION_SECTIONS"; "SA_IMM32_MOV";
+                       "SA_IMM32_ZX"; "SA_INLINE_SLA_COPY";
+                       "SA_MEMCPY_CALL"; "SA_MOVE_ELIDE";
+                       "SA_MOVE_ELIDE_DLOCAL"; "SA_MOVE_ELIDE_FW";
+                       "SA_MOVE_ELIDE_ZFILL"; "SA_NARROW";
+                       "SA_NOFRAME"; "SA_NO_COMDAT_HELPERS";
+                       "SA_PANIC_STUB"; "SA_PEEP"; "SA_PIN_CENSUS";
+                       "SA_PRO_STUB";
+                       "SA_PUSH_IMM"; "SA_REGALLOC";
+                       "SA_REGALLOC_PROMOTE"; "SA_REGALLOC_XZ";
+                       "SA_REMAT"; "SA_RETARGET_FAR"; "SA_RET_VOID";
+                       "SA_RSP_FRAME"; "SA_SLOT_SHARE";
+                       "SA_STRIP_DENSITY"; "SA_XCHG";
+                       "SA_XMM15_ZERO"; "SA_ZERO_ELIDE";
+                       "SA_ZERO_PAIR" ]);
+                "sa_path=" ^ norm_env_path "SA_PATH";
+                "sa_std_path=" ^ norm_env_path "SA_STD_PATH";
                 "maxsrc=" ^ env "SA_MAX_SOURCE_BYTES";
-                "envkeys=" ^ env_tag;
-                "cwd=" ^ Sys.getcwd () ]
+                "heapmb=" ^ env "SA_HEAP_MB";
+                "envkeys=" ^ env_tag ]
           in
           (Some (Filename.concat dir
                    (Digest.to_hex
@@ -831,7 +922,7 @@ let do_build_asm opts flags pos =
         let hit_bytes =
           match cache with
           | Some key when Sys.file_exists key ->
-              let bytes = try Some (read_file key) with _ -> None in
+              let bytes = read_artifact_opt key in
               (match bytes with
                | Some b
                  when not (emit_obj flags)
@@ -877,8 +968,11 @@ let do_build_asm opts flags pos =
                     let tmp =
                       Printf.sprintf "%s.tmp%d" key (Unix.getpid ())
                     in
-                    write_file tmp (read_file out);
-                    Unix.rename tmp key
+                    (match read_artifact_opt out with
+                     | Some bytes ->
+                         write_file tmp bytes;
+                         Unix.rename tmp key
+                     | None -> ())
                   with _ -> ())
              | _ -> ());
             code
@@ -3034,9 +3128,36 @@ let strip_fn_size_flag argv =
          (Compile.fn_size_warn ()) (Compile.fn_size_limit ()));
   argv
 
+(* --strip (user ruling 2026-12-23): H18 density mode is a release/
+   packaging tier only, never default (build-asm ~4.7x).  Density
+   switches are read at module init, so re-exec self with the bundle
+   in env and --strip removed.  Explicit user env wins.  Symbol
+   stripping itself remains a packaging step after link. *)
+let strip_density_reexec argv =
+  if List.mem "--strip" argv
+     && Sys.getenv_opt "SA_STRIP_DENSITY" = None then begin
+    let set k v =
+      if Sys.getenv_opt k = None then Unix.putenv k v in
+    set "SA_STRIP_DENSITY" "1";
+    set "SA_REGALLOC" "1";
+    set "SA_SLOT_SHARE" "1";
+    set "SA_IMM32_MOV" "1";
+    set "SA_ALLOC_DIE" "1";
+    set "SA_MEMCPY_CALL" "1";
+    set "SA_FUNCTION_SECTIONS" "1";
+    if not (List.mem "--object" argv || List.mem "--runtime" argv
+            || List.mem "--link=dynamic" argv) then
+      set "SA_XMM15_ZERO" "1";
+    let argv' = List.filter (fun a -> a <> "--strip") argv in
+    Unix.execv Sys.executable_name
+      (Array.of_list (Sys.executable_name :: argv'))
+  end
+
 let () =
+  let argv = List.tl (Array.to_list Sys.argv) in
+  strip_density_reexec argv;
   let code =
-    try run (strip_fn_size_flag (List.tl (Array.to_list Sys.argv))) with
+    try run (strip_fn_size_flag argv) with
     | Invalid_argument msg ->
         Printf.eprintf "error: %s\n%!" msg;
         2

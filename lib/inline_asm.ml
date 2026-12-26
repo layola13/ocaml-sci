@@ -53,6 +53,12 @@ type plan = {
   single_call : bool;
   multi_call : bool;
   fallible : bool;
+  (* Exported-with-body callees inline like Normal (emit treats
+     them identically; the definition and symbol stay).  A body
+     holding call_indirect splices with the indirect call kept
+     verbatim (apply wrappers), counted as an inner call. *)
+  exported : bool;
+  indirect : bool;
   (* functions in a call-graph SCC (self or mutual recursion):
      inlined registers each take a frame slot with no reuse, so
      depth-2 expansion in a recursive caller multiplies frame
@@ -179,6 +185,10 @@ let prepare m =
                   | Some "0" -> false | _ -> true);
     fallible = (match Sys.getenv_opt "SA_INLINE_FALLIBLE" with
                 | Some "0" -> false | _ -> true);
+    exported = (match Sys.getenv_opt "SA_INLINE_EXPORTED" with
+                | Some "0" -> false | _ -> true);
+    indirect = (match Sys.getenv_opt "SA_INLINE_INDIRECT" with
+                | Some "0" -> false | _ -> true);
     recursive = recursive_funcs m; stack_bytes = Hashtbl.create cap;
     callee_facts = Hashtbl.create cap;
     cost_cache = Hashtbl.create cap }
@@ -242,6 +252,9 @@ let body_allowed = function
      ret label and skip the rest of the caller.  Checked in
      check_inlineable. *)
   | Try_op _ | Try_bare _ -> true
+  (* call_indirect kept verbatim with renamed dst/fn/args in
+     splice; gated by plan.indirect in check_inlineable *)
+  | Call_indirect _ -> true
   | _ -> false
 
 (* multi-direct-Call layer: F may hold up to max_inner_calls Calls
@@ -282,9 +295,48 @@ let stack_bytes_of plan (s : func_sig) =
   Hashtbl.replace plan.stack_bytes s.fname total;
   total
 
+(* hark sla-size: the SLA frontend outlines deep copies of
+   large aggregates into shared helpers (__sla_deepcopy_<T>,
+   __sla_vcopy_<elem>) precisely to stop per-site expansion;
+   splicing them back at every call site undoes that (measured
+   on runner_routing: 3.74 MB text with no inlining vs 9.15 MB
+   with leaf inlining).  The frontend only outlines expansions
+   of >= 64 SA lines, so the call is cheap relative to the body.
+   SA_INLINE_SLA_COPY=1 restores the old behaviour. *)
+let is_sla_copy_helper =
+  let off = Sys.getenv_opt "SA_INLINE_SLA_COPY" <> None in
+  fun n ->
+    (not off)
+    && (let pre p =
+          String.length n > String.length p
+          && String.sub n 0 (String.length p) = p
+        in
+        pre "__sla_deepcopy_" || pre "__sla_vcopy_"
+        (* phase 2/2b: shared byte-move and release helpers *)
+        || pre "__sla_move_" || pre "__sla_release_"
+        || pre "__sla_reldup_" || pre "__sla_relelems_")
+
 let rec check_inlineable plan (s : func_sig) =
   let reject r = (None, Some r) in
-  if s.fkind <> Normal then reject "sig_kind"
+  (* GC intrinsics with a dedicated emit-time fast path
+     (emit_asm modify/alloc_st inline): generic splicing of a
+     same-unit definition would bypass that contract entirely
+     (komodo 79959/80131: the alloc_st test stub was spliced
+     into main, so early calls never reached the fast path).
+     The plain call stays correct under SA_NO_*_INLINE=1. *)
+  if s.fname = "ocaml_alloc_st" || s.fname = "ocaml_modify_st"
+  then reject "gc_intrinsic"
+  else if (match s.fkind with
+      | Normal -> false
+      | Exported -> not plan.exported
+      | Ffi_wrapper | External | Exported_decl | Test_func | Gpu -> true)
+  then reject
+      ("sig_kind_" ^ (match s.fkind with
+                      | Normal -> "normal" | Exported -> "exported"
+                      | External -> "external"
+                      | Exported_decl -> "export_decl"
+                      | Ffi_wrapper -> "ffi" | Test_func -> "test"
+                      | Gpu -> "gpu"))
   else if s.is_variadic then reject "variadic"
   else if s.ignored then reject "ignored"
   else if s.should_panic then reject "should_panic"
@@ -294,11 +346,13 @@ let rec check_inlineable plan (s : func_sig) =
   else if List.exists (fun p -> p.pty = V128) s.params then
     reject "v128_param"
   else if List.length s.params > max_params then reject "params_gt"
+  else if is_sla_copy_helper s.fname then reject "sla_copy_helper"
   else begin
     let (lo, hi) = func_range plan.m s in
     let count = ref 0 in
     let bad = ref (if hi > lo then None else Some "empty_body") in
     let calls = ref [] in
+    let indirects = ref [] in
     let returns = ref [] in
     let copies = ref [] in
     let try_srcs = ref [] in
@@ -311,6 +365,8 @@ let rec check_inlineable plan (s : func_sig) =
            calls := (dst, func, args) :: !calls;
            (match dst with
             | Some d -> call_idx := (d, i) :: !call_idx | None -> ())
+       | Call_indirect { dst; args; _ } ->
+           indirects := (dst, args) :: !indirects
        | Return (Some (Reg r)) -> returns := r :: !returns
        | Assign { dst; src = Reg r } -> copies := (dst, r) :: !copies
        | Try_op { src; _ } -> try_srcs := (src, i) :: !try_srcs
@@ -320,6 +376,10 @@ let rec check_inlineable plan (s : func_sig) =
         (match b with
          | Call _ -> ()
          | _ -> bad := Some ("body:" ^ inst_kind_name (kind_tag b)));
+      if !bad = None && not plan.indirect then
+        (match b with
+         | Call_indirect _ -> bad := Some "body:call_indirect"
+         | _ -> ());
       if !bad = None then
         (match b with
          | Return (Some _) when s.return_ty = Void ->
@@ -363,7 +423,7 @@ let rec check_inlineable plan (s : func_sig) =
     | None ->
         if !count > plan.max_body then reject (if !count <= 16 then "body_1_16" else if !count <= 32 then "body_17_32" else if !count <= 64 then "body_33_64" else if !count <= 128 then "body_65_128" else if !count <= 256 then "body_129_256" else "body_gt256")
         else
-          let ncalls = List.length !calls in
+          let ncalls = List.length !calls + List.length !indirects in
           if ncalls = 0 then (Some (s, [], !try_srcs <> []), None)
           else if ncalls > plan.max_inner then reject (if ncalls <= 8 then "multi_5_8" else if ncalls <= 16 then "multi_9_16" else "multi_gt16")
           else if ncalls >= 1 && not (plan.single_call) then
@@ -390,7 +450,8 @@ let rec check_inlineable plan (s : func_sig) =
                                  (fun p -> p.pty = V128) g.params
                        then Some "inner_v128_param"
                        else if (match g.fkind with
-                                | Normal | External | Exported -> false
+                                | Normal | External | Exported
+                                | Exported_decl -> false
                                 | Ffi_wrapper | Test_func | Gpu -> true)
                        then Some "inner_kind"
                        else if List.length args > max_inner_args then
@@ -430,7 +491,42 @@ let rec check_inlineable plan (s : func_sig) =
                          else check_all rest
                        end)
             in
-            match check_all (List.rev !calls) with
+            let check_indirects =
+              let reach_return d =
+                let seen = Hashtbl.create 16 in
+                let rec reach r =
+                  if Hashtbl.mem seen r then false
+                  else begin
+                    Hashtbl.replace seen r ();
+                    List.mem r !returns
+                    || List.exists
+                         (fun (cd, cr) -> cr = r && reach cd)
+                         !copies
+                  end
+                in
+                reach d
+              in
+              let rec go = function
+                | [] -> None
+                | (dst, args) :: rest ->
+                    if List.length args > max_inner_args then
+                      Some "inner_args_gt"
+                    else if (match dst with
+                             | Some d ->
+                                 (* emit infers an indirect dst as
+                                    I64; if it flows into Return the
+                                    caller dst would lose F's type *)
+                                 reach_return d
+                                 && s.return_ty <> I64
+                             | None -> false)
+                    then Some "passthrough_ty"
+                    else go rest
+              in
+              go (List.rev !indirects)
+            in
+            match (match check_all (List.rev !calls) with
+                   | Some r -> Some r
+                   | None -> check_indirects) with
             | Some r -> reject r
             | None ->
                 (* If every inner callee is itself leaf-inlineable,
@@ -447,12 +543,13 @@ let rec check_inlineable plan (s : func_sig) =
                       let has_call = ref false in
                       for i = glo to ghi - 1 do
                         match plan.m.insts.(i).body with
-                        | Call _ -> has_call := true
+                        | Call _ | Call_indirect _ -> has_call := true
                         | _ -> ()
                       done;
                       not !has_call && is_inlineable plan gname
                 in
                 if ncalls > 1 && not plan.depth2
+                   && !indirects = []
                    && List.for_all
                         (fun (_, g, _) -> inner_leaf_inlineable g)
                         !calls
@@ -785,8 +882,16 @@ let expand_function plan (caller : func_sig) =
                | Transfer { container; value_reg } ->
                    Some (Transfer { container = rn container;
                                     value_reg = rn value_reg })
-               | Alloc { dst; size; stack; arena } ->
-                   Some (Alloc { dst = rn dst; size = rv size; stack; arena })
+               | Alloc { dst; size; stack; arena; nozero } ->
+                   Some (Alloc { dst = rn dst; size = rv size; stack; arena; nozero })
+               | Call_indirect { dst; fn; args; carried_sig } ->
+                   Some (Call_indirect
+                           { dst = Option.map rn dst; fn = rv fn;
+                             args = List.map
+                                      (fun (a : call_arg) ->
+                                         { a with aval = rv a.aval })
+                                      args;
+                             carried_sig })
                | Call { dst; func; args } ->
                    let renamed_args =
                      List.map

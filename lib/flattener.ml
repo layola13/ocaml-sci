@@ -1538,10 +1538,13 @@ let parse_header ctx ln ~entry =
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:(Printf.sprintf "unrecognized declaration '%s'" t) ()
   in
-  (* colon-less @export lines are contract declarations (.sai
-     sidecars), treated like @extern declarations *)
+  (* colon-less @export lines are cross-unit contract declarations
+     (.sai sidecars / frontend cross-unit decls, muse 78808): keep
+     them as Exported_decl, bodiless like @extern but references
+     emit sa_f_<name> instead of the bare name *)
   let (kind, require_colon) =
-    if kind = Exported && not (Util.ends_with t ":") then (External, false)
+    if kind = Exported && not (Util.ends_with t ":")
+    then (Exported_decl, false)
     else (kind, kind <> External)
   in
   let body =
@@ -1769,17 +1772,20 @@ let classify_assignment ctx ln lhs rhs =
       (match lhs_names with [ d ] | d :: _ -> d | [] -> one_dst ())
     else one_dst ()
   in
-  if starts_word rhs "alloc" && first_word = "alloc" then
-    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "alloc") ~file ~lineno; stack = false; arena = false }) ln.text
-  else if first_word = "arena_alloc" then
+  if first_word = "alloc" || first_word = "alloc_nozero" then
+    (* alloc_nozero N: frontend proves every byte is stored before
+       any read (komodo startup); backend may skip whole-class
+       zeroing.  Contents before stores are unspecified. *)
+    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of first_word) ~file ~lineno; stack = false; arena = false; nozero = first_word = "alloc_nozero" }) ln.text
+  else if first_word = "arena_alloc" || first_word = "arena_alloc_nozero" then
     (* arena_alloc N: ownership transfers to the arena/GC at birth.
        Referee never demands !p (no MemoryLeak) and no backend ever
        recycles the block on !p; reclaimed whole-arena only.  This is
        the sanctioned escape shape for GC-heap allocators (komodo
        59991): derived pointers may outlive the root register. *)
-    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "arena_alloc") ~file ~lineno; stack = false; arena = true }) ln.text
+    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of first_word) ~file ~lineno; stack = false; arena = true; nozero = first_word = "arena_alloc_nozero" }) ln.text
   else if first_word = "stack_alloc" then
-    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "stack_alloc") ~file ~lineno; stack = true; arena = false }) ln.text
+    append_inst ctx ln (Alloc { dst; size = value_of_text ctx (rest_of "stack_alloc") ~file ~lineno; stack = true; arena = false; nozero = false }) ln.text
   else if first_word = "load" || first_word = "take" then begin
     let is_take = first_word = "take" in
     let rest = rest_of first_word in
@@ -2791,14 +2797,15 @@ let classify_fast ctx ln t a b =
                       and the general path re-parses from scratch *)
                    let arg = cf_skip_ws t n op_end in
                    (match op_name with
-                    | "alloc" | "arena_alloc" | "stack_alloc" ->
+                    | "alloc" | "alloc_nozero" | "arena_alloc" | "arena_alloc_nozero" | "stack_alloc" ->
                         (match cf_operand ctx gate t n arg with
                          | Some (size, j) when cf_at_end t n j ->
                              append_inst ctx ln
                                (Alloc
                                   { dst; size;
                                     stack = op_name = "stack_alloc";
-                                    arena = op_name = "arena_alloc" })
+                                    arena = op_name = "arena_alloc" || op_name = "arena_alloc_nozero";
+                                    nozero = op_name = "alloc_nozero" || op_name = "arena_alloc_nozero" })
                                t;
                              true
                          | _ -> false)
@@ -3369,9 +3376,13 @@ let rec classify_line ctx ln =
          Hashtbl.replace ctx.sig_tbl fsig.fname fsig;
          ctx.sigs_rev <- fsig.fname :: ctx.sigs_rev
      | Some old ->
-         if old.fkind = External && fsig.fkind <> External then
+         let bodiless k = k = External || k = Exported_decl in
+         if bodiless old.fkind && not (bodiless fsig.fkind) then
            Hashtbl.replace ctx.sig_tbl fsig.fname fsig
-         else if fsig.fkind = External || old.fkind = External then
+         else if old.fkind = External && fsig.fkind = Exported_decl then
+           (* cross-unit marker is stronger than a bare @extern *)
+           Hashtbl.replace ctx.sig_tbl fsig.fname fsig
+         else if bodiless fsig.fkind || bodiless old.fkind then
            () (* keep the first declaration *)
          else
            trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
@@ -4532,10 +4543,13 @@ let dependency_manifest ?(extra_paths = []) path =
          caller file at expansion, not this file, so a static
          scan cannot key it: bypass. *)
       let macro_depth = ref 0 in
-      (* Byte-compare prefix test, no substring allocation; the
-         scan jumps straight to the next '[' or 'I' candidate
-         instead of probing every byte.  Match order and advance
-         steps are exactly the old per-byte scan's. *)
+      (* Byte-compare prefix test, no substring allocation.
+         Candidate search is a single linear pass: pairing two
+         String.index_from_opt calls (one for '[', one for 'I')
+         rescans to the next '[' on every 'I' candidate, which
+         is quadratic on bracket-sparse generated SA (measured
+         917s cache-key time on a 20.9MB unit vs 3.4s build).
+         Match order and advance steps are unchanged. *)
       let has_prefix i pat =
         let m = String.length pat in
         if i + m > n then false
@@ -4548,14 +4562,13 @@ let dependency_manifest ?(extra_paths = []) path =
       in
       let rec scan i =
         if i < n then begin
-          let next =
-            match String.index_from_opt content i '[',
-                  String.index_from_opt content i 'I' with
-            | Some a, Some b -> min a b
-            | Some a, None -> a
-            | None, Some b -> b
-            | None, None -> n
+          let rec find_candidate j =
+            if j >= n then n
+            else match content.[j] with
+              | '[' | 'I' -> j
+              | _ -> find_candidate (j + 1)
           in
+          let next = find_candidate i in
           if next >= n then ()
           else if content.[next] = '[' then begin
             if has_prefix next "[MACRO]" then begin

@@ -26,10 +26,11 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 14 (* cold-stack merge: cold4 default inline budget
-   (body<=16/depth2 off/+256) changes emitted asm/.o for the same
-   input+env, orphaning pre-merge cache entries; epoch 13 was AZ
-   wholink object-mode weak symbols + emit-runtime *)
+let cache_epoch = 15 (* BEAR sync merge (bear-ocaml-asm 43233c55):
+   rel8 relaxation, COMDAT helpers, panic stubs and fmt-handle
+   validation change emitted asm/.o for the same input+env,
+   orphaning pre-merge cache entries; epoch 14 was the cold-stack
+   merge (cold4 default inline budget body<=16/depth2 off/+256) *)
 
 let version_string = "ocaml-sci " ^ version
 
