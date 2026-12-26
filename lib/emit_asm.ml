@@ -95614,10 +95614,27 @@ end;
     e "    jnz .Lt_cc_io5_close";
     e "    jmp .Lt_cc_handshake";
     e ".Lt_cc_starttls:";
+    (* oe1 (96344): fd full-i64 domain plus socket check;
+       a bad/non-socket fd is -22 (interp) without closing
+       it, not a handshake attempt on e.g. stdout (mode4
+       shaped start_tls shares this guard) *)
     e "    cmp qword ptr [rbp+24], 0";
     e "    jl .Lt_cc_bad22";
+    e "    cmp qword ptr [rbp+24], 2147483647";
+    e "    ja .Lt_cc_bad22";
     e "    mov rax, [rbp+24]";
     e "    mov [rbp+0], rax";
+    e "    mov dword ptr [rbp+920], 0";
+    e "    mov dword ptr [rbp+928], 4";
+    e "    mov rdi, rax";
+    e "    mov esi, 1";
+    e "    mov edx, 3";
+    e "    lea r10, [rbp+920]";
+    e "    lea r8, [rbp+928]";
+    e "    mov eax, 55";
+    e "    syscall";
+    e "    test rax, rax";
+    e "    jnz .Lt_cc_bad22";
     e ".Lt_cc_handshake:";
     e "    # buffers: transcript 256KiB, flight 256KiB, hello 1KiB, rec 20KiB";
     e "    mov r8, 262144";

@@ -40,7 +40,7 @@
      stderr diagnostic, so generated C links standalone and a
      real sa_std runtime strong symbol overrides the stub at
      link time.  Abort C hybrid (muse 63932): ruled
-     strong-symbol / not-mirrored family names (189 of the
+     strong-symbol / not-mirrored family names (179 of the
      interpreter's 1375 dispatch names: tls/ssh/quic/http3/
      dtls/http2/ws/db/ts/keyring) return an error sentinel so
      capability probes and partial runtimes keep working;
@@ -349,6 +349,15 @@ let core_externs =
     "sa_std_tls_server_negotiated_json";
     "sa_std_tls_server_peer_cert_chain_json";
     "sa_std_tls_server_session_verify_result";
+    (* oe1 (96344): tls client/server session IO 10-name guard mirror *)
+    "sa_std_tls_client_connect";
+    "sa_std_tls_client_connect_config";
+    "sa_std_tls_client_start_tls";
+    "sa_std_tls_client_read"; "sa_std_tls_client_write";
+    "sa_std_tls_client_close";
+    "sa_std_tls_client_peer_cert_json";
+    "sa_std_tls_server_read"; "sa_std_tls_server_write";
+    "sa_std_tls_server_close";
     (* E-class multipart whole-family expansion (muse 60634,
        first of multipart/regex/json/toml/yaml, ts not
        mirrored): 18 names over the shared next_handle counter
@@ -1442,7 +1451,7 @@ let core_externs =
     (* fd/parse_float mirror: the 4 dispatch names outside the
        ruled stub families found by the abort-vs-sentinel
        evaluation (interp dispatch 1375, remaining stub 213 =
-       ruled 189 + these 4); fd_open/fd_read/fd_close are
+       ruled 179 + these 4); fd_open/fd_read/fd_close are
        interpreter constants 3/3/0 ignoring args, sa_parse_float
        is trim + float_of_string with 0.0 on failure, helper in
        the core2 block *)
@@ -1574,7 +1583,15 @@ let probe_externs =
     "sa_std_tls_server_accept";
     "sa_std_tls_server_negotiated_json";
     "sa_std_tls_server_peer_cert_chain_json";
-    "sa_std_tls_server_session_verify_result" ]
+    "sa_std_tls_server_session_verify_result";
+    "sa_std_tls_client_connect";
+    "sa_std_tls_client_connect_config";
+    "sa_std_tls_client_start_tls";
+    "sa_std_tls_client_read"; "sa_std_tls_client_write";
+    "sa_std_tls_client_close";
+    "sa_std_tls_client_peer_cert_json";
+    "sa_std_tls_server_read"; "sa_std_tls_server_write";
+    "sa_std_tls_server_close" ]
 
 (* E-class multipart names whose core definition needs the
    sa_cx_mp_*/sa_nh_* helper block *)
@@ -4505,7 +4522,7 @@ let r22_guard_direct =
    Prefix classification means an unknown spelling inside a
    ruled prefix (sa_std_tls_foo) also keeps the sentinel:
    prefix drift, registered in the segment RESULT.  The
-   189 remaining stub names all carry one of these prefixes
+   179 remaining stub names all carry one of these prefixes
    (fd/parse_float mirrored into core beforehand). *)
 let ruled_stub_prefixes =
   [ "sa_std_tls_"; "sa_std_ssh_"; "sa_std_quic_";
@@ -15216,6 +15233,58 @@ static SA_UNUSED int32_t sa_cx_oc1_supported(void *out) {
   if (!out) return -22;
   sa_cx_slot32(out, 1);
   return 0;
+}
+/* oe1 (96344): tls client/server session IO guard mirror of
+   lib/interp.ml.  No live session exists on this side (the
+   handshake is the registered live residual), so connect
+   validates out/host (255 cap)/config/port in interp order
+   then returns -5 like a refused dial, start_tls validates
+   the fd domain and socket-ness (-22, fd untouched) then
+   -5, read/write clear the out slot and return -22, close
+   is 0 only for handle 0, peer_cert_json clears the slot
+   and returns -22 for handle 0 else -1.  Full uint64
+   compares: bit63/plus32 aliases miss. */
+static SA_UNUSED int32_t sa_cx_oe1_connect(const void *host,
+                                           uint64_t host_len,
+                                           uint64_t port_or_fd,
+                                           uint64_t cfg, void *out,
+                                           int mode) {
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  if (!host || host_len == 0 || host_len > 255) return -22;
+  if (mode != 0 && cfg != 0 && !sa_cx_oc1_find(cfg)) return -22;
+  if (mode == 2) {
+    if ((int64_t)port_or_fd < 0 || port_or_fd > 2147483647)
+      return -22;
+#if !defined(_WIN32)
+    {
+      int ty = 0;
+      unsigned int tl = (unsigned int)sizeof ty;
+      if (getsockopt((int)port_or_fd, 1 /* SOL_SOCKET */,
+                     3 /* SO_TYPE */, &ty, &tl) != 0)
+        return -22;
+    }
+#else
+    return -22;
+#endif
+    return -5;
+  }
+  if ((int64_t)port_or_fd <= 0 || port_or_fd > 65535)
+    return -22;
+  return -5;
+}
+static SA_UNUSED int32_t sa_cx_oe1_rw(void *out) {
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  return -22;
+}
+static SA_UNUSED int32_t sa_cx_oe1_close(uint64_t h) {
+  return h == 0 ? 0 : -22;
+}
+static SA_UNUSED int32_t sa_cx_oe1_peer(uint64_t h, void *out) {
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  return h == 0 ? -22 : -1;
 }
 /* OCaml int_of_string_opt on a 63-bit int: optional sign, 0x/0o/0b
    prefixes, underscores after the first digit (repeating/trailing ok),
@@ -45947,6 +46016,40 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             ( [],
               Printf.sprintf "sa_cx_od1_verify(%s, %s)" (u64_p 0)
                 (ptr_p 1) )
+      | "sa_std_tls_client_connect" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_oe1_connect(%s, %s, %s, 0, %s, 0)"
+                (ptr_p 0) (u64_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_std_tls_client_connect_config" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_oe1_connect(%s, %s, %s, %s, %s, 1)"
+                (ptr_p 0) (u64_p 1) (u64_p 2) (u64_p 3)
+                (ptr_p 4) )
+      | "sa_std_tls_client_start_tls" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_oe1_connect(%s, %s, %s, %s, %s, 2)"
+                (ptr_p 1) (u64_p 2) (u64_p 0) (u64_p 3)
+                (ptr_p 4) )
+      | "sa_std_tls_client_read" | "sa_std_tls_client_write"
+      | "sa_std_tls_server_read" | "sa_std_tls_server_write"
+        when n >= 4 ->
+          Some ([], Printf.sprintf "sa_cx_oe1_rw(%s)" (ptr_p 3))
+      | "sa_std_tls_client_close" | "sa_std_tls_server_close"
+        when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oe1_close(%s)" (u64_p 0) )
+      | "sa_std_tls_client_peer_cert_json" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oe1_peer(%s, %s)" (u64_p 0)
+                (ptr_p 1) )
       (* E-class multipart whole-family expansion (muse 60634):
          helper calls mirror lib/interp.ml argument order,
          out-slot clearing and failure codes 0/1/2/3/9/100 *)
@@ -50000,7 +50103,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_od1_set_alpn"; "sa_cx_od1_anchors_ok";
            "sa_cx_od1_require"; "sa_cx_od1_version_bounds";
            "sa_cx_od1_accept"; "sa_cx_od1_session_json";
-           "sa_cx_od1_verify" ]
+           "sa_cx_od1_verify";
+           "sa_cx_oe1_connect"; "sa_cx_oe1_rw";
+           "sa_cx_oe1_close"; "sa_cx_oe1_peer" ]
        else [])
     @ (if probe_present || json_present then
          [ "sa_cx_jval";

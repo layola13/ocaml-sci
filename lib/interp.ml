@@ -17106,17 +17106,25 @@ and call_builtin it name args =
            let host_idx =
              match name with "sa_std_tls_client_start_tls" -> 1 | _ -> 0
            in
-           let host_len =
-             Int64.to_int (to_int64 (need (host_idx + 1)))
-           in
-           if host_len <= 0 || to_int64 (need host_idx) = 0L then
+           (* oe1 (96344): full i64 host len with the ASM
+              255 cap, cfg handle i63 compare; bit63
+              values must not truncate-alias a short host
+              or a live config (cfg bit63 alone aliased
+              0 = no config) *)
+           let host_len64 = to_int64 (need (host_idx + 1)) in
+           let host_len = Int64.to_int host_len64 in
+           if host_len64 <= 0L || host_len64 > 255L
+              || to_int64 (need host_idx) = 0L then
              VInt (-22L)
            else begin
              let host = bytes_of_ptr it (need host_idx) host_len in
              let config_h =
                match name with
                | "sa_std_tls_client_connect" -> 0
-               | _ -> Int64.to_int (to_int64 (need 3))
+               | _ ->
+                   let h64 = to_int64 (need 3) in
+                   if h64 < 0L || h64 > Int64.of_int max_int then -1
+                   else Int64.to_int h64
              in
              let cfg_opt =
                if config_h = 0 then None
@@ -17129,8 +17137,11 @@ and call_builtin it name args =
              let fd =
                match name with
                | "sa_std_tls_client_start_tls" ->
-                   let raw = Int64.to_int (to_int64 (need 0)) in
-                   if raw < 0 then tls_fail (-22);
+                   (* oe1: fd is i32; full i64 domain *)
+                   let raw64 = to_int64 (need 0) in
+                   let raw = Int64.to_int raw64 in
+                   if raw64 < 0L || raw64 > 2147483647L then
+                     tls_fail (-22);
                    let fd : Unix.file_descr = Obj.magic raw in
                    (try
                       Unix.setsockopt_float fd Unix.SO_RCVTIMEO 15.0;
@@ -17138,8 +17149,10 @@ and call_builtin it name args =
                     with _ -> tls_fail (-22));
                    fd
                | _ ->
-                   let port = Int64.to_int (to_int64 (need 2)) in
-                   if port <= 0 || port > 65535 then tls_fail (-22);
+                   let port64 = to_int64 (need 2) in
+                   let port = Int64.to_int port64 in
+                   if port64 <= 0L || port64 > 65535L then
+                     tls_fail (-22);
                    tls_dial host port
              in
              (try
@@ -17397,7 +17410,12 @@ and call_builtin it name args =
       if to_int64 (need 3) = 0L then VInt (-22L)
       else begin
         mem_store it (need 3) U64 (VInt 0L);
-        let h = Int64.to_int (to_int64 (need 0)) in
+        (* oe1 (96344): handle i63 compare (shaped shares) *)
+        let h64 = to_int64 (need 0) in
+        let h =
+          if h64 < 0L || h64 > Int64.of_int max_int then -1
+          else Int64.to_int h64
+        in
         (match Hashtbl.find_opt tls_conns h with
          | None -> VInt (-22L)
          | Some conn ->
@@ -17407,8 +17425,9 @@ and call_builtin it name args =
                (try
                   if name = "sa_std_tls_client_read"
                      || name = "sa_std_tls_shaped_read" then begin
-                    let cap = Int64.to_int (to_int64 (need 2)) in
-                    if cap < 0 then VInt (-22L)
+                    let cap64 = to_int64 (need 2) in
+                    let cap = Int64.to_int cap64 in
+                    if cap64 < 0L then VInt (-22L)
                     else if cap = 0 then VInt 0L
                     else begin
                       let data = tls_conn_read conn cap in
@@ -17418,8 +17437,9 @@ and call_builtin it name args =
                       VInt 0L
                     end
                   end else begin
-                    let len = Int64.to_int (to_int64 (need 2)) in
-                    if len < 0 then VInt (-22L)
+                    let len64 = to_int64 (need 2) in
+                    let len = Int64.to_int len64 in
+                    if len64 < 0L then VInt (-22L)
                     else begin
                       let data =
                         if len = 0 then "" else bytes_of_ptr it (need 1) len
@@ -17441,14 +17461,20 @@ and call_builtin it name args =
       if to_int64 (need 3) = 0L then VInt (-22L)
       else begin
         mem_store it (need 3) U64 (VInt 0L);
-        let h = Int64.to_int (to_int64 (need 0)) in
+        (* oe1 (96344): handle i63 compare, len i64 sign *)
+        let h64 = to_int64 (need 0) in
+        let h =
+          if h64 < 0L || h64 > Int64.of_int max_int then -1
+          else Int64.to_int h64
+        in
         (match Hashtbl.find_opt tls_server_sessions h with
          | None -> VInt (-22L)
          | Some (sess, _fd) ->
              if to_int64 (need 1) = 0L then VInt (-22L)
              else
-               let n = Int64.to_int (to_int64 (need 2)) in
-               if n < 0 then VInt (-22L)
+               let n64 = to_int64 (need 2) in
+               let n = Int64.to_int n64 in
+               if n64 < 0L then VInt (-22L)
                else if name = "sa_std_tls_server_read" then
                  (match Tls_server.read sess ~cap:n with
                   | Error code -> VInt (Int64.of_int code)
@@ -17472,7 +17498,10 @@ and call_builtin it name args =
       end
   | "sa_std_tls_client_close" | "sa_std_tls_shaped_close" ->
       let h64 = to_int64 (need 0) in
-      let h = if h64 < 0L then -1 else Int64.to_int h64 in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       if h64 = 0L then VInt 0L
       else
         (match Hashtbl.find_opt tls_conns h with
@@ -17500,7 +17529,10 @@ and call_builtin it name args =
       end else VInt (-22L)
   | "sa_std_tls_server_close" ->
       let h64 = to_int64 (need 0) in
-      let h = if h64 < 0L then -1 else Int64.to_int h64 in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       if h64 = 0L then VInt 0L
       else
         (match Hashtbl.find_opt tls_server_sessions h with
