@@ -26,7 +26,10 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 20 (* corpus-ownership merge (2026-12-26):
+let cache_epoch = 21 (* cold30 (2026-12-26): copy_aggregate
+   pre-decides to the registered deepcopy helper instead of
+   expand-and-rollback, changing emitted SA shape (temporary
+   numbering); epoch 20 was corpus-ownership merge (2026-12-26):
    fixed-array indexed aggregate field copy no longer marks the
    source element moved (3ee42789), changing accept/reject
    surface; epoch 19 was RefCell sync: BEAR

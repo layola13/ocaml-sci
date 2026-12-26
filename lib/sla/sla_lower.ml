@@ -13237,6 +13237,20 @@ and copy_aggregate ctx span dst src ty =
       match ty with
       | (Struct_ty name | Enum_ty name)
         when copy_outline_min > 0 && dst <> src
+             && not ctx.diverged
+             && not (List.mem name ctx.copy_expanding)
+             && Hashtbl.mem ctx.copy_helpers name ->
+          (* cold30 pre-decide: the helper is already registered
+             (an earlier site outlined, or the recursive/heavy
+             path registered it), so emit the call directly
+             instead of expanding inline and rolling back.
+             The helper body runs the identical copy_bytes +
+             deep_fixup sequence; skipping the expansion only
+             renames later SA temporaries and drops the vec-root
+             registrations the rollback would have discarded. *)
+          emit_copy_call ctx name ty dst src
+      | (Struct_ty name | Enum_ty name)
+        when copy_outline_min > 0 && dst <> src
              && not (List.mem name ctx.copy_expanding) ->
           outline_or_inline ctx
             ~register:(fun () ->
