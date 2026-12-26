@@ -33361,6 +33361,23 @@ let temp_inline =
   | Some "0" -> false
   | _ -> true
 
+(* js56 audit: E-form first-arg store inline
+   [x=EXPR;$S..(x,...)] -> [$S..(EXPR,...)] (78 sites on
+   the js55 connect, 3,644,970 B; text sim raw -378 /
+   gzip9 -166 / brotli11 -470).  The general E form was
+   dropped at js54 (brotli11 +95 under the CFG criterion,
+   parenthesised replacement); the store-only subset
+   needs no parentheses (argument position, top-level
+   comma already excluded from EXPR) and the first
+   argument is evaluated first, so order and value are
+   exact; the temp must still be dead under
+   [dispatch_dead_temp].  A/B default off:
+   SA_JS_TEMP_E=1 enables. *)
+let temp_e =
+  match Sys.getenv_opt "SA_JS_TEMP_E" with
+  | Some "1" -> true
+  | _ -> false
+
 
 let temp_inline_body body =
   if not temp_inline then body
@@ -33730,29 +33747,20 @@ let temp_inline_body body =
                           | _ -> None
                         end
                         else if
-                          false && !j < n && body.[!j] = '('
-                          && (y.[0] = '$'
-                              || (String.length y >= 2
-                                  && y.[0] = '_'
-                                  && y.[1] = '_')
-                              || (y.[0] = 'F'
-                                  && String.length y >= 2
-                                  && ((y.[1] >= '0'
-                                       && y.[1] <= '9')
-                                      || (y.[1] >= 'a'
-                                          && y.[1] <= 'z'))))
+                          temp_e && !j < n && body.[!j] = '('
+                          && String.length y >= 2
+                          && y.[0] = '$' && y.[1] = 'S'
+                          && (String.length y = 2
+                              || (y.[2] >= '0' && y.[2] <= '9'))
                         then begin
-                          (* E: callee(x[,)] *)
+                          (* E: $S..(x[,)] first-arg store *)
                           incr j;
                           match ident () with
                           | Some z
                             when z = x && !j < n
                                  && (body.[!j] = ','
                                      || body.[!j] = ')') ->
-                              Some
-                                ( x,
-                                  y ^ "((" ^ expr ^ ")",
-                                  !j )
+                              Some (x, y ^ "(" ^ expr, !j)
                           | _ -> None
                         end
                         else begin
