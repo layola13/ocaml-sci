@@ -30665,6 +30665,28 @@ let strip_runtime_text s =
    cannot classify (a template substitution, a possible regex
    literal) aborts the pass and returns the body unchanged,
    so the worst case is the old output. *)
+(* Compact body (startup parse/size, A/B opt-in
+   SA_JS_COMPACT_BODY=1, default off): dispatch scaffolding
+   census on connect (2026-12-26, body 4,417,995 B of
+   4,559,400 B): [case N:] labels 404,111 B (52,649 in body),
+   [break;] 220,926 B, ternary branches 584,691 B,
+   [, ] arg separators 51,785 spaces, empty alias cases
+   3,198 (23,817 B of labels), trampoline cases 1,398.
+   The compact form emits [case+N:] (unary plus, strict-equal
+   to the numeric [$p], one byte shorter), drops empty alias
+   and predecessor-terminated trampoline cases (jumps
+   redirected through them), renumbers cases by reference
+   frequency (most-referenced targets get the smallest
+   numbers; textual case order and fallthrough are
+   unchanged), and joins call arguments with [,] instead of
+   [, ].  Default output is byte-identical. *)
+let compact_body =
+  match Sys.getenv_opt "SA_JS_COMPACT_BODY" with
+  | Some "1" -> true
+  | _ -> false
+
+let arg_sep = if compact_body then "," else ", "
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -31638,10 +31660,10 @@ let call_js ctx dst func args =
       (match dst with
        | Some d ->
            Printf.sprintf "%s=%s(%s);" (reg_name ctx d) (fn_name ctx func)
-             (String.concat ", " argv)
+             (String.concat arg_sep argv)
        | None ->
            Printf.sprintf "%s(%s);" (fn_name ctx func)
-             (String.concat ", " argv))
+             (String.concat arg_sep argv))
   | _ ->
       (match func with
        | "sa_print_bytes" | "sys_print" ->
@@ -33717,67 +33739,67 @@ let call_js ctx dst func args =
        | "sa_std_process_exec_command_ext" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"exec\", 5, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_run_command_ext" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 0, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_command_ext" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 0, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_stream_command_ext" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 0, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_run_command_ext_pidfd" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 1, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_command_ext_pidfd" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 1, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_stream_command_ext_pidfd" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 1, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_run_command_ext_uid_gid" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 2, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_command_ext_uid_gid" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 2, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_stream_command_ext_uid_gid" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 2, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_run_command_ext_groups" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 3, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_command_ext_groups" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 3, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_stream_command_ext_groups" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 3, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_run_command_ext_chroot" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"run\", 4, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_command_ext_chroot" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"spawn\", 4, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_spawn_stream_command_ext_chroot" ->
            assign
              (Printf.sprintf "__proc_command_ext(\"stream\", 4, %s)"
-                (String.concat ", " argv_num))
+                (String.concat arg_sep argv_num))
        | "sa_std_process_child_id" ->
            assign
              (Printf.sprintf "__proc_child_id(%s, %s)"
@@ -37262,29 +37284,166 @@ let emit_function ctx sig_ =
     emit ctx "}\n"
   end
   else begin
+    (* Compact dispatch mapping (see [compact_body]): classify
+       each block by its effective instructions (up to and
+       including the first terminator, mirroring the emission
+       loop).  An alias block emits nothing and falls through
+       (only empty-emitting instructions, optionally ending in
+       a jump to the next block); a trampoline block only jumps
+       elsewhere.  Alias cases are always droppable (textual
+       fallthrough reaches the same next kept case); trampoline
+       cases only when the nearest previous kept block is
+       terminated (otherwise fallthrough would skip the jump).
+       Jump targets resolve through dropped blocks; a
+       trampoline cycle keeps its entry block.  Kept cases are
+       renumbered by reference frequency.  With the switch off
+       the mapping is the identity and output is unchanged. *)
+    let is_term = function
+      | Jmp _ | Br _ | Br_null _ | Early_return | Panic _
+      | Panic_msg _ | Return _ ->
+          true
+      | _ -> false
+    in
+    let effective block =
+      let rec go acc = function
+        | [] -> (List.rev acc, None)
+        | inst :: rest ->
+            if is_term inst.body then (List.rev acc, Some inst.body)
+            else go (inst.body :: acc) rest
+      in
+      go [] block
+    in
+    let empty_emit = function
+      | Label _ | Move_inst _ | Release _ | Transfer _ -> true
+      | _ -> false
+    in
+    let eff = Array.map effective blocks in
+    let terminated i = snd eff.(i) <> None in
+    (* [edge.(i) = Some t]: block [i] is droppable and entering
+       it is entering block [t] ([t = nblocks] means default). *)
+    let edge = Array.make nblocks None in
+    if compact_body then begin
+      let prev_kept_terminated = ref true in
+      Array.iteri
+        (fun i (pre, term) ->
+          let all_empty = List.for_all empty_emit pre in
+          let next = i + 1 in
+          match (all_empty, term) with
+          | true, None -> edge.(i) <- Some next
+          | true, Some (Jmp label) when jump label = next ->
+              edge.(i) <- Some next
+          | true, Some (Jmp label) when !prev_kept_terminated ->
+              edge.(i) <- Some (jump label)
+          | _ -> prev_kept_terminated := terminated i)
+        eff
+    end;
+    let resolve i =
+      let seen = Hashtbl.create 8 in
+      let rec go j =
+        if j >= nblocks then nblocks
+        else
+          match edge.(j) with
+          | None -> j
+          | Some t ->
+              if Hashtbl.mem seen j then j
+              else begin
+                Hashtbl.replace seen j ();
+                go t
+              end
+      in
+      go i
+    in
+    (* A block that resolution lands on must be kept even if it
+       has an edge (trampoline cycle entry). *)
+    let kept = Array.make nblocks false in
+    Array.iteri
+      (fun i _ -> if edge.(i) = None then kept.(i) <- true)
+      blocks;
+    Array.iteri
+      (fun i _ ->
+        let r = resolve i in
+        if r < nblocks then kept.(r) <- true)
+      blocks;
+    let kept_list =
+      List.filter (fun i -> kept.(i)) (List.init nblocks Fun.id)
+    in
+    let nkept = List.length kept_list in
+    (* Reference counts from kept blocks' terminators + entry. *)
+    let refs = Array.make nblocks 0 in
+    let count_ref label =
+      let r = resolve (jump label) in
+      if r < nblocks then refs.(r) <- refs.(r) + 1
+    in
+    if compact_body then begin
+      List.iter
+        (fun i ->
+          match snd eff.(i) with
+          | Some (Jmp label) -> count_ref label
+          | Some (Br { then_label; else_label; _ }) ->
+              count_ref then_label;
+              count_ref else_label
+          | Some (Br_null { null_label; notnull_label; _ }) ->
+              count_ref null_label;
+              count_ref notnull_label
+          | _ -> ())
+        kept_list;
+      let entry = resolve 0 in
+      if entry < nblocks then refs.(entry) <- refs.(entry) + 1
+    end;
+    let number = Array.make nblocks nkept in
+    if compact_body then begin
+      let ranked =
+        List.sort
+          (fun a b ->
+            if refs.(a) <> refs.(b) then compare refs.(b) refs.(a)
+            else compare a b)
+          kept_list
+      in
+      List.iteri (fun n i -> number.(i) <- n) ranked
+    end
+    else List.iter (fun i -> number.(i) <- i) kept_list;
+    let jump' label =
+      let r = resolve (jump label) in
+      if r >= nblocks then nkept else number.(r)
+    in
+    let entry_num =
+      let r = resolve 0 in
+      if r >= nblocks then nkept else number.(r)
+    in
     if regs <> [] then
       emit ctx
         ("let "
          ^ String.concat ","
              (List.map decl regs)
-         ^ ",$p=0;\n")
-    else emit ctx "let $p=0;\n";
+         ^ Printf.sprintf ",$p=%d;\n" entry_num)
+    else emit ctx (Printf.sprintf "let $p=%d;\n" entry_num);
     emit ctx "for(;;)switch($p){\n";
     Array.iteri
       (fun i block ->
-        emit ctx (Printf.sprintf "case %d:\n" i);
-        let next = if i + 1 < nblocks then i + 1 else -1 in
-        let terminated = ref false in
-        List.iter
-          (fun inst ->
-            if not !terminated then begin
-              let stmt, term = inst_js ctx jump next inst.body in
-              if stmt <> "" then emit ctx (stmt ^ "\n");
-              if term then terminated := true
-            end)
-          block;
-        if not !terminated && next < 0 then
-          emit ctx (Printf.sprintf "$p=%d;break;\n" (i + 1)))
+        if kept.(i) then begin
+          emit ctx
+            (if compact_body then
+               Printf.sprintf "case+%d:\n" number.(i)
+             else Printf.sprintf "case %d:\n" i);
+          let next =
+            if i + 1 < nblocks then begin
+              let r = resolve (i + 1) in
+              if r >= nblocks then nkept else number.(r)
+            end
+            else -1
+          in
+          let terminated = ref false in
+          List.iter
+            (fun inst ->
+              if not !terminated then begin
+                let stmt, term = inst_js ctx jump' next inst.body in
+                if stmt <> "" then emit ctx (stmt ^ "\n");
+                if term then terminated := true
+              end)
+            block;
+          if not !terminated && i = nblocks - 1 then
+            emit ctx (Printf.sprintf "$p=%d;break;\n" nkept)
+        end)
       blocks;
     emit ctx "default:$z($p);\n}\n}\n"
   end
