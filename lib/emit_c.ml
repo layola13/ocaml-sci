@@ -54656,6 +54656,54 @@ type family_result = {
   fr_examples : string list;
 }
 
+(* the family an entry aligns to, if any: exactly one
+   family contains its first non-whitespace byte, no
+   non-whitespace straddle past the family boundary,
+   every defined name declared, verdict class matching
+   the declaration *)
+let family_aligned_home (text : string)
+    (families : family_span list) (pos : int)
+    (e : block_entry) : family_span option =
+  let n = String.length text in
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+  let has_non_ws lo hi =
+    let rec go i =
+      i < hi && i < n && (not (is_ws text.[i]) || go (i + 1))
+    in
+    go (max 0 lo)
+  in
+  match
+    List.filter
+      (fun f -> pos >= f.fs_start && pos < f.fs_stop)
+      families
+  with
+  | [ f ]
+    when (not (has_non_ws f.fs_stop e.bstop))
+         && (not (has_non_ws e.bstart f.fs_start))
+         && List.for_all
+              (fun nm ->
+                 List.mem nm f.fs_decl.fam_droppable_names
+                 || List.mem nm f.fs_decl.fam_root_names)
+              e.bnames
+         && (if e.bnames = [] then
+               f.fs_decl.fam_unnamed_root
+               && e.broot && not e.bdroppable
+             else if
+               List.for_all
+                 (fun nm ->
+                    List.mem nm f.fs_decl.fam_droppable_names)
+                 e.bnames
+             then e.bdroppable && not e.broot
+             else if
+               List.for_all
+                 (fun nm ->
+                    List.mem nm f.fs_decl.fam_root_names)
+                 e.bnames
+             then e.broot && not e.bdroppable
+             else false) ->
+      Some f
+  | _ -> None
+
 let family_align (text : string)
     (families : family_span list)
     (fine : block_entry list) : family_result =
@@ -54863,6 +54911,15 @@ type bl_analysis = {
   bla_fine_entries : block_entry list;
   bla_fine_anchored : int;
   bla_fine_derived : int;
+  (* segment83: [bla_fine_anchored] is the union of the
+     segment82 anchored class and family-aligned
+     entries; the segment82 class alone and the
+     family-only increment are kept for caliber
+     comparison, as is the count of verdict units read
+     from a family declaration *)
+  bla_fine_anchored82 : int;
+  bla_fam_new_anchored : int;
+  bla_fam_verdict_from_family : int;
   bla_family : family_result;
 }
 
@@ -54893,6 +54950,9 @@ let blocklist_analyze_families ~extra_roots (text : string)
   let fine_entries = ref [] in
   let fine_anchored = ref 0 in
   let fine_derived = ref 0 in
+  let fine_anchored82 = ref 0 in
+  let fam_new_anchored = ref 0 in
+  let fam_verdict_from_family = ref 0 in
   let coarse_chunks = ref 0 in
   let ambig_chunks = ref 0 in
   let ambig_bytes = ref 0 in
@@ -54979,15 +55039,14 @@ let blocklist_analyze_families ~extra_roots (text : string)
              else if c.sc_names <> [] then Bk_decl
              else Bk_untagged
            in
-           let anchored =
+           let anchored82 =
              is_pp
              || (b.bnames <> []
                  && List.exists
                       (fun nm -> List.mem nm c.sc_names)
                       b.bnames)
            in
-           if anchored then incr fine_anchored
-           else incr fine_derived;
+           if anchored82 then incr fine_anchored82;
            let entry =
              { bname =
                  (match c.sc_names with
@@ -54999,16 +55058,56 @@ let blocklist_analyze_families ~extra_roots (text : string)
                bkind = fkind; bcoarse = false }
            in
            fine_entries := entry :: !fine_entries;
-           (* segment82 cut: the shrink verdict unit for a
-              coarse-origin chunk reads its fine entry
-              (names/droppable/root/deps), not the coarse
-              block; emission still keeps whole chunk
-              spans, so bytes are unchanged wherever the
-              entry metadata agrees with the classifier
-              (shadow dual: zero diff shapes+corpus) *)
+           (* segment83 cut: a family-aligned entry's
+              verdict unit reads the family declaration
+              (declared names, declared droppable/root
+              class), not the classifier metadata the
+              entry was materialised with; alignment
+              validation has already established the two
+              agree, so bytes are unchanged wherever
+              alignment holds (shadow dual: zero diff
+              shapes+corpus, misalignment counts zero).
+              Unaligned entries keep the segment82 fine
+              entry verdict.  Reference lists and chunk
+              spans remain classifier-derived. *)
+           let fam_home =
+             family_aligned_home text families pos entry
+           in
+           (match fam_home with
+            | Some _ ->
+                incr fam_verdict_from_family;
+                if not anchored82 then incr fam_new_anchored
+            | None -> ());
+           if anchored82 || fam_home <> None then
+             incr fine_anchored
+           else incr fine_derived;
+           let (unit_names, unit_droppable, unit_root) =
+             match fam_home with
+             | Some f ->
+                 let declared =
+                   f.fs_decl.fam_droppable_names
+                   @ f.fs_decl.fam_root_names
+                 in
+                 let names =
+                   List.filter
+                     (fun nm -> List.mem nm declared)
+                     entry.bnames
+                 in
+                 if names = [] then (names, false, true)
+                 else if
+                   List.for_all
+                     (fun nm ->
+                        List.mem nm
+                          f.fs_decl.fam_droppable_names)
+                     names
+                 then (names, true, false)
+                 else (names, false, true)
+             | None ->
+                 (entry.bnames, entry.bdroppable, entry.broot)
+           in
            units :=
-             ( entry.bstart, entry.bstop, entry.bnames,
-               entry.bdroppable, entry.broot, entry.bdeps,
+             ( entry.bstart, entry.bstop, unit_names,
+               unit_droppable, unit_root, entry.bdeps,
                b.bkind, false, c.sc_names, c.sc_droppable )
              :: !units
        | Some b ->
@@ -55129,6 +55228,9 @@ let blocklist_analyze_families ~extra_roots (text : string)
     bla_fine_entries = List.rev !fine_entries;
     bla_fine_anchored = !fine_anchored;
     bla_fine_derived = !fine_derived;
+    bla_fine_anchored82 = !fine_anchored82;
+    bla_fam_new_anchored = !fam_new_anchored;
+    bla_fam_verdict_from_family = !fam_verdict_from_family;
     bla_family =
       family_align text families (List.rev !fine_entries) }
 
@@ -55634,6 +55736,8 @@ let blocklist_dual_families ~extra_roots (text : string)
        \"fam_overlap_names\":%d,\"fam_span_overlap\":%d,\
        \"fam_name_mismatch\":%d,\"fam_verdict_mismatch\":%d,\
        \"fam_straddle\":%d,\"fam_declared_missing\":%d,\
+       \"fine_anchored82\":%d,\"fam_new_anchored\":%d,\
+       \"fam_verdict_from_family\":%d,\
        \"fam_examples\":[%s]}"
       n (List.length blocks) (Array.length units)
       (Array.length chunks) !gap_bytes !straddle !coarse_chunks
@@ -55663,6 +55767,8 @@ let blocklist_dual_families ~extra_roots (text : string)
       a.bla_family.fr_span_overlap a.bla_family.fr_name_mismatch
       a.bla_family.fr_verdict_mismatch a.bla_family.fr_straddle
       a.bla_family.fr_declared_missing
+      a.bla_fine_anchored82 a.bla_fam_new_anchored
+      a.bla_fam_verdict_from_family
       (String.concat ","
          (List.map (Printf.sprintf "%S")
             a.bla_family.fr_examples))
@@ -55683,10 +55789,14 @@ let blocklist_dual ~extra_roots (text : string)
    (coarse/gap chunks are their own unit, fine chunks
    take their block's verdict), replicating the text
    verdict's trailing-newline attachment byte for byte. *)
-let shrink_c_blocklist_map_fine ~extra_roots (text : string)
-    (blocks : block_entry list)
-    : string * (int * int * int) list * block_entry list =
-  let a = blocklist_analyze ~extra_roots text blocks in
+let shrink_c_blocklist_map_fine_families ~extra_roots
+    (text : string) (blocks : block_entry list)
+    (families : family_span list)
+    : string * (int * int * int) list * block_entry list
+      * family_result =
+  let a =
+    blocklist_analyze_families ~extra_roots text blocks families
+  in
   let fine_by_start : (int, int) Hashtbl.t = Hashtbl.create 64 in
   let chunk_by_start : (int, int) Hashtbl.t = Hashtbl.create 1024 in
   Array.iteri
@@ -55737,7 +55847,17 @@ let shrink_c_blocklist_map_fine ~extra_roots (text : string)
            (c.sc_stop - c.sc_start)
        end)
     a.bla_chunks;
-  (Buffer.contents buf, List.rev !kept_map, a.bla_fine_entries)
+  (Buffer.contents buf, List.rev !kept_map, a.bla_fine_entries,
+   a.bla_family)
+
+let shrink_c_blocklist_map_fine ~extra_roots (text : string)
+    (blocks : block_entry list)
+    : string * (int * int * int) list * block_entry list =
+  let (shrunk, map, fine, _) =
+    shrink_c_blocklist_map_fine_families ~extra_roots text
+      blocks []
+  in
+  (shrunk, map, fine)
 
 let shrink_c_blocklist_map ~extra_roots (text : string)
     (blocks : block_entry list)
@@ -56044,8 +56164,20 @@ let constpool_c (text : string) : string =
    candidates, so the switch is byte-equivalent
    wherever fine coverage is complete (shadow dual
    zero diff, cp_coarse residual measured). *)
-let constpool_c_blocklist_fine ~(map : (int * int * int) list)
-    ~(fine : block_entry list) (blocks : block_entry list)
+(* segment83 cut: attribution consults the family
+   alignment -- an occurrence inside a family span is
+   Fine only through a family-aligned covering entry
+   (pp aligned entries stay Gap, as in segment82); an
+   occurrence inside a family span with no aligned
+   covering entry is conservative Gap.  Outside family
+   spans the segment82 fine/coarse/gap attribution is
+   unchanged, and with no families the segment82
+   behaviour is exact. *)
+let constpool_c_blocklist_fine_families
+    ~(map : (int * int * int) list)
+    ~(fine : block_entry list)
+    ~(families : family_span list)
+    ~(aligned_starts : int list) (blocks : block_entry list)
     (text : string) : constpool_result =
   let fine_arr = Array.of_list fine in
   let fine_at fstart fstop =
@@ -56076,9 +56208,19 @@ let constpool_c_blocklist_fine ~(map : (int * int * int) list)
     | Some (out_start, full_start, _) ->
         let fstart = full_start + (start - out_start) in
         let fstop = full_start + (stop - out_start) in
+        let in_family =
+          List.exists
+            (fun f -> fstart >= f.fs_start && fstop <= f.fs_stop)
+            families
+        in
         (match fine_at fstart fstop with
+         | Some b
+           when families <> [] && in_family
+                && not (List.mem b.bstart aligned_starts) ->
+             `Gap
          | Some b when b.bkind = Bk_pp -> `Gap
          | Some _ -> `Fine
+         | None when in_family -> `Gap
          | None ->
              (match
                 List.find_opt
@@ -56091,6 +56233,12 @@ let constpool_c_blocklist_fine ~(map : (int * int * int) list)
               | Some _ -> `Fine))
   in
   constpool_gen ~classify text
+
+let constpool_c_blocklist_fine ~(map : (int * int * int) list)
+    ~(fine : block_entry list) (blocks : block_entry list)
+    (text : string) : constpool_result =
+  constpool_c_blocklist_fine_families ~map ~fine ~families:[]
+    ~aligned_starts:[] blocks text
 
 let constpool_c_blocklist ~(map : (int * int * int) list)
     (blocks : block_entry list) (text : string)
@@ -56110,16 +56258,19 @@ type constpool_dual_result = {
 
 (* shadow dual on the canonical scope: the block-list
    shrunk text, text-method pool vs list-method pool *)
-let constpool_dual ~extra_roots (text : string)
-    (blocks : block_entry list) : constpool_dual_result =
-  let (shrunk, map, fine) =
-    shrink_c_blocklist_map_fine ~extra_roots text blocks
+let constpool_dual_families ~extra_roots (text : string)
+    (blocks : block_entry list)
+    (families : family_span list) : constpool_dual_result =
+  let (shrunk, map, fine, fam) =
+    shrink_c_blocklist_map_fine_families ~extra_roots text
+      blocks families
   in
   let by_text =
     constpool_gen ~classify:(fun _ _ -> `Fine) shrunk
   in
   let by_list =
-    constpool_c_blocklist_fine ~map ~fine blocks shrunk
+    constpool_c_blocklist_fine_families ~map ~fine ~families
+      ~aligned_starts:fam.fr_aligned_starts blocks shrunk
   in
   let diff a b =
     List.length (List.filter (fun x -> not (List.mem x b)) a)
@@ -56138,6 +56289,10 @@ let constpool_dual ~extra_roots (text : string)
     cpd_repl_list_only =
       diff by_list.cpr_replacements by_text.cpr_replacements;
     cpd_byte_eq = by_text.cpr_output = by_list.cpr_output }
+
+let constpool_dual ~extra_roots (text : string)
+    (blocks : block_entry list) : constpool_dual_result =
+  constpool_dual_families ~extra_roots text blocks []
 
 let emit_c_opt ~shrink ~constpool (m : module_) : string =
   let (text, blocks, families) = emit_c_full_blocks_families m in
@@ -56165,7 +56320,9 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
        (* segment81: constpool shadow dual merged into
           the report line; read-only, canonical scope
           (block-list shrunk text) in every mode *)
-       let cp = constpool_dual ~extra_roots text blocks in
+       let cp =
+         constpool_dual_families ~extra_roots text blocks families
+       in
        let st = cp.cpd_stats in
        let json =
          let base = dr.dr_json in
@@ -56209,21 +56366,26 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
       ( text,
         Some
           ( [ (0, 0, String.length text) ],
-            if constpool then
-              (blocklist_analyze ~extra_roots text blocks)
-                .bla_fine_entries
-            else [] ) )
+            (if constpool then
+               let a =
+                 blocklist_analyze_families ~extra_roots text
+                   blocks families
+               in
+               (a.bla_fine_entries, a.bla_family.fr_aligned_starts)
+             else ([], []))) )
     else
-      let (shrunk, map, fine) =
-        shrink_c_blocklist_map_fine ~extra_roots text blocks
+      let (shrunk, map, fine, fam) =
+        shrink_c_blocklist_map_fine_families ~extra_roots text
+          blocks families
       in
-      (shrunk, Some (map, fine))
+      (shrunk, Some (map, (fine, fam.fr_aligned_starts)))
   in
   if not constpool then text
   else
     match map_fine with
-    | Some (map, fine) ->
-        (constpool_c_blocklist_fine ~map ~fine blocks text)
+    | Some (map, (fine, aligned_starts)) ->
+        (constpool_c_blocklist_fine_families ~map ~fine
+           ~families ~aligned_starts blocks text)
           .cpr_output
     | None -> constpool_c text
 
