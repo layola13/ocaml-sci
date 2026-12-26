@@ -3375,5 +3375,87 @@ L_NO:
      ^ "console.log(rc+','+api.gcReserveMiB()+','"
      ^ "+(api.memoryPages()>=1024))")
     "42,128,true";
+  (* Cluster 29 (lion 98299 probes): mmap/munmap reuse via
+     free list (memory cannot shrink; pages must not grow on
+     remap), errno ENOMEM/EINVAL via sa_wasm_last_errno,
+     MAP_FIXED loud MAP_FAILED, PROT_NONE committed zeroed. *)
+  check_glue "mmap munmap reuse errno fixed"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@extern sa_wasm_last_errno() -> i32
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    bad = slt p, 0
+    br bad -> L_NO, L_W
+L_W:
+    store p+0, 99 as i64
+    u = call @munmap(p, 67108864)
+    q = call @mmap(0, 67108864, 3, 34, -1, 0)
+    same = eq q, p
+    z = load q+0 as i64
+    huge = call @mmap(0, 8589934592, 3, 34, -1, 0)
+    e1 = call @sa_wasm_last_errno()
+    fixed = call @mmap(0, 4096, 3, 50, -1, 0)
+    e2 = call @sa_wasm_last_errno()
+    badu = call @munmap(0, 4096)
+    sum = add same, u
+    ok1 = eq z, 0
+    ok2 = eq huge, -1
+    ok3 = eq e1, 12
+    ok4 = eq fixed, -1
+    ok5 = eq e2, 22
+    ok6 = eq badu, -1
+    total = add sum, ok1
+    total = add total, ok2
+    total = add total, ok3
+    total = add total, ok4
+    total = add total, ok5
+    total = add total, ok6
+    ok = eq total, 7
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{gcReserveMiB:128});"
+     ^ "const rc=api.instance.exports.main();"
+     ^ "console.log(rc+','+api.memoryPages())")
+    "42,1025";
+  (* Cluster 29: caps are performance-only.  >128 live slots
+     (coalesce skip path), mutual recursion (SCC dedup must
+     not merge distinct bodies), single-use chain; same
+     result under default caps and tiny env caps =1. *)
+  let caps_src =
+    let buf = Buffer.create 8192 in
+    Buffer.add_string buf
+      "@even(n: i64) -> i64:\nL_ENTRY:\n    z = eq n, 0\n    br z -> L_Z, L_R\nL_Z:\n    return 100\nL_R:\n    m = sub n, 1\n    r = call @odd(m)\n    return r\n@odd(n: i64) -> i64:\nL_ENTRY:\n    z = eq n, 0\n    br z -> L_Z, L_R\nL_Z:\n    return 200\nL_R:\n    m = sub n, 1\n    r = call @even(m)\n    return r\n@leaf(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n    return s\n@main() -> i64:\nL_ENTRY:\n";
+    for i = 0 to 199 do
+      Buffer.add_string buf
+        (Printf.sprintf "    v%d = add %d, 1\n" i i)
+    done;
+    Buffer.add_string buf "    acc = add v0, v1\n";
+    for i = 2 to 199 do
+      Buffer.add_string buf
+        (Printf.sprintf "    acc = add acc, v%d\n" i)
+    done;
+    Buffer.add_string buf
+      "    e = call @even(10)\n    o = call @odd(10)\n    l = call @leaf(acc)\n    t = add l, e\n    t = add t, o\n    return t\n";
+    Buffer.contents buf in
+  check_run "caps default >128 live mutual recursion" caps_src
+    "console.log(e.main().toString())" "20401";
+  Unix.putenv "SA_WASM_COALESCE_MAX_SLOTS" "1";
+  Unix.putenv "SA_WASM_INLINE_MAX_BODY" "1";
+  check_run "caps tiny env same semantics" caps_src
+    "console.log(e.main().toString())" "20401";
+  Unix.putenv "SA_WASM_COALESCE_MAX_SLOTS" "100000";
+  Unix.putenv "SA_WASM_INLINE_MAX_BODY" "100000";
+  check_run "caps huge env same semantics" caps_src
+    "console.log(e.main().toString())" "20401";
+  Unix.putenv "SA_WASM_COALESCE_MAX_SLOTS" "128";
+  Unix.putenv "SA_WASM_INLINE_MAX_BODY" "256";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

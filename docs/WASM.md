@@ -168,6 +168,27 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   host 的形由 glue `options.gcReserveMiB` 同口径封顶。
   超限返 `MAP_FAILED(-1)`；非法 env 值 build 响亮报错。
   `api.memoryPages()` / `api.gcReserveMiB()` 可读回。
+- **munmap 复用 + errno（cluster 29，lion 98299 探针）**：wasm
+  memory 不能 shrink，`munmap(addr,len>=16)` 入运行时 free list，
+  后续同尺寸/更小匿名 `mmap` first-fit 复用并清零（64MiB
+  mmap→munmap→mmap 同基址、pages 不涨，入 test_wasm）；不复用
+  的释放不回 OS，峰值页数只涨不落，披露。失败 errno 经
+  `sa_wasm_last_errno()` 读：超 profile 上限 `ENOMEM(12)`；
+  固定地址/`MAP_FIXED`/文件映射/零长/坏 munmap `EINVAL(22)`，
+  一律 `MAP_FAILED(-1)` 响亮不静默近似。`PROT_NONE(prot=0)`
+  仍是已提交零填充页（不强制不可访问，同 mprotect no-op 披露）。
+  默认 512 是**单次上限非立即提交**，不 mmap 不占页；ococ
+  轻量口径建议 profile 显式调小（如 64/128）。
+- **caps 只影响性能（cluster 29）**：coalesce 槽上限/inline
+  body 上限在默认、极小（=1）、极大（=100000）三档下对
+  >128 活跃槽 + 互递归（SCC dedup 不误合并）程序结果逐字
+  相同（20401），入 test_wasm。glue 实际字节随程序面浮动
+  （hello 形 8106B，e2e 形约 60KB 含全 default host），slim
+  阈值 6400 只约束最小 hello 形，不追体积跑。
+- **网页端到端（cluster 29）**：模拟 FS 写读 + 授权文件预载/
+  dirty flush 写回（授权内容不入 localStorage）+ seeded
+  fetch 同步命中 + mmap 复用，一程序 Chrome 159 真机
+  main=42、跨实例持久 main2=42（headless 句柄/IDB 注入披露）。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

@@ -2647,7 +2647,7 @@ let items_of m =
    analogue); main tid is 1, not the pid; chan capacity is
    recorded, not enforced (interp queue is unbounded). *)
 let thread_runtime_src =
-  let zeros = String.concat "" (List.init 64 (fun _ -> "\\x00")) in
+  let zeros = String.concat "" (List.init 96 (fun _ -> "\\x00")) in
   "@const SA_WASM_THR_STATE = hex:" ^ zeros ^ "\n"
   ^ "@const SA_WASM_CHAN_CLOSED_MSG = utf8:\"sa_task: send on closed channel\"\n"
   ^ {|
@@ -3621,25 +3621,80 @@ L_ENTRY:
 @mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr:
 L_ENTRY:
     badfd = ne fd, -1
-    br badfd -> L_FAIL, L_OK
+    br badfd -> L_EINVAL, L_FIXED
+L_FIXED:
+    fixed = and flags, 16
+    br fixed -> L_EINVAL, L_OK
 L_OK:
     badaddr = ne addr, 0
-    br badaddr -> L_FAIL, L_LEN
+    br badaddr -> L_EINVAL, L_LEN
 L_LEN:
     badlen = ugt len, 536870912
-    br badlen -> L_FAIL, L_ZERO
+    br badlen -> L_ENOMEM, L_ZERO
 L_ZERO:
     zerolen = eq len, 0
-    br zerolen -> L_FAIL, L_ALLOC
+    br zerolen -> L_EINVAL, L_SCAN
+L_SCAN:
+    st = &SA_WASM_THR_STATE
+    prev = add st, 64
+    node = load prev+0 as i64
+    jmp L_LOOP
+L_LOOP:
+    br_null node -> L_ALLOC, L_CHK
+L_CHK:
+    nlen = load node+8 as i64
+    fits = uge nlen, len
+    br fits -> L_TAKE, L_NEXT
+L_NEXT:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_LOOP
+L_TAKE:
+    nxt = load node+0 as i64
+    store prev+0, nxt as i64
+    memset node, 0, len
+    store st+72, 0 as i64
+    return node
 L_ALLOC:
     q = alloc len
     memset q, 0, len
+    store st+72, 0 as i64
     return q
-L_FAIL:
+L_EINVAL:
+    st2 = &SA_WASM_THR_STATE
+    store st2+72, 22 as i64
+    return -1
+L_ENOMEM:
+    st3 = &SA_WASM_THR_STATE
+    store st3+72, 12 as i64
     return -1
 @munmap(addr: ptr, len: u64) -> i32:
 L_ENTRY:
+    br_null addr -> L_BAD, L_LEN
+L_LEN:
+    zerolen = eq len, 0
+    br zerolen -> L_BAD, L_SMALL
+L_SMALL:
+    small = ult len, 16
+    br small -> L_OK, L_PUSH
+L_PUSH:
+    st = &SA_WASM_THR_STATE
+    head = load st+64 as i64
+    store addr+0, head as i64
+    store addr+8, len as i64
+    store st+64, addr as i64
+    jmp L_OK
+L_OK:
     return 0
+L_BAD:
+    st2 = &SA_WASM_THR_STATE
+    store st2+72, 22 as i64
+    return -1
+@sa_wasm_last_errno() -> i32:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    e = load st+72 as i64
+    return e
 @sa_fmt_u64(value: u64, base: u32) -> u64:
 L_ENTRY:
     buf = alloc 48
