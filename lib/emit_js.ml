@@ -2947,11 +2947,11 @@ function $S0(ptr, v) {
 /* Fixed-offset forms for the audit top-8 offsets (connect
    census 2026-12-26, combined load+store sites: 24, 8,
    16576, 40, 16, 32, 16568, 48 = 85,656 sites): the
-   indexed helper drops the [,off] argument.  Emitted only
-   under the fixed-offset switch; otherwise unreferenced
-   and pruned with the rest of the runtime, so default
-   output is byte-identical.  Same normalization and
-   conversion as the generic forms above. */
+   indexed helper drops the [,off] argument.  With the
+   fixed-offset switch off they are unreferenced and
+   pruned with the rest of the runtime.  Same
+   normalization and conversion as the generic forms
+   above. */
 function $L1(ptr) {
   return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 24, true);
 }
@@ -30816,22 +30816,24 @@ let fallthrough_body =
   | _ -> true
 
 (* Fixed-offset load/store helpers (startup parse/size,
-   A/B default off; SA_JS_FIXED_OFF=1 enables): the audit
-   top-8 combined load+store offsets on connect
+   default on since 2026-12-26 per muse DM 97786 after
+   harness 24/24 both modes; SA_JS_FIXED_OFF=0 disables):
+   the audit top-8 combined load+store offsets on connect
    (2026-12-26 census: 24, 8, 16576, 40, 16, 32, 16568,
    48 = 85,656 of 131,038 nonzero-offset sites) get
    indexed helpers that drop the [,off] argument, saving
-   [digits(off)] bytes per site.  Text-transform census
-   on the 4,065,515 B default connect: raw -209,885 B,
-   gzip9 -6,099 B, brotli11 -3,040 B before helper
-   definitions (~1.4 KB, pruned per-helper when unused).
-   Default output is byte-identical: the helpers are
-   unreferenced runtime chunks and prune away.  Default
-   flip waits for muse. *)
+   [digits(off)] bytes per site.  Measured connect
+   4,065,515 -> 3,857,368 B (raw -208,147 B incl. helper
+   definitions, gzip9 -5,967 B, brotli11 -3,666 B);
+   parse median 256.5 -> 250.5 ms, run neutral, cold
+   build median within noise.  SA_JS_FIXED_OFF=0
+   restores the 4,065,515 B form byte-identical (the
+   helpers are unreferenced runtime chunks and prune
+   away). *)
 let fixed_off =
   match Sys.getenv_opt "SA_JS_FIXED_OFF" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let fixed_off_index = function
   | 24L -> Some 1
