@@ -31915,6 +31915,285 @@ let anon_table_body body =
       end
   end
 
+(* Named-function chain-arrow (js48 structural audit, A/B
+   default off; SA_JS_ARROW_CHAIN=1 enables): rename-class
+   and anon-arrow cuts hit the brotli11 wall (js44-47), so
+   js48 audited structure again on the js47 connect
+   (3,775,333 B).  Text-transform simulation: converting
+   the 1,034 remaining direct-called [function F<base36>]
+   declarations into one comma-chained [let] of arrow
+   functions ([let F0=(a)=>{...},F1=(b)=>{...};]) measured
+   raw -5,166 B / gzip9 -179 B / brotli11 -107 B, the one
+   three口径-negative cut.  Rejected by simulation:
+   table-anon arrow alone brotli11 +235 B (stacked with
+   chain +222 B), numeric-literal alias extension
+   (247/8376/8384) three口径-negative alone but stacked
+   with chain brotli11 +48 B, ["u8"] alias brotli11
+   +141 B, comma-space drop brotli11 +379 B.  Safety:
+   only top-level declarations (preceded by start, [}] or
+   [;]) with identifier-only parameter lists convert;
+   [f_main] and runtime helpers keep declarations, so
+   hoisting for the exported entry is unchanged.  Arrow
+   initializers have no side effects and bodies run only
+   after module top level completes (table assignment
+   and [__run_main] follow), so losing declaration
+   hoisting among [F*] names is unobservable; name and
+   length properties are preserved by [let] inference.
+   Any [this]/[arguments]/[prototype] token, [new F*]
+   construction, dynamic identifier surface, template
+   literal, or unclassifiable span (unterminated
+   string/comment, possible regex literal) aborts the
+   whole transform and returns the body unchanged. *)
+let arrow_chain =
+  match Sys.getenv_opt "SA_JS_ARROW_CHAIN" with
+  | Some "1" -> true
+  | _ -> false
+
+let arrow_chain_body body =
+  if not arrow_chain then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      (* Skip a string/comment starting at [!i]; advance
+         past it.  Sets [abort] on unterminated shapes. *)
+      let skip_string i =
+        let q = body.[!i] in
+        incr i;
+        let closed = ref false in
+        while (not !closed) && !i < n do
+          let d = body.[!i] in
+          incr i;
+          if d = '\\' && !i < n then incr i
+          else if d = q then closed := true
+          else if d = '\n' then abort := true
+        done;
+        if not !closed then abort := true
+      in
+      let skip_comment i =
+        if body.[!i + 1] = '/' then begin
+          while !i < n && body.[!i] <> '\n' do
+            incr i
+          done
+        end
+        else begin
+          i := !i + 2;
+          let closed = ref false in
+          while (not !closed) && !i + 1 < n do
+            if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+              i := !i + 2;
+              closed := true
+            end
+            else incr i
+          done;
+          if not !closed then abort := true
+        end
+      in
+      (* Token guard over code (strings/comments skipped):
+         [this], [arguments], [prototype], [new F*]. *)
+      let prev_tok = ref "" in
+      let gi = ref 0 in
+      while (not !abort) && !gi < n do
+        let c = body.[!gi] in
+        if c = '"' || c = '\'' then skip_string gi
+        else if
+          c = '/' && !gi + 1 < n
+          && (body.[!gi + 1] = '/' || body.[!gi + 1] = '*')
+        then skip_comment gi
+        else if
+          (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || c = '_' || c = '$'
+        then begin
+          let k = ref (!gi + 1) in
+          while !k < n && is_ident body.[!k] do
+            incr k
+          done;
+          let w = String.sub body !gi (!k - !gi) in
+          if
+            w = "this" || w = "arguments" || w = "prototype"
+            || (!prev_tok = "new" && String.length w > 1
+                && w.[0] = 'F')
+          then abort := true;
+          prev_tok := w;
+          gi := !k
+        end
+        else incr gi
+      done;
+      if !abort then body
+      else begin
+        (* Match a declaration header at [i]:
+           [function F<base36>(<ident params>){].
+           Returns (name, params, brace_at) option. *)
+        let match_decl i =
+          let kw = "function F" in
+          let lk = String.length kw in
+          if i + lk > n || String.sub body i lk <> kw then None
+          else begin
+            let j = ref (i + lk) in
+            while
+              !j < n
+              && ((body.[!j] >= '0' && body.[!j] <= '9')
+                  || (body.[!j] >= 'a' && body.[!j] <= 'z'))
+            do
+              incr j
+            done;
+            if !j = i + lk || !j >= n || body.[!j] <> '(' then None
+            else begin
+              let name = String.sub body (i + 9) (!j - i - 9) in
+              let pstart = !j + 1 in
+              let k = ref pstart in
+              while
+                !k < n
+                && (is_ident body.[!k] || body.[!k] = ',')
+              do
+                incr k
+              done;
+              if
+                !k + 1 >= n || body.[!k] <> ')'
+                || body.[!k + 1] <> '{'
+              then None
+              else
+                Some
+                  ( name,
+                    String.sub body pstart (!k - pstart),
+                    !k + 1 )
+            end
+          end
+        in
+        (* Brace-match from [brace_at]; [None] on shapes
+           this scanner does not classify. *)
+        let match_brace brace_at =
+          let depth = ref 0 in
+          let i = ref brace_at in
+          let prev_sig = ref '\000' in
+          let result = ref None in
+          while (not !abort) && !result = None && !i < n do
+            let c = body.[!i] in
+            if c = '"' || c = '\'' then begin
+              skip_string i;
+              prev_sig := c
+            end
+            else if
+              c = '/' && !i + 1 < n
+              && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+            then skip_comment i
+            else if c = '/' then begin
+              (* Division follows an operand; anything else
+                 may be a regex literal: abort. *)
+              if
+                not
+                  (is_ident !prev_sig || !prev_sig = ')'
+                   || !prev_sig = ']')
+              then abort := true;
+              prev_sig := c;
+              incr i
+            end
+            else begin
+              if c = '{' then incr depth
+              else if c = '}' then begin
+                decr depth;
+                if !depth = 0 then result := Some (!i + 1)
+              end;
+              if c <> ' ' && c <> '\n' && c <> '\t' then
+                prev_sig := c;
+              incr i
+            end
+          done;
+          if !abort then None else !result
+        in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        let in_chain = ref false in
+        while (not !abort) && !i < n do
+          match
+            if
+              !prev_sig = '\000' || !prev_sig = '}'
+              || !prev_sig = ';'
+            then match_decl !i
+            else None
+          with
+          | Some (name, params, brace_at) -> begin
+              match match_brace brace_at with
+              | None -> abort := true
+              | Some span_end ->
+                  Buffer.add_string out
+                    (if !in_chain then "," else "let ");
+                  Buffer.add_string out name;
+                  Buffer.add_string out "=(";
+                  Buffer.add_string out params;
+                  Buffer.add_string out ")=>";
+                  Buffer.add_substring out body brace_at
+                    (span_end - brace_at);
+                  i := span_end;
+                  prev_sig := '}';
+                  (* Chain across whitespace-only gaps between
+                     declarations; anything else closes the
+                     [let] and the gap is copied verbatim. *)
+                  let k = ref !i in
+                  while
+                    !k < n
+                    && (body.[!k] = ' ' || body.[!k] = '\n'
+                        || body.[!k] = '\t')
+                  do
+                    incr k
+                  done;
+                  if match_decl !k <> None then begin
+                    i := !k;
+                    in_chain := true
+                  end
+                  else begin
+                    Buffer.add_char out ';';
+                    in_chain := false;
+                    prev_sig := ';'
+                  end
+            end
+          | None ->
+              let c = body.[!i] in
+              if c = '"' || c = '\'' then begin
+                let start = !i in
+                skip_string i;
+                Buffer.add_substring out body start (!i - start);
+                prev_sig := c
+              end
+              else if
+                c = '/' && !i + 1 < n
+                && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+              then begin
+                let start = !i in
+                skip_comment i;
+                Buffer.add_substring out body start (!i - start)
+              end
+              else begin
+                Buffer.add_char out c;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+        done;
+        if !abort then body else Buffer.contents out
+      end
+    end
+  end
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -39298,7 +39577,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    anon_table_body (alias_rename_body (Buffer.contents ctx.out))
+    arrow_chain_body
+      (anon_table_body (alias_rename_body (Buffer.contents ctx.out)))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
