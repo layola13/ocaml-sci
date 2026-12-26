@@ -32199,8 +32199,10 @@ let arrow_chain_body body =
     end
   end
 
-(* u8-load specialization (js49 structural audit, A/B
-   default off; SA_JS_U8_LOAD=1 enables): rename-class cuts
+(* u8-load specialization (js49 structural audit,
+   default on since 2026-12-26 per muse DM98039 three口径-
+   negative rule after harness 24/24 both modes;
+   SA_JS_U8_LOAD=0 disables): rename-class cuts
    keep hitting the brotli11 wall (js44-48; js49 sims:
    locals-as-params raw -9,806 B / gzip9 -577 B but
    brotli11 +170 B, dead-case drop raw -1,266 B /
@@ -32226,8 +32228,8 @@ let arrow_chain_body body =
    body unchanged. *)
 let u8_load =
   match Sys.getenv_opt "SA_JS_U8_LOAD" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let u8_load_body body =
   if not u8_load then body
