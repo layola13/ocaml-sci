@@ -305,7 +305,22 @@ let locals_after = ref 0
    same-slot get/get integer identities.  Counts go to
    stderr under SA_WASM_STRUCTURED_STATS only (payload cost,
    cluster 20); SA_WASM_NO_PEEPHOLE=1 forces the raw form
-   for A/B. *)
+   for A/B.
+
+   Cluster 22: block-local copy/constant propagation runs
+   inside the same fixpoint.  Within a straight-line segment
+   (cleared at every construct boundary -- block/loop/if/
+   else/end/br/return/throw; calls and memory ops do not
+   touch locals, so knowledge survives them) each slot may
+   be known as an i32/i64 constant or a copy of another
+   slot.  A get of a known slot is forwarded (constant only
+   when no larger than the get, or when the next instruction
+   can fold it; copy only when the source index is no wider),
+   a store of an already-known value is dropped, and a pure
+   producer stored to a slot that is overwritten before any
+   read in the segment is dropped.  Cross-block knowledge is
+   conservatively abandoned.  SA_WASM_NO_PROPAGATE=1 disables
+   only this pass for A/B against cluster 21. *)
 let peephole_rewrites = ref 0
 
 type pinstr = { pop : int; parg : int; parg64 : int64;
@@ -542,13 +557,19 @@ let peephole_body (src : string) : string =
     | a :: b :: c :: rest
       when a.pop = 0x42 && b.pop = 0x42 ->
         (match fold64 c.pop a.parg64 b.parg64 with
-         | Some r -> incr peephole_rewrites; r :: rewrite rest
-         | None -> a :: rewrite (b :: c :: rest))
+         | Some r
+           when String.length r.praw
+                <= String.length a.praw + String.length b.praw + 1 ->
+             incr peephole_rewrites; r :: rewrite rest
+         | _ -> a :: rewrite (b :: c :: rest))
     | a :: b :: c :: rest
       when a.pop = 0x41 && b.pop = 0x41 ->
         (match fold32 c.pop a.parg64 b.parg64 with
-         | Some r -> incr peephole_rewrites; r :: rewrite rest
-         | None -> a :: rewrite (b :: c :: rest))
+         | Some r
+           when String.length r.praw
+                <= String.length a.praw + String.length b.praw + 1 ->
+             incr peephole_rewrites; r :: rewrite rest
+         | _ -> a :: rewrite (b :: c :: rest))
     | a :: b :: rest
       when a.pop = 0x21 && b.pop = 0x20 && a.parg = b.parg ->
         incr peephole_rewrites; mk 0x22 a.parg :: rewrite rest
@@ -623,16 +644,184 @@ let peephole_body (src : string) : string =
         incr peephole_rewrites;
         mkc32 (if a.parg64 = 0L then 1L else 0L) :: rewrite rest
     | a :: rest -> a :: rewrite rest in
+  (* Cluster 22 propagation.  known: slot -> `C64 v | `C32 v
+     | `Copy src.  A store invalidates copies of its slot. *)
+  let propagate_enabled =
+    Sys.getenv_opt "SA_WASM_NO_PROPAGATE" = None in
+  let propagate (instrs : pinstr list) : pinstr list =
+    if not propagate_enabled then instrs
+    else begin
+      let known : (int, [ `C64 of int64 | `C32 of int64
+                          | `Copy of int ]) Hashtbl.t =
+        Hashtbl.create 32 in
+      let boundary op =
+        match op with
+        | 0x00 | 0x02 | 0x03 | 0x04 | 0x05 | 0x06 | 0x07
+        | 0x08 | 0x09 | 0x0a | 0x0b | 0x0c | 0x0e | 0x0f
+        | 0x18 | 0x19 | 0x1f -> true
+        | _ -> false in
+      let invalidate slot =
+        Hashtbl.remove known slot;
+        let dead =
+          Hashtbl.fold (fun k v acc ->
+            match v with
+            | `Copy s when s = slot && k <> slot -> k :: acc
+            | _ -> acc) known [] in
+        List.iter (Hashtbl.remove known) dead in
+      let pure_producer i =
+        match i.pop with
+        | 0x20 | 0x23 | 0x41 | 0x42 | 0x43 | 0x44 | 0xd2 -> true
+        | _ -> false in
+      (* slot read before overwritten later in this segment? *)
+      let read_before_overwrite slot rest =
+        let rec go = function
+          | [] -> false
+          | i :: tl ->
+              if boundary i.pop then false
+              else if i.pop = 0x20 && i.parg = slot then true
+              else if (i.pop = 0x21 || i.pop = 0x22)
+                      && i.parg = slot then false
+              else go tl in
+        go rest in
+      let foldable_next = function
+        | None -> false
+        | Some i ->
+            (match i.pop with
+             | 0x45 | 0x50 | 0xa7 | 0xac | 0xad
+             | 0xc0 | 0xc1 | 0xc2 -> true
+             | _ -> false) in
+      let rec go acc = function
+        | [] -> List.rev acc
+        | a :: b :: rest
+          when pure_producer a && b.pop = 0x21 ->
+            let value =
+              match a.pop with
+              | 0x42 -> Some (`C64 a.parg64)
+              | 0x41 -> Some (`C32 a.parg64)
+              | 0x20 ->
+                  (match Hashtbl.find_opt known a.parg with
+                   | Some (`Copy s) -> Some (`Copy s)
+                   | Some v -> Some v
+                   | None -> Some (`Copy a.parg))
+              | _ -> None in
+            let already =
+              match value, Hashtbl.find_opt known b.parg with
+              | Some v, Some w -> v = w
+              | _ -> false in
+            if already then begin
+              incr peephole_rewrites; go acc rest
+            end else if not (read_before_overwrite b.parg rest)
+                        && List.exists
+                             (fun i -> (i.pop = 0x21
+                                        || i.pop = 0x22)
+                                       && i.parg = b.parg
+                                       && not (boundary i.pop))
+                             (let rec seg = function
+                                | [] -> []
+                                | i :: tl ->
+                                    if boundary i.pop then []
+                                    else i :: seg tl in
+                              seg rest) then begin
+              (* dead store: overwritten in-segment before read *)
+              incr peephole_rewrites; go acc rest
+            end else begin
+              invalidate b.parg;
+              (match value with
+               | Some v -> Hashtbl.replace known b.parg v
+               | None -> ());
+              go (b :: a :: acc) rest
+            end
+        | a :: b :: rest
+          when pure_producer a && b.pop = 0x22 ->
+            let value =
+              match a.pop with
+              | 0x42 -> Some (`C64 a.parg64)
+              | 0x41 -> Some (`C32 a.parg64)
+              | 0x20 ->
+                  (match Hashtbl.find_opt known a.parg with
+                   | Some v -> Some v
+                   | None -> Some (`Copy a.parg))
+              | _ -> None in
+            invalidate b.parg;
+            (match value with
+             | Some v -> Hashtbl.replace known b.parg v
+             | None -> ());
+            go (b :: a :: acc) rest
+        | a :: rest when a.pop = 0x20 ->
+            let next = match rest with
+              | [] -> None | i :: _ -> Some i in
+            (* forwarding must not block set+get -> tee or
+               get+set elimination in the rewrite pass *)
+            let tee_blocked =
+              (match acc with
+               | p :: _ -> p.pop = 0x21 && p.parg = a.parg
+               | [] -> false)
+              || (match next with
+                  | Some i -> i.pop = 0x21 && i.parg = a.parg
+                  | None -> false) in
+            (* const; const; binop ahead that actually folds
+               to a net-smaller encoding? *)
+            let const_fold_ahead cpop v =
+              match rest with
+              | i :: j :: _ when i.pop = cpop ->
+                  let r =
+                    if cpop = 0x42 then fold64 j.pop v i.parg64
+                    else fold32 j.pop v i.parg64 in
+                  (match r with
+                   | Some r ->
+                       String.length r.praw
+                       <= String.length a.praw
+                          + String.length i.praw + 1
+                   | None -> false)
+              | _ -> false in
+            let forwarded =
+              if tee_blocked then None
+              else match Hashtbl.find_opt known a.parg with
+              | Some (`C64 v) ->
+                  let c = mkc64 v in
+                  if String.length c.praw
+                     <= String.length a.praw
+                     || (foldable_next next
+                         && String.length c.praw
+                            <= String.length a.praw + 1)
+                     || const_fold_ahead 0x42 v
+                  then Some c else None
+              | Some (`C32 v) ->
+                  let c = mkc32 v in
+                  if String.length c.praw
+                     <= String.length a.praw
+                     || (foldable_next next
+                         && String.length c.praw
+                            <= String.length a.praw + 1)
+                     || const_fold_ahead 0x41 v
+                  then Some c else None
+              | Some (`Copy s) when s <> a.parg ->
+                  let g = mk 0x20 s in
+                  if String.length g.praw
+                     <= String.length a.praw
+                  then Some g else None
+              | _ -> None in
+            (match forwarded with
+             | Some f ->
+                 incr peephole_rewrites; go (f :: acc) rest
+             | None -> go (a :: acc) rest)
+        | a :: rest ->
+            if boundary a.pop then Hashtbl.clear known
+            else if a.pop = 0x21 || a.pop = 0x22 then
+              invalidate a.parg;
+            go (a :: acc) rest in
+      go [] instrs
+    end in
   try
     let instrs = decode () in
-    let rec fixpoint cur =
+    let rec fixpoint rounds cur =
       let before = !peephole_rewrites in
-      let next = rewrite cur in
-      if !peephole_rewrites = before then next
-      else fixpoint next in
+      let next = rewrite (propagate cur) in
+      if !peephole_rewrites = before || rounds >= 16 then next
+      else fixpoint (rounds + 1) next in
     let out = Buffer.create n in
     List.iter (fun i -> Buffer.add_string out i.praw)
-      (fixpoint instrs);
+      (fixpoint 0 instrs);
     Buffer.contents out
   with Exit -> src
 
