@@ -47600,7 +47600,7 @@ L_PARENT:
         \    v = load slot+0 as u64\n\
         \    s = add a, b\n    s = add s, c\n    s = add s, d\n\
         \    s = add s, e\n    s = add s, v\n\
-        \    ok = eq s, 72\n\
+        \    ok = eq s, -3\n\
         \    !a\n    !b\n    !c\n    !d\n    !e\n    !v\n    !s\n    !slot\n\
         \    br ok -> L_Y, L_N\n\
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
@@ -47623,7 +47623,7 @@ L_PARENT:
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
-  (* residual7 stub-209 pins (2026-12-22): the 209 ruled
+  (* residual7 stub pins (2026-12-22; oc1 mirrored 10, 199 left): the ruled
      not-mirrored names (tls/ssh/quic/http3/dtls/http2/ws/db/
      ts/keyring) stay weak stubs; the runtime strong symbol is
      the ruled route.  hybrid_strong_override above covers a
@@ -73688,10 +73688,10 @@ L_BAD:
     emit_src
       (prelude
        ^ "@extern sa_std_missing_thing(x: i64) -> i32\n\
-          @extern sa_std_tls_client_supported(&out: ptr) -> i32\n\
+          @extern sa_std_tls_client_connect(&out: ptr) -> i32\n\
           @extern sa_fmt_i64() -> u64\n\
           @main() -> i32:\nL_E:\n    slot = alloc 8\n\
-          \    a = call @sa_std_tls_client_supported(&slot)\n\
+          \    a = call @sa_std_tls_client_connect(&slot)\n\
           \    r = call @sa_std_missing_thing(7)\n\
           \    g = call @sa_fmt_i64()\n\
           \    s = add a, r\n    s = add s, g\n    !s\n    !slot\n\
@@ -73703,7 +73703,7 @@ L_BAD:
      && contains hybrid_c
           "unimplemented extern sa_fmt_i64 (weak stub; link the sa_std runtime to override)\\n\");\n  exit(1);"
      && contains hybrid_c
-          "unimplemented extern sa_std_tls_client_supported (weak stub; link the sa_std runtime to override)\\n\");\n  return (int32_t)-1;");
+          "unimplemented extern sa_std_tls_client_connect (weak stub; link the sa_std runtime to override)\\n\");\n  return (int32_t)-1;");
   (* repeat C expansion root fix (residual overview item 3):
      a large repeat const must not expand into the generated C
      initializer (build-c OOM at 256 MiB, cc1 OOM on range
@@ -122551,7 +122551,7 @@ L_BAD:
     return 1
 |}) 0 "ok\n";
   (* resweep13 combo: fd trio constants 3/3/0, parse_float
-     "1.5" = 1.5, hybrid ruled-family sentinel sum 72
+     "1.5" = 1.5, hybrid ruled-family sentinel sum -3 (oc1: tls_client_supported mirrored a=0 slot=1, rest -1x4)
      (5 checks); fd/parse arms verified interpreter ok,
      whole combo C ok exit 0 (ruled names succeed in the
      interpreter, sentinel divergence is the ruled
@@ -122615,7 +122615,7 @@ L_E:
     s = add s, e
     s = add s, g
     s = add s, v
-    c = call @chk(s, 72)
+    c = call @chk(s, -3)
     cnt = add cnt, c
     !c
     !a

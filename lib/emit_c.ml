@@ -40,7 +40,7 @@
      stderr diagnostic, so generated C links standalone and a
      real sa_std runtime strong symbol overrides the stub at
      link time.  Abort C hybrid (muse 63932): ruled
-     strong-symbol / not-mirrored family names (209 of the
+     strong-symbol / not-mirrored family names (199 of the
      interpreter's 1375 dispatch names: tls/ssh/quic/http3/
      dtls/http2/ws/db/ts/keyring) return an error sentinel so
      capability probes and partial runtimes keep working;
@@ -1431,7 +1431,7 @@ let core_externs =
     (* fd/parse_float mirror: the 4 dispatch names outside the
        ruled stub families found by the abort-vs-sentinel
        evaluation (interp dispatch 1375, remaining stub 213 =
-       ruled 209 + these 4); fd_open/fd_read/fd_close are
+       ruled 199 + these 4); fd_open/fd_read/fd_close are
        interpreter constants 3/3/0 ignoring args, sa_parse_float
        is trim + float_of_string with 0.0 on failure, helper in
        the core2 block *)
@@ -4454,7 +4454,7 @@ let r22_guard_direct =
    Prefix classification means an unknown spelling inside a
    ruled prefix (sa_std_tls_foo) also keeps the sentinel:
    prefix drift, registered in the segment RESULT.  The
-   209 remaining stub names all carry one of these prefixes
+   199 remaining stub names all carry one of these prefixes
    (fd/parse_float mirrored into core beforehand). *)
 let ruled_stub_prefixes =
   [ "sa_std_tls_"; "sa_std_ssh_"; "sa_std_quic_";
