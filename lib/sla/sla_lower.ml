@@ -6160,6 +6160,23 @@ and release_at_raw ctx addr ty =
       ctx.need_str_free_extern <- true;
       emit ctx ("call @__sla_str_free(" ^ (pv) ^ ", " ^ (lv) ^ ")");
       emit ctx ("!" ^ (pv))
+  | Struct_ty name
+    when String.length name > 8
+         && String.sub name 0 8 = "__BtDyn_" ->
+      (* dyn payload drop (2026-12-26): fat pointer
+         {tag, data}; [data] is the inner Rc<Concrete> base.
+         The generated per-trait drop fn rebinds and drops it.
+         Reached via rc_drop_base on the outer Rc's last
+         strong handle, so it runs exactly once. *)
+      let trait = String.sub name 8 (String.length name - 8) in
+      let tv = fresh_reg ctx in
+      emit ctx ((tv) ^ " = load " ^ (addr) ^ "+0 as i64");
+      let dv = fresh_reg ctx in
+      emit ctx ((dv) ^ " = load " ^ (addr) ^ "+8 as i64");
+      let rv = fresh_reg ctx in
+      emit ctx
+        ((rv) ^ " = call @__bt_dyn_" ^ trait ^ "_drop(" ^ (tv)
+         ^ ", " ^ (dv) ^ ")")
   | Struct_ty name ->
       if List.mem name ctx.release_expanding then begin
         (* Recursive type: delegate to the generated helper

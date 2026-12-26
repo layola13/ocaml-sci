@@ -7567,6 +7567,28 @@ let test_bf_rcarc_arena () =
        if obj4.strong_count() != 2 { panic(4); }; \
        return 42; }"
     42;
+  expect_run "bt dyn payload drop releases owned fields"
+    "trait Identified { fn get_id(&self) -> int; } \
+     struct Holder { cell: Rc<i32>, } \
+     impl Identified for Holder { \
+       fn get_id(&self) -> int { return *self.cell; } } \
+     fn main() -> i32 { \
+       let cell: Rc<i32> = Rc::new(42); \
+       { let obj: Rc<dyn Identified> = \
+           Rc::new(Holder { cell: cell.clone() }); \
+         if obj.get_id() != 42 { panic(1); }; \
+         if cell.strong_count() != 2 { panic(2); }; \
+         let obj2 = obj.clone(); \
+         if obj2.get_id() != 42 { panic(3); }; } \
+       if cell.strong_count() != 1 { panic(4); }; \
+       { let bobj: Box<dyn Identified> = \
+           Box::new(Holder { cell: cell.clone() }); \
+         let bb: &dyn Identified = &*bobj; \
+         if bb.get_id() != 42 { panic(5); }; \
+         if cell.strong_count() != 2 { panic(6); }; } \
+       if cell.strong_count() != 1 { panic(7); }; \
+       return 42; }"
+    42;
   expect_run "bt generic async monomorphized"
     "async fn ident<T>(x: T) -> T { \
        let v = future::defer_ready(x).await; return v; } \

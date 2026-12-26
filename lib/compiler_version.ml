@@ -26,7 +26,11 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 25 (* face8 cap/extern (2026-12-26,
+let cache_epoch = 26 (* dyn payload drop (2026-12-26):
+   __BtDyn_ fat-pointer release calls the generated per-trait
+   drop fn so the inner Rc<Concrete> payload is released
+   instead of leaked, changing emitted SA shape;
+   epoch 25 was face8 cap/extern (2026-12-26,
    rebased over face5/face7): extern prototype/definition
    @capability/@fails mismatch is now rejected (was silent
    cap laundering), extern "C-unwind" accepted as C, opaque
