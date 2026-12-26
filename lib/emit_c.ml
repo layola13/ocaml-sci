@@ -54634,7 +54634,7 @@ let blocklist_analyze ~extra_roots (text : string)
            in
            if anchored then incr fine_anchored
            else incr fine_derived;
-           fine_entries :=
+           let entry =
              { bname =
                  (match c.sc_names with
                   | nm :: _ -> nm
@@ -54643,11 +54643,19 @@ let blocklist_analyze ~extra_roots (text : string)
                bdroppable = c.sc_droppable; broot = c.sc_root;
                bstart = c.sc_start; bstop = c.sc_stop;
                bkind = fkind; bcoarse = false }
-             :: !fine_entries;
+           in
+           fine_entries := entry :: !fine_entries;
+           (* segment82 cut: the shrink verdict unit for a
+              coarse-origin chunk reads its fine entry
+              (names/droppable/root/deps), not the coarse
+              block; emission still keeps whole chunk
+              spans, so bytes are unchanged wherever the
+              entry metadata agrees with the classifier
+              (shadow dual: zero diff shapes+corpus) *)
            units :=
-             ( c.sc_start, c.sc_stop, c.sc_names, c.sc_droppable,
-               c.sc_root, c.sc_refs, b.bkind, false, c.sc_names,
-               c.sc_droppable )
+             ( entry.bstart, entry.bstop, entry.bnames,
+               entry.bdroppable, entry.broot, entry.bdeps,
+               b.bkind, false, c.sc_names, c.sc_droppable )
              :: !units
        | Some b ->
            let key = b.bstart in
@@ -55234,7 +55242,8 @@ let blocklist_dual ~extra_roots (text : string)
          (List.map (Printf.sprintf "%S") (List.rev !name_examples)))
       blocks_by_kind (List.length fine) fine_droppable fine_root
       fine_bytes a.bla_fine_anchored a.bla_fine_derived fine_by_kind
-      !coarse_chunks col.col_field_occ col.col_shadow_occ
+      0 (* coarse_delegated_shrink: verdict reads fine entries *)
+      col.col_field_occ col.col_shadow_occ
       col.col_field_names col.col_local_names
       col.col_retained_field_chunks col.col_retained_field_bytes
       col.col_retained_chunks col.col_retained_bytes
@@ -55253,9 +55262,9 @@ let blocklist_dual ~extra_roots (text : string)
    (coarse/gap chunks are their own unit, fine chunks
    take their block's verdict), replicating the text
    verdict's trailing-newline attachment byte for byte. *)
-let shrink_c_blocklist_map ~extra_roots (text : string)
+let shrink_c_blocklist_map_fine ~extra_roots (text : string)
     (blocks : block_entry list)
-    : string * (int * int * int) list =
+    : string * (int * int * int) list * block_entry list =
   let a = blocklist_analyze ~extra_roots text blocks in
   let fine_by_start : (int, int) Hashtbl.t = Hashtbl.create 64 in
   let chunk_by_start : (int, int) Hashtbl.t = Hashtbl.create 1024 in
@@ -55307,7 +55316,15 @@ let shrink_c_blocklist_map ~extra_roots (text : string)
            (c.sc_stop - c.sc_start)
        end)
     a.bla_chunks;
-  (Buffer.contents buf, List.rev !kept_map)
+  (Buffer.contents buf, List.rev !kept_map, a.bla_fine_entries)
+
+let shrink_c_blocklist_map ~extra_roots (text : string)
+    (blocks : block_entry list)
+    : string * (int * int * int) list =
+  let (shrunk, map, _) =
+    shrink_c_blocklist_map_fine ~extra_roots text blocks
+  in
+  (shrunk, map)
 
 let shrink_c_blocklist ~extra_roots (text : string)
     (blocks : block_entry list) : string =
@@ -55596,9 +55613,36 @@ let constpool_c (text : string) : string =
    its registered block; straddling a kept-chunk or
    block boundary, a pp block, or no block at all is
    gap (conservative retention) *)
-let constpool_c_blocklist ~(map : (int * int * int) list)
-    (blocks : block_entry list) (text : string)
-    : constpool_result =
+(* segment82 cut: attribution consults the fine
+   registration first -- an occurrence inside a fine
+   entry of a coarse span is Fine (pp fine entries stay
+   Gap, conservative; the literal lexer skips pp lines
+   anyway), a coarse block with no covering fine entry
+   is the residual Coarse delegation, gap/Untagged
+   stays retained.  Fine and Coarse are both pool
+   candidates, so the switch is byte-equivalent
+   wherever fine coverage is complete (shadow dual
+   zero diff, cp_coarse residual measured). *)
+let constpool_c_blocklist_fine ~(map : (int * int * int) list)
+    ~(fine : block_entry list) (blocks : block_entry list)
+    (text : string) : constpool_result =
+  let fine_arr = Array.of_list fine in
+  let fine_at fstart fstop =
+    (* fine entries are in span order, non-overlapping *)
+    let lo = ref 0 in
+    let hi = ref (Array.length fine_arr - 1) in
+    let found = ref None in
+    while !lo <= !hi && !found = None do
+      let mid = (!lo + !hi) / 2 in
+      let b = fine_arr.(mid) in
+      if fstop <= b.bstart then hi := mid - 1
+      else if fstart >= b.bstop then lo := mid + 1
+      else if fstart >= b.bstart && fstop <= b.bstop then
+        found := Some b
+      else lo := !hi + 1 (* straddle: no covering entry *)
+    done;
+    !found
+  in
   let classify start stop =
     let seg =
       List.find_opt
@@ -55611,17 +55655,26 @@ let constpool_c_blocklist ~(map : (int * int * int) list)
     | Some (out_start, full_start, _) ->
         let fstart = full_start + (start - out_start) in
         let fstop = full_start + (stop - out_start) in
-        (match
-           List.find_opt
-             (fun b -> fstart >= b.bstart && fstop <= b.bstop)
-             blocks
-         with
-         | None -> `Gap
+        (match fine_at fstart fstop with
          | Some b when b.bkind = Bk_pp -> `Gap
-         | Some b when b.bcoarse -> `Coarse
-         | Some _ -> `Fine)
+         | Some _ -> `Fine
+         | None ->
+             (match
+                List.find_opt
+                  (fun b -> fstart >= b.bstart && fstop <= b.bstop)
+                  blocks
+              with
+              | None -> `Gap
+              | Some b when b.bkind = Bk_pp -> `Gap
+              | Some b when b.bcoarse -> `Coarse
+              | Some _ -> `Fine))
   in
   constpool_gen ~classify text
+
+let constpool_c_blocklist ~(map : (int * int * int) list)
+    (blocks : block_entry list) (text : string)
+    : constpool_result =
+  constpool_c_blocklist_fine ~map ~fine:[] blocks text
 
 type constpool_dual_result = {
   cpd_stats : constpool_stats;
@@ -55638,13 +55691,15 @@ type constpool_dual_result = {
    shrunk text, text-method pool vs list-method pool *)
 let constpool_dual ~extra_roots (text : string)
     (blocks : block_entry list) : constpool_dual_result =
-  let (shrunk, map) =
-    shrink_c_blocklist_map ~extra_roots text blocks
+  let (shrunk, map, fine) =
+    shrink_c_blocklist_map_fine ~extra_roots text blocks
   in
   let by_text =
     constpool_gen ~classify:(fun _ _ -> `Fine) shrunk
   in
-  let by_list = constpool_c_blocklist ~map blocks shrunk in
+  let by_list =
+    constpool_c_blocklist_fine ~map ~fine blocks shrunk
+  in
   let diff a b =
     List.length (List.filter (fun x -> not (List.mem x b)) a)
   in
@@ -55723,23 +55778,30 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
   let blocklist_on =
     Sys.getenv_opt "SA_EMIT_C_BLOCKLIST" <> Some "0"
   in
-  let (text, map) =
+  let (text, map_fine) =
     if not blocklist_on then
       ( (if shrink then shrink_c ~extra_roots text else text),
         None )
     else if not shrink then
-      (text, Some [ (0, 0, String.length text) ])
+      ( text,
+        Some
+          ( [ (0, 0, String.length text) ],
+            if constpool then
+              (blocklist_analyze ~extra_roots text blocks)
+                .bla_fine_entries
+            else [] ) )
     else
-      let (shrunk, map) =
-        shrink_c_blocklist_map ~extra_roots text blocks
+      let (shrunk, map, fine) =
+        shrink_c_blocklist_map_fine ~extra_roots text blocks
       in
-      (shrunk, Some map)
+      (shrunk, Some (map, fine))
   in
   if not constpool then text
   else
-    match map with
-    | Some map ->
-        (constpool_c_blocklist ~map blocks text).cpr_output
+    match map_fine with
+    | Some (map, fine) ->
+        (constpool_c_blocklist_fine ~map ~fine blocks text)
+          .cpr_output
     | None -> constpool_c text
 
 (* Segment77 (97813): shrink and the constant pool are
