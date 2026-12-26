@@ -30687,6 +30687,27 @@ let compact_body =
 
 let arg_sep = if compact_body then "," else ", "
 
+(* Inline single-use branch conditions (startup parse/size, A/B
+   opt-in SA_JS_INLINE_COND=1, default off): ternary branch
+   census on connect (2026-12-26, compact body): 34,071
+   [$p=c?A:B;break;] = 557,579 B, of which 22,914 are the
+   exn-check shape [$p=c?0:B] and 33,981 are immediately
+   preceded by the defining assignment of [c] in the same
+   block.  When that definition is the register's only write
+   and the branch its only read in the whole function, the
+   defining expression moves into the ternary condition
+   (evaluated once, same order, same truthiness) and the
+   register declaration is dropped: ~4-5 B per site.  The
+   arithmetic forms ([$p=B*!c], [$p=A+!c]) were measured and
+   rejected: -32,697 B raw but +17,367 B gzip9 / +1,793 B
+   brotli11 on connect, because the repeated [?0:] pattern
+   compresses better than the varied arithmetic.  Default
+   output is byte-identical. *)
+let inline_cond =
+  match Sys.getenv_opt "SA_JS_INLINE_COND" with
+  | Some "1" -> true
+  | _ -> false
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -31077,6 +31098,11 @@ type ctx = {
      that guard was on every generated load (59920 sites in
      the connect sample, 1.1M in the full program). *)
   pair_regs : (string, unit) Hashtbl.t;
+  (* Per-function single-use branch conditions eligible for
+     [inline_cond]: register -> defining JS expression.  The
+     defining instruction emits nothing and the branch reads
+     the expression instead of the register. *)
+  inline_conds : (string, string) Hashtbl.t;
   (* Swapped to the body buffer while generating, so the
      runtime prelude can be pruned against the finished body
      (see [prune_runtime]). *)
@@ -36172,6 +36198,16 @@ let store_stmt ctx base ty value offset =
   store_expr ctx base ty (value_js ctx value) offset ^ ";"
 
 let inst_js ctx jump next body =
+  let inlined_dst =
+    match body with
+    | Load { dst; _ } | Atomic_load { dst; _ } | Assign { dst; _ }
+    | Borrow { dst; _ } | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+    | Assume_borrow { dst; _ } | Ptr_add { dst; _ } ->
+        Hashtbl.mem ctx.inline_conds dst
+    | _ -> false
+  in
+  if inlined_dst then ("", false)
+  else
   match body with
   | Label _ -> ("", false)
   | Alloc { dst; size; _ } ->
@@ -36215,11 +36251,17 @@ let inst_js ctx jump next body =
       else (Printf.sprintf "$p=%d;break;" t, true)
   | Br { cond; then_label; else_label } ->
       (Printf.sprintf "$p=%s?%d:%d;break;"
-         (reg_name ctx cond) (jump then_label) (jump else_label),
+         (match Hashtbl.find_opt ctx.inline_conds cond with
+          | Some e -> e
+          | None -> reg_name ctx cond)
+         (jump then_label) (jump else_label),
        true)
   | Br_null { reg; null_label; notnull_label } ->
       (Printf.sprintf "$p=%s?%d:%d;break;"
-         (reg_name ctx reg) (jump notnull_label) (jump null_label),
+         (match Hashtbl.find_opt ctx.inline_conds reg with
+          | Some e -> e
+          | None -> reg_name ctx reg)
+         (jump notnull_label) (jump null_label),
        true)
   | Call { dst; func; args } -> (call_js ctx dst func args, false)
   | Call_indirect { dst; fn; args; carried_sig = _ } ->
@@ -37233,6 +37275,90 @@ let emit_function ctx sig_ =
     |> List.filter (fun r ->
            not (List.exists (fun p -> p.pname = r) sig_.params))
   in
+  (* [inline_cond] eligibility (see the switch): count reads
+     and writes over effective instructions only (up to and
+     including each block's first terminator, mirroring
+     emission); a condition register qualifies when its sole
+     write is the last instruction before its sole read, the
+     [Br]/[Br_null] terminator of the same block, and the
+     defining form is a plain expression (load without the
+     pair guard, copy, borrow/cast, pointer add).  The
+     expression is evaluated once in the ternary condition,
+     in the same order and with the same truthiness as the
+     register read it replaces. *)
+  Hashtbl.clear ctx.inline_conds;
+  if inline_cond then begin
+    let reads = Hashtbl.create 64 in
+    let writes = Hashtbl.create 64 in
+    let bump tbl r =
+      Hashtbl.replace tbl r
+        (1 + (match Hashtbl.find_opt tbl r with Some n -> n | None -> 0))
+    in
+    Array.iter
+      (fun block ->
+        let terminated = ref false in
+        List.iter
+          (fun inst ->
+            if not !terminated then begin
+              List.iter (bump reads) (inst_reads inst.body);
+              List.iter (bump writes) (inst_writes inst.body);
+              if inst_term inst.body then terminated := true
+            end)
+          block)
+      blocks;
+    let count tbl r =
+      match Hashtbl.find_opt tbl r with Some n -> n | None -> 0
+    in
+    let def_expr = function
+      | Load { dst; base; offset; ty; _ }
+        when not (Hashtbl.mem ctx.pair_regs base) ->
+          Some (dst, load_expr ctx base ty offset)
+      | Atomic_load { dst; base; offset; ty; _ } ->
+          Some (dst, load_expr ctx base ty offset)
+      | Assign { dst; src } -> Some (dst, value_js ctx src)
+      | Borrow { dst; src; _ } ->
+          Some (dst, value_js ctx (Reg src))
+      | Raw_cast { dst; src } | Assume_safe { dst; src }
+      | Assume_borrow { dst; src; _ } ->
+          Some (dst, value_js ctx (Reg src))
+      | Ptr_add { dst; base; off } ->
+          Some
+            ( dst,
+              Printf.sprintf "%s+%s" (num_reg_js ctx base)
+                (num_js ctx off) )
+      | _ -> None
+    in
+    Array.iter
+      (fun block ->
+        let rec effective acc = function
+          | [] -> (List.rev acc, None)
+          | inst :: rest ->
+              if inst_term inst.body then (List.rev acc, Some inst.body)
+              else effective (inst.body :: acc) rest
+        in
+        let pre, term = effective [] block in
+        let cond =
+          match term with
+          | Some (Br { cond; _ }) -> Some cond
+          | Some (Br_null { reg; _ }) -> Some reg
+          | _ -> None
+        in
+        match (cond, List.rev pre) with
+        | Some c, last :: _
+          when count reads c = 1 && count writes c = 1
+               && List.mem c regs -> (
+            match def_expr last with
+            | Some (dst, expr) when dst = c ->
+                Hashtbl.replace ctx.inline_conds c expr
+            | _ -> ())
+        | _ -> ())
+      blocks
+  end;
+  let regs =
+    List.filter
+      (fun r -> not (Hashtbl.mem ctx.inline_conds r))
+      regs
+  in
   let needs_init = regs_needing_init regs blocks jump in
   let decl r =
     reg_name ctx r ^ if Hashtbl.mem needs_init r then "=0" else ""
@@ -37567,6 +37693,7 @@ let emit_js ?(test_mode = false) m ~format =
       int_regs = Hashtbl.create 64;
       small_regs = Hashtbl.create 64;
       pair_regs = Hashtbl.create 64;
+      inline_conds = Hashtbl.create 64;
       out = Buffer.create 8192;
     }
   in
