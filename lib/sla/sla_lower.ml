@@ -2652,6 +2652,15 @@ and place_root_is_index (e : expr) =
   | Index _ -> true
   | _ -> false
 
+and place_is_copied_array_index ctx env (e : expr) =
+  match e.edesc with
+  | Field (base, _) -> place_is_copied_array_index ctx env base
+  | Index (target, _) ->
+      (match static_ty ctx env target with
+       | Some (Array_ty (Struct_ty _, _))
+       | Some (Array_ty (Enum_ty _, _)) -> true
+       | _ -> false)
+  | _ -> false
 and consume_place_expr ctx env (e : expr) how ~record_loop_ident =
   match e.edesc with
   | Field _ -> (
@@ -2671,6 +2680,11 @@ and consume_place_expr ctx env (e : expr) how ~record_loop_ident =
                  parameter can only copy (the caller still owns
                  it), so no move is recorded; still reject a
                  place already moved by a consuming method. *)
+              check_place_read ctx e.espan place
+          | Some place when place_is_copied_array_index ctx env e ->
+              (* Fixed-array aggregate reads are copied by
+                 [array_elem_home]. A field move from that copy
+                 must not mark the source array element moved. *)
               check_place_read ctx e.espan place
           | Some place -> mark_place_moved ctx env e.espan place how
           | None when place_root_is_index e -> ()
