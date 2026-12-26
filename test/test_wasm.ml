@@ -127,7 +127,7 @@ let run_node_glue src js =
   let jpath = Filename.concat dir "run.mjs" in
   write_file jpath
     ("import fs from 'fs';\n"
-     ^ "import {instantiateSaWasm,requiredCapabilities,externImports}"
+     ^ "import {instantiateSaWasm,requiredCapabilities,externImports,closureTargets}"
      ^ " from './glue.mjs';\n"
      ^ "const bytes=fs.readFileSync(process.argv[2]);\n" ^ js ^ "\n");
   let cmd =
@@ -549,5 +549,88 @@ let () =
     "{}"
     "console.log(e.dup_a(1n).toString()+','+e.unused(1n).toString())"
     "2,3" [];
+  (* cluster 5: ADT/closure layout, memory maximum, arena *)
+  check_run "vtable call_indirect closure object"
+    ("@const VT = vtable { call = @dbl }\n"
+     ^ "@dbl(&self: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = load self+0 as i64\n    r = add v, v\n    return r\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    slot = alloc 16\n"
+     ^ "    store slot+0, 21 as i64\n    store slot+8, &VT as ptr\n"
+     ^ "    fnp = load slot+8 as ptr\n    fn = load fnp+0 as ptr\n"
+     ^ "    cellp = ptr_add slot, 0\n"
+     ^ "    v = call_indirect fn(&cellp)\n    return v\n")
+    "console.log(e.main().toString())" "42";
+  check_run "adt tag word + payload inline match"
+    ("@f() -> i64:\nL_ENTRY:\n    o = alloc 24\n"
+     ^ "    store o+0, 288230376151711746 as i64\n"
+     ^ "    store o+8, 40 as i64\n    store o+16, 2 as i64\n"
+     ^ "    tag = load o+0 as i64\n"
+     ^ "    kind = shr tag, 56\n    ctor = and tag, 72057594037927935\n"
+     ^ "    k4 = eq kind, 4\n    br k4 -> L_K, L_NO\n"
+     ^ "L_K:\n    c2 = eq ctor, 2\n    br c2 -> L_Y, L_NO\n"
+     ^ "L_Y:\n    a = load o+8 as i64\n    b = load o+16 as i64\n"
+     ^ "    s = add a, b\n    return s\n"
+     ^ "L_NO:\n    return 0\n")
+    "console.log(e.f().toString())" "42";
+  check_run "array layout len/cap/elems sum"
+    ("@f() -> i64:\nL_ENTRY:\n    a = alloc 56\n"
+     ^ "    store a+0, 5 as i64\n    store a+8, 5 as i64\n"
+     ^ "    store a+16, 1 as i64\n    store a+24, 2 as i64\n"
+     ^ "    store a+32, 3 as i64\n    store a+40, 4 as i64\n"
+     ^ "    store a+48, 5 as i64\n"
+     ^ "    len = load a+0 as i64\n    i = 0\n    acc = 0\n"
+     ^ "L_LOOP:\n    done = sge i, len\n    br done -> L_DONE, L_BODY\n"
+     ^ "L_BODY:\n    off = mul i, 8\n    base = ptr_add a, 16\n"
+     ^ "    ep = ptr_add base, off\n    v = load ep+0 as i64\n"
+     ^ "    acc = add acc, v\n    i = add i, 1\n    jmp L_LOOP\n"
+     ^ "L_DONE:\n    return acc\n")
+    "console.log(e.f().toString())" "15";
+  check_run "struct const packed static"
+    ("@const S = struct { a: 4 = utf8:\"wxyz\", b: 4 = utf8:\"ABCD\" }\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    p = &S\n"
+     ^ "    a = load p+0 as u8\n    b = load p+4 as u8\n"
+     ^ "    s = add a, b\n    return s\n")
+    "console.log(e.f().toString())" "184";
+  check_trap "forged closure code_index traps"
+    ("@export dbl(&self: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = load self+0 as i64\n    return v\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    c = alloc 16\n"
+     ^ "    store c+0, 9999 as i64\n    store c+8, 0 as i64\n"
+     ^ "    v = call_indirect c(&c)\n    return v\n")
+    "e.main()";
+  check_trap "forged closure ptr +2^32 traps"
+    ("@dbl(&self: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = load self+0 as i64\n    return v\n"
+     ^ "@main(p: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = call_indirect p(&p)\n    return v\n")
+    "e.main(4294968320n)";
+  check_err "call_indirect ambiguous signature loud"
+    ("@export a(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@export b(x: f64) -> f64:\nL_ENTRY:\n    return x\n"
+     ^ "@main(p: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = call_indirect p(&p)\n    return v\n");
+  check_run "memory maximum 16384 pages declared"
+    "@f() -> i64:\nL_ENTRY:\n    return 0\n"
+    ("let over;try{over=e.memory.grow(16384)}catch(err){over='throw'}"
+     ^ "console.log(over+','+e.memory.grow(1)+','"
+     ^ "+e.memory.buffer.byteLength)") "throw,1,131072";
+  check_glue "glue makeClosure captures + arena checkpoint"
+    ("@addcap(&self: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    n = load self+8 as i64\n    a = load self+16 as i64\n"
+     ^ "    b = load self+24 as i64\n    s = add a, b\n"
+     ^ "    t = add s, n\n    return t\n"
+     ^ "@apply(f: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = call_indirect f(&f)\n    return v\n"
+     ^ "@alloc8() -> i64:\nL_ENTRY:\n    p = alloc 8\n    return p\n")
+    ("const api=await instantiateSaWasm(bytes,{},[]);"
+     ^ "const c=api.makeClosure('addcap',[40n,0n]);"
+     ^ "const r=api.instance.exports.apply(c);"
+     ^ "const cp=api.arenaCheckpoint();"
+     ^ "const p1=api.instance.exports.alloc8();"
+     ^ "api.arenaRestore(cp);"
+     ^ "const p2=api.instance.exports.alloc8();"
+     ^ "console.log(r.toString()+','+(p1===p2)+','"
+     ^ "+(closureTargets.addcap>=0))")
+    "42,true,true";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
