@@ -47623,7 +47623,7 @@ L_PARENT:
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
-  (* residual7 stub pins (2026-12-22; oc1 mirrored 10, 199 left): the ruled
+  (* residual7 stub pins (2026-12-22; oc1+od1 mirrored 20, 189 left): the ruled
      not-mirrored names (tls/ssh/quic/http3/dtls/http2/ws/db/
      ts/keyring) stay weak stubs; the runtime strong symbol is
      the ruled route.  hybrid_strong_override above covers a
@@ -220184,6 +220184,1220 @@ L_D:
     return 42
 |} in
      panb1_count t ".Ltcfgfree_done:" = 1 && panb1_count t "cmp r14, 1048576" = 3 && panb1_count t "call .Ltl_cfg_valid" = 6 && panb1_count t "sa_std_tls_client_config_free:" = 1);
+  (* od1 (96235): sa_std_tls server ctx 10 names guard;
+     interp handle/len/fd/bounds i63 full compare (bit63
+     alias 11 shapes), ASM version_bounds full-64 + accept
+     fd full-64 cap (u32/i32 truncation alias 5 shapes),
+     emit_c mirrors 10 names (was weak stub) incl PEM/DER/
+     key-match RSA/EC-P256/Ed25519, accept live ctx -5,
+     session json/verify -22.  Probe 172 shapes
+     match0/fork172/silent169 -> match172/fork0/silent0.
+     Live session handshake shapes are the residual. *)
+  try4_all "od1 cm_live_ec"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC_KEY, 241, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_server_ctx_set_alpn(h, &ALPN, 11)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "od1 cm_mismatch_ec2"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC2_KEY, 241, slot)
+    c = call @chk(st, -5)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "od1 cf_certlen_bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create(&CERTPATH, h63, &KEYPATH, 22, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "od1 free_live_then_setters"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC_KEY, 241, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_server_ctx_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_server_ctx_set_alpn(h, &ALPN, 11)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_server_ctx_set_version_bounds(h, 2, 3)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_server_ctx_require_client_cert(h, &HOSTS, 10)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_server_accept(h, 3, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "od1 alpn_bit63flip"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC_KEY, 241, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    t = add h, h63
+    st = call @sa_std_tls_server_ctx_set_alpn(t, &ALPN, 11)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "od1 req_hosts"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC_KEY, 241, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_server_ctx_require_client_cert(h, &HOSTS, 10)
+    c = call @chk(st, -5)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "od1 vb_bad_plus32min"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC_KEY, 241, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_server_ctx_set_version_bounds(h, 4294967298, 3)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_server_ctx_set_version_bounds(h, 2, 3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "od1 acc_live_fd_plus32"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC_KEY, 241, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_server_accept(h, 4294977295, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "od1 neg_cross_ctx"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC_KEY, 241, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_server_negotiated_json(h, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "od1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const ALPN = utf8:"h2,http/1.1"
+@const ALPN_BAD = utf8:"h2,,x"
+@const ALPN_SP = utf8:" h2 , http/1.1 "
+@const GARBAGE = utf8:"garbage"
+@const BADB64 = utf8:"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+@const BADDER = utf8:"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+@const CERTPATH = utf8:"/tmp/svtest/no_cert.pem"
+@const KEYPATH = utf8:"/tmp/svtest/no_key.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const RELPATH = utf8:"cert.pem"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@const EC2_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHj3UMzT0Hba8qsye\nQ+qCowRKqeNAj6vRAUZe9mZ9fxChRANCAARetewvXsX5zJp1bwDMVnpWc+iXf3yD\n8/JrDGrUDNj2BtLOojRVxgtGcC67cx0sZRJYbTJrJDuQ7qqw8yx6ZKL/\n-----END PRIVATE KEY-----\n"
+@const ED_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBPDCB76ADAgECAhRD07XNWvb81kn+KBTHstCpDAKbHTAFBgMrZXAwFDESMBAG\nA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3NDYxOFow\nFDESMBAGA1UEAwwJbG9jYWxob3N0MCowBQYDK2VwAyEA7LtgBIJNqZ926eFs9FFL\nfqae6jgx8rGo3xzWRlQd8lOjUzBRMB0GA1UdDgQWBBTt8Q8vIKxKiYO+R06guMsM\nScobszAfBgNVHSMEGDAWgBTt8Q8vIKxKiYO+R06guMsMScobszAPBgNVHRMBAf8E\nBTADAQH/MAUGAytlcANBAP9uDA0Ktm1K25athIvfEmllAUqNXmls13E+u7WPNcqv\nrHoXdDu25br4zMo2FmaijY9cW5MDpjMxIiBVVoMHkg0=\n-----END CERTIFICATE-----\n"
+@const ED_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIC1NkeTDS1luPFuM2pXi2fOminwE+aAz6MmsP4s/0Lo6\n-----END PRIVATE KEY-----\n"
+@const RSA_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUA0V6Z9asCvCAG9RF1riXNkDSu4cwDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIx\nODE3NDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAmg6rHzfc1ydeQ8kntarEE7hTyhmfdTdBXiwocudybtN8\nmFcKBj/VVKIZCxt9RBZXndldXsZalYM5gCdk7p7tFNIPdNVd9yScEboE9DBBbmvO\nUan/2rQuRyGX7rcOOxun+tpvnc3acHalAKpsvk+/4h+bEzei1oO7Vnpsh+NCB2As\nnWRPzpS45FMd8UaD9k6E3ZzqtlbZK9Cq4x87HPPouRvu9LHGn/8QEkj0aNB/cy31\n+I6i4lcGFXdoiKLCh8omozstoVPzz2Zfl2CXOEF8esR2oAwRbTsuvghaMUy9ELmm\nC2swy7iKfsgfMm3dzV5AQ9tWBnfn1jFrpyYmUVspCwIDAQABo1MwUTAdBgNVHQ4E\nFgQUsBAD74dpl0kEeToWmFORbE+X3EcwHwYDVR0jBBgwFoAUsBAD74dpl0kEeToW\nmFORbE+X3EcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAGr4G\nrVaIQoMgc92+DtSwBfPsZxm94nAd7usAVMbwhCy3Lb2IqUaZRCpkrGpQYc0td0tP\nGhD6UmfjLJJRV2c4pwm1lx4QR5rBwu79qsIeNOJVTENPYZqGtxSbdrfYczFJ26A7\nCaRbfL9HmEnjYM7Dn2kVjheq3M7TpZNoRwLo/HYW5CpMGnlNoeWxsUVLqvz4xmSm\npQnzxY97GC1j/nFIXzYo/4SG3FpdzqmTvOZG2Ey7MVEy0cNlXUJJW61Z9jH7i+a2\nxAIVtJjn0kkoPH4v1oXim3XRR6JmIsmUnN6MD68PPQAE1hV8S9bo2n/2Mya+NPkY\n99CMRTCLhUOKvmRXXg==\n-----END CERTIFICATE-----\n"
+@const RSA_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaDqsfN9zXJ15D\nySe1qsQTuFPKGZ91N0FeLChy53Ju03yYVwoGP9VUohkLG31EFled2V1exlqVgzmA\nJ2Tunu0U0g901V33JJwRugT0MEFua85Rqf/atC5HIZfutw47G6f62m+dzdpwdqUA\nqmy+T7/iH5sTN6LWg7tWemyH40IHYCydZE/OlLjkUx3xRoP2ToTdnOq2Vtkr0Krj\nHzsc8+i5G+70scaf/xASSPRo0H9zLfX4jqLiVwYVd2iIosKHyiajOy2hU/PPZl+X\nYJc4QXx6xHagDBFtOy6+CFoxTL0QuaYLazDLuIp+yB8ybd3NXkBD21YGd+fWMWun\nJiZRWykLAgMBAAECggEAScqv5c6svfQR/3cZSbfHnsiCfgIi8pLqgTC2mT9KfVJY\n0mGSoCawSQ8x3rOmn1fyVN4ajryFBCusfbmg63l9hyUNGUHgdfJ3vTf0ioCYvsrt\nswkyT/BRYGnza/kL3H0lS4+YuiYxtP/njjeTyd7KQwYvkhdqrMTBla0jUj2lUYFd\n7XeZbz09o0XOD5MtaQtbkaLtBPZ/gb25g0O4JQrTwFL8sY2clJ5sN5e5bpg1hcGz\nrU/ZRRPLxRR70Q5gb8xPtbljIJ3LLzFJ07EJ5JrQrQeQGG15WxriQeK9kqsqm42A\nFl+2hYtnXiKvs7IMrSG/tq3pXAAsMn2ICIy51C71GQKBgQDHDEZ4lQ2PY7CZZ6Hz\nALxkbKE0yBY6ZF1U2vzYyAa0zpAkoHAvLn9VzKJ4J5sUKLzPpNpXhUO2kl8XNO80\nNr8cuQm2Oclpvz8Faz3mfrvV/pzwUOtb4ZLApfcQ/mPKECFat8LlaQTc/2wlAaFF\nH4EExBFdIJfxUtHVHgq/RZXRqQKBgQDGIvMPXIpU1I0PGweQnGFyuuvX/LceJrhl\nLg6+TGedwGLu661Y+T6DSU7wwWjLjKriVHEtblS+e7d2/JydomurCt+3k6LkWRjU\n++EDQ9372oK/DFAMC7cQwcp61uw/8ZOSQa5hBurIQxrmsVuZynTcaFNmuA4o6g5f\nF7d+5nq9kwKBgEEJy8T+vw2JP10AtbQXG3ec3xfGAS1XOf/OBiw3P6m4jPTKz507\nDjRUxwmHt25g2UDn1sgeLT/sl9GXZEmlUdDqzTeTrjI1YTw+DF3SL0H/DfygFCdT\nj4YPNKmC1cxidOOVg8M+C27Cru1wmOdjId8SybGqQruBmjqOtGhHLmrxAoGAaskB\nSKEuaMPZdm+x5w1xM71sSI8KPjTOIrHs/kD9gzbh2zSny5EhUO6cngMPMM0SeELc\ncIjLIZJZ8cX5vrd/4cJNiooGO52NVZSe0/yq0gcVelPvfF5//ocDUqssztWrHCNM\nET0CIoaQJA8oeD12OCf98xl1gDWNI1EL81fShQMCgYEAgZMmI8k9imX+YSEQX9Rx\n/XL6HGAoPsMiKyW6F0AGT1EvD3E63pRq3DJDInUodyW5V91fI5FxIhuaKumpTyJz\n9wAtZTbLa3ml6tQUAk7Opdayhee34UBz/8B1e1/u2tsQ/88IuhfprgiU/zcVBhyT\nveyx766Jb35jWeSyEyvPCco=\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_server_ctx_create(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_free(h: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_set_version_bounds(h: u64, a: u64, b: u64) -> i32
+@extern sa_std_tls_server_accept(h: u64, fd: i64, out: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_server_session_verify_result(h: u64, out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_ctx_create_memory(&EC_CERT, 579, &EC_KEY, 241, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_server_ctx_set_version_bounds(h, 4294967298, 3)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_server_ctx_set_version_bounds(h, 2, 3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|} in
+     panb1_count t "sa_std_tls_server_ctx_set_version_bounds:" = 1 && panb1_count t "cmp r12, 3" = 1 && panb1_count t "cmp r13, 3" = 4);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
