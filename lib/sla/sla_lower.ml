@@ -19905,6 +19905,9 @@ and lower_block_into ctx env (b : block) result =
   ctx.borrow_write_stack <-
     compute_borrow_writes ctx b.stmts b.tail :: ctx.borrow_write_stack;
   let (env', _ret) = lower_stmts ctx env b.stmts in
+  (match b.tail with
+   | Some tail -> check_inline_refcell_borrows ctx env' [ tail ]
+   | None -> ());
   let need_tail () =
     (* Branch yields no value: acceptable only when the branch
        definitely diverges (return/panic/break/continue);
@@ -21909,7 +21912,95 @@ and lower_string_return ctx env (e : expr) =
   release_for_return ctx env (Some e);
   emit_terminator ctx "return"
 
+and check_inline_refcell_borrows ctx env (expressions : expr list) =
+  (* RefCell borrows created inline are full-expression temporaries;
+     unlike [let r = cell.borrow_mut()], they have no binding for the
+     lexical borrow checker to register. Track sibling calls, while
+     branch bodies are checked later with their branch environment. *)
+  let uniq_states states =
+    List.fold_left
+      (fun acc state -> if List.mem state acc then acc else state :: acc)
+      [] states
+  in
+  let rec scan_expr states (e : expr) =
+    match e.edesc with
+    | Method_call (recv, mname, args) ->
+        let states = scan_expr states recv in
+        let states = scan_list states args in
+        (match (mname, args, static_ty ctx env recv) with
+         | ("borrow" | "borrow_mut" as m), [], Some (Refcell_ty _) ->
+             add_borrow states e recv (m = "borrow_mut")
+         | _ -> states)
+    | Binary (_, a, b) | Index (a, b) ->
+        scan_expr (scan_expr states a) b
+    | Nullish (a, b) ->
+        let after_left = scan_expr states a in
+        uniq_states (after_left @ scan_expr after_left b)
+    | Unary (_, inner) | Cast (inner, _) | Field (inner, _)
+    | Borrow inner | Ref inner | Ref_mut inner | Deref inner | Try inner
+    | Some_ctor inner | Ok_ctor inner | Err_ctor inner | Await inner
+    | Array_repeat (inner, _) ->
+        scan_expr states inner
+    | Call (_, args) | Assoc_call (_, _, args)
+    | Generic_call (_, _, args) | Array_lit args ->
+        scan_list states args
+    | Apply (callee, args) -> scan_list (scan_expr states callee) args
+    | Struct_lit (_, fields, update)
+    | Generic_struct_lit (_, _, fields, update) ->
+        let states =
+          List.fold_left (fun st (_, value) -> scan_expr st value)
+            states fields
+        in
+        (match update with Some value -> scan_expr states value | None -> states)
+    | Enum_lit (_, _, fields) | Generic_enum_lit (_, _, _, fields) ->
+        List.fold_left (fun st (_, value) -> scan_expr st value) states fields
+    | If_expr (condition, _, _) -> scan_expr states condition
+    | Match_expr (scrutinee, _) | Switch_expr (scrutinee, _) ->
+        scan_expr states scrutinee
+    | Opt_chain (recv, _, template) ->
+        let after_recv = scan_expr states recv in
+        uniq_states (after_recv @ scan_expr after_recv template)
+    | Unsafe_expr _ | Closure _ -> states
+    | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
+    | None_ctor -> states
+  and scan_list states expressions =
+    List.fold_left scan_expr states expressions
+  and add_borrow states (e : expr) (recv : expr) is_mut =
+    match borrow_place_of_expr recv with
+    | None -> states
+    | Some place ->
+        let origin = resolve_borrow_place ctx place in
+        let parent_group = borrow_group_of ctx (place_root place) in
+        check_new_local_borrow ctx e.espan "<inline RefCell borrow>"
+          origin parent_group is_mut;
+        List.map
+          (fun state ->
+             List.iter
+               (fun (prior_origin, prior_mut) ->
+                  if places_overlap origin prior_origin
+                     && (is_mut || prior_mut)
+                  then
+                    err e.espan
+                      (Printf.sprintf
+                         "borrow conflict in sla unit 21 (error.BorrowConflict: inline RefCell borrow of '%s' overlaps another live inline borrow of '%s', and at least one is mutable)"
+                         origin prior_origin))
+               state;
+             (origin, is_mut) :: state)
+          states
+  in
+  ignore (scan_list [ [] ] expressions)
 and lower_stmt ctx env (s : stmt) : env * bool =
+  let expressions =
+    match s.sdesc with
+    | Let (_, _, value) | Expr_stmt value | Return (Some value) -> [ value ]
+    | Place_assign (place, _, value) | Nullish_assign (place, value) ->
+        [ place; value ]
+    | While (condition, _) -> [ condition ]
+    | For (_, lo, hi, _) -> [ lo; hi ]
+    | For_keys (_, recv, _) -> [ recv ]
+    | _ -> []
+  in
+  check_inline_refcell_borrows ctx env expressions;
   match s.sdesc with
   | Defer _ ->
       err s.sspan "defer survived desugar (internal error)"
@@ -23414,6 +23505,12 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                 emit_terminator ctx "panic(87)";
                 emit_label ctx l_end
             | None -> ());
+           (match place.edesc with
+            | Deref _ ->
+                (* Scalar [&mut] dereferences use a caller slot; commit
+                   its deferred copy-back after the assignment store. *)
+                drain_pending ctx
+            | _ -> ());
            (env, false)
        | _ ->
            err s.sspan

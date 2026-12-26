@@ -471,6 +471,25 @@ let test_frontend () =
     "fn main() -> i32 { let x = 40; x = x + 1; let r = &mut x; \
      *r = *r + 1; return *r; }"
     42;
+  expect_run "andmut temporary deref assignment writes back"
+    "fn main() -> i32 { let x = 1; *(&mut x) = 2; return x; }"
+    2;
+  expect_run "andmut local borrow deref assignment writes back"
+    "fn main() -> i32 { let x = 1; { let r = &mut x; *r = 2; } \
+     return x; }"
+    2;
+  expect_sla_error "reject inline repeated RefCell borrow_mut"
+    "fn main() -> i32 { let c = RefCell::new(1); \
+     return *c.borrow_mut() + *c.borrow_mut(); }"
+    "BorrowConflict";
+  expect_sla_error "reject inline shared and mutable RefCell borrow"
+    "fn main() -> i32 { let c = RefCell::new(1); \
+     return *c.borrow() + *c.borrow_mut(); }"
+    "BorrowConflict";
+  expect_run "allow inline shared RefCell borrows"
+    "fn main() -> i32 { let c = RefCell::new(20); \
+     return *c.borrow() + *c.borrow() + 2; }"
+    42;
   expect_sla_error "reject double andmut"
     "fn main() -> i32 { let x = 1; let a = &mut x; let b = &mut x; \
      return *a + *b; }"
