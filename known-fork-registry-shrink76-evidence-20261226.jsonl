@@ -1,0 +1,7 @@
+{"shape": "hello", "phase": "probe", "total_bytes": 58323, "unreachable_bytes": 23099, "unreachable_pct": 39.61, "kept_bytes": 35224, "relay": 97687}
+{"shape": "fib", "phase": "probe", "total_bytes": 59669, "unreachable_bytes": 23099, "unreachable_pct": 38.71, "kept_bytes": 36570, "relay": 97687}
+{"shape": "vtable", "phase": "probe", "total_bytes": 75070, "unreachable_bytes": 22491, "unreachable_pct": 29.96, "kept_bytes": 52579, "relay": 97687}
+{"shape": "pure", "phase": "probe", "total_bytes": 7062, "unreachable_bytes": 3613, "unreachable_pct": 51.16, "kept_bytes": 3449, "relay": 97687}
+{"shape": "std", "phase": "probe", "total_bytes": 68127, "unreachable_bytes": 25671, "unreachable_pct": 37.68, "kept_bytes": 42456, "relay": 97687}
+{"shape": "empty", "phase": "probe", "total_bytes": 6741, "unreachable_bytes": 3613, "unreachable_pct": 53.6, "kept_bytes": 3128, "relay": 97687}
+{"shape": "exportonly", "phase": "probe", "total_bytes": 58278, "unreachable_bytes": 23167, "unreachable_pct": 39.75, "kept_bytes": 35111, "relay": 97687}
