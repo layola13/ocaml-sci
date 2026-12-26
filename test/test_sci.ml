@@ -228472,6 +228472,173 @@ L_ENTRY:
        && Util.contains line "\"cp_repl_list_only\":0"
        && Util.contains line "\"cp_byte_eq\":true"
      in
+     with_report = without && reported);
+  (* blocklist82 (98370): emit_core/coarse-span fine
+     registration + same-name collision measurement;
+     shrink verdict and constpool attribution read the
+     fine entries, provenance anchored vs
+     classifier-derived disclosed, collision retention
+     measured counterfactually (report-only) *)
+  check "blocklist82 fine_registration_covers_coarse"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let a = Emit_c.blocklist_analyze ~extra_roots:[] text blocks in
+     let fine = a.Emit_c.bla_fine_entries in
+     List.length fine = a.Emit_c.bla_coarse_chunks
+     && a.Emit_c.bla_coarse_chunks > 0
+     && a.Emit_c.bla_fine_anchored + a.Emit_c.bla_fine_derived
+        = List.length fine
+     && a.Emit_c.bla_fine_anchored > 0
+     && a.Emit_c.bla_fine_derived > 0
+     && List.for_all (fun b -> not b.Emit_c.bcoarse) fine
+     && List.exists (fun b -> b.Emit_c.bdroppable) fine
+     && List.exists (fun b -> b.Emit_c.broot) fine
+     && List.for_all
+          (fun b ->
+             b.Emit_c.bstart >= 0
+             && b.Emit_c.bstop <= String.length text
+             && b.Emit_c.bstart < b.Emit_c.bstop)
+          fine);
+  check "blocklist82 fine_verdict_eq_text_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let dr = Emit_c.blocklist_dual ~extra_roots:[] text blocks in
+     Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
+     = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0 && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"coarse_delegated_shrink\":0"
+     && Util.contains dr.Emit_c.dr_json "\"fine_entries\":");
+  check "blocklist82 constpool_fine_attribution"
+    (let m = shrink76_load shrink77_pool_src in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let cp = Emit_c.constpool_dual ~extra_roots:[] text blocks in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     by_default
+     = Emit_c.constpool_c
+         (Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks)
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_cand_text_only = 0
+     && cp.Emit_c.cpd_cand_list_only = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_fine
+        = cp.Emit_c.cpd_stats.Emit_c.cp_candidates
+     && cp.Emit_c.cpd_stats.Emit_c.cp_candidates > 0);
+  check "blocklist82 constpool_fine_pp_gap_coarse_residual"
+    (let lit = "\"store to non-pointer\"" in
+     let input =
+       String.concat ""
+         (List.init 10 (fun _ -> "f(" ^ lit ^ ");\n"))
+     in
+     let len = String.length input in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let fine_entry kind =
+       { Emit_c.bname = "f"; bnames = []; bdeps = [];
+         bdroppable = false; broot = true; bstart = 0;
+         bstop = len; bkind = kind; bcoarse = false }
+     in
+     let r_pp =
+       Emit_c.constpool_c_blocklist_fine
+         ~map:[ (0, 0, len) ] ~fine:[ fine_entry Emit_c.Bk_pp ]
+         [ coarse_blk ] input
+     in
+     let r_fine =
+       Emit_c.constpool_c_blocklist_fine
+         ~map:[ (0, 0, len) ] ~fine:[ fine_entry Emit_c.Bk_func ]
+         [ coarse_blk ] input
+     in
+     let r_residual =
+       Emit_c.constpool_c_blocklist ~map:[ (0, 0, len) ]
+         [ coarse_blk ] input
+     in
+     r_pp.Emit_c.cpr_output = input
+     && r_pp.Emit_c.cpr_stats.Emit_c.cp_gap = 10
+     && r_fine.Emit_c.cpr_output = Emit_c.constpool_c input
+     && r_fine.Emit_c.cpr_stats.Emit_c.cp_fine = 10
+     && r_fine.Emit_c.cpr_stats.Emit_c.cp_coarse = 0
+     && r_residual.Emit_c.cpr_stats.Emit_c.cp_coarse = 10
+     && r_residual.Emit_c.cpr_output = r_fine.Emit_c.cpr_output);
+  check "blocklist82 collision_field_synthetic"
+    (let text =
+       "static uint64_t sa_helper(void) { return 1; }\n"
+       ^ "struct S { uint64_t sa_helper; };\n"
+       ^ "int main(void) { struct S s; s.sa_helper = 2; "
+       ^ "return (int)s.sa_helper; }\n"
+     in
+     let (chunks, reachable) =
+       Emit_c.shrink_analyze ~extra_roots:[] text
+     in
+     let col =
+       Emit_c.collision_measure ~extra_roots:[] text chunks
+         reachable
+     in
+     col.Emit_c.col_field_occ >= 2
+     && col.Emit_c.col_field_names >= 1
+     && col.Emit_c.col_retained_field_chunks = 1
+     && col.Emit_c.col_retained_field_bytes > 0
+     && col.Emit_c.col_retained_chunks = 1);
+  check "blocklist82 collision_local_shadow_synthetic"
+    (let helper =
+       "static uint64_t sa_helper(void) { return 1; }\n"
+     in
+     let shadowed =
+       helper
+       ^ "int main(void) { uint64_t sa_helper = 3; "
+       ^ "return (int)sa_helper; }\n"
+     in
+     let real_first =
+       helper
+       ^ "int main(void) { uint64_t x = sa_helper(); "
+       ^ "uint64_t sa_helper = 3; "
+       ^ "return (int)(x + sa_helper); }\n"
+     in
+     let measure text =
+       let (chunks, reachable) =
+         Emit_c.shrink_analyze ~extra_roots:[] text
+       in
+       Emit_c.collision_measure ~extra_roots:[] text chunks
+         reachable
+     in
+     let a = measure shadowed in
+     let b = measure real_first in
+     a.Emit_c.col_local_names >= 1
+     && a.Emit_c.col_shadow_occ >= 2
+     && a.Emit_c.col_retained_field_chunks = 0
+     && a.Emit_c.col_retained_chunks = 1
+     && a.Emit_c.col_retained_bytes > 0
+     && b.Emit_c.col_retained_chunks = 0);
+  check "blocklist82 report_fine_coll_fields_byte_eq"
+    (let m = shrink76_load shrink76_hello in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist82_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fine_entries\":"
+       && Util.contains line "\"coarse_delegated_shrink\":0"
+       && Util.contains line "\"coll_retained_chunks\":0"
+       && Util.contains line "\"cp_coarse\":0"
+     in
      with_report = without && reported)
 
 let () =

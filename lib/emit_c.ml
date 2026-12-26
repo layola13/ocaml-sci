@@ -54786,7 +54786,9 @@ let blocklist_analyze ~extra_roots (text : string)
    [->name], never a helper reference) resp. field
    access or shadowed by a same-name declaration in the
    chunk (occurrences at/after the declaration site;
-   earlier occurrences stay real references).
+   earlier occurrences stay real references).  A field
+   definition inside a struct/union/typedef chunk counts
+   as a field occurrence, not a helper reference.
    Paste-synthesized references have no textual
    occurrence and are never removed; a chunk's own
    defined names are never removed.  Droppable chunks
@@ -54860,6 +54862,26 @@ let collision_measure ~extra_roots (text : string)
     (fun c ->
        List.iter (fun nm -> Hashtbl.replace defined nm ()) c.sc_names)
     chunks;
+  let chunk_first =
+    Array.map
+      (fun c ->
+         let rec skip i =
+           if i < c.sc_stop
+              && (clean.[i] = ' ' || clean.[i] = '\t'
+                  || clean.[i] = '\n' || clean.[i] = '\r')
+           then skip (i + 1)
+           else i
+         in
+         let a = skip c.sc_start in
+         let rec go i =
+           if i < c.sc_stop && is_id clean.[i] then go (i + 1)
+           else i
+         in
+         if a < c.sc_stop && is_id_start clean.[a] then
+           String.sub clean a (go a - a)
+         else "")
+      chunks
+  in
   (* occurrences of defined names: (chunk, name, pos,
      field, decl_site) *)
   let occ = ref [] in
@@ -54898,7 +54920,7 @@ let collision_measure ~extra_roots (text : string)
           do incr k done;
           if !k < n then clean.[!k] else '\000'
         in
-        let decl_site =
+        let decl_site_raw =
           (not field)
           && (match !prev_ident with
               | Some p ->
@@ -54909,7 +54931,17 @@ let collision_measure ~extra_roots (text : string)
               | None -> false)
           && List.mem next_ch [ ';'; ','; '='; '['; ')' ]
         in
-        occ := (!chunk_idx, name, !i, field, decl_site) :: !occ
+        (* field definition in a type chunk: field
+           occurrence, not a local declaration *)
+        let field_def =
+          decl_site_raw
+          && List.mem chunk_first.(!chunk_idx)
+               [ "struct"; "union"; "typedef" ]
+        in
+        occ :=
+          (!chunk_idx, name, !i, field || field_def,
+           decl_site_raw && not field_def)
+          :: !occ
       end;
       prev_ident := Some name;
       prev_char := clean.[!j - 1];
