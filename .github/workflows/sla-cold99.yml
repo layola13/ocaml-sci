@@ -83,6 +83,25 @@ jobs:
           echo "summary rc=$?" >> cold99-summary.md
           cat cold99-summary.md >> "$GITHUB_STEP_SUMMARY"
 
+      # Annotations are readable via the check-runs API with a
+      # read-only token; artifact/log download is not (redirect).
+      - name: Emit summary as annotations
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import re
+          summary = open("cold99-summary.md", encoding="utf-8").read()
+          log = open("cold99.log", encoding="utf-8", errors="replace").read()
+          rejects = [l for l in log.splitlines()
+                     if "[build-sla]" in l or "error" in l.lower()][:60]
+          body = summary + "\n--- log key lines ---\n" + "\n".join(rejects)
+          for i in range(0, len(body), 6000):
+              chunk = body[i:i + 6000]
+              esc = (chunk.replace("%", "%25").replace("\r", "%0D")
+                     .replace("\n", "%0A"))
+              print(f"::notice title=cold99-summary-{i // 6000}::{esc}")
+          PY
+
       - name: Upload log + summary
         if: always()
         uses: actions/upload-artifact@v4
