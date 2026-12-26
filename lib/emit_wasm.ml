@@ -5510,12 +5510,32 @@ let shrink_dedup (p : prepared) : prepared =
              | Some f -> f | None -> target)) p.pexports }
   end
 
-(* Stage 3: single-use inline.  Eligible: defined Normal,
-   not an export target/root, exactly one call site, not
-   self-recursive, non-fallible, i64-family params and
-   i64/void return (so argument assignment preserves width
-   semantics), body in the supported instruction set. *)
+(* Stage 3: inline.  Eligible: defined Normal, not an
+   export target/root, not self-recursive, non-fallible,
+   i64-family params and i64/void return (so argument
+   assignment preserves width semantics), body in the
+   supported instruction set.  Single-use callees inline
+   at any size (the function frame is removed outright).
+   Cluster 23: multi-use callees also inline when the body
+   is small (<= SA_WASM_INLINE_MULTI_MAX non-label insts,
+   default 4), the site count is bounded
+   (<= SA_WASM_INLINE_MULTI_SITES, default 8) and the
+   estimated growth sites*(body+params+2)-body is bounded
+   (<= SA_WASM_INLINE_MULTI_GROWTH, default 28); every site
+   is expanded and the callee removed, each site with its
+   own register/label prefix.  Thresholds were swept over
+   the corpus (size + bench); SA_WASM_NO_INLINE_MULTI=1
+   restores single-use-only for A/B. *)
 let shrink_inline (p : prepared) : prepared =
+  let env_int name default =
+    match Sys.getenv_opt name with
+    | Some s -> (match int_of_string_opt s with
+        | Some n -> n | None -> default)
+    | None -> default in
+  let multi_max = env_int "SA_WASM_INLINE_MULTI_MAX" 4 in
+  let multi_sites = env_int "SA_WASM_INLINE_MULTI_SITES" 8 in
+  let multi_growth = env_int "SA_WASM_INLINE_MULTI_GROWTH" 28 in
+  let no_multi = Sys.getenv_opt "SA_WASM_NO_INLINE_MULTI" <> None in
   let rec loop p rounds =
     if rounds <= 0 then p
     else begin
@@ -5549,35 +5569,75 @@ let shrink_inline (p : prepared) : prepared =
         List.concat_map (fun c ->
             if c.ckind = VTable then List.map snd c.vtable_slots else [])
           m.consts in
+      let body_size sg =
+        List.fold_left (fun acc inst ->
+            match inst.body with Label _ -> acc | _ -> acc + 1)
+          0 (body_insts m sg) in
+      (* a call site whose arity disagrees with the callee
+         signature cannot be expanded by param assignment *)
+      let bad_arity = Hashtbl.create 16 in
+      List.iter (fun sg ->
+          List.iter (fun inst ->
+              match inst.body with
+              | Call { func; args; _ } ->
+                  (match List.find_opt (fun c -> c.fname = func) m.sigs with
+                   | Some callee
+                     when List.length args <> List.length callee.params ->
+                       Hashtbl.replace bad_arity func ()
+                   | _ -> ())
+              | _ -> ()) (body_insts m sg)) defined;
+      let eligible sg =
+        sg.fkind = Normal
+        && not (List.mem sg.fname vtable_refs)
+        && not (is_wasm_root sg)
+        && not (List.mem sg.fname export_targets)
+        && not (Hashtbl.mem bad_arity sg.fname)
+        && not sg.return_fallible
+        && List.for_all (fun pr -> i64_family pr.pty) sg.params
+        && (sg.return_ty = Sa_types.Void || i64_family sg.return_ty)
+        && List.for_all (fun inst -> supported inst.body)
+             (body_insts m sg)
+        && not (List.exists (fun inst ->
+                    match inst.body with
+                    | Call { func; _ } -> func = sg.fname
+                    | _ -> false) (body_insts m sg)) in
+      let sites_of sg =
+        match Hashtbl.find_opt call_sites sg.fname with
+        | Some n -> n | None -> 0 in
       let candidate =
-        List.find_opt (fun sg ->
-            sg.fkind = Normal
-            && not (List.mem sg.fname vtable_refs)
-            && not (is_wasm_root sg)
-            && not (List.mem sg.fname export_targets)
-            && (match Hashtbl.find_opt call_sites sg.fname with
-                | Some 1 -> true | _ -> false)
-            && not sg.return_fallible
-            && List.for_all (fun pr -> i64_family pr.pty) sg.params
-            && (sg.return_ty = Sa_types.Void || i64_family sg.return_ty)
-            && List.for_all (fun inst -> supported inst.body)
-                 (body_insts m sg)
-            && not (List.exists (fun inst ->
-                        match inst.body with
-                        | Call { func; _ } -> func = sg.fname
-                        | _ -> false) (body_insts m sg)))
-          defined
+        match List.find_opt (fun sg -> eligible sg && sites_of sg = 1)
+                defined with
+        | Some _ as single -> single
+        | None ->
+            if no_multi then None
+            else
+              (* multi-use: smallest estimated growth first,
+                 growth ~ sites*(body+params+2) - body *)
+              let multi =
+                List.filter (fun sg ->
+                    eligible sg
+                    && sites_of sg >= 2 && sites_of sg <= multi_sites
+                    && body_size sg <= multi_max) defined in
+              let growth sg =
+                sites_of sg * (body_size sg + List.length sg.params + 2)
+                - body_size sg in
+              let multi =
+                List.filter (fun sg -> growth sg <= multi_growth) multi in
+              (match List.sort (fun a b -> compare (growth a) (growth b))
+                       multi with
+               | sg :: _ -> Some sg
+               | [] -> None)
       in
       match candidate with
       | None -> p
       | Some callee ->
-          let fresh = ref 0 in
-          let prefix =
-            incr fresh;
-            "$inl" ^ string_of_int (Hashtbl.hash callee.fname land 0xffff)
-            ^ "_" in
-          let rename_reg r = prefix ^ r in
-          let end_label = prefix ^ "END" in
+          (* unique per expansion round and per call site:
+             multi-use inline expands the same body (labels
+             included) at several sites in one caller *)
+          let site = ref 0 in
+          let prefix = ref "" in
+          let rename_reg r = !prefix ^ r in
+          let end_label () = !prefix ^ "END" in
           let synth body =
             { body; source_line = 0; expanded_line = 0; upstream = None;
               origin_file = ""; raw_text = ""; from_macro = false } in
@@ -5587,7 +5647,7 @@ let shrink_inline (p : prepared) : prepared =
           let rename_inst inst =
             let body =
               match inst.body with
-              | Label l -> Label (prefix ^ l)
+              | Label l -> Label (!prefix ^ l)
               | Assign { dst; src } ->
                   Assign { dst = rename_reg dst; src = rename_value src }
               | Op ({ dst; a; b; c; _ } as o) ->
@@ -5599,15 +5659,15 @@ let shrink_inline (p : prepared) : prepared =
                                 args = List.map (fun a ->
                                     { a with aval = rename_value a.aval })
                                     args }
-              | Jmp l -> Jmp (prefix ^ l)
+              | Jmp l -> Jmp (!prefix ^ l)
               | Br { cond; then_label; else_label } ->
                   Br { cond = rename_reg cond;
-                               then_label = prefix ^ then_label;
-                               else_label = prefix ^ else_label }
+                               then_label = !prefix ^ then_label;
+                               else_label = !prefix ^ else_label }
               | Br_null { reg = r; null_label; notnull_label } ->
                   Br_null { reg = rename_reg r;
-                                    null_label = prefix ^ null_label;
-                                    notnull_label = prefix ^ notnull_label }
+                                    null_label = !prefix ^ null_label;
+                                    notnull_label = !prefix ^ notnull_label }
               | Alloc ({ dst; size; _ } as a) ->
                   Alloc { a with dst = rename_reg dst;
                                  size = rename_value size }
@@ -5675,6 +5735,12 @@ let shrink_inline (p : prepared) : prepared =
             List.concat_map (fun inst ->
                 match inst.body with
                 | Call { dst; func; args } when func = callee.fname ->
+                    incr site;
+                    prefix :=
+                      "$inl" ^ string_of_int rounds ^ "_"
+                      ^ string_of_int
+                          (Hashtbl.hash callee.fname land 0xffff)
+                      ^ "_" ^ string_of_int !site ^ "_";
                     let param_assigns =
                       List.map2 (fun pr arg ->
                           synth (Assign { dst = rename_reg pr.pname;
@@ -5689,11 +5755,11 @@ let shrink_inline (p : prepared) : prepared =
                                    [ synth (Assign
                                               { dst = d;
                                                 src = rename_value value });
-                                     synth (Jmp end_label) ]
-                               | _ -> [ synth (Jmp end_label) ])
+                                     synth (Jmp (end_label ())) ]
+                               | _ -> [ synth (Jmp (end_label ())) ])
                           | _ -> [ rename_inst ci ])
                         (body_insts m callee) in
-                    param_assigns @ body @ [ synth (Label end_label) ]
+                    param_assigns @ body @ [ synth (Label (end_label ())) ]
                 | _ -> [ inst ]) caller_body
           in
           let items =

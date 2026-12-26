@@ -2443,5 +2443,63 @@ L_DONE:
     t = trunc r as i32
     return t
 |} "console.log(e.main())" "42";
+  (* cluster 23: multi-use small inline *)
+  check_shrink "inline multi-use small leaf"
+    ("@leaf(a: i64) -> i64:\nL_ENTRY:\n    s = add a, a\n    return s\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    x = call @leaf(3)\n"
+     ^ "    y = call @leaf(x)\n    z = call @leaf(y)\n"
+     ^ "    r = add z, 18\n    return r\n")
+    "{}" "console.log(e.main().toString())" "42" [3];
+  Unix.putenv "SA_WASM_INLINE_MULTI_MAX" "8";
+  check_run "inline multi-use branch labels per site" {|
+@pick(a: i64) -> i64:
+L_ENTRY:
+    c = slt a, 0
+    br c -> L_NEG, L_POS
+L_NEG:
+    r = sub 0, a
+    return r
+L_POS:
+    return a
+@main() -> i64:
+L_ENTRY:
+    x = call @pick(-20)
+    y = call @pick(22)
+    r = add x, y
+    return r
+|} "console.log(e.main().toString())" "42";
+  Unix.putenv "SA_WASM_INLINE_MULTI_MAX" "4";
+  check_run "inline multi-use void store" {|
+@bump(p: ptr) -> void:
+L_ENTRY:
+    v = load p+0 as i64
+    v2 = add v, 1
+    store p+0, v2 as i64
+    return
+@main() -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, 40 as i64
+    call @bump(slot)
+    call @bump(slot)
+    r = load slot+0 as i64
+    return r
+|} "console.log(e.main().toString())" "42";
+  check_run "inline multi-use large body stays call" {|
+@big(a: i64) -> i64:
+L_ENTRY:
+    a1 = add a, 1
+    a2 = add a1, 2
+    a3 = add a2, 3
+    a4 = add a3, 4
+    a5 = add a4, 5
+    return a5
+@main() -> i64:
+L_ENTRY:
+    x = call @big(10)
+    y = call @big(x)
+    r = add y, 2
+    return r
+|} "console.log(e.main().toString())" "42";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
