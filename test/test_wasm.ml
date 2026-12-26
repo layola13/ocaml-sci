@@ -4077,6 +4077,100 @@ L_NO:
      ^ "+','+e1.includes('nothing reloaded')"
      ^ "+','+api.instance.exports.read_it()+','+store.size)")
     "true,1,0,1,42,1,missing-external,notes/hello.txt,0,42,true,42,0";
+  (* Cluster 38: directory create/delete propagation
+     through the parent handle.  mkdir/mkdir_p dirs flush
+     shallow-first before created files; rmdir of a
+     preloaded dir is a pending delete until confirmDeletes
+     (deepest-first non-recursive removeEntry); a dir
+     created+removed before flush drops silently. *)
+  let dir_src = {|
+@const ND = utf8:"new/deep"
+@const NF = utf8:"new/deep/f.txt"
+@const DEEP = utf8:"deep"
+@const OLD = utf8:"old"
+@const TMP = utf8:"tmp"
+@const MADE = utf8:"made"
+@const GONE = utf8:"gone"
+@const MX = utf8:"made/x.txt"
+@const X = utf8:"x"
+@extern sa_fs_mkdir_p(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_remove_dir(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@do_auth() -> i32:
+L_ENTRY:
+    a = call @sa_fs_mkdir_p(&ND, 8)
+    b = call @sa_fs_write_file(&NF, 14, &DEEP, 4)
+    c = call @sa_fs_remove_dir(&OLD, 3)
+    d = call @sa_fs_mkdir_p(&TMP, 3)
+    e = call @sa_fs_remove_dir(&TMP, 3)
+    s1 = add a, b
+    s2 = add s1, c
+    s3 = add s2, d
+    s4 = add s3, e
+    return s4
+@do_opfs() -> i32:
+L_ENTRY:
+    a = call @sa_fs_mkdir_p(&MADE, 4)
+    b = call @sa_fs_write_file(&MX, 10, &X, 1)
+    c = call @sa_fs_remove_dir(&GONE, 4)
+    s1 = add a, b
+    s2 = add s1, c
+    return s2
+|} in
+  check_glue "authorized mkdir rmdir parent flush"
+    dir_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',"
+     ^ "[['old',mkDir('old',[])],"
+     ^ "['keep.txt',mkFile('keep.txt','k')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authdir',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "const st=api.instance.exports.do_auth();"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:new EventTarget(),document:null});"
+     ^ "const d=af.dirty();"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "const deep=dir._map.get('new')._map.get('deep');"
+     ^ "const oldAfterFl=dir._map.has('old');"
+     ^ "const tmpAfterFl=dir._map.has('tmp');"
+     ^ "const conf=await api.fsFlushAuthorized("
+     ^ "{confirmDeletes:true});"
+     ^ "const again=await api.fsFlushAuthorized();"
+     ^ "console.log(st+','+d.total+','"
+     ^ "+d.authorized.createdDirs.join('|')+','"
+     ^ "+d.authorized.pendingDeleteDirs.join('|')+','"
+     ^ "+fl.createdDirs.join('|')+','+fl.created.join('|')+','"
+     ^ "+deep._map.get('f.txt')._get()+','"
+     ^ "+fl.pendingDeletes.join('|')+','"
+     ^ "+fl.pendingDeleteDirs.join('|')+','"
+     ^ "+oldAfterFl+','+tmpAfterFl+','"
+     ^ "+conf.deleted.join('|')+','+conf.deletedDirs.join('|')+','"
+     ^ "+dir._map.has('old')+','+again.createdDirs.length+','"
+     ^ "+af.dirty().total+','+store.size)")
+    "0,4,new|new/deep,old,new|new/deep,new/deep/f.txt,deep,old,old,true,false,old,old,false,0,0,0";
+  check_glue "opfs mkdir rmdir parent flush"
+    dir_src
+    (shim_js ^ fake_handle_js
+     ^ "const root=mkDir('',[['gone',mkDir('gone',[])],"
+     ^ "['keep.txt',mkFile('keep.txt','k')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'opfsdir'});"
+     ^ "await api.fsOpfsLoad({opfsRoot:root});"
+     ^ "const st=api.instance.exports.do_opfs();"
+     ^ "const fl=await api.fsOpfsFlush();"
+     ^ "const goneAfterFl=root._map.has('gone');"
+     ^ "const conf=await api.fsOpfsFlush("
+     ^ "{confirmDeletes:true});"
+     ^ "console.log(st+','+fl.createdDirs.join('|')+','"
+     ^ "+fl.created.join('|')+','"
+     ^ "+root._map.get('made')._map.get('x.txt')._get()+','"
+     ^ "+fl.pendingDeleteDirs.join('|')+','"
+     ^ "+goneAfterFl+','"
+     ^ "+conf.deletedDirs.join('|')+','"
+     ^ "+root._map.has('gone')+','+store.size)")
+    "0,made,made/x.txt,x,gone,true,gone,false,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
