@@ -142218,9 +142218,37 @@ sa_memmove_rcx:
        e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii s));
        e "    .byte 0")
     texts;
+  (* const COMDAT dedup within one unit (ported from 83fb033):
+     two consts with identical content under different names map
+     to the same sa_k_<md5> alias, so emitting both defines the
+     label (and its COMDAT section) twice and as rejects the
+     unit.  Emit each alias once; references already resolve
+     through const_alias to that single definition, and each
+     subsequent name gets a local .set onto it so sa_const_<name>
+     still resolves.  The alias is only marked once a live const
+     actually emits it, so a DCE-dead first copy cannot suppress
+     a live second one. *)
+  let emitted_const_alias : (string, unit) Hashtbl.t =
+    Hashtbl.create 64
+  in
   List.iter
     (fun c ->
        if not (Hashtbl.mem dce_result.Dce.dead_consts c.cname) then begin
+       let dup_alias =
+         match Hashtbl.find_opt const_alias c.cname with
+         | Some k ->
+             if Hashtbl.mem emitted_const_alias k then Some k
+             else begin
+               Hashtbl.replace emitted_const_alias k ();
+               None
+             end
+         | None -> None
+       in
+       match dup_alias with
+       | Some k ->
+           e (Printf.sprintf "    .set sa_const_%s, %s"
+                (sanitize c.cname) k)
+       | None -> begin
        (* U0 hygiene: function-pointer tables need dynamic relocations
           in PIE mode; .rodata would force TEXTREL.  Static output
           keeps the historical .rodata placement byte-for-byte. *)
@@ -142254,6 +142282,7 @@ sa_memmove_rcx:
                  (match c.crepeat_byte with Some b -> b | None -> 0))
         | None ->
             e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes))));
+       end
        end)
     m.consts;
   end;

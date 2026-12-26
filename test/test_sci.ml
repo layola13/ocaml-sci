@@ -38190,6 +38190,95 @@ let test_hark_density () =
     0 ""
 
 
+(* Const COMDAT dedup within one unit: identical content under
+   different names maps to one sa_k_<md5> alias; the emitter must
+   define it once (twice = duplicate label, as rejects the unit),
+   while distinct content keeps its own definition and the
+   COMDAT-off / whole-mode shapes stay per-name. *)
+let test_const_comdat_dedup () =
+  let count_occ hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i acc =
+      if i + m > n then acc
+      else if String.sub hay i m = needle then go (i + m) (acc + 1)
+      else go (i + 1) acc
+    in
+    if m = 0 then 0 else go 0 0
+  in
+  let src =
+    "@const AAA = utf8:\"same-content-here\"\n"
+    ^ "@const BBB = utf8:\"same-content-here\"\n"
+    ^ "@const CCC = utf8:\"different-content\"\n"
+    ^ "@main() -> i32:\nL_ENTRY:\n"
+    ^ "    a = &AAA\n    b = &BBB\n    c = &CCC\n"
+    ^ "    !a\n    !b\n    !c\n    return 0\n"
+  in
+  let emit mode =
+    let m = Compile.load_source ~filename:"<test>" src in
+    ignore (Compile.verify m);
+    Emit_asm.emit_asm ~mode m
+  in
+  let saved_comdat = Sys.getenv_opt "SA_CONST_COMDAT" in
+  let saved_regalloc = Sys.getenv_opt "SA_REGALLOC" in
+  let restore () =
+    Unix.putenv "SA_CONST_COMDAT"
+      (match saved_comdat with Some v -> v | None -> "");
+    Unix.putenv "SA_REGALLOC"
+      (match saved_regalloc with Some v -> v | None -> "")
+  in
+  (try
+     Unix.putenv "SA_REGALLOC" "0";
+     Unix.putenv "SA_CONST_COMDAT" "1";
+     let obj = emit Emit_asm.Object in
+     let defs = count_occ obj "\nsa_k_" in
+     let secs = count_occ obj ".section .rodata.sa_k_" in
+     let refs = count_occ obj "[rip + sa_k_" in
+     let tmp = Filename.temp_file "sa_const_dedup" ".s" in
+     let oc = open_out tmp in
+     output_string oc obj;
+     close_out oc;
+     let as_code =
+       Sys.command
+         (Printf.sprintf "as -o %s.o %s 2>/dev/null" tmp tmp)
+     in
+     (try Sys.remove tmp with _ -> ());
+     (try Sys.remove (tmp ^ ".o") with _ -> ());
+     let sets = count_occ obj ".set sa_const_BBB, sa_k_" in
+     report
+       "const COMDAT dedup: identical consts one sa_k_ def, as ok"
+       (defs = 2 && secs = 2 && refs = 3 && sets = 1 && as_code = 0)
+       (Printf.sprintf
+          "defs=%d secs=%d refs=%d sets=%d as=%d, want 2/2/3/1/0"
+          defs secs refs sets as_code);
+     Unix.putenv "SA_CONST_COMDAT" "";
+     Unix.putenv "SA_REGALLOC" "1";
+     let obj_ra = emit Emit_asm.Object in
+     report "const COMDAT dedup under SA_REGALLOC=1"
+       (count_occ obj_ra "\nsa_k_" = 2
+        && count_occ obj_ra ".section .rodata.sa_k_" = 2
+        && count_occ obj_ra ".set sa_const_BBB, sa_k_" = 1)
+       "SA_REGALLOC=1 object emit duplicated a sa_k_ definition";
+     Unix.putenv "SA_CONST_COMDAT" "0";
+     let obj_off = emit Emit_asm.Object in
+     report "const COMDAT off keeps per-name sa_const_ defs"
+       (count_occ obj_off "\nsa_k_" = 0
+        && count_occ obj_off ".set sa_const_" = 0
+        && count_occ obj_off "\nsa_const_AAA:" = 1
+        && count_occ obj_off "\nsa_const_BBB:" = 1
+        && count_occ obj_off "\nsa_const_CCC:" = 1)
+       "SA_CONST_COMDAT=0 shape changed";
+     Unix.putenv "SA_CONST_COMDAT" "1";
+     Unix.putenv "SA_REGALLOC" "0";
+     let whole = emit Emit_asm.Whole in
+     report "const COMDAT alias is object-mode only"
+       (count_occ whole "\nsa_k_" = 0
+        && count_occ whole "\nsa_const_AAA:" = 1
+        && count_occ whole "\nsa_const_BBB:" = 1)
+       "whole mode gained sa_k_ definitions"
+   with e ->
+     report "const COMDAT dedup" false (Printexc.to_string e));
+  restore ()
+
 (* Capability contract FS/NET boundary (default-on, legacy passes
    via call-graph inference + entry-policy root grant). *)
 let test_cap_contract () =
@@ -38511,6 +38600,7 @@ let test_cap_contract () =
 
 let () =
   test_hark_density ();
+  test_const_comdat_dedup ();
   test_tui_pty ();
   test_shaped_profile ();
   test_tree_sitter ();
