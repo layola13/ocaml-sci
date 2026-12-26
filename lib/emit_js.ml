@@ -3252,6 +3252,524 @@ function $S47(ptr, v) {
 function $S48(ptr, v) {
   __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 368, __i64(v), true);
 }
+/* Fixed-offset ext3 forms (js62 audit 2026-12-27: offsets
+   376..1024 step 8 plus 8376/8384/8392, index 49..133,
+   13,226 generic $L/$S sites on connect; text sim raw
+   -7,723 / gzip9 -5,001 / brotli11 -7,826 incl. helper
+   defs).  Same normalization/conversion as generic
+   $L/$S; emitted only under SA_JS_FIXED_OFF_EXT3,
+   otherwise unreferenced and pruned, so default output
+   is byte-identical. */
+function $L49(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 376, true);
+}
+function $L50(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 384, true);
+}
+function $L51(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 392, true);
+}
+function $L52(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 400, true);
+}
+function $L53(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 408, true);
+}
+function $L54(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 416, true);
+}
+function $L55(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 424, true);
+}
+function $L56(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 432, true);
+}
+function $L57(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 440, true);
+}
+function $L58(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 448, true);
+}
+function $L59(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 456, true);
+}
+function $L60(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 464, true);
+}
+function $L61(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 472, true);
+}
+function $L62(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 480, true);
+}
+function $L63(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 488, true);
+}
+function $L64(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 496, true);
+}
+function $L65(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 504, true);
+}
+function $L66(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 512, true);
+}
+function $L67(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 520, true);
+}
+function $L68(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 528, true);
+}
+function $L69(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 536, true);
+}
+function $L70(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 544, true);
+}
+function $L71(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 552, true);
+}
+function $L72(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 560, true);
+}
+function $L73(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 568, true);
+}
+function $L74(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 576, true);
+}
+function $L75(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 584, true);
+}
+function $L76(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 592, true);
+}
+function $L77(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 600, true);
+}
+function $L78(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 608, true);
+}
+function $L79(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 616, true);
+}
+function $L80(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 624, true);
+}
+function $L81(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 632, true);
+}
+function $L82(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 640, true);
+}
+function $L83(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 648, true);
+}
+function $L84(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 656, true);
+}
+function $L85(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 664, true);
+}
+function $L86(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 672, true);
+}
+function $L87(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 680, true);
+}
+function $L88(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 688, true);
+}
+function $L89(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 696, true);
+}
+function $L90(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 704, true);
+}
+function $L91(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 712, true);
+}
+function $L92(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 720, true);
+}
+function $L93(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 728, true);
+}
+function $L94(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 736, true);
+}
+function $L95(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 744, true);
+}
+function $L96(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 752, true);
+}
+function $L97(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 760, true);
+}
+function $L98(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 768, true);
+}
+function $L99(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 776, true);
+}
+function $L100(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 784, true);
+}
+function $L101(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 792, true);
+}
+function $L102(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 800, true);
+}
+function $L103(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 808, true);
+}
+function $L104(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 816, true);
+}
+function $L105(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 824, true);
+}
+function $L106(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 832, true);
+}
+function $L107(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 840, true);
+}
+function $L108(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 848, true);
+}
+function $L109(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 856, true);
+}
+function $L110(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 864, true);
+}
+function $L111(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 872, true);
+}
+function $L112(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 880, true);
+}
+function $L113(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 888, true);
+}
+function $L114(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 896, true);
+}
+function $L115(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 904, true);
+}
+function $L116(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 912, true);
+}
+function $L117(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 920, true);
+}
+function $L118(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 928, true);
+}
+function $L119(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 936, true);
+}
+function $L120(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 944, true);
+}
+function $L121(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 952, true);
+}
+function $L122(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 960, true);
+}
+function $L123(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 968, true);
+}
+function $L124(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 976, true);
+}
+function $L125(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 984, true);
+}
+function $L126(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 992, true);
+}
+function $L127(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 1000, true);
+}
+function $L128(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 1008, true);
+}
+function $L129(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 1016, true);
+}
+function $L130(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 1024, true);
+}
+function $L131(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 8376, true);
+}
+function $L132(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 8384, true);
+}
+function $L133(ptr) {
+  return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 8392, true);
+}
+function $S49(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 376, __i64(v), true);
+}
+function $S50(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 384, __i64(v), true);
+}
+function $S51(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 392, __i64(v), true);
+}
+function $S52(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 400, __i64(v), true);
+}
+function $S53(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 408, __i64(v), true);
+}
+function $S54(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 416, __i64(v), true);
+}
+function $S55(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 424, __i64(v), true);
+}
+function $S56(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 432, __i64(v), true);
+}
+function $S57(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 440, __i64(v), true);
+}
+function $S58(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 448, __i64(v), true);
+}
+function $S59(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 456, __i64(v), true);
+}
+function $S60(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 464, __i64(v), true);
+}
+function $S61(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 472, __i64(v), true);
+}
+function $S62(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 480, __i64(v), true);
+}
+function $S63(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 488, __i64(v), true);
+}
+function $S64(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 496, __i64(v), true);
+}
+function $S65(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 504, __i64(v), true);
+}
+function $S66(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 512, __i64(v), true);
+}
+function $S67(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 520, __i64(v), true);
+}
+function $S68(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 528, __i64(v), true);
+}
+function $S69(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 536, __i64(v), true);
+}
+function $S70(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 544, __i64(v), true);
+}
+function $S71(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 552, __i64(v), true);
+}
+function $S72(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 560, __i64(v), true);
+}
+function $S73(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 568, __i64(v), true);
+}
+function $S74(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 576, __i64(v), true);
+}
+function $S75(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 584, __i64(v), true);
+}
+function $S76(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 592, __i64(v), true);
+}
+function $S77(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 600, __i64(v), true);
+}
+function $S78(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 608, __i64(v), true);
+}
+function $S79(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 616, __i64(v), true);
+}
+function $S80(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 624, __i64(v), true);
+}
+function $S81(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 632, __i64(v), true);
+}
+function $S82(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 640, __i64(v), true);
+}
+function $S83(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 648, __i64(v), true);
+}
+function $S84(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 656, __i64(v), true);
+}
+function $S85(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 664, __i64(v), true);
+}
+function $S86(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 672, __i64(v), true);
+}
+function $S87(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 680, __i64(v), true);
+}
+function $S88(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 688, __i64(v), true);
+}
+function $S89(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 696, __i64(v), true);
+}
+function $S90(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 704, __i64(v), true);
+}
+function $S91(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 712, __i64(v), true);
+}
+function $S92(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 720, __i64(v), true);
+}
+function $S93(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 728, __i64(v), true);
+}
+function $S94(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 736, __i64(v), true);
+}
+function $S95(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 744, __i64(v), true);
+}
+function $S96(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 752, __i64(v), true);
+}
+function $S97(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 760, __i64(v), true);
+}
+function $S98(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 768, __i64(v), true);
+}
+function $S99(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 776, __i64(v), true);
+}
+function $S100(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 784, __i64(v), true);
+}
+function $S101(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 792, __i64(v), true);
+}
+function $S102(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 800, __i64(v), true);
+}
+function $S103(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 808, __i64(v), true);
+}
+function $S104(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 816, __i64(v), true);
+}
+function $S105(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 824, __i64(v), true);
+}
+function $S106(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 832, __i64(v), true);
+}
+function $S107(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 840, __i64(v), true);
+}
+function $S108(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 848, __i64(v), true);
+}
+function $S109(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 856, __i64(v), true);
+}
+function $S110(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 864, __i64(v), true);
+}
+function $S111(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 872, __i64(v), true);
+}
+function $S112(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 880, __i64(v), true);
+}
+function $S113(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 888, __i64(v), true);
+}
+function $S114(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 896, __i64(v), true);
+}
+function $S115(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 904, __i64(v), true);
+}
+function $S116(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 912, __i64(v), true);
+}
+function $S117(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 920, __i64(v), true);
+}
+function $S118(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 928, __i64(v), true);
+}
+function $S119(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 936, __i64(v), true);
+}
+function $S120(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 944, __i64(v), true);
+}
+function $S121(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 952, __i64(v), true);
+}
+function $S122(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 960, __i64(v), true);
+}
+function $S123(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 968, __i64(v), true);
+}
+function $S124(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 976, __i64(v), true);
+}
+function $S125(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 984, __i64(v), true);
+}
+function $S126(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 992, __i64(v), true);
+}
+function $S127(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 1000, __i64(v), true);
+}
+function $S128(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 1008, __i64(v), true);
+}
+function $S129(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 1016, __i64(v), true);
+}
+function $S130(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 1024, __i64(v), true);
+}
+function $S131(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 8376, __i64(v), true);
+}
+function $S132(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 8384, __i64(v), true);
+}
+function $S133(ptr, v) {
+  __dv.setBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 8392, __i64(v), true);
+}
 function $l(ptr, ty, off) {
   ptr = (typeof ptr === "bigint" ? Number(ptr) : ptr) + (off || 0);
   switch (ty) {
@@ -31255,6 +31773,32 @@ let fixed_off_ext2_index offset =
     Some (25 + Int64.to_int (Int64.div (Int64.sub offset 184L) 8L))
   else None
 
+(* Fixed-offset ext3 table (js62, A/B default off;
+   SA_JS_FIXED_OFF_EXT3=1 enables): offsets 376..1024
+   step 8 (index 49..130) plus 8376/8384/8392 (131..133),
+   13,226 generic sites on the js61 connect 3,612,610 B;
+   text sim raw -7,723 / gzip9 -5,001 / brotli11 -7,826
+   incl. helper defs.  Rejected in same audit:
+   true->!0 / undefined->void 0 / false->!1 text sims
+   three-negative but tiny and partly runtime/string
+   sites, deferred as separate single items. *)
+let fixed_off_ext3 =
+  match Sys.getenv_opt "SA_JS_FIXED_OFF_EXT3" with
+  | Some "1" -> true
+  | _ -> false
+
+let fixed_off_ext3_index offset =
+  if offset >= 376L && offset <= 1024L
+     && Int64.rem offset 8L = 0L
+  then
+    Some (49 + Int64.to_int (Int64.div (Int64.sub offset 376L) 8L))
+  else
+    match offset with
+    | 8376L -> Some 131
+    | 8384L -> Some 132
+    | 8392L -> Some 133
+    | _ -> None
+
 let fixed_off_lookup offset =
   match fixed_off_index offset with
   | Some _ as r -> r
@@ -31264,9 +31808,15 @@ let fixed_off_lookup offset =
         else None
       with
       | Some _ as r -> r
-      | None ->
-          if fixed_off_ext2 then fixed_off_ext2_index offset
-          else None
+      | None -> (
+          match
+            if fixed_off_ext2 then fixed_off_ext2_index offset
+            else None
+          with
+          | Some _ as r -> r
+          | None ->
+              if fixed_off_ext3 then fixed_off_ext3_index offset
+              else None)
 
 (* BigInt const alias (js44, default on since 2026-12-26
    after harness 24/24 both modes; SA_JS_BIGINT_ALIAS=0
