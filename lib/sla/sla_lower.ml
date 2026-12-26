@@ -601,11 +601,16 @@ let vcopy_helper_order : string list ref = ref []
    are not counted, so the outline threshold sees the same
    instruction count as before the markers. *)
 let count_lines_from buf start =
+  (* cold29: the caller only compares against
+     [copy_outline_min], so stop counting once the threshold
+     is reached instead of scanning the whole inline
+     expansion (outline self-time was ~15% of lower). *)
   let n = ref 0 in
   let len = Buffer.length buf in
   let line_start = ref start in
-  for i = start to len - 1 do
-    if Buffer.nth buf i = '\n' then begin
+  let pos = ref start in
+  while !pos < len && !n < copy_outline_min do
+    if Buffer.nth buf !pos = '\n' then begin
       let j = !line_start in
       let is_comment =
         j + 2 < len
@@ -613,8 +618,9 @@ let count_lines_from buf start =
         && Buffer.nth buf (j + 2) = '/'
       in
       if not is_comment then incr n;
-      line_start := i + 1
-    end
+      line_start := !pos + 1
+    end;
+    incr pos
   done;
   !n
 
