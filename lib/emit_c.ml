@@ -4675,7 +4675,127 @@ let block_kind_name = function
   | Bk_main -> "main"
   | Bk_untagged -> "untagged"
 
-let emit_c_full_blocks (m : module_) : string * block_entry list =
+(* Segment83 (98472) per-family registration, muse
+   ruling 2 of the segment82 residual: each [need_*]
+   prelude family declares, on the source side, the
+   defined names it emits and their droppable/root
+   class; the family's emission span is recorded at
+   emit time and the segment82 fine entries inside the
+   span are alignment-checked against the declaration
+   (entry in which family, declared names vs entry
+   names, uncovered/overlap/misaligned counted).  The
+   declaration is authored here next to the emission
+   literals, never derived from the classifier at run
+   time; conditional variants of one name (the
+   _Thread_local/__thread/plain triples) are declared
+   once.  Unnamed entries inside a family (struct
+   types, preprocessor lines, comment fragments) are
+   declared roots.  What the family anchors is the
+   defined-name set and the droppable/root verdict;
+   chunk spans and reference lists still come from
+   the text classifier, disclosed as such. *)
+type family_decl = {
+  fam_name : string;
+  fam_droppable_names : string list;
+  fam_root_names : string list;
+  fam_unnamed_root : bool;
+}
+
+type family_span = {
+  fs_decl : family_decl;
+  fs_start : int;
+  fs_stop : int;
+}
+
+let need_registry_decl : family_decl =
+  { fam_name = "need_registry";
+    fam_droppable_names =
+      [ "sa_reg_tab"; "sa_reg_cap"; "sa_reg_n"; "sa_reg_ready";
+        "sa_reg_init"; "sa_reg_hash"; "sa_reg_grow";
+        "sa_reg_exact"; "sa_reg_ptab"; "sa_reg_pcap";
+        "sa_reg_pn"; "sa_reg_large"; "sa_reg_large_n";
+        "sa_reg_large_cap"; "sa_reg_gen"; "sa_reg_memo_base";
+        "sa_reg_memo_size"; "sa_reg_memo_gen";
+        "sa_reg_gen_bump"; "sa_reg_memo_stamp";
+        "sa_reg_memo_const"; "sa_reg_memo_invalidate";
+        "sa_cx_inbound_fast"; "sa_const_tab"; "sa_const_cap";
+        "sa_const_n"; "sa_const_size"; "sa_const_add_impl";
+        "sa_const_add"; "sa_cx_exact_inbound"; "sa_shadow_tab";
+        "sa_shadow_cap"; "sa_shadow_n"; "sa_shadow_live";
+        "sa_shadow_find"; "sa_shadow_grow"; "sa_shadow_ensure";
+        "sa_shadow_drop"; "sa_raw_memcpy"; "sa_raw_memset";
+        "sa_raw_memmove"; "sa_shadow_write_impl";
+        "sa_shadow_write"; "sa_shadow_read_impl";
+        "sa_shadow_read"; "sa_shadow_memset_impl";
+        "sa_shadow_memset"; "sa_reg_page_hash";
+        "sa_reg_page_grow"; "sa_reg_page_add";
+        "sa_reg_page_remove"; "sa_reg_large_add";
+        "sa_reg_large_remove"; "sa_reg_interval_add";
+        "sa_reg_interval_remove"; "sa_reg_interior_ex";
+        "sa_derived_tab"; "sa_derived_cap"; "sa_derived_n";
+        "sa_derived_find"; "sa_derived_insert";
+        "sa_derived_check"; "sa_reg_add_impl"; "sa_reg_add";
+        "sa_reg_remove_impl"; "sa_reg_remove";
+        "sa_reg_lookup_raw"; "sa_reg_lookup_ex_impl";
+        "sa_reg_lookup_ex"; "sa_derived_ptr_impl";
+        "sa_derived_ptr"; "sa_reg_lookup_impl"; "sa_reg_lookup";
+        "sa_reg_alloc_impl"; "sa_reg_alloc"; "sa_reg_free_impl";
+        "sa_reg_free" ];
+    fam_root_names = []; fam_unnamed_root = true }
+
+let need_frame_decl : family_decl =
+  { fam_name = "need_frame";
+    fam_droppable_names =
+      [ "sa_reg_frame_tab"; "sa_reg_frame_n";
+        "sa_reg_frame_cap"; "sa_reg_frame_mark";
+        "sa_reg_frame_pop"; "sa_reg_stack_check"; "sa_reg_stack" ];
+    fam_root_names = []; fam_unnamed_root = true }
+
+let need_stage_decl : family_decl =
+  { fam_name = "need_stage";
+    fam_droppable_names =
+      [ "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next";
+        "sa_cx_stage_slow_impl"; "sa_cx_stage_slow";
+        "sa_cx_stage" ];
+    fam_root_names = []; fam_unnamed_root = true }
+
+let need_out_decl : family_decl =
+  { fam_name = "need_out";
+    fam_droppable_names =
+      [ "sa_cx_out_ok_slow"; "sa_cx_out_ok"; "sa_cx_overlap";
+        "sa_cx_alias_snapshot"; "sa_cx_out_copy_slow_impl";
+        "sa_cx_out_copy_slow"; "sa_cx_out_copy";
+        "sa_cx_out_zero_slow_impl"; "sa_cx_out_zero_slow";
+        "sa_cx_out_zero"; "sa_cx_out_begin_slow_impl";
+        "sa_cx_out_begin_slow"; "sa_cx_out_begin";
+        "sa_cx_out_end_slow_impl"; "sa_cx_out_end_slow";
+        "sa_cx_out_end"; "sa_cx_slot64"; "sa_cx_slot32";
+        "sa_cx_slot8"; "sa_cx_slotf64"; "sa_cx_slotptr" ];
+    fam_root_names = []; fam_unnamed_root = true }
+
+let need_checked_decl : family_decl =
+  { fam_name = "need_checked";
+    fam_droppable_names =
+      [ "sa_cx_load_bits_impl"; "sa_cx_load_bits";
+        "sa_cx_atomic_load_bits_impl"; "sa_cx_atomic_load_bits";
+        "sa_cx_resolve"; "sa_cx_store_bits_impl";
+        "sa_cx_store_bits"; "sa_cx_atomic_store_bits_impl";
+        "sa_cx_atomic_store_bits"; "sa_cx_rmw_slack_impl";
+        "sa_cx_rmw_slack"; "sa_cx_cmpxchg_slack_impl";
+        "sa_cx_cmpxchg_slack"; "sa_cx_memcpy_dst_impl";
+        "sa_cx_memcpy_dst"; "sa_cx_memset_dst_impl";
+        "sa_cx_memset_dst" ];
+    fam_root_names = []; fam_unnamed_root = true }
+
+let need_fast_decl : family_decl =
+  { fam_name = "need_fast";
+    fam_droppable_names =
+      [ "sa_cx_load_fast"; "sa_cx_store_fast";
+        "sa_cx_atomic_load_fast"; "sa_cx_atomic_store_fast" ];
+    fam_root_names = []; fam_unnamed_root = true }
+
+let emit_c_full_blocks_families (m : module_)
+    : string * block_entry list * family_span list =
   (* synthesize declarations for called-but-undeclared sys intrinsics *)
   let m =
     let called = ref [] in
@@ -4716,6 +4836,18 @@ let emit_c_full_blocks (m : module_) : string * block_entry list =
           bcoarse = coarse }
         :: !blocks79;
     seg_start79 := stop
+  in
+  (* segment83: family emission spans, recorded at emit
+     time; [emit] itself is unchanged, so bytes are
+     identical with or without the recording *)
+  let families83 : family_span list ref = ref [] in
+  let emit_family (decl : family_decl) (lit : string) =
+    let start = Buffer.length buf in
+    emit lit;
+    families83 :=
+      { fs_decl = decl; fs_start = start;
+        fs_stop = Buffer.length buf }
+      :: !families83
   in
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
@@ -6386,7 +6518,7 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
   let need_out = core_declared || builtin_stage in
   let need_checked = has_mem_inst || mem_declared in
   let need_fast = has_mem_inst in
-  if need_registry then emit {|struct sa_reg_ent { void *ptr; uint64_t size; };
+  if need_registry then emit_family need_registry_decl {|struct sa_reg_ent { void *ptr; uint64_t size; };
 static struct sa_reg_ent *sa_reg_tab SA_UNUSED;
 static uint64_t sa_reg_cap SA_UNUSED;
 static uint64_t sa_reg_n SA_UNUSED;
@@ -7448,7 +7580,7 @@ static SA_UNUSED void sa_reg_free(void *p) {
 }
 
 |};
-  if need_frame then emit {|/* stack_alloc registration: alloca blocks register on the
+  if need_frame then emit_family need_frame_decl {|/* stack_alloc registration: alloca blocks register on the
    frame stack; every return path pops to the frame mark and
    unregisters.  The interpreter zero-initialises stack blocks
    like heap blocks and panics 107 outside [0, 1 GiB]; the
@@ -7505,7 +7637,7 @@ static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
   return p;
 }
 |};
-  if need_stage then emit {|/* residual17: staging ring is
+  if need_stage then emit_family need_stage_decl {|/* residual17: staging ring is
    per-thread; a staged pointer is only held within one
    funnel call on one thread. */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
@@ -7577,7 +7709,7 @@ static SA_UNUSED SA_INLINE void *sa_cx_stage(const void *p,
   return sa_cx_stage_slow(p, len);
 }
 |};
-  if need_out then emit {|static SA_UNUSED int sa_cx_out_ok_slow(const void *p, int64_t need) {
+  if need_out then emit_family need_out_decl {|static SA_UNUSED int sa_cx_out_ok_slow(const void *p, int64_t need) {
   int64_t avail;
   if (!p || need <= 0) return 1;
   avail = sa_reg_lookup((void *)p);
@@ -7814,7 +7946,7 @@ static SA_UNUSED SA_INLINE void sa_cx_slotptr(void *p, void *v) {
   if (p) sa_cx_out_copy(p, &v, 8);
 }
 |};
-  if need_checked then emit {|/* Cut 4a: instruction-level load / atomic_load checked-zero.
+  if need_checked then emit_family need_checked_decl {|/* Cut 4a: instruction-level load / atomic_load checked-zero.
    Exact-base registered block: in-bounds bytes read raw, the
    past-end part zero-fills (interpreter zero-grow, exact);
    negative / past-cap offsets panic 101 like check_bounds;
@@ -8105,7 +8237,7 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte, int64_t n) {
 }
 
 |};
-  if need_fast then emit {|/* Inline mem fast path (perf baseline 2026-12-18: per-word
+  if need_fast then emit_family need_fast_decl {|/* Inline mem fast path (perf baseline 2026-12-18: per-word
    load/store paid a registry hash probe plus shadow
    const-probe and volatile memcpy calls, ~23 ns/iter gcc
    vs 0.7 bare).  When the 1-entry memo block is non-const
@@ -53675,7 +53807,12 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        emit "}"
    | None -> ());
   close_seg79 Bk_main false "main" [ "main" ] false true;
-  (Buffer.contents buf, List.rev !blocks79)
+  (Buffer.contents buf, List.rev !blocks79,
+   List.rev !families83)
+
+let emit_c_full_blocks (m : module_) : string * block_entry list =
+  let (text, blocks, _) = emit_c_full_blocks_families m in
+  (text, blocks)
 
 let emit_c_full (m : module_) : string = fst (emit_c_full_blocks m)
 
@@ -54483,6 +54620,221 @@ type dual_result = {
   dr_units : int;
 }
 
+(* Segment83 (98472) family alignment validation:
+   fine entries are assigned to a family by their first
+   non-whitespace byte (an entry span carries the
+   previous chunk's trailing newline); an entry is
+   family-aligned when exactly one family contains it,
+   it does not straddle the family boundary with
+   non-whitespace bytes, every defined name it carries
+   is declared by that family, and its droppable/root
+   verdict matches the declared class (unnamed entries
+   must be roots).  Declared names with no entry in
+   their family, names declared by two present
+   families, overlapping family spans, and entries in
+   no family (the still-derived residue) are counted
+   separately -- alignment failure is measured, never
+   silently absorbed. *)
+type family_result = {
+  fr_families : int;
+  fr_declared_names : int;
+  fr_entries : int;
+  fr_entry_bytes : int;
+  fr_aligned : int;
+  fr_aligned_bytes : int;
+  fr_named_aligned : int;
+  fr_unnamed_aligned : int;
+  fr_uncovered : int;
+  fr_overlap_entries : int;
+  fr_overlap_names : int;
+  fr_span_overlap : int;
+  fr_name_mismatch : int;
+  fr_verdict_mismatch : int;
+  fr_straddle : int;
+  fr_declared_missing : int;
+  fr_aligned_starts : int list;
+  fr_examples : string list;
+}
+
+let family_align (text : string)
+    (families : family_span list)
+    (fine : block_entry list) : family_result =
+  let n = String.length text in
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+  let first_non_ws lo hi =
+    let rec go i =
+      if i < hi && i < n && is_ws text.[i] then go (i + 1) else i
+    in
+    go lo
+  in
+  let has_non_ws lo hi =
+    let rec go i =
+      i < hi && i < n && (not (is_ws text.[i]) || go (i + 1))
+    in
+    go (max 0 lo)
+  in
+  let entries = ref 0 in
+  let entry_bytes = ref 0 in
+  let aligned = ref 0 in
+  let aligned_bytes = ref 0 in
+  let named_aligned = ref 0 in
+  let unnamed_aligned = ref 0 in
+  let uncovered = ref 0 in
+  let overlap_entries = ref 0 in
+  let name_mismatch = ref 0 in
+  let verdict_mismatch = ref 0 in
+  let straddle = ref 0 in
+  let aligned_starts = ref [] in
+  let examples = ref [] in
+  let example fam name why =
+    if List.length !examples < 5 then
+      examples :=
+        Printf.sprintf "%s:%s:%s" fam name why :: !examples
+  in
+  let seen : (string * string, unit) Hashtbl.t =
+    Hashtbl.create 256
+  in
+  List.iter
+    (fun e ->
+       let pos = first_non_ws e.bstart e.bstop in
+       let homes =
+         List.filter
+           (fun f -> pos >= f.fs_start && pos < f.fs_stop)
+           families
+       in
+       match homes with
+       | [] -> incr uncovered
+       | _ :: _ :: _ ->
+           incr entries;
+           entry_bytes := !entry_bytes + (e.bstop - e.bstart);
+           incr overlap_entries;
+           example "overlap" e.bname "multi-family"
+       | [ f ] ->
+           incr entries;
+           entry_bytes := !entry_bytes + (e.bstop - e.bstart);
+           List.iter
+             (fun nm ->
+                Hashtbl.replace seen (f.fs_decl.fam_name, nm) ())
+             e.bnames;
+           let straddles =
+             has_non_ws f.fs_stop e.bstop
+             || has_non_ws e.bstart f.fs_start
+           in
+           if straddles then begin
+             incr straddle;
+             example f.fs_decl.fam_name e.bname "straddle"
+           end;
+           let declared = f.fs_decl.fam_droppable_names in
+           let declared_root = f.fs_decl.fam_root_names in
+           let undeclared =
+             List.filter
+               (fun nm ->
+                  not (List.mem nm declared)
+                  && not (List.mem nm declared_root))
+               e.bnames
+           in
+           if undeclared <> [] then begin
+             incr name_mismatch;
+             example f.fs_decl.fam_name
+               (String.concat "," undeclared) "undeclared"
+           end;
+           let verdict_ok =
+             if e.bnames = [] then
+               f.fs_decl.fam_unnamed_root
+               && e.broot && not e.bdroppable
+             else if
+               List.for_all (fun nm -> List.mem nm declared)
+                 e.bnames
+             then e.bdroppable && not e.broot
+             else if
+               List.for_all
+                 (fun nm -> List.mem nm declared_root) e.bnames
+             then e.broot && not e.bdroppable
+             else false
+           in
+           if undeclared = [] && not verdict_ok then begin
+             incr verdict_mismatch;
+             example f.fs_decl.fam_name e.bname "verdict"
+           end;
+           if (not straddles) && undeclared = [] && verdict_ok
+           then begin
+             incr aligned;
+             aligned_bytes :=
+               !aligned_bytes + (e.bstop - e.bstart);
+             if e.bnames = [] then incr unnamed_aligned
+             else incr named_aligned;
+             aligned_starts := e.bstart :: !aligned_starts
+           end)
+    fine;
+  let declared_missing = ref 0 in
+  List.iter
+    (fun f ->
+       List.iter
+         (fun nm ->
+            if not (Hashtbl.mem seen (f.fs_decl.fam_name, nm))
+            then begin
+              incr declared_missing;
+              example f.fs_decl.fam_name nm "declared-missing"
+            end)
+         (f.fs_decl.fam_droppable_names
+          @ f.fs_decl.fam_root_names))
+    families;
+  let name_families : (string, string list) Hashtbl.t =
+    Hashtbl.create 256
+  in
+  List.iter
+    (fun f ->
+       List.iter
+         (fun nm ->
+            let prev =
+              match Hashtbl.find_opt name_families nm with
+              | Some l -> l
+              | None -> []
+            in
+            if not (List.mem f.fs_decl.fam_name prev) then
+              Hashtbl.replace name_families nm
+                (f.fs_decl.fam_name :: prev))
+         (f.fs_decl.fam_droppable_names
+          @ f.fs_decl.fam_root_names))
+    families;
+  let overlap_names =
+    Hashtbl.fold
+      (fun _ fams acc ->
+         if List.length fams > 1 then acc + 1 else acc)
+      name_families 0
+  in
+  let span_overlap = ref 0 in
+  List.iter
+    (fun f ->
+       List.iter
+         (fun g ->
+            if f.fs_start < g.fs_start
+               && g.fs_start < f.fs_stop
+            then incr span_overlap)
+         families)
+    families;
+  { fr_families = List.length families;
+    fr_declared_names =
+      List.fold_left
+        (fun acc f ->
+           acc + List.length f.fs_decl.fam_droppable_names
+           + List.length f.fs_decl.fam_root_names)
+        0 families;
+    fr_entries = !entries; fr_entry_bytes = !entry_bytes;
+    fr_aligned = !aligned; fr_aligned_bytes = !aligned_bytes;
+    fr_named_aligned = !named_aligned;
+    fr_unnamed_aligned = !unnamed_aligned;
+    fr_uncovered = !uncovered;
+    fr_overlap_entries = !overlap_entries;
+    fr_overlap_names = overlap_names;
+    fr_span_overlap = !span_overlap;
+    fr_name_mismatch = !name_mismatch;
+    fr_verdict_mismatch = !verdict_mismatch;
+    fr_straddle = !straddle;
+    fr_declared_missing = !declared_missing;
+    fr_aligned_starts = List.rev !aligned_starts;
+    fr_examples = List.rev !examples }
+
 (* units: (start, stop, names, droppable, root, refs,
    kind, fine, chunk_names, chunk_droppable_any) *)
 type bl_analysis = {
@@ -54511,10 +54863,12 @@ type bl_analysis = {
   bla_fine_entries : block_entry list;
   bla_fine_anchored : int;
   bla_fine_derived : int;
+  bla_family : family_result;
 }
 
-let blocklist_analyze ~extra_roots (text : string)
-    (blocks : block_entry list) : bl_analysis =
+let blocklist_analyze_families ~extra_roots (text : string)
+    (blocks : block_entry list)
+    (families : family_span list) : bl_analysis =
   let n = String.length text in
   let (chunks, reachable) = shrink_analyze ~extra_roots text in
   (* gap bytes: not covered by any registered block *)
@@ -54774,7 +55128,13 @@ let blocklist_analyze ~extra_roots (text : string)
     bla_drop_mismatch = !drop_mismatch;
     bla_fine_entries = List.rev !fine_entries;
     bla_fine_anchored = !fine_anchored;
-    bla_fine_derived = !fine_derived }
+    bla_fine_derived = !fine_derived;
+    bla_family =
+      family_align text families (List.rev !fine_entries) }
+
+let blocklist_analyze ~extra_roots (text : string)
+    (blocks : block_entry list) : bl_analysis =
+  blocklist_analyze_families ~extra_roots text blocks []
 
 (* Segment82 (98370) same-name collision measurement,
    report-only: a local/parameter declaration or a
@@ -55106,10 +55466,13 @@ let collision_measure ~extra_roots (text : string)
     col_retained_bytes = r_bytes;
     col_examples = examples }
 
-let blocklist_dual ~extra_roots (text : string)
-    (blocks : block_entry list) : dual_result =
+let blocklist_dual_families ~extra_roots (text : string)
+    (blocks : block_entry list)
+    (families : family_span list) : dual_result =
   let n = String.length text in
-  let a = blocklist_analyze ~extra_roots text blocks in
+  let a =
+    blocklist_analyze_families ~extra_roots text blocks families
+  in
   let chunks = a.bla_chunks in
   let reachable = a.bla_text_reachable in
   let units = a.bla_units in
@@ -55262,7 +55625,16 @@ let blocklist_dual ~extra_roots (text : string)
        \"coll_retained_field_chunks\":%d,\
        \"coll_retained_field_bytes\":%d,\
        \"coll_retained_chunks\":%d,\"coll_retained_bytes\":%d,\
-       \"coll_examples\":[%s]}"
+       \"coll_examples\":[%s],\
+       \"fam_families\":%d,\"fam_declared_names\":%d,\
+       \"fam_entries\":%d,\"fam_entry_bytes\":%d,\
+       \"fam_aligned\":%d,\"fam_aligned_bytes\":%d,\
+       \"fam_named_aligned\":%d,\"fam_unnamed_aligned\":%d,\
+       \"fam_uncovered\":%d,\"fam_overlap_entries\":%d,\
+       \"fam_overlap_names\":%d,\"fam_span_overlap\":%d,\
+       \"fam_name_mismatch\":%d,\"fam_verdict_mismatch\":%d,\
+       \"fam_straddle\":%d,\"fam_declared_missing\":%d,\
+       \"fam_examples\":[%s]}"
       n (List.length blocks) (Array.length units)
       (Array.length chunks) !gap_bytes !straddle !coarse_chunks
       !ambig_chunks !ambig_bytes (List.length extra_roots)
@@ -55281,12 +55653,29 @@ let blocklist_dual ~extra_roots (text : string)
       col.col_retained_chunks col.col_retained_bytes
       (String.concat ","
          (List.map (Printf.sprintf "%S") col.col_examples))
+      a.bla_family.fr_families a.bla_family.fr_declared_names
+      a.bla_family.fr_entries a.bla_family.fr_entry_bytes
+      a.bla_family.fr_aligned a.bla_family.fr_aligned_bytes
+      a.bla_family.fr_named_aligned
+      a.bla_family.fr_unnamed_aligned a.bla_family.fr_uncovered
+      a.bla_family.fr_overlap_entries
+      a.bla_family.fr_overlap_names
+      a.bla_family.fr_span_overlap a.bla_family.fr_name_mismatch
+      a.bla_family.fr_verdict_mismatch a.bla_family.fr_straddle
+      a.bla_family.fr_declared_missing
+      (String.concat ","
+         (List.map (Printf.sprintf "%S")
+            a.bla_family.fr_examples))
   in
   { dr_json = json; dr_text_only = !text_only;
     dr_list_only = !list_only; dr_name_mismatch = !name_mismatch;
     dr_drop_mismatch = !drop_mismatch; dr_gap_bytes = !gap_bytes;
     dr_blocks = List.length blocks; dr_units = Array.length units }
 
+
+let blocklist_dual ~extra_roots (text : string)
+    (blocks : block_entry list) : dual_result =
+  blocklist_dual_families ~extra_roots text blocks []
 
 (* Segment80 knife 3 (98175): emit by the block-list
    verdict.  Whole text-chunk spans are kept or dropped
@@ -55751,7 +56140,7 @@ let constpool_dual ~extra_roots (text : string)
     cpd_byte_eq = by_text.cpr_output = by_list.cpr_output }
 
 let emit_c_opt ~shrink ~constpool (m : module_) : string =
-  let (text, blocks) = emit_c_full_blocks m in
+  let (text, blocks, families) = emit_c_full_blocks_families m in
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -55770,7 +56159,9 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
   in
   (match Sys.getenv_opt "SA_EMIT_C_BLOCKLIST_REPORT" with
    | Some path when path <> "" ->
-       let dr = blocklist_dual ~extra_roots text blocks in
+       let dr =
+         blocklist_dual_families ~extra_roots text blocks families
+       in
        (* segment81: constpool shadow dual merged into
           the report line; read-only, canonical scope
           (block-list shrunk text) in every mode *)
