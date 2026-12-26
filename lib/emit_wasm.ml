@@ -7367,19 +7367,112 @@ function saDefaultHost(ctx) {
     const maxFiles = capOf("maxFiles", 1000);
     const maxFileBytes = capOf("maxFileBytes", 33554432);
     const maxTotalBytes = capOf("maxTotalBytes", 67108864);
+    const maxEntries = capOf("maxEntries", 10000);
+    const maxDepth = capOf("maxDepth", 32);
+    // Cluster 47: directory drops arrive as
+    // DataTransferItem.webkitGetAsEntry() entries, not
+    // Files -- a dropped folder's files are invisible in
+    // dt.files on some browsers and empty dirs nowhere.
+    // Traverse entries recursively (readEntries until an
+    // empty batch, per spec) into the same whole-batch
+    // preflight below: entry count and depth are capped
+    // before any byte is read, traversal errors refuse
+    // the batch with nothing imported, and empty
+    // directories are preserved.  When items carry
+    // entries they win over dt.files (same files, plus
+    // structure); without entries the FileList /
+    // getAsFile faces are unchanged.
+    const entryDirs = [];
+    let entryCount = 0;
+    const walkEntry = async (entry, out) => {
+      if (!entry || (!entry.isFile && !entry.isDirectory))
+        throw new Error("sa-wasm: fsImportFiles entry "
+          + "is neither file nor directory; "
+          + "nothing imported");
+      entryCount++;
+      if (entryCount > maxEntries)
+        throw new Error("sa-wasm: fsImportFiles over "
+          + "maxEntries " + maxEntries
+          + "; nothing imported");
+      const full = String(entry.fullPath || entry.name
+        || "").replace(/^\/+/, "");
+      if (full.split("/").length > maxDepth)
+        throw new Error("sa-wasm: fsImportFiles entry "
+          + full + " deeper than maxDepth " + maxDepth
+          + "; nothing imported");
+      if (entry.isFile) {
+        const f = await new Promise((resolve, reject) => {
+          try {
+            entry.file(resolve, (e) => reject(new Error(
+              "sa-wasm: fsImportFiles entry file() "
+              + "failed at " + full + ": "
+              + (e && e.message ? e.message : String(e))
+              + "; nothing imported")));
+          } catch (e) { reject(e); }
+        });
+        out.push({ name: entry.name || f.name,
+          webkitRelativePath: full, size: f.size,
+          arrayBuffer: () => f.arrayBuffer() });
+        return;
+      }
+      if (full) entryDirs.push(full);
+      const reader = entry.createReader();
+      for (;;) {
+        const batchEntries = await new Promise(
+          (resolve, reject) => {
+            try {
+              reader.readEntries(resolve, (e) =>
+                reject(new Error(
+                  "sa-wasm: fsImportFiles readEntries "
+                  + "failed at " + full + ": "
+                  + (e && e.message ? e.message
+                     : String(e))
+                  + "; nothing imported")));
+            } catch (e) { reject(e); }
+          });
+        if (!batchEntries || !batchEntries.length) break;
+        for (const child of batchEntries)
+          await walkEntry(child, out);
+      }
+    };
     let list = null;
-    if (files && files.files) list = Array.from(files.files);
-    else if (files && files.items) {
+    const items = files && files.items
+      ? Array.from(files.items) : null;
+    const entries = [];
+    if (items) {
+      for (const it of items) {
+        if (it && it.kind === "file"
+            && typeof it.webkitGetAsEntry === "function") {
+          const e = it.webkitGetAsEntry();
+          if (e) entries.push(e);
+        }
+      }
+    }
+    if (entries.length) {
       list = [];
-      for (const it of Array.from(files.items)) {
+      for (const e of entries) await walkEntry(e, list);
+    } else if (files && (files.isFile || files.isDirectory)) {
+      list = [];
+      await walkEntry(files, list);
+    } else if (items) {
+      list = [];
+      for (const it of items) {
         if (it && it.kind === "file" && it.getAsFile) {
           const f = it.getAsFile();
           if (f) list.push(f);
         }
       }
-    } else if (files && typeof files[Symbol.iterator]
-        === "function") list = Array.from(files);
-    else if (files && typeof files.length === "number")
+    } else if (files && files.files)
+      list = Array.from(files.files);
+    else if (files && typeof files[Symbol.iterator]
+        === "function") {
+      const arr = Array.from(files);
+      if (arr.length && arr.every((x) => x
+          && (x.isFile || x.isDirectory))) {
+        list = [];
+        for (const e of arr) await walkEntry(e, list);
+      } else list = arr;
+    } else if (files && typeof files.length === "number")
       list = Array.from(files);
     if (!list)
       throw new Error("sa-wasm: fsImportFiles needs a "
@@ -7536,6 +7629,40 @@ function saDefaultHost(ctx) {
     // visible).  Retry converges with {resume:true}:
     // already-imported identical targets are skipped
     // (reported in skipped), differing ones refuse.
+    // Cluster 47: preserved (possibly empty) dropped
+    // directories preflight like file targets -- a file
+    // sitting where a directory must go refuses the
+    // batch before anything is written.
+    const directories = [];
+    for (const d of entryDirs) {
+      const dSlash = String(d).replace(/\\/g, "/");
+      if (dSlash.startsWith("/")
+          || dSlash.split("/").includes(".."))
+        throw new Error("sa-wasm: fsImportFiles "
+          + "directory path escapes root: " + d
+          + "; nothing imported");
+      const dn0 = normPath((into ? into + "/" : "")
+        + dSlash);
+      if (!dn0) continue;
+      const dn = dn0.normalize("NFC");
+      const dcur = vfsGet(dn);
+      if (dcur && !dcur.dir)
+        throw new Error("sa-wasm: fsImportFiles "
+          + "directory " + dn + " is a file; "
+          + "nothing imported");
+      const dparts = dn.split("/");
+      for (let i = 1; i < dparts.length; i++) {
+        const parent = dparts.slice(0, i).join("/");
+        const pcur = vfsGet(parent);
+        if (pcur && !pcur.dir)
+          throw new Error("sa-wasm: fsImportFiles "
+            + "parent " + parent + " of directory "
+            + dn + " is a file; nothing imported");
+      }
+      if (!directories.includes(dn))
+        directories.push(dn);
+    }
+    directories.sort();
     const imported = [];
     const overwritten = [];
     const skipped = [];
@@ -7553,6 +7680,16 @@ function saDefaultHost(ctx) {
       err.externalConflicts = externalConflicts.slice();
       throw err;
     };
+    for (const dn of directories) {
+      const dparts = dn.split("/");
+      for (let i = 1; i <= dparts.length; i++) {
+        const parent = dparts.slice(0, i).join("/");
+        if (!vfsGet(parent)) {
+          vfsSet(parent, new Uint8Array(0), true);
+          createdDirs.push(parent);
+        }
+      }
+    }
     for (let idx = 0; idx < batch.length; idx++) {
       const b = batch[idx];
       let bytes;
@@ -7604,7 +7741,8 @@ function saDefaultHost(ctx) {
       if (b.existed) overwritten.push(b.norm);
     }
     return { imported, overwritten, skipped,
-      externalConflicts, totalBytes: readTotal };
+      directories, externalConflicts,
+      totalBytes: readTotal };
   };
   // Cluster 46 (lion 99121 #5): export bytes are a copy
   // (mutating them touches neither the overlay nor the
