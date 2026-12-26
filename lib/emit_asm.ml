@@ -119598,8 +119598,9 @@ end;
     e "    mov rax, rdi";
     e "    dec rax";
     e "    shl rax, 6";
-    e "    lea rcx, [rip + sa_http_ws_slots]";
-    e "    cmp qword ptr [rcx+rax+32], 0";
+    (* r8 scratch: rcx holds the opcode here *)
+    e "    lea r8, [rip + sa_http_ws_slots]";
+    e "    cmp qword ptr [r8+rax+32], 0";
     e "    je .Lwscl_bad22";
     e "    cmp rdx, 16777216";
     e "    ja .Lwscl_bad22";
