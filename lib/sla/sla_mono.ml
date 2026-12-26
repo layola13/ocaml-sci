@@ -1123,6 +1123,7 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
         | None -> Prim Sa_types.I32
       in
       Some (Closure_ty (ptys, ret))
+  | Go_spawn _ -> Some (Prim Sa_types.U64)
   | Apply (callee, args) ->
       (match callee.edesc with
        | Closure (params, body) ->
@@ -2469,6 +2470,9 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
            mk
              (Apply
                 (rewrite_expr ctx subst env ~expected:None callee, args')))
+  | Go_spawn _ ->
+      Sla_error.error e.espan
+        "go spawn survived the async transform (internal error)"
 
 (* Optional chaining / nullish coalescing (2026-12-24):
    both desugar here, where the receiver's [Option]
@@ -3440,6 +3444,9 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
   | Using_stmt prefix ->
       ctx.using_scopes := prefix :: !(ctx.using_scopes);
       (s, env)
+  | Select_stmt _ ->
+      Sla_error.error s.sspan
+        "select survived the async transform (internal error)"
   | Defer _ ->
       Sla_error.error s.sspan
         "defer survived desugar (internal error)"

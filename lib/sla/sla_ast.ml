@@ -288,6 +288,16 @@ and expr_desc =
          stays legal everywhere.  The block's tail value is
          the expression's value (a tail-less block yields
          [true], the pre-existing transparent reading). *)
+  | Go_spawn of bool * expr
+      (* [go f(args)] / [go supervised f(args)] (face4
+         go/Chan/select, mirroring the original Zig SLA
+         goroutine syntax): spawn the call as a task and
+         yield its [u64] handle.  [Sla_async] rewrites it to
+         the [sa_task_spawn] / [sa_task_spawn_supervised]
+         runtime entry before monomorphization; no later
+         pass sees it.  Spawning an [async fn] directly is
+         rejected there (original R1: drive it with
+         [sched_block_on_timeout] inside a sync entry). *)
   | Nullish of expr * expr
       (* nullish coalescing [lhs ?? rhs] (2026-12-24): [lhs]
          must be a builtin [Option<T>].  With [rhs : T] the
@@ -403,6 +413,12 @@ and stmt_desc =
          node; a user macro body containing it is rejected at
          expansion, so user macros cannot mint handle /
          assume / token / registration nodes. *)
+  | Select_stmt of select_arm list
+      (* [select { case let v = ch.recv() { ... } case
+         ch.send(x) { ... } default { ... } timeout(ns)
+         { ... } }] (face4): [Sla_async] rewrites it to one
+         [sa_chan_select] call plus a dispatch chain before
+         monomorphization; no later pass sees it. *)
   | Using_stmt of string
       (* [using math;] inside a function body (BI using
          static extension, mirroring the referee
@@ -413,6 +429,19 @@ and stmt_desc =
          monomorphization consumes the node (rewriting
          extension calls to plain calls of [prefix__name])
          and drops it, so lowering never sees it. *)
+
+and select_arm = { skind : select_kind; selbody : block }
+
+and select_kind =
+  | Sel_recv of expr * string list
+      (* [case let v = ch.recv()] / [case let (v, closed) =
+         ch.recv()]: channel expression and binder names
+         (one or two; ["_"] skips) *)
+  | Sel_send of expr * expr
+      (* [case ch.send(value)]: channel and value *)
+  | Sel_default
+  | Sel_timeout of expr
+      (* [timeout(ns)]: nanosecond budget expression *)
 
 and block = { stmts : stmt list; tail : expr option }
 

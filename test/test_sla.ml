@@ -8817,10 +8817,13 @@ let test_face1_parser () =
      fn main() -> i32 { let p = P { v: 40 }; \
        return bump(p.v as i32) + 1; }"
     42;
-  expect_sla_error "face1 reject tuple type"
+  (* Tuple types were a loud rejection in the face1 batch;
+     face4 (go/Chan/select) models [(A, B)] as a generated
+     pair struct, so the same shape is now accepted. *)
+  expect_run "face1 tuple type accepted by face4"
     "fn f(x: (i32, i32)) -> i32 { return 0; } \
      fn main() -> i32 { return 0; }"
-    "tuple types";
+    0;
   expect_run "face1 bare slice type"
     "struct Str { ptr: u64, len: u64 } \
      fn f(b: [u8]) -> i32 { let v: Str = b; \
@@ -8905,6 +8908,218 @@ let test_face1_parser () =
   expect_sla_error "face1 reject import glob path loudly"
     "@import sa_std/*.sla;\nfn main() -> i32 { return 0; }"
     "sa_std/*.sla"
+(* face4 go/Chan/select: original Zig goroutine syntax
+   (test_unit_go_chan / go_spawn / go_select /
+   go_async_interop / go_monitor shapes).  The interpreter
+   thread model is synchronous, so these cases use shapes
+   that complete inline; true rendezvous ping-pong is
+   proven by the native probe in the face4 evidence. *)
+let test_face4_go_chan () =
+  expect_run "face4 chan buffered fifo len cap close drain"
+    "fn main() -> i32 { \
+       let ch: Chan<u64> = Chan::new(3); \
+       if ch.cap() != 3 { return 1; }; \
+       ch.send(1); ch.send(2); ch.send(3); \
+       if ch.len() != 3 { return 2; }; \
+       let (a, closeda) = ch.recv(); \
+       if closeda { return 3; }; if a != 1 { return 4; }; \
+       ch.close(); \
+       let (b, closedb) = ch.recv(); \
+       if closedb { return 5; }; if b != 2 { return 6; }; \
+       let (c, closedc) = ch.recv(); \
+       if closedc { return 7; }; if c != 3 { return 8; }; \
+       let (d, closedd) = ch.recv(); \
+       if !closedd { return 9; }; if d != 0 { return 10; }; \
+       ch.destroy(); return 42; }"
+    42;
+  expect_run "face4 chan struct tuple string chan payloads"
+    "struct PairMsg { a: u64, b: u64 } \
+     fn main() -> i32 { \
+       let ch: Chan<PairMsg> = Chan::new(1); \
+       ch.send(PairMsg { a: 30, b: 12 }); \
+       let (m, closed) = ch.recv(); \
+       if closed { return 1; }; \
+       if m.a != 30 { return 2; }; if m.b != 12 { return 3; }; \
+       ch.destroy(); \
+       let tc: Chan<(u64, bool)> = Chan::new(1); \
+       tc.send((7, true)); \
+       let (t, closedt) = tc.recv(); \
+       if closedt { return 4; }; \
+       if t.0 != 7 { return 5; }; if !t.1 { return 6; }; \
+       tc.destroy(); \
+       let sc: Chan<String> = Chan::new(1); \
+       let s: String = format(\"hello\"); \
+       sc.send(s); \
+       let (got, closeds) = sc.recv(); \
+       if closeds { return 7; }; if len(got) != 5 { return 8; }; \
+       sc.destroy(); \
+       let inner: Chan<u64> = Chan::new(1); \
+       inner.send(99); \
+       let outer: Chan<Chan<u64>> = Chan::new(1); \
+       outer.send(inner); \
+       let (got_ch, closedo) = outer.recv(); \
+       if closedo { return 9; }; \
+       let (v, closedv) = got_ch.recv(); \
+       if closedv { return 10; }; if v != 99 { return 11; }; \
+       got_ch.destroy(); outer.destroy(); return 42; }"
+    42;
+  expect_run "face4 go spawn join and supervised clean"
+    "fn worker(ch: Chan<u64>, v: u64) { ch.send(v + 1); } \
+     fn main() -> i32 { \
+       let ch: Chan<u64> = Chan::new(3); \
+       let h = go worker(ch, 10); \
+       let st = sa_task_join(h); \
+       if st != 0 { return 1; }; \
+       go worker(ch, 20); \
+       let h2 = go supervised worker(ch, 30); \
+       if sa_task_join(h2) != 0 { return 2; }; \
+       let (a, ca) = ch.recv(); if ca { return 3; }; \
+       if a != 11 { return 4; }; \
+       let (b, cb) = ch.recv(); if cb { return 5; }; \
+       if b != 21 { return 6; }; \
+       let (c, cc) = ch.recv(); if cc { return 7; }; \
+       if c != 31 { return 8; }; \
+       ch.destroy(); return 42; }"
+    42;
+  expect_run "face4 select ready default timeout send closed"
+    "fn main() -> i32 { \
+       let a: Chan<u64> = Chan::new(1); \
+       let b: Chan<u64> = Chan::new(1); \
+       a.send(7); \
+       let hit: u64 = 0; \
+       select { \
+         case let v = a.recv() { if v != 7 { return 1; }; hit = 1; } \
+         case let v = b.recv() { hit = 2; } \
+         default { hit = 3; } \
+       } \
+       if hit != 1 { return 2; }; \
+       select { \
+         case let v = a.recv() { hit = 4; } \
+         default { hit = 5; } \
+       } \
+       if hit != 5 { return 3; }; \
+       select { \
+         case let v = a.recv() { hit = 6; } \
+         timeout(1000000) { hit = 7; } \
+       } \
+       if hit != 7 { return 4; }; \
+       select { \
+         case let v = b.recv() { hit = 8; } \
+         case a.send(55) { hit = 9; } \
+       } \
+       if hit != 9 { return 5; }; \
+       let (v, closed) = a.recv(); \
+       if closed { return 6; }; if v != 55 { return 7; }; \
+       a.close(); \
+       select { \
+         case let (v2, closed2) = a.recv() { \
+           if !closed2 { return 8; }; hit = 10; } \
+         default { hit = 11; } \
+       } \
+       if hit != 10 { return 9; }; \
+       a.destroy(); b.destroy(); return 42; }"
+    42;
+  expect_run "face4 select tail and done chan"
+    "fn poll_once(ch: Chan<u64>) -> bool { \
+       select { \
+         case let (v, closed) = ch.recv() { return true; } \
+         default { return false; } \
+       } \
+     } \
+     fn main() -> i32 { \
+       let ch: Chan<u64> = Chan::new(1); \
+       if poll_once(ch) { return 1; }; \
+       ch.send(5); \
+       if poll_once(ch) != true { return 2; }; \
+       ch.destroy(); \
+       let done: Chan<u64> = done_new(); \
+       if is_done(done) { return 3; }; \
+       done_signal(done); \
+       if is_done(done) != true { return 4; }; \
+       done.destroy(); return 42; }"
+    42;
+  expect_run "face4 monitor normal exit"
+    "fn mon_worker(ch: Chan<u64>) { ch.send(7); } \
+     fn main() -> i32 { \
+       let ch: Chan<u64> = Chan::new(1); \
+       let h = go mon_worker(ch); \
+       let m = monitor(h); \
+       if sa_task_join(h) != 0 { return 1; }; \
+       let (msg, closed) = m.recv(); \
+       if closed { return 2; }; \
+       if msg.0 != h { return 3; }; \
+       if msg.1 != 0 { return 4; }; \
+       m.destroy(); ch.destroy(); return 42; }"
+    42;
+  expect_run "face4 async interop block_on and select default"
+    "async fn go_base() -> i32 { return 40; } \
+     async fn go_compute() -> i32 { \
+       let b = go_base().await; return b + 2; } \
+     async fn go_probe(ch: Chan<u64>) -> i32 { \
+       select { \
+         case let (v, closed) = ch.recv() { return 1; } \
+         default { return 0; } \
+       } \
+     } \
+     fn go_drive(ch: Chan<i32>) { \
+       let v = sched_block_on_timeout(go_compute(), 10000); \
+       ch.send(v); } \
+     fn main() -> i32 { \
+       let ch: Chan<i32> = Chan::new(1); \
+       let h = go go_drive(ch); \
+       if sa_task_join(h) != 0 { return 1; }; \
+       let (v, closed) = ch.recv(); \
+       if closed { return 2; }; if v != 42 { return 3; }; \
+       ch.destroy(); \
+       let pc: Chan<u64> = Chan::new(1); \
+       let first = sched_block_on_timeout(go_probe(pc), 10000); \
+       if first != 0 { return 4; }; \
+       pc.send(9); \
+       let second = sched_block_on_timeout(go_probe(pc), 10000); \
+       if second != 1 { return 5; }; \
+       pc.destroy(); return 42; }"
+    42;
+  expect_panic "face4 send on closed traps 1"
+    "fn main() -> i32 { \
+       let ch: Chan<u64> = Chan::new(1); ch.close(); \
+       ch.send(1); return 0; }"
+    1;
+  expect_panic "face4 close of closed traps 4"
+    "fn main() -> i32 { \
+       let ch: Chan<u64> = Chan::new(0); ch.close(); \
+       ch.close(); return 0; }"
+    4;
+  expect_sla_error "face4 go async fn rejected R1"
+    "async fn job() -> i32 { return 1; } \
+     fn main() -> i32 { let h = go job(); return 0; }"
+    "original R1";
+  expect_sla_error "face4 blocking recv in async rejected R2"
+    "async fn probe(ch: Chan<u64>) -> i32 { \
+       let (v, closed) = ch.recv(); return 1; } \
+     fn main() -> i32 { return 0; }"
+    "original R2";
+  expect_sla_error "face4 blocking select in async rejected R2"
+    "async fn probe(ch: Chan<u64>) -> i32 { \
+       select { case let v = ch.recv() { return 1; } } \
+       return 0; } \
+     fn main() -> i32 { return 0; }"
+    "original R2";
+  expect_sla_error "face4 go borrowed param rejected"
+    "fn worker(v: &i32) { } \
+     fn main() -> i32 { let x = 100; let h = go worker(&x); return 0; }"
+    "GoNonWordParam";
+  expect_sla_error "face4 chan new unannotated rejected"
+    "fn main() -> i32 { let ch = Chan::new(1); return 0; }"
+    "cannot infer the Chan element type";
+  expect_sla_error "face4 trap info loud"
+    "fn worker() { } \
+     fn main() -> i32 { \
+       let h = go supervised worker(); \
+       let code: i32 = 0; \
+       let rc = sa_task_trap_info(h, &code, &code, &code); \
+       return rc; }"
+    "supervised trap readback"
+
 
 let () =
   match Array.to_list Sys.argv with
@@ -8953,5 +9168,6 @@ let () =
       test_face5_macro_attr ();
       test_face3_ownership ();
       test_face6_stdlib ();
+      test_face4_go_chan ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

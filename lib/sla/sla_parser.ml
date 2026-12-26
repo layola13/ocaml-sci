@@ -383,6 +383,36 @@ and parse_ty_primary ?(sugar_ok = true) st =
       advance st;
       let tname = expect_ident st "a trait name after 'dyn'" in
       Struct_ty ("__BtDyn_" ^ tname)
+  | Sla_lexer.Ident "Chan"
+    when not (List.mem "Chan" st.struct_names) ->
+      (* face4: [Chan<T>] goroutine channel; [Sla_async]
+         rewrites it to the [u64] runtime handle. *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than ->
+           advance st;
+           let elem = parse_ty ~sugar_ok st in
+           expect_gt st "Chan element type";
+           Generic_ty ("Chan", [ elem ])
+       | _ ->
+           err st
+             "bare 'Chan' without an element type is not in \
+              the sla subset (write Chan<T>)")
+  | Sla_lexer.Symbol Sla_lexer.L_paren ->
+      (* face4: tuple type [(A, B)] (channel payloads and
+         [monitor] results); [Sla_async] rewrites it to a
+         generated pair struct with fields ["0"]/["1"]. *)
+      advance st;
+      let first = parse_ty ~sugar_ok st in
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Comma ->
+           advance st;
+           let second = parse_ty ~sugar_ok st in
+           expect_sym st Sla_lexer.R_paren "')' after tuple type";
+           Generic_ty ("__SlaTuple", [ first; second ])
+       | _ ->
+           expect_sym st Sla_lexer.R_paren "')' after parenthesised type";
+           first)
   | Sla_lexer.Ident "Mutex"
     when not (List.mem "Mutex" st.struct_names) ->
       (* BT: [Mutex<T>] (thread pool), modelled by Sla_async
@@ -458,19 +488,6 @@ and parse_ty_primary ?(sugar_ok = true) st =
                           struct/enum types)"
                          name)))
 
-  | Sla_lexer.Symbol Sla_lexer.L_paren ->
-      (* Parenthesized type [(T)] (face1 A1, referee
-         parseTypeAtom): the same type node, no tuple.  A
-         comma makes it a tuple type, which this batch does
-         not model, so it stays a loud rejection. *)
-      advance st;
-      let ty = parse_ty ~sugar_ok st in
-      (match kind st with
-       | Sla_lexer.Symbol Sla_lexer.Comma ->
-           unsupported st "tuple types ((T, U))"
-       | _ -> ());
-      expect_sym st Sla_lexer.R_paren "')' after parenthesized type";
-      ty
   | Sla_lexer.Symbol Sla_lexer.L_bracket ->
       advance st;
       let elem =
@@ -713,6 +730,21 @@ and parse_binary st min_prec =
 and parse_unary st =
   let sp = span st in
   match kind st with
+  | Sla_lexer.Keyword "go" ->
+      (* face4: [go f(args)] / [go supervised f(args)]
+         goroutine spawn; the operand is a call expression
+         (plain, function-value, or method call). *)
+      advance st;
+      let supervised =
+        match kind st with
+        | Sla_lexer.Ident "supervised" -> advance st; true
+        | _ -> false
+      in
+      let call = parse_unary st in
+      (match call.edesc with
+       | Call _ | Apply _ | Method_call _ -> ()
+       | _ -> err st "go operand is not a call expression");
+      { edesc = Go_spawn (supervised, call); espan = sp }
   | Sla_lexer.Keyword "await" ->
       (* [await e] (BA async): prefix spelling of [e.await];
          suspends inside an [async fn], block-on polls in a
@@ -1822,7 +1854,8 @@ and parse_block st =
     match kind st with
     | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
     | Sla_lexer.Eof -> err st "expected '}', found end of file"
-    | Sla_lexer.Keyword "let" -> stmts := parse_let st :: !stmts; loop ()
+    | Sla_lexer.Keyword "let" ->
+        stmts := List.rev_append (parse_let st) !stmts; loop ()
     | Sla_lexer.Keyword "return" ->
         stmts := parse_return st :: !stmts; loop ()
     | Sla_lexer.Keyword "defer" ->
@@ -1841,6 +1874,8 @@ and parse_block st =
         ignore (accept_sym st Sla_lexer.Semicolon);
         stmts := { sdesc = Using_stmt prefix; sspan = sp } :: !stmts;
         loop ()
+    | Sla_lexer.Keyword "select" ->
+        stmts := parse_select st :: !stmts; loop ()
     | Sla_lexer.Keyword "while" -> stmts := parse_while st :: !stmts; loop ()
     | Sla_lexer.Keyword "for" -> stmts := parse_for st :: !stmts; loop ()
     | Sla_lexer.Keyword "break" ->
@@ -2004,21 +2039,142 @@ and parse_block st =
   loop ();
   { stmts = List.rev !stmts; tail = !tail }
 
+and parse_select st =
+  let sp = span st in
+  expect_kw st "select";
+  expect_sym st Sla_lexer.L_brace "'{' after select";
+  let arms = ref [] in
+  let rec loop () =
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
+    | Sla_lexer.Eof -> err st "expected '}' after select arms"
+    | Sla_lexer.Ident "default" ->
+        advance st;
+        let body = parse_block st in
+        arms := { skind = Sel_default; selbody = body } :: !arms;
+        loop ()
+    | Sla_lexer.Ident "timeout" ->
+        advance st;
+        expect_sym st Sla_lexer.L_paren "'(' after timeout";
+        let ns = parse_expr st in
+        expect_sym st Sla_lexer.R_paren "')' after timeout budget";
+        let body = parse_block st in
+        arms := { skind = Sel_timeout ns; selbody = body } :: !arms;
+        loop ()
+    | Sla_lexer.Ident "case" ->
+        advance st;
+        let skind =
+          match kind st with
+          | Sla_lexer.Keyword "let" ->
+              advance st;
+              let names =
+                match kind st with
+                | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                    advance st;
+                    let rec binders acc =
+                      let name =
+                        match kind st with
+                        | Sla_lexer.Ident "_" -> advance st; "_"
+                        | _ ->
+                            expect_ident st "a select recv binder name"
+                      in
+                      if accept_sym st Sla_lexer.Comma then
+                        binders (name :: acc)
+                      else List.rev (name :: acc)
+                    in
+                    let ns = binders [] in
+                    expect_sym st Sla_lexer.R_paren
+                      "')' after select recv binders";
+                    ns
+                | _ -> [ expect_ident st "a select recv binder name" ]
+              in
+              if List.length names > 2 then
+                err st
+                  "select recv case takes one or two binders \
+                   (case let v = ch.recv() / case let (v, \
+                   closed) = ch.recv())";
+              expect_sym st Sla_lexer.Equal "'=' in select recv case";
+              let e = parse_expr st in
+              (match e.edesc with
+               | Method_call (ch, "recv", []) -> Sel_recv (ch, names)
+               | _ ->
+                   err st
+                     "select recv case must be \
+                      case let v = ch.recv()")
+          | _ ->
+              let e = parse_expr st in
+              (match e.edesc with
+               | Method_call (ch, "send", [ v ]) -> Sel_send (ch, v)
+               | _ ->
+                   err st
+                     "select case must be case let v = \
+                      ch.recv() or case ch.send(value)")
+        in
+        let body = parse_block st in
+        arms := { skind; selbody = body } :: !arms;
+        loop ()
+    | _ ->
+        err st
+          (Printf.sprintf
+             "expected a select arm (case / default / \
+              timeout), found %s"
+             (Sla_lexer.describe (cur st)))
+  in
+  loop ();
+  if !arms = [] then err st "select with no arms";
+  { sdesc = Select_stmt (List.rev !arms); sspan = sp }
+
 and parse_let st =
   let sp = span st in
   expect_kw st "let";
-  (match kind st with
-   | Sla_lexer.Symbol Sla_lexer.L_paren ->
-       unsupported st "destructuring let patterns"
-   | _ -> ());
-  let name = expect_ident st "a variable name" in
-  let ann =
-    if accept_sym st Sla_lexer.Colon then Some (parse_ty st) else None
-  in
-  expect_sym st Sla_lexer.Equal "'='";
-  let value = parse_expr st in
-  expect_sym st Sla_lexer.Semicolon "';'";
-  { sdesc = Let (name, ann, value); sspan = sp }
+  match kind st with
+  | Sla_lexer.Symbol Sla_lexer.L_paren ->
+      (* face4: [let (a, b) = expr;] destructuring (the
+         [ch.recv()] shape) desugars to a synthetic let plus
+         one field let per binder over the generated pair
+         fields ["0"]/["1"].  Only plain names / [_]. *)
+      advance st;
+      let rec binders acc =
+        let name =
+          match kind st with
+          | Sla_lexer.Ident "_" -> advance st; "_"
+          | _ -> expect_ident st "a destructuring binder name"
+        in
+        if accept_sym st Sla_lexer.Comma then binders (name :: acc)
+        else List.rev (name :: acc)
+      in
+      let names = binders [] in
+      expect_sym st Sla_lexer.R_paren "')' after destructuring binders";
+      if List.length names < 2 || List.length names > 2 then
+        err st
+          "destructuring let takes exactly two binders in the \
+           sla subset (let (a, b) = expr)";
+      expect_sym st Sla_lexer.Equal "'='";
+      let value = parse_expr st in
+      expect_sym st Sla_lexer.Semicolon "';'";
+      let tmp = Printf.sprintf "__sla_destr%d" sp.Sla_error.start in
+      { sdesc = Let (tmp, None, value); sspan = sp }
+      :: List.mapi
+           (fun i name ->
+              { sdesc =
+                  Let
+                    ( name, None,
+                      { edesc =
+                          Field
+                            ( { edesc = Ident tmp; espan = sp },
+                              string_of_int i );
+                        espan = sp } );
+                sspan = sp })
+           names
+  | _ ->
+      let name = expect_ident st "a variable name" in
+      let ann =
+        if accept_sym st Sla_lexer.Colon then Some (parse_ty st) else None
+      in
+      expect_sym st Sla_lexer.Equal "'='";
+      let value = parse_expr st in
+      expect_sym st Sla_lexer.Semicolon "';'";
+      [ { sdesc = Let (name, ann, value); sspan = sp } ]
 
 and parse_return st =
   let sp = span st in
@@ -4039,7 +4195,7 @@ let desugar_defers (prog : program) : program =
             "defer: await in a deferred call is not in the \
              async subset (await into a local first)"
       | If_expr _ | Match_expr _ | Switch_expr _ | Closure _
-      | Apply _ | Unsafe_expr _ ->
+      | Apply _ | Unsafe_expr _ | Go_spawn _ ->
           Sla_error.error e.espan
             "defer: argument expression of this shape cannot be \
              deferred in this batch"
@@ -4158,6 +4314,19 @@ let desugar_defers (prog : program) : program =
       | For_keys (n, recv, body) ->
           For_keys (n, pe recv, process_block [] body)
       | Nullish_assign (t, v) -> Nullish_assign (pe t, pe v)
+      | Select_stmt arms ->
+          Select_stmt
+            (List.map
+               (fun arm ->
+                  let skind =
+                    match arm.skind with
+                    | Sel_recv (ch, names) -> Sel_recv (pe ch, names)
+                    | Sel_send (ch, v) -> Sel_send (pe ch, pe v)
+                    | Sel_default -> Sel_default
+                    | Sel_timeout e -> Sel_timeout (pe e)
+                  in
+                  { skind; selbody = process_block chain arm.selbody })
+               arms)
       | Return _ | Break | Continue | Defer _ | Handle_fails _
       | Using_stmt _ ->
           stmt.sdesc
@@ -4221,6 +4390,7 @@ let desugar_defers (prog : program) : program =
       | Await a -> Await (pe a)
       | Opt_chain (recv, ph, template) ->
           Opt_chain (pe recv, ph, pe template)
+      | Go_spawn (supervised, call) -> Go_spawn (supervised, pe call)
       | Nullish (a, b) -> Nullish (pe a, pe b)
       | Some_ctor a -> Some_ctor (pe a)
       | Ok_ctor a -> Ok_ctor (pe a)

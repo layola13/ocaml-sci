@@ -3608,6 +3608,7 @@ and static_ty ctx env (e : expr) : ty option =
   | Cast (_, ty) -> Some ty
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
   | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ | Await _
+  | Go_spawn _
   | Opt_chain _ | Nullish _ ->
       None
 
@@ -3744,7 +3745,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
         walk_expr shadowed v;
         shadowed
     | Return (Some e) -> walk_expr shadowed e; shadowed
-    | Return None | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> shadowed
+    | Return None | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ | Select_stmt _ -> shadowed
     | Expr_stmt e -> walk_expr shadowed e; shadowed
     | Block_stmt b | Arena_block b -> walk_block shadowed b; shadowed
     | While (c, b) ->
@@ -3865,6 +3866,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
         walk_expr shadowed b
     | Unsafe_expr b -> walk_block shadowed b
     | Some_ctor v | Ok_ctor v | Err_ctor v | Await v -> walk_expr shadowed v
+    | Go_spawn (_, call) -> walk_expr shadowed call
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> ()
   in
@@ -4038,7 +4040,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
            | None -> ());
           (st, false, shadowed)
       | Continue -> (st, false, shadowed)
-      | Handle_fails _ | Using_stmt _ -> (st, true, shadowed)
+      | Handle_fails _ | Using_stmt _ | Select_stmt _ -> (st, true, shadowed)
       | Defer _ -> (st, true, shadowed)
       | Expr_stmt e ->
           let (st, falls) = walk_expr breaks shadowed st e in
@@ -4324,7 +4326,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
             params;
           (st, true)
       | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
-      | None_ctor | Await _ -> (st, true)
+      | None_ctor | Await _ | Go_spawn _ -> (st, true)
     in
     let (st, falls) = walk_block None [] (fresh_state ()) m.mbody in
     ( falls,
@@ -4414,6 +4416,25 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
             (For_keys
                ( n', recv',
                  subst_block ((n, Macro_subst_ident n') :: env) b )) )
+    | Select_stmt arms ->
+        ( env,
+          mk
+            (Select_stmt
+               (List.map
+                  (fun arm ->
+                     let skind =
+                       match arm.skind with
+                       | Sel_recv (ch, names) ->
+                           Sel_recv (subst_expr env ch, names)
+                       | Sel_send (ch, v) ->
+                           Sel_send
+                             (subst_expr env ch, subst_expr env v)
+                       | Sel_default -> Sel_default
+                       | Sel_timeout e ->
+                           Sel_timeout (subst_expr env e)
+                     in
+                     { skind; selbody = subst_block env arm.selbody })
+                  arms)) )
   and subst_expr env (e : expr) : expr =
     let mk edesc = { edesc; espan = e.espan } in
     match e.edesc with
@@ -4504,6 +4525,8 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
              ( subst_expr env recv, ph,
                subst_expr ((ph, Macro_subst_ident ph) :: env) template ))
     | Nullish (a, b) -> mk (Nullish (subst_expr env a, subst_expr env b))
+    | Go_spawn (supervised, call) ->
+        mk (Go_spawn (supervised, subst_expr env call))
     | Unsafe_expr b -> mk (Unsafe_expr (subst_block env b))
     | Some_ctor v -> mk (Some_ctor (subst_expr env v))
     | Ok_ctor v -> mk (Ok_ctor (subst_expr env v))
@@ -4746,7 +4769,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
           List.iter (fun (_, fe) -> scan_expr shadow fe) fields;
           (match base with Some b -> scan_expr shadow b | None -> ())
       | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
-      | None_ctor | Await _ ->
+      | None_ctor | Await _ | Go_spawn _ ->
           ()
   and scan_block shadow (b : block) : unit =
     let saved_aliases = !aliases in
@@ -4786,7 +4809,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
            | For_keys (vname, recv, b) ->
                scan_expr !shadow recv;
                scan_block (vname :: !shadow) b
-           | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> ())
+           | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ | Select_stmt _ -> ())
       b.stmts;
     (match b.tail with Some t -> scan_expr !shadow t | None -> ());
     aliases := saved_aliases
@@ -4961,7 +4984,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
         List.iter (fun (_, fe) -> scan_expr shadow fe) fields;
         (match base with Some b -> scan_expr shadow b | None -> ())
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
-    | None_ctor | Await _ ->
+    | None_ctor | Await _ | Go_spawn _ ->
         ()
   and scan_block shadow (b : block) : unit =
     List.iter (scan_stmt shadow) b.stmts;
@@ -4997,7 +5020,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
     | For_keys (vname, recv, b) ->
         scan_expr shadow recv;
         scan_block (vname :: shadow) b
-    | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> ()
+    | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ | Select_stmt _ -> ()
   in
   List.iter (scan_stmt []) stmts;
   (match tail with Some t -> scan_expr [] t | None -> ());
@@ -7145,7 +7168,7 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
       err e.espan
         "nullish coalescing (??) in a macro body is not in          this subset (macro bodies are not monomorphized);          move it to the call site"
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
-  | Await _ ->
+  | Await _ | Go_spawn _ ->
       err e.espan "internal: await was not rewritten by the async transform"
   | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
       err e.espan "internal: generic construct was not monomorphized"
@@ -12787,7 +12810,7 @@ and ensure_ret_view ctx : unit =
             union (expr_origins env recv) (expr_origins env template)
         | Nullish (a, b) -> union (expr_origins env a) (expr_origins env b)
         | Unsafe_expr b -> block_tail_origins env b
-        | Binary _ | Unary _ | Cast _ | Await _ -> []
+        | Binary _ | Unary _ | Cast _ | Await _ | Go_spawn _ -> []
       and block_tail_origins env (b : block) : int list =
         let env = scan_block env b in
         match b.tail with
@@ -12839,7 +12862,7 @@ and ensure_ret_view ctx : unit =
             | Some n ->
                 bind env n (union (lookup env n) (expr_origins env value))
             | None -> env)
-        | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> env
+        | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ | Select_stmt _ -> env
       (* A method call on a place receiver may store its
          arguments into the receiver (push/insert/...), so the
          root binding accumulates their origins. *)
@@ -21541,7 +21564,7 @@ and free_scalar_captures (env : env) (params : closure_param list)
     | Place_assign (place, _, v) | Nullish_assign (place, v) ->
         walk_expr bound place; walk_expr bound v; bound
     | Return (Some e) -> walk_expr bound e; bound
-    | Return None | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> bound
+    | Return None | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ | Select_stmt _ -> bound
     | Expr_stmt e -> walk_expr bound e; bound
     | Block_stmt b | Arena_block b -> walk_block bound b; bound
     | While (c, b) -> walk_expr bound c; walk_block bound b; bound
@@ -21621,7 +21644,7 @@ and collect_carried env (b : block) : string list =
              ());
         locals
     | Return (Some e) -> walk_expr locals e; locals
-    | Return None | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> locals
+    | Return None | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ | Select_stmt _ -> locals
     | Expr_stmt e -> walk_expr locals e; locals
     | Block_stmt b | Arena_block b -> walk_block locals b; locals
     | While (c, b) -> walk_expr locals c; walk_block locals b; locals
@@ -22214,6 +22237,7 @@ and arena_check ctx env (b : block) =
           (fun (_, v) -> walk_expr env ~sink ~capture v)
           fields
     | Await inner | Ref_mut inner -> walk_expr env ~sink ~capture inner
+    | Go_spawn (_, call) -> walk_expr env ~sink ~capture call
     | Opt_chain (recv, _, template) ->
         walk_expr env ~sink:false ~capture recv;
         walk_expr env ~sink:false ~capture template
@@ -22324,7 +22348,7 @@ and arena_check ctx env (b : block) =
     | Return (Some e) ->
         walk_expr env ~sink:false ~capture e;
         env
-    | Return None | Break | Continue | Handle_fails _ | Defer _ | Using_stmt _ -> env
+    | Return None | Break | Continue | Handle_fails _ | Defer _ | Using_stmt _ | Select_stmt _ -> env
     | Expr_stmt e ->
         walk_expr env ~sink:false ~capture e;
         env
@@ -22535,7 +22559,7 @@ and check_inline_refcell_borrows ctx env (expressions : expr list) =
     | Opt_chain (recv, _, template) ->
         let after_recv = scan_expr states recv in
         uniq_states (after_recv @ scan_expr after_recv template)
-    | Unsafe_expr _ | Closure _ -> states
+    | Unsafe_expr _ | Closure _ | Go_spawn _ -> states
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> states
   and scan_list states expressions =
@@ -22579,6 +22603,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
   match s.sdesc with
   | Defer _ ->
       err s.sspan "defer survived desugar (internal error)"
+  | Select_stmt _ ->
+      err s.sspan
+        "select survived the async transform (internal error)"
   | Using_stmt _ ->
       (* [using] is consumed by monomorphization (extension
          calls already rewritten to plain calls); the
@@ -24997,6 +25024,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
       | Some_ctor e' -> walk_expr e'
       | Ok_ctor e' -> walk_expr e'
       | Err_ctor e' -> walk_expr e'
+      | Go_spawn (_, call) -> walk_expr call
       | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
       | Ident _ | None_ctor -> ()
     and walk_block_ty (b : block) : ty option =
@@ -25096,7 +25124,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
           (match b.tail with Some t -> walk_expr t | None -> ());
           tenv := saved_tenv;
           records := saved_records
-      | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ -> ()
+      | Break | Continue | Handle_fails _ | Using_stmt _ | Defer _ | Select_stmt _ -> ()
     in
     List.iter walk_stmt body.stmts;
     (match body.tail with

@@ -101,6 +101,26 @@ and walk_stmt w shadow (s : stmt) : string list =
   | Defer e ->
       walk_expr w shadow e;
       shadow
+  | Select_stmt arms ->
+      List.iter
+        (fun arm ->
+           let binders =
+             match arm.skind with
+             | Sel_recv (ch, names) ->
+                 walk_expr w shadow ch;
+                 List.filter (fun n -> n <> "_" && n <> "") names
+             | Sel_send (ch, v) ->
+                 walk_expr w shadow ch;
+                 walk_expr w shadow v;
+                 []
+             | Sel_default -> []
+             | Sel_timeout e ->
+                 walk_expr w shadow e;
+                 []
+           in
+           walk_block w (binders @ shadow) arm.selbody)
+        arms;
+      shadow
   | Handle_fails _ | Using_stmt _ ->
       (* Not modelled by the referee walker: stay silent
          for this macro rather than firing on a guess. *)
@@ -171,6 +191,7 @@ and walk_expr w shadow (e : expr) =
   | Opt_chain (recv, _, template) ->
       walk_expr w shadow recv;
       walk_expr w shadow template
+  | Go_spawn (_, e) -> walk_expr w shadow e
   | Unsafe_expr b -> walk_block w shadow b
   | Nullish (l, r) ->
       walk_expr w shadow l;

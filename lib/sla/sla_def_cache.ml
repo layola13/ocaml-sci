@@ -2617,6 +2617,7 @@ let collect_ref_names prog changed_body changed_sig_tys =
     | Sla_ast.Nullish (a, b) ->
         walk_expr a;
         walk_expr b
+    | Sla_ast.Go_spawn (_, call) -> walk_expr call
     | Sla_ast.Unsafe_expr b -> walk_block b
     | Sla_ast.Closure (params, body) ->
         List.iter
@@ -2659,6 +2660,20 @@ let collect_ref_names prog changed_body changed_sig_tys =
         add n;
         walk_expr recv;
         walk_block b
+    | Sla_ast.Select_stmt arms ->
+        List.iter
+          (fun (a : Sla_ast.select_arm) ->
+             (match a.Sla_ast.skind with
+              | Sla_ast.Sel_recv (ch, names) ->
+                  walk_expr ch;
+                  List.iter add names
+              | Sla_ast.Sel_send (ch, v) ->
+                  walk_expr ch;
+                  walk_expr v
+              | Sla_ast.Sel_default -> ()
+              | Sla_ast.Sel_timeout e -> walk_expr e);
+             walk_block a.Sla_ast.selbody)
+          arms
   in
   (match changed_body with
    | Some body -> walk_block body

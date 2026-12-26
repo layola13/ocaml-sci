@@ -26,23 +26,18 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 28 (* dyn payload drop (2026-12-26):
-   __BtDyn_ fat-pointer release now calls the generated
-   per-trait drop fn so the inner Rc<Concrete> payload is
-   released instead of leaked, changing emitted SA shape;
-   epoch 27 was face1 parser, epoch 26 was face6 zig stdlib
-   copy, epoch 25 was face8
-   cap/extern; epoch 24 was face7 decl-target materialization
-   (2026-12-26, rebased over face5): [@target-begin] blocks
-   now reduce to the native variant (wasm32 for build-wasm)
-   before parsing, in root and disk imports; accept/reject
-   surface and emitted SA change for marker files, and
-   defcache textual/splice routes refuse marker graphs, so
-   older entries must not false-hit; epoch 23 was face5
-   zig-copy (@check_hook J-5 + @derive spellings); epoch 22
-   was the C14c double-free fix:
-   Vec assignment clears the destination buffer word after
-   the overwrite release so [vec_copy_into] does not free
+let cache_epoch = 29 (* zig-copy face4 async/go/Chan/select
+   (2026-12-26): go/supervised spawn, blocking Chan<T>,
+   select, tuple types/destructuring and the frontend
+   go/Chan runtime change accept/reject surface and
+   emitted SA shape; epoch 28 was dyn payload drop
+   (__BtDyn_ fat-pointer release calls the per-trait drop
+   fn); epoch 27 was face1 parser, epoch 26 was face6 zig
+   stdlib copy, epoch 25 was face8 cap/extern; epoch 24
+   was face7 decl-target materialization; epoch 23 was
+   face5 zig-copy (@check_hook J-5 + @derive spellings);
+   epoch 22 was the C14c double-free fix: Vec assignment
+   clears the destination buffer word after the overwrite release so [vec_copy_into] does not free
    the old root a second time; epoch 21 was cold30: copy_aggregate
    pre-decides to the registered deepcopy helper instead of
    expand-and-rollback, changing emitted SA shape (temporary

@@ -65,7 +65,33 @@
    [Rc<dyn Trait>]/[Box<dyn Trait>]/[&dyn Trait] dispatch
    over a generated fat pointer; [thread::spawn(^|| ...)]
    on a real OS thread (sa_thr_create) with
-   [Arc<Mutex<T>>] lock guards.  Subset (loud errors
+   [Arc<Mutex<T>>] lock guards.
+   - face4 go/Chan/select (original goroutine syntax):
+     [go f(args)] / [go supervised f(args)] spawn a sync
+     fn on a real OS thread (the BT [sa_thr_create]
+     intrinsic) and yield a [u64] task handle joined by
+     [sa_task_join(h)]; spawning an [async fn] is rejected
+     (original R1).  [Chan<T>] is a blocking channel over
+     a generated state block (mutex + 64-slot ring of
+     16-byte payload words, cap 0 = rendezvous): [send]
+     blocks while full, [recv] blocks while empty and
+     reports [(value, closed)] once closed and drained,
+     send-on-closed traps 1 and close-of-closed traps 4
+     (original trap codes).  [select] tries arms in
+     written order (recv ready = value or closed, send
+     ready = room / waiting receiver), then [default],
+     then [timeout(ns)]; with neither it blocks.  Inside
+     an [async fn] only the non-blocking select-with-
+     default form is legal (original R2).  [monitor(h)]
+     yields a [Chan<(u64, i32)>] delivering [(h, 0)] on
+     exit; [sched_block_on_timeout(fut, ms)] block-on
+     polls; [done_new/done_signal/is_done] is the ctx
+     done-channel shape.  The backend [sa_chan_*] /
+     [sa_task_spawn] synchronous model cannot express
+     blocking rendezvous, so the frontend owns this
+     runtime; supervised trap readback
+     ([sa_task_trap_info] code/message, join status 100)
+     is not modelled yet and stays loud.  Subset (loud errors
    outside it): future element types are
    integer/bool/void (plus the join2 pair / select2 either
    results); async parameters and locals that live across an
@@ -134,7 +160,23 @@ let guard_struct_name elem =
   | Prim p -> "__BtGuard_" ^ Sa_types.prim_type_name p
   | _ -> "__BtGuard_other"
 
+(* face4: generated pair structs for tuple types
+   [(A, B)] (fields ["0"]/["1"]); registered by
+   [rewrite_ty], reset per program transform. *)
+let pair_structs : (string * (string * ty) list) list ref = ref []
+
+let pair_struct_name a b =
+  "__SlaPair2_" ^ ty_mangle a ^ "_" ^ ty_mangle b
+
 let rec rewrite_ty = function
+  | Generic_ty ("Chan", [ _elem ]) -> Prim Sa_types.U64
+  | Generic_ty ("__SlaTuple", [ a; b ]) ->
+      let a' = rewrite_ty a and b' = rewrite_ty b in
+      let name = pair_struct_name a' b' in
+      if not (List.mem_assoc name !pair_structs) then
+        pair_structs :=
+          (name, [ ("0", a'); ("1", b') ]) :: !pair_structs;
+      Struct_ty name
   | Future_ty elem -> check_elem dummy elem; fut_struct_ty
   | Task_ty elem -> check_elem dummy elem; task_struct_ty
   | Vec_ty elem -> Vec_ty (rewrite_ty elem)
@@ -175,6 +217,9 @@ type vty =
   | VMutex of ty (* BT: Mutex<elem> *)
   | VGuard of ty (* BT: Mutex guard *)
   | VJoin (* BT: thread JoinHandle *)
+  | VChan of ty (* face4: Chan<payload> handle *)
+  | VChanRecv of ty (* face4: (payload, closed) pair *)
+  | VGoHandle (* face4: go task handle *)
   | VOther of ty
 
 let vty_of_ty = function
@@ -193,6 +238,11 @@ let vty_of_ty = function
   | Struct_ty name when is_dyn_struct (Struct_ty name) ->
       VDyn (dyn_trait_of (Struct_ty name))
   | Ref_ty elem when is_dyn_struct elem -> VDyn (dyn_trait_of elem)
+  | Generic_ty ("Chan", [ elem ]) -> VChan elem
+  | Generic_ty ("__SlaTuple", [ a; b ]) ->
+      VOther
+        (Struct_ty
+           (pair_struct_name (rewrite_ty a) (rewrite_ty b)))
   | Generic_ty ("Mutex", [ elem ]) -> VMutex elem
   | Struct_ty name
     when String.length name > 10
@@ -230,6 +280,10 @@ let ty_of_vty = function
   | VMutex elem -> Struct_ty (mutex_struct_name elem)
   | VGuard elem -> Struct_ty (guard_struct_name elem)
   | VJoin -> i64_ty
+  | VChan _ -> Prim Sa_types.U64
+  | VChanRecv elem ->
+      Struct_ty ("__SlaChanRecv_" ^ ty_mangle (rewrite_ty elem))
+  | VGoHandle -> Prim Sa_types.U64
   | VOther ty -> ty
 
 (* Cast an i64 slot/value to [ty] (bool is 0/1 in slots). *)
@@ -307,12 +361,266 @@ type ctx = {
   mutable bt_mutex_elems : ty list;
   mutable bt_mutex_hint : ty option;
   mutable bt_dyn_used : string list;
+  (* face4 go/Chan/select *)
+  fn_sigs : (string, param list * ty * bool * bool) Hashtbl.t;
+  mutable chan_payloads : ty list;
+  mutable chan_hint : ty option;
+  mutable go_chan_used : bool;
 }
 
 let fresh ctx prefix =
   let n = ctx.fresh in
   ctx.fresh <- n + 1;
   Printf.sprintf "__ba_%s%d" prefix n
+
+(* ---- face4 go/Chan/select helpers ---- *)
+
+let chan_slot_name elem =
+  "__SlaChanSlot_" ^ ty_mangle (rewrite_ty elem)
+
+let chan_recv_name elem =
+  "__SlaChanRecv_" ^ ty_mangle (rewrite_ty elem)
+
+(* Payload word size: the runtime slot is 16 bytes (the
+   original fixed slot).  [None] = outside the subset. *)
+let rec chan_payload_size ctx span ty =
+  match ty with
+  | Prim Sa_types.Ptr -> 16 (* String: ptr + len *)
+  | Prim _ -> 8
+  | Raw_ptr -> 8
+  | Generic_ty ("Chan", [ _ ]) -> 8
+  | Box_ty _ | Rc_ty _ | Refcell_ty _ -> 8
+  | Generic_ty ("__SlaTuple", [ a; b ]) ->
+      chan_payload_size ctx span a + chan_payload_size ctx span b
+  | Struct_ty name -> (
+      match Hashtbl.find_opt ctx.structs name with
+      | Some fields ->
+          List.fold_left
+            (fun acc (_, fty) -> acc + chan_payload_size ctx span fty)
+            0 fields
+      | None ->
+          err span
+            (Printf.sprintf
+               "Chan payload struct %s is not declared" name))
+  | _ ->
+      err span
+        "Chan payload type is not in the go/Chan subset \
+         (scalar/bool/String/Chan/handle, a struct of \
+         those totalling at most 16 bytes, or a pair)"
+
+let register_chan_payload ctx span elem =
+  let size = chan_payload_size ctx span elem in
+  if size > 16 then
+    err span
+      "Chan payload exceeds the 16-byte runtime slot in \
+       the go/Chan subset";
+  ctx.go_chan_used <- true;
+  if not (List.mem elem ctx.chan_payloads) then
+    ctx.chan_payloads <- elem :: ctx.chan_payloads;
+  size
+
+let rec chan_zero_expr ctx span ty =
+  match ty with
+  | Prim Sa_types.I1 -> bool_lit ~span false
+  | Prim Sa_types.Ptr ->
+      expr ~span (Call ("format", [ expr ~span (String_lit "") ]))
+  | Prim Sa_types.F64 | Prim Sa_types.F32 ->
+      expr ~span (Float_lit 0.0)
+  | Prim _ -> int_lit ~span 0
+  | Raw_ptr -> expr ~span (Cast (int_lit ~span 0, Raw_ptr))
+  | Generic_ty ("Chan", [ _ ]) -> int_lit ~span 0
+  | Box_ty _ | Rc_ty _ | Refcell_ty _ ->
+      expr ~span (Cast (int_lit ~span 0, rewrite_ty ty))
+  | Generic_ty ("__SlaTuple", [ a; b ]) ->
+      expr ~span
+        (Struct_lit
+           ( pair_struct_name (rewrite_ty a) (rewrite_ty b),
+             [ ("0", chan_zero_expr ctx span a);
+               ("1", chan_zero_expr ctx span b) ],
+             None ))
+  | Struct_ty name -> (
+      match Hashtbl.find_opt ctx.structs name with
+      | Some fields ->
+          expr ~span
+            (Struct_lit
+               ( name,
+                 List.map
+                   (fun (fname, fty) ->
+                      (fname, chan_zero_expr ctx span fty))
+                   fields,
+                 None ))
+      | None -> int_lit ~span 0)
+  | _ -> int_lit ~span 0
+
+(* Pack a payload value into two runtime words through a
+   generated slot struct (16-byte copy); [pre] binds the
+   slot and the words, the slot value is forgotten so its
+   drop cannot release the transferred payload. *)
+let chan_pack ctx span elem value' =
+  ignore (register_chan_payload ctx span elem);
+  let value' =
+    match (elem, value'.edesc) with
+    | Generic_ty ("__SlaTuple", [ a; b ]), Array_lit [ x; y ] ->
+        expr ~span
+          (Struct_lit
+             ( pair_struct_name (rewrite_ty a) (rewrite_ty b),
+               [ ("0", x); ("1", y) ], None ))
+    | _ -> value'
+  in
+  let w0 = fresh ctx "chanw0" in
+  let w1 = fresh ctx "chanw1" in
+  let let_word name e =
+    stmt ~span (Let (name, Some (Prim Sa_types.U64), e))
+  in
+  match elem with
+  | Prim Sa_types.Ptr ->
+      (* String: ptr + len words; forget the binding so
+         ownership transfers to the receiver. *)
+      let tmp = fresh ctx "chanstr" in
+      let pre =
+        [ stmt ~span
+            (Let (tmp, Some (Prim Sa_types.Ptr), value'));
+          let_word w0
+            (expr ~span
+               (Unsafe_expr
+                  { stmts = [];
+                    tail =
+                      Some
+                        (expr ~span
+                           (Cast
+                              ( expr ~span
+                                  (Call
+                                     ("STR_PTR", [ ident ~span tmp ])),
+                                Prim Sa_types.U64 ))) } ));
+          let_word w1
+            (expr ~span
+               (Cast
+                  ( expr ~span (Call ("len", [ ident ~span tmp ])),
+                    Prim Sa_types.U64 )));
+          stmt ~span
+            (Expr_stmt
+               (expr ~span
+                  (Assoc_call ("mem", "forget", [ ident ~span tmp ])))) ]
+      in
+      (pre, ident ~span w0, ident ~span w1)
+  | Prim (Sa_types.F64 | Sa_types.F32) | Struct_ty _
+  | Generic_ty ("__SlaTuple", _) ->
+      (* Aggregate/float: stage through a generated slot
+         struct { pad, v } and read the two payload words
+         at pad+8 / pad+16 (16-byte slot copy). *)
+      let slot = fresh ctx "chanslot" in
+      let slot_ty = Struct_ty (chan_slot_name elem) in
+      let read_word name off =
+        let_word name
+          (expr ~span
+             (Unsafe_expr
+                { stmts = [];
+                  tail =
+                    Some
+                      (expr ~span
+                         (Call
+                            ( "PTR_READ_U64",
+                              [ expr ~span
+                                  (Call
+                                     ( "PTR_BYTE_ADD",
+                                       [ expr ~span
+                                           (Ref
+                                              (expr ~span
+                                                 (Field
+                                                    ( ident ~span slot,
+                                                      "pad" ))));
+                                         int_lit ~span off ] )) ]
+                            ))) } ))
+      in
+      let pre =
+        [ stmt ~span
+            (Let
+               ( slot, Some slot_ty,
+                 expr ~span
+                   (Struct_lit
+                      ( chan_slot_name elem,
+                        [ ("pad", int_lit ~span 0); ("v", value') ],
+                        None )) ));
+          read_word w0 8;
+          read_word w1 16;
+          stmt ~span
+            (Expr_stmt
+               (expr ~span
+                  (Assoc_call
+                     ("mem", "forget", [ ident ~span slot ])))) ]
+      in
+      (pre, ident ~span w0, ident ~span w1)
+  | _ ->
+      (* Scalar/handle word. *)
+      let pre =
+        [ let_word w0
+            (expr ~span
+               (Cast
+                  (to_i64 span elem value', Prim Sa_types.U64)));
+          let_word w1 (int_lit ~span 0) ]
+      in
+      (pre, ident ~span w0, ident ~span w1)
+
+(* Unpack two runtime words (expressions) into a payload
+   value; [pre] binds the result. *)
+let chan_unpack ctx span elem w0 w1 =
+  ignore (register_chan_payload ctx span elem);
+  match elem with
+  | Prim _ when elem <> Prim Sa_types.Ptr
+                && elem <> Prim Sa_types.F64
+                && elem <> Prim Sa_types.F32 ->
+      ([], of_i64 span elem (expr ~span (Cast (w0, i64_ty))))
+  | Raw_ptr | Generic_ty ("Chan", [ _ ]) | Box_ty _ | Rc_ty _
+  | Refcell_ty _ ->
+      ([], expr ~span (Cast (w0, rewrite_ty elem)))
+  | _ ->
+      let slot = fresh ctx "chanslot" in
+      let res = fresh ctx "chanval" in
+      let slot_ty = Struct_ty (chan_slot_name elem) in
+      let write_word off w =
+        stmt ~span
+          (Expr_stmt
+             (expr ~span
+                (Call
+                   ( "PTR_WRITE_U64",
+                     [ expr ~span
+                         (Call
+                            ( "PTR_BYTE_ADD",
+                              [ expr ~span
+                                  (Ref
+                                     (expr ~span
+                                        (Field
+                                           (ident ~span slot, "pad"))));
+                                int_lit ~span off ] ));
+                       w ] ))))
+      in
+      let pre =
+        [ stmt ~span
+            (Let
+               ( slot, Some slot_ty,
+                 expr ~span
+                   (Struct_lit
+                      ( chan_slot_name elem,
+                        [ ("pad", int_lit ~span 0);
+                          ("v", chan_zero_expr ctx span elem) ],
+                        None )) ));
+          stmt ~span
+            (Expr_stmt
+               (expr ~span
+                  (Unsafe_expr
+                     { stmts = [ write_word 8 w0; write_word 16 w1 ];
+                       tail = None })));
+          stmt ~span
+            (Let
+               ( res, Some (rewrite_ty elem),
+                 expr ~span (Field (ident ~span slot, "v")) ));
+          stmt ~span
+            (Expr_stmt
+               (expr ~span
+                  (Assoc_call
+                     ("mem", "forget", [ ident ~span slot ])))) ]
+      in
+      (pre, ident ~span res)
 
 (* Binding location inside an async state machine. *)
 type loc =
@@ -548,8 +856,172 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
         | Struct_ty "__SlaPair" -> VPair
         | Struct_ty "__SlaEither" -> VEither
         | ty -> VScalar ty))
+  | Go_spawn (supervised, call) ->
+      rw_go_spawn ctx mode env span supervised call
   | Call (name, args) -> (
       let user_defined = Hashtbl.mem ctx.fns name in
+      match (name, args) with
+      | ("monitor", [ h ]) when not user_defined ->
+          let (pre, h', hv) = rw h in
+          (match hv with
+           | VGoHandle -> ()
+           | _ ->
+               err span
+                 "monitor takes a go task handle in the \
+                  go/Chan subset");
+          ctx.go_chan_used <- true;
+          let elem =
+            Generic_ty
+              ("__SlaTuple", [ Prim Sa_types.U64; Prim Sa_types.I32 ])
+          in
+          ignore (register_chan_payload ctx span elem);
+          let chname = fresh ctx "monchan" in
+          let spawn_call =
+            expr ~span
+              (Call
+                 ( "__sla_monitor_worker",
+                   [ h'; ident ~span chname ] ))
+          in
+          let (pre2, _handle, _) =
+            rw_go_spawn ctx mode env span false spawn_call
+          in
+          ( pre
+            @ [ stmt ~span
+                  (Let
+                     ( chname, Some (Prim Sa_types.U64),
+                       expr ~span
+                         (Call
+                            ( "__sla_chan_make",
+                              [ int_lit ~span 1 ] )) )) ]
+            @ pre2,
+            ident ~span chname, VChan elem )
+      | ("monitor", _) when not user_defined ->
+          err span "monitor takes one go task handle"
+      | ("sched_block_on_timeout", [ fut; ms ]) when not user_defined ->
+          let (pre, fut', fv) = rw fut in
+          let elem = elem_of_vty span fv in
+          let (pre2, ms', _) = rw ms in
+          ctx.go_chan_used <- true;
+          let fname = fresh ctx "f" in
+          let deadline = fresh ctx "deadline" in
+          let poll_call =
+            expr ~span
+              (Call
+                 ("__sla_fut_poll", [ expr ~span (Borrow (ident ~span fname)) ]))
+          in
+          let pre =
+            pre @ pre2
+            @ [ stmt ~span (Let (fname, Some fut_struct_ty, fut'));
+                stmt ~span
+                  (Let
+                     ( deadline, Some i64_ty,
+                       expr ~span
+                         (Binary
+                            ( Add,
+                              expr ~span
+                                (Cast
+                                   ( expr ~span
+                                       (Call
+                                          ("sa_time_instant_ns", [])),
+                                     i64_ty )),
+                              expr ~span
+                                (Binary
+                                   ( Mul,
+                                     expr ~span (Cast (ms', i64_ty)),
+                                     int_lit ~span 1000000 )) )) ));
+                stmt ~span
+                  (While
+                     ( expr ~span (Unary (Not, poll_call)),
+                       { stmts =
+                           [ stmt ~span
+                               (Expr_stmt
+                                  (expr ~span
+                                     (If_expr
+                                        ( expr ~span
+                                            (Binary
+                                               ( Gt,
+                                                 expr ~span
+                                                   (Cast
+                                                      ( expr ~span
+                                                          (Call
+                                                             ( "sa_time_instant_ns",
+                                                               [] )),
+                                                        i64_ty )),
+                                                 ident ~span deadline )),
+                                          { stmts =
+                                              [ stmt ~span
+                                                  (Expr_stmt
+                                                     (expr ~span
+                                                        (Call
+                                                           ( "panic",
+                                                             [ int_lit
+                                                                 ~span
+                                                                 9405 ] )))) ];
+                                            tail = None },
+                                          None ))));
+                             stmt ~span
+                               (Expr_stmt
+                                  (expr ~span
+                                     (Call
+                                        ( "sa_task_sleep_ns",
+                                          [ int_lit ~span 100000 ] )))) ];
+                         tail = None } )) ]
+          in
+          ( pre, extract span elem (ident ~span fname),
+            (match elem with
+             | Struct_ty "__SlaPair" -> VPair
+             | Struct_ty "__SlaEither" -> VEither
+             | ty -> VScalar ty) )
+      | ("sched_block_on_timeout", _) when not user_defined ->
+          err span
+            "sched_block_on_timeout takes a future and a \
+             millisecond budget"
+      | ("done_new", []) when not user_defined ->
+          ctx.go_chan_used <- true;
+          ignore
+            (register_chan_payload ctx span (Prim Sa_types.U64));
+          ( [],
+            expr ~span
+              (Call ("__sla_chan_make", [ int_lit ~span 1 ])),
+            VChan (Prim Sa_types.U64) )
+      | ("done_signal", [ ch ]) when not user_defined ->
+          let (pre, ch', cv) = rw ch in
+          (match cv with
+           | VChan _ -> ()
+           | _ -> err span "done_signal takes a done channel");
+          ctx.go_chan_used <- true;
+          ( pre,
+            expr ~span (Call ("__sla_chan_close_quiet", [ ch' ])),
+            VScalar (Prim Sa_types.Void) )
+      | ("is_done", [ ch ]) when not user_defined ->
+          let (pre, ch', cv) = rw ch in
+          (match cv with
+           | VChan _ -> ()
+           | _ -> err span "is_done takes a done channel");
+          ctx.go_chan_used <- true;
+          ( pre,
+            expr ~span
+              (Field
+                 ( expr ~span (Call ("__sla_chan_try_recv", [ ch' ])),
+                   "ready" )),
+            VScalar bool_ty )
+      | ("sa_task_join", [ h ]) ->
+          let (pre, h', hv) = rw h in
+          (match hv with
+           | VGoHandle ->
+               ctx.go_chan_used <- true;
+               ( pre,
+                 expr ~span (Call ("__sla_go_join", [ h' ])),
+                 VScalar (Prim Sa_types.I32) )
+           | _ ->
+               ( pre,
+                 expr ~span (Call ("sa_task_join", [ h' ])),
+                 VScalar (Prim Sa_types.I32) ))
+      | ("sa_task_trap_info", _) ->
+          err span
+            "sa_task_trap_info (supervised trap readback) \
+             is not in the go/Chan subset yet"
+      | _ -> (
       match (name, args) with
       | ("delay_ms", [ ms ]) when not user_defined ->
           (* BE timer future: deadline stamped at
@@ -721,7 +1193,7 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
             | Some info -> info.sync_ret
             | None -> VOther i64_ty
           in
-          (pre, expr ~span (Call (name, args')), v))
+          (pre, expr ~span (Call (name, args')), v)))
   | Method_call (recv, mname, args) -> (
       let (pre, recv', rv) = rw recv in
       let (pre2, args', _) = rw_list args in
@@ -760,6 +1232,89 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
             vty_of_ty ret )
       | _ -> (
           match (rv, mname) with
+          | (VChan elem, "send") -> (
+              match args' with
+              | [ v' ] ->
+                  (match mode with
+                   | Async _ ->
+                       err span
+                         "blocking ch.send inside an async fn \
+                          is not in the go/Chan subset (original \
+                          R2: use select with default)"
+                   | Sync -> ());
+                  let (pack_pre, w0, w1) =
+                    chan_pack ctx span elem v'
+                  in
+                  ( pre @ pre2 @ pack_pre,
+                    expr ~span
+                      (Call
+                         ("__sla_chan_send_words", [ recv'; w0; w1 ])),
+                    VScalar (Prim Sa_types.Void) )
+              | _ -> err span "ch.send takes one argument")
+          | (VChan elem, "recv") -> (
+              match args' with
+              | [] ->
+                  (match mode with
+                   | Async _ ->
+                       err span
+                         "blocking ch.recv inside an async fn \
+                          is not in the go/Chan subset (original \
+                          R2: use select with default)"
+                   | Sync -> ());
+                  ignore (register_chan_payload ctx span elem);
+                  let words = fresh ctx "chanwords" in
+                  let (unpack_pre, value') =
+                    chan_unpack ctx span elem
+                      (expr ~span (Field (ident ~span words, "w0")))
+                      (expr ~span (Field (ident ~span words, "w1")))
+                  in
+                  ( pre @ pre2
+                    @ [ stmt ~span
+                          (Let
+                             ( words,
+                               Some (Struct_ty "__SlaChanWords"),
+                               expr ~span
+                                 (Call
+                                    ( "__sla_chan_recv_words",
+                                      [ recv' ] )) )) ]
+                    @ unpack_pre,
+                    expr ~span
+                      (Struct_lit
+                         ( chan_recv_name elem,
+                           [ ("0", value');
+                             ( "1",
+                               expr ~span
+                                 (Field (ident ~span words, "closed")) )
+                           ],
+                           None )),
+                    VChanRecv elem )
+              | _ -> err span "ch.recv takes no arguments")
+          | (VChan _, "close") ->
+              ctx.go_chan_used <- true;
+              ( pre @ pre2,
+                expr ~span (Call ("__sla_chan_close", [ recv' ])),
+                VScalar (Prim Sa_types.Void) )
+          | (VChan _, "destroy") ->
+              ctx.go_chan_used <- true;
+              ( pre @ pre2,
+                expr ~span (Call ("__sla_chan_destroy", [ recv' ])),
+                VScalar (Prim Sa_types.Void) )
+          | (VChan _, "len") ->
+              ctx.go_chan_used <- true;
+              ( pre @ pre2,
+                expr ~span (Call ("__sla_chan_len", [ recv' ])),
+                VScalar (Prim Sa_types.U64) )
+          | (VChan _, "cap") ->
+              ctx.go_chan_used <- true;
+              ( pre @ pre2,
+                expr ~span (Call ("__sla_chan_cap", [ recv' ])),
+                VScalar (Prim Sa_types.U64) )
+          | (VChan _, _) ->
+              err span
+                (Printf.sprintf
+                   "Chan has no method '%s' in the go/Chan \
+                    subset (send/recv/close/destroy/len/cap)"
+                   mname)
           | (VMutex elem, "lock") ->
               (* BT: lock + guard value; unlock is emitted at
                  the guard binding's block exit / return. *)
@@ -895,6 +1450,34 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       let (pre, v', vv) = rw v in
       (pre, expr ~span (Array_repeat (v', n)),
        VOther (Array_ty (ty_of_vty vv, n)))
+  | Index (a, ({ edesc = Int_lit (lexeme, _); _ } as i))
+    when lexeme = "0" || lexeme = "1" -> (
+      let (pre, a', av) = rw a in
+      match av with
+      | VChanRecv elem ->
+          ( pre,
+            expr ~span (Field (a', lexeme)),
+            if lexeme = "0" then vty_of_ty elem
+            else VScalar bool_ty )
+      | VOther (Struct_ty tname)
+        when List.mem_assoc tname !pair_structs ->
+          let v =
+            match
+              List.assoc_opt lexeme (List.assoc tname !pair_structs)
+            with
+            | Some ty -> vty_of_ty ty
+            | None -> VOther i64_ty
+          in
+          (pre, expr ~span (Field (a', lexeme)), v)
+      | _ ->
+          let (pre2, i', _) = rw i in
+          ( pre @ pre2,
+            expr ~span (Index (a', i')),
+            (match av with
+             | VVecFut elem -> VFut elem
+             | VOther (Vec_ty elem) -> vty_of_ty elem
+             | VOther (Array_ty (elem, _)) -> vty_of_ty elem
+             | _ -> VOther i64_ty) ))
   | Index (a, i) ->
       let (pre, a', av) = rw a in
       let (pre2, i', _) = rw i in
@@ -1477,6 +2060,28 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             expr ~span (Assoc_call (tname, "new", [ a' ])),
             VOther (Rc_ty (kind, rewrite_ty (ty_of_vty av))) )
       | _ -> err span (tname ^ "::new takes one argument"))
+  | ("Chan", "new") -> (
+      match args with
+      | [ cap ] ->
+          let elem =
+            match ctx.chan_hint with
+            | Some elem -> elem
+            | None ->
+                err span
+                  "cannot infer the Chan element type of \
+                   Chan::new (annotate the binding, e.g. \
+                   let ch: Chan<u64> = Chan::new(1);)"
+          in
+          ignore (register_chan_payload ctx span elem);
+          let (pre, cap', _) = rw cap in
+          ( pre,
+            expr ~span
+              (Call
+                 ( "__sla_chan_make",
+                   [ expr ~span
+                       (Cast (cap', Prim Sa_types.U64)) ] )),
+            VChan elem )
+      | _ -> err span "Chan::new takes one capacity argument")
   | ("Mutex", "new") -> (
       match args with
       | [ a ] ->
@@ -1678,6 +2283,505 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
       let (pre, args', _) = rw_args () in
       (pre, expr ~span (Assoc_call (tname, member, args')), VOther i64_ty)
 
+and rw_go_spawn ctx mode env span supervised call =
+  (match mode with
+   | Async _ ->
+       err span
+         "go spawn inside an async fn is not in the \\
+          go/Chan subset"
+   | Sync -> ());
+  ctx.go_chan_used <- true;
+  let (name, args) =
+    match call.edesc with
+    | Call (name, args) -> (name, args)
+    | Apply _ ->
+        err span
+          "go spawn through a function value is not in the \\
+           go/Chan subset yet"
+    | Method_call _ ->
+        err span
+          "go spawn of a method call is not in the go/Chan \\
+           subset yet"
+    | _ -> err span "go operand is not a call expression"
+  in
+  let (params, _ret, is_async, is_extern) =
+    if name = "__sla_monitor_worker" then
+      ( [ { pname = "h"; pty = Prim Sa_types.U64;
+            pborrow = false; pref = false };
+          { pname = "ch"; pty = Prim Sa_types.U64;
+            pborrow = false; pref = false } ],
+        Prim Sa_types.Void, false, false )
+    else
+      match Hashtbl.find_opt ctx.fn_sigs name with
+      | Some sig_ -> sig_
+      | None ->
+          err span
+            (Printf.sprintf
+               "go spawn target '%s' is not a declared \\
+                function in the go/Chan subset" name)
+  in
+  if is_async then
+    err span
+      "go spawn of an async fn is rejected (original R1: \\
+       drive it with sched_block_on_timeout inside a sync \\
+       goroutine entry)";
+  if is_extern then
+    err span "go spawn of an extern fn is not in the go/Chan subset";
+  if List.length params <> List.length args then
+    err span
+      (Printf.sprintf "go spawn of %s takes %d arguments" name
+         (List.length params));
+  List.iter
+    (fun (prm : param) ->
+       if prm.pborrow || prm.pref then
+         err span
+           "go spawn target takes a borrowed parameter \
+            (GoNonWordParam)")
+    params;
+  List.iter
+    (fun a ->
+       match a.edesc with
+       | Borrow _ | Ref _ | Ref_mut _ ->
+           err span
+             "go spawn argument is a borrow crossing the \\
+              goroutine boundary (GoNonWordParam)"
+       | _ -> ())
+    args;
+  let (pre, args') =
+    List.fold_left
+      (fun (pre, acc) a ->
+         let (p, a', _) =
+           rw_expr ctx mode env ~allow_await:true a
+         in
+         (pre @ p, acc @ [ a' ]))
+      ([], []) args
+  in
+  let entry = fresh ctx "go_entry" in
+  let arg_struct = fresh ctx "GoArg" in
+  let arg_fields =
+    List.mapi
+      (fun i (prm : param) ->
+         (Printf.sprintf "a%d" i, rewrite_ty prm.pty))
+      params
+    @ [ ("task", Prim Sa_types.U64) ]
+  in
+  ctx.bt_decls <-
+    Struct
+      { sname = arg_struct; stparams = []; sopaque = false;
+        sfields = arg_fields;
+        sspan = span }
+    :: ctx.bt_decls;
+  let entry_stmts =
+    [ stmt ~span
+        (Let
+           ( "__go_packed",
+             Some (Rc_ty (Rc, Struct_ty arg_struct)),
+             expr ~span
+               (Cast
+                  ( ident ~span "__go_arg",
+                    Rc_ty (Rc, Struct_ty arg_struct) )) )) ]
+    @ List.mapi
+        (fun i (prm : param) ->
+           stmt ~span
+             (Let
+                ( prm.pname, Some (rewrite_ty prm.pty),
+                  expr ~span
+                    (Field
+                       ( ident ~span "__go_packed",
+                         Printf.sprintf "a%d" i )) )))
+        params
+    @ [ stmt ~span
+          (Expr_stmt
+             (expr ~span
+                (Call
+                   ( name,
+                     List.map
+                       (fun (prm : param) -> ident ~span prm.pname)
+                       params ))));
+        stmt ~span
+          (Expr_stmt
+             (expr ~span
+                (Call
+                   ( "__sla_go_done",
+                     [ expr ~span
+                         (Field (ident ~span "__go_packed", "task")) ]
+                   )))) ]
+  in
+  ctx.bt_decls <-
+    Func
+      { fname = entry; ftparams = [];
+        params =
+          [ { pname = "__go_arg"; pty = i64_ty; pborrow = false;
+              pref = false } ];
+        ret_ty = i64_ty; ret_borrow_origin = None;
+        body = { stmts = entry_stmts; tail = Some (int_lit ~span 0) };
+        is_extern = false; is_proto = false; is_variadic = false;
+        va_name = None; fcaps = None; ffails = None;
+        is_async = false; fpub = false; fno_mangle = false;
+        fspan = span }
+    :: ctx.bt_decls;
+  let task = fresh ctx "gotask" in
+  let packed = fresh ctx "gopacked" in
+  let thr = fresh ctx "gothr" in
+  let pre =
+    pre
+    @ [ stmt ~span
+          (Let
+             ( task, Some (Prim Sa_types.U64),
+               expr ~span
+                 (Call
+                    ( "__sla_go_task_new",
+                      [ int_lit ~span (if supervised then 1 else 0) ]
+                    )) ));
+        stmt ~span
+          (Let
+             ( packed, Some (Rc_ty (Rc, Struct_ty arg_struct)),
+               expr ~span
+                 (Assoc_call
+                    ( "Rc", "new",
+                      [ expr ~span
+                          (Struct_lit
+                             ( arg_struct,
+                               List.mapi
+                                 (fun i a' ->
+                                    (Printf.sprintf "a%d" i, a'))
+                                 args'
+                               @ [ ("task", ident ~span task) ],
+                               None )) ] )) ));
+        stmt ~span
+          (Let
+             ( thr, Some i64_ty,
+               expr ~span
+                 (Call
+                    ( "__bt_thr_spawn_" ^ entry,
+                      [ expr ~span
+                          (Cast
+                             ( expr ~span
+                                 (Assoc_call
+                                    ( "Rc", "into_raw",
+                                      [ ident ~span packed ] )),
+                               i64_ty )) ] )) ));
+        stmt ~span
+          (Expr_stmt
+             (expr ~span
+                (Call
+                   ( "__sla_go_task_set_thr",
+                     [ ident ~span task; ident ~span thr ] )))) ]
+  in
+  (pre, ident ~span task, VGoHandle)
+
+and rw_select ctx mode env span arms : stmt list =
+  ctx.go_chan_used <- true;
+  let defaults =
+    List.filter (fun a -> a.skind = Sel_default) arms
+  in
+  let timeouts =
+    List.filter_map
+      (fun a ->
+         match a.skind with Sel_timeout e -> Some e | _ -> None)
+      arms
+  in
+  if List.length defaults > 1 then
+    err span "select with more than one default arm";
+  if List.length timeouts > 1 then
+    err span "select with more than one timeout arm";
+  (match mode with
+   | Async _ ->
+       if defaults = [] then
+         err span
+           "blocking select inside an async fn is not in \\
+            the go/Chan subset (original R2: only select \\
+            with default is non-blocking)";
+       if timeouts <> [] then
+         err span
+           "select timeout inside an async fn is not in \\
+            the go/Chan subset"
+   | Sync -> ());
+  let chosen = fresh ctx "selchosen" in
+  let if_stmt cond stmts =
+    stmt ~span
+      (Expr_stmt
+         (expr ~span
+            (If_expr (cond, { stmts; tail = None }, None))))
+  in
+  let chosen_is n =
+    expr ~span (Binary (Eq, ident ~span chosen, int_lit ~span n))
+  in
+  (* Per-arm prepared state. *)
+  let arm_infos =
+    List.mapi
+      (fun i (arm : select_arm) ->
+         match arm.skind with
+         | Sel_recv (ch, names) ->
+             let (pre, ch', cv) =
+               rw_expr ctx mode env ~allow_await:false ch
+             in
+             let elem =
+               match cv with
+               | VChan elem -> elem
+               | _ ->
+                   err span
+                     "select recv case channel is not a \\
+                      Chan<T> in the go/Chan subset"
+             in
+             ignore (register_chan_payload ctx span elem);
+             let chname = fresh ctx "selchan" in
+             let valname = fresh ctx "selval" in
+             let closedname = fresh ctx "selclosed" in
+             let pre =
+               pre
+               @ [ stmt ~span
+                     (Let (chname, Some (Prim Sa_types.U64), ch'));
+                   stmt ~span
+                     (Let
+                        ( valname, Some (rewrite_ty elem),
+                          chan_zero_expr ctx span elem ));
+                   stmt ~span
+                     (Let
+                        ( closedname, Some bool_ty,
+                          bool_lit ~span false )) ]
+             in
+             (i, arm, Some elem, names, pre, chname, valname,
+              closedname, None)
+         | Sel_send (ch, value) ->
+             let (pre, ch', cv) =
+               rw_expr ctx mode env ~allow_await:false ch
+             in
+             let elem =
+               match cv with
+               | VChan elem -> elem
+               | _ ->
+                   err span
+                     "select send case channel is not a \\
+                      Chan<T> in the go/Chan subset"
+             in
+             let (pre2, value', _) =
+               rw_expr ctx mode env ~allow_await:false value
+             in
+             let (pack_pre, w0, w1) =
+               chan_pack ctx span elem value'
+             in
+             let chname = fresh ctx "selchan" in
+             let pre =
+               pre @ pre2
+               @ [ stmt ~span
+                     (Let (chname, Some (Prim Sa_types.U64), ch')) ]
+               @ pack_pre
+             in
+             (i, arm, Some elem, [], pre, chname, "", "",
+              Some (w0, w1))
+         | Sel_default | Sel_timeout _ ->
+             (i, arm, None, [], [], "", "", "", None))
+      arms
+  in
+  let pre =
+    List.concat_map (fun (_, _, _, _, pre, _, _, _, _) -> pre) arm_infos
+  in
+  let deadline_pre, deadline_name =
+    match timeouts with
+    | [ ns ] ->
+        let (pre, ns', _) =
+          rw_expr ctx mode env ~allow_await:false ns
+        in
+        let dname = fresh ctx "seldeadline" in
+        ( pre
+          @ [ stmt ~span
+                (Let
+                   ( dname, Some i64_ty,
+                     expr ~span
+                       (Binary
+                          ( Add,
+                            expr ~span
+                              (Cast
+                                 ( expr ~span
+                                     (Call ("sa_time_instant_ns", [])),
+                                   i64_ty )),
+                            expr ~span (Cast (ns', i64_ty)) )) )) ],
+          Some dname )
+    | _ -> ([], None)
+  in
+  let try_stmts =
+    List.concat_map
+      (fun (i, arm, elem, _names, _pre, chname, valname, closedname,
+            words) ->
+         match (arm.skind, elem) with
+         | Sel_recv _, Some elem ->
+             let words_name = fresh ctx "selwords" in
+             let (unpack_pre, value') =
+               chan_unpack ctx span elem
+                 (expr ~span (Field (ident ~span words_name, "w0")))
+                 (expr ~span (Field (ident ~span words_name, "w1")))
+             in
+             [ if_stmt (chosen_is (-3))
+                 [ stmt ~span
+                     (Let
+                        ( words_name,
+                          Some (Struct_ty "__SlaChanWords"),
+                          expr ~span
+                            (Call
+                               ( "__sla_chan_try_recv",
+                                 [ ident ~span chname ] )) ));
+                   if_stmt
+                     (expr ~span
+                        (Field (ident ~span words_name, "ready")))
+                     (unpack_pre
+                      @ [ stmt ~span
+                            (Place_assign
+                               (ident ~span valname, None, value'));
+                          stmt ~span
+                            (Place_assign
+                               ( ident ~span closedname, None,
+                                 expr ~span
+                                   (Field
+                                      ( ident ~span words_name,
+                                        "closed" )) ));
+                          stmt ~span
+                            (Place_assign
+                               ( ident ~span chosen, None,
+                                 int_lit ~span i )) ]) ] ]
+         | Sel_send _, Some _ -> (
+             match words with
+             | Some (w0, w1) ->
+                 [ if_stmt (chosen_is (-3))
+                     [ if_stmt
+                         (expr ~span
+                            (Binary
+                               ( Eq,
+                                 expr ~span
+                                   (Call
+                                      ( "__sla_chan_try_send",
+                                        [ ident ~span chname; w0; w1 ]
+                                      )),
+                                 int_lit ~span 1 )))
+                         [ stmt ~span
+                             (Place_assign
+                                ( ident ~span chosen, None,
+                                  int_lit ~span i )) ] ] ]
+             | None -> [])
+         | _ -> [])
+      arm_infos
+  in
+  let wait_stmts =
+    [ if_stmt (chosen_is (-3))
+        (match (defaults, deadline_name) with
+         | _ :: _, _ ->
+             [ stmt ~span
+                 (Place_assign
+                    (ident ~span chosen, None, int_lit ~span (-1))) ]
+         | [], Some dname ->
+             [ if_stmt
+                 (expr ~span
+                    (Binary
+                       ( Ge,
+                         expr ~span
+                           (Cast
+                              ( expr ~span
+                                  (Call ("sa_time_instant_ns", [])),
+                                i64_ty )),
+                         ident ~span dname )))
+                 [ stmt ~span
+                     (Place_assign
+                        ( ident ~span chosen, None,
+                          int_lit ~span (-2) )) ];
+               if_stmt (chosen_is (-3))
+                 [ stmt ~span
+                     (Expr_stmt
+                        (expr ~span
+                           (Call
+                              ( "sa_task_sleep_ns",
+                                [ int_lit ~span 100000 ] )))) ] ]
+         | [], None ->
+             [ stmt ~span
+                 (Expr_stmt
+                    (expr ~span
+                       (Call
+                          ( "sa_task_sleep_ns",
+                            [ int_lit ~span 100000 ] )))) ]) ]
+  in
+  let dispatch =
+    List.concat_map
+      (fun (i, arm, elem, names, _pre, chname, valname, closedname,
+            _words) ->
+         let (code, binder_stmts, binder_env) =
+           match (arm.skind, elem) with
+           | Sel_recv _, Some elem ->
+               let stmts =
+                 match names with
+                 | [ v ] when v <> "_" ->
+                     [ stmt ~span
+                         (Let (v, Some (rewrite_ty elem),
+                               ident ~span valname)) ]
+                 | [ v; c ] ->
+                     (if v = "_" then []
+                      else
+                        [ stmt ~span
+                            (Let (v, Some (rewrite_ty elem),
+                                  ident ~span valname)) ])
+                     @ (if c = "_" then []
+                        else
+                          [ stmt ~span
+                              (Let (c, Some bool_ty,
+                                    ident ~span closedname)) ])
+                 | _ -> []
+               in
+               let env' =
+                 (match names with
+                  | [ v ] when v <> "_" ->
+                      [ { bname = v; bvty = vty_of_ty elem;
+                          bloc = LPlain } ]
+                  | [ v; c ] ->
+                      (if v = "_" then []
+                       else
+                         [ { bname = v; bvty = vty_of_ty elem;
+                             bloc = LPlain } ])
+                      @ (if c = "_" then []
+                         else
+                           [ { bname = c;
+                               bvty = VScalar bool_ty;
+                               bloc = LPlain } ])
+                  | _ -> [])
+                 @ env
+               in
+               (i, stmts, env')
+           | Sel_default, _ -> (-1, [], env)
+           | Sel_timeout _, _ -> (-2, [], env)
+           | Sel_send _, _ ->
+               ( i,
+                 [ stmt ~span
+                     (Expr_stmt
+                        (expr ~span
+                           (Call
+                              ( "__sla_chan_rendezvous_ack",
+                                [ ident ~span chname ] )))) ],
+                 env )
+           | _ -> (i, [], env)
+         in
+         let body' = rw_block ctx mode binder_env arm.selbody in
+         [ if_stmt (chosen_is code)
+             (binder_stmts
+              @ [ stmt ~span (Block_stmt body') ]) ])
+      arm_infos
+  in
+  let arm_exits (a : select_arm) =
+    match List.rev a.selbody.stmts with
+    | { sdesc = Return _ | Break | Continue; _ } :: _ -> true
+    | _ -> false
+  in
+  let tail_guard =
+    if arms <> [] && List.for_all arm_exits arms then
+      [ stmt ~span
+          (Expr_stmt
+             (expr ~span (Call ("panic", [ int_lit ~span 9406 ])))) ]
+    else []
+  in
+  pre @ deadline_pre
+  @ [ stmt ~span (Let (chosen, Some i64_ty, int_lit ~span (-3)));
+      stmt ~span
+        (While
+           ( chosen_is (-3),
+             { stmts = try_stmts @ wait_stmts; tail = None } )) ]
+  @ dispatch @ tail_guard
+
 and rw_block ctx mode env (b : block) : block =
   match mode with
   | Async _ ->
@@ -1837,11 +2941,18 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                      | _ -> None
                    in
                    let saved_hint = ctx.bt_mutex_hint in
+                   let saved_chan_hint = ctx.chan_hint in
                    (match ann with
-                    | Some ty -> ctx.bt_mutex_hint <- find_mutex ty
+                    | Some ty ->
+                        ctx.bt_mutex_hint <- find_mutex ty;
+                        (match ty with
+                         | Generic_ty ("Chan", [ elem ]) ->
+                             ctx.chan_hint <- Some elem
+                         | _ -> ())
                     | None -> ());
                    let r = rw_expr ctx mode env ~allow_await init in
                    ctx.bt_mutex_hint <- saved_hint;
+                   ctx.chan_hint <- saved_chan_hint;
                    r
              in
              let bvty =
@@ -2286,6 +3397,9 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
          | Handle_fails kinds ->
              go env (stmt ~span (Handle_fails kinds) :: acc) rest
          | Using_stmt _ as sd -> go env (stmt ~span sd :: acc) rest
+         | Select_stmt arms ->
+             let stmts = rw_select ctx mode env span arms in
+             go env (List.rev_append stmts acc) rest
          | Defer _ ->
              err span
                "internal: defer was not desugared before the \
@@ -2297,6 +3411,13 @@ and rw_field ctx mode env ~allow_await span a fname =
   let (pre, a', av) = rw_expr ctx mode env ~allow_await a in
   let v =
     match (av, fname) with
+    | (VChanRecv elem, "0") -> vty_of_ty elem
+    | (VChanRecv _, "1") -> VScalar bool_ty
+    | (VOther (Struct_ty tname), ("0" | "1"))
+      when List.mem_assoc tname !pair_structs -> (
+        match List.assoc_opt fname (List.assoc tname !pair_structs) with
+        | Some ty -> vty_of_ty ty
+        | None -> VOther i64_ty)
     | (VPair, ("left" | "right")) -> VScalar i64_ty
     | (VEither, ("side" | "value")) -> VScalar i64_ty
     | (VOther (Struct_ty tname), _) -> (
@@ -2351,6 +3472,7 @@ let rec contains_await (e : expr) =
   | Nullish (a, b) -> contains_await a || contains_await b
   | Unsafe_expr b -> contains_await_block b
   | Closure _ -> false
+  | Go_spawn (_, call) -> contains_await call
   | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
   | None_ctor -> false
 
@@ -2371,6 +3493,10 @@ and contains_await_stmt (s : stmt) =
       contains_await lo || contains_await hi || contains_await_block b
   | For_keys (_, recv, b) ->
       contains_await recv || contains_await_block b
+  | Select_stmt arms ->
+      List.exists
+        (fun (a : select_arm) -> contains_await_block a.selbody)
+        arms
 
 let rec contains_control_stmt (s : stmt) =
   match s.sdesc with
@@ -2382,6 +3508,10 @@ let rec contains_control_stmt (s : stmt) =
           | Some b -> contains_control_block b
           | None -> false)
   | Expr_stmt { edesc = Unsafe_expr b; _ } -> contains_control_block b
+  | Select_stmt arms ->
+      List.exists
+        (fun (a : select_arm) -> contains_control_block a.selbody)
+        arms
   | _ -> false
 
 and contains_control_block (b : block) =
@@ -2468,6 +3598,8 @@ let hoist_awaits ctx (e : expr) : stmt list * expr =
             "await in a nullish-coalescing right operand is \
              not in the async subset";
         expr ~span (Nullish (go a, b))
+    | Go_spawn (supervised, call) ->
+        expr ~span (Go_spawn (supervised, go call))
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> e
   in
@@ -2556,6 +3688,7 @@ let idents_of_stmts stmts =
         List.iter (fun (_, fe) -> go_e fe) fields
     | Closure (_, body) -> go_e body
     | Opt_chain (recv, _, template) -> go_e recv; go_e template
+    | Go_spawn (_, call) -> go_e call
     | Nullish (a, b) -> go_e a; go_e b
     | Unsafe_expr b -> go_b b
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
@@ -2573,6 +3706,16 @@ let idents_of_stmts stmts =
     | While (c, b) -> go_e c; go_b b
     | For (_, lo, hi, b) -> go_e lo; go_e hi; go_b b
     | For_keys (_, recv, b) -> go_e recv; go_b b
+    | Select_stmt arms ->
+        List.iter
+          (fun (a : select_arm) ->
+             (match a.skind with
+              | Sel_recv (ch, _) -> go_e ch
+              | Sel_send (ch, v) -> go_e ch; go_e v
+              | Sel_timeout ns -> go_e ns
+              | Sel_default -> ());
+             go_b a.selbody)
+          arms
     | Return None | Break | Continue | Handle_fails _ | Using_stmt _ -> ()
   in
   List.iter go_s stmts;
@@ -2790,6 +3933,18 @@ let rec compile_seq ast env loop_ctx stmts cont_id : int =
            in
            let inner_id = compile_seq ast env loop_ctx inner rest_id in
            entry.term <- TJump inner_id;
+           entry.sid
+       | Select_stmt arms ->
+           (* face4: expand select to its polling loop +
+              dispatch if-chain, then segment-compile the
+              expansion so arm [return]/[break]/[continue]
+              get segment treatment. *)
+           let expanded =
+             rw_select ast.actx (Async ast) env span arms
+           in
+           entry.term <-
+             TJump (compile_seq ast env loop_ctx (expanded @ rest)
+                      cont_id);
            entry.sid
        | For _ when contains_await_stmt s ->
            err span
@@ -3082,6 +4237,18 @@ let transform_async_body ctx ~kind_id ~seg_prefix ~params ~ret_ty
              (i, expr ~span (Cast (raw, i64_ty))) :: !slot_inits;
            env :=
              { bname = p.pname; bvty = VOther p.pty; bloc = LSlot i }
+             :: !env
+       | Generic_ty ("Chan", [ elem ]) ->
+           (* face4: channel handle carried in a slot (u64),
+              not owned by the future. *)
+           let i = alloc_slot ast span in
+           slot_inits :=
+             ( i,
+               expr ~span
+                 (Cast (ident ~span p.pname, i64_ty)) )
+             :: !slot_inits;
+           env :=
+             { bname = p.pname; bvty = VChan elem; bloc = LSlot i }
              :: !env
        | Struct_ty name when is_dyn_struct (Struct_ty name) ->
            err span
@@ -3481,6 +4648,8 @@ let uses_async_surface (prog : program) =
     | Future_ty _ | Task_ty _ -> true
     | Struct_ty name when is_dyn_struct (Struct_ty name) -> true
     | Generic_ty ("Mutex", _) -> true
+    | Generic_ty ("Chan", _) -> true
+    | Generic_ty ("__SlaTuple", _) -> true
     | Vec_ty t | Array_ty (t, _) | Box_ty t | Refcell_ty t
     | Rc_ty (_, t) | Slice_ty t | Ref_ty t | Iter_ty t -> ty_uses t
     | Generic_ty (_, args) -> List.exists ty_uses args
@@ -3490,7 +4659,13 @@ let uses_async_surface (prog : program) =
   let rec expr_uses (e : expr) =
     match e.edesc with
     | Await _ -> true
-    | Assoc_call (("future" | "task" | "executor" | "poll"), _, _) ->
+    | Go_spawn _ -> true
+    | Assoc_call (("future" | "task" | "executor" | "poll" | "Chan"), _, _) ->
+        true
+    | Call
+        ( ( "monitor" | "sched_block_on_timeout" | "done_new"
+          | "done_signal" | "is_done" ),
+          _ ) ->
         true
     | Assoc_call (("thread" | "Duration" | "Mutex" | "Instant"), _, args) ->
         ignore args; true
@@ -3557,6 +4732,7 @@ let uses_async_surface (prog : program) =
     | For (_, lo, hi, b) ->
         expr_uses lo || expr_uses hi || block_uses b
     | For_keys (_, recv, b) -> expr_uses recv || block_uses b
+    | Select_stmt _ -> true
     | Return None | Break | Continue | Handle_fails _ | Using_stmt _ -> false
   in
   List.exists
@@ -3906,7 +5082,284 @@ let bt_generic_async (prog : program) : program =
     { decls = !decls }
   end
 
+(* face4 runtime: generated SLA source parsed once per
+   program that uses go/Chan/select.  The state block is
+   an [Rc] allocation whose raw base is the channel
+   handle; every access casts the handle back and forgets
+   the cast binding so the count never moves. *)
+let go_chan_runtime_src =
+  {|
+struct __SlaChanState {
+    cap: u64, len: u64, head: u64, tail: u64,
+    closed: u64, alive: u64, reserved: u64, recv_wait: u64,
+    mutex: i64, buf: Vec<u64>
+}
+struct __SlaChanWords { w0: u64, w1: u64, closed: bool, ready: bool }
+struct __SlaGoTask { thr: i64, done: u64, joined: u64, supervised: u64 }
+
+fn __sla_chan_make(cap: u64) -> u64 {
+    let h: i64 = 0;
+    let rc = sa_sync_mutex_new(&h);
+    if rc != 0 { panic(9401); };
+    let buf: Vec<u64> = Vec::new();
+    let slots = if cap == 0 { 2 } else { cap * 2 };
+    let i: u64 = 0;
+    while i < slots {
+        buf.push(0);
+        i = i + 1;
+    }
+    let st = Rc::new(__SlaChanState {
+        cap: cap, len: 0, head: 0, tail: 0, closed: 0,
+        alive: 1, reserved: 0, recv_wait: 0, mutex: h,
+        buf: buf
+    });
+    return Rc::into_raw(st) as u64;
+}
+
+fn __sla_chan_try_send(ch: u64, w0: u64, w1: u64) -> u64 {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    if (*st).alive == 0 { panic(9402); };
+    sa_sync_mutex_lock((*st).mutex);
+    if (*st).closed != 0 {
+        sa_sync_mutex_unlock((*st).mutex);
+        panic(1);
+    };
+    let room: bool = false;
+    if (*st).cap == 0 {
+        if (*st).len == 0 && (*st).reserved == 0 && (*st).recv_wait > 0 {
+            room = true;
+        };
+    } else if (*st).len < (*st).cap {
+        room = true;
+    };
+    if !room {
+        sa_sync_mutex_unlock((*st).mutex);
+        mem::forget(st);
+        return 0;
+    };
+    let eff = if (*st).cap == 0 { 1 } else { (*st).cap };
+    let idx = ((*st).tail % eff) * 2;
+    (*st).buf[idx] = w0;
+    (*st).buf[idx + 1] = w1;
+    (*st).tail = (*st).tail + 1;
+    (*st).len = (*st).len + 1;
+    if (*st).cap == 0 { (*st).reserved = 1; };
+    sa_sync_mutex_unlock((*st).mutex);
+    mem::forget(st);
+    return 1;
+}
+
+fn __sla_chan_send_words(ch: u64, w0: u64, w1: u64) {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    let cap = (*st).cap;
+    mem::forget(st);
+    if cap != 0 {
+        while __sla_chan_try_send(ch, w0, w1) == 0 {
+            sa_task_sleep_ns(100000);
+        }
+        return;
+    };
+    // Rendezvous: reserve the single slot, put, then wait
+    // until a receiver takes it.
+    let put: bool = false;
+    while !put {
+        let s2: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+        sa_sync_mutex_lock((*s2).mutex);
+        if (*s2).closed != 0 {
+            sa_sync_mutex_unlock((*s2).mutex);
+            panic(1);
+        };
+        if (*s2).len == 0 && (*s2).reserved == 0 {
+            let idx = ((*s2).tail % 1) * 2;
+            (*s2).buf[idx] = w0;
+            (*s2).buf[idx + 1] = w1;
+            (*s2).tail = (*s2).tail + 1;
+            (*s2).len = 1;
+            (*s2).reserved = 1;
+            put = true;
+        };
+        sa_sync_mutex_unlock((*s2).mutex);
+        mem::forget(s2);
+        if !put { sa_task_sleep_ns(100000); };
+    }
+    let taken: bool = false;
+    while !taken {
+        let s3: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+        sa_sync_mutex_lock((*s3).mutex);
+        if (*s3).len == 0 {
+            (*s3).reserved = 0;
+            taken = true;
+        };
+        sa_sync_mutex_unlock((*s3).mutex);
+        mem::forget(s3);
+        if !taken { sa_task_sleep_ns(100000); };
+    }
+}
+
+fn __sla_chan_rendezvous_ack(ch: u64) {
+    let taken: bool = false;
+    while !taken {
+        let chc: u64 = ch;
+        let s2: Rc<__SlaChanState> = chc as Rc<__SlaChanState>;
+        if (*s2).cap != 0 {
+            mem::forget(s2);
+            return;
+        };
+        sa_sync_mutex_lock((*s2).mutex);
+        if (*s2).len == 0 {
+            (*s2).reserved = 0;
+            taken = true;
+        };
+        sa_sync_mutex_unlock((*s2).mutex);
+        mem::forget(s2);
+        if !taken { sa_task_sleep_ns(100000); };
+    }
+}
+
+fn __sla_chan_try_recv(ch: u64) -> __SlaChanWords {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    if (*st).alive == 0 { panic(9402); };
+    sa_sync_mutex_lock((*st).mutex);
+    if (*st).len > 0 {
+        let eff = if (*st).cap == 0 { 1 } else { (*st).cap };
+        let idx = ((*st).head % eff) * 2;
+        let w0 = (*st).buf[idx];
+        let w1 = (*st).buf[idx + 1];
+        (*st).head = (*st).head + 1;
+        (*st).len = (*st).len - 1;
+        sa_sync_mutex_unlock((*st).mutex);
+        mem::forget(st);
+        return __SlaChanWords { w0: w0, w1: w1, closed: false, ready: true };
+    };
+    let closed = (*st).closed != 0;
+    sa_sync_mutex_unlock((*st).mutex);
+    mem::forget(st);
+    return __SlaChanWords { w0: 0, w1: 0, closed: closed, ready: closed };
+}
+
+fn __sla_chan_recv_words(ch: u64) -> __SlaChanWords {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    sa_sync_mutex_lock((*st).mutex);
+    (*st).recv_wait = (*st).recv_wait + 1;
+    sa_sync_mutex_unlock((*st).mutex);
+    mem::forget(st);
+    let out = __SlaChanWords { w0: 0, w1: 0, closed: false, ready: false };
+    let done: bool = false;
+    while !done {
+        let w = __sla_chan_try_recv(ch);
+        if w.ready {
+            out = w;
+            done = true;
+        } else {
+            sa_task_sleep_ns(100000);
+        };
+    }
+    let s2: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    sa_sync_mutex_lock((*s2).mutex);
+    (*s2).recv_wait = (*s2).recv_wait - 1;
+    sa_sync_mutex_unlock((*s2).mutex);
+    mem::forget(s2);
+    return out;
+}
+
+fn __sla_chan_close(ch: u64) {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    if (*st).alive == 0 { panic(9402); };
+    sa_sync_mutex_lock((*st).mutex);
+    if (*st).closed != 0 {
+        sa_sync_mutex_unlock((*st).mutex);
+        panic(4);
+    };
+    (*st).closed = 1;
+    sa_sync_mutex_unlock((*st).mutex);
+    mem::forget(st);
+}
+
+fn __sla_chan_close_quiet(ch: u64) {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    sa_sync_mutex_lock((*st).mutex);
+    (*st).closed = 1;
+    sa_sync_mutex_unlock((*st).mutex);
+    mem::forget(st);
+}
+
+fn __sla_chan_destroy(ch: u64) {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    sa_sync_mutex_lock((*st).mutex);
+    if (*st).alive == 0 {
+        sa_sync_mutex_unlock((*st).mutex);
+        panic(9402);
+    };
+    (*st).alive = 0;
+    sa_sync_mutex_unlock((*st).mutex);
+    mem::forget(st);
+}
+
+fn __sla_chan_len(ch: u64) -> u64 {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    sa_sync_mutex_lock((*st).mutex);
+    let n = (*st).len;
+    sa_sync_mutex_unlock((*st).mutex);
+    mem::forget(st);
+    return n;
+}
+
+fn __sla_chan_cap(ch: u64) -> u64 {
+    let st: Rc<__SlaChanState> = ch as Rc<__SlaChanState>;
+    let n = (*st).cap;
+    mem::forget(st);
+    return n;
+}
+
+fn __sla_go_task_new(supervised: u64) -> u64 {
+    let t = Rc::new(__SlaGoTask {
+        thr: 0, done: 0, joined: 0, supervised: supervised
+    });
+    return Rc::into_raw(t) as u64;
+}
+
+fn __sla_go_task_set_thr(h: u64, thr: i64) {
+    let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
+    (*t).thr = thr;
+    mem::forget(t);
+}
+
+fn __sla_go_done(h: u64) {
+    let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
+    (*t).done = 1;
+    mem::forget(t);
+}
+
+fn __sla_go_join(h: u64) -> i32 {
+    let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
+    if (*t).joined != 0 {
+        mem::forget(t);
+        return 0;
+    };
+    (*t).joined = 1;
+    let thr = (*t).thr;
+    mem::forget(t);
+    if thr != 0 {
+        let r = __bt_thr_join(thr);
+        if r == 999999 { panic(9403); };
+    };
+    return 0;
+}
+
+fn __sla_monitor_worker(h: u64, ch: u64) {
+    let done: bool = false;
+    while !done {
+        let t: Rc<__SlaGoTask> = h as Rc<__SlaGoTask>;
+        if (*t).done != 0 { done = true; };
+        mem::forget(t);
+        if !done { sa_task_sleep_ns(100000); };
+    }
+    __sla_chan_send_words(ch, h, 0);
+}
+|}
+
 let transform_program (prog : program) : program =
+  pair_structs := [];
   let prog = bt_generic_async prog in
   if not (uses_async_surface prog) then prog
   else begin
@@ -3915,7 +5368,9 @@ let transform_program (prog : program) : program =
         structs = Hashtbl.create 16; fresh = 0;
         traits = Hashtbl.create 8; dyn_tags = Hashtbl.create 16;
         dyn_tag_counter = Hashtbl.create 8; bt_decls = [];
-        bt_mutex_elems = []; bt_mutex_hint = None; bt_dyn_used = [] }
+        bt_mutex_elems = []; bt_mutex_hint = None; bt_dyn_used = [];
+        fn_sigs = Hashtbl.create 16; chan_payloads = [];
+        chan_hint = None; go_chan_used = false }
     in
     (* BT trait registry: marker impls carry signatures;
        [__bt_dyn_<T>_<m>] methods register dispatch tags. *)
@@ -4025,6 +5480,8 @@ let transform_program (prog : program) : program =
         | Struct s -> Hashtbl.replace ctx.structs s.sname s.sfields
         | Func f ->
             let kind_id = if f.is_async then next_kind () else 0 in
+            Hashtbl.replace ctx.fn_sigs f.fname
+              (f.params, f.ret_ty, f.is_async, f.is_extern);
             Hashtbl.replace ctx.fns f.fname
               { async_ret =
                   (if f.is_async then Some f.ret_ty else None);
@@ -4417,8 +5874,96 @@ let transform_program (prog : program) : program =
                  sspan = dummy } ])
         ctx.bt_mutex_elems
     in
+    let go_chan_externs =
+      List.filter
+        (fun d ->
+           match d with
+           | Func f -> not (List.mem f.fname existing)
+           | _ -> true)
+        (if not ctx.go_chan_used then []
+         else
+           [ mk_extern "sa_sync_mutex_new"
+               [ { pname = "out"; pty = i64_ty; pborrow = false;
+                   pref = true } ]
+               (Prim Sa_types.I32);
+             mk_extern "sa_sync_mutex_lock"
+               [ mk_param "handle" i64_ty ] (Prim Sa_types.I32);
+             mk_extern "sa_sync_mutex_unlock"
+               [ mk_param "handle" i64_ty ] (Prim Sa_types.I32);
+             mk_extern "sa_task_sleep_ns"
+               [ mk_param "ns" (Prim Sa_types.U64) ]
+               (Prim Sa_types.I32);
+             mk_extern "sa_task_yield" [] (Prim Sa_types.I32);
+             mk_extern "sa_task_sleep_ms"
+               [ mk_param "ms" (Prim Sa_types.U64) ]
+               (Prim Sa_types.I32);
+             mk_extern "sa_task_join"
+               [ mk_param "handle" (Prim Sa_types.U64) ]
+               (Prim Sa_types.I32);
+             mk_extern "sa_task_detach"
+               [ mk_param "handle" (Prim Sa_types.U64) ]
+               (Prim Sa_types.I32) ])
+    in
+    let go_chan_decls =
+      if not ctx.go_chan_used && !pair_structs = [] then []
+      else
+        let runtime =
+          if ctx.go_chan_used then
+            (Sla_parser.parse_source go_chan_runtime_src).decls
+          else []
+        in
+        let pair_decls =
+          List.map
+            (fun (name, fields) ->
+               Struct
+                 { sname = name; stparams = []; sopaque = false;
+                   sfields = fields;
+                   sspan = dummy })
+            !pair_structs
+        in
+        let payload_decls =
+          if not ctx.go_chan_used then []
+          else
+          List.concat_map
+            (fun elem ->
+               let slot_fields =
+                 [ ("pad", Prim Sa_types.U64);
+                   ("v", rewrite_ty elem) ]
+               in
+               [ Struct
+                   { sname = chan_slot_name elem; stparams = [];
+                     sopaque = false;
+                     sfields = slot_fields; sspan = dummy };
+                 Struct
+                   { sname = chan_recv_name elem; stparams = [];
+                     sopaque = false;
+                     sfields =
+                       [ ("0", rewrite_ty elem); ("1", bool_ty) ];
+                     sspan = dummy } ])
+            ctx.chan_payloads
+        in
+        (* Chan<T> rewrites to a u64 handle, so its slot/recv
+           struct names can collide with the u64 payload's;
+           the shapes are identical, keep the first. *)
+        let seen = Hashtbl.create 16 in
+        let payload_decls =
+          List.filter
+            (fun d ->
+               match d with
+               | Struct st ->
+                   if Hashtbl.mem seen st.sname then false
+                   else begin
+                     Hashtbl.add seen st.sname ();
+                     true
+                   end
+               | _ -> true)
+            payload_decls
+        in
+        pair_decls @ payload_decls @ runtime
+    in
     { decls =
         runtime_structs @ time_externs @ bt_externs
+        @ go_chan_externs @ go_chan_decls
         @ runtime_helpers (List.rev !async_kinds)
         @ List.map (fun f -> Func f) (List.rev !seg_decls)
         @ bt_dyn_decls @ bt_mutex_decls @ ctx.bt_decls @ decls }

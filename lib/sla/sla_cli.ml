@@ -376,7 +376,7 @@ let rec infer ctx (env : env) (e : expr) : sty =
       unsupported "Option/Result constructors are outside the %s CLI subset"
         (target_name ctx.target)
   | Unsafe_expr b -> infer_block_tail ctx env b
-  | Await _ | Opt_chain _ | Nullish _ ->
+  | Await _ | Opt_chain _ | Nullish _ | Go_spawn _ ->
       unsupported "async/optional-chaining expressions are outside the %s CLI subset"
         (target_name ctx.target)
 
@@ -796,7 +796,8 @@ and block_has_escape (b : block) =
         expr_escape e
     | Defer e -> expr_escape e
     | Handle_fails _ -> false
-    | Nullish_assign _ | Arena_block _ | For_keys _ | Using_stmt _ ->
+    | Nullish_assign _ | Arena_block _ | For_keys _ | Using_stmt _
+    | Select_stmt _ ->
         false
   and expr_escape e =
     match e.edesc with
@@ -1028,7 +1029,8 @@ and js_stmt ctx env buf indent stmt =
   | Defer _ ->
       unsupported "defer is outside the JS CLI subset (parser desugar \
                    should have removed it)"
-  | Nullish_assign _ | Arena_block _ | For_keys _ | Using_stmt _ ->
+  | Nullish_assign _ | Arena_block _ | For_keys _ | Using_stmt _
+    | Select_stmt _ ->
       unsupported "statement is outside the JS CLI subset"
   | Handle_fails _ ->
       Buffer.add_string buf (pad ^ "/* @handle discharged */\n");
@@ -1613,7 +1615,8 @@ and c_stmt ctx env buf indent stmt =
   | Defer _ ->
       unsupported "defer is outside the C CLI subset (parser desugar \
                    should have removed it)"
-  | Nullish_assign _ | Arena_block _ | For_keys _ | Using_stmt _ ->
+  | Nullish_assign _ | Arena_block _ | For_keys _ | Using_stmt _
+    | Select_stmt _ ->
       unsupported "statement is outside the C CLI subset"
   | Handle_fails _ ->
       Buffer.add_string buf (pad ^ "/* @handle discharged */\n");
@@ -2439,7 +2442,8 @@ and wasm_stmt st env stmt =
   | Defer _ ->
       unsupported "defer is outside the WASM CLI subset (parser desugar \
                    should have removed it)"
-  | Nullish_assign _ | Arena_block _ | For_keys _ | Using_stmt _ ->
+  | Nullish_assign _ | Arena_block _ | For_keys _ | Using_stmt _
+    | Select_stmt _ ->
       unsupported "statement is outside the WASM CLI subset"
   | Handle_fails _ -> env
 
