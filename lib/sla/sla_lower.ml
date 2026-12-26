@@ -9522,14 +9522,34 @@ and vec_copy_into ctx span dst src elem =
   with_mark ctx "VCOPY" (ty_name elem) (fun () ->
       if copy_outline_min > 0 && dst <> src then begin
         let hname = vcopy_helper_name elem in
-        outline_or_inline ctx
-          ~register:(fun () ->
-              if not (Hashtbl.mem vcopy_helpers hname) then begin
-                Hashtbl.add vcopy_helpers hname elem;
-                vcopy_helper_order := !vcopy_helper_order @ [ hname ]
-              end)
-          ~call:("call @" ^ (hname) ^ "(" ^ (dst) ^ ", " ^ (src) ^ ")")
-          (fun () -> vec_copy_into_raw ctx span dst src elem)
+        if not ctx.diverged && Hashtbl.mem vcopy_helpers hname then
+          (* cold32 pre-decide (cold31 audit site 3, same method
+             as cold30 copy_aggregate): the helper is already
+             registered (an earlier site outlined, or a nested
+             copy inside a helper body registered it), so emit
+             the call directly instead of expanding inline and
+             rolling back.  The helper body is the identical
+             [vec_copy_into_raw] sequence, emitted by
+             [emit_vcopy_helpers] inside [helpers_fix] before
+             the head/extern assembly, so any [need_*] extern
+             flags the skipped expansion would have set are
+             set when the helper body is emitted.  Skipping
+             the expansion only renames later SA temporaries
+             and drops the vec-root registrations the rollback
+             would have discarded.  A diverged context keeps
+             the inline path verbatim ([outline_or_inline]
+             runs [f] there), as does outlining disabled
+             ([copy_outline_min = 0]) and [dst = src]. *)
+          emit ctx ("call @" ^ (hname) ^ "(" ^ (dst) ^ ", " ^ (src) ^ ")")
+        else
+          outline_or_inline ctx
+            ~register:(fun () ->
+                if not (Hashtbl.mem vcopy_helpers hname) then begin
+                  Hashtbl.add vcopy_helpers hname elem;
+                  vcopy_helper_order := !vcopy_helper_order @ [ hname ]
+                end)
+            ~call:("call @" ^ (hname) ^ "(" ^ (dst) ^ ", " ^ (src) ^ ")")
+            (fun () -> vec_copy_into_raw ctx span dst src elem)
       end else vec_copy_into_raw ctx span dst src elem)
 
 (* [__sla_vcopy_<elem>]: identifier-safe element type name plus a
