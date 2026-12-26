@@ -47,7 +47,39 @@
    and no thread cluster exists, so no second agent can
    observe ordering; if shared memory ever lands this must
    switch to real atomic instructions.  Anything outside
-   the clusters fails loudly. *)
+   the clusters fails loudly.
+   Cluster 5 (xiaohuoche, 2026-12-26): ADT / closure layout
+   (MoonBit layout ideas clean-room, linear-memory form).
+   Layout spec (all words i64, objects 8-aligned):
+   - ADT/enum object: {tag, payload...}; tag word =
+     kind<<56 | ctor_tag (ctor_tag < 2^56).  Small-scalar
+     kind codes reserved in the tag space: 0=int 1=bool
+     2=char 3=byte 4=tag 5=option-char 6=unit 7=ptr;
+     payload words inline from offset 8, one word per field
+     (narrow fields keep their load/store width discipline).
+   - Struct object: fields inline in declaration order,
+     one word per field unless packed via @const struct.
+   - Array object: {len, cap, elems...}; elems from
+     offset 16, element stride = element width rounded up
+     to 8 for word elements (predefined word/i32/f64
+     layouts; other widths by stride generation).
+   - Closure object: {code_index, ncaptures, captures...};
+     code_index is the wasm table index (imports first,
+     then defined, module order); captures inline from
+     offset 16.  call_indirect loads code_index with the
+     base-range nail, range-checks it against the table
+     size (forged closure traps, never wraps), then
+     call_indirect.  Vtable @const slots point at static
+     closure objects {code_index, 0}; @const struct packs
+     its bytes into the static data segment.  Host side:
+     glue makeClosure(name|index, captures) bump-allocates
+     a closure object via the exported sa_heap_ptr global;
+     arenaCheckpoint/arenaRestore save/restore that global
+     (minimal arena checkpoint; SA Release stays a no-op
+     and stack/arena alloc still bump -- debt disclosed).
+   - Memory: maximum 16384 pages (1 GiB) declared and
+     instantiation-verified; grow past it traps via the
+     existing grow-failure nail. *)
 
 open Syntax
 
@@ -160,7 +192,9 @@ let store_op = function
 
 let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     (index_of : (string, int) Hashtbl.t)
-    (const_addr : (string, int) Hashtbl.t) (sg : func_sig) : Buffer.t =
+    (const_addr : (string, int) Hashtbl.t)
+    (indirect : bool -> int -> int * wty list * wty list * bool)
+    (table_size : int) (sg : func_sig) : Buffer.t =
   let body = Buffer.create 256 in
   let locals : (string, int * wty) Hashtbl.t = Hashtbl.create 32 in
   let next_local = ref 0 in
@@ -410,6 +444,49 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
               | None, ty when ty <> Sa_types.Void -> Buffer.add_char body '\x1a'
               | None, _ -> ())
          | _ -> err ("call to undefined function " ^ func ^ " in wasm backend"))
+    | Call_indirect { dst; fn; args; carried_sig = _ } ->
+        (* Closure object {code_index, ncaptures, captures...}:
+           args first, then checked code_index, call_indirect.
+           Signature inferred uniquely from same-arity defined/
+           extern functions (see emit_wasm_stage); ambiguity
+           fails loudly at emit time. *)
+        let (type_idx, param_wtys, result_wtys, fallible) =
+          indirect (dst <> None) (List.length args) in
+        List.iter2 (fun arg w -> emit_value w arg.aval) args param_wtys;
+        let code = declare "$closure_code" I64 in
+        emit_checked_base fn;
+        Buffer.add_char body '\x29'; uleb body 0; uleb body 0;
+        Buffer.add_char body '\x21'; uleb body code;
+        Buffer.add_char body '\x20'; uleb body code;
+        Buffer.add_char body '\x42'; sleb64 body 0L;
+        Buffer.add_char body '\x53';
+        Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+        Buffer.add_char body '\x00'; Buffer.add_char body '\x0b';
+        Buffer.add_char body '\x20'; uleb body code;
+        Buffer.add_char body '\x42';
+        sleb64 body (Int64.of_int table_size);
+        Buffer.add_char body '\x55';
+        Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
+        Buffer.add_char body '\x00'; Buffer.add_char body '\x0b';
+        Buffer.add_char body '\x20'; uleb body code;
+        Buffer.add_char body '\xa7';
+        Buffer.add_char body '\x11'; uleb body type_idx; uleb body 0;
+        (match result_wtys, dst, fallible with
+         | [], None, _ -> ()
+         | [ w ], Some d, false ->
+             let di = declare d w in
+             Buffer.add_char body '\x21'; uleb body di
+         | [ _ ], None, _ -> Buffer.add_char body '\x1a'
+         | [ I64; w ], Some d, true ->
+             let di = declare d w in
+             Buffer.add_char body '\x21'; uleb body di;
+             let si = declare (d ^ "$status") I64 in
+             Buffer.add_char body '\x21'; uleb body si
+         | [ I64 ], Some d, true ->
+             let si = declare (d ^ "$status") I64 in
+             Buffer.add_char body '\x21'; uleb body si
+         | _ -> err ("call_indirect result shape outside wasm cluster 5 in "
+                     ^ sg.fname))
     | Return v ->
         saw_return := true; terminated := true;
         if sg.return_fallible then begin
@@ -823,8 +900,13 @@ let shrink_dedup (p : prepared) : prepared =
   List.iter (fun s -> Hashtbl.replace by_name s.fname s) m.sigs;
   let const_by_name = Hashtbl.create 16 in
   List.iter (fun c -> Hashtbl.replace const_by_name c.cname c) m.consts;
+  let vtable_refs =
+    List.concat_map (fun c ->
+        if c.ckind = VTable then List.map snd c.vtable_slots else [])
+      m.consts in
   let eligible sg =
-    sg.fkind = Normal || sg.fkind = Exported || sg.fname = "main" in
+    (sg.fkind = Normal || sg.fkind = Exported || sg.fname = "main")
+    && not (List.mem sg.fname vtable_refs) in
   let sig_key sg =
     String.concat ","
       (List.map (fun pr ->
@@ -1069,9 +1151,14 @@ let shrink_inline (p : prepared) : prepared =
         | Borrow _ | Raw_cast _ | Assume_safe _ | Assume_borrow _
         | Release _ | Move_inst _ | Panic _ | Panic_msg _ -> true
         | _ -> false in
+      let vtable_refs =
+        List.concat_map (fun c ->
+            if c.ckind = VTable then List.map snd c.vtable_slots else [])
+          m.consts in
       let candidate =
         List.find_opt (fun sg ->
             sg.fkind = Normal
+            && not (List.mem sg.fname vtable_refs)
             && not (is_wasm_root sg)
             && not (List.mem sg.fname export_targets)
             && (match Hashtbl.find_opt call_sites sg.fname with
@@ -1396,8 +1483,7 @@ let emit_glue_stage (stage : int) (m0 : module_) : string =
   let m = (prepare stage m0).pmodule in
   let defined = defined_of m in
   let externs = collect_externs m defined in
-  if externs = [] then ""
-  else begin
+  begin
     let required =
       List.fold_left (fun a sg -> a lor extern_cap_mask sg) 0 externs in
     let q s = Printf.sprintf "%S" s in
@@ -1409,10 +1495,14 @@ let emit_glue_stage (stage : int) (m0 : module_) : string =
             (q sg.fname) (q (cap_module_name (extern_cap_mask sg)))
             (cap_arr (extern_cap_mask sg))) externs
     in
+    let targets =
+      List.mapi (fun i sg -> Printf.sprintf "%s:%d" (q sg.fname) i)
+        (externs @ defined) in
     Printf.sprintf
       {|// Generated by sa build-wasm: extern capability glue.
 export const requiredCapabilities = %s;
 export const externImports = [%s];
+export const closureTargets = {%s};
 export function tagInt(v) { return BigInt(v) * 2n + 1n; }
 export function untagInt(v) { return (BigInt(v) - 1n) / 2n; }
 export async function instantiateSaWasm(bytes, host = {}, grants = []) {
@@ -1443,9 +1533,44 @@ export async function instantiateSaWasm(bytes, host = {}, grants = []) {
       return decoder.decode(view.slice());
     },
     tagInt, untagInt,
+    // Closure layout {code_index, ncaptures, captures...}:
+    // bump-allocate via exported sa_heap_ptr, growing memory
+    // on demand (grow failure throws, never wraps).
+    makeClosure(target, captures = []) {
+      const idx = typeof target === "string"
+        ? closureTargets[target] : target;
+      if (!Number.isInteger(idx) || idx < 0)
+        throw new Error("sa-wasm: unknown closure target: " + target);
+      const size = 16 + 8 * captures.length;
+      const heap = instance.exports.sa_heap_ptr;
+      const ptr = heap.value;
+      const end = ptr + size;
+      const have = instance.exports.memory.buffer.byteLength;
+      if (end > have) {
+        const pages = Math.ceil((end - have) / 65536);
+        let grown;
+        try { grown = instance.exports.memory.grow(pages); }
+        catch (e) { grown = -1; }
+        if (grown === -1)
+          throw new Error("sa-wasm: memory grow failed in makeClosure");
+      }
+      heap.value = (end + 7) & ~7;
+      const view = new DataView(instance.exports.memory.buffer);
+      view.setBigInt64(ptr, BigInt(idx), true);
+      view.setBigInt64(ptr + 8, BigInt(captures.length), true);
+      captures.forEach((c, i) =>
+        view.setBigInt64(ptr + 16 + 8 * i, BigInt(c), true));
+      return BigInt(ptr);
+    },
+    // Minimal arena checkpoint: save/restore the bump heap
+    // pointer.  Caller guarantees no live references into
+    // the rewound region (SA Release stays a no-op).
+    arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
+    arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
   };
 }
 |} (cap_arr required) (String.concat "," entries)
+      (String.concat "," targets)
   end
 
 let emit_wasm_stage (stage : int) (m0 : module_) : string =
@@ -1476,6 +1601,48 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
   in
   let import_type_idxs = List.map type_index externs in
   let func_type_idxs = List.map type_index defined in
+  (* call_indirect signature inference: unique wasm type among
+     same-arity extern/defined functions; ambiguity is loud. *)
+  let sig_wasm_key sg =
+    (List.map (fun p -> wty_of_prim_exn sg.fname p.pty) sg.params,
+     (if sg.return_fallible then [ I64 ] else [])
+     @ (if sg.return_ty = Sa_types.Void then []
+        else [ wty_of_prim_exn sg.fname sg.return_ty ]))
+  in
+  let indirect _has_dst nargs =
+    let keys =
+      List.fold_left (fun acc sg ->
+          if List.length sg.params = nargs then
+            let k = sig_wasm_key sg in
+            if List.mem k acc then acc else k :: acc
+          else acc) [] (externs @ defined)
+    in
+    match keys with
+    | [ (params, results) ] ->
+        let fallible =
+          List.for_all (fun sg ->
+              List.length sg.params <> nargs
+              || sig_wasm_key sg <> (params, results)
+              || sg.return_fallible) (externs @ defined)
+          && List.exists (fun sg ->
+                 List.length sg.params = nargs
+                 && sig_wasm_key sg = (params, results)
+                 && sg.return_fallible) (externs @ defined) in
+        let rec find i = function
+          | [] -> types := !types @ [ (params, results) ];
+                  List.length !types - 1
+          | k :: _ when k = (params, results) -> i
+          | _ :: rest -> find (i + 1) rest
+        in (find 0 !types, params, results, fallible)
+    | [] -> err (Printf.sprintf
+                   "call_indirect arity %d has no candidate signature"
+                   nargs)
+    | _ -> err (Printf.sprintf
+                  "call_indirect arity %d signature ambiguous (%d types); \
+                   carried_sig narrowing not yet implemented"
+                  nargs (List.length keys))
+  in
+  let table_size = n_imports + List.length defined in
   (* Static consts: packed data from 1024, 8-aligned each;
      heap start = max(1024, align8(static end)) so heap never
      overlaps statics (BEAR layout nail).  String literal
@@ -1484,11 +1651,15 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
   let const_addr = Hashtbl.create 16 in
   let static_buf = Buffer.create 256 in
   let static_cursor = ref 1024 in
+  let put_i64 buf v =
+    for i = 0 to 7 do
+      Buffer.add_char buf
+        (Char.chr (Int64.to_int
+                     (Int64.logand (Int64.shift_right_logical v (8 * i))
+                        0xffL)))
+    done
+  in
   List.iter (fun c ->
-      (match c.ckind with
-       | Utf8 | Hex | Repeat -> ()
-       | VTable | Struct_ ->
-           err ("const " ^ c.cname ^ " kind outside wasm cluster 3"));
       let aligned = (!static_cursor + 7) land (-8) in
       for _ = !static_cursor to aligned - 1 do
         Buffer.add_char static_buf '\x00' done;
@@ -1496,11 +1667,32 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
       if Hashtbl.mem const_addr c.cname then
         err ("duplicate const " ^ c.cname);
       Hashtbl.replace const_addr c.cname aligned;
-      Buffer.add_string static_buf c.cbytes;
-      static_cursor := aligned + String.length c.cbytes)
+      (match c.ckind with
+       | Utf8 | Hex | Repeat | Struct_ ->
+           Buffer.add_string static_buf c.cbytes;
+           static_cursor := aligned + String.length c.cbytes
+       | VTable ->
+           (* slot array of ptrs to static closure objects
+              {code_index, ncaptures=0} laid out after it *)
+           let n = List.length c.vtable_slots in
+           List.iteri (fun i (_slot, fname) ->
+               (match Hashtbl.find_opt index_of fname with
+                | Some _ -> ()
+                | None -> err ("vtable " ^ c.cname
+                               ^ " slot target undefined: " ^ fname));
+               put_i64 static_buf
+                 (Int64.of_int (aligned + 8 * n + 16 * i)))
+             c.vtable_slots;
+           List.iter (fun (_slot, fname) ->
+               put_i64 static_buf
+                 (Int64.of_int (Hashtbl.find index_of fname));
+               put_i64 static_buf 0L) c.vtable_slots;
+           static_cursor := aligned + 8 * n + 16 * n))
     m.consts;
   let heap_start = max 1024 ((!static_cursor + 7) land (-8)) in
-  let bodies = List.map (emit_func m sigs index_of const_addr) defined in
+  let bodies =
+    List.map (emit_func m sigs index_of const_addr indirect table_size)
+      defined in
   let out = Buffer.create 1024 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
   let sec = Buffer.create 64 in
@@ -1522,10 +1714,18 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
   let sec = Buffer.create 64 in
   vec sec func_type_idxs (fun buf i -> uleb buf i);
   section out 3 sec;
+  (* table: every extern/defined function, index = func index
+     (closure code_index space) *)
+  let sec = Buffer.create 16 in
+  uleb sec 1;
+  Buffer.add_char sec '\x70'; Buffer.add_char sec '\x00';
+  uleb sec table_size;
+  section out 4 sec;
   let sec = Buffer.create 16 in
   vec sec [ () ] (fun buf () ->
-      Buffer.add_char buf '\x00';
-      uleb buf (max 1 ((heap_start + 65535) / 65536)));
+      Buffer.add_char buf '\x01';
+      uleb buf (max 1 ((heap_start + 65535) / 65536));
+      uleb buf 16384 (* memory maximum: 16384 pages = 1 GiB *));
   section out 5 sec;
   (* globals: 0 heap ptr i32, 1 exn_flag i32, 2 exn_code i64,
      3 exn_msg_ptr i64, 4 exn_msg_len i64 *)
@@ -1542,8 +1742,9 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
   done;
   section out 6 sec;
   let sec = Buffer.create 64 in
-  uleb sec (List.length prepared.pexports + 5);
+  uleb sec (List.length prepared.pexports + 6);
   name sec "memory"; Buffer.add_char sec '\x02'; uleb sec 0;
+  name sec "sa_heap_ptr"; Buffer.add_char sec '\x03'; uleb sec 0;
   name sec "sa_exn_flag"; Buffer.add_char sec '\x03'; uleb sec 1;
   name sec "sa_exn_code"; Buffer.add_char sec '\x03'; uleb sec 2;
   name sec "sa_exn_msg_ptr"; Buffer.add_char sec '\x03'; uleb sec 3;
@@ -1552,6 +1753,13 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
       name sec export_name; Buffer.add_char sec '\x00';
       uleb sec (Hashtbl.find index_of target)) prepared.pexports;
   section out 7 sec;
+  let sec = Buffer.create 64 in
+  uleb sec 1;
+  uleb sec 0;
+  Buffer.add_char sec '\x41'; sleb64 sec 0L; Buffer.add_char sec '\x0b';
+  uleb sec table_size;
+  for i = 0 to table_size - 1 do uleb sec i done;
+  section out 9 sec;
   let sec = Buffer.create 8 in
   uleb sec (if Buffer.length static_buf > 0 then 1 else 0);
   section out 12 sec;
@@ -1581,6 +1789,15 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
       (Printf.sprintf "required=%s\n" (Cap_contract.mask_names required));
     section out 0 payload
   end;
+  let payload = Buffer.create 256 in
+  name payload "sa.layout";
+  Buffer.add_string payload
+    ("adt {tag=kind<<56|ctor_tag, payload words @8}\n"
+     ^ "kind 0=int 1=bool 2=char 3=byte 4=tag 5=option-char 6=unit 7=ptr\n"
+     ^ "array {len, cap, elems @16}\n"
+     ^ "closure {code_index, ncaptures, captures @16}\n"
+     ^ "memory maximum=16384 pages\n");
+  section out 0 payload;
   Buffer.contents out
 
 let emit_wasm (m : module_) : string = emit_wasm_stage 4 m
