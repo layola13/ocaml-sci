@@ -124,6 +124,10 @@ let run_node_glue src js =
   let wpath = Filename.concat dir "prog.wasm" in
   write_file wpath wasm;
   write_file (Filename.concat dir "glue.mjs") glue;
+  (match Emit_wasm.emit_authfs_chunk m with
+   | Some chunk ->
+       write_file (Filename.concat dir "sa-authfs.mjs") chunk
+   | None -> ());
   let jpath = Filename.concat dir "run.mjs" in
   write_file jpath
     ("import fs from 'fs';\n"
@@ -3612,7 +3616,7 @@ L_ENTRY:
     "disk full,1,hello-v2!";
   (* Cluster 30 (lion #7): slim (face-filtered) glue bytes
      for the cluster-29 web e2e shape, recorded in docs. *)
-  let e2e_glue = glue_of {|
+  let e2e_src = {|
 @const P = utf8:"notes/hello.txt"
 @const DATA = utf8:"hello-web"
 @const URL = utf8:"http://example.test/x"
@@ -3647,18 +3651,47 @@ L_YES:
 L_NO:
     return 0
 |} in
+  let e2e_glue = glue_of e2e_src in
+  let e2e_chunk =
+    match Emit_wasm.emit_authfs_chunk
+            (Flattener.parse_string e2e_src) with
+    | Some c -> c | None -> "" in
   report "glue slim e2e shape bytes recorded"
-    (* cluster 31 segment reachability: 60497 -> ~39.8KB *)
-    (String.length e2e_glue > 30000
-     && String.length e2e_glue < 45000
+    (* cluster 31: 60497 -> 38932; cluster 32 authorized-fs
+       lazy chunk takes the picker/IDB/flush segments out of
+       the main glue (stub + dynamic import only) *)
+    (String.length e2e_glue > 15000
+     && String.length e2e_glue < 30000
      && glue_has e2e_glue "authOverlay"
-     && glue_has e2e_glue "ctx.fsAuthorizeFile"
+     && glue_has e2e_glue "loadAuthFs"
+     && glue_has e2e_glue "sa-authfs.mjs"
+     && not (glue_has e2e_glue "showOpenFilePicker")
+     && not (glue_has e2e_glue "idbOpen")
+     && glue_has e2e_chunk "installAuthFs"
+     && glue_has e2e_chunk "showOpenFilePicker"
+     && glue_has e2e_chunk "ctx.fsFlushAuthorized"
+     && String.length e2e_chunk > 10000
      && glue_has e2e_glue "ctx.httpSendAsync"
      && not (glue_has e2e_glue "wsConnect")
      && not (glue_has e2e_glue "ssePost")
      && not (glue_has e2e_glue "descriptorAlloc")
      && not (glue_has e2e_glue "openEntry"))
     (Printf.sprintf "e2e glue %d bytes" (String.length e2e_glue));
+  (* Cluster 32: missing authorized-fs chunk fails loud
+     (no silent simulated fallback) and stays retryable. *)
+  check_glue "authorized-fs chunk load failure loud"
+    auth_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authchunk',"
+     ^ "authFsModuleUrl:'./no-such-authfs.mjs'});"
+     ^ "let e1='';try{await api.fsAuthorizeFile()}"
+     ^ "catch(e){e1=e.message}"
+     ^ "let e2='';try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){e2=e.message}"
+     ^ "console.log((e1.includes('authorized-fs chunk'))+','"
+     ^ "+(e2.includes('authorized-fs chunk')))")
+    "true,true";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
