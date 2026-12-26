@@ -1222,5 +1222,40 @@ let () =
      ^ "    a = load out+0 as i64\n    b = load out+8 as i64\n"
      ^ "    s = add a, b\n    return s\n")
     "{}" "console.log(e.main().toString())" "42" [];
+  (* cluster 9: sa_std census gaps bitcast/fneg/fcmp/fp-conv,
+     no-target trunc identity, emit const fold *)
+  check_run "bitcast ptr/u64/f64 bits"
+    ("@f(p: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    b = bitcast p as u64\n    q = bitcast b as ptr\n"
+     ^ "    v = load q+0 as i64\n    return v\n"
+     ^ "@g() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, 42 as i64\n    r = call @f(p)\n    return r\n"
+     ^ "@h(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    bits = bitcast x as u64\n    y = bitcast bits as f64\n"
+     ^ "    c = fcmp_eq y, x\n    return c\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    a = call @g()\n"
+     ^ "    c = call @h(1.5)\n    s = add a, c\n    return s\n")
+    "console.log(e.main().toString())" "43";
+  check_run "fneg/fcmp_ne/trunc-no-target/fptosi-sat"
+    ("@f(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    n = fneg x\n    c = fcmp_ne n, x\n"
+     ^ "    t = trunc c\n    big = fptosi 1e30\n"
+     ^ "    m = sitofp t\n    c2 = fcmp_lt m, x\n"
+     ^ "    s = add t, c2\n    return s\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    r = call @f(2.5)\n    return r\n")
+    "console.log(e.main().toString())" "2";
+  check_run "const fold binop"
+    ("@main() -> i64:\nL_ENTRY:\n"
+     ^ "    a = add 40, 2\n    b = mul 6, 7\n"
+     ^ "    c = shl 1, 5\n    d = sdiv -84, 2\n"
+     ^ "    e1 = eq a, b\n    s = add a, c\n    return s\n")
+    "console.log(e.main().toString())" "74";
+  check_trap "const fold keeps div-by-zero trap"
+    ("@main() -> i64:\nL_ENTRY:\n"
+     ^ "    a = sdiv 1, 0\n    return a\n")
+    "e.main()";
+  check_run "empty module macro-only census" ""
+    "console.log(typeof e.memory + ':' + typeof e.sa_heap_ptr)"
+    "object:object";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

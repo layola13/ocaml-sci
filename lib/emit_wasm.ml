@@ -179,7 +179,8 @@ let wty_of_prim_exn ctx ty =
 
 let is_compare = function
   | Op_eq | Op_ne | Op_slt | Op_sle | Op_sgt | Op_sge | Op_ult | Op_ule
-  | Op_ugt | Op_uge | Op_gt | Op_lt -> true
+  | Op_ugt | Op_uge | Op_gt | Op_lt | Op_fcmp_eq | Op_fcmp_ne | Op_fcmp_lt
+  | Op_fcmp_le | Op_fcmp_gt | Op_fcmp_ge -> true
   | _ -> false
 
 let binop_byte w = function
@@ -193,6 +194,16 @@ let binop_byte w = function
   | Op_sgt | Op_gt when w = F64 -> 0x64
   | Op_sle when w = F64 -> 0x65
   | Op_sge when w = F64 -> 0x66
+  | Op_fadd -> 0xa0
+  | Op_fsub -> 0xa1
+  | Op_fmul -> 0xa2
+  | Op_fdiv -> 0xa3
+  | Op_fcmp_eq -> 0x61
+  | Op_fcmp_ne -> 0x62
+  | Op_fcmp_lt -> 0x63
+  | Op_fcmp_gt -> 0x64
+  | Op_fcmp_le -> 0x65
+  | Op_fcmp_ge -> 0x66
   | Op_sub -> if w = I32 then 0x6b else 0x7d
   | Op_mul -> if w = I32 then 0x6c else 0x7e
   | Op_sdiv | Op_div -> if w = I32 then 0x6d else 0x7f
@@ -495,9 +506,12 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                   Buffer.add_char body (Char.chr (binop_byte aw Op_xor));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_trunc | Op_zext | Op_sext ->
+                  (* no target: interp width=None is 64, so trunc/sext
+                     are identity and zext masks the source width
+                     (cluster 9, sa_std `trunc blen` shape) *)
                   let tw = match target_ty with
                     | Some ty -> wty_of_prim_exn sg.fname ty
-                    | None -> err "conversion without target type" in
+                    | None -> aw in
                   let di = declare dst tw in
                   emit_value aw a;
                   (match aw, tw, op with
@@ -507,24 +521,149 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                    | F64, I64, _ -> Buffer.add_char body '\xb0'
                    | F64, I32, _ -> Buffer.add_char body '\xaa'
                    | I64, F64, _ -> Buffer.add_char body '\xb9'
-                   | I32, F64, _ -> Buffer.add_char body '\xb2'
+                   | I32, F64, _ -> Buffer.add_char body '\xb7'
                    | _ -> ());
+                  Buffer.add_char body '\x21'; uleb body di
+              | Op_fneg ->
+                  let di = declare dst F64 in
+                  emit_value aw a;
+                  if aw = I64 then Buffer.add_char body '\xbf'
+                  else if aw = I32 then begin
+                    Buffer.add_char body '\xbc';
+                    Buffer.add_char body '\xbb'
+                  end;
+                  Buffer.add_char body '\x9a';
+                  Buffer.add_char body '\x21'; uleb body di
+              | Op_bitcast ->
+                  (* cluster 9: ptr/int/float bit reinterpret, interp
+                     masking for narrow signed targets *)
+                  let tw = match target_ty with
+                    | Some ty -> wty_of_prim_exn sg.fname ty
+                    | None -> aw in
+                  let di = declare dst tw in
+                  emit_value aw a;
+                  (match tw with
+                   | F64 ->
+                       if aw = I64 then Buffer.add_char body '\xbf'
+                       else if aw = I32 then begin
+                         Buffer.add_char body '\xbc';
+                         Buffer.add_char body '\xbb'
+                       end
+                   | I64 | I32 ->
+                       if aw = F64 then Buffer.add_char body '\xbd'
+                       else if aw = I32 then Buffer.add_char body '\xad';
+                       (match target_ty with
+                        | Some t ->
+                            let bits = Sa_types.prim_type_bits t in
+                            if bits < 64 then begin
+                              let sh = Int64.of_int (64 - bits) in
+                              Buffer.add_char body '\x42';
+                              sleb64 body sh;
+                              Buffer.add_char body '\x86';
+                              Buffer.add_char body '\x42';
+                              sleb64 body sh;
+                              let signed = match t with
+                                | Sa_types.I1 | Sa_types.I8 | Sa_types.I16
+                                | Sa_types.I32 -> true | _ -> false in
+                              Buffer.add_char body
+                                (if signed then '\x87' else '\x88')
+                            end
+                        | None -> ());
+                       if tw = I32 then Buffer.add_char body '\xa7');
+                  Buffer.add_char body '\x21'; uleb body di
+              | Op_fptosi | Op_sitofp | Op_uitofp | Op_fptrunc | Op_fpext ->
+                  let tw = match op with
+                    | Op_fptosi -> I64 | _ -> F64 in
+                  let di = declare dst tw in
+                  emit_value aw a;
+                  (match op, aw with
+                   | Op_fptosi, F64 ->
+                       (* trunc_sat: interp saturates, plain trunc traps *)
+                       Buffer.add_char body '\xfc';
+                       Buffer.add_char body '\x06'
+                   | Op_fptosi, I32 -> Buffer.add_char body '\xad'
+                   | Op_fptosi, I64 -> ()
+                   | Op_sitofp, I64 -> Buffer.add_char body '\xb9'
+                   | Op_sitofp, I32 -> Buffer.add_char body '\xb7'
+                   | Op_uitofp, I64 -> Buffer.add_char body '\xba'
+                   | Op_uitofp, I32 -> Buffer.add_char body '\xb8'
+                   | Op_fptrunc, F64 ->
+                       Buffer.add_char body '\xb6';
+                       Buffer.add_char body '\xbb'
+                   | Op_fpext, I32 ->
+                       Buffer.add_char body '\xbc';
+                       Buffer.add_char body '\xbb'
+                   | Op_fpext, I64 -> Buffer.add_char body '\xbf'
+                   | _, F64 -> ()
+                   | _ -> err ("fp conversion shape outside wasm cluster 9 in "
+                               ^ sg.fname));
                   Buffer.add_char body '\x21'; uleb body di
               | _ -> err ("unary op " ^ op_kind_name op ^ " outside wasm cluster 1"))
          | Some bv ->
              let aw = value_width a in
              let bw = value_width bv in
-             let w = if aw = F64 || bw = F64 then F64 else if aw = I64 || bw = I64 then I64 else I32 in
+             let is_fcmp = match op with
+               | Op_fcmp_eq | Op_fcmp_ne | Op_fcmp_lt | Op_fcmp_le
+               | Op_fcmp_gt | Op_fcmp_ge | Op_fadd | Op_fsub
+               | Op_fmul | Op_fdiv -> true | _ -> false in
+             let w = if is_fcmp || aw = F64 || bw = F64 then F64
+                     else if aw = I64 || bw = I64 then I64 else I32 in
              let rw = if is_compare op then I32 else w in
              let di = declare dst rw in
-             (* widths snapshot before declare: dst may be an
-                operand name gaining a wider slot (cluster 7) *)
-             let emit_widened vw v =
-               emit_value vw v;
-               if vw = I32 && w = I64 then Buffer.add_char body '\xad'
-             in
-             emit_widened aw a; emit_widened bw bv;
-             Buffer.add_char body (Char.chr (binop_byte w op));
+             (* cluster 9 const fold: both-immediate integer binop
+                folds at emit (clean-room peephole); div/rem by
+                zero stays unfolded so the trap is preserved *)
+             let folded = match a, bv with
+               | Imm x, Imm y when w <> F64 ->
+                   let sh = Int64.to_int (Int64.logand y 63L) in
+                   (match op with
+                    | Op_add -> Some (Int64.add x y)
+                    | Op_sub -> Some (Int64.sub x y)
+                    | Op_mul -> Some (Int64.mul x y)
+                    | Op_and -> Some (Int64.logand x y)
+                    | Op_or -> Some (Int64.logor x y)
+                    | Op_xor -> Some (Int64.logxor x y)
+                    | Op_shl -> Some (Int64.shift_left x sh)
+                    | Op_ashr | Op_shr -> Some (Int64.shift_right x sh)
+                    | Op_lshr -> Some (Int64.shift_right_logical x sh)
+                    | Op_sdiv | Op_div when y <> 0L && not (x = Int64.min_int && y = -1L) ->
+                        Some (Int64.div x y)
+                    | Op_srem | Op_rem when y <> 0L ->
+                        Some (if x = Int64.min_int && y = -1L then 0L
+                              else Int64.rem x y)
+                    | Op_eq -> Some (if x = y then 1L else 0L)
+                    | Op_ne -> Some (if x <> y then 1L else 0L)
+                    | Op_slt | Op_lt -> Some (if x < y then 1L else 0L)
+                    | Op_sle -> Some (if x <= y then 1L else 0L)
+                    | Op_sgt | Op_gt -> Some (if x > y then 1L else 0L)
+                    | Op_sge -> Some (if x >= y then 1L else 0L)
+                    | Op_ult -> Some (if Int64.unsigned_compare x y < 0 then 1L else 0L)
+                    | Op_ule -> Some (if Int64.unsigned_compare x y <= 0 then 1L else 0L)
+                    | Op_ugt -> Some (if Int64.unsigned_compare x y > 0 then 1L else 0L)
+                    | Op_uge -> Some (if Int64.unsigned_compare x y >= 0 then 1L else 0L)
+                    | _ -> None)
+               | _ -> None in
+             (match folded with
+              | Some v ->
+                  let v = if rw = I32 then
+                      Int64.shift_right (Int64.shift_left v 32) 32
+                    else v in
+                  emit_value rw (Imm v)
+              | None ->
+                  (* widths snapshot before declare: dst may be an
+                     operand name gaining a wider slot (cluster 7) *)
+                  let emit_widened vw v =
+                    emit_value vw v;
+                    if vw = I32 && w = I64 then Buffer.add_char body '\xad'
+                    else if is_fcmp && vw = I64 then
+                      Buffer.add_char body '\xbf'
+                    else if is_fcmp && vw = I32 then begin
+                      Buffer.add_char body '\xbc';
+                      Buffer.add_char body '\xbb'
+                    end
+                  in
+                  emit_widened aw a; emit_widened bw bv;
+                  Buffer.add_char body (Char.chr (binop_byte w op)));
              Buffer.add_char body '\x21'; uleb body di)
     | Call { dst; func; args } ->
         (match Hashtbl.find_opt sigs func, Hashtbl.find_opt index_of func with
@@ -2631,7 +2770,10 @@ let shrink_recheck (p : prepared) : prepared =
 let prepare (stage : int) (m0 : module_) : prepared =
   let m = inject_thread_runtime m0 in
   let defined = defined_of m in
-  if defined = [] then err "no defined functions";
+  (* cluster 9 census: macro-only sa_std files define no
+     functions standalone; emit a valid empty module
+     (memory/heap/exn globals still exported) instead of
+     failing -- no code is not an emission gap *)
   let roots = List.filter is_wasm_root defined in
   let exports =
     if stage >= 1 && roots <> [] then
@@ -2775,7 +2917,6 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
   let prepared = prepare stage m0 in
   let m = prepared.pmodule in
   let defined = defined_of m in
-  if defined = [] then err "no defined functions";
   let externs = collect_externs m defined in
   let n_imports = List.length externs in
   let sigs = Hashtbl.create 16 in
