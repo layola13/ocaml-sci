@@ -458,6 +458,19 @@ and parse_ty_primary ?(sugar_ok = true) st =
                           struct/enum types)"
                          name)))
 
+  | Sla_lexer.Symbol Sla_lexer.L_paren ->
+      (* Parenthesized type [(T)] (face1 A1, referee
+         parseTypeAtom): the same type node, no tuple.  A
+         comma makes it a tuple type, which this batch does
+         not model, so it stays a loud rejection. *)
+      advance st;
+      let ty = parse_ty ~sugar_ok st in
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Comma ->
+           unsupported st "tuple types ((T, U))"
+       | _ -> ());
+      expect_sym st Sla_lexer.R_paren "')' after parenthesized type";
+      ty
   | Sla_lexer.Symbol Sla_lexer.L_bracket ->
       advance st;
       let elem =
@@ -470,17 +483,36 @@ and parse_ty_primary ?(sugar_ok = true) st =
                     the primitive element type. *)
                  advance st; Prim t
              | None -> parse_ty ~sugar_ok st)
-        | Sla_lexer.Symbol Sla_lexer.L_bracket ->
-            unsupported st "nested array types ([[T; N]; M])"
         | _ ->
-            err st
-              (Printf.sprintf "expected an array element type, found %s"
-                 (Sla_lexer.describe (cur st)))
+            (* Nested bracket / parenthesized / reference
+               element types recurse like the referee
+               parseType; [[T]] is a slice of slices (face1
+               A1), [[T; N]; M] stays the loud nested array
+               rejection below. *)
+            parse_ty ~sugar_ok st
       in
-      expect_sym st Sla_lexer.Semicolon "';' in array type";
-      let n = parse_array_len st in
-      expect_sym st Sla_lexer.R_bracket "']' after array type";
-      Array_ty (elem, n)
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.R_bracket ->
+           (* Bare slice type [[T]] (face1 A1): the referee
+              desugars it to [Slice<T>], the same node as
+              [&[T]] / [Slice<T>] here. *)
+           advance st;
+           Slice_ty elem
+       | Sla_lexer.Symbol Sla_lexer.Semicolon ->
+           (match elem with
+            | Array_ty _ ->
+                unsupported st "nested array types ([[T; N]; M])"
+            | _ -> ());
+           advance st;
+           let n = parse_array_len st in
+           expect_sym st Sla_lexer.R_bracket "']' after array type";
+           Array_ty (elem, n)
+       | _ ->
+           err st
+             (Printf.sprintf
+                "expected ';' in array type or ']' in slice type, \
+                 found %s"
+                (Sla_lexer.describe (cur st))))
   | Sla_lexer.Symbol Sla_lexer.Ampersand ->
       advance st;
       (match kind st with
@@ -2260,6 +2292,13 @@ let parse_tparams st =
         if List.mem name acc then
           err st
             (Printf.sprintf "duplicate type parameter '%s'" name);
+        (* Bound [<T: Bound>] (face1 A3): the referee parser
+           reads one bound identifier and discards it (it
+           never reaches the AST), so accepting and dropping
+           it here is the equivalent reading, not a relaxed
+           check. *)
+        if accept_sym st Sla_lexer.Colon then
+          ignore (expect_ident st "a bound name after ':'");
         let acc = name :: acc in
         if accept_sym st Sla_lexer.Comma then go acc else List.rev acc
       in
@@ -2695,6 +2734,13 @@ let parse_extern_rest ?(fno_mangle = false) st =
            (Printf.sprintf
               "extern \"%s\" ABI (only \"C\" / \"C-unwind\")" abi)
    | _ -> ());
+  (* [extern inline fn] (face1 A2): hint only, as at top
+     level; an inline extern block stays rejected. *)
+  let is_inline = accept_kw st "inline" in
+  if is_inline && kind st = Sla_lexer.Symbol Sla_lexer.L_brace then
+    err st
+      "ExpectedDeclaration: 'inline' does not apply to an \
+       extern block";
   match kind st with
   | Sla_lexer.Symbol Sla_lexer.L_brace ->
       if fno_mangle then
@@ -3187,8 +3233,9 @@ let rec parse_mod_decl st prefix : decl list =
                       "extern \"%s\" ABI (only \"C\" / \"C-unwind\")"
                       abi)
            | _ -> ());
-        if accept_kw st "inline" then
-          unsupported st "inline module functions";
+        (* [inline fn] in a module (face1 A2): an optimization
+           hint only, the same function node as plain [fn]. *)
+        ignore (accept_kw st "inline");
         let is_async = accept_kw st "async" in
         (match kind st with
          | Sla_lexer.Keyword "fn" -> ()
@@ -3520,6 +3567,44 @@ let parse_shader_decl st =
       shfragment = !fragment;
       shspan }
 
+(* [inline fn] / [inline async fn] (face1 A2): the referee
+   records [is_inline] as an optimization hint on the same
+   function declaration; no AST/lowering distinction exists
+   here, so the hint is accepted and dropped.  [inline] on
+   struct/impl/macro keeps the referee's named rejections. *)
+let parse_inline_rest ?(is_pub = false) st : decl list =
+  match kind st with
+  | Sla_lexer.Keyword "fn" ->
+      let f = parse_func ~is_pub st ~is_extern:false () in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      [ Func f ]
+  | Sla_lexer.Keyword "async" ->
+      advance st;
+      let f =
+        parse_func ~is_pub st ~is_extern:false ~is_async:true ()
+      in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      [ Func f ]
+  | Sla_lexer.Keyword "struct" ->
+      err st
+        "InlineStructNotAllowed: 'inline' declarations are not \
+         allowed on a struct (write plain 'struct')"
+  | Sla_lexer.Keyword "impl" ->
+      err st
+        "InlineImplNotAllowed: 'inline' declarations are not \
+         allowed on an impl (write plain 'impl')"
+  | Sla_lexer.Keyword "macro" ->
+      err st
+        "InlineMacroNotAllowed: 'inline' declarations are not \
+         allowed on a macro (a macro declaration takes no \
+         'inline' prefix; write plain 'macro')"
+  | _ ->
+      err st
+        (Printf.sprintf
+           "ExpectedDeclaration: expected 'fn' after 'inline', \
+            found %s"
+           (Sla_lexer.describe (cur st)))
+
 let parse_decl st : decl list =
   let sp = span st in
   match kind st with
@@ -3617,7 +3702,35 @@ let parse_decl st : decl list =
                 advance st;
                 ignore (accept_sym st Sla_lexer.Semicolon);
                 [Import (decode_string st raw, sp)]
-            | _ -> err st "expected a string path after @import")
+            | _ ->
+                (* Token-sequence path [@import a/b-c.sla;]
+                   (face1 A4): the referee concatenates the
+                   lexemes of identifier / [*] / [/] / [.] /
+                   [..] / [-] / [::] tokens into the same path
+                   string the quoted form yields, so the
+                   import loader sees an identical [Import]
+                   node.  A glob [*] path reaches the loader
+                   unchanged and is rejected loudly there
+                   (FileNotFound), never silently dropped. *)
+                let buf = Buffer.create 32 in
+                let rec collect () =
+                  match kind st with
+                  | Sla_lexer.Ident _
+                  | Sla_lexer.Symbol
+                      ( Sla_lexer.Asterisk | Sla_lexer.Slash
+                      | Sla_lexer.Dot | Sla_lexer.Range
+                      | Sla_lexer.Minus | Sla_lexer.Double_colon ) ->
+                      Buffer.add_string buf (cur st).Sla_lexer.lexeme;
+                      advance st;
+                      collect ()
+                  | _ -> ()
+                in
+                collect ();
+                if Buffer.length buf = 0 then
+                  err st
+                    "expected a string or token path after @import";
+                ignore (accept_sym st Sla_lexer.Semicolon);
+                [ Import (Buffer.contents buf, sp) ])
        | Sla_lexer.Ident "test" ->
            advance st;
            (match kind st with
@@ -3671,6 +3784,9 @@ let parse_decl st : decl list =
   | Sla_lexer.Keyword "pub" ->
       advance st;
       (match kind st with
+       | Sla_lexer.Keyword "inline" ->
+           advance st;
+           parse_inline_rest ~is_pub:true st
        | Sla_lexer.Keyword "extern" ->
            advance st;
            parse_extern_rest st
@@ -3715,13 +3831,8 @@ let parse_decl st : decl list =
   | Sla_lexer.Keyword "const" ->  [parse_const_decl st]
   | Sla_lexer.Keyword "macro" ->  [parse_macro_decl st]
   | Sla_lexer.Keyword "inline" ->
-      (* [inline macro] never parses as a macro declaration:
-         the referee rejects the [inline] prefix on a macro
-         outright (InlineMacroNotAllowed). *)
-      err st
-        "InlineMacroNotAllowed: 'inline' declarations are not \
-         allowed in sla unit 21 (a macro declaration takes no \
-         'inline' prefix; write plain 'macro')"
+      advance st;
+      parse_inline_rest st
   | Sla_lexer.Ident name when List.mem name st.sublanguages ->
       [parse_shader_decl st]
   | Sla_lexer.Keyword "union" -> unsupported st "union declarations"

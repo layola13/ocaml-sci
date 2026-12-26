@@ -8781,6 +8781,91 @@ let test_face6_stdlib () =
      return total; }"
     6
 
+(* Face1 parser A batch (zig-copy audit 2026-12-26): pure
+   parser equivalent-accept items -- parenthesized type,
+   bare slice type, [inline fn], generic bound discard,
+   [.union] member name, @import token path.  Each accept
+   lowers through the same node as the existing spelling;
+   the neighbouring loud rejections stay loud. *)
+let test_face1_parser () =
+  expect_run "face1 parenthesized type"
+    "struct P { v: (u64) } \
+     fn bump(x: (i32)) -> ((i32)) { let y: (i32) = x + 1; \
+       return y; } \
+     fn main() -> i32 { let p = P { v: 40 }; \
+       return bump(p.v as i32) + 1; }"
+    42;
+  expect_sla_error "face1 reject tuple type"
+    "fn f(x: (i32, i32)) -> i32 { return 0; } \
+     fn main() -> i32 { return 0; }"
+    "tuple types";
+  expect_run "face1 bare slice type"
+    "struct Str { ptr: u64, len: u64 } \
+     fn f(b: [u8]) -> i32 { let v: Str = b; \
+       return v.len as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       if f(m) != 4 { return 1; }; \
+       if f(m[1..3]) != 2 { return 2; }; return 40; }"
+    40;
+  check "face1 nested bare slice parses"
+    (try
+       ignore
+         (Sla_parser.parse_source
+            "fn f(b: [[u8]]) -> i32 { return 0; } \
+             fn main() -> i32 { return 0; }");
+       true
+     with Sla_error.Error _ -> false);
+  expect_sla_error "face1 reject nested array type"
+    "fn f(b: [[u8; 2]; 2]) -> i32 { return 0; } \
+     fn main() -> i32 { return 0; }"
+    "nested array types";
+  expect_run "face1 inline fn top pub mod"
+    "inline fn twice(x: i32) -> i32 { return x + x; } \
+     pub inline fn plus1(x: i32) -> i32 { return x + 1; } \
+     mod ext { pub inline fn triple(v: i32) -> i32 \
+       { return v * 3; } } \
+     using ext; \
+     fn main() -> i32 { let base: i32 = 6; \
+       return plus1(twice(base)) + base.triple() + 11; }"
+    42;
+  expect_sla_error "face1 reject inline struct"
+    "inline struct S { v: i32 } fn main() -> i32 { return 0; }"
+    "InlineStructNotAllowed";
+  expect_sla_error "face1 reject inline impl"
+    "struct S { v: i32 } \
+     inline impl S { fn get(self) -> i32 { return self.v; } } \
+     fn main() -> i32 { return 0; }"
+    "InlineImplNotAllowed";
+  expect_sla_error "face1 reject inline macro"
+    "inline macro m() { 1 } fn main() -> i32 { return 0; }"
+    "InlineMacroNotAllowed";
+  expect_run "face1 generic bound discarded"
+    "struct Wrap<T: Clone> { v: T } \
+     fn ident<T: Clone, U: Debug>(x: T, y: U) -> T \
+       { return x; } \
+     fn main() -> i32 { let w = Wrap<i32> { v: 40 }; \
+       return ident(w.v, 1) + 2; }"
+    42;
+  expect_sla_error "face1 reject bound without name"
+    "fn f<T:>(x: T) -> T { return x; } \
+     fn main() -> i32 { return 0; }"
+    "a bound name";
+  check "face1 dot union member parses"
+    (try
+       ignore
+         (Sla_parser.parse_source
+            "fn main() -> i32 { let s = HashSet::new(); \
+             let t = s.union(s); let u = s.union; return 0; }");
+       true
+     with Sla_error.Error _ -> false);
+  expect_run "face1 import token path"
+    "@import sa_std/vec.sa;\n@import sa_std/core/slice.sa;\n\
+     fn main() -> i32 { return 42; }"
+    42;
+  expect_sla_error "face1 reject import glob path loudly"
+    "@import sa_std/*.sla;\nfn main() -> i32 { return 0; }"
+    "sa_std/*.sla"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -8824,6 +8909,7 @@ let () =
       test_ay_sa_volume ();
       test_bg_cli ();
       test_bh_sublang ();
+      test_face1_parser ();
       test_face5_macro_attr ();
       test_face3_ownership ();
       test_face6_stdlib ();

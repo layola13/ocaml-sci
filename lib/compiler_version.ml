@@ -26,7 +26,7 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 26 (* Face6 Zig stdlib copy (2026-12-26):
+let cache_epoch = 27 (* face1 parser A batch (2026-12-26): parenthesized/bare-slice types, [inline fn], generic bounds, @import token paths widen the accept surface ([.union] already landed with face6); epoch 26 was Face6 Zig stdlib copy (2026-12-26):
    Vec::with_capacity / Vec.reserve, HashSet.union,
    HashMap.keys/values + BTreeMap.keys as values,
    String.as_bytes/bytes/as_ptr, slice as_ptr,
