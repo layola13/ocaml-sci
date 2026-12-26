@@ -44,6 +44,7 @@ type directive =
   | D_pushsection of string * string * string option
   | D_popsection
   | D_globl of string
+  | D_weak of string
   | D_hidden of string
   | D_type of string * string
   | D_set of string * string
@@ -444,6 +445,8 @@ let parse_directive ~line ~text s =
       else fallback line text "bad .popsection"
   | ".globl" ->
       if is_label arg then D_globl arg else fallback line text "bad .globl"
+  | ".weak" ->
+      if is_label arg then D_weak arg else fallback line text "bad .weak"
   | ".hidden" ->
       if is_label arg then D_hidden arg
       else fallback line text "bad .hidden"

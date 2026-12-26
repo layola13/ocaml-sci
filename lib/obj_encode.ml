@@ -195,6 +195,7 @@ type state = {
   globals : (string, unit) Hashtbl.t;
   mutable global_order : string list; (* .globl order, reversed *)
   hidden : (string, unit) Hashtbl.t;
+  weaks : (string, unit) Hashtbl.t;
   mutable sec_stack : string list; (* .pushsection return stack *)
   types : (string, string) Hashtbl.t;
   aliases : (string, string) Hashtbl.t;
@@ -1436,6 +1437,11 @@ let encode_directive st = function
       if not (Hashtbl.mem st.globals name) then
         st.global_order <- name :: st.global_order;
       Hashtbl.replace st.globals name ()
+  | D_weak name ->
+      if not (Hashtbl.mem st.globals name) then
+        st.global_order <- name :: st.global_order;
+      Hashtbl.replace st.globals name ();
+      Hashtbl.replace st.weaks name ()
   | D_hidden name -> Hashtbl.replace st.hidden name ()
   | D_type (name, ty) -> Hashtbl.replace st.types name ty
   | D_set (name, target) ->
@@ -2234,7 +2240,7 @@ let build_elf st =
       sym_shndx = 0; sym_value = 0L }
     :: List.map (mk_symbol 0) local_names
     @ section_syms
-    @ List.map (mk_symbol 1) global_names
+    @ List.map (fun n -> mk_symbol (if Hashtbl.mem st.weaks n then 2 else 1) n) global_names
   in
   let first_global = 1 + n_local + n_section_syms in
   (* backfill the shared index cells carried by reloc entries:
@@ -2565,7 +2571,7 @@ let new_state () =
     cur_sec = None;
     labels = Hashtbl.create 256; label_order = [];
     globals = Hashtbl.create 64; global_order = [];
-    hidden = Hashtbl.create 16;
+    hidden = Hashtbl.create 16; weaks = Hashtbl.create 16;
     sec_stack = []; types = Hashtbl.create 64;
     aliases = Hashtbl.create 64; alias_order = [];
     relocs = []; fixups = []; aligns = [];
@@ -2688,6 +2694,7 @@ type fragment = {
   (* name, section, offset, seq; definition order *)
   fr_globals : string list; (* .globl order *)
   fr_hidden : string list;
+  fr_weaks : string list;
   fr_types : (string * string) list;
   fr_aliases : (string * string) list; (* .set order *)
   fr_relocs : (string * int * int * string * int64) list;
@@ -2722,6 +2729,8 @@ let fragment_of_state st =
     fr_globals = List.rev st.global_order;
     fr_hidden =
       Hashtbl.fold (fun n () acc -> n :: acc) st.hidden [];
+    fr_weaks =
+      Hashtbl.fold (fun n () acc -> n :: acc) st.weaks [];
     fr_types =
       Hashtbl.fold (fun n t acc -> (n, t) :: acc) st.types [];
     fr_aliases =
@@ -2993,6 +3002,7 @@ let merge_fragment st fr =
        Hashtbl.replace st.globals name ())
     fr.fr_globals;
   List.iter (fun n -> Hashtbl.replace st.hidden n ()) fr.fr_hidden;
+  List.iter (fun n -> Hashtbl.replace st.weaks n ()) fr.fr_weaks;
   List.iter
     (fun (n, t) -> Hashtbl.replace st.types n t)
     fr.fr_types;
@@ -3081,6 +3091,7 @@ let fragment_structure_equal (a : fragment) (b : fragment) =
   && a.fr_labels = b.fr_labels
   && a.fr_globals = b.fr_globals
   && List.sort compare a.fr_hidden = List.sort compare b.fr_hidden
+  && List.sort compare a.fr_weaks = List.sort compare b.fr_weaks
   && List.sort compare a.fr_types = List.sort compare b.fr_types
   && a.fr_aliases = b.fr_aliases
   && a.fr_aligns = b.fr_aligns
