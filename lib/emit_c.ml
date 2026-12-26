@@ -4755,6 +4755,14 @@ type family_span = {
   fs_stop : int;
   fs_pieces : family_piece list;
   fs_ws_prefix : int;
+  (* segment88 (98926): [fs_cut] false while a newly
+     registered family is shadow-only -- alignment and
+     reference-group counters count it, but verdict,
+     reference list, anchored accounting and constpool
+     attribution keep the pre-registration semantics
+     (classifier verdict/refs, piece-group span) until
+     the shadow dual is all-zero and the cut flips it *)
+  fs_cut : bool;
 }
 
 (* Segment86 (98753): standalone piece groups.  The
@@ -5024,6 +5032,276 @@ let need_fast_decl : family_decl =
       ];
     fam_unnamed_refs = ["sa_packed16"; "sa_packed32"; "sa_packed64"] }
 
+(* Segment88 (98926): the *_present helper families
+   core/probe/string move from standalone piece groups
+   (segment86) to full family registration, the bounded
+   first increment of the per-family extension (probe:
+   35 *_present vars; the four piece groups total
+   22174 corpus entries = span_piece_covered, of which
+   shared alone is 17248 with 287 names -- next cut;
+   core+probe+string are 174 pieces, 166 droppable
+   names, 765 reference edges, est. 4926 corpus
+   entries, all named entries droppable, no root
+   names, no multi-name or paste-macro pieces, no
+   name overlap with the need_* six or each other).
+   Each family declares its defined names, droppable
+   class (unnamed entries root) and reference table
+   on the source side, authored next to the emission
+   literals like the need_* declarations; the pieces
+   and their span registration are segment86's,
+   unchanged.  Shadow first ([fs_cut] false at the
+   emit sites): alignment/ref-group counters count
+   the families, verdict/refs stay classifier-derived
+   until the dual is all-zero. *)
+let core_decl : family_decl =
+  { fam_name = "core_present";
+    fam_droppable_names =
+      [ "sa_fmt_bufs"; "sa_fmt_lens"; "sa_fmt_n";
+        "sa_fmt_new_impl"; "sa_fmt_new"; "sa_fmt_valid_impl";
+        "sa_fmt_valid"; "sa_fmt_data_impl"; "sa_fmt_data";
+        "sa_fmt_len_impl"; "sa_fmt_len"; "sa_fmt_free_impl";
+        "sa_fmt_free"; "sa_fmt_into"; "sa_fmt_f64_text";
+        "sa_fmt_f64_handle"; "sa_fmt_f64_into_cap"; "sa_fmt_shortest";
+        "sa_mod_keys"; "sa_mod_vals"; "sa_mod_n";
+        "sa_cx_modstate_get_impl"; "sa_cx_modstate_get"; "sa_cx_modstate_set_impl";
+        "sa_cx_modstate_set" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_fmt_bufs", ["SA_UNUSED"; "sa_fmt_bufs"]);
+        ("sa_fmt_lens", ["SA_UNUSED"; "sa_fmt_lens"]);
+        ("sa_fmt_n", ["SA_UNUSED"; "sa_fmt_n"]);
+        ("sa_fmt_new_impl", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_stage"; "sa_fmt_bufs"; "sa_fmt_lens"; "sa_fmt_n"; "sa_fmt_new_impl"; "sa_panic"]);
+        ("sa_fmt_new", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_fmt_new"; "sa_fmt_new_impl"]);
+        ("sa_fmt_valid_impl", ["SA_UNUSED"; "sa_fmt_bufs"; "sa_fmt_n"; "sa_fmt_valid_impl"]);
+        ("sa_fmt_valid", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_fmt_valid"; "sa_fmt_valid_impl"]);
+        ("sa_fmt_data_impl", ["SA_UNUSED"; "sa_fmt_bufs"; "sa_fmt_data_impl"; "sa_fmt_lens"; "sa_fmt_valid"; "sa_reg_add"]);
+        ("sa_fmt_data", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_fmt_data"; "sa_fmt_data_impl"]);
+        ("sa_fmt_len_impl", ["SA_UNUSED"; "sa_fmt_len_impl"; "sa_fmt_lens"; "sa_fmt_valid"]);
+        ("sa_fmt_len", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_fmt_len"; "sa_fmt_len_impl"]);
+        ("sa_fmt_free_impl", ["SA_UNUSED"; "sa_fmt_bufs"; "sa_fmt_free_impl"; "sa_fmt_lens"; "sa_fmt_valid"; "sa_reg_remove"]);
+        ("sa_fmt_free", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_fmt_free"; "sa_fmt_free_impl"]);
+        ("sa_fmt_into", ["SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_fmt_into"]);
+        ("sa_fmt_f64_text", ["SA_UNUSED"; "sa_fmt_f64_text"]);
+        ("sa_fmt_f64_handle", ["SA_UNUSED"; "sa_fmt_f64_handle"; "sa_fmt_f64_text"; "sa_fmt_new"]);
+        ("sa_fmt_f64_into_cap", ["SA_UNUSED"; "sa_fmt_f64_into_cap"; "sa_fmt_f64_text"; "sa_fmt_into"]);
+        ("sa_fmt_shortest", ["SA_UNUSED"; "sa_fmt_shortest"]);
+        ("sa_mod_keys", ["SA_UNUSED"; "sa_mod_keys"]);
+        ("sa_mod_vals", ["SA_UNUSED"; "sa_mod_vals"]);
+        ("sa_mod_n", ["SA_UNUSED"; "sa_mod_n"]);
+        ("sa_cx_modstate_get_impl", ["SA_UNUSED"; "sa_cx_modstate_get_impl"; "sa_mod_keys"; "sa_mod_n"; "sa_mod_vals"]);
+        ("sa_cx_modstate_get", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_modstate_get"; "sa_cx_modstate_get_impl"]);
+        ("sa_cx_modstate_set_impl", ["SA_UNUSED"; "sa_cx_modstate_set_impl"; "sa_mod_keys"; "sa_mod_n"; "sa_mod_vals"]);
+        ("sa_cx_modstate_set", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_modstate_set"; "sa_cx_modstate_set_impl"]);
+      ];
+    fam_unnamed_refs = [] }
+
+let probe_decl : family_decl =
+  { fam_name = "probe_present";
+    fam_droppable_names =
+      [ "sa_probe_ents"; "sa_probe_n"; "sa_cx_probe_find";
+        "sa_cx_probe_new"; "sa_cx_probe_const"; "sa_cx_probe_version";
+        "sa_cx_probe_data"; "sa_cx_probe_len"; "sa_cx_probe_free";
+        "sa_oc1_cfgs"; "sa_oc1_cfg_n"; "sa_cx_oc1_find";
+        "sa_cx_oc1_dup"; "sa_cx_oc1_cfg_new"; "sa_cx_oc1_cfg_free";
+        "sa_cx_oc1_set_name"; "sa_cx_oc1_b64val"; "sa_cx_oc1_pem_valid";
+        "sa_cx_oc1_add_ca"; "sa_cx_oc1_set_flag"; "sa_cx_oc1_supported";
+        "sa_cx_oe1_connect"; "sa_cx_oe1_rw"; "sa_cx_oe1_close";
+        "sa_cx_oe1_peer"; "sa_cx_of1_connect"; "sa_cx_of1_json";
+        "sa_cx_of1_hello"; "sa_cx_og1_supported"; "sa_cx_og1_connect";
+        "sa_cx_og1_bad"; "sa_cx_oh1_listen"; "sa_cx_oh1_accept";
+        "sa_cx_oh1_bad"; "sa_cx_oi1_supported"; "sa_cx_oi1_connect";
+        "sa_cx_oi1_add_ca"; "sa_cx_oi1_recv"; "sa_cx_oi1_bad";
+        "sa_cx_ocaml_int"; "sa_cx_jnumber"; "sa_cx_probe_packed";
+        "sa_cx_probe_unpacked" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_probe_ents", ["SA_UNUSED"; "sa_probe_ent"; "sa_probe_ents"]);
+        ("sa_probe_n", ["SA_UNUSED"; "sa_probe_n"]);
+        ("sa_cx_probe_find", ["SA_UNUSED"; "sa_cx_probe_find"; "sa_probe_ent"; "sa_probe_ents"; "sa_probe_n"]);
+        ("sa_cx_probe_new", ["SA_UNUSED"; "sa_cx_probe_new"; "sa_fs_alloc"; "sa_probe_ent"; "sa_probe_ents"; "sa_probe_n"]);
+        ("sa_cx_probe_const", ["SA_UNUSED"; "sa_cx_probe_const"; "sa_cx_probe_new"; "sa_cx_slot64"]);
+        ("sa_cx_probe_version", ["SA_UNUSED"; "sa_cx_probe_version"; "sa_cx_slot64"]);
+        ("sa_cx_probe_data", ["SA_UNUSED"; "sa_cx_probe_data"; "sa_cx_probe_find"; "sa_probe_ent"; "sa_reg_add"]);
+        ("sa_cx_probe_len", ["SA_UNUSED"; "sa_cx_probe_find"; "sa_cx_probe_len"; "sa_probe_ent"]);
+        ("sa_cx_probe_free", ["SA_UNUSED"; "sa_cx_probe_find"; "sa_cx_probe_free"; "sa_probe_ent"; "sa_reg_remove"]);
+        ("sa_oc1_cfgs", ["SA_UNUSED"; "sa_oc1_cfg"; "sa_oc1_cfgs"]);
+        ("sa_oc1_cfg_n", ["SA_UNUSED"; "sa_oc1_cfg_n"]);
+        ("sa_cx_oc1_find", ["SA_UNUSED"; "sa_cx_oc1_find"; "sa_oc1_cfg"; "sa_oc1_cfg_n"; "sa_oc1_cfgs"]);
+        ("sa_cx_oc1_dup", ["SA_UNUSED"; "sa_cx_oc1_dup"]);
+        ("sa_cx_oc1_cfg_new", ["SA_UNUSED"; "sa_cx_oc1_cfg_new"; "sa_cx_slot64"; "sa_fs_alloc"; "sa_oc1_cfg"; "sa_oc1_cfg_n"; "sa_oc1_cfgs"]);
+        ("sa_cx_oc1_cfg_free", ["SA_UNUSED"; "sa_cx_oc1_cfg_free"; "sa_cx_oc1_find"; "sa_oc1_cfg"]);
+        ("sa_cx_oc1_set_name", ["SA_UNUSED"; "sa_cx_oc1_dup"; "sa_cx_oc1_find"; "sa_cx_oc1_set_name"; "sa_oc1_cfg"]);
+        ("sa_cx_oc1_b64val", ["SA_UNUSED"; "sa_cx_oc1_b64val"]);
+        ("sa_cx_oc1_pem_valid", ["SA_UNUSED"; "sa_cx_oc1_b64val"; "sa_cx_oc1_pem_valid"]);
+        ("sa_cx_oc1_add_ca", ["SA_UNUSED"; "sa_cx_oc1_add_ca"; "sa_cx_oc1_dup"; "sa_cx_oc1_find"; "sa_cx_oc1_pem_valid"; "sa_oc1_cfg"]);
+        ("sa_cx_oc1_set_flag", ["SA_UNUSED"; "sa_cx_oc1_find"; "sa_cx_oc1_set_flag"; "sa_oc1_cfg"]);
+        ("sa_cx_oc1_supported", ["SA_UNUSED"; "sa_cx_oc1_supported"; "sa_cx_slot32"]);
+        ("sa_cx_oe1_connect", ["SA_UNUSED"; "sa_cx_oc1_find"; "sa_cx_oe1_connect"; "sa_cx_slot64"]);
+        ("sa_cx_oe1_rw", ["SA_UNUSED"; "sa_cx_oe1_rw"; "sa_cx_slot64"]);
+        ("sa_cx_oe1_close", ["SA_UNUSED"; "sa_cx_oe1_close"]);
+        ("sa_cx_oe1_peer", ["SA_UNUSED"; "sa_cx_oe1_peer"; "sa_cx_slot64"]);
+        ("sa_cx_of1_connect", ["SA_UNUSED"; "sa_cx_of1_connect"; "sa_cx_slot64"]);
+        ("sa_cx_of1_json", ["SA_UNUSED"; "sa_cx_of1_json"; "sa_cx_slot64"]);
+        ("sa_cx_of1_hello", ["SA_UNUSED"; "sa_cx_of1_hello"]);
+        ("sa_cx_og1_supported", ["SA_UNUSED"; "sa_cx_og1_supported"; "sa_cx_slot32"]);
+        ("sa_cx_og1_connect", ["SA_UNUSED"; "sa_cx_og1_connect"; "sa_cx_slot64"]);
+        ("sa_cx_og1_bad", ["SA_UNUSED"; "sa_cx_og1_bad"]);
+        ("sa_cx_oh1_listen", ["SA_UNUSED"; "sa_cx_oh1_listen"; "sa_cx_slot64"]);
+        ("sa_cx_oh1_accept", ["SA_UNUSED"; "sa_cx_oh1_accept"; "sa_cx_slot64"]);
+        ("sa_cx_oh1_bad", ["SA_UNUSED"; "sa_cx_oh1_bad"]);
+        ("sa_cx_oi1_supported", ["SA_UNUSED"; "sa_cx_oi1_supported"; "sa_cx_slot32"]);
+        ("sa_cx_oi1_connect", ["SA_UNUSED"; "sa_cx_oi1_connect"; "sa_cx_slot64"]);
+        ("sa_cx_oi1_add_ca", ["SA_UNUSED"; "sa_cx_oi1_add_ca"]);
+        ("sa_cx_oi1_recv", ["SA_UNUSED"; "sa_cx_oi1_recv"; "sa_cx_slot32"; "sa_cx_slot64"]);
+        ("sa_cx_oi1_bad", ["SA_UNUSED"; "sa_cx_oi1_bad"]);
+        ("sa_cx_ocaml_int", ["SA_UNUSED"; "sa_cx_ocaml_int"]);
+        ("sa_cx_jnumber", ["SA_UNUSED"; "sa_cx_jnumber"; "sa_cx_jval"]);
+        ("sa_cx_probe_packed", ["SA_UNUSED"; "sa_cx_jassoc"; "sa_cx_jfree"; "sa_cx_jnumber"; "sa_cx_jparse_document"; "sa_cx_jval"; "sa_cx_ocaml_int"; "sa_cx_probe_new"; "sa_cx_probe_packed"; "sa_cx_slot64"]);
+        ("sa_cx_probe_unpacked", ["SA_UNUSED"; "sa_cx_probe_new"; "sa_cx_probe_unpacked"; "sa_cx_slot64"]);
+      ];
+    fam_unnamed_refs = ["sa_oc1_cfg"; "sa_probe_ent"] }
+
+let string_decl : family_decl =
+  { fam_name = "string_present";
+    fam_droppable_names =
+      [ "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_fold";
+        "sa_cx_st_scalar"; "sa_cx_st_is_ascii"; "sa_cx_st_eq_fold";
+        "sa_cx_st_utf8_count"; "sa_cx_st_utf8_validate"; "sa_cx_st_utf8_char_at";
+        "sa_cx_st_utf8_char_at_byte"; "sa_cx_st_utf8_lossy_next"; "sa_cx_st_utf8_char_range_at";
+        "sa_cx_st_is_ws"; "sa_cx_st_trim_start"; "sa_cx_st_trim_end";
+        "sa_cx_st_fmt_of"; "sa_cx_st_concat"; "sa_cx_st_from_char_code";
+        "sa_cx_st_index_of_impl"; "sa_cx_st_index_of"; "sa_cx_st_index_rel";
+        "sa_cx_st_last_index_of"; "sa_cx_st_last_byte"; "sa_cx_st_index_byte";
+        "sa_cx_st_starts_with"; "sa_cx_st_ends_with"; "sa_cx_st_case";
+        "sa_cx_st_repeat"; "sa_cx_st_pad"; "sa_cx_st_replace";
+        "sa_cx_st_code_point_at"; "sa_cx_st_from_code_point"; "sa_cx_st_from_bytes";
+        "sa_cx_st_bbufs"; "sa_cx_st_bbufs_n"; "sa_cx_st_bbuf_find";
+        "sa_cx_st_bbuf_new"; "sa_cx_st_bbuf_append"; "sa_cx_st_bbuf_append_byte";
+        "sa_cx_st_bbuf_data"; "sa_cx_st_bbuf_len"; "sa_cx_st_bbuf_clear";
+        "sa_cx_st_bbuf_free"; "sa_cx_st_fmt_write_to"; "sa_cx_st_gv_new";
+        "sa_cx_st_gv_check"; "sa_cx_st_gv_len"; "sa_cx_st_gv_reserved";
+        "sa_cx_st_gv_capacity"; "sa_cx_st_gv_is_empty"; "sa_cx_st_gv_data_ptr";
+        "sa_cx_st_gv_push"; "sa_cx_st_gv_extend"; "sa_cx_st_gv_free";
+        "sa_cx_st_maps"; "sa_cx_st_maps_n"; "sa_cx_st_sets";
+        "sa_cx_st_sets_n"; "sa_cx_st_map_find"; "sa_cx_st_kv_find";
+        "sa_cx_st_map_count"; "sa_cx_st_map_new"; "sa_cx_st_idmap_new";
+        "sa_cx_st_idset_new"; "sa_cx_st_h63"; "sa_cx_st_idmap_free";
+        "sa_cx_st_idset_free"; "sa_cx_st_idmap_set"; "sa_cx_st_idmap_set_u64";
+        "sa_cx_st_copy_out"; "sa_cx_st_idmap_get"; "sa_cx_st_idmap_get_u64";
+        "sa_cx_st_map_has"; "sa_cx_st_idmap_has"; "sa_cx_st_idset_has";
+        "sa_cx_st_map_remove"; "sa_cx_st_idmap_remove"; "sa_cx_st_idset_remove";
+        "sa_cx_st_map_len"; "sa_cx_st_idmap_len"; "sa_cx_st_idset_len";
+        "sa_cx_st_map_clear"; "sa_cx_st_idmap_clear"; "sa_cx_st_idset_clear";
+        "sa_cx_st_idset_add"; "sa_cx_st_globals_u64"; "sa_cx_st_globals_u64_n";
+        "sa_cx_st_globals_bytes"; "sa_cx_st_globals_bytes_n"; "sa_cx_st_global_find";
+        "sa_cx_st_global_ensure"; "sa_cx_st_global_u64_add"; "sa_cx_st_global_u64_set";
+        "sa_cx_st_global_u64_set_once"; "sa_cx_st_global_u64_get"; "sa_cx_st_global_bytes_set";
+        "sa_cx_st_global_bytes_get"; "sa_cx_st_num_checked" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_st_i63", ["SA_UNUSED"; "sa_cx_st_i63"]);
+        ("sa_cx_st_in", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_slice"; "sa_cx_stage"]);
+        ("sa_cx_st_fold", ["SA_UNUSED"; "sa_cx_st_fold"]);
+        ("sa_cx_st_scalar", ["SA_UNUSED"; "sa_cx_st_scalar"]);
+        ("sa_cx_st_is_ascii", ["SA_UNUSED"; "sa_cx_st_in"; "sa_cx_st_is_ascii"; "sa_cx_st_slice"]);
+        ("sa_cx_st_eq_fold", ["SA_UNUSED"; "sa_cx_st_eq_fold"; "sa_cx_st_fold"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_utf8_count", ["SA_UNUSED"; "sa_cx_st_in"; "sa_cx_st_scalar"; "sa_cx_st_slice"; "sa_cx_st_utf8_count"]);
+        ("sa_cx_st_utf8_validate", ["SA_UNUSED"; "sa_cx_st_in"; "sa_cx_st_scalar"; "sa_cx_st_slice"; "sa_cx_st_utf8_validate"]);
+        ("sa_cx_st_utf8_char_at", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_scalar"; "sa_cx_st_slice"; "sa_cx_st_utf8_char_at"]);
+        ("sa_cx_st_utf8_char_at_byte", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_scalar"; "sa_cx_st_slice"; "sa_cx_st_utf8_char_at_byte"]);
+        ("sa_cx_st_utf8_lossy_next", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_scalar"; "sa_cx_st_slice"; "sa_cx_st_utf8_lossy_next"]);
+        ("sa_cx_st_utf8_char_range_at", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_scalar"; "sa_cx_st_slice"; "sa_cx_st_utf8_char_range_at"]);
+        ("sa_cx_st_is_ws", ["SA_UNUSED"; "sa_cx_st_is_ws"]);
+        ("sa_cx_st_trim_start", ["SA_UNUSED"; "sa_cx_st_in"; "sa_cx_st_is_ws"; "sa_cx_st_slice"; "sa_cx_st_trim_start"]);
+        ("sa_cx_st_trim_end", ["SA_UNUSED"; "sa_cx_st_in"; "sa_cx_st_is_ws"; "sa_cx_st_slice"; "sa_cx_st_trim_end"]);
+        ("sa_cx_st_fmt_of", ["SA_UNUSED"; "sa_cx_st_fmt_of"; "sa_fmt_new"]);
+        ("sa_cx_st_concat", ["SA_UNUSED"; "sa_cx_st_concat"; "sa_cx_st_in"; "sa_cx_st_slice"; "sa_fmt_new"]);
+        ("sa_cx_st_from_char_code", ["SA_UNUSED"; "sa_cx_st_from_char_code"; "sa_fmt_new"]);
+        ("sa_cx_st_index_of_impl", ["SA_UNUSED"; "sa_cx_st_fold"; "sa_cx_st_index_of_impl"; "sa_cx_st_slice"]);
+        ("sa_cx_st_index_of", ["SA_UNUSED"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_index_of"; "sa_cx_st_index_of_impl"; "sa_cx_st_slice"]);
+        ("sa_cx_st_index_rel", ["SA_UNUSED"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_index_of_impl"; "sa_cx_st_index_rel"; "sa_cx_st_slice"]);
+        ("sa_cx_st_last_index_of", ["SA_UNUSED"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_last_index_of"; "sa_cx_st_slice"]);
+        ("sa_cx_st_last_byte", ["SA_UNUSED"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_last_byte"; "sa_cx_st_slice"]);
+        ("sa_cx_st_index_byte", ["SA_UNUSED"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_index_byte"; "sa_cx_st_slice"]);
+        ("sa_cx_st_starts_with", ["SA_UNUSED"; "sa_cx_st_in"; "sa_cx_st_slice"; "sa_cx_st_starts_with"]);
+        ("sa_cx_st_ends_with", ["SA_UNUSED"; "sa_cx_st_ends_with"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_case", ["SA_UNUSED"; "sa_cx_st_case"; "sa_cx_st_in"; "sa_cx_st_slice"; "sa_fmt_new"]);
+        ("sa_cx_st_repeat", ["SA_UNUSED"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_repeat"; "sa_cx_st_slice"; "sa_fmt_new"]);
+        ("sa_cx_st_pad", ["SA_UNUSED"; "sa_cx_st_fmt_of"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_pad"; "sa_cx_st_slice"; "sa_fmt_new"]);
+        ("sa_cx_st_replace", ["SA_UNUSED"; "sa_cx_st_fmt_of"; "sa_cx_st_in"; "sa_cx_st_replace"; "sa_cx_st_slice"; "sa_fmt_new"]);
+        ("sa_cx_st_code_point_at", ["SA_UNUSED"; "sa_cx_st_code_point_at"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_from_code_point", ["SA_UNUSED"; "sa_cx_st_from_code_point"; "sa_cx_st_i63"; "sa_fmt_new"]);
+        ("sa_cx_st_from_bytes", ["SA_UNUSED"; "sa_cx_st_fmt_of"; "sa_cx_st_from_bytes"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_bbufs", ["SA_UNUSED"; "sa_cx_st_bbuf"; "sa_cx_st_bbufs"]);
+        ("sa_cx_st_bbufs_n", ["SA_UNUSED"; "sa_cx_st_bbufs_n"]);
+        ("sa_cx_st_bbuf_find", ["SA_UNUSED"; "sa_cx_st_bbuf"; "sa_cx_st_bbuf_find"; "sa_cx_st_bbufs"; "sa_cx_st_bbufs_n"]);
+        ("sa_cx_st_bbuf_new", ["SA_UNUSED"; "sa_cx_st_bbuf"; "sa_cx_st_bbuf_new"; "sa_cx_st_bbufs"; "sa_cx_st_bbufs_n"; "sa_fs_alloc"]);
+        ("sa_cx_st_bbuf_append", ["SA_UNUSED"; "sa_cx_st_bbuf"; "sa_cx_st_bbuf_append"; "sa_cx_st_bbuf_find"; "sa_cx_st_i63"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_bbuf_append_byte", ["SA_UNUSED"; "sa_cx_st_bbuf_append"; "sa_cx_st_bbuf_append_byte"]);
+        ("sa_cx_st_bbuf_data", ["SA_UNUSED"; "sa_cx_st_bbuf"; "sa_cx_st_bbuf_data"; "sa_cx_st_bbuf_find"; "sa_cx_st_i63"; "sa_reg_add"]);
+        ("sa_cx_st_bbuf_len", ["SA_UNUSED"; "sa_cx_st_bbuf"; "sa_cx_st_bbuf_find"; "sa_cx_st_bbuf_len"; "sa_cx_st_i63"]);
+        ("sa_cx_st_bbuf_clear", ["SA_UNUSED"; "sa_cx_st_bbuf"; "sa_cx_st_bbuf_clear"; "sa_cx_st_bbuf_find"; "sa_cx_st_i63"]);
+        ("sa_cx_st_bbuf_free", ["SA_UNUSED"; "sa_cx_st_bbuf"; "sa_cx_st_bbuf_find"; "sa_cx_st_bbuf_free"; "sa_cx_st_i63"]);
+        ("sa_cx_st_fmt_write_to", ["SA_UNUSED"; "sa_cx_st_fmt_write_to"; "sa_cx_st_i63"; "sa_fmt_data"; "sa_fmt_len"; "sa_fmt_valid"]);
+        ("sa_cx_st_gv_new", ["SA_UNUSED"; "sa_cx_st_gv"; "sa_cx_st_gv_new"; "sa_cx_st_i63"; "sa_panic"]);
+        ("sa_cx_st_gv_check", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_st_gv"; "sa_cx_st_gv_check"; "sa_panic"]);
+        ("sa_cx_st_gv_len", ["SA_UNUSED"; "sa_cx_st_gv_check"; "sa_cx_st_gv_len"]);
+        ("sa_cx_st_gv_reserved", ["SA_UNUSED"; "sa_cx_st_gv_check"; "sa_cx_st_gv_reserved"]);
+        ("sa_cx_st_gv_capacity", ["SA_UNUSED"; "sa_cx_st_gv_capacity"; "sa_cx_st_gv_check"]);
+        ("sa_cx_st_gv_is_empty", ["SA_UNUSED"; "sa_cx_st_gv_check"; "sa_cx_st_gv_is_empty"]);
+        ("sa_cx_st_gv_data_ptr", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_st_gv"; "sa_cx_st_gv_data_ptr"; "sa_panic"; "sa_reg_add"]);
+        ("sa_cx_st_gv_push", ["SA_UNUSED"; "sa_cx_st_gv"; "sa_cx_st_gv_check"; "sa_cx_st_gv_push"; "sa_cx_st_i63"; "sa_panic"]);
+        ("sa_cx_st_gv_extend", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_st_gv"; "sa_cx_st_gv_check"; "sa_cx_st_gv_extend"; "sa_cx_st_i63"; "sa_panic_msg"]);
+        ("sa_cx_st_gv_free", ["SA_UNUSED"; "sa_cx_st_gv"; "sa_cx_st_gv_free"; "sa_panic"; "sa_reg_remove"]);
+        ("sa_cx_st_maps", ["SA_UNUSED"; "sa_cx_st_map"; "sa_cx_st_maps"]);
+        ("sa_cx_st_maps_n", ["SA_UNUSED"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_sets", ["SA_UNUSED"; "sa_cx_st_map"; "sa_cx_st_sets"]);
+        ("sa_cx_st_sets_n", ["SA_UNUSED"; "sa_cx_st_sets_n"]);
+        ("sa_cx_st_map_find", ["SA_UNUSED"; "sa_cx_st_map"; "sa_cx_st_map_find"]);
+        ("sa_cx_st_kv_find", ["SA_UNUSED"; "sa_cx_st_kv"; "sa_cx_st_kv_find"; "sa_cx_st_map"]);
+        ("sa_cx_st_map_count", ["SA_UNUSED"; "sa_cx_st_map"; "sa_cx_st_map_count"]);
+        ("sa_cx_st_map_new", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_kv"; "sa_cx_st_map"; "sa_cx_st_map_new"; "sa_nh_alloc"]);
+        ("sa_cx_st_idmap_new", ["SA_UNUSED"; "sa_cx_st_idmap_new"; "sa_cx_st_map_new"; "sa_cx_st_maps"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_idset_new", ["SA_UNUSED"; "sa_cx_st_idset_new"; "sa_cx_st_map_new"; "sa_cx_st_sets"; "sa_cx_st_sets_n"]);
+        ("sa_cx_st_h63", ["SA_UNUSED"; "sa_cx_st_h63"; "sa_cx_st_i63"]);
+        ("sa_cx_st_idmap_free", ["SA_UNUSED"; "sa_cx_st_h63"; "sa_cx_st_idmap_free"; "sa_cx_st_map"; "sa_cx_st_map_find"; "sa_cx_st_maps"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_idset_free", ["SA_UNUSED"; "sa_cx_st_h63"; "sa_cx_st_idset_free"; "sa_cx_st_map"; "sa_cx_st_map_find"; "sa_cx_st_sets"; "sa_cx_st_sets_n"]);
+        ("sa_cx_st_idmap_set", ["SA_UNUSED"; "sa_cx_st_h63"; "sa_cx_st_idmap_set"; "sa_cx_st_in"; "sa_cx_st_kv"; "sa_cx_st_kv_find"; "sa_cx_st_map"; "sa_cx_st_map_find"; "sa_cx_st_maps"; "sa_cx_st_maps_n"; "sa_cx_st_slice"]);
+        ("sa_cx_st_idmap_set_u64", ["SA_UNUSED"; "sa_cx_st_idmap_set"; "sa_cx_st_idmap_set_u64"]);
+        ("sa_cx_st_copy_out", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_st_copy_out"; "sa_cx_st_i63"]);
+        ("sa_cx_st_idmap_get", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_copy_out"; "sa_cx_st_h63"; "sa_cx_st_idmap_get"; "sa_cx_st_kv"; "sa_cx_st_kv_find"; "sa_cx_st_map"; "sa_cx_st_map_find"; "sa_cx_st_maps"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_idmap_get_u64", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_h63"; "sa_cx_st_idmap_get_u64"; "sa_cx_st_kv"; "sa_cx_st_kv_find"; "sa_cx_st_map"; "sa_cx_st_map_find"; "sa_cx_st_maps"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_map_has", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_h63"; "sa_cx_st_kv_find"; "sa_cx_st_map"; "sa_cx_st_map_find"; "sa_cx_st_map_has"]);
+        ("sa_cx_st_idmap_has", ["SA_UNUSED"; "sa_cx_st_idmap_has"; "sa_cx_st_map_has"; "sa_cx_st_maps"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_idset_has", ["SA_UNUSED"; "sa_cx_st_idset_has"; "sa_cx_st_map_has"; "sa_cx_st_sets"; "sa_cx_st_sets_n"]);
+        ("sa_cx_st_map_remove", ["SA_UNUSED"; "sa_cx_st_h63"; "sa_cx_st_kv"; "sa_cx_st_kv_find"; "sa_cx_st_map"; "sa_cx_st_map_find"; "sa_cx_st_map_remove"]);
+        ("sa_cx_st_idmap_remove", ["SA_UNUSED"; "sa_cx_st_idmap_remove"; "sa_cx_st_map_remove"; "sa_cx_st_maps"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_idset_remove", ["SA_UNUSED"; "sa_cx_st_idset_remove"; "sa_cx_st_map_remove"; "sa_cx_st_sets"; "sa_cx_st_sets_n"]);
+        ("sa_cx_st_map_len", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_h63"; "sa_cx_st_map"; "sa_cx_st_map_count"; "sa_cx_st_map_find"; "sa_cx_st_map_len"]);
+        ("sa_cx_st_idmap_len", ["SA_UNUSED"; "sa_cx_st_idmap_len"; "sa_cx_st_map_len"; "sa_cx_st_maps"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_idset_len", ["SA_UNUSED"; "sa_cx_st_idset_len"; "sa_cx_st_map_len"; "sa_cx_st_sets"; "sa_cx_st_sets_n"]);
+        ("sa_cx_st_map_clear", ["SA_UNUSED"; "sa_cx_st_h63"; "sa_cx_st_map"; "sa_cx_st_map_clear"; "sa_cx_st_map_find"]);
+        ("sa_cx_st_idmap_clear", ["SA_UNUSED"; "sa_cx_st_idmap_clear"; "sa_cx_st_map_clear"; "sa_cx_st_maps"; "sa_cx_st_maps_n"]);
+        ("sa_cx_st_idset_clear", ["SA_UNUSED"; "sa_cx_st_idset_clear"; "sa_cx_st_map_clear"; "sa_cx_st_sets"; "sa_cx_st_sets_n"]);
+        ("sa_cx_st_idset_add", ["SA_UNUSED"; "sa_cx_st_h63"; "sa_cx_st_idset_add"; "sa_cx_st_kv"; "sa_cx_st_kv_find"; "sa_cx_st_map"; "sa_cx_st_map_find"; "sa_cx_st_sets"; "sa_cx_st_sets_n"]);
+        ("sa_cx_st_globals_u64", ["SA_UNUSED"; "sa_cx_st_global"; "sa_cx_st_globals_u64"]);
+        ("sa_cx_st_globals_u64_n", ["SA_UNUSED"; "sa_cx_st_globals_u64_n"]);
+        ("sa_cx_st_globals_bytes", ["SA_UNUSED"; "sa_cx_st_global"; "sa_cx_st_globals_bytes"]);
+        ("sa_cx_st_globals_bytes_n", ["SA_UNUSED"; "sa_cx_st_globals_bytes_n"]);
+        ("sa_cx_st_global_find", ["SA_UNUSED"; "sa_cx_st_global"; "sa_cx_st_global_find"; "sa_cx_st_slice"]);
+        ("sa_cx_st_global_ensure", ["SA_UNUSED"; "sa_cx_st_global"; "sa_cx_st_global_ensure"; "sa_cx_st_global_find"; "sa_cx_st_slice"]);
+        ("sa_cx_st_global_u64_add", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_global"; "sa_cx_st_global_ensure"; "sa_cx_st_global_u64_add"; "sa_cx_st_globals_u64"; "sa_cx_st_globals_u64_n"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_global_u64_set", ["SA_UNUSED"; "sa_cx_st_global"; "sa_cx_st_global_ensure"; "sa_cx_st_global_u64_set"; "sa_cx_st_globals_u64"; "sa_cx_st_globals_u64_n"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_global_u64_set_once", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_global"; "sa_cx_st_global_ensure"; "sa_cx_st_global_find"; "sa_cx_st_global_u64_set_once"; "sa_cx_st_globals_u64"; "sa_cx_st_globals_u64_n"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_global_u64_get", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_global"; "sa_cx_st_global_find"; "sa_cx_st_global_u64_get"; "sa_cx_st_globals_u64"; "sa_cx_st_globals_u64_n"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_global_bytes_set", ["SA_UNUSED"; "sa_cx_st_global"; "sa_cx_st_global_bytes_set"; "sa_cx_st_global_ensure"; "sa_cx_st_globals_bytes"; "sa_cx_st_globals_bytes_n"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_global_bytes_get", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_slot64"; "sa_cx_st_copy_out"; "sa_cx_st_global"; "sa_cx_st_global_bytes_get"; "sa_cx_st_global_find"; "sa_cx_st_globals_bytes"; "sa_cx_st_globals_bytes_n"; "sa_cx_st_in"; "sa_cx_st_slice"]);
+        ("sa_cx_st_num_checked", ["SA_UNUSED"; "sa_cx_st_num_checked"; "sa_panic"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_st_bbuf"; "sa_cx_st_global"; "sa_cx_st_gv"; "sa_cx_st_kv"; "sa_cx_st_map"; "sa_cx_st_slice"] }
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -5114,15 +5392,15 @@ let emit_c_full_blocks_pieces (m : module_)
     Buffer.add_char buf '\n';
     (start, Buffer.length buf, spans, prefix)
   in
-  let emit_family_pieces (decl : family_decl)
-      (pieces : string list) =
+  let emit_family_pieces ?(cut = true)
+      (decl : family_decl) (pieces : string list) =
     let (start, stop, spans, prefix) =
       emit_pieces_record pieces
     in
     families83 :=
       { fs_decl = decl; fs_start = start;
         fs_stop = stop; fs_pieces = spans;
-        fs_ws_prefix = prefix }
+        fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
   let emit_pieces (name : string) (pieces : string list) =
@@ -8937,7 +9215,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
   let core_present =
     List.exists (fun s -> List.mem s.fname core_externs) externs
   in
-  if core_present then emit_pieces "core"
+  if core_present then emit_family_pieces ~cut:false core_decl
     [ {|static char **sa_fmt_bufs SA_UNUSED;|};
     {|
 static uint64_t *sa_fmt_lens SA_UNUSED;|};
@@ -15747,7 +16025,7 @@ static SA_UNUSED sa_cx_jval *sa_cx_jassoc(sa_cx_jval *obj,
   return 0;
 }
 |};
-  if probe_present then emit_pieces "probe"
+  if probe_present then emit_family_pieces ~cut:false probe_decl
     [ {|/* D-class whole-family core helpers (muse 60582, no split): constant
    producers, packed/unpacked settings and the buffer data/len/free
    arms of all eight probe families, mirrored from lib/interp.ml.
@@ -29884,7 +30162,7 @@ static SA_UNUSED uint64_t sa_cx_cr_buf_length(uint64_t h) {
   return e ? (uint64_t)e->len : 0;
 }
 |};
-  if string_present then emit_pieces "string"
+  if string_present then emit_family_pieces ~cut:false string_decl
     [ {|/* F-class string-group whole-family core helpers (muse 61117
    order 4): the 73 remaining string/str/bytes_buffer/growvec/
    idmap/idset/global/num names plus sa_fmt_buffer_write_to
@@ -56351,8 +56629,17 @@ let blocklist_analyze_families ~extra_roots
               entry verdict.  (Reference lists moved
               source-side at segment84, chunk spans
               inside the families at segment85.) *)
-           let fam_home =
+           let fam_home_all =
              family_aligned_home text families pos entry
+           in
+           (* segment88 shadow: an uncut family's aligned
+              entries still read classifier verdict/refs;
+              only alignment and ref-group shadow counters
+              (below) count them *)
+           let fam_home =
+             match fam_home_all with
+             | Some f when f.fs_cut -> Some f
+             | _ -> None
            in
            (* segment85 shadow + segment86/87 extension:
               source piece span vs classifier chunk span
@@ -56360,11 +56647,13 @@ let blocklist_analyze_families ~extra_roots
               or its first non-whitespace byte lies in a
               standalone piece group *)
            let span_home =
-             match fam_home with
+             match fam_home_all with
              | Some f ->
+                 (* uncut family: span still counts as
+                    piece-group span, as before segment88 *)
                  Some
                    ( f.fs_decl.fam_name, f.fs_pieces,
-                     f.fs_ws_prefix, true, true )
+                     f.fs_ws_prefix, f.fs_cut, true )
              | None ->
                  (match
                     List.find_opt
@@ -56377,7 +56666,23 @@ let blocklist_analyze_families ~extra_roots
                       Some
                         ( g.pg_name, g.pg_pieces,
                           g.pg_ws_prefix, false, true )
-                  | None -> None)
+                  | None ->
+                      (* misaligned entry inside an uncut
+                         family keeps its piece span, as
+                         it did as a piece group *)
+                      (match
+                         List.find_opt
+                           (fun f ->
+                              (not f.fs_cut)
+                              && pos >= f.fs_start
+                              && pos < f.fs_stop)
+                           families
+                       with
+                       | Some f ->
+                           Some
+                             ( f.fs_decl.fam_name, f.fs_pieces,
+                               f.fs_ws_prefix, false, true )
+                       | None -> None))
            in
            let span_source =
              match span_home with
@@ -56517,10 +56822,12 @@ let blocklist_analyze_families ~extra_roots
               references.  (Chunk spans inside the
               families moved source-side at segment85.) *)
            let unit_refs =
-             match fam_home with
+             match fam_home_all with
              | Some f ->
-                 incr fam_verdict_from_family;
-                 if not anchored82 then incr fam_new_anchored;
+                 if f.fs_cut then begin
+                   incr fam_verdict_from_family;
+                   if not anchored82 then incr fam_new_anchored
+                 end;
                  let decl = f.fs_decl in
                  let source_refs =
                    if entry.bnames = [] then decl.fam_unnamed_refs
@@ -56543,7 +56850,8 @@ let blocklist_analyze_families ~extra_roots
                         || String.sub nm 0 3 = "SA_"))
                    || List.mem nm [ "main"; "sys_argc"; "_getpid" ]
                  in
-                 if
+                 if not f.fs_cut then entry.bdeps
+                 else if
                    List.for_all
                      (fun nm ->
                         (not (could_name_unit nm))
@@ -57898,7 +58206,9 @@ let constpool_c_blocklist_fine_families
         let fstop = full_start + (stop - out_start) in
         let in_family =
           List.exists
-            (fun f -> fstart >= f.fs_start && fstop <= f.fs_stop)
+            (fun f ->
+               f.fs_cut && fstart >= f.fs_start
+               && fstop <= f.fs_stop)
             families
         in
         (match fine_at fstart fstop with

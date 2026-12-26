@@ -228681,7 +228681,7 @@ L_ENTRY:
      in
      let fam =
        { Emit_c.fs_decl = decl; fs_start = 0; fs_stop = 80;
-         fs_pieces = []; fs_ws_prefix = 0 }
+         fs_pieces = []; fs_ws_prefix = 0; fs_cut = true }
      in
      let entry bname bnames bdroppable broot bstart bstop =
        { Emit_c.bname; bnames; bdeps = []; bdroppable; broot;
@@ -228701,7 +228701,7 @@ L_ENTRY:
        { Emit_c.fs_decl =
            { decl with Emit_c.fam_name = "need_synth2" };
          fs_start = 40; fs_stop = 100;
-         fs_pieces = []; fs_ws_prefix = 0 }
+         fs_pieces = []; fs_ws_prefix = 0; fs_cut = true }
      in
      let r2 = Emit_c.family_align text [ fam; fam2 ] fine in
      r.Emit_c.fr_aligned = 2
@@ -228764,7 +228764,7 @@ L_ENTRY:
              fam_root_names = []; fam_unnamed_root = true;
          fam_refs = []; fam_unnamed_refs = [] };
          fs_start = 0; fs_stop = len;
-           fs_pieces = []; fs_ws_prefix = 0 }
+           fs_pieces = []; fs_ws_prefix = 0; fs_cut = true }
      in
      let r_aligned =
        Emit_c.constpool_c_blocklist_fine_families
@@ -228934,7 +228934,7 @@ L_ENTRY:
                fam_refs = [ ("sa_foo", refs) ];
                fam_unnamed_refs = [] };
            fs_start = 0; fs_stop = len;
-           fs_pieces = []; fs_ws_prefix = 0 }
+           fs_pieces = []; fs_ws_prefix = 0; fs_cut = true }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -229117,7 +229117,7 @@ L_ENTRY:
                     [ "SA_UNUSED"; "sa_bar"; "sa_foo" ]) ];
                fam_unnamed_refs = [] };
            fs_start = 0; fs_stop = len; fs_pieces = pieces;
-           fs_ws_prefix = 0 }
+           fs_ws_prefix = 0; fs_cut = true }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -229264,19 +229264,25 @@ L_ENTRY:
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     List.sort String.compare
-       (List.map (fun g -> g.Emit_c.pg_name) piece_groups)
-     = [ "core"; "probe"; "string" ]
+     piece_groups = []
+     && List.sort String.compare
+          (List.filter_map
+             (fun f ->
+                if f.Emit_c.fs_cut then None
+                else Some f.Emit_c.fs_decl.Emit_c.fam_name)
+             families)
+        = [ "core_present"; "probe_present";
+            "string_present" ]
      && a.Emit_c.bla_span_piece_covered = 174
      && a.Emit_c.bla_span_covered
-        = a.Emit_c.bla_family.Emit_c.fr_aligned + 174
+        = a.Emit_c.bla_family.Emit_c.fr_aligned
      && a.Emit_c.bla_span_exact
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_source
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_piece_from_source = 174
      && a.Emit_c.bla_span_from_family
-        = a.Emit_c.bla_family.Emit_c.fr_aligned
+        = a.Emit_c.bla_family.Emit_c.fr_aligned - 174
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_mismatch = 0
      && a.Emit_c.bla_span_missing = 0
@@ -229286,23 +229292,27 @@ L_ENTRY:
         = a.Emit_c.bla_span_from_source);
   check "blocklist86 pieces_partition_group_span"
     (let m = shrink76_load blocklist86_src in
-     let (_, _, _, piece_groups) =
+     let (_, _, families, piece_groups) =
        Emit_c.emit_c_full_blocks_pieces m
      in
-     List.length piece_groups = 3
+     let trio =
+       List.filter (fun f -> not f.Emit_c.fs_cut) families
+     in
+     piece_groups = []
+     && List.length trio = 3
      && List.fold_left
-          (fun acc g ->
-             acc + List.length g.Emit_c.pg_pieces)
-          0 piece_groups
+          (fun acc f ->
+             acc + List.length f.Emit_c.fs_pieces)
+          0 trio
         = 174
      && List.for_all
-          (fun g ->
-             let pieces = g.Emit_c.pg_pieces in
+          (fun f ->
+             let pieces = f.Emit_c.fs_pieces in
              pieces <> []
              && (List.hd pieces).Emit_c.fp_start
-                = g.Emit_c.pg_start
+                = f.Emit_c.fs_start
              && (List.hd (List.rev pieces)).Emit_c.fp_stop
-                = g.Emit_c.pg_stop - 1
+                = f.Emit_c.fs_stop - 1
              && List.for_all
                   (fun p ->
                      p.Emit_c.fp_start < p.Emit_c.fp_stop
@@ -229318,7 +229328,7 @@ L_ENTRY:
                    | _ -> true
                  in
                  adjacent pieces))
-          piece_groups);
+          trio);
   check "blocklist86 piece_span_synthetic_guard_fallback"
     (let text =
        "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
@@ -229489,17 +229499,17 @@ L_ENTRY:
      in
      List.sort String.compare
        (List.map (fun g -> g.Emit_c.pg_name) piece_groups)
-     = [ "core"; "shared" ]
+     = [ "shared" ]
      && a.Emit_c.bla_span_piece_covered = 564
      && a.Emit_c.bla_span_covered
-        = a.Emit_c.bla_family.Emit_c.fr_aligned + 564
+        = a.Emit_c.bla_family.Emit_c.fr_aligned + 539
      && a.Emit_c.bla_span_exact
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_source
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_piece_from_source = 564
      && a.Emit_c.bla_span_from_family
-        = a.Emit_c.bla_family.Emit_c.fr_aligned
+        = a.Emit_c.bla_family.Emit_c.fr_aligned - 25
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_mismatch = 0
      && a.Emit_c.bla_span_missing = 0
@@ -229512,12 +229522,12 @@ L_ENTRY:
      let (_, _, _, piece_groups) =
        Emit_c.emit_c_full_blocks_pieces m
      in
-     List.length piece_groups = 2
+     List.length piece_groups = 1
      && List.fold_left
           (fun acc g ->
              acc + List.length g.Emit_c.pg_pieces)
           0 piece_groups
-        = 564
+        = 539
      && List.for_all
           (fun g ->
              let pieces = g.Emit_c.pg_pieces in
