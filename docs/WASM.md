@@ -643,6 +643,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   imported=1 lsExt=0。残余：排除表内外部新增扫描
   不见（flush probe 仍冲突）；webkitGetAsEntry
   递归未接；导入不保留 mtime/权限。
+- **目录拖放递归（cluster 47）**：`fsImportFiles` 接
+  `DataTransferItem.webkitGetAsEntry()` 条目树（drop
+  面同路），`readEntries` 循环至空批递归展开进同一
+  整批预检；items 带条目时条目优先于 `dt.files`
+  （同文件加结构，不重复导入），无条目时
+  FileList/getAsFile 面不变。条目数/深度 caps
+  （`{maxEntries}` 缺省 10000、`{maxDepth}` 缺省 32）
+  与遍历错误在读字节前拒批零导入；空目录保留，
+  结果回 `directories`，授权/OPFS 根下 flush 真建
+  （含空目录）。也可直接传单个条目/条目可迭代。
+  实测同 e2e37 形 wasm 2610B 不变、主 glue 29059B
+  不变、chunk 80717→**85057B**；test_wasm
+  **241/241**（238 不退化 +3）；Chrome 159 真
+  File/OPFS：main=42 imported=proj/a.txt|
+  proj/sub/b.txt directories=proj|proj/empty|
+  proj/sub aBack=alpha bBack=beta emptyOk=true
+  capErr=true lsProj=0（合成 DataTransfer 的
+  webkitGetAsEntry 为 null，目录树以条目形对象+
+  真 File 验证，真拖放手势 headless 未证延续）。
+  残余：导入不保留 mtime/权限。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

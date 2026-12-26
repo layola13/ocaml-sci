@@ -5648,6 +5648,101 @@ L_ENTRY:
      ^ "+(d1.stats().errors+d2.stats().errors)+','"
      ^ "+('drop/d.txt' in wf)+','+('drop/e.txt' in wf))")
     "false,true,1,1,1,0,true,false";
+  (* Cluster 47: webkitGetAsEntry directory-drop
+     recursion (cluster 45/46 disclosed residual).
+     Entries win over dt.files, readEntries loops until
+     an empty batch, empty dirs are preserved, entry /
+     depth caps and traversal errors refuse the whole
+     batch before anything is written. *)
+  let entry47_js =
+    "const mkEntryFile=(full,text)=>({isFile:true,"
+    ^ "isDirectory:false,name:full.split('/').pop(),"
+    ^ "fullPath:'/'+full,file:(ok)=>ok(mkUp("
+    ^ "full.split('/').pop(),text))});"
+    ^ "const mkEntryDir=(full,kids)=>({isFile:false,"
+    ^ "isDirectory:true,name:full.split('/').pop(),"
+    ^ "fullPath:'/'+full,createReader:()=>{"
+    ^ "let i=0;return{readEntries:(ok)=>{"
+    ^ "const b=kids.slice(i,i+1);i+=1;ok(b)}}}});"
+  in
+  check_glue "imp47 entry dir recursion empty dirs"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp47a'});"
+     ^ "const tree=mkEntryDir('proj',["
+     ^ "mkEntryFile('proj/a.txt','alpha'),"
+     ^ "mkEntryDir('proj/sub',"
+     ^ "[mkEntryFile('proj/sub/b.txt','beta')]),"
+     ^ "mkEntryDir('proj/empty',[])]);"
+     ^ "const dt={types:['Files'],"
+     ^ "files:[mkUp('a.txt','DUPE')],"
+     ^ "items:[{kind:'file',"
+     ^ "webkitGetAsEntry:()=>tree},"
+     ^ "{kind:'string',getAsString:()=>{}}]};"
+     ^ "const r=await api.fsImportFiles(dt,{into:'in'});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(r.imported.join('|')+','"
+     ^ "+r.directories.join('|')+','"
+     ^ "+new TextDecoder().decode(wf['in/proj/a.txt'])"
+     ^ "+','+new TextDecoder().decode("
+     ^ "wf['in/proj/sub/b.txt'])+','"
+     ^ "+await (async()=>{try{await api"
+     ^ ".fsExportFile('in/proj/empty');return false}"
+     ^ "catch(e){return e.message"
+     ^ ".includes('is a directory')}})()+','"
+     ^ "+('in/a.txt' in wf))")
+    "in/proj/a.txt|in/proj/sub/b.txt,in/proj|in/proj/empty|in/proj/sub,alpha,beta,true,false";
+  check_glue "imp47 entry caps errors refuse batch"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp47b'});"
+     ^ "const errs=[];"
+     ^ "const attempt=async(f,o)=>{try{await api"
+     ^ ".fsImportFiles(f,o);errs.push('no')}"
+     ^ "catch(e){errs.push(e.message)}};"
+     ^ "const tree=mkEntryDir('proj',["
+     ^ "mkEntryFile('proj/a.txt','alpha'),"
+     ^ "mkEntryFile('proj/b.txt','beta')]);"
+     ^ "await attempt([tree],{maxEntries:2});"
+     ^ "await attempt([tree],{maxDepth:1});"
+     ^ "const bad={isFile:true,isDirectory:false,"
+     ^ "name:'x.txt',fullPath:'/x.txt',"
+     ^ "file:(ok,err)=>err(new Error('gone'))};"
+     ^ "await attempt([mkEntryFile('ok.txt','ok'),bad],{});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(errs.map(e=>e.includes('maxEntries')"
+     ^ "||e.includes('maxDepth')"
+     ^ "||e.includes('entry file() failed')).join('|')"
+     ^ "+','+Object.keys(wf).length)")
+    "true|true|true,0";
+  check_glue "imp47 drop entry tree once"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp47c'});"
+     ^ "const tgt=new EventTarget();"
+     ^ "let imported=null;"
+     ^ "const drop=await api.fsInstallDropImport(tgt,"
+     ^ "{into:'dropped',onImport:r=>{imported=r}});"
+     ^ "const tree=mkEntryDir('folder',["
+     ^ "mkEntryFile('folder/d.txt','dropdata')]);"
+     ^ "const ev=new Event('drop');"
+     ^ "ev.dataTransfer={types:['Files'],"
+     ^ "files:[mkUp('d.txt','DUPE')],"
+     ^ "items:[{kind:'file',"
+     ^ "webkitGetAsEntry:()=>tree}]};"
+     ^ "tgt.dispatchEvent(ev);"
+     ^ "await new Promise(r=>setTimeout(r,40));"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(drop.stats().drops+','"
+     ^ "+drop.stats().imported+','"
+     ^ "+drop.stats().errors+','"
+     ^ "+imported.imported.join('|')+','"
+     ^ "+new TextDecoder().decode("
+     ^ "wf['dropped/folder/d.txt']))")
+    "1,1,0,dropped/folder/d.txt,dropdata";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
