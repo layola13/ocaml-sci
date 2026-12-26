@@ -89,12 +89,22 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY'
-          import re
+          import collections, re
           summary = open("cold99-summary.md", encoding="utf-8").read()
           log = open("cold99.log", encoding="utf-8", errors="replace").read()
-          rejects = [l for l in log.splitlines()
-                     if "[build-sla]" in l or "error" in l.lower()][:60]
-          body = summary + "\n--- log key lines ---\n" + "\n".join(rejects)
+          kinds = collections.Counter(
+              re.findall(r"\(error\.(\w+)", log))
+          samples, seen = [], set()
+          for line in log.splitlines():
+              m = re.search(r"\(error\.(\w+)", line)
+              if m and m.group(1) not in seen:
+                  seen.add(m.group(1))
+                  samples.append(line[:400])
+          key = [l for l in log.splitlines() if "[build-sla]" in l]
+          body = (summary + "\nerror kinds: " + repr(dict(kinds))
+                  + "\n--- build-sla lines ---\n" + "\n".join(key)
+                  + "\n--- first sample per kind ---\n"
+                  + "\n".join(samples))
           for i in range(0, len(body), 6000):
               chunk = body[i:i + 6000]
               esc = (chunk.replace("%", "%25").replace("\r", "%0D")
