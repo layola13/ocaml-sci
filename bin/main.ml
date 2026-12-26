@@ -3493,7 +3493,34 @@ let strip_density_reexec argv =
       (Array.of_list (Sys.executable_name :: argv'))
   end
 
+(* cold34: default minor heap 1048576 words (8MB on 64-bit), up
+   from the runtime default (256K words / 2MB).  The cold33 GC
+   probe (OCAMLRUNPARAM s=1048576, 8-unit subset, interleaved)
+   measured total median -2.5%; fork-pool children inherit the
+   setting from here.  Precedence, highest first:
+   - SLA_GC_MINOR_WORDS set: a positive integer is the minor heap
+     size in words; 0 disables this default entirely (runtime
+     settings untouched); an unparsable or negative value is
+     ignored and the rules below apply.
+   - OCAMLRUNPARAM present in the environment (any value): the
+     user already tuned the runtime, never override it.
+   - Otherwise: apply the 1048576-word default. *)
+let gc_minor_default () =
+  let apply words =
+    Gc.set { (Gc.get ()) with Gc.minor_heap_size = words } in
+  match Sys.getenv_opt "SLA_GC_MINOR_WORDS" with
+  | Some s -> (
+      match int_of_string_opt (String.trim s) with
+      | Some 0 -> ()
+      | Some words when words > 0 -> apply words
+      | _ ->
+          if Sys.getenv_opt "OCAMLRUNPARAM" = None then
+            apply 1048576)
+  | None ->
+      if Sys.getenv_opt "OCAMLRUNPARAM" = None then apply 1048576
+
 let () =
+  gc_minor_default ();
   let argv = List.tl (Array.to_list Sys.argv) in
   strip_density_reexec argv;
   let code =

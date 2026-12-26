@@ -26847,4 +26847,9 @@ let lower_program (prog : program) : string =
          \ o2 = add off, 5\n\
          \ return o2\n\n"
          true_const false_const);
-  Buffer.contents head ^ Buffer.contents ctx.out
+  (* cold34 (34a tail): add_buffer + one contents copy instead of
+     contents head ^ contents ctx.out (two contents copies plus
+     the concat copy of the whole SA text).  Byte-identical:
+     head and ctx.out are not read again after this point. *)
+  Buffer.add_buffer head ctx.out;
+  Buffer.contents head
