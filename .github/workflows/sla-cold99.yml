@@ -1,0 +1,88 @@
+name: sla-cold99
+
+# Whole-program 274-unit cold build on a GitHub Actions runner
+# (local box has <1GB free, cannot run jobs4). Corpus recipe:
+# public ococ snapshot layola13/ococ@617d13b7 sla/ (274 crates)
+# + patches/sla-ownership-274.patch + prerequisites fixups
+# (tools/cold99_corpus_fixups.py, unsafe wraps). The framed-clean
+# tree's json-readonly / borrow-split edits were never saved as a
+# patch; if still needed they surface as failures/rejects here.
+# Full test_sla/defcache already run in sla-full-test.yml; local
+# verification stays bisection/subset (user ruling 2026-12-26).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sla-cold99-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cold99:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OCaml + dune (apt, Ubuntu 24.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ocaml ocaml-dune gcc libc6-dev
+          ocaml -version
+          dune --version
+          nproc; free -m | head -2
+
+      - name: Build main.exe
+        run: |
+          time dune build bin/main.exe
+          ls -la _build/default/bin/main.exe
+
+      - name: Fetch ococ corpus snapshot (sla/ only)
+        uses: actions/checkout@v4
+        with:
+          repository: layola13/ococ
+          ref: 617d13b7e6a75e4ec35a5354cccc4d3a2ed4d522
+          path: corpus-ococ
+          sparse-checkout: sla
+          sparse-checkout-cone-mode: true
+
+      - name: Apply ownership patch + prerequisites fixups
+        run: |
+          ls corpus-ococ/sla/crates | wc -l
+          cd corpus-ococ/sla
+          patch -p1 --forward < "$GITHUB_WORKSPACE/patches/sla-ownership-274.patch" | tail -5
+          cd "$GITHUB_WORKSPACE"
+          python3 tools/cold99_corpus_fixups.py corpus-ococ/sla
+
+      - name: Cold build 274 units (jobs4, SA_TIMING=1)
+        run: |
+          set +e
+          SA_TIMING=1 tools/coldbuild_ococc.sh corpus-ococ/sla cold99-out 4 \
+            ./_build/default/bin/main.exe > cold99.log 2>&1
+          echo "coldbuild rc=$?" | tee -a cold99.log
+          grep -E "^\[build-sla\]" cold99.log || tail -30 cold99.log
+          ls cold99-out | wc -l
+
+      - name: Summary (total + four segments + slowest 20)
+        if: always()
+        run: |
+          set +e
+          python3 tools/cold99_summary.py cold99.log cold99-summary.md
+          echo "summary rc=$?" >> cold99-summary.md
+          cat cold99-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload log + summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sla-cold99-${{ github.run_id }}
+          path: |
+            cold99.log
+            cold99-summary.md
+          retention-days: 14
+
+      - name: Verdict gate (274/274 direct, fallback 0)
+        if: always()
+        run: python3 tools/cold99_summary.py cold99.log cold99-summary.md
