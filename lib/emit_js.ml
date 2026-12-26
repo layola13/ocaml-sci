@@ -30998,6 +30998,324 @@ let fixed_off_lookup offset =
   | Some _ as r -> r
   | None -> if fixed_off_ext then fixed_off_ext_index offset else None
 
+(* BigInt const alias + frequent-F rename (js44, A/B default
+   off; SA_JS_BIGINT_ALIAS=1 / SA_JS_F_RENAME=1 enable):
+   remaining-composition audit of the js42 connect
+   (2026-12-26) measured, as text transforms, aliasing the
+   top-3 repeated wide BigInt literals (tagged-word
+   constants, 1,538/392/130 sites on connect) to [$K0..]
+   consts at raw -31,422 B / gzip9 -2,059 B / brotli11
+   -1,340 B, and renaming the most-called [F<base36>]
+   functions (top-200 by call sites, estimated raw gain
+   > 50 B each; 18 renamed on connect) to unused 2-char
+   names at raw -26,457 B / gzip9 -1,183 B / brotli11
+   -727 B.  Both are body text transforms restricted to
+   code regions: string literals and comments are copied
+   verbatim (a literal or name mentioned only in program
+   string data is never rewritten), and any dynamic
+   identifier surface ([eval(]/[new Function]/
+   [globalThis[] or a template literal in the body aborts
+   the transform, returning the body unchanged.  New
+   names are chosen outside every identifier token in
+   runtime+body (strings included, conservatively), so
+   they cannot capture or be captured; [$K<digit>] is
+   distinct from the runtime [$K] unpacker.  Alias consts
+   are prepended to the body: nothing at module top level
+   calls a user function before the tail, and the const
+   initializers ahead of the functions do not reference
+   the aliases, so the TDZ is never observed.  Function
+   references are all identifiers (definition, calls,
+   [__fns], exports, test table); vtable slots are
+   numeric indices, so renaming is closed. *)
+let bigint_alias =
+  match Sys.getenv_opt "SA_JS_BIGINT_ALIAS" with
+  | Some "1" -> true
+  | _ -> false
+
+let f_rename =
+  match Sys.getenv_opt "SA_JS_F_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let alias_rename_body body =
+  if not (bigint_alias || f_rename) then body
+  else begin
+    let n = String.length body in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    (* Code-region mask: false inside string literals and
+       comments.  A template literal aborts (its
+       substitutions are code this scanner does not
+       classify). *)
+    let code = Array.make n true in
+    let abort = ref false in
+    let i = ref 0 in
+    while !i < n do
+      let c = body.[!i] in
+      if c = '"' || c = '\'' then begin
+        code.(!i) <- false;
+        incr i;
+        let closed = ref false in
+        while not !closed && !i < n do
+          code.(!i) <- false;
+          let d = body.[!i] in
+          incr i;
+          if d = '\\' && !i < n then begin
+            code.(!i) <- false;
+            incr i
+          end
+          else if d = c then closed := true
+          else if d = '\n' then abort := true
+        done;
+        if not !closed then abort := true
+      end
+      else if c = '`' then begin
+        abort := true;
+        incr i
+      end
+      else if c = '/' && !i + 1 < n && body.[!i + 1] = '/' then begin
+        while !i < n && body.[!i] <> '\n' do
+          code.(!i) <- false;
+          incr i
+        done
+      end
+      else if c = '/' && !i + 1 < n && body.[!i + 1] = '*' then begin
+        code.(!i) <- false;
+        code.(!i + 1) <- false;
+        i := !i + 2;
+        let closed = ref false in
+        while not !closed && !i < n do
+          code.(!i) <- false;
+          if body.[!i] = '*' && !i + 1 < n && body.[!i + 1] = '/'
+          then begin
+            code.(!i + 1) <- false;
+            i := !i + 2;
+            closed := true
+          end
+          else incr i
+        done;
+        if not !closed then abort := true
+      end
+      else incr i
+    done;
+    if
+      !abort
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      (* Every identifier token in runtime+body, strings
+         included: new names must avoid all of them. *)
+      let used = Hashtbl.create 4096 in
+      let scan_used s =
+        let m = String.length s in
+        let j = ref 0 in
+        while !j < m do
+          let c = s.[!j] in
+          if
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || c = '_' || c = '$'
+          then begin
+            let k = ref (!j + 1) in
+            while !k < m && is_ident s.[!k] do
+              incr k
+            done;
+            Hashtbl.replace used (String.sub s !j (!k - !j)) ();
+            j := !k
+          end
+          else incr j
+        done
+      in
+      scan_used runtime;
+      scan_used body;
+      (* Census in code regions. *)
+      let big_counts = Hashtbl.create 64 in
+      let f_calls = Hashtbl.create 1024 in
+      let bump tbl k =
+        Hashtbl.replace tbl k
+          (1 + (match Hashtbl.find_opt tbl k with
+                | Some v -> v
+                | None -> 0))
+      in
+      let j = ref 0 in
+      while !j < n do
+        if not code.(!j) then incr j
+        else if body.[!j] = '(' then begin
+          (* [(<digits>n)] wide literal? *)
+          let k = ref (!j + 1) in
+          if !k < n && body.[!k] = '-' then incr k;
+          let d0 = !k in
+          while !k < n && body.[!k] >= '0' && body.[!k] <= '9' do
+            incr k
+          done;
+          if
+            !k - d0 >= 16 && !k + 1 < n && body.[!k] = 'n'
+            && body.[!k + 1] = ')'
+            && code.(!k) && code.(!k + 1)
+          then begin
+            bump big_counts (String.sub body (!j + 1) (!k - !j - 1));
+            j := !k + 2
+          end
+          else incr j
+        end
+        else if
+          (body.[!j] >= 'a' && body.[!j] <= 'z')
+          || (body.[!j] >= 'A' && body.[!j] <= 'Z')
+          || body.[!j] = '_' || body.[!j] = '$'
+        then begin
+          let k = ref (!j + 1) in
+          while !k < n && code.(!k) && is_ident body.[!k] do
+            incr k
+          done;
+          let name = String.sub body !j (!k - !j) in
+          if
+            String.length name >= 2 && name.[0] = 'F'
+            && !k < n && body.[!k] = '(' && code.(!k)
+          then bump f_calls name;
+          j := !k
+        end
+        else incr j
+      done;
+      (* BigInt aliases: estimated raw saving > 1000 B. *)
+      let alias_of = Hashtbl.create 16 in
+      let alias_defs = Buffer.create 128 in
+      if bigint_alias then begin
+        let cands =
+          Hashtbl.fold
+            (fun lit cnt acc ->
+              let saving =
+                cnt * (String.length lit + 2 - 3)
+                - (String.length lit + 12)
+              in
+              if saving > 1000 then (saving, lit) :: acc else acc)
+            big_counts []
+          |> List.sort (fun (a, _) (b, _) -> compare b a)
+        in
+        List.iteri
+          (fun idx (_, lit) ->
+            let name = "$K" ^ string_of_int idx in
+            if not (Hashtbl.mem used name) then begin
+              Hashtbl.replace alias_of lit name;
+              Buffer.add_string alias_defs
+                ("const " ^ name ^ "=(" ^ lit ^ "n);")
+            end)
+          cands
+      end;
+      (* Frequent-F rename: top-200 by call sites, gain > 50. *)
+      let rename_of = Hashtbl.create 64 in
+      if f_rename then begin
+        let alpha =
+          "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_"
+        in
+        let pool = ref [] in
+        String.iter
+          (fun a ->
+            String.iter
+              (fun b ->
+                let name = String.make 1 a ^ String.make 1 b in
+                if
+                  (not (Hashtbl.mem used name))
+                  && not
+                       (List.mem name
+                          [ "do"; "if"; "in"; "of"; "as" ])
+                then pool := name :: !pool)
+              (alpha ^ "0123456789"))
+          alpha;
+        let pool = Array.of_list (List.rev !pool) in
+        let cands =
+          Hashtbl.fold (fun f cnt acc -> (cnt, f) :: acc) f_calls []
+          |> List.sort (fun (a, _) (b, _) -> compare b a)
+        in
+        let rec take k = function
+          | [] -> []
+          | _ when k <= 0 -> []
+          | x :: xs -> x :: take (k - 1) xs
+        in
+        let pi = ref 0 in
+        List.iter
+          (fun (cnt, f) ->
+            if
+              cnt * (String.length f - 2) > 50
+              && !pi < Array.length pool
+            then begin
+              Hashtbl.replace rename_of f pool.(!pi);
+              incr pi
+            end)
+          (take 200 cands)
+      end;
+      if Hashtbl.length alias_of = 0 && Hashtbl.length rename_of = 0
+      then body
+      else begin
+        let out = Buffer.create (n + 128) in
+        Buffer.add_buffer out alias_defs;
+        if Buffer.length alias_defs > 0 then Buffer.add_char out '\n';
+        let j = ref 0 in
+        while !j < n do
+          if not code.(!j) then begin
+            Buffer.add_char out body.[!j];
+            incr j
+          end
+          else if body.[!j] = '(' then begin
+            let k = ref (!j + 1) in
+            if !k < n && body.[!k] = '-' then incr k;
+            let d0 = !k in
+            while !k < n && body.[!k] >= '0' && body.[!k] <= '9' do
+              incr k
+            done;
+            let lit =
+              if !k > !j + 1 then String.sub body (!j + 1) (!k - !j - 1)
+              else ""
+            in
+            match
+              if
+                !k - d0 >= 16 && !k + 1 < n && body.[!k] = 'n'
+                && body.[!k + 1] = ')'
+              then Hashtbl.find_opt alias_of lit
+              else None
+            with
+            | Some name ->
+                Buffer.add_string out name;
+                j := !k + 2
+            | None ->
+                Buffer.add_char out body.[!j];
+                incr j
+          end
+          else if
+            (body.[!j] >= 'a' && body.[!j] <= 'z')
+            || (body.[!j] >= 'A' && body.[!j] <= 'Z')
+            || body.[!j] = '_' || body.[!j] = '$'
+          then begin
+            let k = ref (!j + 1) in
+            while !k < n && code.(!k) && is_ident body.[!k] do
+              incr k
+            done;
+            let name = String.sub body !j (!k - !j) in
+            (match Hashtbl.find_opt rename_of name with
+             | Some new_name -> Buffer.add_string out new_name
+             | None -> Buffer.add_string out name);
+            j := !k
+          end
+          else begin
+            Buffer.add_char out body.[!j];
+            incr j
+          end
+        done;
+        Buffer.contents out
+      end
+    end
+  end
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -38380,7 +38698,7 @@ let emit_js ?(test_mode = false) m ~format =
            "if (typeof require !== \"undefined\" && typeof module !== \
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
-  let body = Buffer.contents ctx.out in
+  let body = alias_rename_body (Buffer.contents ctx.out) in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
   ^ prune_runtime
