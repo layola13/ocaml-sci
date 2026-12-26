@@ -55628,7 +55628,7 @@ type bl_analysis = {
      totals entries whose span is read from the source
      registration (family + piece group) and
      [bla_span_piece_from_source] is its piece-group
-     part (0 while piece groups are shadow only) *)
+     part *)
   bla_span_piece_covered : int;
   bla_span_from_source : int;
   bla_span_piece_from_source : int;
@@ -55816,10 +55816,8 @@ let blocklist_analyze_families ~extra_roots
               source piece span vs classifier chunk span
               for this entry, when it is family-aligned
               or its first non-whitespace byte lies in a
-              standalone piece group; verdict spans
-              unchanged for piece-group entries while
-              [piece_cut] is false (shadow only) *)
-           let piece_cut = false in
+              standalone piece group *)
+           let piece_cut = true in
            let span_home =
              match fam_home with
              | Some f ->
@@ -55923,10 +55921,12 @@ let blocklist_analyze_families ~extra_roots
               Family entries cut at segment85 (shadow
               dual: span_exact = span_covered, 1274
               shapes / 38095 corpus, zero diff);
-              piece-group entries cut only once
-              [piece_cut] is set after their own shadow
-              dual.  Entries with no home keep the
-              classifier span. *)
+              piece-group entries cut at segment86 after
+              their own shadow dual (span_exact =
+              span_covered, 1374 shapes / 43021 corpus
+              incl. piece 100/4926, zero diff).
+              Entries with no home keep the classifier
+              span. *)
            let (unit_lo, unit_hi) =
              match span_source with
              | `Source (is_family, lo, hi)
