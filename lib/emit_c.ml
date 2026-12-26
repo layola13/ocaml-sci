@@ -5049,10 +5049,15 @@ let need_fast_decl : family_decl =
    on the source side, authored next to the emission
    literals like the need_* declarations; the pieces
    and their span registration are segment86's,
-   unchanged.  Shadow first ([fs_cut] false at the
-   emit sites): alignment/ref-group counters count
-   the families, verdict/refs stay classifier-derived
-   until the dual is all-zero. *)
+   unchanged.  Shadow first ([fs_cut] false), cut
+   after the dual came back all-zero (eleven shapes
+   aligned +100, corpus aligned 38095 -> 43021,
+   name/verdict/straddle/declared-missing/overlap
+   and ref group/closure/decl counters all zero,
+   bytes identical): trio entries now read verdict
+   and reference list from the declaration under
+   the segment83/84 guards, span counts as family
+   span.  Shared stays a piece group (next cut). *)
 let core_decl : family_decl =
   { fam_name = "core_present";
     fam_droppable_names =
@@ -9215,7 +9220,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
   let core_present =
     List.exists (fun s -> List.mem s.fname core_externs) externs
   in
-  if core_present then emit_family_pieces ~cut:false core_decl
+  if core_present then emit_family_pieces core_decl
     [ {|static char **sa_fmt_bufs SA_UNUSED;|};
     {|
 static uint64_t *sa_fmt_lens SA_UNUSED;|};
@@ -16025,7 +16030,7 @@ static SA_UNUSED sa_cx_jval *sa_cx_jassoc(sa_cx_jval *obj,
   return 0;
 }
 |};
-  if probe_present then emit_family_pieces ~cut:false probe_decl
+  if probe_present then emit_family_pieces probe_decl
     [ {|/* D-class whole-family core helpers (muse 60582, no split): constant
    producers, packed/unpacked settings and the buffer data/len/free
    arms of all eight probe families, mirrored from lib/interp.ml.
@@ -30162,7 +30167,7 @@ static SA_UNUSED uint64_t sa_cx_cr_buf_length(uint64_t h) {
   return e ? (uint64_t)e->len : 0;
 }
 |};
-  if string_present then emit_family_pieces ~cut:false string_decl
+  if string_present then emit_family_pieces string_decl
     [ {|/* F-class string-group whole-family core helpers (muse 61117
    order 4): the 73 remaining string/str/bytes_buffer/growvec/
    idmap/idset/global/num names plus sa_fmt_buffer_write_to
