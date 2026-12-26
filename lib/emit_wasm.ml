@@ -6630,6 +6630,7 @@ let glue_filter_default_host (extern_names : string list)
          "      try {";
          "        return mod.installAuthFs({ opts, ctx, webMode,";
          "          normPath, authOverlay, authHandles, authBase,";
+         "          authBaseDirs,";
          "          authRoots, underAuthRoot, storage, fsPrefix });";
          "      } catch (e) {";
          "        for (const n of faces)";
@@ -6692,7 +6693,8 @@ let glue_filter_default_host (extern_names : string list)
         ^ "// options.authFsModuleUrl at it.\n"
         ^ "export function installAuthFs(env) {\n"
         ^ "  const { opts, ctx, webMode, normPath, authOverlay,\n"
-        ^ "    authHandles, authBase, authRoots, underAuthRoot,\n"
+        ^ "    authHandles, authBase, authBaseDirs, authRoots,\n"
+        ^ "    underAuthRoot,\n"
         ^ "    storage, fsPrefix } = env;\n"
         ^ "  let authDirHandle = null;\n"
         ^ String.concat "\n" (List.rev !chunk_lines)
@@ -7115,6 +7117,11 @@ function saDefaultHost(ctx) {
   const authOverlay = new Map();
   const authHandles = new Map();
   const authBase = new Map();
+  // Directories known to exist on the authorized/OPFS
+  // side at preload (cluster 38): overlay dirs not in
+  // this set are local creations to propagate on flush;
+  // tombstoned dirs in this set are pending deletes.
+  const authBaseDirs = new Set();
   const authRoots = [];
   let authDirHandle = null;
   const underAuthRoot = (norm) => authRoots.some((r) =>
@@ -7200,7 +7207,8 @@ function saDefaultHost(ctx) {
   // {confirmDeletes:true}.  Simulated paths delete at once.
   const vfsRemove = (norm) => {
     if (isAuthPath(norm)) {
-      authOverlay.set(norm, { dir: false,
+      const cur = authOverlay.get(norm);
+      authOverlay.set(norm, { dir: !!(cur && cur.dir),
         bytes: new Uint8Array(0), deleted: true });
     }
     if (storage) storage.removeItem(fsPrefix + norm);
@@ -7465,8 +7473,11 @@ function saDefaultHost(ctx) {
     authRoots.push({ prefix, handle: dir });
     for (const d of foundDirs) {
       const norm = normPath(d);
-      if (norm) authOverlay.set(norm, { dir: true,
-        bytes: new Uint8Array(0), deleted: false });
+      if (norm) {
+        authOverlay.set(norm, { dir: true,
+          bytes: new Uint8Array(0), deleted: false });
+        authBaseDirs.add(norm);
+      }
     }
     const files = [];
     for (const f of found)
@@ -7497,8 +7508,18 @@ function saDefaultHost(ctx) {
   // authorized files are report-only (result.pendingDeletes)
   // unless {confirmDeletes:true} really removes them via
   // the parent directory handle.  Rename = created-at-new
-  // + pending-delete-at-old.  Directory create/delete is
-  // not propagated (files only).  Accepts a path string or
+  // + pending-delete-at-old.  Directory create/delete
+  // propagates through the parent handle too (cluster
+  // 38): local mkdir/mkdir_p dirs flush as
+  // getDirectoryHandle(name,{create:true}) shallow-first
+  // before created files (result.createdDirs); rmdir /
+  // remove_dir_all of a preloaded dir is a pending delete
+  // like files, confirmed deletes run deepest-first
+  // non-recursive removeEntry after file deletes, so a
+  // dir with external files left fails loud.  A dir
+  // created and removed before flush never existed on
+  // disk: its tombstone is dropped, not reported.
+  // Accepts a path string or
   // {path, force, confirmDeletes}.
   ctx.fsFlushAuthorized = async (arg) => {
     const options = typeof arg === "string"
@@ -7568,6 +7589,31 @@ function saDefaultHost(ctx) {
         continue;
       created.push({ path: norm, bytes: ov.bytes });
     }
+    // Directory plan (cluster 38), scope mirrors created
+    // files: opfsOnly restricts to OPFS roots.
+    const dirInScope = (norm) => underAuthRoot(norm)
+      && (!opfsOnly || authRoots.some((r) => r.opfs
+        && (r.prefix === "" || norm === r.prefix
+            || norm.startsWith(r.prefix + "/"))));
+    const createdDirs = [];
+    const deletedDirs = [];
+    const droppedDirTombstones = [];
+    for (const [norm, ov] of authOverlay) {
+      if (only && norm !== only) continue;
+      if (!ov.dir || !dirInScope(norm)) continue;
+      if (!ov.deleted && !authBaseDirs.has(norm))
+        createdDirs.push(norm);
+      else if (ov.deleted && authBaseDirs.has(norm)) {
+        deletedDirs.push(norm);
+        pendingDeletes.push(norm);
+      } else if (ov.deleted)
+        droppedDirTombstones.push(norm);
+    }
+    const depth = (p) => p.split("/").length;
+    createdDirs.sort((a, b) => depth(a) - depth(b)
+      || (a < b ? -1 : 1));
+    deletedDirs.sort((a, b) => depth(b) - depth(a)
+      || (a < b ? -1 : 1));
     if (conflicts.length) {
       const e = new Error("sa-wasm: authorized flush " +
         "conflict: " + conflicts.map((c) => c.path + " (" +
@@ -7619,6 +7665,20 @@ function saDefaultHost(ctx) {
       }
       return { dir, name: segs[segs.length - 1] };
     };
+    for (const norm of droppedDirTombstones)
+      authOverlay.delete(norm);
+    const createdDirPaths = [];
+    for (const norm of createdDirs) {
+      const parent = await parentHandle(norm, true);
+      if (!parent || !parent.dir.getDirectoryHandle)
+        throw new Error("sa-wasm: cannot create directory "
+          + norm + " under authorized directory (no "
+          + "getDirectoryHandle on parent)");
+      await parent.dir.getDirectoryHandle(parent.name,
+        { create: true });
+      authBaseDirs.add(norm);
+      createdDirPaths.push(norm);
+    }
     const createdPaths = [];
     for (const c of created) {
       const parent = await parentHandle(c.path, true);
@@ -7637,6 +7697,7 @@ function saDefaultHost(ctx) {
     const deleted = [];
     if (options.confirmDeletes) {
       for (const norm of pendingDeletes) {
+        if (deletedDirs.includes(norm)) continue;
         const parent = await parentHandle(norm, false);
         if (!parent || !parent.dir.removeEntry)
           throw new Error("sa-wasm: cannot delete " + norm +
@@ -7652,6 +7713,18 @@ function saDefaultHost(ctx) {
         } catch (e) {}
         deleted.push(norm);
       }
+      for (const norm of deletedDirs) {
+        const parent = await parentHandle(norm, false);
+        if (!parent || !parent.dir.removeEntry)
+          throw new Error("sa-wasm: cannot delete directory "
+            + norm + " (no parent directory handle)");
+        // Non-recursive: external files left inside make
+        // removeEntry reject loud, dir stays pending.
+        await parent.dir.removeEntry(parent.name);
+        authBaseDirs.delete(norm);
+        authOverlay.delete(norm);
+        deleted.push(norm);
+      }
     }
     flushed.skippedClean = skippedClean;
     flushed.externalChanges = externalChanges;
@@ -7659,6 +7732,11 @@ function saDefaultHost(ctx) {
       ? [] : pendingDeletes;
     flushed.deleted = deleted;
     flushed.created = createdPaths;
+    flushed.createdDirs = createdDirPaths;
+    flushed.deletedDirs = options.confirmDeletes
+      ? deletedDirs : [];
+    flushed.pendingDeleteDirs = options.confirmDeletes
+      ? [] : deletedDirs;
     return flushed;
   };
   // Cluster 37: external-change inspection + reload.
@@ -7853,6 +7931,7 @@ function saDefaultHost(ctx) {
       const had = authHandles.delete(norm)
         || authOverlay.delete(norm);
       authBase.delete(norm);
+      authBaseDirs.delete(norm);
       authOverlay.delete(norm);
       if (storage) storage.removeItem(fsPrefix + norm);
       try {
@@ -7864,6 +7943,7 @@ function saDefaultHost(ctx) {
     }
     let directoryCleared = false;
     if (!only) {
+      authBaseDirs.clear();
       opfsPaths.clear();
       opfsLoaded = false;
       directoryCleared = authRoots.length > 0
@@ -7981,8 +8061,11 @@ function saDefaultHost(ctx) {
       authRoots.push({ prefix, handle: dir, opfs: true });
     for (const d of foundDirs) {
       const norm = normPath(d);
-      if (norm) authOverlay.set(norm, { dir: true,
-        bytes: new Uint8Array(0), deleted: false });
+      if (norm) {
+        authOverlay.set(norm, { dir: true,
+          bytes: new Uint8Array(0), deleted: false });
+        authBaseDirs.add(norm);
+      }
     }
     const files = [];
     for (const f of found) {
@@ -8058,7 +8141,8 @@ function saDefaultHost(ctx) {
       intervalTicks: 0, lastError: null };
     const dirtySummary = () => {
       const scope = () => ({ dirty: [], created: [],
-        pendingDeletes: [] });
+        pendingDeletes: [], createdDirs: [],
+        pendingDeleteDirs: [] });
       const authorized = scope(), opfs = scope();
       const bucket = (norm) => opfsPaths.has(norm)
         ? opfs : authorized;
@@ -8072,15 +8156,24 @@ function saDefaultHost(ctx) {
           bucket(norm).dirty.push(norm);
       }
       for (const [norm, ov] of authOverlay) {
-        if (ov.deleted || ov.dir || authHandles.has(norm)
-            || !underAuthRoot(norm)) continue;
+        if (authHandles.has(norm) || !underAuthRoot(norm))
+          continue;
         const inOpfs = authRoots.some((r) => r.opfs
           && (r.prefix === "" || norm === r.prefix
               || norm.startsWith(r.prefix + "/")));
-        (inOpfs ? opfs : authorized).created.push(norm);
+        const bucket2 = inOpfs ? opfs : authorized;
+        if (ov.dir && !ov.deleted
+            && !authBaseDirs.has(norm))
+          bucket2.createdDirs.push(norm);
+        else if (ov.dir && ov.deleted
+            && authBaseDirs.has(norm))
+          bucket2.pendingDeleteDirs.push(norm);
+        else if (!ov.deleted && !ov.dir)
+          bucket2.created.push(norm);
       }
       const n = (s) => s.dirty.length + s.created.length
-        + s.pendingDeletes.length;
+        + s.pendingDeletes.length + s.createdDirs.length
+        + s.pendingDeleteDirs.length;
       return { authorized, opfs,
         total: n(authorized) + n(opfs) };
     };

@@ -118,7 +118,7 @@ Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无�
   `result.externalChanges` 不动它。授权目录下新建文件 flush 时真
   创建（`result.created`）；删除默认只报 `result.pendingDeletes`，
   `{confirmDeletes:true}` 才经父目录句柄真删；改名 = 新路径创建 +
-  旧路径待删。目录本身的建/删不传播（只传播文件）。
+  旧路径待删。目录建/删经父句柄传播（cluster 38，见下条）。
   `createWritable` 是截断写非原子写，中途崩溃可能留半截文件
   （File System Access 无 temp+rename 面，披露不假装）。
 - **flush 时机**：程序退出时、宿主显式调用、长会话周期检查点；
@@ -333,6 +333,23 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   2610B；Chrome 159 真 OPFS 外部改写→conflicts=1→
   reload refused=1→discardDirty reloaded=1→干净、
   lsKeys=0。
+- **目录建/删父句柄传播（cluster 38）**：预载目录记入
+  base 集；本地 `mkdir`/`mkdir_p` 新目录 flush 时浅到深经
+  父句柄 `getDirectoryHandle(name,{create:true})` 真建
+  （`result.createdDirs`，在新建文件之前）；预载目录
+  `rmdir`/`remove_dir_all` 是待删（并入
+  `result.pendingDeletes`，另列 `result.pendingDeleteDirs`），
+  `{confirmDeletes:true}` 时文件删完后深到浅非递归
+  `removeEntry`（`result.deletedDirs`），外部文件残留使
+  删除响亮失败、目录保持待删。建后未 flush 又删的目录
+  磁盘上从未存在，墓碑直接丢弃不报。`dirty()` 摘要增
+  `createdDirs`/`pendingDeleteDirs` 并计入 total。授权与
+  OPFS 两作用域同口径（`fsOpfsFlush` 限 OPFS 根）。
+  面在懒 chunk；实测同 e2e 形主 glue 25625→**25683B**、
+  chunk 32369→**35099B**、wasm 2610B；Chrome 159 真
+  OPFS mkdir_p new/deep + 写 f.txt + rmdir old→flush
+  createdDirs=new|new/deep、deep=deep、old 待删保留→
+  confirm 后 old 真删、lsKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
