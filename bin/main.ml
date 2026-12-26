@@ -9,7 +9,7 @@
      sa build-asm <file.sa> [-o out.s] [--link=static|dynamic] [--object|--runtime]
      x86-64 GNU as output (dynamic: opt-in libc entry + dlopen;
      --object/--runtime: separate compilation, docs/OBJECT_MODE.md)
-     sa build-js <file.sa> [-o out.mjs] [--format esm|cjs]
+     sa build-js <file.sa> [-o out.mjs] [--format esm|cjs] [--test]
      sa build-ll <file.sa> [-o out.ll]        LLVM IR text (scalar subset)
      sa build-wasm <file.sa> [-o out.wasm]    WebAssembly binary (subset)
      sa build-c <file.sa>                     deferred (sci emit_c port)
@@ -46,7 +46,7 @@ let usage =
   \                   never prune (cross-unit symbols; link --gc-sections\n\
   \                   is the DCE there).  SA_DCE env sets the same.\n\
   \                                           x86-64 GNU assembler output\n\
-  \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
+  \  build-js <file.sa> [-o out.mjs] [--format esm|cjs] [--test]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
   \  build-c <file.sa> [-o out.c]             deferred\n\
@@ -192,6 +192,7 @@ let split_options args =
     | "--emit-obj" :: rest -> flags := "emit-obj" :: !flags; go rest
     | "--runtime" :: rest -> flags := "runtime" :: !flags; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
+    | "--test" :: rest -> flags := "test" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
     | x :: rest -> pos := x :: !pos; go rest
   in
@@ -1127,7 +1128,7 @@ let do_build_asm opts flags pos =
       end;
       if !failures > 0 then 1 else 0
 
-let do_build_js opts pos =
+let do_build_js opts flags pos =
   let path = file_arg pos "build-js" in
   let (m, _gas) = load_and_verify path in
   let format =
@@ -1144,7 +1145,9 @@ let do_build_js opts pos =
     | None -> replace_extension path (if format = `Cjs then ".cjs" else ".mjs")
   in
   (try
-     let src = Emit_js.emit_js m ~format in
+     let src =
+       Emit_js.emit_js m ~format ~test_mode:(List.mem "test" flags)
+     in
      write_file out src
    with Emit_js.Emit_error msg ->
      Printf.eprintf "error: build-js: %s\n%!" msg;
@@ -1346,7 +1349,7 @@ let run argv =
        | "dump-cap" -> do_dump_cap opts pos
        | "run" -> do_run opts pos
        | "build-asm" -> do_build_asm opts flags pos
-       | "build-js" -> do_build_js opts pos
+       | "build-js" -> do_build_js opts flags pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos
        | "build-c" -> do_build_c opts pos
