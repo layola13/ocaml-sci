@@ -30665,8 +30665,9 @@ let strip_runtime_text s =
    cannot classify (a template substitution, a possible regex
    literal) aborts the pass and returns the body unchanged,
    so the worst case is the old output. *)
-(* Compact body (startup parse/size, A/B opt-in
-   SA_JS_COMPACT_BODY=1, default off): dispatch scaffolding
+(* Compact body (startup parse/size, default on since
+   2026-12-26 per muse DM 97608 after dual-mode harness
+   24/24; SA_JS_COMPACT_BODY=0 disables): dispatch scaffolding
    census on connect (2026-12-26, body 4,417,995 B of
    4,559,400 B): [case N:] labels 404,111 B (52,649 in body),
    [break;] 220,926 B, ternary branches 584,691 B,
@@ -30679,11 +30680,11 @@ let strip_runtime_text s =
    frequency (most-referenced targets get the smallest
    numbers; textual case order and fallthrough are
    unchanged), and joins call arguments with [,] instead of
-   [, ].  Default output is byte-identical. *)
+   [, ].  SA_JS_COMPACT_BODY=0 restores the old form. *)
 let compact_body =
   match Sys.getenv_opt "SA_JS_COMPACT_BODY" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let arg_sep = if compact_body then "," else ", "
 
@@ -30940,8 +30941,9 @@ let prune_runtime ?(seed_text = "") body =
       done;
       !ok
     in
-    (* Helper-string pruning (startup parse/size, A/B opt-in
-       SA_JS_PRUNE_HELPERS=1, default off): the [__*_HELPER]
+    (* Helper-string pruning (startup parse/size, default on
+       since 2026-12-26 per muse DM 97608 after dual-mode
+       harness 24/24; SA_JS_PRUNE_HELPERS=0 disables): the [__*_HELPER]
        consts are pure string-array literals ([...].join) for
        subprocess helpers; when no kept chunk or body token
        references one, its ~1-45 KB of string data is dead
@@ -30975,8 +30977,8 @@ let prune_runtime ?(seed_text = "") body =
     in
     let prune_helpers =
       (match Sys.getenv_opt "SA_JS_PRUNE_HELPERS" with
-       | Some "1" -> true
-       | _ -> false)
+       | Some "0" -> false
+       | _ -> true)
       && not dynamic_surface
     in
     let pure_helper ci name =
