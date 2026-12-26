@@ -32453,9 +32453,41 @@ let true_bang0 =
   | Some "0" -> false
   | _ -> true
 
+(* semi-brace-rest (js57 audit, A/B opt-in
+   SA_JS_SEMI_BRACE=1): remaining [;}] -> [}] (312 sites
+   on connect after break-semi/default-semi, nearly all
+   [return X;}]; dropping the semicolon before [}] is
+   pure ASI).  Simulated on the js56 connect
+   (3,644,688 B): raw -312 B / gzip9 -50 B /
+   brotli11 -251 B, three口径-negative (it反涨 +72 B
+   as all-[;}] on the js49 base, before break-semi).
+   js57 audit rejected locals-as-params on semantics:
+   all 1,015 named arrow fns are in the [__fns] table,
+   and indirect dispatch [$c3] always passes 3 args
+   (thread entry passes 1), so locals moved into the
+   parameter list would bind call_indirect arguments
+   instead of [undefined]; the params>=3 restriction
+   that avoids extra-arg binding measures gzip9 +58 B /
+   brotli11 +549 B anyway.  Opt-in retest on js56 base:
+   indexed brotli11 +1,102, comma +512, helper2 +97.
+   Safety: only when the statement since the last
+   [;{}:] boundary is non-empty, does not start with a
+   control keyword ([if]/[else]/[while]/[for]/[with]/
+   [do]/[switch]/[catch], whose empty-statement body
+   [if(x);}] would become a syntax error), and has
+   balanced parentheses (a [for(;;);}] tail segment is
+   unbalanced); strings/comments skipped verbatim,
+   dynamic surface/template/regex shape aborts. *)
+let semi_brace =
+  match Sys.getenv_opt "SA_JS_SEMI_BRACE" with
+  | Some "1" -> true
+  | _ -> false
+
 let comma_break_body body =
   if
-    not (comma_space || break_semi || default_semi || true_bang0)
+    not
+      (comma_space || break_semi || default_semi
+       || true_bang0 || semi_brace)
   then body
   else begin
     let n = String.length body in
@@ -32514,6 +32546,42 @@ let comma_break_body body =
       let out = Buffer.create n in
       let i = ref 0 in
       let prev_sig = ref '\000' in
+      (* body index just past the last [;{}:] boundary in
+         code region, for the semi-brace statement check *)
+      let stmt_start = ref 0 in
+      let semi_brace_safe () =
+        let a = ref !stmt_start in
+        while
+          !a < !i
+          && (body.[!a] = ' ' || body.[!a] = '\n'
+              || body.[!a] = '\t')
+        do
+          incr a
+        done;
+        if !a >= !i then false
+        else begin
+          let word =
+            if is_ident body.[!a] then begin
+              let b = ref !a in
+              while !b < !i && is_ident body.[!b] do
+                incr b
+              done;
+              String.sub body !a (!b - !a)
+            end
+            else ""
+          in
+          let balance = ref 0 in
+          for k = !a to !i - 1 do
+            if body.[k] = '(' then incr balance
+            else if body.[k] = ')' then decr balance
+          done;
+          !balance = 0
+          && not
+               (List.mem word
+                  [ "if"; "else"; "while"; "for"; "with";
+                    "do"; "switch"; "catch" ])
+        end
+      in
       while (not !abort) && !i < n do
         let c = body.[!i] in
         if
@@ -32561,6 +32629,25 @@ let comma_break_body body =
           i := !i + 4;
           prev_sig := '0'
         end
+        else if
+          semi_brace && c = ';' && !i + 2 < n
+          && body.[!i + 1] = '\n' && body.[!i + 2] = '}'
+          && semi_brace_safe ()
+        then begin
+          Buffer.add_char out '}';
+          i := !i + 3;
+          stmt_start := !i;
+          prev_sig := '}'
+        end
+        else if
+          semi_brace && c = ';' && !i + 1 < n
+          && body.[!i + 1] = '}' && semi_brace_safe ()
+        then begin
+          Buffer.add_char out '}';
+          i := !i + 2;
+          stmt_start := !i;
+          prev_sig := '}'
+        end
         else if c = '"' || c = '\'' then begin
           let start = !i in
           skip_string i;
@@ -32589,7 +32676,9 @@ let comma_break_body body =
           Buffer.add_char out c;
           if c <> ' ' && c <> '\n' && c <> '\t' then
             prev_sig := c;
-          incr i
+          incr i;
+          if c = ';' || c = '{' || c = '}' || c = ':'
+          then stmt_start := !i
         end
       done;
       if !abort then body else Buffer.contents out
