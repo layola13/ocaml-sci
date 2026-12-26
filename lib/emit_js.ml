@@ -36169,7 +36169,21 @@ let prune_runtime ?(seed_text = "") body =
      alias name occurring as a body token may be a register
      name there, so that alias stays off for this program. *)
   let body_tokens = scan_tokens body in
-  let allow_alias name = not (List.mem name body_tokens) in
+  (* Memoized (js70): [allow_alias] is consulted per alias
+     site in the runtime strip (Number 278 / typeof 291
+     sites on connect) and [body_tokens] is the whole body
+     token list, so an uncached [List.mem] rescans it per
+     site -- measured +1.7 s cold build-js for
+     SA_JS_RT_TBIG=1 alone on connect.  Cache per name. *)
+  let allow_cache = Hashtbl.create 16 in
+  let allow_alias name =
+    match Hashtbl.find_opt allow_cache name with
+    | Some v -> v
+    | None ->
+        let v = not (List.mem name body_tokens) in
+        Hashtbl.replace allow_cache name v;
+        v
+  in
   if nchunks = 0 then strip_runtime_text ~allow_alias runtime
   else begin
     let preamble =
