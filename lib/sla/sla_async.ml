@@ -1745,21 +1745,31 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
         (match s.sdesc with
          | Let (name, ann, init) ->
              (* BT dyn construction: [let o: Rc<dyn T> =
-                Rc::new(Concrete { ... })] (Box<dyn T> same)
-                builds the fat pointer; the concrete payload
-                is heap-copied behind an Rc whose base rides
-                in [data] (not dropped with the fat pointer). *)
+                Rc::new(Concrete { ... })] (Box<dyn T> same,
+                Arc<dyn T> with an Arc outer handle since the
+                face3 ownership audit) builds the fat pointer;
+                the concrete payload is heap-copied behind an
+                Rc whose base rides in [data] and is released
+                by the generated per-trait drop fn when the
+                outer handle's count reaches zero.  A Weak<dyn
+                T> annotation is not a construction site: it
+                falls through to the ordinary lowering, which
+                rejects it loudly. *)
              let dyn_ctor =
                match (ann, init.edesc) with
-               | ( Some (Rc_ty (_, elem) | Box_ty elem),
-                   Assoc_call (("Rc" | "Box"), "new", [ payload ]) )
+               | ( Some (Rc_ty (kind, elem)),
+                   Assoc_call (("Rc" | "Box" | "Arc"), "new", [ payload ]) )
+                 when is_dyn_struct elem && kind <> Weak ->
+                   Some (kind, dyn_trait_of elem, payload)
+               | ( Some (Box_ty elem),
+                   Assoc_call (("Rc" | "Box" | "Arc"), "new", [ payload ]) )
                  when is_dyn_struct elem ->
-                   Some (dyn_trait_of elem, payload)
+                   Some (Rc, dyn_trait_of elem, payload)
                | _ -> None
              in
              let (pre, init', iv) =
                match dyn_ctor with
-               | Some (trait, payload) ->
+               | Some (outer_kind, trait, payload) ->
                    let concrete =
                      match payload.edesc with
                      | Struct_lit (n, _, _) -> n
@@ -1795,7 +1805,10 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                    ( pre,
                      expr ~span
                        (Assoc_call
-                          ( "Rc", "new",
+                          ( (match outer_kind with
+                             | Arc -> "Arc"
+                             | Rc | Weak -> "Rc"),
+                            "new",
                             [ expr ~span
                                 (Struct_lit
                                    ( "__BtDyn_" ^ trait,
@@ -1814,7 +1827,8 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
                                                                   [ payload' ] )) ] )),
                                                   i64_ty )) ) ],
                                      None )) ] )),
-                     VOther (Rc_ty (Rc, Struct_ty ("__BtDyn_" ^ trait))) )
+                     VOther
+                       (Rc_ty (outer_kind, Struct_ty ("__BtDyn_" ^ trait))) )
                | None ->
                    let rec find_mutex = function
                      | Generic_ty ("Mutex", [ elem ]) -> Some elem

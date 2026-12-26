@@ -8306,6 +8306,66 @@ let test_bh_sublang () =
      fn main() -> i32 { println(\"{}\", WRAP); return 0; }"
     0 "-2147483648\n"
 
+(* Face3 ownership audit (original Zig SLA semantics):
+   Arc<dyn Trait> construction with an Arc outer handle, and
+   Box<Rc/Arc/Weak<T>> handle payloads whose count bumps on
+   clone / by-value parameter transfer and decrements exactly
+   once per box drop (original test_unit_box_drop_payload
+   direct-handle shape, test_unit_rc_dyn_trait). *)
+let test_face3_ownership () =
+  expect_run "face3 arc dyn trait dispatch and clone"
+    "trait T { fn get(&self) -> i64; } \
+     struct A { v: Vec<i64>, } \
+     impl T for A { fn get(&self) -> i64 { return self.v.len(); } } \
+     fn mkv() -> Vec<i64> { let v: Vec<i64> = Vec::new(); \
+       v.push(1); v.push(2); return v; } \
+     fn main() -> i32 { \
+       let o: Arc<dyn T> = Arc::new(A { v: mkv() }); \
+       let p = o.clone(); \
+       if o.strong_count() != 2 { return 1; }; \
+       if p.get() != 2 { return 2; }; \
+       let b: &dyn T = &*o; \
+       if b.get() != 2 { return 3; }; \
+       return 42; }"
+    42;
+  expect_run "face3 box rc payload drop decrements"
+    "fn make_box(a: Rc<i32>) -> i32 { \
+       let bx = Box::new(a); \
+       return (*bx).strong_count() as i32; } \
+     fn main() -> i32 { \
+       let probe = Rc::new(5); \
+       if make_box(probe.clone()) != 2 { return 1; }; \
+       if probe.strong_count() != 1 { return 2; }; \
+       return 42; }"
+    42;
+  expect_run "face3 box rc clone and param transfer counts"
+    "fn take(b: Box<Rc<i32>>) -> i32 { \
+       return (*b).strong_count() as i32; } \
+     fn main() -> i32 { \
+       let probe = Rc::new(5); \
+       let bx = Box::new(probe.clone()); \
+       if probe.strong_count() != 2 { return 1; }; \
+       let by = bx.clone(); \
+       if probe.strong_count() != 3 { return 2; }; \
+       if take(bx) != 4 { return 3; }; \
+       if probe.strong_count() != 3 { return 4; }; \
+       return 42; }"
+    42;
+  expect_run "face3 box weak payload clone counts"
+    "fn main() -> i32 { \
+       let probe = Rc::new(5); \
+       let bx = Box::new(probe.downgrade()); \
+       if probe.weak_count() != 1 { return 1; }; \
+       let by = bx.clone(); \
+       if probe.weak_count() != 2 { return 2; }; \
+       return 42; }"
+    42;
+  expect_sla_error "face3 box rc payload use after move rejected"
+    "fn main() -> i32 { \
+       let probe = Rc::new(5); \
+       let bx = Box::new(probe); \
+       return probe.strong_count() as i32; }"
+    "moved"
 
 
 (* Face5 zig-copy: macro/attribute/contract surface.
@@ -8420,5 +8480,6 @@ let () =
       test_bg_cli ();
       test_bh_sublang ();
       test_face5_macro_attr ();
+      test_face3_ownership ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

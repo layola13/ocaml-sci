@@ -833,7 +833,13 @@ let is_slice_ty = function Slice_ty _ -> true | _ -> false
    at offset +0 — integers and bool widened to the full slot
    (the canonical [BOX_NEW] stores [as u64]), [f64] bits, and
    raw pointers.  String (pair) and aggregate payloads stay
-   loud rejections until a later slice models their slots. *)
+   loud rejections until a later slice models their slots.
+   Face3 ownership audit: an Rc/Arc/Weak handle payload also
+   fits the 8-byte slot (the handle base); the box drop
+   releases it through [release_at] and the word-copy sites
+   (clone, by-value parameter transfer) bump its count, so
+   [Box<Rc<T>>] drops exactly like the original Zig surface
+   (test_unit_box_drop_payload direct-Arc shape). *)
 let rec box_check_elem span elem =
   match elem with
   | Prim t when is_integer_ty t || t = Sa_types.I1 || t = Sa_types.F64 -> ()
@@ -843,6 +849,7 @@ let rec box_check_elem span elem =
          alloc base in the 8-byte slot, like a raw ptr. *)
       box_check_elem span inner
   | Refcell_ty _ -> ()
+  | Rc_ty _ -> ()
   | Prim Sa_types.Ptr ->
       err span
         "Box<string> is not in the sla unit 21 subset (string \
@@ -5304,12 +5311,22 @@ let rec refcell_payload_size ctx span (elem : ty) : int =
 
 and refcell_clone ctx span (opnd : operand) (elem : ty) : string =
   (* Clone-transfer a RefCell value: a fresh block holding a
-     byte copy of the payload, like the Box clone. *)
+     byte copy of the payload, like the Box clone.  A handle
+     payload (face3) bumps its count for the duplicate slot,
+     so the two cell drops decrement exactly once each. *)
   let (base, mat) = ptr_reg_of ctx opnd in
   let nb = fresh_reg ctx in
   emit ctx
     ((nb) ^ " = alloc " ^ string_of_int ((refcell_payload_size ctx span elem)));
   copy_bytes ctx nb base (refcell_payload_size ctx span elem);
+  (match elem with
+   | Rc_ty (kind, _) ->
+       let w = fresh_reg ctx in
+       emit ctx (w ^ " = load " ^ nb ^ "+0 as ptr");
+       if kind = Weak then rc_bump_weak ctx kind w
+       else rc_bump ctx kind w;
+       emit ctx ("^" ^ w)
+   | _ -> ());
   if mat then emit ctx ("!" ^ (base));
   nb
 
@@ -6514,6 +6531,17 @@ and release_owned_locals ctx env ~except =
             | Map_ty _ | Set_ty _
               when Hashtbl.mem owned_homes reg ->
                 release_dup_at ctx reg ty
+            | Box_ty (Rc_ty _ as elem) | Refcell_ty (Rc_ty _ as elem) ->
+                (* Face3: a by-value Box/RefCell parameter is a
+                   clone-transfer whose handle payload was
+                   bumped at the call site; the callee owns
+                   that duplicate and drops it here (a returned
+                   or stored parameter is exempt via
+                   [place_moved] / the return except-list).
+                   Other payloads keep the pre-existing
+                   no-drop policy: their interiors are byte
+                   copies shared with the caller. *)
+                release_box_base ctx reg elem
             | _ -> ())
          else
            match ty with
@@ -14353,9 +14381,21 @@ and lower_arg ctx env (p : param) arg : string list * (string * ty) list =
         let (base, mat) = ptr_reg_of ctx opnd in
         let nb = fresh_reg ctx in
         emit ctx ((nb) ^ " = alloc 8");
-        let w = fresh_reg ctx in
-        emit ctx ((w) ^ " = load " ^ (base) ^ "+0 as u64");
-        emit ctx ("store " ^ (nb) ^ "+0, " ^ (w) ^ " as u64");
+        (match elem with
+         | Rc_ty (kind, _) ->
+             (* Face3: clone-transfer of a handle payload
+                bumps the count; the callee's box drop and
+                the caller's box drop each decrement once. *)
+             let w = fresh_reg ctx in
+             emit ctx ((w) ^ " = load " ^ (base) ^ "+0 as ptr");
+             if kind = Weak then rc_bump_weak ctx kind w
+             else rc_bump ctx kind w;
+             emit ctx ("store " ^ (nb) ^ "+0, " ^ (w) ^ " as ptr");
+             emit ctx ("^" ^ (w))
+         | _ ->
+             let w = fresh_reg ctx in
+             emit ctx ((w) ^ " = load " ^ (base) ^ "+0 as u64");
+             emit ctx ("store " ^ (nb) ^ "+0, " ^ (w) ^ " as u64"));
         if mat then emit ctx ("!" ^ (base));
         [ nb ]
       end
@@ -16758,11 +16798,23 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | "clone", [] ->
            let (opnd, _ty) = lower_expr ctx env ~expected:None recv in
            let (base, _mat) = ptr_reg_of ctx opnd in
-           let w = fresh_reg ctx in
-           emit ctx (w ^ " = load " ^ base ^ "+0 as u64");
            let b = fresh_reg ctx in
            emit ctx (b ^ " = alloc 8");
-           emit ctx ("store " ^ b ^ "+0, " ^ w ^ " as u64");
+           (match elem with
+            | Rc_ty (kind, _) ->
+                (* Face3: the cloned box owns a second handle,
+                   so the payload count bumps; both box drops
+                   then decrement exactly once each. *)
+                let w = fresh_reg ctx in
+                emit ctx (w ^ " = load " ^ base ^ "+0 as ptr");
+                if kind = Weak then rc_bump_weak ctx kind w
+                else rc_bump ctx kind w;
+                emit ctx ("store " ^ b ^ "+0, " ^ w ^ " as ptr");
+                emit ctx ("^" ^ w)
+            | _ ->
+                let w = fresh_reg ctx in
+                emit ctx (w ^ " = load " ^ base ^ "+0 as u64");
+                emit ctx ("store " ^ b ^ "+0, " ^ w ^ " as u64"));
            (Reg b, Box_ty elem)
        | "join", [] ->
            (match elem with
@@ -17155,6 +17207,15 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
              consume_place_expr ctx env v
                "by the Box::new argument"
                ~record_loop_ident:false;
+             (* Face3: a handle payload transfers into the box
+                (no bump at construction), so the source place
+                is moved; otherwise its own drop and the box
+                drop would decrement the same count twice. *)
+             (match (elem, v.edesc) with
+              | Rc_ty _, Ident name ->
+                  mark_place_moved ctx env v.espan name
+                    "by the Box::new argument"
+              | _ -> ());
              let b = fresh_reg ctx in
              emit ctx ((b) ^ " = alloc 8");
              (match elem with
@@ -17174,9 +17235,12 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
               | Prim Sa_types.F64 ->
                   emit ctx
                     ("store " ^ (b) ^ "+0, " ^ ((operand_text opnd)) ^ " as f64")
-              | Raw_ptr | Box_ty _ | Refcell_ty _ ->
+              | Raw_ptr | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
                   (* Pointer payloads (nested Box/RefCell, unit
-                     21 S3a L5) store their base pointer. *)
+                     21 S3a L5; Rc/Arc/Weak handle, face3) store
+                     their base pointer.  The argument place is
+                     consumed above, so the handle transfers
+                     into the box without a count bump. *)
                   emit ctx
                     ("store " ^ (b) ^ "+0, " ^ ((operand_text opnd)) ^ " as ptr")
               | _ -> err e.espan "internal: Box store of a rejected element");
