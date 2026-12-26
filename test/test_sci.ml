@@ -228317,7 +228317,162 @@ L_ENTRY:
      in
      a.Emit_c.bla_coarse_chunks > 0
      && a.Emit_c.bla_gap_bytes = 0
-     && with_report = without && reported)
+     && with_report = without && reported);
+  (* blocklist81 (98274): knife 4, constpool
+     attribution by the block list (fine by
+     registration, coarse delegated, gap retained),
+     escapes independent, profitability gate unchanged *)
+  check "blocklist81 default_list_pool_eq_text"
+    (let m = shrink76_load shrink77_pool_src in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let cp = Emit_c.constpool_dual ~extra_roots:[] text blocks in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     by_default
+     = Emit_c.constpool_c
+         (Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks)
+     && Util.contains by_default "SA_CPOOL_0"
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_cand_text_only = 0
+     && cp.Emit_c.cpd_cand_list_only = 0
+     && cp.Emit_c.cpd_pool_text_only = 0
+     && cp.Emit_c.cpd_pool_list_only = 0
+     && cp.Emit_c.cpd_repl_text_only = 0
+     && cp.Emit_c.cpd_repl_list_only = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_pooled > 0);
+  check "blocklist81 escapes_independent"
+    (let m = shrink76_load shrink77_pool_src in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
+     let pool_off = Emit_c.emit_c m in
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && Util.contains by_text "SA_CPOOL_0"
+     && pool_off
+        = Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
+     && not (Util.contains pool_off "SA_CPOOL_"));
+  check "blocklist81 gap_conservative_retain"
+    (let lit = "\"store to non-pointer\"" in
+     let input =
+       String.concat ""
+         (List.init 10 (fun _ -> "f(" ^ lit ^ ");\n"))
+     in
+     let r =
+       Emit_c.constpool_c_blocklist
+         ~map:[ (0, 0, String.length input) ] [] input
+     in
+     r.Emit_c.cpr_output = input
+     && r.Emit_c.cpr_stats.Emit_c.cp_gap = 10
+     && r.Emit_c.cpr_stats.Emit_c.cp_candidates = 0
+     && Emit_c.constpool_c input <> input);
+  check "blocklist81 coarse_delegated_pool"
+    (let lit = "\"store to non-pointer\"" in
+     let input =
+       String.concat ""
+         (List.init 10 (fun _ -> "f(" ^ lit ^ ");\n"))
+     in
+     let blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = String.length input;
+         bkind = Emit_c.Bk_func; bcoarse = true }
+     in
+     let r =
+       Emit_c.constpool_c_blocklist
+         ~map:[ (0, 0, String.length input) ] [ blk ] input
+     in
+     r.Emit_c.cpr_output = Emit_c.constpool_c input
+     && r.Emit_c.cpr_stats.Emit_c.cp_coarse = 10
+     && r.Emit_c.cpr_stats.Emit_c.cp_fine = 0
+     && r.Emit_c.cpr_stats.Emit_c.cp_replacements = 10);
+  check "blocklist81 exportonly_extra_roots_dual"
+    (let src =
+       {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const HI_MSG = utf8:"hi\n"
+@export greet() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&HI_MSG, 3)
+    return 7
+@helper() -> i32:
+L_ENTRY:
+    return 1
+|}
+     in
+     let m = shrink76_load src in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let cp =
+       Emit_c.constpool_dual
+         ~extra_roots:[ "sa_greet"; "sa_helper" ] text blocks
+     in
+     cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_cand_text_only = 0
+     && cp.Emit_c.cpd_repl_list_only = 0
+     && Util.contains
+          (Emit_c.emit_c_opt ~shrink:true ~constpool:true m)
+          "sa_helper");
+  check "blocklist81 profitability_gate_unchanged"
+    (let fine_blk len =
+       { Emit_c.bname = "sa_main"; bnames = [ "sa_main" ];
+         bdeps = []; bdroppable = true; broot = false;
+         bstart = 0; bstop = len;
+         bkind = Emit_c.Bk_user_func; bcoarse = false }
+     in
+     let small = "f(\"ab\"); g(\"ab\");\n" in
+     let r_small =
+       Emit_c.constpool_c_blocklist
+         ~map:[ (0, 0, String.length small) ]
+         [ fine_blk (String.length small) ] small
+     in
+     let lit = "\"store to non-pointer\"" in
+     let big =
+       String.concat ""
+         (List.init 10 (fun _ -> "f(" ^ lit ^ ");\n"))
+     in
+     let r_big =
+       Emit_c.constpool_c_blocklist
+         ~map:[ (0, 0, String.length big) ]
+         [ fine_blk (String.length big) ] big
+     in
+     r_small.Emit_c.cpr_output = small
+     && r_small.Emit_c.cpr_stats.Emit_c.cp_pooled = 0
+     && r_big.Emit_c.cpr_output = Emit_c.constpool_c big
+     && r_big.Emit_c.cpr_stats.Emit_c.cp_fine = 10
+     && String.length r_big.Emit_c.cpr_output
+        < String.length big);
+  check "blocklist81 report_cp_fields_byte_eq"
+    (let m = shrink76_load shrink77_pool_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist81_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"cp_cand_text_only\":0"
+       && Util.contains line "\"cp_repl_list_only\":0"
+       && Util.contains line "\"cp_byte_eq\":true"
+     in
+     with_report = without && reported)
 
 let () =
   test_emit_c ();
