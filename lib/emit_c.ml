@@ -326,6 +326,18 @@ let core_externs =
     "sa_std_http2_buffer_free"; "sa_std_ws_client_buffer_free";
     "sa_std_tls_client_buffer_free"; "sa_std_tls_shaped_buffer_free";
     "sa_std_ssh_buffer_free";
+    (* oc1 (95964): tls client config 7 + supported 3
+       mirrored from lib/interp.ml (guard surface: full i64
+       handle compare, 1MiB len cap, free invalidates) *)
+    "sa_std_tls_client_config_new";
+    "sa_std_tls_client_config_free";
+    "sa_std_tls_client_config_set_server_name";
+    "sa_std_tls_client_config_add_ca_file";
+    "sa_std_tls_client_config_add_ca_memory";
+    "sa_std_tls_client_config_set_insecure_no_verification";
+    "sa_std_tls_client_config_set_verify_self_signed";
+    "sa_std_tls_client_supported"; "sa_std_tls_server_supported";
+    "sa_std_tls_shaped_supported";
     (* E-class multipart whole-family expansion (muse 60634,
        first of multipart/regex/json/toml/yaml, ts not
        mirrored): 18 names over the shared next_handle counter
@@ -1502,7 +1514,16 @@ let probe_externs =
     "sa_std_ws_client_buffer_free";
     "sa_std_tls_client_buffer_free";
     "sa_std_tls_shaped_buffer_free";
-    "sa_std_ssh_buffer_free" ]
+    "sa_std_ssh_buffer_free";
+    "sa_std_tls_client_config_new";
+    "sa_std_tls_client_config_free";
+    "sa_std_tls_client_config_set_server_name";
+    "sa_std_tls_client_config_add_ca_file";
+    "sa_std_tls_client_config_add_ca_memory";
+    "sa_std_tls_client_config_set_insecure_no_verification";
+    "sa_std_tls_client_config_set_verify_self_signed";
+    "sa_std_tls_client_supported"; "sa_std_tls_server_supported";
+    "sa_std_tls_shaped_supported" ]
 
 (* E-class multipart names whose core definition needs the
    sa_cx_mp_*/sa_nh_* helper block *)
@@ -14953,6 +14974,196 @@ static SA_UNUSED int32_t sa_cx_probe_free(int fam, uint64_t h) {
   free(e->data);
   e->data = 0;
   e->len = 0;
+  return 0;
+}
+
+/* oc1 (95964): tls client config + supported mirror of
+   lib/interp.ml.  Handles from the shared fs_next counter,
+   full uint64 compare (bit63/plus32 aliases miss), len cap
+   1MiB unsigned (neg/huge62/bit63 reject), free invalidates
+   the entry and always returns 0, setters on a dead or
+   foreign handle return -22.  Stored name/CA copies are kept
+   for the connect_config surface (not in this segment). */
+typedef struct {
+  uint64_t h;
+  int live;
+  char *name;
+  uint64_t name_len;
+  char **ca;
+  uint64_t *ca_lens;
+  uint64_t ca_n;
+  int insecure;
+  int verify_ss;
+} sa_oc1_cfg;
+static sa_oc1_cfg *sa_oc1_cfgs SA_UNUSED;
+static uint64_t sa_oc1_cfg_n SA_UNUSED;
+static SA_UNUSED sa_oc1_cfg *sa_cx_oc1_find(uint64_t h) {
+  for (uint64_t i = 0; i < sa_oc1_cfg_n; i++)
+    if (sa_oc1_cfgs[i].h == h && sa_oc1_cfgs[i].live)
+      return &sa_oc1_cfgs[i];
+  return 0;
+}
+static SA_UNUSED char *sa_cx_oc1_dup(const void *p, uint64_t len) {
+  char *copy = malloc(len ? (size_t)len : 1);
+  if (copy && len) memcpy(copy, p, (size_t)len);
+  return copy;
+}
+static SA_UNUSED int32_t sa_cx_oc1_cfg_new(void *out) {
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  sa_oc1_cfgs = realloc(sa_oc1_cfgs,
+                        (sa_oc1_cfg_n + 1) * sizeof(sa_oc1_cfg));
+  if (!sa_oc1_cfgs) return -12;
+  sa_oc1_cfg *c = &sa_oc1_cfgs[sa_oc1_cfg_n++];
+  c->h = sa_fs_alloc();
+  c->live = 1;
+  c->name = 0;
+  c->name_len = 0;
+  c->ca = 0;
+  c->ca_lens = 0;
+  c->ca_n = 0;
+  c->insecure = 0;
+  c->verify_ss = 0;
+  sa_cx_slot64(out, c->h);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_oc1_cfg_free(uint64_t h) {
+  sa_oc1_cfg *c = sa_cx_oc1_find(h);
+  if (c) c->live = 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_oc1_set_name(uint64_t h, const void *p,
+                                            uint64_t len) {
+  sa_oc1_cfg *c = sa_cx_oc1_find(h);
+  if (!c) return -22;
+  if (len == 0) {
+    free(c->name);
+    c->name = 0;
+    c->name_len = 0;
+    return 0;
+  }
+  if (!p || len > 1048576) return -22;
+  char *copy = sa_cx_oc1_dup(p, len);
+  if (!copy) return -12;
+  free(c->name);
+  c->name = copy;
+  c->name_len = len;
+  return 0;
+}
+static SA_UNUSED int sa_cx_oc1_b64val(unsigned char ch) {
+  if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+  if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+  if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+  if (ch == '+') return 62;
+  if (ch == '/') return 63;
+  return -1;
+}
+/* mirror of interp tls_pem_validate */
+static SA_UNUSED int sa_cx_oc1_pem_valid(const unsigned char *s,
+                                         uint64_t n) {
+  static const char begin_m[] = "-----BEGIN CERTIFICATE-----";
+  static const char end_m[] = "-----END CERTIFICATE-----";
+  const uint64_t bl = sizeof(begin_m) - 1, el = sizeof(end_m) - 1;
+  uint64_t pos = 0;
+  int count = 0;
+  for (;;) {
+    uint64_t b = n;
+    for (uint64_t i = pos; i + bl <= n; i++)
+      if (memcmp(s + i, begin_m, (size_t)bl) == 0) { b = i; break; }
+    if (b == n) return count > 0;
+    uint64_t cs = b + bl, e = n;
+    for (uint64_t i = cs; i + el <= n; i++)
+      if (memcmp(s + i, end_m, (size_t)el) == 0) { e = i; break; }
+    if (e == n) return 0;
+    uint64_t cn = 0, pad = 0;
+    int ok = 1, seen_pad = 0;
+    for (uint64_t i = cs; i < e; i++) {
+      unsigned char ch = s[i];
+      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')
+        continue;
+      cn++;
+      if (ch == '=') { pad++; seen_pad = 1; }
+      else if (seen_pad || sa_cx_oc1_b64val(ch) < 0) ok = 0;
+    }
+    if (!ok || pad > 2 || cn == 0 || cn % 4 == 1) return 0;
+    uint64_t meaningful = cn - pad;
+    uint64_t rem = meaningful % 4;
+    uint64_t deg = (meaningful / 4) * 3 +
+                   (rem == 2 ? 1 : rem == 3 ? 2 : 0);
+    if (deg == 0) return 0;
+    /* first up-to-6 decoded bytes for the DER SEQUENCE header */
+    unsigned char head[8];
+    uint64_t hn = deg < 8 ? deg : 8, ci = 0, hi = 0;
+    int acc = 0, accn = 0;
+    for (uint64_t i = cs; i < e && hi < hn; i++) {
+      unsigned char ch = s[i];
+      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')
+        continue;
+      if (ch == '=') break;
+      acc = (acc << 6) | sa_cx_oc1_b64val(ch);
+      accn++;
+      ci++;
+      if (accn == 4) {
+        if (hi < hn) head[hi++] = (unsigned char)(acc >> 16);
+        if (hi < hn) head[hi++] = (unsigned char)(acc >> 8);
+        if (hi < hn) head[hi++] = (unsigned char)acc;
+        acc = 0;
+        accn = 0;
+      }
+    }
+    if (accn == 2 && hi < hn)
+      head[hi++] = (unsigned char)(acc >> 4);
+    if (accn == 3) {
+      if (hi < hn) head[hi++] = (unsigned char)(acc >> 10);
+      if (hi < hn) head[hi++] = (unsigned char)(acc >> 2);
+    }
+    (void)ci;
+    if (hn == 0 || head[0] != 0x30) return 0;
+    if (deg < 2) return 0;
+    unsigned int lb = head[1];
+    if (lb < 128) {
+      if (deg != 2 + lb) return 0;
+    } else {
+      uint64_t nb = lb & 127;
+      if (nb < 1 || nb > 4 || deg < 2 + nb) return 0;
+      uint64_t v = 0;
+      for (uint64_t i = 0; i < nb; i++) v = (v << 8) | head[2 + i];
+      if (deg != 2 + nb + v) return 0;
+    }
+    count++;
+    pos = e + el;
+  }
+}
+static SA_UNUSED int32_t sa_cx_oc1_add_ca(uint64_t h, const void *p,
+                                           uint64_t len, int memory) {
+  sa_oc1_cfg *c = sa_cx_oc1_find(h);
+  if (!c) return -22;
+  if (len == 0 || len > 1048576 || !p) return -22;
+  if (memory) {
+    if (!sa_cx_oc1_pem_valid((const unsigned char *)p, len))
+      return -22;
+  } else if (((const unsigned char *)p)[0] != '/') return -22;
+  char *copy = sa_cx_oc1_dup(p, len);
+  if (!copy) return -12;
+  c->ca = realloc(c->ca, (c->ca_n + 1) * sizeof(char *));
+  c->ca_lens = realloc(c->ca_lens, (c->ca_n + 1) * sizeof(uint64_t));
+  if (!c->ca || !c->ca_lens) return -12;
+  c->ca[c->ca_n] = copy;
+  c->ca_lens[c->ca_n] = len;
+  c->ca_n++;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_oc1_set_flag(uint64_t h, int64_t v,
+                                            int which) {
+  sa_oc1_cfg *c = sa_cx_oc1_find(h);
+  if (!c) return -22;
+  if (which) c->verify_ss = v != 0;
+  else c->insecure = v != 0;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_oc1_supported(void *out) {
+  if (!out) return -22;
+  sa_cx_slot32(out, 1);
   return 0;
 }
 /* OCaml int_of_string_opt on a 63-bit int: optional sign, 0x/0o/0b
@@ -44972,6 +45183,44 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             ( [],
               Printf.sprintf "sa_cx_probe_free(7, %s)"
                 (u64_p 0) )
+      | "sa_std_tls_client_config_new" when n >= 1 ->
+          Some
+            ( [], Printf.sprintf "sa_cx_oc1_cfg_new(%s)" (ptr_p 0) )
+      | "sa_std_tls_client_config_free" when n >= 1 ->
+          Some
+            ( [], Printf.sprintf "sa_cx_oc1_cfg_free(%s)" (u64_p 0) )
+      | "sa_std_tls_client_config_set_server_name" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oc1_set_name(%s, %s, %s)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) )
+      | "sa_std_tls_client_config_add_ca_file" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oc1_add_ca(%s, %s, %s, 0)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) )
+      | "sa_std_tls_client_config_add_ca_memory" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oc1_add_ca(%s, %s, %s, 1)"
+                (u64_p 0) (ptr_p 1) (u64_p 2) )
+      | "sa_std_tls_client_config_set_insecure_no_verification"
+        when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oc1_set_flag(%s, (int64_t)%s, 0)"
+                (u64_p 0) (u64_p 1) )
+      | "sa_std_tls_client_config_set_verify_self_signed"
+        when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oc1_set_flag(%s, (int64_t)%s, 1)"
+                (u64_p 0) (u64_p 1) )
+      | "sa_std_tls_client_supported" | "sa_std_tls_server_supported"
+      | "sa_std_tls_shaped_supported" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oc1_supported(%s)" (ptr_p 0) )
       (* E-class multipart whole-family expansion (muse 60634):
          helper calls mirror lib/interp.ml argument order,
          out-slot clearing and failure codes 0/1/2/3/9/100 *)
@@ -49003,7 +49252,13 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_ocaml_int";
            "sa_cx_jnumber";
            "sa_cx_probe_packed";
-           "sa_cx_probe_unpacked" ]
+           "sa_cx_probe_unpacked";
+           "sa_oc1_cfg"; "sa_oc1_cfgs"; "sa_oc1_cfg_n";
+           "sa_cx_oc1_find"; "sa_cx_oc1_dup"; "sa_cx_oc1_cfg_new";
+           "sa_cx_oc1_cfg_free"; "sa_cx_oc1_set_name";
+           "sa_cx_oc1_b64val"; "sa_cx_oc1_pem_valid";
+           "sa_cx_oc1_add_ca"; "sa_cx_oc1_set_flag";
+           "sa_cx_oc1_supported" ]
        else [])
     @ (if probe_present || json_present then
          [ "sa_cx_jval";

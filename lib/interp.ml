@@ -43250,33 +43250,52 @@ and call_builtin it name args =
         VInt 0L
       end
   | "sa_std_tls_client_config_free" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
-      if h <> 0 then Hashtbl.remove it.tls_cfgs h;
+      (* oc1: full i64 handle compare; a bit63-flipped live
+         handle must not alias through Int64.to_int truncation *)
+      let h64 = to_int64 (need 0) in
+      if h64 > 0L && h64 <= Int64.of_int max_int then
+        Hashtbl.remove it.tls_cfgs (Int64.to_int h64);
       VInt 0L
   | "sa_std_tls_client_config_set_server_name" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       (match Hashtbl.find_opt it.tls_cfgs h with
        | None -> VInt (-22L)
        | Some cfg ->
            (try
-              let len = Int64.to_int (to_int64 (need 2)) in
-              if len = 0 then begin
+              let len64 = to_int64 (need 2) in
+              let len = Int64.to_int len64 in
+              if len64 = 0L then begin
                 cfg.tc_server_name <- None;
                 VInt 0L
-              end else if to_int64 (need 1) = 0L then VInt (-22L)
+              end else if
+                to_int64 (need 1) = 0L || len64 < 0L
+                || len64 > 1048576L
+              then VInt (-22L)
               else begin
                 cfg.tc_server_name <- Some (bytes_of_ptr it (need 1) len);
                 VInt 0L
               end
             with _ -> VInt (-22L)))
   | "sa_std_tls_client_config_add_ca_file" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       (match Hashtbl.find_opt it.tls_cfgs h with
        | None -> VInt (-22L)
        | Some cfg ->
            (try
-              let len = Int64.to_int (to_int64 (need 2)) in
-              if len = 0 || to_int64 (need 1) = 0L then VInt (-22L)
+              let len64 = to_int64 (need 2) in
+              let len = Int64.to_int len64 in
+              if
+                len64 <= 0L || len64 > 1048576L
+                || to_int64 (need 1) = 0L
+              then VInt (-22L)
               else begin
                 let path = bytes_of_ptr it (need 1) len in
                 if String.length path = 0 || path.[0] <> '/' then VInt (-22L)
@@ -43287,13 +43306,21 @@ and call_builtin it name args =
               end
             with _ -> VInt (-22L)))
   | "sa_std_tls_client_config_add_ca_memory" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       (match Hashtbl.find_opt it.tls_cfgs h with
        | None -> VInt (-22L)
        | Some cfg ->
            (try
-              let len = Int64.to_int (to_int64 (need 2)) in
-              if len = 0 || to_int64 (need 1) = 0L then VInt (-22L)
+              let len64 = to_int64 (need 2) in
+              let len = Int64.to_int len64 in
+              if
+                len64 <= 0L || len64 > 1048576L
+                || to_int64 (need 1) = 0L
+              then VInt (-22L)
               else begin
                 let pem = bytes_of_ptr it (need 1) len in
                 if tls_pem_validate pem then begin
@@ -43303,14 +43330,22 @@ and call_builtin it name args =
               end
             with _ -> VInt (-22L)))
   | "sa_std_tls_client_config_set_insecure_no_verification" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       (match Hashtbl.find_opt it.tls_cfgs h with
        | None -> VInt (-22L)
        | Some cfg ->
            cfg.tc_insecure <- to_int64 (need 1) <> 0L;
            VInt 0L)
   | "sa_std_tls_client_config_set_verify_self_signed" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       (match Hashtbl.find_opt it.tls_cfgs h with
        | None -> VInt (-22L)
        | Some cfg ->
