@@ -3105,8 +3105,9 @@ function $S24(ptr, v) {
    184..368 step 8, 8,279 generic $L/$S sites on connect;
    sim raw -11,946 / gzip9 -2,415 / brotli11 -2,141).
    Same normalization/conversion as generic $L/$S; emitted
-   only under SA_JS_FIXED_OFF_EXT2, otherwise unreferenced
-   and pruned, so default output is byte-identical. */
+   only under SA_JS_FIXED_OFF_EXT2 (default on since
+   2026-12-27 js61, =0 disables), otherwise unreferenced
+   and pruned, so =0 output is byte-identical to js60. */
 function $L25(ptr) {
   return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 184, true);
 }
@@ -31229,8 +31230,10 @@ let fixed_off_ext_index = function
   | 176L -> Some 24
   | _ -> None
 
-(* Fixed-offset ext2 table (js61, A/B default off;
-   SA_JS_FIXED_OFF_EXT2=1 enables): offsets 184..368
+(* Fixed-offset ext2 table (js61, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 both modes;
+   SA_JS_FIXED_OFF_EXT2=0 disables): offsets 184..368
    step 8 (index 25..48), 8,279 generic sites on the
    js60 connect 3,624,560 B; text sim raw -11,946 /
    gzip9 -2,415 / brotli11 -2,141 incl. helper defs.
@@ -31242,8 +31245,8 @@ let fixed_off_ext_index = function
    BigInt alias threshold lowering brotli11反涨. *)
 let fixed_off_ext2 =
   match Sys.getenv_opt "SA_JS_FIXED_OFF_EXT2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let fixed_off_ext2_index offset =
   if offset >= 184L && offset <= 368L
