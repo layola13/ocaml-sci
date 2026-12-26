@@ -31630,7 +31630,9 @@ let alias_rename_body body =
   end
 
 (* Table-only function anonymization (js47 structural audit,
-   A/B default off; SA_JS_ANON_TABLE=1 enables): rename-class
+   default on since 2026-12-26 per muse DM98039 three口径-
+   negative rule after harness 24/24 both modes;
+   SA_JS_ANON_TABLE=0 disables): rename-class
    cuts hit the brotli11 wall (js44-46), so js47 audited
    structure instead on the js46 connect (3,786,933 B):
    dead runtime declarations raw -8,423 B / gzip9 -2,020 B
@@ -31657,8 +31659,8 @@ let alias_rename_body body =
    so call_indirect through [__fns] is unchanged. *)
 let anon_table =
   match Sys.getenv_opt "SA_JS_ANON_TABLE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let anon_table_body body =
   if not anon_table then body
