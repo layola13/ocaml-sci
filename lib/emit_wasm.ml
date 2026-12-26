@@ -7438,30 +7438,61 @@ function saDefaultHost(ctx) {
     let list = null;
     const items = files && files.items
       ? Array.from(files.items) : null;
-    const entries = [];
+    // Cluster 48 (lion 99225): items are mixed in the
+    // wild -- some carry entries, some return null from
+    // webkitGetAsEntry() yet still hand over a File via
+    // getAsFile().  Entries winning batch-wide silently
+    // dropped those files.  Decide per item instead:
+    // entry when present, getAsFile fallback otherwise
+    // (reported in fallbackFiles), and a file item that
+    // yields neither refuses the batch loudly rather
+    // than vanishing.  Same-name root directories in
+    // one drop merge (disjoint files land together,
+    // reported in mergedDirectories); a duplicate file
+    // target inside them still refuses whole-batch in
+    // the preflight below, nothing imported.
+    const fallbackFiles = [];
+    const mergedDirectories = [];
+    const rootSeen = new Map();
+    const noteRoot = (entry) => {
+      if (!entry.isDirectory) return;
+      const root = String(entry.fullPath || entry.name
+        || "").replace(/^\/+/, "").normalize("NFC");
+      if (!root) return;
+      const key = root.toLowerCase();
+      if (rootSeen.has(key)
+          && !mergedDirectories.includes(rootSeen.get(key)))
+        mergedDirectories.push(rootSeen.get(key));
+      else rootSeen.set(key, root);
+    };
     if (items) {
-      for (const it of items) {
-        if (it && it.kind === "file"
-            && typeof it.webkitGetAsEntry === "function") {
-          const e = it.webkitGetAsEntry();
-          if (e) entries.push(e);
-        }
-      }
-    }
-    if (entries.length) {
       list = [];
-      for (const e of entries) await walkEntry(e, list);
+      for (const it of items) {
+        if (!it || it.kind !== "file") continue;
+        let e = null;
+        if (typeof it.webkitGetAsEntry === "function") {
+          try { e = it.webkitGetAsEntry(); }
+          catch (_) { e = null; }
+        }
+        if (e) { noteRoot(e); await walkEntry(e, list); }
+        else if (it.getAsFile) {
+          const f = it.getAsFile();
+          if (!f)
+            throw new Error("sa-wasm: fsImportFiles "
+              + "file item yields neither entry nor "
+              + "File; nothing imported");
+          list.push(f);
+          fallbackFiles.push(
+            f.webkitRelativePath || f.name);
+        } else
+          throw new Error("sa-wasm: fsImportFiles "
+            + "file item yields neither entry nor "
+            + "File; nothing imported");
+      }
     } else if (files && (files.isFile || files.isDirectory)) {
       list = [];
+      noteRoot(files);
       await walkEntry(files, list);
-    } else if (items) {
-      list = [];
-      for (const it of items) {
-        if (it && it.kind === "file" && it.getAsFile) {
-          const f = it.getAsFile();
-          if (f) list.push(f);
-        }
-      }
     } else if (files && files.files)
       list = Array.from(files.files);
     else if (files && typeof files[Symbol.iterator]
@@ -7470,7 +7501,9 @@ function saDefaultHost(ctx) {
       if (arr.length && arr.every((x) => x
           && (x.isFile || x.isDirectory))) {
         list = [];
-        for (const e of arr) await walkEntry(e, list);
+        for (const e of arr) {
+          noteRoot(e); await walkEntry(e, list);
+        }
       } else list = arr;
     } else if (files && typeof files.length === "number")
       list = Array.from(files);
@@ -7742,6 +7775,7 @@ function saDefaultHost(ctx) {
     }
     return { imported, overwritten, skipped,
       directories, externalConflicts,
+      fallbackFiles, mergedDirectories,
       totalBytes: readTotal };
   };
   // Cluster 46 (lion 99121 #5): export bytes are a copy

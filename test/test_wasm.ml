@@ -5743,6 +5743,74 @@ L_ENTRY:
      ^ "+new TextDecoder().decode("
      ^ "wf['dropped/folder/d.txt']))")
     "1,1,0,dropped/folder/d.txt,dropdata";
+  (* Cluster 48 (lion 99225): mixed items -- an item
+     whose webkitGetAsEntry() is null but getAsFile()
+     yields a File must not vanish when a sibling item
+     carries an entry; a file item yielding neither
+     refuses loudly; same-name root directories merge
+     disjoint files, duplicate targets still refuse. *)
+  check_glue "imp48 mixed items fallback file"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp48a'});"
+     ^ "const tree=mkEntryDir('proj',"
+     ^ "[mkEntryFile('proj/a.txt','alpha')]);"
+     ^ "const dt={types:['Files'],files:[],items:["
+     ^ "{kind:'file',webkitGetAsEntry:()=>tree},"
+     ^ "{kind:'file',webkitGetAsEntry:()=>null,"
+     ^ "getAsFile:()=>mkUp('loose.txt','loose')},"
+     ^ "{kind:'file',webkitGetAsEntry:()=>{"
+     ^ "throw new Error('no entry')},"
+     ^ "getAsFile:()=>mkUp('thrown.txt','thrown')},"
+     ^ "{kind:'string',getAsString:()=>{}}]};"
+     ^ "const r=await api.fsImportFiles(dt,{into:'in'});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(r.imported.join('|')+','"
+     ^ "+r.fallbackFiles.join('|')+','"
+     ^ "+new TextDecoder().decode(wf['in/loose.txt'])"
+     ^ "+','+new TextDecoder().decode("
+     ^ "wf['in/thrown.txt']))")
+    "in/proj/a.txt|in/loose.txt|in/thrown.txt,loose.txt|thrown.txt,loose,thrown";
+  check_glue "imp48 unreadable item refuses batch"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp48b'});"
+     ^ "const tree=mkEntryDir('proj',"
+     ^ "[mkEntryFile('proj/a.txt','alpha')]);"
+     ^ "let err='';try{await api.fsImportFiles("
+     ^ "{types:['Files'],files:[],items:["
+     ^ "{kind:'file',webkitGetAsEntry:()=>tree},"
+     ^ "{kind:'file',webkitGetAsEntry:()=>null,"
+     ^ "getAsFile:()=>null}]},{into:'in'})}"
+     ^ "catch(e){err=e.message}"
+     ^ "console.log(err.includes('neither entry nor File')"
+     ^ "+','+Object.keys(api.webFsFiles()).length)")
+    "true,0";
+  check_glue "imp48 same-name roots merge dup refuses"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp48c'});"
+     ^ "const t1=mkEntryDir('proj',"
+     ^ "[mkEntryFile('proj/a.txt','alpha')]);"
+     ^ "const t2=mkEntryDir('proj',"
+     ^ "[mkEntryFile('proj/b.txt','beta'),"
+     ^ "mkEntryDir('proj/empty',[])]);"
+     ^ "const r=await api.fsImportFiles([t1,t2],"
+     ^ "{into:'in'});"
+     ^ "let err='';try{await api.fsImportFiles(["
+     ^ "mkEntryDir('dup',[mkEntryFile('dup/x.txt','1')]),"
+     ^ "mkEntryDir('dup',[mkEntryFile('dup/x.txt','2')])],"
+     ^ "{into:'in2'})}catch(e){err=e.message}"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(r.imported.join('|')+','"
+     ^ "+r.mergedDirectories.join('|')+','"
+     ^ "+r.directories.join('|')+','"
+     ^ "+err.includes('duplicate target')+','"
+     ^ "+('in2/dup/x.txt' in wf))")
+    "in/proj/a.txt|in/proj/b.txt,proj,in/proj|in/proj/empty,true,false";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
