@@ -31370,6 +31370,48 @@ let runtime_ws =
   | Some "0" -> false
   | _ -> true
 
+(* Runtime literal shortening (js63 audit, A/B default off;
+   SA_JS_RT_TRUE=1 / SA_JS_RT_FALSE=1 / SA_JS_RT_UNDEF=1
+   enable): the body passes never touch the retained
+   runtime, where code-region [true] still occurs 295
+   times on connect (js62 fixed-off ext3 helper definitions
+   alone add ~170 [,true)] little-endian flags), [false]
+   6 times and [undefined] 15 times (23 more are inside
+   strings, untouched).  Simulated on the js62 connect
+   (3,604,595 B), each alone: [true]->[!0] raw -590 B /
+   gzip9 -12 B / brotli11 -197 B; [false]->[!1] -18 / -4 /
+   -255; [undefined]->[void 0] -45 / +6 / -545, and with
+   [let NAME=undefined;] -> [let NAME;] (5 sites) -80 /
+   -5 / -79 -- each single three口径-negative except plain
+   void-0 on gzip.  Marginals after [true] flips first
+   (largest raw): [false] brotli11 +22, [undefined]
+   let-drop form +260, so per muse DM98039 only the
+   marginal three口径-negative item flips by default and
+   the rest stay opt-in.  [true]/[false] are reserved
+   literals; [!0]/[!1] are the same boolean values.
+   [undefined] is not reserved, so the pass only rewrites
+   value positions: never after [.], never an object key,
+   call/member head, assignment target or declaration
+   name; every runtime site is a comparison, assignment
+   RHS, return or ternary branch, where [void 0] (unary,
+   binds tighter than equality/ternary) is identical.
+   Strings/regex/comments are copied verbatim by the
+   strip lexer below, so only code-region words rewrite. *)
+let rt_true =
+  match Sys.getenv_opt "SA_JS_RT_TRUE" with
+  | Some "1" -> true
+  | _ -> false
+
+let rt_false =
+  match Sys.getenv_opt "SA_JS_RT_FALSE" with
+  | Some "1" -> true
+  | _ -> false
+
+let rt_undef =
+  match Sys.getenv_opt "SA_JS_RT_UNDEF" with
+  | Some "1" -> true
+  | _ -> false
+
 let strip_runtime_text s =
   let n = String.length s in
   let out = Buffer.create n in
@@ -31535,13 +31577,103 @@ let strip_runtime_text s =
         incr j
       done;
       let word = String.sub s !i (!j - !i) in
-      flush_ws c;
-      Buffer.add_string out word;
-      last_sig := word.[String.length word - 1];
-      last_word := word;
+      (* Runtime literal shortening (see [rt_true] above):
+         replacement text, or [`Drop_let] for
+         [let NAME=undefined;] -> [let NAME;]. *)
+      let next_sig, next_sig2 =
+        let k = ref !j in
+        while
+          !k < n
+          && (s.[!k] = ' ' || s.[!k] = '\t' || s.[!k] = '\n'
+              || s.[!k] = '\r')
+        do
+          incr k
+        done;
+        ( (if !k < n then s.[!k] else '\000'),
+          if !k + 1 < n then s.[!k + 1] else '\000' )
+      in
+      let key_pos =
+        next_sig = ':' && (!last_sig = '{' || !last_sig = ',')
+      in
+      let let_undef_name_end =
+        if word <> "undefined" || not rt_undef then None
+        else if
+          not
+            (next_sig = ';' || next_sig = ',' || next_sig = ')'
+             || next_sig = '}' || next_sig = '\000')
+        then None
+        else begin
+          let b = Buffer.contents out in
+          let m = String.length b in
+          let k = ref (m - 1) in
+          let skip_sp () =
+            while !k >= 0 && (b.[!k] = ' ' || b.[!k] = '\t') do
+              decr k
+            done
+          in
+          skip_sp ();
+          if !k < 0 || b.[!k] <> '=' then None
+          else begin
+            decr k;
+            skip_sp ();
+            let name_end = !k + 1 in
+            while !k >= 0 && is_ident b.[!k] do
+              decr k
+            done;
+            let name_start = !k + 1 in
+            if name_start >= name_end then None
+            else begin
+              skip_sp ();
+              if
+                !k >= 2
+                && String.sub b (!k - 2) 3 = "let"
+                && (!k - 3 < 0
+                    || (not (is_ident b.[!k - 3]))
+                       && b.[!k - 3] <> '.')
+              then Some name_end
+              else None
+            end
+          end
+        end
+      in
+      let replacement =
+        if !last_sig = '.' || key_pos then None
+        else if word = "true" && rt_true then Some "!0"
+        else if word = "false" && rt_false then Some "!1"
+        else if
+          word = "undefined" && rt_undef
+          && next_sig <> '(' && next_sig <> '.'
+          && not
+               (next_sig = '=' && next_sig2 <> '='
+                && next_sig2 <> '>')
+          && not
+               (List.mem !last_word
+                  [ "let"; "var"; "const"; "function" ])
+        then Some "void 0"
+        else None
+      in
+      (match let_undef_name_end with
+       | Some name_end ->
+           pending := 0;
+           Buffer.truncate out name_end;
+           last_sig := (Buffer.contents out).[name_end - 1];
+           last_word := "";
+           prev_value := true
+       | None ->
+           flush_ws c;
+           (match replacement with
+            | Some r ->
+                Buffer.add_string out r;
+                last_sig := '0';
+                last_word := "";
+                prev_value := true
+            | None ->
+                Buffer.add_string out word;
+                last_sig := word.[String.length word - 1];
+                last_word := word;
+                prev_value := not (List.mem word keywords)));
       i := !j;
-      line_start := false;
-      prev_value := not (List.mem word keywords)
+      line_start := false
     end
     else begin
       emit_sig c;
