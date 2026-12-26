@@ -350,6 +350,32 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   OPFS mkdir_p new/deep + 写 f.txt + rmdir old→flush
   createdDirs=new|new/deep、deep=deep、old 待删保留→
   confirm 后 old 真删、lsKeys=0。
+- **外部新增发现 + 创建冲突防护（cluster 39）**：外部在
+  授权/OPFS 根下新增的文件/目录此前不可见（check/reload
+  只认预载句柄），且本地新建文件 flush 到外部同名新增
+  路径会经 `getFileHandle(create)`+截断静默覆盖。
+  `fsCheckExternal` 现亦遍历根（排除表同预载，
+  `{maxScanEntries}` 默认 10000 界定遍历，超界响亮拒绝
+  不做部分扫描）：未知外部文件/目录列
+  `addedExternal`/`addedExternalDirs`，与本地新建/墓碑/
+  模拟条目碰撞者并入 `conflicts`（reason
+  `external-added`）；`fsReloadExternal` 把干净新增载入
+  overlay+base（目录浅到深，`reloaded[].added`、
+  `result.addedDirs`），碰撞拒绝除非
+  `{discardDirty:true}`，超 cap 仍先响亮拒绝零载入。
+  flush 写前预检新建路径父句柄：外部同名文件是冲突
+  （什么都不写，含 dirty 文件）除非 `{force:true}`；
+  类型不符（外部目录 vs 本地文件、外部文件 vs 本地
+  目录、父段被文件挡）force 亦冲突。面在懒 chunk；
+  实测同 e2e 形主 glue **25683B 不变**、chunk
+  35099→**41699B**、wasm 2610B；Chrome 159 真 OPFS
+  外部新增 collide/fresh/freshdir→check
+  added=collide|fresh conflicts=1→reload fresh、
+  collide 拒绝→flush 冲突 external 原样→force 覆盖
+  local、lsKeys=0。残余：排除表内新增（.git 等）不
+  发现（同预载口径）；扫描成本随根大小线性，界外
+  响亮拒绝须显式抬界或扫子目录；单文件授权无根可
+  遍历，新增发现只对目录/OPFS 根。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

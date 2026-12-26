@@ -7614,6 +7614,88 @@ function saDefaultHost(ctx) {
       || (a < b ? -1 : 1));
     deletedDirs.sort((a, b) => depth(b) - depth(a)
       || (a < b ? -1 : 1));
+    const rootFor = (norm) => authRoots.find((r) =>
+      (!opfsOnly || r.opfs)
+      && (r.prefix === "" || norm.startsWith(r.prefix + "/")));
+    const parentHandle = async (norm, create) => {
+      const root = rootFor(norm);
+      if (!root) return null;
+      const rel = root.prefix
+        ? norm.slice(root.prefix.length + 1) : norm;
+      const segs = rel.split("/");
+      let dir = root.handle;
+      for (const seg of segs.slice(0, -1)) {
+        if (!dir.getDirectoryHandle) return null;
+        dir = await dir.getDirectoryHandle(seg,
+          create ? { create: true } : undefined);
+      }
+      return { dir, name: segs[segs.length - 1] };
+    };
+    // Cluster 39: created-path collision preflight.  A file
+    // created locally under an authorized/OPFS root used to
+    // flush via getFileHandle(create)+truncate, silently
+    // overwriting a same-path file added externally since
+    // preload.  Probe the parent handle before ANY write:
+    // an external file at a locally-created path is a
+    // conflict (nothing written) unless {force:true}; a
+    // type mismatch (external dir vs local file, external
+    // file vs local dir, file blocking a parent segment)
+    // conflicts even under force -- it cannot be
+    // overwritten into the other kind.
+    const isNotFound = (e) => !!e
+      && (e.name === "NotFoundError"
+        || /notfound/i.test(String(e.message || e)));
+    const probeExternal = async (norm) => {
+      let parent;
+      try { parent = await parentHandle(norm, false); }
+      catch (e) {
+        return isNotFound(e) ? null
+          : { type: "blocked",
+              error: String(e && e.message ? e.message : e) };
+      }
+      if (!parent) return null;
+      let blocked = null;
+      for (const kind of ["file", "directory"]) {
+        const get = kind === "file"
+          ? parent.dir.getFileHandle
+          : parent.dir.getDirectoryHandle;
+        if (!get) continue;
+        try {
+          const h = await get.call(parent.dir, parent.name);
+          return { type: h.kind || kind, handle: h };
+        } catch (e) {
+          if (!isNotFound(e))
+            blocked = String(e && e.message ? e.message : e);
+        }
+      }
+      return blocked ? { type: "blocked", error: blocked }
+        : null;
+    };
+    for (const c of created) {
+      const ext = await probeExternal(c.path);
+      if (!ext) continue;
+      if (ext.type === "file" && options.force) continue;
+      let externalSize = null;
+      if (ext.type === "file" && ext.handle.getFile) {
+        try {
+          externalSize = (await ext.handle.getFile()).size
+            ?? null;
+        } catch (e) {}
+      }
+      conflicts.push({ path: c.path,
+        reason: ext.type === "file" ? "external-added"
+          : "external-added-" + ext.type,
+        baseSize: null, localSize: c.bytes.length,
+        externalSize });
+    }
+    for (const norm of createdDirs) {
+      const ext = await probeExternal(norm);
+      if (!ext || ext.type === "directory") continue;
+      conflicts.push({ path: norm,
+        reason: "external-added-" + ext.type,
+        baseSize: null, localSize: null,
+        externalSize: null });
+    }
     if (conflicts.length) {
       const e = new Error("sa-wasm: authorized flush " +
         "conflict: " + conflicts.map((c) => c.path + " (" +
@@ -7648,23 +7730,6 @@ function saDefaultHost(ctx) {
     };
     for (const w of plan)
       await writeBack(w.path, w.handle, w.bytes, false);
-    const rootFor = (norm) => authRoots.find((r) =>
-      (!opfsOnly || r.opfs)
-      && (r.prefix === "" || norm.startsWith(r.prefix + "/")));
-    const parentHandle = async (norm, create) => {
-      const root = rootFor(norm);
-      if (!root) return null;
-      const rel = root.prefix
-        ? norm.slice(root.prefix.length + 1) : norm;
-      const segs = rel.split("/");
-      let dir = root.handle;
-      for (const seg of segs.slice(0, -1)) {
-        if (!dir.getDirectoryHandle) return null;
-        dir = await dir.getDirectoryHandle(seg,
-          create ? { create: true } : undefined);
-      }
-      return { dir, name: segs[segs.length - 1] };
-    };
     for (const norm of droppedDirTombstones)
       authOverlay.delete(norm);
     const createdDirPaths = [];
@@ -7758,6 +7823,20 @@ function saDefaultHost(ctx) {
   // overlay.  Over-cap reload candidates reject loud
   // before anything is reloaded.  Arg: path string or
   // {path, opfsOnly, discardDirty, maxFileBytes}.
+  // Cluster 39: externally ADDED files/dirs under an
+  // authorized/OPFS root were invisible (check/reload
+  // only knew preloaded handles) and a locally-created
+  // file flushing onto an external same-path addition
+  // silently overwrote it.  The scan now also walks the
+  // roots (same exclusion list as preload;
+  // {maxScanEntries} bounds the walk, default 10000,
+  // over-bound rejects loud instead of a silent partial
+  // scan): unknown external files/dirs are
+  // addedExternal/addedExternalDirs, colliding with a
+  // local creation/tombstone/simulated entry is a
+  // conflict, reload loads clean additions into
+  // overlay+base (dirs shallow-first) and refuses
+  // collisions unless discardDirty.
   const authExternalScan = async (options) => {
     const only = options.path ? normPath(options.path)
       : null;
@@ -7768,9 +7847,6 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: no authorized handles; " +
         "call fsAuthorizeFile/fsAuthorizeDirectory, " +
         "fsRestoreAuthorized or fsOpfsLoad first");
-    if (only && !authHandles.has(only))
-      throw new Error("sa-wasm: no authorized handles " +
-        "for " + only);
     const opfsOnly = options.opfsOnly === true;
     const rows = [];
     for (const [norm, handle] of authHandles) {
@@ -7802,22 +7878,103 @@ function saDefaultHost(ctx) {
         baseSize: base ? base.size : null,
         opfs: opfsPaths.has(norm) });
     }
-    return rows;
+    const added = [], addedDirs = [];
+    const seenAdded = new Set();
+    const exclude = authExclude(options);
+    const maxScan = options.maxScanEntries ?? 10000;
+    if (!(maxScan > 0))
+      throw new Error("sa-wasm: maxScanEntries must be " +
+        "positive, got " + maxScan);
+    let scanned = 0;
+    const inOnly = (norm) => !only || norm === only
+      || norm.startsWith(only + "/");
+    const collides = (norm) => {
+      const ov = authOverlay.get(norm);
+      if (ov) return true;
+      return !!(storage
+        && storage.getItem(fsPrefix + norm) !== null
+        && storage.getItem(fsPrefix + norm) !== undefined);
+    };
+    const walk = async (handle, rel, opfs) => {
+      if (!handle.values) return;
+      for await (const entry of handle.values()) {
+        if (++scanned > maxScan)
+          throw new Error("sa-wasm: external scan over " +
+            "maxScanEntries " + maxScan + " under " +
+            (rel || "(root)") + "; nothing scanned " +
+            "partially -- raise maxScanEntries or scan " +
+            "a subdirectory {path}");
+        if (exclude.has(entry.name)) continue;
+        const norm = rel ? rel + "/" + entry.name
+          : entry.name;
+        if (entry.kind === "directory") {
+          const ov = authOverlay.get(norm);
+          const known = authBaseDirs.has(norm)
+            || (ov && ov.dir && !ov.deleted);
+          if (!known && inOnly(norm)
+              && !seenAdded.has(norm)) {
+            seenAdded.add(norm);
+            addedDirs.push({ path: norm, opfs,
+              collidesLocal: collides(norm) });
+          }
+          await walk(entry, norm, opfs);
+        } else if (!authHandles.has(norm) && inOnly(norm)
+            && !seenAdded.has(norm)) {
+          seenAdded.add(norm);
+          const ov = authOverlay.get(norm);
+          let file = null, error = null;
+          try { file = await entry.getFile(); }
+          catch (e) {
+            error = String(e && e.message ? e.message : e);
+          }
+          added.push({ path: norm, handle: entry, opfs,
+            externalSize: file ? (file.size ?? null) : null,
+            error, collidesLocal: collides(norm),
+            deleted: !!(ov && ov.deleted),
+            dirCollision: !!(ov && ov.dir && !ov.deleted),
+            localSize: ov && !ov.dir && !ov.deleted
+              ? ov.bytes.length : null });
+        }
+      }
+    };
+    for (const root of authRoots) {
+      if (opfsOnly && !root.opfs) continue;
+      await walk(root.handle, root.prefix || "",
+        root.opfs === true);
+    }
+    added.sort((a, b) => a.path < b.path ? -1 : 1);
+    addedDirs.sort((a, b) => a.path < b.path ? -1 : 1);
+    if (only && !authHandles.has(only)
+        && !added.some((a) => a.path === only)
+        && !addedDirs.some((a) => a.path === only)
+        && !rows.length)
+      throw new Error("sa-wasm: no authorized handles " +
+        "for " + only);
+    return { rows, added, addedDirs, scanned };
   };
   ctx.fsCheckExternal = async (arg) => {
     const options = typeof arg === "string"
       ? { path: arg } : (arg || {});
-    const rows = await authExternalScan(options);
+    const { rows, added, addedDirs, scanned } =
+      await authExternalScan(options);
     const view = (r) => ({ path: r.path, opfs: r.opfs,
       dirty: r.dirty, deleted: r.deleted,
       reason: r.missing ? "missing-external"
         : "external-modified",
       baseSize: r.baseSize, localSize: r.localSize,
       externalSize: r.externalSize, error: r.error });
+    const addedView = (a) => ({ path: a.path,
+      opfs: a.opfs, collidesLocal: a.collidesLocal,
+      reason: "external-added", baseSize: null,
+      localSize: a.localSize,
+      externalSize: a.externalSize, error: a.error });
     return {
       checked: rows.length,
+      scanned,
       conflicts: rows.filter((r) => r.external
-        && (r.dirty || r.deleted)).map(view),
+        && (r.dirty || r.deleted)).map(view)
+        .concat(added.filter((a) => a.collidesLocal)
+          .map(addedView)),
       externalChanges: rows.filter((r) => r.external
         && !r.dirty && !r.deleted && !r.missing)
         .map(view),
@@ -7826,15 +7983,27 @@ function saDefaultHost(ctx) {
         .map((r) => r.path),
       dirty: rows.filter((r) => r.dirty && !r.external)
         .map((r) => r.path),
+      addedExternal: added.map(addedView),
+      addedExternalDirs: addedDirs.map((a) => a.path),
     };
   };
   ctx.fsReloadExternal = async (arg) => {
     const options = typeof arg === "string"
       ? { path: arg } : (arg || {});
     const caps = authCaps(options);
-    const rows = await authExternalScan(options);
+    const { rows, added, addedDirs } =
+      await authExternalScan(options);
     const discard = options.discardDirty === true;
     const plan = [], refused = [], missing = [];
+    const overCap = (path, size, opfs) => {
+      const limit = options.maxFileBytes
+        ?? (opfs ? 67108864 : caps.maxFileBytes);
+      if (size !== null && size > limit)
+        throw new Error("sa-wasm: external file " + path
+          + " is " + size + " bytes, over "
+          + "maxFileBytes " + limit
+          + "; nothing reloaded");
+    };
     for (const r of rows) {
       if (r.missing) { missing.push(r.path); continue; }
       if (!r.external || r.dir) continue;
@@ -7844,15 +8013,38 @@ function saDefaultHost(ctx) {
             : "dirty-local" });
         continue;
       }
-      const limit = options.maxFileBytes
-        ?? (r.opfs ? 67108864 : caps.maxFileBytes);
-      if (r.externalSize !== null
-          && r.externalSize > limit)
-        throw new Error("sa-wasm: external file " + r.path
-          + " is " + r.externalSize + " bytes, over "
-          + "maxFileBytes " + limit
-          + "; nothing reloaded");
+      overCap(r.path, r.externalSize, r.opfs);
       plan.push(r);
+    }
+    const addedPlan = [], addedDirPlan = [];
+    for (const a of addedDirs) {
+      if (a.collidesLocal && !discard) {
+        refused.push({ path: a.path,
+          reason: "external-added-collides-local" });
+        continue;
+      }
+      addedDirPlan.push(a);
+    }
+    for (const a of added) {
+      if (a.error) { missing.push(a.path); continue; }
+      if (a.collidesLocal && !discard) {
+        refused.push({ path: a.path,
+          reason: "external-added-collides-local" });
+        continue;
+      }
+      overCap(a.path, a.externalSize, a.opfs);
+      addedPlan.push(a);
+    }
+    const depth = (path) => path.split("/").length;
+    addedDirPlan.sort((a, b) => depth(a.path)
+      - depth(b.path) || (a.path < b.path ? -1 : 1));
+    const loadedDirs = [];
+    for (const a of addedDirPlan) {
+      authOverlay.set(a.path, { dir: true,
+        bytes: new Uint8Array(0), deleted: false });
+      authBaseDirs.add(a.path);
+      if (storage) storage.removeItem(fsPrefix + a.path);
+      loadedDirs.push(a.path);
     }
     const reloaded = [];
     for (const r of plan) {
@@ -7867,8 +8059,16 @@ function saDefaultHost(ctx) {
       reloaded.push({ path: r.path, size: bytes.length,
         discardedDirty: r.dirty || r.deleted });
     }
+    for (const a of addedPlan) {
+      const info = await authPreload(a.path, a.handle);
+      if (a.opfs) opfsPaths.add(a.path);
+      else await authPersist(fsPrefix + "file|" + a.path,
+        a.handle, {});
+      reloaded.push({ path: a.path, size: info.size,
+        added: true, discardedDirty: a.collidesLocal });
+    }
     return { reloaded, refused, missing,
-      checked: rows.length };
+      addedDirs: loadedDirs, checked: rows.length };
   };
   ctx.fsRestoreAuthorized = async (options = {}) => {
     if (!webMode())
