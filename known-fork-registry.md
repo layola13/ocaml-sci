@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=118
+counts: entries=23 candidates=0 tombstones=18 change_log=119
 layers: A=24 B=12 C=5
-registry_sha256: 9b4b9788bf04d6ee1be02113daf33a636595d7dcbd5598808a5fce430c21018b
+registry_sha256: 804535284707707e3b7b56a89ed9a2f28640a7a6e302252861db916c47d67776
 
 ## entries
 
@@ -3640,6 +3640,16 @@ registry_sha256: 9b4b9788bf04d6ee1be02113daf33a636595d7dcbd5598808a5fce430c21018
   "note": "emit_c块清单刀一+刀二合并段(muse98037,段78probe刀序):刀一清单类型block_entry(块名/定义名/依赖/可剪性/root/span/kind/coarse)+约10分段入口shadow登记(header/runtime_prelude粗段,per-extern core/weak粗段,defined原型/const/const_fill/registry_init/user函数/main细段),只登记不参与判定;刀二双跑对拍blocklist_dual(细段清单判定+粗段文本切分委托+未登记Untagged根+extra_roots显式登记)env SA_EMIT_C_BLOCKLIST_REPORT门控只读报告,shrink_c拆shrink_analyze复用;零行为变化:十一形四模式(默认双开/双逃生/shrink_only/pool_only)逐字节同基线392c995,478语料363例四模式总量逃生32383311/shrink_only17618702/pool_only32378749/默认17615524与段77逐字节合;双跑十一形+语料363例非空白diff text_only0/list_only0全零(ws差异语料393/22系chunk尾换行归属),gap0,straddle363(1/例边界chunk按首非空白归属,判定不受影响),name_mismatch语料1例29755ec96b(const_fill constructor chunk文本名__attribute__ vs登记sa_const_ctor,文本提取伪影,登记名正确),drop_mismatch0,ambig语料403块/10694B(口径与段78probe774/13537不同:不含尾残片与注释块);pin blocklist79 8名净增8 suite2319/0/0分段定版(A1880=450x3+530,B426,尾13,非full;A1-A3/B/尾日志md5与段77同,A4含新pin);478默认扫首扫match344/timeout11,29755ec96b串行复跑3次match定版match345/mismatch0/timeout10静默0未解释0;entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log117->118;不做刀三shrink切清单/constpool走清单/删文本解析,残差:emit_core大字面量内部细粒度登记未做(粗段委托),同名局部撞名保留量未测",
   "ruling_relay": 98037,
   "segment": "blocklist79-shadow-dual",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "-",
+  "note": "emit_c块清单刀三段(muse98175,段78刀序③):shrink判定默认切清单法(blocklist_analyze共享双跑判定,细段按block_entry登记名/可剪/root,粗段header/runtime_prelude/per-extern core/weak 94606/97681 chunk继续委托文本chunk切分,未登记gap作Untagged根,extra_roots显式登记保留);空白归属定版:清单判定按整chunk span输出(chunk带上一chunk尾换行),复刻文本法尾换行归属,输出空白差归零(双跑报告ws字段393/22仍为span归属度量,非输出差);逃生SA_EMIT_C_BLOCKLIST=0回纯文本判定一版,SA_EMIT_C_BLOCKLIST_REPORT双跑报告保留(text/list diff仍报);等价证据:改前基线7dc0ea5现读复核十一形默认427630/语料默认17615524/shrink_only17618702/逃生32383311/pool_only32378749,改后十一形四模式44份与478语料363例四模式1452份md5逐份同基线,逃生env十一形+语料md5亦同,双跑非空白text_only0/list_only0/gap0/drop_mismatch0,name_mismatch1例29755ec96b文本提取伪影延续;pin blocklist80 6名净增6 suite2325/0/0分段定版(A1886=450x3+536,B426,尾13,非full;A1-A3/B/尾日志md5与段79同,A4含新pin;过程:A4首跑外层timeout杀后孤儿进程与复跑交错写日志536/0与535/1并存,干净复跑536/0定版);478默认扫首扫match345/mismatch0/timeout10静默0未解释0(无抖动复跑);entries/candidates/tombstones 23/0/18不变(无守卫面变更,不退役),change_log118->119;不做刀四constpool走清单/刀五删文本解析/emit_core细粒度登记,残差:粗段委托94606 chunk仍文本判定,同名局部撞名保留量未测",
+  "ruling_relay": 98175,
+  "segment": "blocklist80-knife3",
   "type": "改"
 }
 ```
