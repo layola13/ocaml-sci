@@ -34576,8 +34576,11 @@ let exn_throw =
   | Some "0" -> false
   | _ -> true
 
-(* exn-catch-helper (js71 audit, A/B default off;
-   SA_JS_EXN_CATCH=1 enables): the js69 dispatch catch
+(* exn-catch-helper (js71 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 default/catch, run median
+   neutral over two alternating rounds;
+   SA_JS_EXN_CATCH=0 disables): the js69 dispatch catch
    [catch(e){if(e!==$X)throw e;$p=0}] (2,138 sites on
    the js70 connect 3,323,797 B) ->
    [catch(e){$p=$A(e)}] with prepended
@@ -34594,8 +34597,8 @@ let exn_throw =
    to the long catch form. *)
 let exn_catch =
   match Sys.getenv_opt "SA_JS_EXN_CATCH" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let exn_throw_body body =
   if not exn_throw then body
