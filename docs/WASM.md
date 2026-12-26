@@ -217,6 +217,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   7. slim e2e 实际字节（cluster 29 e2e 形，face-filtered
      glue）：wasm 2610B + glue **60497B** = 63107B；ococ
      profile 用 slim 时以此数预算，不是最小形阈值 6400。
+     （cluster 31 后更新见下条。）
+- **glue 段级瘦身（cluster 31）**：default host 前导段
+  （状态表/辅助/web-fs/授权 FS/http/ws/OCaml 运行时段）
+  按段可达性剔除——段仅当从保留 entry 或门控 ctx api 根
+  （授权 FS 根仅 fd/sa_fd/sa_fs 面、httpSendAsync/
+  prefetchHttp 仅 http client/fetch 面、websocketSent
+  仅 websocket 面、httpServerResponses 仅 server 面）
+  可达时才 emit；生成 glue 剥离注释行（模板与本文保留
+  说明）；api 面方法仅当模块导入对应面时存在（无面 =
+  无方法，cluster 16 先例），capability 授予检查与
+  缺面响亮 throw 不变。实测同 e2e 形：wasm 2610B +
+  glue **38932B**（60497→38932，-35.6%）= 41542B，
+  模拟 FS/授权 FS/fetch 面保留，ws/SSE/OCaml 运行时/
+  fd openEntry 等死段消失；fetch-only/fs-only/mmap-only
+  段探针入 test_wasm（mmap 为内建运行时面，glue 5393B
+  无 default host）。残余：授权 FS 段本身约 19KB 是
+  fs 面模块的地板（真用面不拆懒加载分包，单文件 glue
+  口径不变）；PROT_NONE 非强制、errno 全局单槽、碎片
+  无压缩、真实文件选择手势 headless 未证（cluster 30
+  披露延续）。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

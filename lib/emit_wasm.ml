@@ -6317,19 +6317,42 @@ let prepare (stage : int) (m0 : module_) : prepared =
    server, ~31KB); a module only needs the faces for externs
    it actually imports.  Filter the generated glue line-wise:
    keep return-object entries whose name is an imported extern,
-   drop saSha256 unless hash_digest is imported, drop the
-   http-client helpers unless an http client/fetch extern is
-   imported, drop username unless os_user_info/ui_username is
-   imported, and drop saDefaultHost entirely when no imported
-   extern has a default-host face.  defaultHostExterns then
-   lists exactly the faces present.  Entry boundaries are
-   found with a string/comment-aware depth scan. *)
+   drop saSha256 unless hash_digest is imported, and drop
+   saDefaultHost entirely when no imported extern has a
+   default-host face.  defaultHostExterns then lists exactly
+   the faces present.  Entry boundaries are found with a
+   string/comment-aware depth scan.
+   Cluster 31: segment-level dead-face elimination inside
+   saDefaultHost.  The preamble (state maps, helpers, web-fs /
+   authorized-fs / http / ws / OCaml-runtime segments) is split
+   into top-level const/let/ctx segments; a segment survives
+   only if reachable (word-boundary mention, fixpoint) from a
+   kept entry or a gated ctx api root (authorized fs roots
+   only with an fd/sa_fd/sa_fs face -- mmap alone no longer
+   drags the authorized overlay in; httpSendAsync/prefetchHttp
+   only with an http client/fetch face; websocketSent only
+   with a websocket face; httpServerResponses only with a
+   server face).  Comment-only lines are stripped from the
+   generated glue (the template above keeps the prose;
+   docs/WASM.md is the consumer record).  Capability grant
+   check and missing-face loud throws are outside the host
+   and untouched. *)
 let glue_filter_default_host (extern_names : string list)
     (glue : string) : string =
   let starts pre s =
     String.length s >= String.length pre
     && String.sub s 0 (String.length pre) = pre in
-  let lines = String.split_on_char '\n' glue in
+  let lines =
+    (* strip comment-only lines, keep the generated header *)
+    let trim s =
+      let n = String.length s in
+      let rec go i = if i < n && s.[i] = ' ' then go (i + 1) else i in
+      let i = go 0 in String.sub s i (n - i) in
+    match String.split_on_char '\n' glue with
+    | [] -> []
+    | first :: rest ->
+        first :: List.filter
+          (fun l -> not (starts "//" (trim l))) rest in
   (* entry name of a "    ident:" line, if any *)
   let entry_name line =
     if not (starts "    " line) || starts "     " line then None
@@ -6387,12 +6410,145 @@ let glue_filter_default_host (extern_names : string list)
   let need_http = has_prefix "sa_http_client"
                   || has_prefix "sa_http_websocket"
                   || has "sa_http_fetch_bytes" in
-  let need_webfs = has_prefix "fd_" || has_prefix "sa_fd_"
-                   || has_prefix "sa_fs_" || has "mmap"
-                   || has "munmap" in
+  let need_auth = has_prefix "fd_" || has_prefix "sa_fd_"
+                  || has_prefix "sa_fs_" in
+  let need_ws = has_prefix "sa_http_websocket"
+                || has "sa_http_client_websocket_connect"
+                || has "sa_http_client_websocket_connect_v2" in
   let need_server = has_prefix "sa_http_server" in
   let need_sha = has "hash_digest" in
-  let need_user = has "os_user_info" || has "ui_username" in
+  (* cluster 31: preamble segment reachability *)
+  let ident_char c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_' || c = '$' in
+  let mentions text name =
+    let n = String.length text and m = String.length name in
+    let rec go i =
+      i + m <= n
+      && ((String.sub text i m = name
+           && (i = 0 || not (ident_char text.[i - 1]))
+           && (i + m = n || not (ident_char text.[i + m])))
+          || go (i + 1)) in
+    m > 0 && go 0 in
+  let ends_comma line =
+    String.length line > 0 && line.[String.length line - 1] = ',' in
+  let entry_text =
+    let buf = Buffer.create 4096 in
+    let add line =
+      Buffer.add_string buf line; Buffer.add_char buf '\n' in
+    let rec scan in_ret depth keep in_entry = function
+      | [] -> ()
+      | line :: rest ->
+          if line = "  return {" then scan true 0 false false rest
+          else if in_ret && not in_entry && line = "  };" then ()
+          else if in_ret && not in_entry then
+            (match entry_name line with
+             | Some name ->
+                 let keep = has name in
+                 if keep then add line;
+                 let d = depth_delta line in
+                 if d = 0 && ends_comma line
+                 then scan true 0 false false rest
+                 else scan true d keep true rest
+             | None -> scan true 0 false false rest)
+          else if in_ret then begin
+            if keep then add line;
+            let d = depth + depth_delta line in
+            if d = 0 && ends_comma line
+            then scan true 0 false false rest
+            else scan true d keep true rest
+          end else scan false 0 false false rest in
+    scan false 0 false false lines;
+    Buffer.contents buf in
+  let seg_name line =
+    let ident_at i =
+      let n = String.length line in
+      let rec go j =
+        if j < n && ident_char line.[j] then go (j + 1) else j in
+      String.sub line i (go i - i) in
+    if starts "  const " line then Some (ident_at 8)
+    else if starts "  let " line then Some (ident_at 6)
+    else if starts "  ctx." line then Some (ident_at 6)
+    else if starts "  function " line then Some (ident_at 11)
+    else if starts "  if (" line then Some "\000seed"
+    else None in
+  let segments =
+    let rec split in_host cur acc = function
+      | [] ->
+          List.rev (match cur with Some s -> s :: acc | None -> acc)
+      | line :: rest ->
+          if starts "function saDefaultHost" line
+          then split true None acc rest
+          else if in_host && line = "  return {" then
+            List.rev (match cur with Some s -> s :: acc | None -> acc)
+          else if in_host then
+            (match seg_name line with
+             | Some name ->
+                 let acc =
+                   match cur with Some s -> s :: acc | None -> acc in
+                 split true (Some (name, [line])) acc rest
+             | None ->
+                 (match cur with
+                  | Some (name, ls) ->
+                      split true (Some (name, line :: ls)) acc rest
+                  | None -> split true None acc rest))
+          else split false None acc rest in
+    split false None [] lines in
+  let seg_text (_, ls) = String.concat "\n" (List.rev ls) in
+  let root_names =
+    (if need_auth then
+       ["webFsFiles"; "fsAuthorizeFile"; "fsAuthorizeDirectory";
+        "fsFlushAuthorized"; "fsRestoreAuthorized";
+        "fsRevokeAuthorized"; "fsClearAuthorized"; "\000seed"]
+     else [])
+    @ (if need_http then ["httpSendAsync"; "prefetchHttp"] else [])
+    @ (if need_ws then ["websocketSent"] else [])
+    @ (if need_server then ["httpServerResponses"] else []) in
+  let live = ref (List.filter (fun (name, _) ->
+      List.mem name root_names || mentions entry_text name)
+      segments) in
+  let rec fix () =
+    let texts = List.map seg_text !live in
+    let add = List.filter (fun seg ->
+        not (List.memq seg !live)
+        && List.exists (fun t -> mentions t (fst seg)) texts)
+        segments in
+    if add <> [] then (live := !live @ add; fix ()) in
+  fix ();
+  let live_names = List.map fst !live in
+  let lines =
+    let rec drop in_host cur_live acc = function
+      | [] -> List.rev acc
+      | line :: rest ->
+          if starts "function saDefaultHost" line
+          then drop true true (line :: acc) rest
+          else if in_host && line = "  return {"
+          then drop false true (line :: acc) rest
+          else if in_host then
+            (match seg_name line with
+             | Some name ->
+                 let lv = List.mem name live_names in
+                 drop true lv (if lv then line :: acc else acc) rest
+             | None ->
+                 drop true cur_live
+                   (if cur_live then line :: acc else acc) rest)
+          else drop false true (line :: acc) rest in
+    (* api face methods only when the module imports the face;
+       absent face = absent method (cluster 16 precedent for
+       no-face modules), not a loud-throw stub *)
+    List.filter (fun line ->
+        not ((starts "    httpSendAsync(" line
+              || starts "    prefetchHttp(" line) && not need_http)
+        && not ((starts "    webFsFiles(" line
+                 || starts "    fsAuthorize" line
+                 || starts "    fsFlush" line
+                 || starts "    fsRestore" line
+                 || starts "    fsRevoke" line
+                 || starts "    fsClear" line) && not need_auth)
+        && not (starts "    websocketSent()" line && not need_ws)
+        && not (starts "    httpServerResponses()" line
+                && not need_server))
+      (drop false true [] lines) in
   (* second pass: rebuild, dropping unused segments *)
   let out = Buffer.create (String.length glue) in
   let emit line = Buffer.add_string out line; Buffer.add_char out '\n' in
@@ -6415,18 +6571,6 @@ let glue_filter_default_host (extern_names : string list)
              else if starts "function saDefaultHost" line
                      && kept = [] then
                go `Skip_host rest
-             else if starts "  const username" line
-                     && not need_user then
-               go `Skip_user rest
-             else if starts "  // web-fs (cluster 25)" line
-                     && not need_webfs then
-               go `Skip_webfs rest
-             else if starts "    // Web host (cluster 25)" line
-                     && not need_http && not need_webfs then
-               go `Skip_webapi rest
-             else if starts "  const METHODS" line
-                     && not need_http then
-               go `Skip_http rest
              else if line = "  return {" && not !seen_entries
                      && kept <> [] then begin
                seen_entries := true;
@@ -6447,28 +6591,6 @@ let glue_filter_default_host (extern_names : string list)
          | `Skip_host ->
              if line = "}" then go `Normal rest
              else go `Skip_host rest
-         | `Skip_user ->
-             if starts "        && (process.env.USER" line
-             then go `Normal rest else go `Skip_user rest
-         | `Skip_webapi ->
-             if starts "    websocketSent()" line
-             then go `Normal rest else go `Skip_webapi rest
-         | `Skip_webfs ->
-             if starts "  const METHODS" line
-             then go `Normal (line :: rest)
-             else go `Skip_webfs rest
-         | `Skip_http ->
-             if starts "  const freeFrom" line then begin
-               if need_server || need_webfs then begin
-                 emit line;
-                 (match rest with
-                  | next :: rest' -> emit next; go `Normal rest'
-                  | [] -> ())
-               end else go `Skip_free rest
-             end else go `Skip_http rest
-         | `Skip_free ->
-             (* freeFrom spans two lines; this is its second *)
-             go `Normal rest
          | `Entries (depth, pending, keep, in_entry) ->
              let ends_comma =
                String.length line > 0
