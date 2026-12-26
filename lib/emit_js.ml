@@ -32426,8 +32426,35 @@ let default_semi =
   | Some "0" -> false
   | _ -> true
 
+(* true-bang0 (js52 audit, A/B default off;
+   SA_JS_TRUE_BANG0=1 enables): code-region [true]
+   literal -> [!0] (43 sites on connect, all in
+   extern-wrapper calls like [$x(3, C9, 13, -1, true)];
+   [true] is a reserved literal, never an identifier,
+   and [!0] is the same boolean value).  js52 retest
+   of the remaining opt-ins on the js51 connect
+   (3,705,615 B): comma-space brotli11 +648,
+   helper-rename2 +103, indexed-rename +1,308 (all
+   marginals brotli-positive, stay opt-in per muse
+   DM98039); default-drop sim three口径-negative
+   (raw -29,932 / gzip9 -1,061 / brotli11 -70) but
+   rejected on semantics: removing [default:$z($p)]
+   turns the loud bad-pc trap into an infinite
+   dispatch loop.  default:$z() no-arg brotli11 +557,
+   semi-brace-rest +444, ;case->newline +478.
+   true->!0 sim: raw -86 B / gzip9 -5 B /
+   brotli11 -110 B, three口径-negative.  Same guards
+   as comma/break above; [true] must not be an
+   identifier tail, property, or identifier head. *)
+let true_bang0 =
+  match Sys.getenv_opt "SA_JS_TRUE_BANG0" with
+  | Some "1" -> true
+  | _ -> false
+
 let comma_break_body body =
-  if not (comma_space || break_semi || default_semi) then body
+  if
+    not (comma_space || break_semi || default_semi || true_bang0)
+  then body
   else begin
     let n = String.length body in
     let contains sub s =
@@ -32521,6 +32548,16 @@ let comma_break_body body =
           Buffer.add_string out "default:$z($p)}";
           i := !i + 16;
           prev_sig := '}'
+        end
+        else if
+          true_bang0 && c = 't' && !i + 4 <= n
+          && String.sub body !i 4 = "true"
+          && (not (is_ident !prev_sig)) && !prev_sig <> '.'
+          && (!i + 4 = n || not (is_ident body.[!i + 4]))
+        then begin
+          Buffer.add_string out "!0";
+          i := !i + 4;
+          prev_sig := '0'
         end
         else if c = '"' || c = '\'' then begin
           let start = !i in
