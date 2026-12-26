@@ -34983,8 +34983,10 @@ let const1_body body =
     end
   end
 
-(* exn-check dedupe (js73 audit, A/B default off;
-   SA_JS_EXN_DEDUPE=1 enables): consecutive identical
+(* exn-check dedupe (js73 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 default/dedupe;
+   SA_JS_EXN_DEDUPE=0 disables): consecutive identical
    [$E(x);$E(x);] exn-flag checks (3,499 adjacent pairs /
    6,708 redundant sites in 384 runs on the js72 connect
    3,269,201 B) collapse to one.  [$E] is a pure flag
@@ -35001,8 +35003,8 @@ let const1_body body =
    is a no-op). *)
 let exn_dedupe =
   match Sys.getenv_opt "SA_JS_EXN_DEDUPE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let exn_dedupe_body body =
   if not exn_dedupe then body
