@@ -222616,6 +222616,1268 @@ L_D:
     return 42
 |} in
      panb1_count t "sa_std_tls_client_start_tls:" = 1 && panb1_count t "cmp qword ptr [rbp+24], 2147483647" = 1 && panb1_count t "mov eax, 55" = 1);
+  (* of1 (96457): sa_std_tls shaped 15 names guard
+     (hello_ja3/ja3_string/ja4; buffer data/len/free +
+     supported already three-end consistent, shrunk);
+     interp host len 255 cap + profile len 1MiB cap +
+     port/fd full-64 domain + json/hello handle i63
+     (bit63/plus32 alias 6 shapes), emit_c mirrors 11
+     names (was weak stub): connect/start guard-then -5,
+     bad fd -22, profile empty-or-JSON-object shape,
+     read/write clear slot -22, close 0 only for handle
+     0, json clear slot -22, hello -22 slot untouched.
+     Probe 204 shapes match31/fork173/silent173 ->
+     match204/fork0/silent0.  Live handshake/session
+     and deeper profile-descriptor faults are residual. *)
+  try4_all "of1 conn_len_bit63plus9"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    t = add h63, 9
+    st = call @sa_std_tls_shaped_connect(&LOOP, t, 9, &PROF, 19, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 conn_prof_len_plus32"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_shaped_connect(&LOOP, 9, 9, &PROF, 4294967315, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 start_fd_stdout"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_shaped_start_tls(1, &LOOP, 9, &PROF, 19, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 sr_cross_cfg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_shaped_read(h, buf, 5, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_server_name(h, &DATA, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 sw_bad_bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_shaped_write(h63, buf, 5, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 sclose_cross_buf"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_status_json(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chkne(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_shaped_close(h2)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_tls_server_buffer_len(h2)
+    c = call @chk(v, 88)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 neg_cross_buf"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_server_status_json(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chkne(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_shaped_negotiated_json(h2, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_tls_server_buffer_len(h2)
+    c = call @chk(v, 88)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 peer_bad_bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_shaped_peer_cert_chain_json(h63, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 blob_cross_cfg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tls_shaped_session_blob(h, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "of1 ja3_preset"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    store slot+0, n1 as i64
+    st = call @sa_std_tls_shaped_hello_ja3(424242, buf, 64, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "of1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const BADIP = utf8:"256.256.256.256"
+@const DATA = utf8:"hello"
+@const PROF = utf8:"{\"preset\":\"chrome\"}"
+@const PROFBAD = utf8:"not json"
+@const EC_CERT = utf8:"-----BEGIN CERTIFICATE-----\nMIIBfjCCASOgAwIBAgIUT4Ku5UxUX+1evlGMkivJGIdlaqIwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxNjE3NDYxOFoXDTI2MTIxODE3\nNDYxOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAECEYDa33SbHdtQUID+XyFe7WpvwoHRdQftUlliCO3srElEPXMz9NSgrR0\nO8xRmf6AGbdfQiNBKAM0DHJULJDSk6NTMFEwHQYDVR0OBBYEFFvCOVd4z+PNZkHf\nvc0KH2SbeAC0MB8GA1UdIwQYMBaAFFvCOVd4z+PNZkHfvc0KH2SbeAC0MA8GA1Ud\nEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhALHqvwZJJSyF/KaaYFLk0ukz\nACpjjvVZedNjgTqMuT9MAiEA6BHqU3eApXz7VApUNa8oGIItzEYsJay1NLJ8aO/F\n4Es=\n-----END CERTIFICATE-----\n"
+@const EC_KEY = utf8:"-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUWiqoocTeBqfrZ7W\ni1rRVvhXMupS1KpcIb4RN2fX7vihRANCAAQIRgNrfdJsd21BQgP5fIV7tam/CgdF\n1B+1SWWII7eysSUQ9czP01KCtHQ7zFGZ/oAZt19CI0EoAzQMclQskNKT\n-----END PRIVATE KEY-----\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tls_shaped_connect(p: ptr, l: u64, port: i64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_start_tls(fd: i64, p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_read(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_write(h: u64, p: ptr, l: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_close(h: u64) -> i32
+@extern sa_std_tls_shaped_negotiated_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_peer_cert_chain_json(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_session_blob(h: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja3_string(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_hello_ja4(h: u64, p: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_tls_shaped_buffer_data(h: u64) -> ptr
+@extern sa_std_tls_shaped_buffer_len(h: u64) -> u64
+@extern sa_std_tls_shaped_buffer_free(h: u64) -> i32
+@extern sa_std_tls_shaped_supported(out: ptr) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_ctx_create_memory(p: ptr, l: u64, q: ptr, m: u64, out: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_shaped_start_tls(1, &LOOP, 9, &PROF, 19, slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|} in
+     panb1_count t "sa_std_tls_shaped_start_tls:" = 1 && panb1_count t "cmp qword ptr [rbp+24], 2147483647" = 1 && panb1_count t "mov eax, 55" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
