@@ -31520,8 +31520,10 @@ let rt_tbig =
   | Some "1" -> true
   | _ -> false
 
-(* Runtime [__i64] rename (js67 audit, A/B default off;
-   SA_JS_RT_I64=1 enables): [__i64] is runtime-internal --
+(* Runtime [__i64] rename (js67 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 default/i64; SA_JS_RT_I64=0
+   disables): [__i64] is runtime-internal --
    every one of its 179 code-region sites on the js66
    connect (3,600,852 B) is in the retained runtime, the
    body emitter only ever emits [__i64bits], never [__i64]
@@ -31548,8 +31550,8 @@ let rt_tbig =
    could look [__i64] up by name. *)
 let rt_i64 =
   match Sys.getenv_opt "SA_JS_RT_I64" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Exact-shape [function $L<k>(ptr){return EXPR;}] ->
    [const $L<k>=ptr=>EXPR;] on stripped runtime text
