@@ -38045,6 +38045,146 @@ let test_build_obj_stdin () =
   end
 
 
+
+let test_build_obj_stdin_framed () =
+  let main_exe =
+    Filename.concat (Filename.dirname Sys.argv.(0))
+      (Filename.concat ".." (Filename.concat "bin" "main.exe"))
+  in
+  if not (Sys.file_exists main_exe) then
+    report "build-obj-stdin framed cli" false "main.exe not found"
+  else begin
+    let dir =
+      let b = Filename.temp_file "objframed" "" in
+      (try Sys.remove b with _ -> ());
+      Unix.mkdir b 0o755;
+      b
+    in
+    let units =
+      [ ("a.sa",
+         "@helper(x: i64) -> i64:\nL_E:\n    r = add x, 2\n    !x\n    return r\n");
+        ("b.sa",
+         "@export helper(x: i64) -> i64\n@main() -> i64:\nL_E:\n    r = call @helper(40)\n    return r\n");
+        ("c.sa",
+         "@f(x: i64) -> i64:\nL_E:\n    r = mul x, 3\n    !x\n    return r\n") ]
+    in
+    let frame (name, src) =
+      Printf.sprintf "SAUNIT1 %d %d\n%s%s" (String.length name)
+        (String.length src) name src
+    in
+    let write path content =
+      let oc = open_out_bin path in
+      output_string oc content; close_out oc
+    in
+    let read path =
+      try
+        let ic = open_in_bin path in
+        let b = really_input_string ic (in_channel_length ic) in
+        close_in ic; Some b
+      with _ -> None
+    in
+    let frames_path = Filename.concat dir "frames.bin" in
+    write frames_path (String.concat "" (List.map frame units));
+    let out_dir = Filename.concat dir "out" in
+    Unix.mkdir out_dir 0o755;
+    let c1 =
+      Sys.command
+        (Printf.sprintf "%s build-obj-stdin --framed --out-dir %s < %s"
+           (Filename.quote main_exe) (Filename.quote out_dir)
+           (Filename.quote frames_path))
+    in
+    let stdout_path = Filename.concat dir "stdout.bin" in
+    let c2 =
+      Sys.command
+        (Printf.sprintf "%s build-obj-stdin --framed -o - < %s > %s"
+           (Filename.quote main_exe) (Filename.quote frames_path)
+           (Filename.quote stdout_path))
+    in
+    (* Parse SAOBJ1 stream back into (name, bytes) pairs. *)
+    let parse_objs data =
+      let rec go pos acc =
+        if pos >= String.length data then List.rev acc
+        else
+          let nl = String.index_from data pos '\n' in
+          let header = String.sub data pos (nl - pos) in
+          (match String.split_on_char ' ' header with
+           | [ "SAOBJ1"; nls; ols; _fb ] ->
+               let name_len = int_of_string nls in
+               let obj_len = int_of_string ols in
+               let name = String.sub data (nl + 1) name_len in
+               let obj =
+                 String.sub data (nl + 1 + name_len) obj_len
+               in
+               go (nl + 1 + name_len + obj_len) ((name, obj) :: acc)
+           | _ -> failwith ("bad SAOBJ1 header: " ^ header))
+      in
+      go 0 []
+    in
+    let stdout_objs =
+      match read stdout_path with
+      | Some data -> (try parse_objs data with _ -> [])
+      | None -> []
+    in
+    (* Equivalence gate: every framed .o (file and stdout modes)
+       is byte-identical to the single-unit build-obj-stdin .o. *)
+    let equiv =
+      List.for_all
+        (fun (name, src) ->
+           let sa = Filename.concat dir name in
+           write sa src;
+           let single_o = Filename.concat dir (name ^ ".single.o") in
+           let c =
+             Sys.command
+               (Printf.sprintf "%s build-obj-stdin --name %s -o %s < %s"
+                  (Filename.quote main_exe) (Filename.quote name)
+                  (Filename.quote single_o) (Filename.quote sa))
+           in
+           let framed_o =
+             Filename.concat out_dir
+               (String.sub name 0 (String.length name - 3) ^ ".o")
+           in
+           c = 0
+           && read framed_o = read single_o
+           && List.assoc_opt name stdout_objs = read single_o)
+        units
+    in
+    report "build-obj-stdin framed equals single-unit (file+stdout)"
+      (c1 = 0 && c2 = 0 && equiv
+       && List.length stdout_objs = List.length units)
+      (Printf.sprintf "rc file=%d stdout=%d objs=%d" c1 c2
+         (List.length stdout_objs));
+    (* Bad second unit: first stays published, bad publishes
+       nothing, run fails. *)
+    let bad_frames = Filename.concat dir "bad.bin" in
+    write bad_frames
+      (frame (List.hd units) ^ frame ("bad.sa", "not sa\n"));
+    let out2 = Filename.concat dir "out2" in
+    Unix.mkdir out2 0o755;
+    let c3 =
+      Sys.command
+        (Printf.sprintf "%s build-obj-stdin --framed --out-dir %s < %s 2>/dev/null"
+           (Filename.quote main_exe) (Filename.quote out2)
+           (Filename.quote bad_frames))
+    in
+    report "build-obj-stdin framed bad unit publishes nothing"
+      (c3 <> 0
+       && Sys.file_exists (Filename.concat out2 "a.o")
+       && not (Sys.file_exists (Filename.concat out2 "bad.o")))
+      (Printf.sprintf "rc bad=%d" c3);
+    (* Traversal name rejected. *)
+    let trav_frames = Filename.concat dir "trav.bin" in
+    write trav_frames (frame ("../evil.sa", ""));
+    let c4 =
+      Sys.command
+        (Printf.sprintf "%s build-obj-stdin --framed --out-dir %s < %s 2>/dev/null"
+           (Filename.quote main_exe) (Filename.quote out2)
+           (Filename.quote trav_frames))
+    in
+    report "build-obj-stdin framed rejects traversal name"
+      (c4 <> 0 && not (Sys.file_exists (Filename.concat dir "evil.o")))
+      (Printf.sprintf "rc trav=%d" c4)
+  end
+
 let () =
   run_sharded test_hark_density;
   run_sharded test_tui_pty;
@@ -38131,6 +38271,7 @@ let () =
   run_sharded test_sigpipe_asm;
   run_sharded test_object_mode;
   run_sharded test_build_obj_stdin;
+  run_sharded test_build_obj_stdin_framed;
   run_sharded test_gc_modify_inline;
   run_sharded test_gc_alloc_st_inline;
   run_sharded test_obj_parse;
