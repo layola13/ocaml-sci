@@ -4771,7 +4771,12 @@ type family_span = {
    families (bounded increment: core/probe/string,
    72761B in 174 pieces; segment87 (98838) adds the
    shared fs/proc/net/http/term literal, 190818B in
-   539 pieces, the bounded bound relaxed by one cut)
+   539 pieces, the bounded bound relaxed by one cut;
+   segment90 (99112) adds the http medium combo --
+   http_client 87209B/126 pieces, http_server
+   49970B/74, shared_json 11642B/18 -- after shared
+   rose to a family at segment89 and left no
+   standalone group)
    without extending the
    segment83 family registration to them: a piece
    group declares no defined names, verdict class or
@@ -5826,11 +5831,20 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
-  (* segment89: no standalone piece group remains
-     (shared was the last), so the [emit_pieces]
-     registrar is gone; [piece_groups86] stays empty
-     and the piece-group analysis path remains for
-     synthetic guards / future split literals *)
+  let emit_pieces (name : string) (pieces : string list) =
+    let (start, stop, spans, prefix) =
+      emit_pieces_record pieces
+    in
+    piece_groups86 :=
+      { pg_name = name; pg_start = start; pg_stop = stop;
+        pg_pieces = spans; pg_ws_prefix = prefix }
+      :: !piece_groups86
+  in
+  (* segment90 (99112): [emit_pieces] registrar back
+     for the http medium combo piece groups
+     (http_client/http_server/shared_json); segment89
+     had removed it when shared, the last standalone
+     group, rose to a family *)
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -16070,7 +16084,9 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
 static uint64_t sa_fs_next SA_UNUSED = 1000000;
 static SA_UNUSED uint64_t sa_fs_alloc(void) { return sa_fs_next++; }
 |};
-  if probe_present || json_present || http_client_present then emit {|/* Shared JSON document parser: a faithful mirror of the
+  if probe_present || json_present || http_client_present then
+    emit_pieces "shared_json"
+    [ {|/* Shared JSON document parser: a faithful mirror of the
    interpreter json_parse_document (kind tags 0 null/1 bool/2 i64/
    3 f64/5 string/6 array/7 object, duplicate keys replace in
    place keeping first position, depth > 128 rejects, i64
@@ -16092,18 +16108,21 @@ typedef struct sa_cx_jval {
   uint64_t *jo_key_lens;
   struct sa_cx_jval **jo_vals;
   uint64_t jo_n;
-} sa_cx_jval;
+} sa_cx_jval;|};
+    {|
 typedef struct {
   const unsigned char *s;
   uint64_t n;
   uint64_t i;
   int failed;
-} sa_cx_jparse;
+} sa_cx_jparse;|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_jnew(int jk) {
   sa_cx_jval *v = calloc(1, sizeof(sa_cx_jval));
   v->jk = jk;
   return v;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_jfree(sa_cx_jval *v) {
   if (!v) return;
   free(v->js);
@@ -16117,22 +16136,26 @@ static SA_UNUSED void sa_cx_jfree(sa_cx_jval *v) {
   free(v->jo_key_lens);
   free(v->jo_vals);
   free(v);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_jpeek(sa_cx_jparse *p) {
   return p->i < p->n ? p->s[p->i] : -1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_jskip_ws(sa_cx_jparse *p) {
   while (p->i < p->n &&
          (p->s[p->i] == ' ' || p->s[p->i] == '\t' ||
           p->s[p->i] == '\n' || p->s[p->i] == '\r'))
     p->i++;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_jhexval(int ch) {
   if (ch >= 48 && ch <= 57) return ch - 48;
   if (ch >= 97 && ch <= 102) return ch - 87;
   if (ch >= 65 && ch <= 70) return ch - 55;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_jread_hex4(sa_cx_jparse *p) {
   if (p->i + 4 > p->n) return -1;
   int v = 0;
@@ -16143,20 +16166,23 @@ static SA_UNUSED int sa_cx_jread_hex4(sa_cx_jparse *p) {
   }
   p->i += 4;
   return v;
-}
+}|};
+    {|
 /* growable byte buffer for decoded strings */
 typedef struct {
   char *buf;
   uint64_t len;
   uint64_t cap;
-} sa_cx_jbuf;
+} sa_cx_jbuf;|};
+    {|
 static SA_UNUSED void sa_cx_jbuf_put(sa_cx_jbuf *b, int ch) {
   if (b->len == b->cap) {
     b->cap = b->cap ? b->cap * 2 : 32;
     b->buf = realloc(b->buf, (size_t)b->cap);
   }
   b->buf[b->len++] = (char)ch;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_jbuf_utf8(sa_cx_jbuf *b, int cp) {
   if (cp < 128) {
     sa_cx_jbuf_put(b, cp);
@@ -16173,7 +16199,8 @@ static SA_UNUSED void sa_cx_jbuf_utf8(sa_cx_jbuf *b, int cp) {
     sa_cx_jbuf_put(b, 128 | ((cp >> 6) & 63));
     sa_cx_jbuf_put(b, 128 | (cp & 63));
   }
-}
+}|};
+    {|
 /* returns malloc'd decoded string (len via out_len) or 0 on failure;
    mirrors parse_string incl. the shared failed flag: once failed,
    later strings fail too (the document parse aborts anyway) */
@@ -16231,9 +16258,11 @@ static SA_UNUSED char *sa_cx_jparse_string(sa_cx_jparse *p,
   if (!b.buf) b.buf = malloc(1);
   *out_len = b.len;
   return b.buf;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_jparse_value(sa_cx_jparse *p,
-                                                int depth);
+                                                int depth);|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_jfinish_number(sa_cx_jparse *p,
                                                   uint64_t start,
                                                   int is_float) {
@@ -16282,7 +16311,8 @@ static SA_UNUSED sa_cx_jval *sa_cx_jfinish_number(sa_cx_jparse *p,
   }
   free(txt);
   return v;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_jparse_number(sa_cx_jparse *p) {
   uint64_t start = p->i;
   if (sa_cx_jpeek(p) == 45) p->i++;
@@ -16313,7 +16343,8 @@ static SA_UNUSED sa_cx_jval *sa_cx_jparse_number(sa_cx_jparse *p) {
       p->i++;
   }
   return sa_cx_jfinish_number(p, start, is_float);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_jparse_value(sa_cx_jparse *p,
                                                 int depth) {
   if (depth > 128) return 0;
@@ -16421,7 +16452,8 @@ static SA_UNUSED sa_cx_jval *sa_cx_jparse_value(sa_cx_jparse *p,
   if (c == '-' || (c >= '0' && c <= '9'))
     return sa_cx_jparse_number(p);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_jparse_document(const unsigned char *s,
                                                    uint64_t n) {
   sa_cx_jparse p;
@@ -16431,7 +16463,8 @@ static SA_UNUSED sa_cx_jval *sa_cx_jparse_document(const unsigned char *s,
   sa_cx_jskip_ws(&p);
   if (p.i != n) { sa_cx_jfree(v); return 0; }
   return v;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_jassoc(sa_cx_jval *obj,
                                           const char *key) {
   uint64_t klen = 0;
@@ -16442,7 +16475,7 @@ static SA_UNUSED sa_cx_jval *sa_cx_jassoc(sa_cx_jval *obj,
       return obj->jo_vals[i];
   return 0;
 }
-|};
+|} ];
   if probe_present then emit_family_pieces probe_decl
     [ {|/* D-class whole-family core helpers (muse 60582, no split): constant
    producers, packed/unpacked settings and the buffer data/len/free
@@ -41666,7 +41699,8 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
   return 0;
 }
 |};
-  if http_server_present then emit {|/* http_server whole-family core helpers (IO backbone):
+  if http_server_present then emit_pieces "http_server"
+    [ {|/* http_server whole-family core helpers (IO backbone):
    the 54 sa_http_server_* names mirrored from
    lib/interp.ml.  Server/req/resp/websocket handles come
    from the shared next_handle counter (base 100000) with
@@ -41693,7 +41727,8 @@ typedef struct sa_cx_hs_hdr {
   uint64_t nlen;
   char *val;
   uint64_t vlen;
-} sa_cx_hs_hdr;
+} sa_cx_hs_hdr;|};
+    {|
 typedef struct sa_cx_hs_server {
   uint64_t h;
   int fd;
@@ -41701,9 +41736,12 @@ typedef struct sa_cx_hs_server {
   int64_t max_body;
   int stopped;
   int dead;
-} sa_cx_hs_server;
-static sa_cx_hs_server *sa_cx_hs_servers SA_UNUSED;
-static uint64_t sa_cx_hs_servers_n SA_UNUSED;
+} sa_cx_hs_server;|};
+    {|
+static sa_cx_hs_server *sa_cx_hs_servers SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hs_servers_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hs_req {
   uint64_t h;
   int fd;
@@ -41718,9 +41756,12 @@ typedef struct sa_cx_hs_req {
   sa_cx_hs_hdr *hdrs;
   uint64_t hdrs_n;
   int dead;
-} sa_cx_hs_req;
-static sa_cx_hs_req *sa_cx_hs_reqs SA_UNUSED;
-static uint64_t sa_cx_hs_reqs_n SA_UNUSED;
+} sa_cx_hs_req;|};
+    {|
+static sa_cx_hs_req *sa_cx_hs_reqs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hs_reqs_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hs_resp {
   uint64_t h;
   int fd;
@@ -41737,9 +41778,12 @@ typedef struct sa_cx_hs_resp {
   sa_cx_hs_hdr *hdrs;
   uint64_t hdrs_n;
   int dead;
-} sa_cx_hs_resp;
-static sa_cx_hs_resp *sa_cx_hs_resps SA_UNUSED;
-static uint64_t sa_cx_hs_resps_n SA_UNUSED;
+} sa_cx_hs_resp;|};
+    {|
+static sa_cx_hs_resp *sa_cx_hs_resps SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hs_resps_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hs_ws {
   uint64_t h;
   int fd;
@@ -41748,10 +41792,14 @@ typedef struct sa_cx_hs_ws {
   uint64_t buf_cap;
   int closed;
   int dead;
-} sa_cx_hs_ws;
-static sa_cx_hs_ws *sa_cx_hs_wss SA_UNUSED;
-static uint64_t sa_cx_hs_wss_n SA_UNUSED;
-typedef uint64_t (*sa_cx_hs_handler)(uint64_t, uint64_t);
+} sa_cx_hs_ws;|};
+    {|
+static sa_cx_hs_ws *sa_cx_hs_wss SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hs_wss_n SA_UNUSED;|};
+    {|
+typedef uint64_t (*sa_cx_hs_handler)(uint64_t, uint64_t);|};
+    {|
 static SA_UNUSED char *sa_cx_hs_dup(const void *p, int64_t len) {
   if (len > SA_CX_DATA_MAX) sa_panic(101);
   /* interpreter bytes_of_ptr: len <= 0 is empty; a null
@@ -41765,7 +41813,8 @@ static SA_UNUSED char *sa_cx_hs_dup(const void *p, int64_t len) {
   }
   s[n] = 0;
   return s;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hs_buf_put(char **buf, uint64_t *len,
                                        uint64_t *cap,
                                        const void *p, uint64_t n) {
@@ -41778,7 +41827,8 @@ static SA_UNUSED void sa_cx_hs_buf_put(char **buf, uint64_t *len,
   if (n) memcpy(*buf + *len, p, (size_t)n);
   *len += n;
   (*buf)[*len] = 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hs_server *sa_cx_hs_server_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -41788,7 +41838,8 @@ static SA_UNUSED sa_cx_hs_server *sa_cx_hs_server_find(int64_t h) {
         && !sa_cx_hs_servers[i].dead)
       return &sa_cx_hs_servers[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hs_req *sa_cx_hs_req_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -41798,7 +41849,8 @@ static SA_UNUSED sa_cx_hs_req *sa_cx_hs_req_find(int64_t h) {
         && !sa_cx_hs_reqs[i].dead)
       return &sa_cx_hs_reqs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hs_resp *sa_cx_hs_resp_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -41808,7 +41860,8 @@ static SA_UNUSED sa_cx_hs_resp *sa_cx_hs_resp_find(int64_t h) {
         && !sa_cx_hs_resps[i].dead)
       return &sa_cx_hs_resps[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hs_ws *sa_cx_hs_ws_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -41818,7 +41871,8 @@ static SA_UNUSED sa_cx_hs_ws *sa_cx_hs_ws_find(int64_t h) {
         && !sa_cx_hs_wss[i].dead)
       return &sa_cx_hs_wss[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hs_send_all(int fd, const void *p,
                                        uint64_t len) {
 #if defined(_WIN32)
@@ -41834,7 +41888,8 @@ static SA_UNUSED int sa_cx_hs_send_all(int fd, const void *p,
   }
   return 1;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED long sa_cx_hs_recv(int fd, void *p, uint64_t cap) {
 #if defined(_WIN32)
   (void)fd; (void)p; (void)cap;
@@ -41842,7 +41897,8 @@ static SA_UNUSED long sa_cx_hs_recv(int fd, void *p, uint64_t cap) {
 #else
   return (long)recv(fd, p, (size_t)cap, 0);
 #endif
-}
+}|};
+    {|
 static SA_UNUSED const char *sa_cx_hs_reason(int64_t status) {
   switch (status) {
     case 200: return "OK";
@@ -41856,7 +41912,8 @@ static SA_UNUSED const char *sa_cx_hs_reason(int64_t status) {
     case 500: return "Internal Server Error";
     default: return "";
   }
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_hs_find_sub(const char *s, uint64_t n,
                                            const char *sub,
                                            uint64_t start) {
@@ -41867,7 +41924,8 @@ static SA_UNUSED int64_t sa_cx_hs_find_sub(const char *s, uint64_t n,
   for (i = start; i + m <= n; i++)
     if (memcmp(s + i, sub, (size_t)m) == 0) return (int64_t)i;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hs_trim(const char *s, uint64_t n,
                                     uint64_t *lo, uint64_t *hi) {
   uint64_t a = 0, b = n;
@@ -41875,7 +41933,8 @@ static SA_UNUSED void sa_cx_hs_trim(const char *s, uint64_t n,
   while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
   *lo = a;
   *hi = b;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hs_eq_fold(const char *a, uint64_t an,
                                       const char *b, uint64_t bn) {
   uint64_t i;
@@ -41887,7 +41946,8 @@ static SA_UNUSED int sa_cx_hs_eq_fold(const char *a, uint64_t an,
     if (ca != cb) return 0;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED const sa_cx_hs_hdr *sa_cx_hs_lookup(
     const sa_cx_hs_hdr *hdrs, uint64_t n, const char *key,
     uint64_t klen) {
@@ -41896,7 +41956,8 @@ static SA_UNUSED const sa_cx_hs_hdr *sa_cx_hs_lookup(
     if (sa_cx_hs_eq_fold(hdrs[i].name, hdrs[i].nlen, key, klen))
       return &hdrs[i];
   return 0;
-}
+}|};
+    {|
 /* interpreter int_of_string on a trimmed token: optional
    sign, 0x/0o/0b prefixes, underscores between digits;
    failure or overflow reports not-ok */
@@ -41947,7 +42008,8 @@ static SA_UNUSED int sa_cx_hs_ocaml_int(const char *s, uint64_t n,
   if (neg && v > 4611686018427387904ULL) return 0;
   *out = neg ? -(int64_t)v : (int64_t)v;
   return 1;
-}
+}|};
+    {|
 /* interpreter http_chunked_decode; on success returns a
    malloc'd body, on failure 0 */
 static SA_UNUSED char *sa_cx_hs_chunked_decode(const char *s,
@@ -41984,7 +42046,8 @@ static SA_UNUSED char *sa_cx_hs_chunked_decode(const char *s,
   if (!buf) buf = sa_cx_hs_dup("", 0);
   *out_len = len;
   return buf;
-}
+}|};
+    {|
 /* interpreter http_read_body over the already-read head
    bytes plus recv until complete */
 static SA_UNUSED char *sa_cx_hs_read_body(int fd, char **acc,
@@ -42015,7 +42078,8 @@ static SA_UNUSED char *sa_cx_hs_read_body(int fd, char **acc,
                        (uint64_t)got);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hs_hdrs_free(sa_cx_hs_hdr *hdrs,
                                          uint64_t n) {
   uint64_t i;
@@ -42024,7 +42088,8 @@ static SA_UNUSED void sa_cx_hs_hdrs_free(sa_cx_hs_hdr *hdrs,
     free(hdrs[i].val);
   }
   free(hdrs);
-}
+}|};
+    {|
 /* accept-side request parse shared by accept/serve_threaded:
    fills a fresh req entry (handle not yet allocated) or
    returns 0 on EOF/parse failure, leaking fd like the
@@ -42158,7 +42223,8 @@ static SA_UNUSED int sa_cx_hs_parse_req(int fd, sa_cx_hs_req *r) {
     return 0;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_hs_req_add(sa_cx_hs_req *r) {
   uint64_t h = sa_nh_alloc();
   sa_cx_hs_reqs = realloc(sa_cx_hs_reqs,
@@ -42169,7 +42235,8 @@ static SA_UNUSED uint64_t sa_cx_hs_req_add(sa_cx_hs_req *r) {
   sa_cx_hs_reqs[sa_cx_hs_reqs_n] = *r;
   sa_cx_hs_reqs_n++;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_new(void *out, int v2) {
   uint64_t h;
   sa_cx_hs_server *e;
@@ -42188,7 +42255,8 @@ static SA_UNUSED int32_t sa_cx_hs_new(void *out, int v2) {
   sa_cx_hs_servers_n++;
   if (out) sa_cx_slot64(out, h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_start(int64_t h, void *hp,
                                         int64_t hlen, int64_t port,
                                         int v2) {
@@ -42244,7 +42312,8 @@ static SA_UNUSED int32_t sa_cx_hs_start(int64_t h, void *hp,
     return 0;
   }
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_accept(int64_t h, int64_t timeout,
                                          void *out, int v2,
                                          int try_ready) {
@@ -42292,7 +42361,8 @@ static SA_UNUSED int32_t sa_cx_hs_accept(int64_t h, int64_t timeout,
     return 0;
   }
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_req_text(int64_t h, void *out,
                                            void *outl, int which) {
   sa_cx_hs_req *r = sa_cx_hs_req_find(h);
@@ -42305,7 +42375,8 @@ static SA_UNUSED int32_t sa_cx_hs_req_text(int64_t h, void *out,
   if (out) sa_cx_slotptr(out, sa_cx_fs_intern(s, n));
   if (outl) sa_cx_slot64(outl, n);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_req_target(int64_t h, void *out,
                                              void *outl,
                                              int query) {
@@ -42334,7 +42405,8 @@ static SA_UNUSED int32_t sa_cx_hs_req_target(int64_t h, void *out,
   sa_cx_slotptr(out, sa_cx_fs_intern(s, n));
   sa_cx_slot64(outl, n);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_req_header(int64_t h, void *kp,
                                              int64_t klen,
                                              void *out,
@@ -42351,7 +42423,8 @@ static SA_UNUSED int32_t sa_cx_hs_req_header(int64_t h, void *kp,
   if (out) sa_cx_slotptr(out, sa_cx_fs_intern(e->val, e->vlen));
   if (outl) sa_cx_slot64(outl, e->vlen);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_req_peer(int64_t h, void *buf,
                                            int64_t cap, void *outl,
                                            void *outp) {
@@ -42389,14 +42462,16 @@ static SA_UNUSED int32_t sa_cx_hs_req_peer(int64_t h, void *buf,
     }
   }
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_req_free(int64_t h, int v2) {
   sa_cx_hs_req *r = sa_cx_hs_req_find(h);
   if (!r) return v2 ? 5 : 2;
   /* entry removed, fd deliberately not closed */
   r->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_resp_new(int64_t h, int64_t status,
                                            void *out, int v2,
                                            int chunked) {
@@ -42421,7 +42496,8 @@ static SA_UNUSED int32_t sa_cx_hs_resp_new(int64_t h, int64_t status,
   sa_cx_hs_resps_n++;
   if (out) sa_cx_slot64(out, rh);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_resp_add_header(
     int64_t h, void *np, int64_t nlen, void *vp, int64_t vlen) {
   int64_t nl = sa_cx_fs_i63(nlen);
@@ -42480,7 +42556,8 @@ static SA_UNUSED int32_t sa_cx_hs_resp_add_header(
   r->hdrs[r->hdrs_n].vlen = vl > 0 ? (uint64_t)vl : 0;
   r->hdrs_n++;
   return 0;
-}
+}|};
+    {|
 /* response head: status line, content-type, added headers,
    caller extra line, Connection: close */
 static SA_UNUSED int sa_cx_hs_send_head(sa_cx_hs_resp *r,
@@ -42513,7 +42590,8 @@ static SA_UNUSED int sa_cx_hs_send_head(sa_cx_hs_resp *r,
   ok = sa_cx_hs_send_all(r->fd, head, len);
   free(head);
   return ok;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hs_close_fd(int fd) {
 #if !defined(_WIN32)
   shutdown(fd, SHUT_RDWR);
@@ -42521,7 +42599,8 @@ static SA_UNUSED void sa_cx_hs_close_fd(int fd) {
 #else
   (void)fd;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_resp_send_head(int64_t h,
                                                  int64_t clen) {
   sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
@@ -42535,7 +42614,8 @@ static SA_UNUSED int32_t sa_cx_hs_resp_send_head(int64_t h,
   r->ended = 1;
   sa_cx_hs_close_fd(r->fd);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_resp_set_ct(int64_t h, void *vp,
                                               int64_t vlen) {
   int64_t vl = sa_cx_fs_i63(vlen);
@@ -42546,7 +42626,8 @@ static SA_UNUSED int32_t sa_cx_hs_resp_set_ct(int64_t h, void *vp,
   r->ct_len = vl > 0 ? (uint64_t)vl : 0;
   r->has_ct = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_stream_write(int64_t h, void *bp,
                                                int64_t blen,
                                                int v2) {
@@ -42569,7 +42650,8 @@ static SA_UNUSED int32_t sa_cx_hs_stream_write(int64_t h, void *bp,
     }
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hs_flush_head(sa_cx_hs_resp *r) {
   if (r->sent) return 1;
   if (!sa_cx_hs_send_head(
@@ -42578,7 +42660,8 @@ static SA_UNUSED int sa_cx_hs_flush_head(sa_cx_hs_resp *r) {
     return 0;
   r->sent = 1;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hs_send_chunk(sa_cx_hs_resp *r) {
   /* one send for the whole chunk, like the interpreter
      single send_all of the assembled chunk string */
@@ -42601,7 +42684,8 @@ static SA_UNUSED int sa_cx_hs_send_chunk(sa_cx_hs_resp *r) {
   r->buf_len = 0;
   if (r->buf) r->buf[0] = 0;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_stream_flush(int64_t h, int v2) {
   sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
   if (!r) return v2 ? 5 : 2;
@@ -42609,7 +42693,8 @@ static SA_UNUSED int32_t sa_cx_hs_stream_flush(int64_t h, int v2) {
   if (!sa_cx_hs_flush_head(r)) return 2;
   if (r->chunked && !sa_cx_hs_send_chunk(r)) return 2;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_stream_end(int64_t h, int v2) {
   sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
   if (!r) return v2 ? 5 : 2;
@@ -42636,7 +42721,8 @@ static SA_UNUSED int32_t sa_cx_hs_stream_end(int64_t h, int v2) {
   r->ended = 1;
   sa_cx_hs_close_fd(r->fd);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_resp_send(int64_t h, void *bp,
                                             int64_t blen, int v2) {
   int64_t bl = sa_cx_fs_i63(blen);
@@ -42657,7 +42743,8 @@ static SA_UNUSED int32_t sa_cx_hs_resp_send(int64_t h, void *bp,
   r->ended = 1;
   sa_cx_hs_close_fd(r->fd);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_resp_send_file(
     int64_t h, int64_t file_fd, int64_t offset, int64_t count,
     void *out) {
@@ -42693,17 +42780,21 @@ static SA_UNUSED int32_t sa_cx_hs_resp_send_file(
   r->ended = 1;
   sa_cx_hs_close_fd(r->fd);
   return sent != count ? 6 : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_resp_free(int64_t h, int v2) {
   sa_cx_hs_resp *r = sa_cx_hs_resp_find(h);
   if (!r) return v2 ? 5 : 2;
   r->dead = 1;
   return 0;
-}
-static SA_UNUSED int64_t sa_cx_hs_hist(void) { return 0; }
+}|};
+    {|
+static SA_UNUSED int64_t sa_cx_hs_hist(void) { return 0; }|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_hist_reset(int64_t h) {
   return sa_cx_hs_server_find(h) ? 0 : 5;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_server_free(int64_t h, int v2) {
   sa_cx_hs_server *srv = sa_cx_hs_server_find(h);
   if (!srv) return v2 ? 5 : 2;
@@ -42712,7 +42803,8 @@ static SA_UNUSED int32_t sa_cx_hs_server_free(int64_t h, int v2) {
   if (srv->has_fd) close(srv->fd);
 #endif
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_set_max_body(int64_t h,
                                                int64_t maxb) {
   sa_cx_hs_server *srv = sa_cx_hs_server_find(h);
@@ -42720,7 +42812,8 @@ static SA_UNUSED int32_t sa_cx_hs_set_max_body(int64_t h,
   if (maxb <= 0 || maxb > 1073741824LL) return 2;
   srv->max_body = maxb;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_stop_serving(int64_t h) {
   sa_cx_hs_server *srv = sa_cx_hs_server_find(h);
   if (!srv) return 2;
@@ -42729,7 +42822,8 @@ static SA_UNUSED int32_t sa_cx_hs_stop_serving(int64_t h) {
   if (srv->has_fd) shutdown(srv->fd, SHUT_RDWR);
 #endif
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_serve_threaded(
     int64_t h, uint64_t handler, uint64_t ctx,
     int64_t max_requests) {
@@ -42759,13 +42853,15 @@ static SA_UNUSED int32_t sa_cx_hs_serve_threaded(
   }
   return failed ? 2 : 0;
 #endif
-}
+}|};
+    {|
 /* SHA-1 for the websocket accept key (interpreter
    sha1_digest), self-contained */
 static SA_UNUSED unsigned int sa_cx_hs_rol32(unsigned int v,
                                             int n) {
   return (v << n) | (v >> (32 - n));
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hs_sha1(const unsigned char *data,
                                     uint64_t len,
                                     unsigned char out[20]) {
@@ -42831,7 +42927,8 @@ static SA_UNUSED void sa_cx_hs_sha1(const unsigned char *data,
         out[i * 4 + j] =
             (unsigned char)(hs[i] >> (8 * (3 - j)));
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hs_b64val(char ch) {
   if (ch >= 'A' && ch <= 'Z') return ch - 'A';
   if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
@@ -42839,7 +42936,8 @@ static SA_UNUSED int sa_cx_hs_b64val(char ch) {
   if (ch == '+') return 62;
   if (ch == '/') return 63;
   return -1;
-}
+}|};
+    {|
 /* interpreter base64_decode_exn length/validity shape */
 static SA_UNUSED int sa_cx_hs_b64_decoded_len(const char *s,
                                               uint64_t n) {
@@ -42859,7 +42957,8 @@ static SA_UNUSED int sa_cx_hs_b64_decoded_len(const char *s,
     if (s[i + 3] != '=') total += 1;
   }
   return total;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hs_b64_encode(const unsigned char *s,
                                           uint64_t n, char *out) {
   static const char table[] =
@@ -42878,7 +42977,8 @@ static SA_UNUSED void sa_cx_hs_b64_encode(const unsigned char *s,
     out[o++] = i + 2 < n ? table[b2 & 63] : '=';
   }
   out[o] = 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_ws_upgrade(int64_t h, void *out,
                                              int v2) {
   int32_t fail = v2 ? 5 : 2;
@@ -42967,7 +43067,8 @@ static SA_UNUSED int32_t sa_cx_hs_ws_upgrade(int64_t h, void *out,
     sa_cx_slot64(out, wh);
     return 0;
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hs_ws_write_frame(int fd, int opcode,
                                              const void *p,
                                              uint64_t plen) {
@@ -43001,7 +43102,8 @@ static SA_UNUSED int sa_cx_hs_ws_write_frame(int fd, int opcode,
     free(frame);
     return ok;
   }
-}
+}|};
+    {|
 /* read exactly n bytes from the ws buffer plus recv;
    returns malloc'd bytes or 0 on EOF/error */
 static SA_UNUSED char *sa_cx_hs_ws_read_exact(sa_cx_hs_ws *w,
@@ -43019,7 +43121,8 @@ static SA_UNUSED char *sa_cx_hs_ws_read_exact(sa_cx_hs_ws *w,
   w->buf_len -= n;
   if (w->buf) w->buf[w->buf_len] = 0;
   return out;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_ws_read(int64_t h, int64_t maxlen,
                                           void *outop, void *outp,
                                           void *outl, int v2) {
@@ -43172,7 +43275,8 @@ io_fail:
   w->closed = 1;
   free(frag);
   return 2;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_ws_write(int64_t h, int64_t opcode,
                                            void *bp, int64_t blen,
                                            void *out, int v2) {
@@ -43197,7 +43301,8 @@ static SA_UNUSED int32_t sa_cx_hs_ws_write(int64_t h, int64_t opcode,
   if (!ok) return v2 ? 6 : 2;
   if (v2) sa_cx_slot64(out, (uint64_t)plen);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_ws_poll(int64_t h,
                                           int64_t interests,
                                           int64_t timeout,
@@ -43246,7 +43351,8 @@ static SA_UNUSED int32_t sa_cx_hs_ws_poll(int64_t h,
     return 0;
   }
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_ws_close(int64_t h, int64_t code,
                                            void *rp, int64_t rlen) {
   int64_t rl = sa_cx_fs_i63(rlen);
@@ -43279,7 +43385,8 @@ static SA_UNUSED int32_t sa_cx_hs_ws_close(int64_t h, int64_t code,
   if (!ok) return 6;
   w->closed = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hs_ws_free(int64_t h, int v2) {
   sa_cx_hs_ws *w = sa_cx_hs_ws_find(h);
   if (!w) return v2 ? 5 : 2;
@@ -43289,8 +43396,9 @@ static SA_UNUSED int32_t sa_cx_hs_ws_free(int64_t h, int v2) {
 #endif
   return 0;
 }
-|};
-  if http_client_present then emit {|/* http_client whole-family core helpers (IO backbone last
+|} ];
+  if http_client_present then emit_pieces "http_client"
+    [ {|/* http_client whole-family core helpers (IO backbone last
    segment): the 62 sa_http_client_* / sa_http_websocket_* /
    sa_http_fetch_bytes names mirrored from lib/interp.ml.
    Client/req/resp/async/websocket/sse/reader handles come
@@ -43326,16 +43434,20 @@ typedef struct sa_cx_hc_hdr {
   uint64_t nlen;
   char *val;
   uint64_t vlen;
-} sa_cx_hc_hdr;
+} sa_cx_hc_hdr;|};
+    {|
 typedef struct sa_cx_hc_client {
   uint64_t h;
   char *proxy;
   uint64_t proxy_len;
   int has_proxy;
   int dead;
-} sa_cx_hc_client;
-static sa_cx_hc_client *sa_cx_hc_clients SA_UNUSED;
-static uint64_t sa_cx_hc_clients_n SA_UNUSED;
+} sa_cx_hc_client;|};
+    {|
+static sa_cx_hc_client *sa_cx_hc_clients SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hc_clients_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hc_req {
   uint64_t h;
   int64_t method;
@@ -43351,9 +43463,12 @@ typedef struct sa_cx_hc_req {
   int has_proxy;
   int64_t max_bytes;
   int dead;
-} sa_cx_hc_req;
-static sa_cx_hc_req *sa_cx_hc_reqs SA_UNUSED;
-static uint64_t sa_cx_hc_reqs_n SA_UNUSED;
+} sa_cx_hc_req;|};
+    {|
+static sa_cx_hc_req *sa_cx_hc_reqs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hc_reqs_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hc_resp {
   uint64_t h;
   int64_t status;
@@ -43362,17 +43477,23 @@ typedef struct sa_cx_hc_resp {
   sa_cx_hc_hdr *hdrs;
   uint64_t hdrs_n;
   int dead;
-} sa_cx_hc_resp;
-static sa_cx_hc_resp *sa_cx_hc_resps SA_UNUSED;
-static uint64_t sa_cx_hc_resps_n SA_UNUSED;
+} sa_cx_hc_resp;|};
+    {|
+static sa_cx_hc_resp *sa_cx_hc_resps SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hc_resps_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hc_op {
   uint64_t h;
   uint64_t resp_h;
   int has_resp;
   int dead;
-} sa_cx_hc_op;
-static sa_cx_hc_op *sa_cx_hc_ops SA_UNUSED;
-static uint64_t sa_cx_hc_ops_n SA_UNUSED;
+} sa_cx_hc_op;|};
+    {|
+static sa_cx_hc_op *sa_cx_hc_ops SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hc_ops_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hc_ws {
   uint64_t h;
   int fd;
@@ -43380,9 +43501,12 @@ typedef struct sa_cx_hc_ws {
   uint64_t buf_len;
   uint64_t buf_cap;
   int dead;
-} sa_cx_hc_ws;
-static sa_cx_hc_ws *sa_cx_hc_wss SA_UNUSED;
-static uint64_t sa_cx_hc_wss_n SA_UNUSED;
+} sa_cx_hc_ws;|};
+    {|
+static sa_cx_hc_ws *sa_cx_hc_wss SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hc_wss_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hc_sse {
   uint64_t h;
   int64_t status;
@@ -43391,18 +43515,24 @@ typedef struct sa_cx_hc_sse {
   uint64_t offset;
   int failed;
   int dead;
-} sa_cx_hc_sse;
-static sa_cx_hc_sse *sa_cx_hc_sses SA_UNUSED;
-static uint64_t sa_cx_hc_sses_n SA_UNUSED;
+} sa_cx_hc_sse;|};
+    {|
+static sa_cx_hc_sse *sa_cx_hc_sses SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hc_sses_n SA_UNUSED;|};
+    {|
 typedef struct sa_cx_hc_reader {
   uint64_t h;
   char *body;
   uint64_t body_len;
   int64_t pos;
   int dead;
-} sa_cx_hc_reader;
-static sa_cx_hc_reader *sa_cx_hc_readers SA_UNUSED;
-static uint64_t sa_cx_hc_readers_n SA_UNUSED;
+} sa_cx_hc_reader;|};
+    {|
+static sa_cx_hc_reader *sa_cx_hc_readers SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_hc_readers_n SA_UNUSED;|};
+    {|
 static SA_UNUSED char *sa_cx_hc_dup(const void *p, int64_t len) {
   if (len > SA_CX_DATA_MAX) sa_panic(101);
   uint64_t n = len > 0 ? (uint64_t)len : 0;
@@ -43413,7 +43543,8 @@ static SA_UNUSED char *sa_cx_hc_dup(const void *p, int64_t len) {
   }
   s[n] = 0;
   return s;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_buf_put(char **buf, uint64_t *len,
                                        uint64_t *cap,
                                        const void *p, uint64_t n) {
@@ -43426,17 +43557,20 @@ static SA_UNUSED void sa_cx_hc_buf_put(char **buf, uint64_t *len,
   if (n) memcpy(*buf + *len, p, (size_t)n);
   *len += n;
   (*buf)[*len] = 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_buf_puts(char **buf, uint64_t *len,
                                         uint64_t *cap,
                                         const char *s) {
   sa_cx_hc_buf_put(buf, len, cap, s, strlen(s));
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_eq(const char *a, uint64_t an,
                                  const char *b) {
   uint64_t bn = strlen(b);
   return an == bn && (an == 0 || memcmp(a, b, (size_t)an) == 0);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_eq_fold(const char *a, uint64_t an,
                                       const char *b) {
   uint64_t bn = strlen(b);
@@ -43448,7 +43582,8 @@ static SA_UNUSED int sa_cx_hc_eq_fold(const char *a, uint64_t an,
     if (c != b[i]) return 0;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_hc_find_sub(const char *s,
                                            uint64_t n,
                                            const char *needle,
@@ -43460,7 +43595,8 @@ static SA_UNUSED int64_t sa_cx_hc_find_sub(const char *s,
   for (i = start; i + nl <= n; i++)
     if (memcmp(s + i, needle, (size_t)nl) == 0) return (int64_t)i;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_trim(const char *s, uint64_t n,
                                     uint64_t *lo, uint64_t *hi) {
   uint64_t a = 0, b = n;
@@ -43468,7 +43604,8 @@ static SA_UNUSED void sa_cx_hc_trim(const char *s, uint64_t n,
   while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
   *lo = a;
   *hi = b;
-}
+}|};
+    {|
 /* interpreter int_of_string on a token: optional sign, decimal
    (0x/0o/0b prefixes accepted there too), full consumption */
 static SA_UNUSED int sa_cx_hc_parse_int(const char *s, uint64_t n,
@@ -43511,7 +43648,8 @@ static SA_UNUSED int sa_cx_hc_parse_int(const char *s, uint64_t n,
   if (!any) return 0;
   *out = neg ? -v : v;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_client *sa_cx_hc_client_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -43521,7 +43659,8 @@ static SA_UNUSED sa_cx_hc_client *sa_cx_hc_client_find(int64_t h) {
         && !sa_cx_hc_clients[i].dead)
       return &sa_cx_hc_clients[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_req *sa_cx_hc_req_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -43531,7 +43670,8 @@ static SA_UNUSED sa_cx_hc_req *sa_cx_hc_req_find(int64_t h) {
         && !sa_cx_hc_reqs[i].dead)
       return &sa_cx_hc_reqs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_resp *sa_cx_hc_resp_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -43541,7 +43681,8 @@ static SA_UNUSED sa_cx_hc_resp *sa_cx_hc_resp_find(int64_t h) {
         && !sa_cx_hc_resps[i].dead)
       return &sa_cx_hc_resps[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_op *sa_cx_hc_op_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -43551,7 +43692,8 @@ static SA_UNUSED sa_cx_hc_op *sa_cx_hc_op_find(int64_t h) {
         && !sa_cx_hc_ops[i].dead)
       return &sa_cx_hc_ops[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_ws *sa_cx_hc_ws_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -43561,7 +43703,8 @@ static SA_UNUSED sa_cx_hc_ws *sa_cx_hc_ws_find(int64_t h) {
         && !sa_cx_hc_wss[i].dead)
       return &sa_cx_hc_wss[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_sse *sa_cx_hc_sse_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -43571,7 +43714,8 @@ static SA_UNUSED sa_cx_hc_sse *sa_cx_hc_sse_find(int64_t h) {
         && !sa_cx_hc_sses[i].dead)
       return &sa_cx_hc_sses[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_reader *sa_cx_hc_reader_find(int64_t h) {
   uint64_t i;
   int64_t hi = sa_cx_fs_i63(h);
@@ -43581,7 +43725,8 @@ static SA_UNUSED sa_cx_hc_reader *sa_cx_hc_reader_find(int64_t h) {
         && !sa_cx_hc_readers[i].dead)
       return &sa_cx_hc_readers[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_hdr_prepend(sa_cx_hc_req *r,
                                            const char *k,
                                            uint64_t klen,
@@ -43601,7 +43746,8 @@ static SA_UNUSED void sa_cx_hc_hdr_prepend(sa_cx_hc_req *r,
   r->hdrs[0].val = sa_cx_hc_dup(v, (int64_t)vlen);
   r->hdrs[0].vlen = vlen;
   r->hdrs_n++;
-}
+}|};
+    {|
 static SA_UNUSED const sa_cx_hc_hdr *sa_cx_hc_lookup(
     const sa_cx_hc_hdr *hdrs, uint64_t n, const char *name,
     uint64_t nlen) {
@@ -43618,7 +43764,8 @@ static SA_UNUSED const sa_cx_hc_hdr *sa_cx_hc_lookup(
     if (j == nlen) return &hdrs[i];
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_send_all(int fd, const void *p,
                                        uint64_t len) {
 #if defined(_WIN32)
@@ -43635,7 +43782,8 @@ static SA_UNUSED int sa_cx_hc_send_all(int fd, const void *p,
   }
   return 1;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED long sa_cx_hc_recv(int fd, void *p, uint64_t cap) {
 #if defined(_WIN32)
   (void)fd; (void)p; (void)cap;
@@ -43647,14 +43795,16 @@ static SA_UNUSED long sa_cx_hc_recv(int fd, void *p, uint64_t cap) {
     return n;
   }
 #endif
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_close_fd(int fd) {
 #if defined(_WIN32)
   (void)fd;
 #else
   if (fd >= 0) close(fd);
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_connect_tcp(const char *host,
                                           uint64_t host_len,
                                           int64_t port) {
@@ -43696,7 +43846,8 @@ static SA_UNUSED int sa_cx_hc_connect_tcp(const char *host,
   }
   return fd;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_connect_unix(const char *path,
                                            uint64_t path_len) {
 #if defined(_WIN32)
@@ -43718,7 +43869,8 @@ static SA_UNUSED int sa_cx_hc_connect_unix(const char *path,
   }
   return fd;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_sleep_secs(int64_t secs) {
 #if defined(_WIN32)
   (void)secs;
@@ -43728,7 +43880,8 @@ static SA_UNUSED void sa_cx_hc_sleep_secs(int64_t secs) {
   tv.tv_usec = 0;
   select(0, 0, 0, 0, &tv);
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_parse_url(const char *url,
                                         uint64_t url_len,
                                         uint64_t *host_off,
@@ -43766,7 +43919,8 @@ have_host:
     *path_len = 0;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED const char *sa_cx_hc_method_name(int64_t m) {
   switch (m) {
     case 1: return "GET";
@@ -43780,7 +43934,8 @@ static SA_UNUSED const char *sa_cx_hc_method_name(int64_t m) {
     case 9: return "CONNECT";
     default: return "GET";
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_b64_encode(const unsigned char *s,
                                           uint64_t n, char *out) {
   static const char table[] =
@@ -43799,7 +43954,8 @@ static SA_UNUSED void sa_cx_hc_b64_encode(const unsigned char *s,
     out[o++] = i + 2 < n ? table[b2 & 63] : '=';
   }
   out[o] = 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_header_list(const char *text,
                                           uint64_t n,
                                           sa_cx_hc_hdr **out_hdrs,
@@ -43842,7 +43998,8 @@ static SA_UNUSED int sa_cx_hc_header_list(const char *text,
     pos = line_end + 1;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_chunked_decode(const char *s,
                                              uint64_t n,
                                              uint64_t start,
@@ -43891,7 +44048,8 @@ static SA_UNUSED int sa_cx_hc_chunked_decode(const char *s,
   *out = buf;
   *out_len = len;
   return 1;
-}
+}|};
+    {|
 typedef struct sa_cx_hc_result {
   int ok;
   int64_t status;
@@ -43899,7 +44057,8 @@ typedef struct sa_cx_hc_result {
   uint64_t body_len;
   sa_cx_hc_hdr *hdrs;
   uint64_t hdrs_n;
-} sa_cx_hc_result;
+} sa_cx_hc_result;|};
+    {|
 static SA_UNUSED void sa_cx_hc_result_free(sa_cx_hc_result *r) {
   uint64_t i;
   free(r->body);
@@ -43911,7 +44070,8 @@ static SA_UNUSED void sa_cx_hc_result_free(sa_cx_hc_result *r) {
   r->body = 0;
   r->hdrs = 0;
   r->hdrs_n = 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_result sa_cx_hc_do_once(
     const sa_cx_hc_req *req) {
   sa_cx_hc_result res;
@@ -44134,7 +44294,8 @@ static SA_UNUSED sa_cx_hc_result sa_cx_hc_do_once(
   sa_cx_hc_close_fd(fd);
   res.ok = 1;
   return res;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_hc_retry_after(
     const sa_cx_hc_hdr *hdrs, uint64_t n) {
   const sa_cx_hc_hdr *e =
@@ -44147,7 +44308,8 @@ static SA_UNUSED int64_t sa_cx_hc_retry_after(
   if (v < 0) v = 0;
   if (v > 300) v = 300;
   return v;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_result sa_cx_hc_do_retry(
     const sa_cx_hc_req *req) {
   uint64_t host_off, host_len, path_off, path_len;
@@ -44177,7 +44339,8 @@ static SA_UNUSED sa_cx_hc_result sa_cx_hc_do_retry(
     }
     return res;
   }
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_hc_resp_add(sa_cx_hc_result *res) {
   uint64_t h = sa_nh_alloc();
   sa_cx_hc_resp *e;
@@ -44196,7 +44359,8 @@ static SA_UNUSED uint64_t sa_cx_hc_resp_add(sa_cx_hc_result *res) {
   res->hdrs = 0;
   res->hdrs_n = 0;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_hc_client_add(const char *proxy,
                                               uint64_t proxy_len,
                                               int has_proxy) {
@@ -44212,7 +44376,8 @@ static SA_UNUSED uint64_t sa_cx_hc_client_add(const char *proxy,
   e->has_proxy = has_proxy;
   e->dead = 0;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_profile_ok(const char *profile,
                                          uint64_t len) {
   static const char *known[] = {
@@ -44240,7 +44405,8 @@ static SA_UNUSED int sa_cx_hc_profile_ok(const char *profile,
   }
   sa_cx_jfree(v);
   return ok;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_proxy_ok(const char *purl,
                                        uint64_t len) {
   int64_t se = sa_cx_hc_find_sub(purl, len, "://", 0);
@@ -44265,12 +44431,14 @@ static SA_UNUSED int sa_cx_hc_proxy_ok(const char *purl,
       break;
     }
   return host_end > host_off;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_new(void *out) {
   if (!out) return 2;
   sa_cx_slot64(out, sa_cx_hc_client_add(0, 0, 0));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_new_profile_proxy(
     int kind, const void *profile, int64_t profile_len,
     const void *proxy, int64_t proxy_len, void *out) {
@@ -44307,7 +44475,8 @@ done:
   free(prof);
   free(prox);
   return rc;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_new_v2(const void *ca,
                                          int64_t ca_len,
                                          void *out) {
@@ -44325,13 +44494,15 @@ static SA_UNUSED int32_t sa_cx_hc_new_v2(const void *ca,
   }
   sa_cx_slot64(out, sa_cx_hc_client_add(0, 0, 0));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_client_free(int64_t h) {
   sa_cx_hc_client *c = sa_cx_hc_client_find(h);
   if (!c) return 2;
   c->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_hc_req_add(
     int64_t method, const char *url, uint64_t url_len,
     const sa_cx_hc_client *client) {
@@ -44355,7 +44526,8 @@ static SA_UNUSED uint64_t sa_cx_hc_req_add(
   }
   e->max_bytes = 16 * 1024 * 1024;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_new(int64_t client,
                                           int64_t method,
                                           const void *url,
@@ -44380,7 +44552,8 @@ static SA_UNUSED int32_t sa_cx_hc_req_new(int64_t client,
   }
   free(u);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_new_joined(
     int64_t client, int64_t method, const void *target,
     int64_t target_len, const void *path, int64_t path_len,
@@ -44450,7 +44623,8 @@ static SA_UNUSED int32_t sa_cx_hc_req_new_joined(
   free(t);
   free(p);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_add_header(
     int64_t h, const void *k, int64_t klen, const void *v,
     int64_t vlen, int v2) {
@@ -44483,7 +44657,8 @@ static SA_UNUSED int32_t sa_cx_hc_req_add_header(
   free(key);
   free(val);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_add_openai_auth(
     int64_t h, const void *k, int64_t klen) {
   sa_cx_hc_req *r = sa_cx_hc_req_find(h);
@@ -44504,7 +44679,8 @@ static SA_UNUSED int32_t sa_cx_hc_req_add_openai_auth(
   }
   free(key);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_set_body(int64_t h,
                                                const void *b,
                                                int64_t blen,
@@ -44516,10 +44692,12 @@ static SA_UNUSED int32_t sa_cx_hc_req_set_body(int64_t h,
   r->body = sa_cx_hc_dup(b, blen);
   r->body_len = blen > 0 ? (uint64_t)blen : 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_set_timeout(int64_t h) {
   return sa_cx_hc_req_find(h) ? 0 : 5;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_set_max(int64_t h,
                                               int64_t max_bytes) {
   sa_cx_hc_req *r = sa_cx_hc_req_find(h);
@@ -44527,7 +44705,8 @@ static SA_UNUSED int32_t sa_cx_hc_req_set_max(int64_t h,
   if (max_bytes <= 0) return 5;
   r->max_bytes = max_bytes;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_send(int64_t h, void *out,
                                            int v2) {
   sa_cx_hc_req *r;
@@ -44549,7 +44728,8 @@ static SA_UNUSED int32_t sa_cx_hc_req_send(int64_t h, void *out,
     if (out) sa_cx_slot64(out, rh);
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_send_async(int64_t h,
                                                  void *out,
                                                  int v2) {
@@ -44587,7 +44767,8 @@ static SA_UNUSED int32_t sa_cx_hc_req_send_async(int64_t h,
   e->dead = 0;
   sa_cx_slot64(out, op);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_async_poll(int64_t h, void *out,
                                              int v2) {
   if (v2) {
@@ -44600,7 +44781,8 @@ static SA_UNUSED int32_t sa_cx_hc_async_poll(int64_t h, void *out,
   if (!out || !sa_cx_hc_op_find(h)) return 2;
   *(unsigned char *)out = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_async_take(int64_t h, void *out,
                                              int v2) {
   sa_cx_hc_op *op;
@@ -44620,35 +44802,42 @@ static SA_UNUSED int32_t sa_cx_hc_async_take(int64_t h, void *out,
   op->has_resp = 0;
   sa_cx_slot64(out, op->resp_h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_async_cancel(int64_t h) {
   return sa_cx_hc_op_find(h) ? 0 : 5;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_async_free(int64_t h, int v2) {
   sa_cx_hc_op *op = sa_cx_hc_op_find(h);
   if (!op) return v2 ? 5 : 2;
   op->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_free(int64_t h) {
   sa_cx_hc_req *r = sa_cx_hc_req_find(h);
   if (!r) return 2;
   r->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_hc_resp_status(int64_t h) {
   sa_cx_hc_resp *r = sa_cx_hc_resp_find(h);
   return r ? r->status : 0;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_hc_resp_body_len(int64_t h) {
   sa_cx_hc_resp *r = sa_cx_hc_resp_find(h);
   return r ? (int64_t)r->body_len : 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_hc_resp_body_ptr(int64_t h) {
   sa_cx_hc_resp *r = sa_cx_hc_resp_find(h);
   if (!r) return 0;
   return sa_cx_fs_intern(r->body, r->body_len);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_resp_body_slice(int64_t h,
                                                   void *out,
                                                   void *out_len) {
@@ -44659,7 +44848,8 @@ static SA_UNUSED int32_t sa_cx_hc_resp_body_slice(int64_t h,
   sa_cx_slotptr(out, sa_cx_fs_intern(r->body, r->body_len));
   sa_cx_slot64(out_len, r->body_len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_resp_body_reader(int64_t h,
                                                    void *out) {
   sa_cx_hc_resp *r = sa_cx_hc_resp_find(h);
@@ -44678,7 +44868,8 @@ static SA_UNUSED int32_t sa_cx_hc_resp_body_reader(int64_t h,
   e->dead = 0;
   sa_cx_slot64(out, rh);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_resp_read_chunk(int64_t h,
                                                   void *buf,
                                                   int64_t cap,
@@ -44696,13 +44887,15 @@ static SA_UNUSED int32_t sa_cx_hc_resp_read_chunk(int64_t h,
   }
   if (out) sa_cx_slot64(out, (uint64_t)n);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_body_reader_free(int64_t h) {
   sa_cx_hc_reader *rd = sa_cx_hc_reader_find(h);
   if (!rd) return 2;
   rd->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_resp_get_header(
     int64_t h, const void *k, int64_t klen, void *out,
     void *out_len) {
@@ -44719,11 +44912,13 @@ static SA_UNUSED int32_t sa_cx_hc_resp_get_header(
   if (out) sa_cx_slotptr(out, sa_cx_fs_intern(e->val, e->vlen));
   if (out_len) sa_cx_slot64(out_len, e->vlen);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_hc_resp_header_count(int64_t h) {
   sa_cx_hc_resp *r = sa_cx_hc_resp_find(h);
   return r ? (int64_t)r->hdrs_n : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_resp_header_at(
     int64_t h, int64_t index, void *out_name, void *out_nlen,
     void *out_val, void *out_vlen) {
@@ -44740,13 +44935,15 @@ static SA_UNUSED int32_t sa_cx_hc_resp_header_at(
   sa_cx_slotptr(out_val, sa_cx_fs_intern(e->val, e->vlen));
   sa_cx_slot64(out_vlen, e->vlen);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_resp_free(int64_t h) {
   sa_cx_hc_resp *r = sa_cx_hc_resp_find(h);
   if (!r) return 2;
   r->dead = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_fetch_bytes(const void *url,
                                               int64_t url_len,
                                               void *buf,
@@ -44789,17 +44986,21 @@ static SA_UNUSED int32_t sa_cx_hc_fetch_bytes(const void *url,
   }
   sa_cx_hc_result_free(&res);
   return rc;
-}
-static uint64_t sa_cx_hc_rand_state SA_UNUSED = 0x9E3779B97F4A7C15ULL;
+}|};
+    {|
+static uint64_t sa_cx_hc_rand_state SA_UNUSED = 0x9E3779B97F4A7C15ULL;|};
+    {|
 static SA_UNUSED unsigned char sa_cx_hc_rand_byte(void) {
   sa_cx_hc_rand_state = sa_cx_hc_rand_state * 6364136223846793005ULL
                         + 1442695040888963407ULL;
   return (unsigned char)(sa_cx_hc_rand_state >> 56);
-}
+}|};
+    {|
 static SA_UNUSED unsigned int sa_cx_hc_rol32(unsigned int v,
                                              int n) {
   return (v << n) | (v >> (32 - n));
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_sha1(const unsigned char *data,
                                     uint64_t len,
                                     unsigned char out[20]) {
@@ -44865,7 +45066,8 @@ static SA_UNUSED void sa_cx_hc_sha1(const unsigned char *data,
         out[i * 4 + j] =
             (unsigned char)(hs[i] >> (8 * (3 - j)));
   }
-}
+}|};
+    {|
 /* returns handle or 0; headers are sent in array order
    (callers pass insertion order, the interpreter List.rev
    of its prepend list) */
@@ -45064,7 +45266,8 @@ static SA_UNUSED uint64_t sa_cx_hc_ws_connect(
       return h;
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_ws_connect_arm(
     int64_t client, const void *url, int64_t url_len,
     const void *unix_path, int64_t unix_len, int has_unix,
@@ -45095,7 +45298,8 @@ static SA_UNUSED int32_t sa_cx_hc_ws_connect_arm(
   if (!h) return v2 ? 6 : 2;
   sa_cx_slot64(out, h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_req_ws_connect(
     int64_t h, const void *unix_path, int64_t unix_len,
     int has_unix, void *out) {
@@ -45125,7 +45329,8 @@ static SA_UNUSED int32_t sa_cx_hc_req_ws_connect(
   if (!wh) return 6;
   sa_cx_slot64(out, wh);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hc_ws_write_frame(int fd, int opcode,
                                              const char *payload,
                                              uint64_t plen) {
@@ -45158,7 +45363,8 @@ static SA_UNUSED int sa_cx_hc_ws_write_frame(int fd, int opcode,
        && sa_cx_hc_send_all(fd, masked, plen);
   free(masked);
   return ok;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_ws_write(int64_t h,
                                            int64_t opcode,
                                            const void *b,
@@ -45174,7 +45380,8 @@ static SA_UNUSED int32_t sa_cx_hc_ws_write(int64_t h,
                                (uint64_t)blen);
   free(payload);
   return ok ? 0 : 2;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_ws_write_v2(int64_t h,
                                               int64_t opcode,
                                               const void *b,
@@ -45200,7 +45407,8 @@ static SA_UNUSED int32_t sa_cx_hc_ws_write_v2(int64_t h,
   if (!ok) return 6;
   sa_cx_slot64(out, (uint64_t)blen);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_ws_close_v2(int64_t h,
                                               int64_t code,
                                               const void *reason,
@@ -45224,7 +45432,8 @@ static SA_UNUSED int32_t sa_cx_hc_ws_close_v2(int64_t h,
       w->fd, 8, payload, (uint64_t)(2 + (rlen > 0 ? rlen : 0)));
   free(payload);
   return ok ? 0 : 6;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_hc_ws_read_exact(sa_cx_hc_ws *w,
                                               uint64_t n) {
   char *out;
@@ -45241,7 +45450,8 @@ static SA_UNUSED char *sa_cx_hc_ws_read_exact(sa_cx_hc_ws *w,
   w->buf_len -= n;
   if (w->buf) w->buf[w->buf_len] = 0;
   return out;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_ws_read(int64_t h,
                                           int64_t max_len,
                                           void *out_op,
@@ -45364,7 +45574,8 @@ static SA_UNUSED int32_t sa_cx_hc_ws_read(int64_t h,
 fail:
   free(frag);
   return fail;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_ws_poll_v2(int64_t h,
                                              int64_t interests,
                                              int64_t timeout_ms,
@@ -45409,7 +45620,8 @@ static SA_UNUSED int32_t sa_cx_hc_ws_poll_v2(int64_t h,
   if (events == 0 && timeout_ms > 0) return 3;
   return 0;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_ws_free(int64_t h, int v2) {
   sa_cx_hc_ws *w = sa_cx_hc_ws_find(h);
   if (!w) return v2 ? 5 : 2;
@@ -45417,7 +45629,8 @@ static SA_UNUSED int32_t sa_cx_hc_ws_free(int64_t h, int v2) {
   sa_cx_hc_close_fd(w->fd);
   w->fd = -1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_sse_req_init(sa_cx_hc_req *req,
                                             const void *url,
                                             int64_t url_len,
@@ -45452,7 +45665,8 @@ static SA_UNUSED void sa_cx_hc_sse_req_init(sa_cx_hc_req *req,
                        "application/json", 16);
   sa_cx_hc_hdr_prepend(req, "Accept", 6, "text/event-stream",
                        17);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_sse_req_clear(sa_cx_hc_req *req) {
   uint64_t i;
   free(req->url);
@@ -45462,7 +45676,8 @@ static SA_UNUSED void sa_cx_hc_sse_req_clear(sa_cx_hc_req *req) {
     free(req->hdrs[i].val);
   }
   free(req->hdrs);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_sse_post(
     const void *url, int64_t url_len, const void *body,
     int64_t body_len, const void *key, int64_t key_len,
@@ -45498,7 +45713,8 @@ static SA_UNUSED int32_t sa_cx_hc_sse_post(
   sa_cx_hc_result_free(&res);
   sa_cx_slot64(out, h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_sse_read(int64_t h, void *buf,
                                            int64_t cap,
                                            void *out) {
@@ -45516,24 +45732,28 @@ static SA_UNUSED int32_t sa_cx_hc_sse_read(int64_t h, void *buf,
   }
   sa_cx_slot64(out, n);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_sse_poll(int64_t h, void *out) {
   sa_cx_hc_sse *e = sa_cx_hc_sse_find(h);
   if (!e) return 1;
   if (!out) return 1;
   *(unsigned char *)out = (unsigned char)(e->failed ? 2 : 1);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_hc_sse_status(int64_t h) {
   sa_cx_hc_sse *e = sa_cx_hc_sse_find(h);
   return e ? e->status : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_sse_free(int64_t h) {
   sa_cx_hc_sse *e = sa_cx_hc_sse_find(h);
   if (!e) return 1;
   e->dead = 1;
   return 0;
-}
+}|};
+    {|
 typedef struct sa_cx_hc_call {
   char *key;
   char *cid;
@@ -45541,7 +45761,8 @@ typedef struct sa_cx_hc_call {
   char *args;
   uint64_t args_len;
   uint64_t args_cap;
-} sa_cx_hc_call;
+} sa_cx_hc_call;|};
+    {|
 typedef struct sa_cx_hc_turn {
   char *text;
   uint64_t text_len;
@@ -45559,15 +45780,18 @@ typedef struct sa_cx_hc_turn {
   uint64_t active_cap;
   int stream_done;
   int64_t api_mode;
-} sa_cx_hc_turn;
+} sa_cx_hc_turn;|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_hc_jget(sa_cx_jval *obj,
                                            const char *key) {
   if (!obj || obj->jk != 7) return 0;
   return sa_cx_jassoc(obj, key);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_hc_jstr(sa_cx_jval *v) {
   return v && v->jk == 5 ? v : 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_turn_finalize(sa_cx_hc_turn *t,
                                              const char *key) {
   uint64_t i;
@@ -45595,7 +45819,8 @@ static SA_UNUSED void sa_cx_hc_turn_finalize(sa_cx_hc_turn *t,
       return;
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_turn_add_active(
     sa_cx_hc_turn *t, const char *key, const char *cid,
     const char *name, const char *args, uint64_t args_len) {
@@ -45614,14 +45839,16 @@ static SA_UNUSED void sa_cx_hc_turn_add_active(
   sa_cx_hc_buf_put(&e->args, &e->args_len, &e->args_cap, args,
                    args_len);
   if (!e->args) e->args = sa_cx_hc_dup("", 0);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_hc_call *sa_cx_hc_turn_find_active(
     sa_cx_hc_turn *t, const char *key) {
   uint64_t i;
   for (i = 0; i < t->active_n; i++)
     if (strcmp(t->active[i].key, key) == 0) return &t->active[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_capture_usage(sa_cx_hc_turn *t,
                                              const char *payload,
                                              uint64_t n) {
@@ -45674,12 +45901,14 @@ static SA_UNUSED void sa_cx_hc_capture_usage(sa_cx_hc_turn *t,
       i += klen;
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_stdout_write(const char *s,
                                             uint64_t n) {
   if (n > 0) fwrite(s, 1, (size_t)n, stdout);
   fflush(stdout);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_handle_event(sa_cx_hc_turn *t,
                                             const char *payload,
                                             uint64_t n) {
@@ -45831,7 +46060,8 @@ static SA_UNUSED void sa_cx_hc_handle_event(sa_cx_hc_turn *t,
     }
   }
   sa_cx_jfree(root);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_process_event(sa_cx_hc_turn *t,
                                              const char *ev,
                                              uint64_t n) {
@@ -45869,7 +46099,8 @@ static SA_UNUSED void sa_cx_hc_process_event(sa_cx_hc_turn *t,
     sa_cx_hc_handle_event(t, parts ? parts : "", parts_len);
   }
   free(parts);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_hc_escape_put(char **buf,
                                           uint64_t *len,
                                           uint64_t *cap,
@@ -45890,7 +46121,8 @@ static SA_UNUSED void sa_cx_hc_escape_put(char **buf,
     else
       sa_cx_hc_buf_put(buf, len, cap, &c, 1);
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_sse_turn(
     const void *url, int64_t url_len, const void *body,
     int64_t body_len, const void *key, int64_t key_len,
@@ -46028,11 +46260,12 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn(
   free(calls_json);
   sa_cx_hc_result_free(&res);
   return rc;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
   return 0;
 }
-|};  if term_present then emit {|/* tui/term/pty whole-family core helpers (last unruled mirror
+|} ];  if term_present then emit {|/* tui/term/pty whole-family core helpers (last unruled mirror
    family; tls/ssh/quic/db protocol strong symbols and
    C/ts/keyring ruled not mirrored): all 32 names mirrored
    from lib/interp.ml + lib/tui.ml.  tui sessions, term raw
@@ -57084,7 +57317,17 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false, true )
+                          g.pg_ws_prefix, false,
+                          (* segment90 shadow: the http
+                             combo groups count span
+                             coverage/exactness but do not
+                             cut until their dual is
+                             zero-diff *)
+                          not
+                            (List.mem g.pg_name
+                               [ "http_client";
+                                 "http_server";
+                                 "shared_json" ]) )
                   | None ->
                       (* misaligned entry inside an uncut
                          family keeps its piece span, as
