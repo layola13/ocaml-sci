@@ -54509,13 +54509,50 @@ let blocklist_dual ~extra_roots (text : string)
   let ambig_chunks = ref 0 in
   let ambig_bytes = ref 0 in
   let straddle = ref 0 in
+  let chunk_pos c =
+    (* a chunk starts with the previous chunk's trailing
+       newline; assign it to the block holding its first
+       non-whitespace byte, else every fine block shifts
+       by one chunk *)
+    let rec go i =
+      if i < c.sc_stop
+         && (text.[i] = ' ' || text.[i] = '\t' || text.[i] = '\n'
+             || text.[i] = '\r')
+      then go (i + 1)
+      else i
+    in
+    go c.sc_start
+  in
   Array.iter
     (fun c ->
-       if c.sc_root && c.sc_names = [] && not c.sc_droppable then begin
-         incr ambig_chunks;
-         ambig_bytes := !ambig_bytes + (c.sc_stop - c.sc_start)
+       let pos = chunk_pos c in
+       (* ambig in the segment78 sense: root, nameless,
+          and neither preprocessor nor type/extern --
+          the conservative-keep residue *)
+       if c.sc_root && c.sc_names = [] && not c.sc_droppable
+          && pos < c.sc_stop && text.[pos] <> '#'
+          && text.[pos] <> '/'
+       then begin
+         let first =
+           let rec go i =
+             if i < c.sc_stop
+                && ((text.[i] >= 'A' && text.[i] <= 'Z')
+                    || (text.[i] >= 'a' && text.[i] <= 'z')
+                    || (text.[i] >= '0' && text.[i] <= '9')
+                    || text.[i] = '_')
+             then go (i + 1)
+             else i
+           in
+           String.sub text pos (go pos - pos)
+         in
+         if not (List.mem first
+                   [ "typedef"; "struct"; "union"; "enum"; "extern" ])
+         then begin
+           incr ambig_chunks;
+           ambig_bytes := !ambig_bytes + (c.sc_stop - c.sc_start)
+         end
        end;
-       match block_at c.sc_start with
+       match block_at pos with
        | Some b when b.bcoarse ->
            incr coarse_chunks;
            if c.sc_stop > b.bstop then incr straddle;
@@ -54571,8 +54608,8 @@ let blocklist_dual ~extra_roots (text : string)
            let chunk_drop =
              Array.exists
                (fun c ->
-                  c.sc_start >= b.bstart && c.sc_start < b.bstop
-                  && c.sc_droppable)
+                  let pos = chunk_pos c in
+                  pos >= b.bstart && pos < b.bstop && c.sc_droppable)
                chunks
            in
            if chunk_drop <> b.bdroppable then incr drop_mismatch
@@ -54658,15 +54695,29 @@ let blocklist_dual ~extra_roots (text : string)
     in
     Hashtbl.replace tbl k (v + 1)
   in
+  (* whitespace attachment differs between chunk and
+     block spans (trailing newline of a dropped chunk);
+     verdicts are compared on non-whitespace bytes and
+     whitespace diffs are reported separately *)
+  let ws_text_only = ref 0 in
+  let ws_list_only = ref 0 in
   for k = 0 to n - 1 do
-    if text_keep.(k) && not list_keep.(k) then begin
-      incr text_only;
-      bump text_only_kind (block_kind_name kind_of_byte.(k))
-    end
-    else if list_keep.(k) && not text_keep.(k) then begin
-      incr list_only;
-      bump list_only_kind (block_kind_name kind_of_byte.(k))
-    end
+    let ws =
+      text.[k] = ' ' || text.[k] = '\t' || text.[k] = '\n'
+      || text.[k] = '\r'
+    in
+    if text_keep.(k) && not list_keep.(k) then
+      if ws then incr ws_text_only
+      else begin
+        incr text_only;
+        bump text_only_kind (block_kind_name kind_of_byte.(k))
+      end
+    else if list_keep.(k) && not text_keep.(k) then
+      if ws then incr ws_list_only
+      else begin
+        incr list_only;
+        bump list_only_kind (block_kind_name kind_of_byte.(k))
+      end
   done;
   let kind_json tbl =
     let parts =
@@ -54705,7 +54756,7 @@ let blocklist_dual ~extra_roots (text : string)
        \"gap_bytes\":%d,\"straddle\":%d,\"coarse_chunks\":%d,\
        \"ambig_chunks\":%d,\"ambig_bytes\":%d,\
        \"extra_roots\":%d,\"text_keep\":%d,\"list_keep\":%d,\
-       \"text_only\":%d,\"list_only\":%d,\
+       \"text_only\":%d,\"list_only\":%d,       \"ws_text_only\":%d,\"ws_list_only\":%d,\
        \"text_only_kind\":%s,\"list_only_kind\":%s,\
        \"name_mismatch\":%d,\"drop_mismatch\":%d,\
        \"name_examples\":[%s],\"blocks_by_kind\":%s}"
@@ -54713,7 +54764,8 @@ let blocklist_dual ~extra_roots (text : string)
       (Array.length chunks) !gap_bytes !straddle !coarse_chunks
       !ambig_chunks !ambig_bytes (List.length extra_roots)
       (count_keep text_keep) (count_keep list_keep) !text_only
-      !list_only (kind_json text_only_kind)
+      !list_only !ws_text_only !ws_list_only
+      (kind_json text_only_kind)
       (kind_json list_only_kind) !name_mismatch !drop_mismatch
       (String.concat ","
          (List.map (Printf.sprintf "%S") (List.rev !name_examples)))

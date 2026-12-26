@@ -228108,7 +228108,124 @@ L_N:
      Emit_c.constpool_c input = input);
   check "shrink77 pool_text_unprofitable_skip"
     (let input = "f(\"ab\"); g(\"ab\");\n" in
-     Emit_c.constpool_c input = input)
+     Emit_c.constpool_c input = input);
+  (* blocklist79 (98037): shadow block inventory +
+     dual-run vs text verdict, zero output change *)
+  check "blocklist79 coverage_contiguous"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     text = Emit_c.emit_c_full m
+     && (match blocks with
+         | b :: _ -> b.Emit_c.bstart = 0
+         | [] -> false)
+     && (match List.rev blocks with
+         | b :: _ -> b.Emit_c.bstop = String.length text
+         | [] -> false)
+     && List.for_all
+          (fun (a, b) -> a.Emit_c.bstop = b.Emit_c.bstart)
+          (List.combine
+             (List.filteri (fun i _ -> i < List.length blocks - 1) blocks)
+             (List.tl blocks)));
+  check "blocklist79 kinds_registered"
+    (let m = shrink76_load shrink76_hello in
+     let (_, blocks) = Emit_c.emit_c_full_blocks m in
+     let has k = List.exists (fun b -> b.Emit_c.bkind = k) blocks in
+     has Emit_c.Bk_pp && has Emit_c.Bk_func && has Emit_c.Bk_decl
+     && has Emit_c.Bk_const && has Emit_c.Bk_user_func
+     && has Emit_c.Bk_main
+     && List.exists
+          (fun b -> b.Emit_c.bname = "runtime_prelude" && b.Emit_c.bcoarse)
+          blocks);
+  check "blocklist79 fine_names_droppable"
+    (let m = shrink76_load shrink76_hello in
+     let (_, blocks) = Emit_c.emit_c_full_blocks m in
+     List.exists
+       (fun b ->
+          b.Emit_c.bkind = Emit_c.Bk_user_func
+          && b.Emit_c.bnames = [ "sa_main" ] && b.Emit_c.bdroppable
+          && not b.Emit_c.broot)
+       blocks
+     && List.exists
+          (fun b ->
+             b.Emit_c.bkind = Emit_c.Bk_const
+             && b.Emit_c.bnames = [ "sa_const_HELLO_MSG" ])
+          blocks
+     && List.exists
+          (fun b ->
+             b.Emit_c.bkind = Emit_c.Bk_main && b.Emit_c.broot)
+          blocks);
+  check "blocklist79 dual_hello_zero_diff"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let dr = Emit_c.blocklist_dual ~extra_roots:[] text blocks in
+     dr.Emit_c.dr_text_only = 0 && dr.Emit_c.dr_list_only = 0
+     && dr.Emit_c.dr_name_mismatch = 0
+     && dr.Emit_c.dr_drop_mismatch = 0 && dr.Emit_c.dr_gap_bytes = 0);
+  check "blocklist79 dual_exportonly_extra_roots"
+    (let src =
+       {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const HI_MSG = utf8:"hi\n"
+@export greet() -> i32:
+L_ENTRY:
+    call @sa_print_bytes(&HI_MSG, 3)
+    return 7
+@helper() -> i32:
+L_ENTRY:
+    return 1
+|}
+     in
+     let m = shrink76_load src in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let dr =
+       Emit_c.blocklist_dual
+         ~extra_roots:[ "sa_greet"; "sa_helper" ] text blocks
+     in
+     dr.Emit_c.dr_text_only = 0 && dr.Emit_c.dr_list_only = 0
+     && dr.Emit_c.dr_name_mismatch = 0
+     && List.exists
+          (fun b ->
+             b.Emit_c.bnames = [ "sa_greet" ] && b.Emit_c.broot)
+          blocks);
+  check "blocklist79 dual_pure_zero_diff"
+    (let src =
+       {|@main() -> i32:
+L_ENTRY:
+    return 0
+|}
+     in
+     let m = shrink76_load src in
+     let (text, blocks) = Emit_c.emit_c_full_blocks m in
+     let dr = Emit_c.blocklist_dual ~extra_roots:[] text blocks in
+     dr.Emit_c.dr_text_only = 0 && dr.Emit_c.dr_list_only = 0
+     && dr.Emit_c.dr_gap_bytes = 0);
+  check "blocklist79 report_env_shadow_byte_eq"
+    (let m = shrink76_load shrink76_hello in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist79_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"text_only\":0"
+     in
+     with_report = without && reported);
+  check "blocklist79 combos_byte_eq_full"
+    (let m = shrink76_load shrink76_hello in
+     Emit_c.emit_c_opt ~shrink:false ~constpool:false m
+     = Emit_c.emit_c_full m
+     && String.length (Emit_c.emit_c_opt ~shrink:true ~constpool:true m)
+        < String.length (Emit_c.emit_c_full m))
 
 let () =
   test_emit_c ();
