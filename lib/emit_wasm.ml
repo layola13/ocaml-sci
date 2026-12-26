@@ -6572,7 +6572,8 @@ let glue_filter_default_host (extern_names : string list)
      chunk.  Returns (main glue, chunk option). *)
   let auth_seg_names =
     ["idbOpen"; "idbPut"; "idbGetAll"; "idbDelete";
-     "authPerm"; "authCaps"; "authExclude"; "bytesEqual";
+     "authPerm"; "authCaps"; "authExclude"; "foldPathKey";
+     "bytesEqual";
      "authPreload"; "authPersist"; "fsAuthorizeFile";
      "fsAuthorizeDirectory"; "opfsPaths"; "opfsLoaded";
      "fsFlushAuthorized";
@@ -6630,7 +6631,7 @@ let glue_filter_default_host (extern_names : string list)
          "      try {";
          "        return mod.installAuthFs({ opts, ctx, webMode,";
          "          normPath, authOverlay, authHandles, authBase,";
-         "          authBaseDirs,";
+         "          authBaseDirs, authResurrected,";
          "          authRoots, underAuthRoot, storage, fsPrefix });";
          "      } catch (e) {";
          "        for (const n of faces)";
@@ -6694,6 +6695,7 @@ let glue_filter_default_host (extern_names : string list)
         ^ "export function installAuthFs(env) {\n"
         ^ "  const { opts, ctx, webMode, normPath, authOverlay,\n"
         ^ "    authHandles, authBase, authBaseDirs, authRoots,\n"
+        ^ "    authResurrected,\n"
         ^ "    underAuthRoot,\n"
         ^ "    storage, fsPrefix } = env;\n"
         ^ "  let authDirHandle = null;\n"
@@ -7122,6 +7124,12 @@ function saDefaultHost(ctx) {
   // this set are local creations to propagate on flush;
   // tombstoned dirs in this set are pending deletes.
   const authBaseDirs = new Set();
+  // Tombstone resurrections (cluster 40): a preloaded
+  // file/dir deleted locally (tombstone) then recreated
+  // before flush.  The pending delete is cancelled by
+  // the recreation; the marker makes that visible in
+  // dirty() and the flush result instead of silent.
+  const authResurrected = new Set();
   const authRoots = [];
   let authDirHandle = null;
   const underAuthRoot = (norm) => authRoots.some((r) =>
@@ -7145,6 +7153,11 @@ function saDefaultHost(ctx) {
   };
   const vfsSet = (norm, bytes, isDir) => {
     if (isAuthPath(norm)) {
+      const prev = authOverlay.get(norm);
+      if (prev && prev.deleted
+          && (authHandles.has(norm)
+              || authBaseDirs.has(norm)))
+        authResurrected.add(norm);
       authOverlay.set(norm,
         { dir: !!isDir, bytes: bytes.slice(), deleted: false });
       if (storage) storage.removeItem(fsPrefix + norm);
@@ -7206,6 +7219,7 @@ function saDefaultHost(ctx) {
   // pendingDeletes and only really deletes on
   // {confirmDeletes:true}.  Simulated paths delete at once.
   const vfsRemove = (norm) => {
+    authResurrected.delete(norm);
     if (isAuthPath(norm)) {
       const cur = authOverlay.get(norm);
       authOverlay.set(norm, { dir: !!(cur && cur.dir),
@@ -7337,6 +7351,16 @@ function saDefaultHost(ctx) {
     : (options.excludeNames
        || [".git", "node_modules", "_build", "target",
            "dist", ".next", "__pycache__", ".cache"]));
+  // Folded path key (cluster 40): case-insensitive /
+  // normalization-insensitive filesystems (macOS APFS,
+  // Windows) treat "Collide.txt" and "collide.txt" --
+  // and NFC vs NFD spellings -- as the same file, so
+  // exact-key collision checks missed them.  Collision
+  // detection folds NFC + lowercase (not full Unicode
+  // case folding: sharp-s / dotted-I style foldings
+  // stay distinct, disclosed).
+  const foldPathKey = (p) =>
+    String(p).normalize("NFC").toLowerCase();
   const bytesEqual = (a, b) => a.length === b.length
     && a.every((v, i) => v === b[i]);
   const authPreload = async (path, handle, file) => {
@@ -7347,6 +7371,7 @@ function saDefaultHost(ctx) {
     const f = file || await handle.getFile();
     const bytes = new Uint8Array(await f.arrayBuffer());
     authHandles.set(norm, handle);
+    authResurrected.delete(norm);
     authOverlay.set(norm,
       { dir: false, bytes: bytes.slice(), deleted: false });
     authBase.set(norm, { size: f.size ?? bytes.length,
@@ -7631,6 +7656,20 @@ function saDefaultHost(ctx) {
       }
       return { dir, name: segs[segs.length - 1] };
     };
+    // Cluster 40 (lion 98792): the preflight probe alone
+    // left a TOCTOU window -- an external file appearing
+    // between probe and getFileHandle(create) was still
+    // truncated.  Creation now re-probes immediately
+    // before create and checks the created handle's size
+    // before writing (a pre-existing non-empty file
+    // aborts loud, external bytes untouched); the
+    // residual window is an external EMPTY file created
+    // in the final instant, indistinguishable from a
+    // fresh create.  Folded (case/Unicode-normalization)
+    // name collisions conflict even under force: writing
+    // the exact name would overwrite the folded sibling
+    // on case-insensitive filesystems and create an
+    // ambiguous pair on case-sensitive ones.
     // Cluster 39: created-path collision preflight.  A file
     // created locally under an authorized/OPFS root used to
     // flush via getFileHandle(create)+truncate, silently
@@ -7668,9 +7707,34 @@ function saDefaultHost(ctx) {
             blocked = String(e && e.message ? e.message : e);
         }
       }
-      return blocked ? { type: "blocked", error: blocked }
-        : null;
+      if (blocked) return { type: "blocked", error: blocked };
+      if (parent.dir.values) {
+        try {
+          for await (const entry of parent.dir.values()) {
+            if (entry.name !== parent.name
+                && foldPathKey(entry.name)
+                   === foldPathKey(parent.name))
+              return { type: "folded",
+                kind: entry.kind || "file",
+                name: entry.name };
+          }
+        } catch (e) {}
+      }
+      return null;
     };
+    const createdFold = new Map();
+    for (const c of created.concat(
+        createdDirs.map((path) => ({ path })))) {
+      const fk = foldPathKey(c.path);
+      if (createdFold.has(fk)
+          && createdFold.get(fk) !== c.path)
+        conflicts.push({ path: c.path,
+          reason: "local-folded-duplicate",
+          baseSize: null, localSize: null,
+          externalSize: null,
+          collidesWith: createdFold.get(fk) });
+      else createdFold.set(fk, c.path);
+    }
     for (const c of created) {
       const ext = await probeExternal(c.path);
       if (!ext) continue;
@@ -7684,17 +7748,22 @@ function saDefaultHost(ctx) {
       }
       conflicts.push({ path: c.path,
         reason: ext.type === "file" ? "external-added"
+          : ext.type === "folded" ? "external-added-folded"
           : "external-added-" + ext.type,
         baseSize: null, localSize: c.bytes.length,
-        externalSize });
+        externalSize,
+        foldedName: ext.type === "folded" ? ext.name : null });
     }
     for (const norm of createdDirs) {
       const ext = await probeExternal(norm);
       if (!ext || ext.type === "directory") continue;
       conflicts.push({ path: norm,
-        reason: "external-added-" + ext.type,
+        reason: ext.type === "folded"
+          ? "external-added-folded"
+          : "external-added-" + ext.type,
         baseSize: null, localSize: null,
-        externalSize: null });
+        externalSize: null,
+        foldedName: ext.type === "folded" ? ext.name : null });
     }
     if (conflicts.length) {
       const e = new Error("sa-wasm: authorized flush " +
@@ -7708,6 +7777,7 @@ function saDefaultHost(ctx) {
       throw e;
     }
     const flushed = [];
+    const resurrectedPaths = [];
     const writeBack = async (norm, handle, bytes, isNew) => {
       if (!await authPerm(handle, true))
         throw new Error("sa-wasm: readwrite permission " +
@@ -7724,9 +7794,15 @@ function saDefaultHost(ctx) {
       authHandles.set(norm, handle);
       authBase.set(norm,
         { size, lastModified, bytes: bytes.slice() });
-      flushed.push(isNew
+      const entry = isNew
         ? { path: norm, size: bytes.length, created: true }
-        : { path: norm, size: bytes.length });
+        : { path: norm, size: bytes.length };
+      if (authResurrected.has(norm)) {
+        entry.resurrected = true;
+        authResurrected.delete(norm);
+        resurrectedPaths.push(norm);
+      }
+      flushed.push(entry);
     };
     for (const w of plan)
       await writeBack(w.path, w.handle, w.bytes, false);
@@ -7734,6 +7810,21 @@ function saDefaultHost(ctx) {
       authOverlay.delete(norm);
     const createdDirPaths = [];
     for (const norm of createdDirs) {
+      const ext = await probeExternal(norm);
+      if (ext && ext.type !== "directory") {
+        const e = new Error("sa-wasm: authorized flush "
+          + "conflict: " + norm + " (external-added"
+          + (ext.type === "folded" ? "-folded" : "-" + ext.type)
+          + " appeared during flush); directory not "
+          + "created -- fsCheckExternal() to inspect");
+        e.conflicts = [{ path: norm,
+          reason: ext.type === "folded"
+            ? "external-added-folded"
+            : "external-added-" + ext.type,
+          foldedName: ext.type === "folded" ? ext.name : null }];
+        e.flushed = flushed;
+        throw e;
+      }
       const parent = await parentHandle(norm, true);
       if (!parent || !parent.dir.getDirectoryHandle)
         throw new Error("sa-wasm: cannot create directory "
@@ -7746,6 +7837,24 @@ function saDefaultHost(ctx) {
     }
     const createdPaths = [];
     for (const c of created) {
+      const ext = await probeExternal(c.path);
+      if (ext && !(ext.type === "file" && options.force)) {
+        const e = new Error("sa-wasm: authorized flush "
+          + "conflict: " + c.path + " (external-added"
+          + (ext.type === "folded" ? "-folded"
+             : ext.type === "file" ? "" : "-" + ext.type)
+          + " appeared during flush); not written -- "
+          + "fsCheckExternal() to inspect, or flush "
+          + "{force:true} to overwrite an exact-name file");
+        e.conflicts = [{ path: c.path,
+          reason: ext.type === "folded"
+            ? "external-added-folded"
+            : ext.type === "file" ? "external-added"
+            : "external-added-" + ext.type,
+          foldedName: ext.type === "folded" ? ext.name : null }];
+        e.flushed = flushed;
+        throw e;
+      }
       const parent = await parentHandle(c.path, true);
       if (!parent || !parent.dir.getFileHandle)
         throw new Error("sa-wasm: cannot create " + c.path +
@@ -7753,6 +7862,26 @@ function saDefaultHost(ctx) {
           "getFileHandle on parent)");
       const handle = await parent.dir.getFileHandle(
         parent.name, { create: true });
+      if (!options.force && handle.getFile) {
+        let preSize = null;
+        try {
+          preSize = (await handle.getFile()).size ?? null;
+        } catch (e) {}
+        if (preSize !== null && preSize > 0) {
+          const e = new Error("sa-wasm: authorized flush "
+            + "conflict: " + c.path + " (external-added "
+            + "appeared during flush, " + preSize
+            + " bytes); not written -- fsCheckExternal() "
+            + "to inspect, or flush {force:true} to "
+            + "overwrite");
+          e.conflicts = [{ path: c.path,
+            reason: "external-added", baseSize: null,
+            localSize: c.bytes.length,
+            externalSize: preSize }];
+          e.flushed = flushed;
+          throw e;
+        }
+      }
       await writeBack(c.path, handle, c.bytes, true);
       if (opfsOnly) opfsPaths.add(c.path);
       createdPaths.push(c.path);
@@ -7791,6 +7920,22 @@ function saDefaultHost(ctx) {
         deleted.push(norm);
       }
     }
+    for (const norm of [...authResurrected]) {
+      if (!inScope(norm)) continue;
+      const ov = authOverlay.get(norm);
+      if (!ov || ov.deleted) {
+        authResurrected.delete(norm);
+        continue;
+      }
+      if (resurrectedPaths.includes(norm)) continue;
+      // Clean resurrection: recreation cancelled the
+      // pending delete and content matches base (file)
+      // or the dir simply exists again; nothing to
+      // write, but report it instead of staying silent.
+      resurrectedPaths.push(norm);
+      authResurrected.delete(norm);
+    }
+    flushed.resurrected = resurrectedPaths;
     flushed.skippedClean = skippedClean;
     flushed.externalChanges = externalChanges;
     flushed.pendingDeletes = options.confirmDeletes
@@ -7888,23 +8033,68 @@ function saDefaultHost(ctx) {
     let scanned = 0;
     const inOnly = (norm) => !only || norm === only
       || norm.startsWith(only + "/");
+    // Cluster 40: collision is folded (case/Unicode
+    // normalization) and ancestor-aware -- an external
+    // addition under a locally tombstoned or
+    // file-blocked ancestor collides too, so reload
+    // never loads children into a deleted parent.
+    const localFold = new Map();
+    const noteLocal = (path) => {
+      const fk = foldPathKey(path);
+      if (!localFold.has(fk)) localFold.set(fk, path);
+    };
+    for (const path of authOverlay.keys()) noteLocal(path);
+    for (const path of authHandles.keys()) noteLocal(path);
+    for (const path of authBaseDirs) noteLocal(path);
+    if (storage) {
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (k && k.startsWith(fsPrefix))
+          noteLocal(k.slice(fsPrefix.length));
+      }
+    }
     const collides = (norm) => {
       const ov = authOverlay.get(norm);
       if (ov) return true;
-      return !!(storage
-        && storage.getItem(fsPrefix + norm) !== null
-        && storage.getItem(fsPrefix + norm) !== undefined);
+      if (storage
+          && storage.getItem(fsPrefix + norm) !== null
+          && storage.getItem(fsPrefix + norm) !== undefined)
+        return true;
+      const segs = norm.split("/");
+      for (let i = 1; i < segs.length; i++) {
+        const anc = authOverlay.get(
+          segs.slice(0, i).join("/"));
+        if (anc && (anc.deleted || !anc.dir)) return true;
+      }
+      return false;
+    };
+    const ancestorBlocked = (norm) => {
+      const segs = norm.split("/");
+      for (let i = 1; i < segs.length; i++) {
+        const anc = authOverlay.get(
+          segs.slice(0, i).join("/"));
+        if (anc && anc.deleted) return "deleted";
+        if (anc && !anc.dir) return "file";
+      }
+      return null;
+    };
+    const foldedCollides = (norm) => {
+      const hit = localFold.get(foldPathKey(norm));
+      return hit !== undefined && hit !== norm ? hit : null;
     };
     const walk = async (handle, rel, opfs) => {
       if (!handle.values) return;
       for await (const entry of handle.values()) {
+        // Excluded entries are neither descended nor
+        // counted (cluster 40): a huge .git must not
+        // eat the scan bound for real entries.
+        if (exclude.has(entry.name)) continue;
         if (++scanned > maxScan)
           throw new Error("sa-wasm: external scan over " +
             "maxScanEntries " + maxScan + " under " +
             (rel || "(root)") + "; nothing scanned " +
             "partially -- raise maxScanEntries or scan " +
             "a subdirectory {path}");
-        if (exclude.has(entry.name)) continue;
         const norm = rel ? rel + "/" + entry.name
           : entry.name;
         if (entry.kind === "directory") {
@@ -7914,8 +8104,12 @@ function saDefaultHost(ctx) {
           if (!known && inOnly(norm)
               && !seenAdded.has(norm)) {
             seenAdded.add(norm);
+            const folded = foldedCollides(norm);
             addedDirs.push({ path: norm, opfs,
-              collidesLocal: collides(norm) });
+              collidesLocal: collides(norm) || !!folded,
+              foldedWith: folded,
+              parentBlocked: ancestorBlocked(norm) });
+            noteLocal(norm);
           }
           await walk(entry, norm, opfs);
         } else if (!authHandles.has(norm) && inOnly(norm)
@@ -7927,13 +8121,18 @@ function saDefaultHost(ctx) {
           catch (e) {
             error = String(e && e.message ? e.message : e);
           }
+          const folded = foldedCollides(norm);
           added.push({ path: norm, handle: entry, opfs,
             externalSize: file ? (file.size ?? null) : null,
-            error, collidesLocal: collides(norm),
+            error,
+            collidesLocal: collides(norm) || !!folded,
+            foldedWith: folded,
+            parentBlocked: ancestorBlocked(norm),
             deleted: !!(ov && ov.deleted),
             dirCollision: !!(ov && ov.dir && !ov.deleted),
             localSize: ov && !ov.dir && !ov.deleted
               ? ov.bytes.length : null });
+          noteLocal(norm);
         }
       }
     };
@@ -7965,7 +8164,9 @@ function saDefaultHost(ctx) {
       externalSize: r.externalSize, error: r.error });
     const addedView = (a) => ({ path: a.path,
       opfs: a.opfs, collidesLocal: a.collidesLocal,
-      reason: "external-added", baseSize: null,
+      reason: a.foldedWith ? "external-added-folded"
+        : "external-added",
+      foldedWith: a.foldedWith || null, baseSize: null,
       localSize: a.localSize,
       externalSize: a.externalSize, error: a.error });
     return {
@@ -8016,18 +8217,82 @@ function saDefaultHost(ctx) {
       overCap(r.path, r.externalSize, r.opfs);
       plan.push(r);
     }
+    // Cluster 40: a refused parent dir refuses its
+    // children too (never load into a colliding /
+    // tombstoned parent), and folded collisions refuse
+    // even under discardDirty -- loading them would
+    // create an ambiguous folded pair (and a later
+    // confirmDeletes of the exact-name tombstone could
+    // remove the folded file on case-insensitive
+    // filesystems).  Rename one side to resolve.
     const addedPlan = [], addedDirPlan = [];
+    addedDirs.sort((x, y) =>
+      x.path.split("/").length - y.path.split("/").length
+      || (x.path < y.path ? -1 : 1));
+    const refusedDirs = [];
+    const underRefused = (path) => refusedDirs.some(
+      (d) => path.startsWith(d + "/"));
     for (const a of addedDirs) {
+      if (underRefused(a.path)) {
+        refused.push({ path: a.path,
+          reason: "external-added-parent-refused" });
+        refusedDirs.push(a.path);
+        continue;
+      }
+      if (a.parentBlocked
+          && !addedDirPlan.some((d) =>
+               a.path.startsWith(d.path + "/"))) {
+        refused.push({ path: a.path,
+          reason: "external-added-parent-"
+            + a.parentBlocked });
+        refusedDirs.push(a.path);
+        continue;
+      }
+      if (a.foldedWith) {
+        refused.push({ path: a.path,
+          reason: "external-added-folded",
+          foldedWith: a.foldedWith });
+        refusedDirs.push(a.path);
+        continue;
+      }
       if (a.collidesLocal && !discard) {
         refused.push({ path: a.path,
           reason: "external-added-collides-local" });
+        refusedDirs.push(a.path);
         continue;
       }
       addedDirPlan.push(a);
     }
+    const plannedDirs = new Set(
+      addedDirPlan.map((a) => a.path));
+    const parentPlanned = (path) => {
+      const segs = path.split("/");
+      for (let i = 1; i < segs.length; i++)
+        if (plannedDirs.has(segs.slice(0, i).join("/")))
+          return true;
+      return false;
+    };
     for (const a of added) {
       if (a.error) { missing.push(a.path); continue; }
-      if (a.collidesLocal && !discard) {
+      if (underRefused(a.path)) {
+        refused.push({ path: a.path,
+          reason: "external-added-parent-refused" });
+        continue;
+      }
+      if (a.parentBlocked && !parentPlanned(a.path)) {
+        refused.push({ path: a.path,
+          reason: "external-added-parent-"
+            + a.parentBlocked });
+        continue;
+      }
+      if (a.foldedWith) {
+        refused.push({ path: a.path,
+          reason: "external-added-folded",
+          foldedWith: a.foldedWith });
+        continue;
+      }
+      if (a.collidesLocal && !discard
+          && !parentPlanned(a.path)) {
         refused.push({ path: a.path,
           reason: "external-added-collides-local" });
         continue;
@@ -8040,6 +8305,7 @@ function saDefaultHost(ctx) {
       - depth(b.path) || (a.path < b.path ? -1 : 1));
     const loadedDirs = [];
     for (const a of addedDirPlan) {
+      authResurrected.delete(a.path);
       authOverlay.set(a.path, { dir: true,
         bytes: new Uint8Array(0), deleted: false });
       authBaseDirs.add(a.path);
@@ -8127,6 +8393,7 @@ function saDefaultHost(ctx) {
     const revoked = [];
     let idbError = null;
     for (const norm of targets) {
+      authResurrected.delete(norm);
       opfsPaths.delete(norm);
       const had = authHandles.delete(norm)
         || authOverlay.delete(norm);
@@ -8143,6 +8410,7 @@ function saDefaultHost(ctx) {
     }
     let directoryCleared = false;
     if (!only) {
+      authResurrected.clear();
       authBaseDirs.clear();
       opfsPaths.clear();
       opfsLoaded = false;
@@ -8342,7 +8610,7 @@ function saDefaultHost(ctx) {
     const dirtySummary = () => {
       const scope = () => ({ dirty: [], created: [],
         pendingDeletes: [], createdDirs: [],
-        pendingDeleteDirs: [] });
+        pendingDeleteDirs: [], resurrected: [] });
       const authorized = scope(), opfs = scope();
       const bucket = (norm) => opfsPaths.has(norm)
         ? opfs : authorized;
@@ -8370,6 +8638,15 @@ function saDefaultHost(ctx) {
           bucket2.pendingDeleteDirs.push(norm);
         else if (!ov.deleted && !ov.dir)
           bucket2.created.push(norm);
+      }
+      for (const norm of authResurrected) {
+        const ov = authOverlay.get(norm);
+        if (!ov || ov.deleted) continue;
+        const inOpfs = opfsPaths.has(norm)
+          || authRoots.some((r) => r.opfs
+            && (r.prefix === ""
+                || norm.startsWith(r.prefix + "/")));
+        (inOpfs ? opfs : authorized).resurrected.push(norm);
       }
       const n = (s) => s.dirty.length + s.created.length
         + s.pendingDeletes.length + s.createdDirs.length

@@ -376,6 +376,35 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   发现（同预载口径）；扫描成本随根大小线性，界外
   响亮拒绝须显式抬界或扫子目录；单文件授权无根可
   遍历，新增发现只对目录/OPFS 根。
+- **lion 四点修复（cluster 40）**：① TOCTOU 收窄——
+  flush 新建文件/目录在 create 前紧邻复检外部同名，
+  建后写前查 size（预存非空即响亮中止、外部字节
+  不动，错误带 `conflicts` 与已 flush 部分）；残余
+  窗口是最后一瞬新建的外部空文件，与真新建不可
+  区分，明写。② 排除表条目不计 `maxScanEntries`
+  也不下钻（大 `.git` 不吃扫描界）。③ 碰撞判定
+  折叠键（NFC + 小写）：大小写/Unicode 规范化
+  碰撞列 `external-added-folded`（带 `foldedWith`），
+  flush force 亦冲突、reload `discardDirty` 亦拒绝
+  （载入会成歧义折叠对，须改名一侧）；非完整
+  Unicode case folding（ß/İ 等仍 distinct）。
+  ④ 父拒子拒：被拒新增目录的子文件/子目录列
+  `external-added-parent-refused` 不载入；墓碑/文件
+  挡住的祖先下新增列 `external-added-parent-deleted`
+  /`-parent-file`，discard 亦拒绝（父目录同批
+  discard 载入复活时子文件放行）；墓碑删除后
+  flush 前重建标 `resurrected`（`dirty()` 摘要
+  `resurrected` 表、flush 结果 `result.resurrected`
+  与条目 `resurrected:true`，干净复活亦报，total
+  仍只计待办动作）；reload 新增目录入 base 集
+  探针锁定（其后 rmdir 为待删）。面在懒 chunk；
+  实测同 e2e37 形 wasm 2610B 不变、主 glue
+  25683→**25923B**、chunk 41699→**49864B**；
+  Chrome 159 真 OPFS main=42 scanned=4（.git 20
+  文件不计数）conflicts=box/inner:external-added|
+  collide:external-added-folded→reload 父拒子拒→
+  discard 载入 box/inner→force flush 折叠冲突
+  external 原样、Collide 未建、lsKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
