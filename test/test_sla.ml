@@ -471,6 +471,25 @@ let test_frontend () =
     "fn main() -> i32 { let x = 40; x = x + 1; let r = &mut x; \
      *r = *r + 1; return *r; }"
     42;
+  expect_run "andmut temporary deref assignment writes back"
+    "fn main() -> i32 { let x = 1; *(&mut x) = 2; return x; }"
+    2;
+  expect_run "andmut local borrow deref assignment writes back"
+    "fn main() -> i32 { let x = 1; { let r = &mut x; *r = 2; } \
+     return x; }"
+    2;
+  expect_sla_error "reject inline repeated RefCell borrow_mut"
+    "fn main() -> i32 { let c = RefCell::new(1); \
+     return *c.borrow_mut() + *c.borrow_mut(); }"
+    "BorrowConflict";
+  expect_sla_error "reject inline shared and mutable RefCell borrow"
+    "fn main() -> i32 { let c = RefCell::new(1); \
+     return *c.borrow() + *c.borrow_mut(); }"
+    "BorrowConflict";
+  expect_run "allow inline shared RefCell borrows"
+    "fn main() -> i32 { let c = RefCell::new(20); \
+     return *c.borrow() + *c.borrow() + 2; }"
+    42;
   expect_sla_error "reject double andmut"
     "fn main() -> i32 { let x = 1; let a = &mut x; let b = &mut x; \
      return *a + *b; }"
@@ -511,7 +530,25 @@ let test_frontend () =
     "fn g(a: &mut i32, b: &mut i32) { *a = *a + 1; *b = *b + 1; } \
      fn f(r: &mut i32) -> i32 { g(&mut *r, &mut *r); return *r; } \
      fn main() -> i32 { let x = 40; return f(&mut x); }"
-    "BorrowConflict"
+    "BorrowConflict";
+  expect_sla_error "reject dynamic-index double andmut"
+    "fn main() -> i32 { let a = [1, 2]; let i = 0; let p = &mut a[i]; let q = &mut a[i]; return *p + *q; }"
+    "BorrowConflict";
+  expect_sla_error "reject dynamic-index shared plus andmut"
+    "fn main() -> i32 { let a = [1, 2]; let i = 0; let p = &a[i]; let q = &mut a[i]; return *p + *q; }"
+    "BorrowConflict";
+  expect_sla_error "reject dynamic-index and literal-index andmut"
+    "fn main() -> i32 { let a = [1, 2]; let i = 0; let p = &mut a[i]; let q = &mut a[0]; return *p + *q; }"
+    "BorrowConflict";
+  expect_sla_error "reject call dynamic-index and literal-index andmut"
+    "fn g(a: &mut i32, b: &mut i32) { *a = *a + 1; *b = *b + 1; } fn main() -> i32 { let a = [1, 2]; let i = 0; g(&mut a[i], &mut a[0]); return 0; }"
+    "BorrowConflict";
+  expect_sla_error "reject Vec push while dynamic element borrowed"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); v.push(1); v.push(2); let i = 0; let p = &mut v[i]; v.push(3); return *p; }"
+    "BorrowConflict";
+  expect_run "distinct constant-index andmut places"
+    "fn main() -> i32 { let a = [1, 2]; let p = &mut a[0]; let q = &mut a[1]; *p = 3; *q = 4; return *p + *q; }"
+    7
 
 (* ------------------------------------------------------------------ *)
 (* Unit 4: @import resolution and format println                      *)

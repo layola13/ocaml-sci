@@ -2435,6 +2435,26 @@ let macro_call_offset (m : macro_decl) (argc : int) : int option =
     Some 1
   else None
 
+let index_place_suffix (idx : expr) : string =
+  (* Keep decimal literal indices precise. Every non-decimal or
+     non-literal index is a wildcard: parsing only a digit prefix
+     (for example [0b10] as [0]) could falsely prove two runtime-
+     aliasing places disjoint. *)
+  let wildcard = ".[*]" in
+  match idx.edesc with
+  | Int_lit (lexeme, _) ->
+      let digits = String.concat "" (String.split_on_char '_' lexeme) in
+      let rec only_digits i =
+        i = String.length digits
+        || (digits.[i] >= '0' && digits.[i] <= '9'
+            && only_digits (i + 1))
+      in
+      if digits = "" || not (only_digits 0) then wildcard
+      else
+        (match int_of_string_opt digits with
+         | Some n -> ".[" ^ string_of_int n ^ "]"
+         | None -> wildcard)
+  | _ -> wildcard
 let rec place_of_expr (e : expr) : string option =
   match e.edesc with
   | Ident name -> Some name
@@ -2443,33 +2463,11 @@ let rec place_of_expr (e : expr) : string option =
       | Some p -> Some (p ^ "." ^ fname)
       | None -> None)
   | Index (base, idx) -> (
-      (* CB: a literal-index element is a static place too,
-         encoded [vv.[0]] so the dot-prefix rules keep
-         working (ancestor [vv] overlaps it, sibling [vv.[1]]
-         does not, reassigning [vv] clears it).  A dynamic
-         index is not a static place and stays unmarked. *)
-      match (place_of_expr base, idx.edesc) with
-      | Some p, Int_lit (lexeme, _) -> (
-          let digits =
-            String.concat ""
-              (String.split_on_char '_' lexeme)
-          in
-          let rec take i =
-            if
-              i < String.length digits
-              && digits.[i] >= '0' && digits.[i] <= '9'
-            then take (i + 1)
-            else i
-          in
-          let n = take 0 in
-          if n = 0 then None
-          else
-            match
-              int_of_string_opt (String.sub digits 0 n)
-            with
-            | Some k -> Some (p ^ ".[" ^ string_of_int k ^ "]")
-            | None -> None)
-      | _ -> None)
+      (* A dynamic index is represented by [.[*]], which aliases
+         every concrete element at the same path component. *)
+      match place_of_expr base with
+      | Some p -> Some (p ^ index_place_suffix idx)
+      | None -> None)
   | _ -> None
 
 (* &mut batch 2 (2026-12-25): the place a borrow expression
@@ -2484,10 +2482,14 @@ and borrow_place_of_expr (e : expr) : string option =
   | Some _ as p -> p
   | None -> (
       match e.edesc with
-      | Deref base -> place_of_expr base
-      | Field ({ edesc = Deref base; _ }, fname) -> (
-          match place_of_expr base with
+      | Deref base -> borrow_place_of_expr base
+      | Field (base, fname) -> (
+          match borrow_place_of_expr base with
           | Some p -> Some (p ^ "." ^ fname)
+          | None -> None)
+      | Index (base, idx) -> (
+          match borrow_place_of_expr base with
+          | Some p -> Some (p ^ index_place_suffix idx)
           | None -> None)
       | _ -> None)
 
@@ -2497,11 +2499,33 @@ and place_root place =
   | None -> place
 
 and place_is_prefix a b =
-  (* [a] is [b] itself or an ancestor place of [b]. *)
-  a = b
-  || (String.length a < String.length b
-      && String.sub b 0 (String.length a) = a
-      && b.[String.length a] = '.')
+  (* [a] is [b] itself or an ancestor place of [b]. Wildcard
+     index components conservatively match any concrete index. *)
+  let byte_prefix =
+    a = b
+    || (String.length a < String.length b
+        && String.sub b 0 (String.length a) = a
+        && b.[String.length a] = '.')
+  in
+  if byte_prefix then true
+  else if String.contains a '*' || String.contains b '*' then begin
+    let is_index_segment s =
+      String.length s >= 3 && s.[0] = '['
+      && s.[String.length s - 1] = ']'
+    in
+    let segment_may_match x y =
+      x = y || (x = "[*]" && is_index_segment y)
+      || (y = "[*]" && is_index_segment x)
+    in
+    let rec prefix xs ys =
+      match (xs, ys) with
+      | [], _ -> true
+      | _ :: _, [] -> false
+      | x :: xt, y :: yt ->
+          segment_may_match x y && prefix xt yt
+    in
+    prefix (String.split_on_char '.' a) (String.split_on_char '.' b)
+  end else false
 
 and ty_is_owned ctx span visiting ty =
   match ty with
@@ -16029,6 +16053,20 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                  s.keys()')"
                 (coll_kind_name false kind) mname))
   | Some (Vec_ty elem) ->
+      (* Structural mutation may reallocate the buffer (push) or move
+         elements to different slots (remove/pop/rotate), invalidating
+         any live element borrow. Check the whole receiver place. *)
+      if
+        List.mem mname
+          [ "push"; "push_back"; "remove"; "pop";
+            "rotate_left"; "rotate_right" ]
+      then
+        (match place_of_expr recv with
+         | Some place ->
+             check_write_against_borrows ctx e.espan
+               (resolve_borrow_place ctx place)
+               (borrow_group_of ctx (place_root place))
+         | None -> ());
       let (home, _elem) = lower_vec_value ctx env recv in
       (* Heap temp batch: fresh Vec receiver root; the
          statement drain releases it after the method
@@ -19867,6 +19905,9 @@ and lower_block_into ctx env (b : block) result =
   ctx.borrow_write_stack <-
     compute_borrow_writes ctx b.stmts b.tail :: ctx.borrow_write_stack;
   let (env', _ret) = lower_stmts ctx env b.stmts in
+  (match b.tail with
+   | Some tail -> check_inline_refcell_borrows ctx env' [ tail ]
+   | None -> ());
   let need_tail () =
     (* Branch yields no value: acceptable only when the branch
        definitely diverges (return/panic/break/continue);
@@ -21871,7 +21912,95 @@ and lower_string_return ctx env (e : expr) =
   release_for_return ctx env (Some e);
   emit_terminator ctx "return"
 
+and check_inline_refcell_borrows ctx env (expressions : expr list) =
+  (* RefCell borrows created inline are full-expression temporaries;
+     unlike [let r = cell.borrow_mut()], they have no binding for the
+     lexical borrow checker to register. Track sibling calls, while
+     branch bodies are checked later with their branch environment. *)
+  let uniq_states states =
+    List.fold_left
+      (fun acc state -> if List.mem state acc then acc else state :: acc)
+      [] states
+  in
+  let rec scan_expr states (e : expr) =
+    match e.edesc with
+    | Method_call (recv, mname, args) ->
+        let states = scan_expr states recv in
+        let states = scan_list states args in
+        (match (mname, args, static_ty ctx env recv) with
+         | ("borrow" | "borrow_mut" as m), [], Some (Refcell_ty _) ->
+             add_borrow states e recv (m = "borrow_mut")
+         | _ -> states)
+    | Binary (_, a, b) | Index (a, b) ->
+        scan_expr (scan_expr states a) b
+    | Nullish (a, b) ->
+        let after_left = scan_expr states a in
+        uniq_states (after_left @ scan_expr after_left b)
+    | Unary (_, inner) | Cast (inner, _) | Field (inner, _)
+    | Borrow inner | Ref inner | Ref_mut inner | Deref inner | Try inner
+    | Some_ctor inner | Ok_ctor inner | Err_ctor inner | Await inner
+    | Array_repeat (inner, _) ->
+        scan_expr states inner
+    | Call (_, args) | Assoc_call (_, _, args)
+    | Generic_call (_, _, args) | Array_lit args ->
+        scan_list states args
+    | Apply (callee, args) -> scan_list (scan_expr states callee) args
+    | Struct_lit (_, fields, update)
+    | Generic_struct_lit (_, _, fields, update) ->
+        let states =
+          List.fold_left (fun st (_, value) -> scan_expr st value)
+            states fields
+        in
+        (match update with Some value -> scan_expr states value | None -> states)
+    | Enum_lit (_, _, fields) | Generic_enum_lit (_, _, _, fields) ->
+        List.fold_left (fun st (_, value) -> scan_expr st value) states fields
+    | If_expr (condition, _, _) -> scan_expr states condition
+    | Match_expr (scrutinee, _) | Switch_expr (scrutinee, _) ->
+        scan_expr states scrutinee
+    | Opt_chain (recv, _, template) ->
+        let after_recv = scan_expr states recv in
+        uniq_states (after_recv @ scan_expr after_recv template)
+    | Unsafe_expr _ | Closure _ -> states
+    | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
+    | None_ctor -> states
+  and scan_list states expressions =
+    List.fold_left scan_expr states expressions
+  and add_borrow states (e : expr) (recv : expr) is_mut =
+    match borrow_place_of_expr recv with
+    | None -> states
+    | Some place ->
+        let origin = resolve_borrow_place ctx place in
+        let parent_group = borrow_group_of ctx (place_root place) in
+        check_new_local_borrow ctx e.espan "<inline RefCell borrow>"
+          origin parent_group is_mut;
+        List.map
+          (fun state ->
+             List.iter
+               (fun (prior_origin, prior_mut) ->
+                  if places_overlap origin prior_origin
+                     && (is_mut || prior_mut)
+                  then
+                    err e.espan
+                      (Printf.sprintf
+                         "borrow conflict in sla unit 21 (error.BorrowConflict: inline RefCell borrow of '%s' overlaps another live inline borrow of '%s', and at least one is mutable)"
+                         origin prior_origin))
+               state;
+             (origin, is_mut) :: state)
+          states
+  in
+  ignore (scan_list [ [] ] expressions)
 and lower_stmt ctx env (s : stmt) : env * bool =
+  let expressions =
+    match s.sdesc with
+    | Let (_, _, value) | Expr_stmt value | Return (Some value) -> [ value ]
+    | Place_assign (place, _, value) | Nullish_assign (place, value) ->
+        [ place; value ]
+    | While (condition, _) -> [ condition ]
+    | For (_, lo, hi, _) -> [ lo; hi ]
+    | For_keys (_, recv, _) -> [ recv ]
+    | _ -> []
+  in
+  check_inline_refcell_borrows ctx env expressions;
   match s.sdesc with
   | Defer _ ->
       err s.sspan "defer survived desugar (internal error)"
@@ -23376,6 +23505,12 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                 emit_terminator ctx "panic(87)";
                 emit_label ctx l_end
             | None -> ());
+           (match place.edesc with
+            | Deref _ ->
+                (* Scalar [&mut] dereferences use a caller slot; commit
+                   its deferred copy-back after the assignment store. *)
+                drain_pending ctx
+            | _ -> ());
            (env, false)
        | _ ->
            err s.sspan
