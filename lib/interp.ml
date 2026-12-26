@@ -17176,10 +17176,16 @@ and call_builtin it name args =
         mem_store it (need 5) U64 (VInt 0L);
         (try
            let host_idx = if name = "sa_std_tls_shaped_connect" then 0 else 1 in
-           let host_len = Int64.to_int (to_int64 (need (host_idx + 1))) in
-           let profile_len = Int64.to_int (to_int64 (need 4)) in
-           if to_int64 (need host_idx) = 0L || host_len <= 0
-              || profile_len < 0
+           (* of1 (96457): full i64 compares; host len 255 cap
+              (oe1), profile len 1MiB cap (oc1), bit63/plus32
+              lens must not truncate-alias *)
+           let host_len64 = to_int64 (need (host_idx + 1)) in
+           let profile_len64 = to_int64 (need 4) in
+           let host_len = Int64.to_int host_len64 in
+           let profile_len = Int64.to_int profile_len64 in
+           if to_int64 (need host_idx) = 0L || host_len64 <= 0L
+              || host_len64 > 255L
+              || profile_len64 < 0L || profile_len64 > 1048576L
               || (to_int64 (need 3) = 0L && profile_len > 0)
            then VInt (-22L)
            else begin
@@ -17191,8 +17197,9 @@ and call_builtin it name args =
              let cfg = tls_shaped_cfg host profile in
              let fd =
                if name = "sa_std_tls_shaped_start_tls" then begin
-                 let raw = Int64.to_int (to_int64 (need 0)) in
-                 if raw < 0 then tls_fail (-22);
+                 let raw64 = to_int64 (need 0) in
+                 let raw = Int64.to_int raw64 in
+                 if raw64 < 0L || raw64 > 2147483647L then tls_fail (-22);
                  let fd =
                    match Hashtbl.find_opt it.net_streams raw with
                    | Some stream_fd ->
@@ -17206,8 +17213,9 @@ and call_builtin it name args =
                   with _ -> tls_fail (-22));
                  fd
                end else begin
-                 let port = Int64.to_int (to_int64 (need 2)) in
-                 if port <= 0 || port > 65535 then tls_fail (-22);
+                 let port64 = to_int64 (need 2) in
+                 let port = Int64.to_int port64 in
+                 if port64 <= 0L || port64 > 65535L then tls_fail (-22);
                  tls_dial host port
                end
              in
@@ -17658,7 +17666,12 @@ and call_builtin it name args =
       if to_int64 (need 1) = 0L then VInt (-22L)
       else begin
         mem_store it (need 1) U64 (VInt 0L);
-        let h = Int64.to_int (to_int64 (need 0)) in
+        (* of1 (96457): handle i63 compare *)
+        let h64 = to_int64 (need 0) in
+        let h =
+          if h64 < 0L || h64 > Int64.of_int max_int then -1
+          else Int64.to_int h64
+        in
         (match Hashtbl.find_opt tls_conns h with
          | None -> VInt (-22L)
          | Some conn ->
@@ -17704,7 +17717,13 @@ and call_builtin it name args =
     "sa_std_tls_shaped_hello_ja4" ->
       if to_int64 (need 3) = 0L then VInt (-22L)
       else begin
-        let h = Int64.to_int (to_int64 (need 0)) in
+        (* of1 (96457): handle i63 compare; bad handle leaves
+           the out slot untouched (ASM agrees) *)
+        let h64 = to_int64 (need 0) in
+        let h =
+          if h64 < 0L || h64 > Int64.of_int max_int then -1
+          else Int64.to_int h64
+        in
         (match Hashtbl.find_opt tls_conns h with
          | None -> VInt (-22L)
          | Some conn ->
@@ -17720,8 +17739,12 @@ and call_builtin it name args =
                (match computed with
                 | None -> VInt (-22L)
                 | Some text ->
-                    let cap = Int64.to_int (to_int64 (need 2)) in
-                    if cap < 0 then VInt (-22L)
+                    let cap64 = to_int64 (need 2) in
+                    let cap =
+                      if cap64 > Int64.of_int max_int then max_int
+                      else Int64.to_int cap64
+                    in
+                    if cap64 < 0L then VInt (-22L)
                     else if cap > 0 && to_int64 (need 1) = 0L then
                       VInt (-22L)
                     else begin
