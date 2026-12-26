@@ -395,6 +395,16 @@ let core_externs =
     "sa_std_ssh_server_channel_accept";
     "sa_std_ssh_server_channel_exec";
     "sa_std_ssh_server_session_close";
+    (* oi1 (97341): ws client 8 + tls add_ca guard mirror *)
+    "sa_std_ws_client_supported";
+    "sa_std_ws_client_connect";
+    "sa_std_ws_client_add_ca_file";
+    "sa_std_tls_client_add_ca_file";
+    "sa_std_ws_client_send_text";
+    "sa_std_ws_client_send_binary";
+    "sa_std_ws_client_ping";
+    "sa_std_ws_client_recv";
+    "sa_std_ws_client_close";
     (* E-class multipart whole-family expansion (muse 60634,
        first of multipart/regex/json/toml/yaml, ts not
        mirrored): 18 names over the shared next_handle counter
@@ -15476,6 +15486,92 @@ static SA_UNUSED int32_t sa_cx_oh1_accept(void *out) {
   return 2;
 }
 static SA_UNUSED int32_t sa_cx_oh1_bad(void) { return 2; }
+/* oi1 (97341): ws client 8 + tls add_ca guard mirror of
+   lib/interp.ml.  No live ws session on this side (the
+   handshake/frame io is the registered live residual):
+   supported writes slot32 1; connect validates out
+   (cleared first)/url len 65536 cap/ws|wss scheme in
+   interp order, guard-pass returns -5 like a refused
+   dial; ws add_ca validates len 500 cap then file
+   existence (0/-22); tls add_ca validates len 180 cap/
+   absolute path, unreadable or non-PEM returns -5, a
+   BEGIN/END CERTIFICATE pair returns 0; send/ping/recv/
+   close have no live handle here, so recv clears both
+   out slots (null out -22 first, slots untouched) and
+   every handle op returns -22. */
+static SA_UNUSED int32_t sa_cx_oi1_supported(void *out) {
+  if (!out) return -22;
+  sa_cx_slot32(out, 1);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_oi1_connect(const void *url,
+                                           uint64_t len,
+                                           void *out) {
+  if (!out) return -22;
+  sa_cx_slot64(out, 0);
+  if (!url || len == 0 || len > 65536) return -22;
+  if (!((len >= 5 && memcmp(url, "ws://", 5) == 0) ||
+        (len >= 6 && memcmp(url, "wss://", 6) == 0)))
+    return -22;
+  return -5;
+}
+static SA_UNUSED int32_t sa_cx_oi1_add_ca(const void *path,
+                                          uint64_t len,
+                                          int tls) {
+  uint64_t cap = tls ? 180 : 500;
+  if (!path || len == 0 || len > cap) return -22;
+  if (tls && ((const unsigned char *)path)[0] != '/')
+    return -22;
+  char buf[512];
+  memcpy(buf, path, (size_t)len);
+  buf[len] = 0;
+  if (!tls) {
+#if !defined(_WIN32)
+    extern int access(const char *, int);
+    return access(buf, 0) == 0 ? 0 : -22;
+#else
+    FILE *f = fopen(buf, "rb");
+    if (!f) return -22;
+    fclose(f);
+    return 0;
+#endif
+  }
+  FILE *f = fopen(buf, "rb");
+  if (!f) return -5;
+  static const char begin_m[] = "-----BEGIN CERTIFICATE-----";
+  static const char end_m[] = "-----END CERTIFICATE-----";
+  const uint64_t bl = sizeof(begin_m) - 1;
+  const uint64_t el = sizeof(end_m) - 1;
+  unsigned char chunk[8192 + 64];
+  uint64_t carry = 0;
+  int seen_begin = 0;
+  size_t got;
+  while ((got = fread(chunk + carry, 1, 8192, f)) > 0) {
+    uint64_t total = carry + got;
+    for (uint64_t i = 0; i + bl <= total; i++) {
+      if (!seen_begin &&
+          memcmp(chunk + i, begin_m, (size_t)bl) == 0)
+        seen_begin = 1;
+      if (seen_begin && i + el <= total &&
+          memcmp(chunk + i, end_m, (size_t)el) == 0) {
+        fclose(f);
+        return 0;
+      }
+    }
+    carry = total > 64 ? 64 : total;
+    memmove(chunk, chunk + total - carry, (size_t)carry);
+  }
+  fclose(f);
+  return -5;
+}
+static SA_UNUSED int32_t sa_cx_oi1_recv(void *out_op,
+                                        void *out_buf) {
+  if (!out_op || !out_buf) return -22;
+  sa_cx_slot32(out_op, 0);
+  sa_cx_slot64(out_buf, 0);
+  return -22;
+}
+static SA_UNUSED int32_t sa_cx_oi1_bad(void) { return -22; }
 /* OCaml int_of_string_opt on a 63-bit int: optional sign, 0x/0o/0b
    prefixes, underscores after the first digit (repeating/trailing ok),
    no surrounding whitespace; overflow rejects */
@@ -46312,6 +46408,39 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       | "sa_std_ssh_server_channel_exec"
       | "sa_std_ssh_server_session_close" when n >= 1 ->
           Some ([], "sa_cx_oh1_bad()")
+      | "sa_std_ws_client_supported" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oi1_supported(%s)"
+                (ptr_p 0) )
+      | "sa_std_ws_client_connect" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_oi1_connect(%s, %s, %s)" (ptr_p 0)
+                (u64_p 1) (ptr_p 2) )
+      | "sa_std_ws_client_add_ca_file" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_oi1_add_ca(%s, %s, 0)" (ptr_p 0)
+                (u64_p 1) )
+      | "sa_std_tls_client_add_ca_file" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_oi1_add_ca(%s, %s, 1)" (ptr_p 0)
+                (u64_p 1) )
+      | "sa_std_ws_client_recv" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oi1_recv(%s, %s)"
+                (ptr_p 1) (ptr_p 2) )
+      | "sa_std_ws_client_send_text"
+      | "sa_std_ws_client_send_binary"
+      | "sa_std_ws_client_ping" | "sa_std_ws_client_close"
+        when n >= 1 ->
+          Some ([], "sa_cx_oi1_bad()")
       (* E-class multipart whole-family expansion (muse 60634):
          helper calls mirror lib/interp.ml argument order,
          out-slot clearing and failure codes 0/1/2/3/9/100 *)
@@ -50372,7 +50501,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_of1_hello"; "sa_cx_og1_supported";
            "sa_cx_og1_connect"; "sa_cx_og1_bad";
            "sa_cx_oh1_listen"; "sa_cx_oh1_accept";
-           "sa_cx_oh1_bad" ]
+           "sa_cx_oh1_bad"; "sa_cx_oi1_supported";
+           "sa_cx_oi1_connect"; "sa_cx_oi1_add_ca";
+           "sa_cx_oi1_recv"; "sa_cx_oi1_bad" ]
        else [])
     @ (if probe_present || json_present then
          [ "sa_cx_jval";

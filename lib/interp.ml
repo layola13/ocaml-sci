@@ -17551,8 +17551,12 @@ and call_builtin it name args =
              (try Unix.close fd with _ -> ());
              VInt 0L)
   | "sa_std_tls_client_add_ca_file" ->
-      let len = Int64.to_int (to_int64 (need 1)) in
-      if to_int64 (need 0) = 0L || len <= 0 then VInt (-22L)
+      (* oi1: full i64 len, 180 cap (ASM stack path buffer);
+         plus32/huge lengths used to truncate or read OOB *)
+      let len64 = to_int64 (need 1) in
+      let len = Int64.to_int len64 in
+      if to_int64 (need 0) = 0L || len64 <= 0L || len64 > 180L
+      then VInt (-22L)
       else
         (try
            let path = bytes_of_ptr it (need 0) len in
@@ -20859,8 +20863,12 @@ and call_builtin it name args =
       if to_int64 (need 2) = 0L then VInt (-22L)
       else begin
         mem_store it (need 2) U64 (VInt 0L);
-        let ulen = Int64.to_int (to_int64 (need 1)) in
-        if ulen <= 0 || to_int64 (need 0) = 0L then VInt (-22L)
+        (* oi1: full i64 len, 65536 cap; plus32 used to PANIC
+           OOB in bytes_of_ptr, neg/huge dialled on ASM *)
+        let ulen64 = to_int64 (need 1) in
+        let ulen = Int64.to_int ulen64 in
+        if ulen64 <= 0L || ulen64 > 65536L || to_int64 (need 0) = 0L
+        then VInt (-22L)
         else begin
           let url = bytes_of_ptr it (need 0) ulen in
           if
@@ -20877,8 +20885,11 @@ and call_builtin it name args =
         end
       end
   | "sa_std_ws_client_add_ca_file" ->
-      let plen = Int64.to_int (to_int64 (need 1)) in
-      if plen <= 0 || to_int64 (need 0) = 0L then VInt (-22L)
+      (* oi1: full i64 len, 500 cap (ASM stack path buffer) *)
+      let plen64 = to_int64 (need 1) in
+      let plen = Int64.to_int plen64 in
+      if plen64 <= 0L || plen64 > 500L || to_int64 (need 0) = 0L
+      then VInt (-22L)
       else begin
         let path = bytes_of_ptr it (need 0) plen in
         if Sys.file_exists path then begin
@@ -20888,12 +20899,19 @@ and call_builtin it name args =
       end
   | "sa_std_ws_client_send_text" | "sa_std_ws_client_send_binary"
   | "sa_std_ws_client_ping" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
-      let len = Int64.to_int (to_int64 (need 2)) in
+      (* oi1: i63 handle (bit63 alias missed), len cap 16MiB *)
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
+      let len64 = to_int64 (need 2) in
+      let len = Int64.to_int len64 in
       (match Hashtbl.find_opt it.http_ws h with
        | None -> VInt (-22L)
        | Some (fd, _) ->
-           if len < 0 || (len > 0 && to_int64 (need 1) = 0L) then VInt (-22L)
+           if len64 < 0L || len64 > 16777216L
+              || (len > 0 && to_int64 (need 1) = 0L) then VInt (-22L)
            else if name = "sa_std_ws_client_ping" && len > 125 then VInt (-22L)
            else
              (try
@@ -20935,7 +20953,11 @@ and call_builtin it name args =
                 VInt 0L
               with _ -> VInt (-5L)))
   | "sa_std_ws_client_recv" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       if to_int64 (need 1) = 0L || to_int64 (need 2) = 0L then VInt (-22L)
       else begin
         mem_store it (need 1) U32 (VInt 0L);
@@ -21040,7 +21062,11 @@ and call_builtin it name args =
              try loop 0 "" with _ -> VInt (-5L))
       end
   | "sa_std_ws_client_close" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h =
+        if h64 < 0L || h64 > Int64.of_int max_int then -1
+        else Int64.to_int h64
+      in
       (match Hashtbl.find_opt it.http_ws h with
        | None -> VInt (-22L)
        | Some (fd, _) ->
