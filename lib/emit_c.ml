@@ -54500,6 +54500,17 @@ type bl_analysis = {
   bla_name_mismatch : int;
   bla_name_examples : string list;
   bla_drop_mismatch : int;
+  (* segment82 (98370): fine registration of the coarse
+     spans -- one entry per coarse chunk with its
+     defined names/deps/droppable/root, plus provenance
+     counts (source-anchored: pp chunks and the chunk
+     defining a per-extern block's registered main name;
+     classifier-derived: the rest, whose metadata still
+     comes from the text chunk classifier -- the knife-5
+     obstacle, measured not hidden) *)
+  bla_fine_entries : block_entry list;
+  bla_fine_anchored : int;
+  bla_fine_derived : int;
 }
 
 let blocklist_analyze ~extra_roots (text : string)
@@ -54525,6 +54536,9 @@ let blocklist_analyze ~extra_roots (text : string)
     Hashtbl.create 64
   in
   let units = ref [] in
+  let fine_entries = ref [] in
+  let fine_anchored = ref 0 in
+  let fine_derived = ref 0 in
   let coarse_chunks = ref 0 in
   let ambig_chunks = ref 0 in
   let ambig_bytes = ref 0 in
@@ -54576,6 +54590,60 @@ let blocklist_analyze ~extra_roots (text : string)
        | Some b when b.bcoarse ->
            incr coarse_chunks;
            if c.sc_stop > b.bstop then incr straddle;
+           (* segment82 fine registration of this coarse
+              chunk; span is the chunk emission span
+              (carries the previous chunk's trailing
+              newline, as the verdict emission does) *)
+           let is_pp = pos < c.sc_stop && text.[pos] = '#' in
+           let first_word =
+             let rec go i =
+               if i < c.sc_stop
+                  && ((text.[i] >= 'A' && text.[i] <= 'Z')
+                      || (text.[i] >= 'a' && text.[i] <= 'z')
+                      || (text.[i] >= '0' && text.[i] <= '9')
+                      || text.[i] = '_')
+               then go (i + 1)
+               else i
+             in
+             if pos < c.sc_stop then String.sub text pos (go pos - pos)
+             else ""
+           in
+           let has_brace =
+             let rec go i =
+               i < c.sc_stop && (text.[i] = '{' || go (i + 1))
+             in
+             go pos
+           in
+           let fkind =
+             if is_pp then Bk_pp
+             else if
+               List.mem first_word
+                 [ "typedef"; "struct"; "union"; "enum" ]
+             then Bk_type
+             else if first_word = "extern" then Bk_decl
+             else if c.sc_names <> [] && has_brace then Bk_func
+             else if c.sc_names <> [] then Bk_decl
+             else Bk_untagged
+           in
+           let anchored =
+             is_pp
+             || (b.bnames <> []
+                 && List.exists
+                      (fun nm -> List.mem nm c.sc_names)
+                      b.bnames)
+           in
+           if anchored then incr fine_anchored
+           else incr fine_derived;
+           fine_entries :=
+             { bname =
+                 (match c.sc_names with
+                  | nm :: _ -> nm
+                  | [] -> b.bname);
+               bnames = c.sc_names; bdeps = c.sc_refs;
+               bdroppable = c.sc_droppable; broot = c.sc_root;
+               bstart = c.sc_start; bstop = c.sc_stop;
+               bkind = fkind; bcoarse = false }
+             :: !fine_entries;
            units :=
              ( c.sc_start, c.sc_stop, c.sc_names, c.sc_droppable,
                c.sc_root, c.sc_refs, b.bkind, false, c.sc_names,
@@ -54695,7 +54763,308 @@ let blocklist_analyze ~extra_roots (text : string)
     bla_ambig_bytes = !ambig_bytes;
     bla_name_mismatch = !name_mismatch;
     bla_name_examples = !name_examples;
-    bla_drop_mismatch = !drop_mismatch }
+    bla_drop_mismatch = !drop_mismatch;
+    bla_fine_entries = List.rev !fine_entries;
+    bla_fine_anchored = !fine_anchored;
+    bla_fine_derived = !fine_derived }
+
+(* Segment82 (98370) same-name collision measurement,
+   report-only: a local/parameter declaration or a
+   struct field spelled like a defined helper name makes
+   the identifier closure keep that helper
+   conservatively.  Counterfactual closures remove a
+   chunk reference when every textual occurrence of the
+   name in the chunk is a field access ([.name] /
+   [->name], never a helper reference) resp. field
+   access or shadowed by a same-name declaration in the
+   chunk (occurrences at/after the declaration site;
+   earlier occurrences stay real references).
+   Paste-synthesized references have no textual
+   occurrence and are never removed; a chunk's own
+   defined names are never removed.  Droppable chunks
+   reachable in the real closure but not in a
+   counterfactual are the conservative retention
+   attributable to collisions under that rule.
+   Declaration detection is a disclosed heuristic:
+   previous token an identifier (not a control keyword)
+   and next non-space char one of [; , = [ )]. *)
+type collision_result = {
+  col_field_occ : int;
+  col_shadow_occ : int;
+  col_field_names : int;
+  col_local_names : int;
+  col_retained_field_chunks : int;
+  col_retained_field_bytes : int;
+  col_retained_chunks : int;
+  col_retained_bytes : int;
+  col_examples : string list;
+}
+
+let collision_measure ~extra_roots (text : string)
+    (chunks : shrink_chunk array) (reachable : bool array)
+    : collision_result =
+  let n = String.length text in
+  let clean_b = Bytes.of_string text in
+  let blank i j =
+    for k = i to j - 1 do
+      if Bytes.get clean_b k <> '\n' then Bytes.set clean_b k ' '
+    done
+  in
+  let rec strip i =
+    if i < n then
+      if i + 1 < n && text.[i] = '/' && text.[i + 1] = '*' then begin
+        let rec find j =
+          if j + 1 >= n then n
+          else if text.[j] = '*' && text.[j + 1] = '/' then j + 2
+          else find (j + 1)
+        in
+        let j = find (i + 2) in
+        blank i j; strip j
+      end
+      else if i + 1 < n && text.[i] = '/' && text.[i + 1] = '/' then begin
+        let rec find j =
+          if j >= n || text.[j] = '\n' then j else find (j + 1)
+        in
+        let j = find i in
+        blank i j; strip j
+      end
+      else if text.[i] = '"' || text.[i] = '\'' then begin
+        let q = text.[i] in
+        let rec find j =
+          if j >= n then n
+          else if text.[j] = '\\' then find (j + 2)
+          else if text.[j] = q then j + 1
+          else find (j + 1)
+        in
+        let j = find (i + 1) in
+        blank i j; strip j
+      end
+      else strip (i + 1)
+  in
+  strip 0;
+  let clean = Bytes.to_string clean_b in
+  let is_id_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+  in
+  let is_id c = is_id_start c || (c >= '0' && c <= '9') in
+  let defined : (string, unit) Hashtbl.t = Hashtbl.create 1024 in
+  Array.iter
+    (fun c ->
+       List.iter (fun nm -> Hashtbl.replace defined nm ()) c.sc_names)
+    chunks;
+  (* occurrences of defined names: (chunk, name, pos,
+     field, decl_site) *)
+  let occ = ref [] in
+  let chunk_idx = ref 0 in
+  let prev_ident = ref None in
+  let prev_char = ref '\000' in
+  let i = ref 0 in
+  while !i < n do
+    let c = clean.[!i] in
+    if is_id_start c then begin
+      let j = ref (!i + 1) in
+      while !j < n && is_id clean.[!j] do incr j done;
+      let name = String.sub clean !i (!j - !i) in
+      while !chunk_idx < Array.length chunks
+            && !i >= chunks.(!chunk_idx).sc_stop
+      do incr chunk_idx done;
+      if Hashtbl.mem defined name
+         && !chunk_idx < Array.length chunks
+      then begin
+        (* field access: [.name] or [->name] *)
+        let k = ref (!i - 1) in
+        while !k >= 0
+              && (clean.[!k] = ' ' || clean.[!k] = '\t')
+        do decr k done;
+        let field =
+          !k >= 0
+          && (clean.[!k] = '.'
+              || (clean.[!k] = '>' && !k >= 1
+                  && clean.[!k - 1] = '-'))
+        in
+        let next_ch =
+          let k = ref !j in
+          while !k < n
+                && (clean.[!k] = ' ' || clean.[!k] = '\t'
+                    || clean.[!k] = '\n' || clean.[!k] = '\r')
+          do incr k done;
+          if !k < n then clean.[!k] else '\000'
+        in
+        let decl_site =
+          (not field)
+          && (match !prev_ident with
+              | Some p ->
+                  not
+                    (List.mem p
+                       [ "return"; "if"; "while"; "for"; "sizeof";
+                         "case"; "switch"; "else"; "do"; "goto" ])
+              | None -> false)
+          && List.mem next_ch [ ';'; ','; '='; '['; ')' ]
+        in
+        occ := (!chunk_idx, name, !i, field, decl_site) :: !occ
+      end;
+      prev_ident := Some name;
+      prev_char := clean.[!j - 1];
+      i := !j
+    end
+    else begin
+      if c <> ' ' && c <> '\t' && c <> '\n' && c <> '\r' then begin
+        prev_ident := None;
+        prev_char := c
+      end;
+      incr i
+    end
+  done;
+  ignore !prev_char;
+  let occ = List.rev !occ in
+  (* per (chunk, name): total, field, first decl pos *)
+  let agg : (int * string, int * int * int option) Hashtbl.t =
+    Hashtbl.create 1024
+  in
+  List.iter
+    (fun (idx, name, pos, field, decl_site) ->
+       let (tot, fld, decl) =
+         match Hashtbl.find_opt agg (idx, name) with
+         | Some v -> v
+         | None -> (0, 0, None)
+       in
+       let decl =
+         match (decl, decl_site) with
+         | None, true -> Some pos
+         | d, _ -> d
+       in
+       Hashtbl.replace agg (idx, name)
+         (tot + 1, fld + (if field then 1 else 0), decl))
+    occ;
+  let shadowed_of idx name =
+    match Hashtbl.find_opt agg (idx, name) with
+    | Some (_, _, Some decl_pos) ->
+        List.fold_left
+          (fun acc (i2, n2, pos, field, _) ->
+             if i2 = idx && n2 = name && not field
+                && pos >= decl_pos
+             then acc + 1
+             else acc)
+          0 occ
+    | _ -> 0
+  in
+  (* shadowed counts cached per (chunk, name) *)
+  let shadow_cache : (int * string, int) Hashtbl.t =
+    Hashtbl.create 256
+  in
+  let shadowed idx name =
+    match Hashtbl.find_opt shadow_cache (idx, name) with
+    | Some v -> v
+    | None ->
+        let v = shadowed_of idx name in
+        Hashtbl.replace shadow_cache (idx, name) v;
+        v
+  in
+  let field_occ = ref 0 in
+  let shadow_occ = ref 0 in
+  let field_names : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+  let local_names : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+  Hashtbl.iter
+    (fun (idx, name) (_, fld, decl) ->
+       if not (List.mem name chunks.(idx).sc_names) then begin
+         field_occ := !field_occ + fld;
+         if fld > 0 then Hashtbl.replace field_names name ();
+         match decl with
+         | Some _ ->
+             Hashtbl.replace local_names name ();
+             shadow_occ := !shadow_occ + shadowed idx name
+         | None -> ()
+       end)
+    agg;
+  let by_name : (string, int list) Hashtbl.t = Hashtbl.create 1024 in
+  Array.iteri
+    (fun idx c ->
+       List.iter
+         (fun nm ->
+            let prev =
+              match Hashtbl.find_opt by_name nm with
+              | Some l -> l
+              | None -> []
+            in
+            Hashtbl.replace by_name nm (idx :: prev))
+         c.sc_names)
+    chunks;
+  let counterfactual ~with_local =
+    let reach = Array.make (Array.length chunks) false in
+    let work = ref [] in
+    let mark idx =
+      if not reach.(idx) then begin
+        reach.(idx) <- true; work := idx :: !work
+      end
+    in
+    Array.iteri (fun idx c -> if c.sc_root then mark idx) chunks;
+    List.iter
+      (fun nm ->
+         match Hashtbl.find_opt by_name nm with
+         | Some idxs -> List.iter mark idxs
+         | None -> ())
+      extra_roots;
+    let removable idx name =
+      if List.mem name chunks.(idx).sc_names then false
+      else
+        match Hashtbl.find_opt agg (idx, name) with
+        | None -> false (* paste-synthesized: keep *)
+        | Some (tot, fld, _) ->
+            fld = tot
+            || (with_local && fld + shadowed idx name = tot)
+    in
+    let rec drain () =
+      match !work with
+      | [] -> ()
+      | idx :: rest ->
+          work := rest;
+          List.iter
+            (fun nm ->
+               if not (removable idx nm) then
+                 match Hashtbl.find_opt by_name nm with
+                 | Some idxs -> List.iter mark idxs
+                 | None -> ())
+            chunks.(idx).sc_refs;
+          drain ()
+    in
+    drain ();
+    reach
+  in
+  let retained reach =
+    let cnt = ref 0 in
+    let bytes = ref 0 in
+    let examples = ref [] in
+    Array.iteri
+      (fun idx c ->
+         if c.sc_droppable && reachable.(idx) && not reach.(idx)
+         then begin
+           incr cnt;
+           bytes := !bytes + (c.sc_stop - c.sc_start);
+           if List.length !examples < 5 then
+             examples :=
+               (match c.sc_names with
+                | nm :: _ -> nm
+                | [] -> "?")
+               :: !examples
+         end)
+      chunks;
+    (!cnt, !bytes, List.rev !examples)
+  in
+  let (rf_cnt, rf_bytes, _) =
+    retained (counterfactual ~with_local:false)
+  in
+  let (r_cnt, r_bytes, examples) =
+    retained (counterfactual ~with_local:true)
+  in
+  { col_field_occ = !field_occ;
+    col_shadow_occ = !shadow_occ;
+    col_field_names = Hashtbl.length field_names;
+    col_local_names = Hashtbl.length local_names;
+    col_retained_field_chunks = rf_cnt;
+    col_retained_field_bytes = rf_bytes;
+    col_retained_chunks = r_cnt;
+    col_retained_bytes = r_bytes;
+    col_examples = examples }
 
 let blocklist_dual ~extra_roots (text : string)
     (blocks : block_entry list) : dual_result =
@@ -54804,6 +55173,36 @@ let blocklist_dual ~extra_roots (text : string)
     in
     "{" ^ String.concat "," (List.sort String.compare parts) ^ "}"
   in
+  let col =
+    collision_measure ~extra_roots text chunks reachable
+  in
+  let fine = a.bla_fine_entries in
+  let fine_droppable =
+    List.length (List.filter (fun b -> b.bdroppable) fine)
+  in
+  let fine_root =
+    List.length (List.filter (fun b -> b.broot) fine)
+  in
+  let fine_bytes =
+    List.fold_left (fun acc b -> acc + (b.bstop - b.bstart)) 0 fine
+  in
+  let fine_by_kind =
+    let tbl : (string, int) Hashtbl.t = Hashtbl.create 8 in
+    List.iter
+      (fun b ->
+         let k = block_kind_name b.bkind in
+         let v =
+           match Hashtbl.find_opt tbl k with Some v -> v | None -> 0
+         in
+         Hashtbl.replace tbl k (v + 1))
+      fine;
+    let parts =
+      Hashtbl.fold
+        (fun k v acc -> Printf.sprintf "\"%s\":%d" k v :: acc)
+        tbl []
+    in
+    "{" ^ String.concat "," (List.sort String.compare parts) ^ "}"
+  in
   let json =
     Printf.sprintf
       "{\"bytes\":%d,\"blocks\":%d,\"units\":%d,\"chunks\":%d,\
@@ -54813,7 +55212,17 @@ let blocklist_dual ~extra_roots (text : string)
        \"text_only\":%d,\"list_only\":%d,       \"ws_text_only\":%d,\"ws_list_only\":%d,\
        \"text_only_kind\":%s,\"list_only_kind\":%s,\
        \"name_mismatch\":%d,\"drop_mismatch\":%d,\
-       \"name_examples\":[%s],\"blocks_by_kind\":%s}"
+       \"name_examples\":[%s],\"blocks_by_kind\":%s,\
+       \"fine_entries\":%d,\"fine_droppable\":%d,\
+       \"fine_root\":%d,\"fine_bytes\":%d,\
+       \"fine_anchored\":%d,\"fine_derived\":%d,\
+       \"fine_by_kind\":%s,\"coarse_delegated_shrink\":%d,\
+       \"coll_field_occ\":%d,\"coll_shadow_occ\":%d,\
+       \"coll_field_names\":%d,\"coll_local_names\":%d,\
+       \"coll_retained_field_chunks\":%d,\
+       \"coll_retained_field_bytes\":%d,\
+       \"coll_retained_chunks\":%d,\"coll_retained_bytes\":%d,\
+       \"coll_examples\":[%s]}"
       n (List.length blocks) (Array.length units)
       (Array.length chunks) !gap_bytes !straddle !coarse_chunks
       !ambig_chunks !ambig_bytes (List.length extra_roots)
@@ -54823,7 +55232,14 @@ let blocklist_dual ~extra_roots (text : string)
       (kind_json list_only_kind) !name_mismatch !drop_mismatch
       (String.concat ","
          (List.map (Printf.sprintf "%S") (List.rev !name_examples)))
-      blocks_by_kind
+      blocks_by_kind (List.length fine) fine_droppable fine_root
+      fine_bytes a.bla_fine_anchored a.bla_fine_derived fine_by_kind
+      !coarse_chunks col.col_field_occ col.col_shadow_occ
+      col.col_field_names col.col_local_names
+      col.col_retained_field_chunks col.col_retained_field_bytes
+      col.col_retained_chunks col.col_retained_bytes
+      (String.concat ","
+         (List.map (Printf.sprintf "%S") col.col_examples))
   in
   { dr_json = json; dr_text_only = !text_only;
     dr_list_only = !list_only; dr_name_mismatch = !name_mismatch;
