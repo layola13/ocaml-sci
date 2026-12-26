@@ -1395,6 +1395,33 @@ let aggregate_size ctx span = function
   | Enum_ty name -> (enum_layout ctx span name).el_size
   | ty -> err span ("type " ^ ((ty_name ty)) ^ " is not an aggregate")
 
+(* cold27: const-blob length/durability live persistently in
+   [str_info] (never cleared); the per-function [str_lens] /
+   [str_durable] tables are cleared at each function entry
+   without reseeding every const (that reseed was O(consts)
+   hash replaces per function).  Lookups check the
+   per-function table first (in-function entries, including
+   any overwrite of a const key, win exactly as before) and
+   fall back to [str_info] for [&SLA_STR_n] const operands:
+   length is the literal byte length, durability is [true],
+   matching the old reseed values byte for byte. *)
+let str_len_opt ctx key =
+  match Hashtbl.find_opt ctx.str_lens key with
+  | Some _ as hit -> hit
+  | None ->
+      (match Hashtbl.find_opt ctx.str_info key with
+       | Some (len, _) -> Some (string_of_int len)
+       | None -> None)
+
+let str_durable_opt ctx key =
+  match Hashtbl.find_opt ctx.str_durable key with
+  | Some _ as hit -> hit
+  | None ->
+      if Hashtbl.mem ctx.str_info key then Some true else None
+
+let str_len_mem ctx key =
+  Hashtbl.mem ctx.str_lens key || Hashtbl.mem ctx.str_info key
+
 (* Register (or reuse) an [@const utf8] blob for [content] and
    return its ptr operand text ([&SLA_STR_n]). *)
 let string_const ctx content =
@@ -5115,7 +5142,7 @@ let check_return_view_escape ctx (e : expr) : unit =
       | None -> ()
   | Some origin
     when (match ctx.cur_ret with Struct_ty "Str" -> true | _ -> false)
-         && Hashtbl.find_opt ctx.str_durable origin = Some true ->
+         && str_durable_opt ctx origin = Some true ->
       (* str_view return: a [Str] view of a durable origin
          (a String parameter, whose bytes belong to the
          caller) may leave through a [-> Str] return; the
@@ -7198,7 +7225,7 @@ and string_operand ctx env (e : expr) : string * string =
                 Hashtbl.replace ctx.str_durable p true;
                 (p, l)
             | _ ->
-           (match Hashtbl.find_opt ctx.str_lens reg with
+           (match str_len_opt ctx reg with
             | Some len_text -> (reg, len_text)
             | None when ty = Raw_ptr ->
                 (* A raw ptr read as a C string: known length
@@ -7225,7 +7252,7 @@ and string_operand ctx env (e : expr) : string * string =
       if ty <> Prim Sa_types.Ptr then
         err e.espan "expected a string-valued if/match expression";
       let text = operand_text opnd in
-      (match Hashtbl.find_opt ctx.str_lens text with
+      (match str_len_opt ctx text with
        | Some len_text -> (text, len_text)
        | None ->
            err e.espan
@@ -7235,13 +7262,13 @@ and string_operand ctx env (e : expr) : string * string =
        | Some (Prim Sa_types.Ptr) ->
            let (opnd, _ty) = lower_expr ctx env ~expected:None e in
            let text = operand_text opnd in
-           (match Hashtbl.find_opt ctx.str_lens text with
+           (match str_len_opt ctx text with
             | Some len_text -> (text, len_text)
             | None -> err e.espan "string field lost its length")
        | Some Raw_ptr ->
            let (opnd, _ty) = lower_expr ctx env ~expected:None e in
            let text = operand_text opnd in
-           (match Hashtbl.find_opt ctx.str_lens text with
+           (match str_len_opt ctx text with
             | Some len_text -> (text, len_text)
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
@@ -7259,7 +7286,7 @@ and string_operand ctx env (e : expr) : string * string =
        | Some (Prim Sa_types.Ptr) ->
            let (opnd, _ty) = lower_expr ctx env ~expected:None e in
            let text = operand_text opnd in
-           (match Hashtbl.find_opt ctx.str_lens text with
+           (match str_len_opt ctx text with
             | Some len_text -> (text, len_text)
             | None -> err e.espan "string array element lost its length")
        | _ ->
@@ -7278,7 +7305,7 @@ and string_operand ctx env (e : expr) : string * string =
            if ty <> Prim Sa_types.Ptr then
              err e.espan "expected a string value";
            let text = operand_text opnd in
-           (match Hashtbl.find_opt ctx.str_lens text with
+           (match str_len_opt ctx text with
             | Some len_text -> (text, len_text)
             | None -> err e.espan "computed string lost its length")
        | Some Raw_ptr ->
@@ -7288,7 +7315,7 @@ and string_operand ctx env (e : expr) : string * string =
            if ty <> Raw_ptr then
              err e.espan "expected a string value";
            let text = operand_text opnd in
-           (match Hashtbl.find_opt ctx.str_lens text with
+           (match str_len_opt ctx text with
             | Some len_text -> (text, len_text)
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
@@ -7311,7 +7338,7 @@ and string_operand ctx env (e : expr) : string * string =
        | Some Raw_ptr ->
            let (opnd, _ty) = lower_expr ctx env ~expected:None e in
            let text = operand_text opnd in
-           (match Hashtbl.find_opt ctx.str_lens text with
+           (match str_len_opt ctx text with
             | Some len_text -> (text, len_text)
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
@@ -7367,13 +7394,13 @@ and store_elem ctx span home elem i (opnd : operand) =
          field store, so an escaping array cannot dangle. *)
       let text = operand_text opnd in
       let len_text =
-        match Hashtbl.find_opt ctx.str_lens text with
+        match str_len_opt ctx text with
         | Some l -> l
         | None ->
             err span "string array element value lost its length"
       in
       let text =
-        if Hashtbl.find_opt ctx.str_durable text = Some true then text
+        if str_durable_opt ctx text = Some true then text
         else begin
           let hb = str_buf_alloc ctx "alloc" len_text in
           copy_string_into ctx hb (text, len_text);
@@ -7395,7 +7422,7 @@ and store_elem ctx span home elem i (opnd : operand) =
          element store. *)
       let text = operand_text opnd in
       let len_text =
-        match Hashtbl.find_opt ctx.str_lens text with
+        match str_len_opt ctx text with
         | Some l -> l
         | None -> err span "slice array element value lost its length"
       in
@@ -7555,7 +7582,7 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
                     wins, otherwise a NUL scan), like [string_operand]
                     on a raw ptr. *)
                  let text = operand_text opnd in
-                 (match Hashtbl.find_opt ctx.str_lens text with
+                 (match str_len_opt ctx text with
                   | Some _ -> ()
                   | None ->
                       let (base, mat) = ptr_reg_of ctx opnd in
@@ -7744,7 +7771,7 @@ and lower_array_repeat ctx env ~expected (e : expr) v n : operand * ty =
            | Sa_types.Ptr ->
                let text = operand_text opnd in
                let len =
-                 match Hashtbl.find_opt ctx.str_lens text with
+                 match str_len_opt ctx text with
                  | Some l -> l
                  | None ->
                      err v.espan
@@ -8150,7 +8177,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
                        let (p, l) = slice_pair_load ctx reg in
                        (p, l, elem)
                      end else
-                       (match Hashtbl.find_opt ctx.str_lens reg with
+                       (match str_len_opt ctx reg with
                         | Some l -> (reg, l, elem)
                         | None ->
                             err e.espan
@@ -8205,7 +8232,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
       | Some (Slice_ty elem) ->
           let (opnd, _ty) = lower_expr ctx env ~expected:None e in
           let text = operand_text opnd in
-          (match Hashtbl.find_opt ctx.str_lens text with
+          (match str_len_opt ctx text with
            | Some l -> (text, l, elem)
            | None ->
                err e.espan "slice field lost its length in sla unit 21")
@@ -8214,7 +8241,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
           (match ty with
            | Slice_ty elem ->
                let text = operand_text opnd in
-               (match Hashtbl.find_opt ctx.str_lens text with
+               (match str_len_opt ctx text with
                 | Some l -> (text, l, elem)
                 | None ->
                     err e.espan
@@ -8251,13 +8278,13 @@ and slice_pair ctx env (e : expr) : string * string * ty =
                   let (p, l) = slice_pair_load ctx text in
                   (p, l, elem)
                 end else
-                  (match Hashtbl.find_opt ctx.str_lens text with
+                  (match str_len_opt ctx text with
                    | Some l -> (text, l, elem)
                    | None ->
                        err e.espan "slice value lost its length in sla unit 21")
             | Prim Sa_types.Ptr ->
                 let text = operand_text opnd in
-                (match Hashtbl.find_opt ctx.str_lens text with
+                (match str_len_opt ctx text with
                  | Some l -> (text, l, Prim Sa_types.U8)
                  | None ->
                      err e.espan "string value lost its length in sla unit 21")
@@ -8453,7 +8480,7 @@ and str_slice_pair ctx env (e : expr) args : string * string * ty =
      indexed, copied and stored repeatedly). *)
   let ptr = ptr_slot_copy ctx raw_ptr in
   Hashtbl.replace ctx.str_lens ptr n;
-  (match Hashtbl.find_opt ctx.str_durable ptr_text with
+  (match str_durable_opt ctx ptr_text with
    | Some d -> Hashtbl.replace ctx.str_durable ptr d
    | None -> Hashtbl.replace ctx.str_durable ptr false);
   (ptr, n, elem)
@@ -8659,7 +8686,7 @@ and slice_content_eq ctx span (pa, la) (pb, lb) elem : string =
    stored or returned view cannot dangle; durable views pass
    by pointer.  Returns the (possibly fresh) pointer text. *)
 and slice_heap_copy ctx span ptr_text len_text elem =
-  if Hashtbl.find_opt ctx.str_durable ptr_text = Some true then ptr_text
+  if str_durable_opt ctx ptr_text = Some true then ptr_text
   else begin
     let stride = slice_elem_stride ctx span elem in
     let bytes_text =
@@ -10003,7 +10030,7 @@ and iter_fold ctx env (e : expr) src elem init c : operand * ty =
         emit ctx ((pair) ^ " = stack_alloc 16");
         let store_str (text, len_text) =
           let text =
-            if Hashtbl.find_opt ctx.str_durable text = Some true
+            if str_durable_opt ctx text = Some true
             then text
             else begin
               let hb = str_buf_alloc ctx "alloc" len_text in
@@ -10435,7 +10462,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
                 an owned String element)"
          | _ -> ());
         let text =
-          if Hashtbl.find_opt ctx.str_durable text = Some true then text
+          if str_durable_opt ctx text = Some true then text
           else begin
             let hb = str_buf_alloc ctx "alloc" len_text in
             copy_string_into ctx hb (text, len_text);
@@ -12113,9 +12140,9 @@ and str_source_durable ctx env (e : expr) : bool =
   | Ident name -> (
       match List.assoc_opt name env with
       | Some (reg, _, _) ->
-          Hashtbl.find_opt ctx.str_durable reg = Some true
-          || Hashtbl.find_opt ctx.str_durable name = Some true
-      | None -> Hashtbl.find_opt ctx.str_durable name = Some true)
+          str_durable_opt ctx reg = Some true
+          || str_durable_opt ctx name = Some true
+      | None -> str_durable_opt ctx name = Some true)
   | Call ("__str_slice", base :: _) -> str_source_durable ctx env base
   | _ -> false
 
@@ -12902,7 +12929,7 @@ and check_aggregate_return_escape ctx env (e : expr) : unit =
       List.iter
         (fun (_key, origin) ->
            if
-             Hashtbl.find_opt ctx.str_durable origin <> Some true
+             str_durable_opt ctx origin <> Some true
              && ctx.cur_ret_origin <> Some origin
            then
              err e.espan
@@ -13548,7 +13575,7 @@ and store_value_at ctx env span home off fty (value : expr) =
          into a longer-lived home): copy non-durable bytes to a
          heap [alloc] first. *)
       let text =
-        if Hashtbl.find_opt ctx.str_durable text = Some true then text
+        if str_durable_opt ctx text = Some true then text
         else begin
           let hb = str_buf_alloc ctx "alloc" len_text in
           copy_string_into ctx hb (text, len_text);
@@ -13567,7 +13594,7 @@ and store_value_at ctx env span home off fty (value : expr) =
             (* A frame-local string buffer stored as a raw ptr
                would dangle if the aggregate escapes: heap-copy
                non-durable bytes first, like a string field. *)
-            if Hashtbl.find_opt ctx.str_durable text = Some true then
+            if str_durable_opt ctx text = Some true then
               text
             else begin
               let hb = str_buf_alloc ctx "alloc" len_text in
@@ -14946,7 +14973,7 @@ and lower_closure_call ctx env (e : expr)
       match pty with
       | Prim Sa_types.Ptr ->
           let text = operand_text opnd in
-          (match Hashtbl.find_opt ctx.str_lens text with
+          (match str_len_opt ctx text with
            | Some _ -> (p.cpname, (text, Prim Sa_types.Ptr, false))
            | None ->
                err arg.espan
@@ -14994,7 +15021,7 @@ and lower_closure_call ctx env (e : expr)
         (match rty with
          | Prim Sa_types.Ptr ->
              let text = operand_text opnd in
-             if Hashtbl.mem ctx.str_lens text then (opnd, rty)
+             if str_len_mem ctx text then (opnd, rty)
              else
                err e.espan
                  "closure string result lost its length in \
@@ -17933,7 +17960,7 @@ and raw_ptr_return_operand ctx env (e : expr) : operand =
   | Raw_ptr -> opnd
   | Prim Sa_types.Ptr ->
       let (text, len_text) = string_operand ctx env e in
-      if Hashtbl.find_opt ctx.str_durable text = Some true then
+      if str_durable_opt ctx text = Some true then
         if String.length text > 0 && text.[0] = '&' then Imm text
         else Reg text
       else begin
@@ -21130,7 +21157,7 @@ and pin_carried_strings ctx env carried =
        match List.assoc_opt name env with
        | Some (reg, Prim Sa_types.Ptr, _)
          when String.length reg = 0 || reg.[0] <> '&' -> (
-           match Hashtbl.find_opt ctx.str_lens reg with
+           match str_len_opt ctx reg with
            | Some len_text when Hashtbl.mem ctx.str_len_slots len_text ->
                ()
            | Some len_text ->
@@ -21899,7 +21926,7 @@ and lower_string_return ctx env (e : expr) =
   in
   let (text, len_text) = string_operand ctx env e in
   let text =
-    if Hashtbl.find_opt ctx.str_durable text = Some true then text
+    if str_durable_opt ctx text = Some true then text
     else begin
       let hb = str_buf_alloc ctx "alloc" len_text in
       copy_string_into ctx hb (text, len_text);
@@ -22252,7 +22279,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
               second time (which would re-evaluate its arguments). *)
            let text =
              let t = operand_text opnd in
-             if Hashtbl.mem ctx.str_lens t then t
+             if str_len_mem ctx t then t
              else begin
                let (text, _len) = string_operand ctx env value in
                text
@@ -22282,7 +22309,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let slot_owned =
              match value.edesc with
              | Ident _ | Field _ | Index _ | String_lit _ -> false
-             | _ -> Hashtbl.find_opt ctx.str_durable text <> Some true
+             | _ -> str_durable_opt ctx text <> Some true
            in
            Hashtbl.replace ctx.str_slots slot slot_owned;
            (* BR: a string call result's durable bytes are a
@@ -22302,13 +22329,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
             | Ident _ when Hashtbl.mem ctx.str_literal text ->
                 Hashtbl.replace ctx.str_literal slot ()
             | _ -> ());
-           (match Hashtbl.find_opt ctx.str_lens text with
+           (match str_len_opt ctx text with
             | Some len -> Hashtbl.replace ctx.str_lens slot len
             | None -> ());
            (match Hashtbl.find_opt ctx.str_maxlen text with
             | Some m -> Hashtbl.replace ctx.str_maxlen slot m
             | None -> ());
-           (match Hashtbl.find_opt ctx.str_durable text with
+           (match str_durable_opt ctx text with
             | Some d -> Hashtbl.replace ctx.str_durable slot d
             | None -> ());
            ((name, (slot, ty, false)) :: env, false)
@@ -22437,7 +22464,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              if Hashtbl.mem ctx.slice_homes text then begin
                let (p, _l) = slice_pair_load ctx text in
                p
-             end else if Hashtbl.mem ctx.str_lens text then text
+             end else if str_len_mem ctx text then text
              else begin
                let (ptr, _len, eelem) = slice_pair ctx env value in
                if eelem <> elem then
@@ -22493,7 +22520,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              ctx.reg_counter <- ctx.reg_counter + 1;
              let slot = Printf.sprintf "%s_%d" name ctx.reg_counter in
              emit ctx ((slot) ^ " = " ^ (text));
-             (match Hashtbl.find_opt ctx.str_lens text with
+             (match str_len_opt ctx text with
               | Some len -> Hashtbl.replace ctx.str_lens slot len
               | None -> ());
              ((name, (slot, ty, false)) :: env, false)
@@ -23076,7 +23103,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           [pin_carried_strings]). *)
                        Hashtbl.remove ctx.str_moved old_reg;
                        Hashtbl.remove ctx.str_literal old_reg;
-                       (match Hashtbl.find_opt ctx.str_lens old_reg with
+                       (match str_len_opt ctx old_reg with
                         | Some slot ->
                             (match
                                Hashtbl.find_opt ctx.str_pair_homes
@@ -23951,7 +23978,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let kl = fresh_reg ctx in
            emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl ep);
            let len_reg =
-             match Hashtbl.find_opt ctx.str_lens var_reg with
+             match str_len_opt ctx var_reg with
              | Some r -> r
              | None -> err s.sspan "internal: for-keys len slot"
            in
@@ -24546,15 +24573,11 @@ let lower_func_body ctx (f : func_decl) =
      and parameter name; a same-named local in the next
      function must not inherit a String parameter's
      durability (silent escape).  Const blobs stay
-     durable across functions. *)
+     durable across functions via the [str_info] fallback
+     in [str_len_opt]/[str_durable_opt] (cold27), so no
+     per-function reseed of every const is needed. *)
   Hashtbl.clear ctx.str_durable;
   Hashtbl.clear ctx.str_lens;
-  Hashtbl.iter
-    (fun content name ->
-       Hashtbl.replace ctx.str_durable ("&" ^ name) true;
-       Hashtbl.replace ctx.str_lens ("&" ^ name)
-         (string_of_int (String.length content)))
-    ctx.consts;
   ctx.cur_ret_origin <- f.ret_borrow_origin;
   ctx.in_return <- false;
   ctx.loop_frames <- [];
@@ -25285,15 +25308,11 @@ let lower_test ctx (t : test_decl) =
      and parameter name; a same-named local in the next
      function must not inherit a String parameter's
      durability (silent escape).  Const blobs stay
-     durable across functions. *)
+     durable across functions via the [str_info] fallback
+     in [str_len_opt]/[str_durable_opt] (cold27), so no
+     per-function reseed of every const is needed. *)
   Hashtbl.clear ctx.str_durable;
   Hashtbl.clear ctx.str_lens;
-  Hashtbl.iter
-    (fun content name ->
-       Hashtbl.replace ctx.str_durable ("&" ^ name) true;
-       Hashtbl.replace ctx.str_lens ("&" ^ name)
-         (string_of_int (String.length content)))
-    ctx.consts;
   ctx.cur_ret_origin <- None;
   ctx.in_return <- false;
   ctx.loop_frames <- [];
