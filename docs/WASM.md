@@ -207,3 +207,17 @@ name 级 CFG backward liveness 后同 wty 且从不同时活跃的槽图着色
 体积不变、运行同级，964 -24B 运行同级。test_wasm 143/143；
 Chrome for Testing 159.0.8154.112 真机 bench_loop/964
 BROWSER_OK 输出逐字。
+
+cluster 24 起元数据 custom section 默认紧凑形：`sa.layout`
+payload 为 `v1 adt8 arr16 clo16 mem16384 heap1024 kind<<56`，
+`sa.controlflow` 为 `s=<structured> d=<dispatch> l=<locals before>><after>`，
+`sa.capability` 每 extern 一行 `<name> <cap> <module>` + `required=` 行；
+完整声明以本文为准，`SA_WASM_METADATA=full` 恢复旧 verbose payload
+（审计形）。旧 verbose 文本每模块约 245B（hello 形占 44%）；
+1936 语料 build-ok 1930 全量 A/B：1871698→1436762B（-23.2%），
+1930 模块全变小、无一变大，单模块最少 -199B；变化模块差分
+1930/1930 输出逐字。test_wasm 161/161；Chrome for Testing
+159.0.8154.112 真机 832/1803 紧凑形 BROWSER_OK 输出逐字。
+return_call 尾调用已评估暂不落地：Node v24/Chrome 159 支持，
+但引擎支持面不齐（Safari/Firefox 未验）且 MoonBit 亦以
+contification 替代，模块级校验失败风险大于收益。

@@ -7328,6 +7328,15 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
     Buffer.add_buffer sec static_buf;
     section out 11 sec
   end;
+  (* Cluster 24: metadata custom sections are compact by
+     default.  The verbose layout/controlflow text cost
+     ~245B in every module -- 44% of a hello-sized module
+     and ~13% of the 1936-sample corpus -- while docs/WASM.md
+     carries the full declaration.  Compact payloads keep the
+     section names and a version tag; SA_WASM_METADATA=full
+     restores the verbose form for audit. *)
+  let metadata_full =
+    Sys.getenv_opt "SA_WASM_METADATA" = Some "full" in
   if externs <> [] then begin
     let required =
       List.fold_left (fun a sg -> a lor extern_cap_mask sg) 0 externs in
@@ -7335,9 +7344,14 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
     name payload "sa.capability";
     List.iter (fun sg ->
         Buffer.add_string payload
-          (Printf.sprintf "extern %s capability=%s module=%s\n"
-             sg.fname (cap_mask_names (extern_cap_mask sg))
-             (cap_module_name (extern_cap_mask sg)))) externs;
+          (if metadata_full then
+             Printf.sprintf "extern %s capability=%s module=%s\n"
+               sg.fname (cap_mask_names (extern_cap_mask sg))
+               (cap_module_name (extern_cap_mask sg))
+           else
+             Printf.sprintf "%s %s %s\n"
+               sg.fname (cap_mask_names (extern_cap_mask sg))
+               (cap_module_name (extern_cap_mask sg)))) externs;
     Buffer.add_string payload
       (Printf.sprintf "required=%s\n" (cap_mask_names required));
     section out 0 payload
@@ -7345,23 +7359,32 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
   let payload = Buffer.create 256 in
   name payload "sa.layout";
   Buffer.add_string payload
-    ("adt {tag=kind<<56|ctor_tag, payload words @8}\n"
-     ^ "kind 0=int 1=bool 2=char 3=byte 4=tag 5=option-char 6=unit 7=ptr\n"
-     ^ "array {len, cap, elems @16}\n"
-     ^ "closure {code_index, ncaptures, captures @16}\n"
-     ^ "memory maximum=16384 pages\n");
+    (if metadata_full then
+       ("adt {tag=kind<<56|ctor_tag, payload words @8}\n"
+        ^ "kind 0=int 1=bool 2=char 3=byte 4=tag 5=option-char 6=unit 7=ptr\n"
+        ^ "array {len, cap, elems @16}\n"
+        ^ "closure {code_index, ncaptures, captures @16}\n"
+        ^ "memory maximum=16384 pages\n")
+     else "v1 adt8 arr16 clo16 mem16384 heap1024 kind<<56\n");
   section out 0 payload;
   (* Cluster 18: structured vs dispatch-fallback counts for
      this module, in the artifact -- fallback is never silent *)
   let payload = Buffer.create 64 in
   name payload "sa.controlflow";
   Buffer.add_string payload
-    (Printf.sprintf
-       "structured_funcs=%d dispatch_funcs=%d locals=%d>%d\n"
-       (!structured_funcs - cf_structured0)
-       (!dispatch_funcs - cf_dispatch0)
-       (!locals_before - cf_locals_before0)
-       (!locals_after - cf_locals_after0));
+    (if metadata_full then
+       Printf.sprintf
+         "structured_funcs=%d dispatch_funcs=%d locals=%d>%d\n"
+         (!structured_funcs - cf_structured0)
+         (!dispatch_funcs - cf_dispatch0)
+         (!locals_before - cf_locals_before0)
+         (!locals_after - cf_locals_after0)
+     else
+       Printf.sprintf "s=%d d=%d l=%d>%d\n"
+         (!structured_funcs - cf_structured0)
+         (!dispatch_funcs - cf_dispatch0)
+         (!locals_before - cf_locals_before0)
+         (!locals_after - cf_locals_after0));
   section out 0 payload;
   if Sys.getenv_opt "SA_WASM_STRUCTURED_STATS" <> None then
     Printf.eprintf

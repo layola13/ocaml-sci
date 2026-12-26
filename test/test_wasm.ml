@@ -2231,7 +2231,7 @@ L_DONE:
   check_run "structured nested loops far break" nested_src
     "console.log(e.main())" "42";
   check_cf "structured nested counted structured" nested_src
-    "structured_funcs=1 dispatch_funcs=0";
+    "s=1 d=0";
   check_run "structured sequential loops" {|
 @main() -> i32:
 L_ENTRY:
@@ -2289,7 +2289,7 @@ L_DONE:
   check_run "irreducible fallback dispatch runs" irreducible_src
     "console.log(e.main())" "42";
   check_cf "irreducible counted dispatch" irreducible_src
-    "structured_funcs=0 dispatch_funcs=1";
+    "s=0 d=1";
   (* Cluster 19: locals coalescing -- disjoint-lifetime temps
      share one slot (counted in sa.controlflow), simultaneously
      live names never merge. *)
@@ -2305,7 +2305,7 @@ L_ENTRY:
   check_run "coalesce disjoint temps run" chain_src
     "console.log(e.main())" "42";
   check_cf "coalesce disjoint temps counted" chain_src
-    "locals=4>1";
+    "l=4>1";
   let live2_src = {|
 @main() -> i32:
 L_ENTRY:
@@ -2317,7 +2317,7 @@ L_ENTRY:
   check_run "coalesce live pair run" live2_src
     "console.log(e.main())" "42";
   check_cf "coalesce live pair counted" live2_src
-    "locals=3>2";
+    "l=3>2";
   (* Cluster 20: const pool dedup -- identical byte consts
      share one static copy, a Utf8 suffix shares the tail. *)
   let dedup_src =
@@ -2501,5 +2501,34 @@ L_ENTRY:
     r = add y, 2
     return r
 |} "console.log(e.main().toString())" "42";
+  (* cluster 24: compact metadata sections by default,
+     SA_WASM_METADATA=full restores verbose payloads *)
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
+    go 0 in
+  let meta_src =
+    "@main() -> i64:\nL_ENTRY:\n    return 42\n" in
+  let compact =
+    Emit_wasm.emit_wasm (Flattener.parse_string meta_src) in
+  report "metadata compact layout section"
+    (contains compact "sa.layout"
+     && contains compact "v1 adt8 arr16 clo16"
+     && not (contains compact "payload words"))
+    "compact layout payload missing or verbose text present";
+  report "metadata compact controlflow section"
+    (contains compact "sa.controlflow" && contains compact "s="
+     && not (contains compact "structured_funcs="))
+    "compact controlflow payload missing or verbose text present";
+  Unix.putenv "SA_WASM_METADATA" "full";
+  let full = Emit_wasm.emit_wasm (Flattener.parse_string meta_src) in
+  Unix.putenv "SA_WASM_METADATA" "compact";
+  report "metadata full env restores verbose and grows"
+    (contains full "payload words"
+     && contains full "structured_funcs="
+     && String.length full > String.length compact + 100)
+    (Printf.sprintf "full=%d compact=%d"
+       (String.length full) (String.length compact));
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
