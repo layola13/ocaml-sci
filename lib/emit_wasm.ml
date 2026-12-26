@@ -6020,7 +6020,11 @@ let glue_filter_default_host (extern_names : string list)
   let has name = List.mem name kept in
   let has_prefix pre = List.exists (starts pre) kept in
   let need_http = has_prefix "sa_http_client"
+                  || has_prefix "sa_http_websocket"
                   || has "sa_http_fetch_bytes" in
+  let need_webfs = has_prefix "fd_" || has_prefix "sa_fd_"
+                   || has_prefix "sa_fs_" || has "mmap"
+                   || has "munmap" in
   let need_server = has_prefix "sa_http_server" in
   let need_sha = has "hash_digest" in
   let need_user = has "os_user_info" || has "ui_username" in
@@ -6049,6 +6053,12 @@ let glue_filter_default_host (extern_names : string list)
              else if starts "  const username" line
                      && not need_user then
                go `Skip_user rest
+             else if starts "  // web-fs (cluster 25)" line
+                     && not need_webfs then
+               go `Skip_webfs rest
+             else if starts "    // Web host (cluster 25)" line
+                     && not need_http && not need_webfs then
+               go `Skip_webapi rest
              else if starts "  const METHODS" line
                      && not need_http then
                go `Skip_http rest
@@ -6075,9 +6085,16 @@ let glue_filter_default_host (extern_names : string list)
          | `Skip_user ->
              if starts "        && (process.env.USER" line
              then go `Normal rest else go `Skip_user rest
+         | `Skip_webapi ->
+             if starts "    websocketSent()" line
+             then go `Normal rest else go `Skip_webapi rest
+         | `Skip_webfs ->
+             if starts "  const METHODS" line
+             then go `Normal (line :: rest)
+             else go `Skip_webfs rest
          | `Skip_http ->
              if starts "  const freeFrom" line then begin
-               if need_server then begin
+               if need_server || need_webfs then begin
                  emit line;
                  (match rest with
                   | next :: rest' -> emit next; go `Normal rest'
@@ -6157,26 +6174,35 @@ export const externImports = [%s];
 export const closureTargets = {%s};
 export function tagInt(v) { return BigInt(v) * 2n + 1n; }
 export function untagInt(v) { return (BigInt(v) - 1n) / 2n; }
-// Cluster 14 default host: fills only externs the caller did
-// not supply (caller host always wins), only after the
-// capability grant check above.  Pure-JS faces (npm os/path/
-// util shapes, EventEmitter/hash/userInfo handles, JS callback
-// queue) run anywhere; fd faces need Node fs (dynamic import,
-// browser = loud instantiate throw); http client send is
-// synchronous via curl under Node (browser has no sync fetch:
-// send returns error code 2 and api.hostError() says why);
-// http server accept cannot be synchronous: loud throw.
-// options: {defaultHost:false} disables, {fsRoot} confines
-// fd_open paths, {username} overrides os_user_info,
-// {httpTimeoutMs} bounds curl.
+// Default host (cluster 14/15/25): fills externs the caller
+// did not supply, after the grant check.  fd/sa_fd/sa_fs:
+// Node fs, or localStorage virtual FS in browser/{webHost:true}
+// (prefix-isolated, quota loud).  Http sync: curl or seeded
+// prefetch, else error 2; async/api.httpSendAsync: fetch;
+// websocket/SSE: async handle tables.  See docs/WASM.md.
 export const defaultHostExterns = [
   "npm_totalmem","npm_parallelism","npm_isabs","npm_ns_isabs",
   "npm_iseq","npm_ns_iseq","ee_new","ee_on","ee_emit",
   "ee_max_listeners","os_user_info","ui_username","hash_new",
   "hash_update","hash_digest","buf_length","sa_js_make_callback",
   "sa_js_callback_poll","sa_js_value_release","fd_open","fd_read",
-  "fd_close","sa_fd_read","sa_fd_write","sa_fd_close",
+  "fd_write","fd_close","sa_fd_read","sa_fd_write","sa_fd_close",
   "mmap","munmap",
+  "sa_fs_file_open","sa_fs_file_create","sa_fs_file_close",
+  "sa_fs_file_read","sa_fs_file_read_exact","sa_fs_file_write",
+  "sa_fs_file_write_all","sa_fs_file_flush","sa_fs_file_sync",
+  "sa_fs_file_sync_data","sa_fs_file_truncate","sa_fs_file_seek",
+  "sa_fs_read_file","sa_fs_read_to_string","sa_fs_write_file",
+  "sa_fs_read_file_base64","sa_fs_write_file_base64",
+  "sa_fs_read_buffer_data","sa_fs_read_buffer_len",
+  "sa_fs_read_buffer_free","sa_fs_read_dir_json",
+  "sa_fs_dir_buffer_data","sa_fs_dir_buffer_len",
+  "sa_fs_dir_buffer_free","sa_fs_remove_file","sa_fs_rename",
+  "sa_fs_make_dir","sa_fs_create_dir","sa_fs_mkdir_p",
+  "sa_fs_remove_dir","sa_fs_remove_dir_all","sa_fs_remove_path",
+  "sa_fs_copy_file","sa_fs_metadata","sa_fs_metadata_json",
+  "sa_fs_metadata_len","sa_fs_metadata_is_file",
+  "sa_fs_metadata_is_directory","sa_fs_metadata_free",
   "sa_http_client_new","sa_http_client_new_v2",
   "sa_http_client_req_new","sa_http_client_req_new_v2",
   "sa_http_client_req_add_header","sa_http_client_req_add_header_v2",
@@ -6193,7 +6219,16 @@ export const defaultHostExterns = [
   "sa_http_client_resp_body_reader","sa_http_client_resp_read_chunk",
   "sa_http_client_resp_body_len","sa_http_client_resp_free",
   "sa_http_client_body_reader_free","sa_http_client_req_free",
-  "sa_http_client_free","sa_http_fetch_bytes"];
+  "sa_http_client_free",
+  "sa_http_client_websocket_connect",
+  "sa_http_client_websocket_connect_v2","sa_http_websocket_read",
+  "sa_http_websocket_read_v2","sa_http_websocket_write",
+  "sa_http_websocket_write_v2","sa_http_websocket_poll_v2",
+  "sa_http_websocket_close_v2","sa_http_websocket_free",
+  "sa_http_websocket_free_v2","sa_http_client_sse_post",
+  "sa_http_client_sse_read","sa_http_client_sse_poll",
+  "sa_http_client_sse_status","sa_http_client_sse_free",
+  "sa_http_fetch_bytes"];
 function saSha256(bytes) {
   const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,
     0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,
@@ -6317,12 +6352,302 @@ function saDefaultHost(ctx) {
     || (node.os && node.os.userInfo().username)
     || (typeof process !== "undefined" && process.env
         && (process.env.USER || process.env.USERNAME)) || "user";
+  // web-fs (cluster 25): localStorage virtual FS.  Synchronous
+  // storage aligns with the synchronous extern faces; Node fs
+  // is used instead whenever node:fs was imported (not web
+  // mode).  Keys are prefix-isolated per fsRoot, values are
+  // "f:"+base64 (file) or "d:" (dir).  Quota overflow returns
+  // error 6 with hostError() set and the old value untouched
+  // (setItem is atomic); nothing is silently truncated.
+  const storage = ctx.storage || null;
+  const webMode = () => !node.fs;
+  const fsPrefix = opts.fsPrefix
+    || ("sa-fs:" + (opts.fsRoot || "default") + "|");
+  const b64enc = (bytes) => {
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 32768)
+      s += String.fromCharCode.apply(null,
+        bytes.subarray(i, i + 32768));
+    return btoa(s);
+  };
+  const b64dec = (s) => {
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  };
+  // Lexical normalization confined to the virtual root: ".."
+  // above the root is an escape (null), "" is the root dir.
+  const normPath = (p) => {
+    const parts = [];
+    for (const seg of String(p).split("/")) {
+      if (seg === "" || seg === ".") continue;
+      if (seg === "..") {
+        if (!parts.length) return null;
+        parts.pop();
+      } else parts.push(seg);
+    }
+    return parts.join("/");
+  };
+  const vfsGet = (norm) => {
+    if (!storage) return undefined;
+    if (norm === "") return { dir: true, bytes: new Uint8Array(0) };
+    const v = storage.getItem(fsPrefix + norm);
+    if (v === null || v === undefined) return null;
+    if (v.startsWith("d:"))
+      return { dir: true, bytes: new Uint8Array(0) };
+    if (v.startsWith("f:"))
+      return { dir: false, bytes: b64dec(v.slice(2)) };
+    return null;
+  };
+  const vfsSet = (norm, bytes, isDir) => {
+    if (!storage) {
+      ctx.lastError = "sa-wasm: web fs unavailable (no " +
+        "localStorage); supply options.localStorage or a host face";
+      return 4;
+    }
+    const key = fsPrefix + norm;
+    const val = isDir ? "d:" : "f:" + b64enc(bytes);
+    if (opts.fsQuotaBytes) {
+      let total = key.length + val.length;
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (k && k !== key && k.startsWith(fsPrefix))
+          total += k.length + String(storage.getItem(k) || "").length;
+      }
+      if (total > opts.fsQuotaBytes) {
+        ctx.lastError = "sa-wasm: web fs quota exceeded (" + total +
+          " > " + opts.fsQuotaBytes + " bytes) writing " + norm +
+          "; file unchanged";
+        return 6;
+      }
+    }
+    try { storage.setItem(key, val); }
+    catch (e) {
+      ctx.lastError = "sa-wasm: web fs quota exceeded writing " +
+        norm + ": " + (e && e.message ? e.message : String(e)) +
+        "; file unchanged";
+      return 6;
+    }
+    return 0;
+  };
+  const vfsList = () => {
+    const out = [];
+    if (!storage) return out;
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (!k || !k.startsWith(fsPrefix)) continue;
+      const v = String(storage.getItem(k) || "");
+      out.push({ path: k.slice(fsPrefix.length),
+        dir: v.startsWith("d:"),
+        size: v.startsWith("f:") ? b64dec(v.slice(2)).length : 0 });
+    }
+    return out.sort((a, b) => a.path < b.path ? -1 : 1);
+  };
+  if (webMode() && storage && opts.webFsFiles) {
+    for (const [p, content] of Object.entries(opts.webFsFiles)) {
+      const norm = normPath(p);
+      if (norm && vfsGet(norm) === null) {
+        const bytes = typeof content === "string"
+          ? new TextEncoder().encode(content) : new Uint8Array(content);
+        vfsSet(norm, bytes, false);
+      }
+    }
+  }
+  ctx.webFsFiles = () => {
+    if (!webMode())
+      throw new Error("sa-wasm: webFsFiles() needs web mode " +
+        "(browser localStorage or {webHost:true})");
+    const out = {};
+    for (const e of vfsList())
+      if (!e.dir) out[e.path] = vfsGet(e.path).bytes;
+    return out;
+  };
+  const fsErr = (e) => {
+    ctx.lastError = String(e && e.message ? e.message : e);
+    const code = e && e.code;
+    return code === "ENOENT" ? 3
+      : (code === "EACCES" || code === "EPERM") ? 4
+      : code === "EINVAL" ? 1 : code === "EBADF" ? 2
+      : code === "EEXIST" ? 6 : 6;
+  };
+  const nodePath = (path) => {
+    if (!opts.fsRoot) return path;
+    const root = node.path.resolve(opts.fsRoot);
+    const full = node.path.resolve(root, "." +
+      (path.startsWith("/") ? path : "/" + path));
+    return (full === root || full.startsWith(root + node.path.sep))
+      ? full : null;
+  };
+  const readBuffers = new Map();
+  const newBufferHandle = (bytes) => {
+    const h = nextHandle++;
+    readBuffers.set(h, bytes);
+    return BigInt(h);
+  };
+  // Whole-file read/write shared by sa_fs_* faces.  Returns
+  // {bytes} / {err} (interp fs_err_code numbering).
+  const wholeRead = (path) => {
+    if (path === "/dev/null") return { bytes: new Uint8Array(0) };
+    if (webMode()) {
+      const norm = normPath(path);
+      if (norm === null) return { err: 4 };
+      const got = vfsGet(norm);
+      if (got === undefined) { vfsSet(norm, new Uint8Array(0), false); return { err: 4 }; }
+      if (got === null) return { err: 3 };
+      if (got.dir) return { err: 6 };
+      return { bytes: got.bytes };
+    }
+    const full = nodePath(path);
+    if (full === null) return { err: 4 };
+    try { return { bytes: new Uint8Array(node.fs.readFileSync(full)) }; }
+    catch (e) { return { err: fsErr(e) }; }
+  };
+  const wholeWrite = (path, bytes) => {
+    if (webMode()) {
+      const norm = normPath(path);
+      if (norm === null || norm === "") return 4;
+      const got = vfsGet(norm);
+      if (got && got.dir) return 6;
+      return vfsSet(norm, bytes, false);
+    }
+    const full = nodePath(path);
+    if (full === null) return 4;
+    try { node.fs.writeFileSync(full, Buffer.from(bytes)); return 0; }
+    catch (e) { return fsErr(e); }
+  };
+  // Open-file entries in the shared fds table: {kind:"web",
+  // path,pos,readable,writable,append} | {kind:"node",real} |
+  // {kind:"null"}.  flags: read 1, write 2, create 4, trunc 8,
+  // append 16 (interp fs_open_flags); no bits = read-only.
+  const openEntry = (path, flags) => {
+    const readable = (flags & 1) !== 0 || !(flags & 18);
+    const writable = (flags & 18) !== 0;
+    const append = (flags & 16) !== 0;
+    if (path === "/dev/null") {
+      const fd = nextFd++;
+      fds.set(fd, { kind: "null", pos: 0, readable, writable, append });
+      return { fd };
+    }
+    if (webMode()) {
+      const norm = normPath(path);
+      if (norm === null || norm === "") return { err: 4 };
+      let got = vfsGet(norm);
+      if (got === undefined) { vfsSet(norm, new Uint8Array(0), false); return { err: 4 }; }
+      if (got && got.dir) return { err: 6 };
+      if ((flags & 8) || (!got && (flags & 4))) {
+        const st = vfsSet(norm, new Uint8Array(0), false);
+        if (st) return { err: st };
+        got = vfsGet(norm);
+      }
+      if (!got) return { err: 3 };
+      const fd = nextFd++;
+      fds.set(fd, { kind: "web", path: norm,
+        pos: append ? got.bytes.length : 0,
+        readable, writable, append });
+      return { fd };
+    }
+    const full = nodePath(path);
+    if (full === null) return { err: 4 };
+    const mode = append ? (readable && (flags & 1) ? "a+" : "a")
+      : writable ? (readable && (flags & 1)
+          ? ((flags & 8) ? "w+" : "r+") : "w")
+      : "r";
+    try {
+      const real = node.fs.openSync(full, mode);
+      const fd = nextFd++;
+      fds.set(fd, { kind: "node", real,
+        pos: append ? node.fs.fstatSync(real).size : 0,
+        readable, writable, append });
+      return { fd };
+    } catch (e) { return { err: fsErr(e) }; }
+  };
+  const entryRead = (entry, cap) => {
+    if (cap <= 0) return new Uint8Array(0);
+    if (entry.kind === "null") return new Uint8Array(0);
+    if (entry.kind === "web") {
+      const got = vfsGet(entry.path);
+      if (!got || got.dir) return null;
+      const slice = got.bytes.slice(entry.pos, entry.pos + cap);
+      entry.pos += slice.length;
+      return slice;
+    }
+    const scratch = Buffer.alloc(cap);
+    const n = node.fs.readSync(entry.real, scratch, 0, cap,
+      entry.pos);
+    entry.pos += n;
+    return new Uint8Array(scratch.slice(0, n));
+  };
+  const entryWrite = (entry, bytes) => {
+    if (!entry.writable) return { err: 2 };
+    if (entry.kind === "null") return { n: bytes.length };
+    if (entry.kind === "web") {
+      const got = vfsGet(entry.path);
+      if (!got || got.dir) return { err: 2 };
+      if (entry.append) entry.pos = got.bytes.length;
+      const end = entry.pos + bytes.length;
+      const merged = new Uint8Array(Math.max(got.bytes.length, end));
+      merged.set(got.bytes);
+      merged.set(bytes, entry.pos);
+      const st = vfsSet(entry.path, merged, false);
+      if (st) return { err: st };
+      entry.pos = end;
+      return { n: bytes.length };
+    }
+    try {
+      const n = node.fs.writeSync(entry.real, Buffer.from(bytes),
+        0, bytes.length, entry.append ? null : entry.pos);
+      entry.pos += n;
+      return { n };
+    } catch (e) { return { err: fsErr(e) }; }
+  };
+  const entryClose = (fd) => {
+    const entry = fds.get(Number(fd));
+    if (!entry) return -1;
+    fds.delete(Number(fd));
+    if (entry.kind === "node") {
+      try { node.fs.closeSync(entry.real); }
+      catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+    }
+    return 0;
+  };
   const METHODS = {1:"GET",2:"POST",3:"PUT",4:"DELETE",5:"HEAD",
     6:"PATCH",7:"OPTIONS",8:"TRACE",9:"CONNECT"};
+  // Seeded prefetch queue (cluster 25): sync send first
+  // consumes a matching {url,method,status,headers,body} seed
+  // from options.httpPrefetch / api.prefetchHttp(), symmetric
+  // with the http server seeded queue.  Unseeded sync send in
+  // the browser stays a loud error (no sync fetch; deprecated
+  // sync XHR is not used).
+  const prefetchQueue = (opts.httpPrefetch || []).slice();
+  const seedResp = (seed, req) => {
+    let body = seed.body === undefined ? new Uint8Array(0)
+      : typeof seed.body === "string"
+        ? new TextEncoder().encode(seed.body)
+        : new Uint8Array(seed.body);
+    if (req.maxBytes && body.length > req.maxBytes)
+      body = body.slice(0, req.maxBytes);
+    const headers = Array.isArray(seed.headers) ? seed.headers
+      : Object.entries(seed.headers || {})
+          .map(([k, v]) => [k.toLowerCase(), String(v)]);
+    return { status: seed.status || 200, headers, body };
+  };
+  const takeSeed = (req) => {
+    const i = prefetchQueue.findIndex((s) => s.url === req.url
+      && (s.method === undefined
+          || String(s.method).toUpperCase()
+             === (METHODS[req.method] || "GET")));
+    if (i < 0) return null;
+    return seedResp(prefetchQueue.splice(i, 1)[0], req);
+  };
   function httpSend(req) {
+    const seeded = takeSeed(req);
+    if (seeded) return seeded;
     if (!node.cp) {
       ctx.lastError = "sa-wasm: sync http client unavailable " +
-        "outside Node (no sync fetch); supply host " +
+        "outside Node (no sync fetch) for " + req.url +
+        "; seed options.httpPrefetch / api.prefetchHttp(), " +
+        "use the async faces, or supply host " +
         "sa_http_client_req_send";
       return null;
     }
@@ -6393,24 +6718,246 @@ function saDefaultHost(ctx) {
     const h = nextHandle++; httpResps.set(h, resp);
     writeU64(outPtr, h); return 0;
   };
+  // Async fetch face (cluster 25): real fetch where available
+  // (browser, Node 18+); the op completes on the JS event loop,
+  // so SA code must poll across event-loop turns (return to JS
+  // between poll calls -- a tight SA poll loop starves fetch).
+  const fetchResp = async (req) => {
+    if (typeof fetch !== "function")
+      throw new Error("sa-wasm: fetch unavailable in this host");
+    const ctl = typeof AbortController === "function"
+      ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(),
+      req.timeoutMs || opts.httpTimeoutMs || 10000) : null;
+    try {
+      const init = { method: METHODS[req.method] || "GET",
+        headers: req.headers };
+      if (ctl) init.signal = ctl.signal;
+      if (req.body && req.body.length
+          && init.method !== "GET" && init.method !== "HEAD")
+        init.body = req.body;
+      const r = await fetch(req.url, init);
+      let body = new Uint8Array(await r.arrayBuffer());
+      if (req.maxBytes && body.length > req.maxBytes)
+        body = body.slice(0, req.maxBytes);
+      const headers = [];
+      r.headers.forEach((v, k) => headers.push([k, v]));
+      return { status: r.status, headers, body };
+    } finally { if (timer) clearTimeout(timer); }
+  };
+  const normHttpInput = (input) => {
+    const o = typeof input === "string" ? { url: input } : input;
+    const method = typeof o.method === "number" ? o.method
+      : Object.keys(METHODS).find(
+          (k) => METHODS[k] === String(o.method || "GET").toUpperCase());
+    return { method: Number(method || 1), url: o.url,
+      headers: Array.isArray(o.headers) ? o.headers
+        : Object.entries(o.headers || {}),
+      body: o.body === undefined || o.body === null ? null
+        : typeof o.body === "string"
+          ? new TextEncoder().encode(o.body) : new Uint8Array(o.body),
+      timeoutMs: o.timeoutMs || 0, maxBytes: o.maxBytes || 0 };
+  };
+  ctx.httpSendAsync = async (input) => {
+    const resp = await fetchResp(normHttpInput(input));
+    return { status: resp.status, headers: resp.headers,
+      body: resp.body,
+      text: () => new TextDecoder("utf-8").decode(resp.body) };
+  };
+  ctx.prefetchHttp = async (input) => {
+    const req = normHttpInput(input);
+    const resp = await fetchResp(req);
+    prefetchQueue.push({ url: req.url,
+      method: METHODS[req.method] || "GET", status: resp.status,
+      headers: resp.headers, body: resp.body });
+    return { status: resp.status, headers: resp.headers,
+      body: resp.body,
+      text: () => new TextDecoder("utf-8").decode(resp.body) };
+  };
   const httpSendAsync = (req, outPtr) => {
     const r = httpReqs.get(Number(req));
     if (!r || !outPtr) return 2;
-    const resp = httpSend(r);
-    let rh = null;
-    if (resp) { rh = nextHandle++; httpResps.set(rh, resp); }
-    const op = nextHandle++; httpOps.set(op, rh);
+    const op = nextHandle++;
+    const state = { done: false, rh: null, error: null,
+      cancelled: false };
+    httpOps.set(op, state);
+    const seeded = takeSeed(r);
+    if (seeded || node.cp) {
+      const resp = seeded || httpSend(r);
+      if (resp) {
+        state.rh = nextHandle++;
+        httpResps.set(state.rh, resp);
+      } else state.error = ctx.lastError;
+      state.done = true;
+    } else {
+      fetchResp(r).then((resp) => {
+        if (state.cancelled) return;
+        state.rh = nextHandle++;
+        httpResps.set(state.rh, resp);
+        state.done = true;
+      }).catch((e) => {
+        if (state.cancelled) return;
+        state.error = "sa-wasm: async http send failed for " +
+          r.url + ": " + (e && e.message ? e.message : String(e));
+        ctx.lastError = state.error;
+        state.done = true;
+      });
+    }
     writeU64(outPtr, op); return 0;
   };
   const httpPoll = (op, outPtr) => {
-    if (!outPtr || !httpOps.has(Number(op))) return 2;
-    mem()[Number(outPtr)] = 1; return 0;
+    const state = httpOps.get(Number(op));
+    if (!outPtr || !state) return 2;
+    mem()[Number(outPtr)] = state.done ? 1 : 0; return 0;
   };
   const httpTake = (op, outPtr) => {
-    const rh = httpOps.get(Number(op));
-    if (!rh || !outPtr) return 2;
-    httpOps.set(Number(op), null);
+    const state = httpOps.get(Number(op));
+    if (!state || !outPtr) return 2;
+    if (!state.done) {
+      ctx.lastError = "sa-wasm: async http take before done; " +
+        "poll across event-loop turns first";
+      return 2;
+    }
+    if (!state.rh) {
+      if (state.error) ctx.lastError = state.error;
+      return 2;
+    }
+    const rh = state.rh;
+    state.rh = null;
     writeU64(outPtr, rh); return 0;
+  };
+  // WebSocket / SSE async handle tables (cluster 25): live
+  // WebSocket / fetch-stream where available, seeded message
+  // queues ({websocketMessages:[...]}, {sseChunks:[...]})
+  // otherwise or on request.  Reads are non-blocking: empty
+  // websocket queue returns 3, SSE read returns 0 bytes while
+  // running; poll faces report readiness/done.  Sent websocket
+  // frames are captured for api.websocketSent().
+  const wsHandles = new Map();
+  const sseHandles = new Map();
+  ctx.websocketSent = [];
+  const wsConnect = (url, outPtr) => {
+    if (!outPtr) return 2;
+    const h = nextHandle++;
+    const entry = { queue: [], sent: [], socket: null,
+      closed: false, error: null };
+    wsHandles.set(h, entry);
+    if (opts.websocketMessages) {
+      for (const m of opts.websocketMessages)
+        entry.queue.push(typeof m === "string"
+          ? { opcode: 1, data: new TextEncoder().encode(m) }
+          : { opcode: m.opcode || 2,
+              data: new Uint8Array(m.data || m.body || []) });
+    } else if (typeof WebSocket === "function") {
+      try {
+        const socket = new WebSocket(url);
+        socket.binaryType = "arraybuffer";
+        entry.socket = socket;
+        socket.onmessage = (ev) => {
+          entry.queue.push(typeof ev.data === "string"
+            ? { opcode: 1, data: new TextEncoder().encode(ev.data) }
+            : { opcode: 2, data: new Uint8Array(ev.data) });
+        };
+        socket.onerror = () => {
+          entry.error = "sa-wasm: websocket error for " + url;
+          ctx.lastError = entry.error;
+        };
+        socket.onclose = () => { entry.closed = true; };
+      } catch (e) {
+        entry.error = "sa-wasm: websocket connect failed for " +
+          url + ": " + (e && e.message ? e.message : String(e));
+        ctx.lastError = entry.error;
+        return 2;
+      }
+    } else {
+      ctx.lastError = "sa-wasm: websocket unavailable (no " +
+        "WebSocket global); seed options.websocketMessages " +
+        "or supply a host face";
+      return 2;
+    }
+    writeU64(outPtr, h); return 0;
+  };
+  const wsRead = (ws, maxLen, outOpcode, outPtr, outLen) => {
+    const entry = wsHandles.get(Number(ws));
+    if (!entry || !outOpcode || !outPtr || !outLen) return 2;
+    const msg = entry.queue[0];
+    if (!msg) {
+      ctx.lastError = entry.error || ("sa-wasm: websocket read " +
+        "with empty queue (non-blocking; poll first)");
+      return 3;
+    }
+    if (Number(maxLen) > 0 && msg.data.length > Number(maxLen)) {
+      ctx.lastError = "sa-wasm: websocket message " +
+        msg.data.length + " bytes exceeds max_len " + maxLen;
+      return 2;
+    }
+    entry.queue.shift();
+    writeU64(outOpcode, msg.opcode);
+    writeU64(outPtr, allocBytes(msg.data));
+    writeU64(outLen, msg.data.length);
+    return 0;
+  };
+  const wsWrite = (ws, opcode, dataPtr, dataLen, outWritten) => {
+    const entry = wsHandles.get(Number(ws));
+    if (!entry) return 2;
+    const data = readBytes(dataPtr, dataLen);
+    entry.sent.push({ opcode: Number(opcode), data });
+    ctx.websocketSent.push({ opcode: Number(opcode), data });
+    if (entry.socket) {
+      if (entry.socket.readyState !== 1) {
+        ctx.lastError = "sa-wasm: websocket write before open " +
+          "(readyState " + entry.socket.readyState + ")";
+        return 3;
+      }
+      entry.socket.send(Number(opcode) === 1
+        ? new TextDecoder("utf-8").decode(data) : data);
+    }
+    if (outWritten) writeU64(outWritten, data.length);
+    return 0;
+  };
+  const ssePost = (url, body, key, outPtr) => {
+    if (!outPtr) return 2;
+    const h = nextHandle++;
+    const entry = { chunks: [], status: 0, done: 0, error: null };
+    sseHandles.set(h, entry);
+    if (opts.sseChunks) {
+      for (const c of opts.sseChunks)
+        entry.chunks.push(typeof c === "string"
+          ? new TextEncoder().encode(c) : new Uint8Array(c));
+      entry.status = opts.sseStatus || 200;
+      entry.done = 1;
+    } else if (typeof fetch === "function") {
+      const headers = [["content-type", "application/json"],
+        ["accept", "text/event-stream"]];
+      if (key) headers.push(["authorization", "Bearer " + key]);
+      fetch(url, { method: "POST", headers, body })
+        .then(async (r) => {
+          entry.status = r.status;
+          if (!r.body || !r.body.getReader) {
+            entry.chunks.push(new Uint8Array(await r.arrayBuffer()));
+            entry.done = r.ok ? 1 : 2;
+            return;
+          }
+          const reader = r.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.length) entry.chunks.push(value);
+          }
+          entry.done = r.ok ? 1 : 2;
+        })
+        .catch((e) => {
+          entry.error = "sa-wasm: sse post failed for " + url +
+            ": " + (e && e.message ? e.message : String(e));
+          ctx.lastError = entry.error;
+          entry.done = 2;
+        });
+    } else {
+      ctx.lastError = "sa-wasm: sse unavailable (no fetch); " +
+        "seed options.sseChunks or supply a host face";
+      return 2;
+    }
+    writeU64(outPtr, h); return 0;
   };
   const freeFrom = (map) => (h) =>
     map.delete(Number(h)) ? 0 : 2;
@@ -6503,43 +7050,39 @@ function saDefaultHost(ctx) {
       return 0;
     },
     fd_open: (pathPtr) => {
-      let path = readCStr(pathPtr);
-      if (opts.fsRoot) {
-        const root = node.path.resolve(opts.fsRoot);
-        path = node.path.resolve(root, "." + (path.startsWith("/")
-          ? path : "/" + path));
-        if (path !== root && !path.startsWith(root + node.path.sep))
-          return -1;
+      const r = openEntry(readCStr(pathPtr), 1);
+      if (r.err) {
+        if (!ctx.lastError)
+          ctx.lastError = "sa-wasm: fd_open failed (error " + r.err + ")";
+        return -1;
       }
-      try {
-        const real = node.fs.openSync(path, "r");
-        const fd = nextFd++; fds.set(fd, real);
-        return fd;
-      } catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+      return r.fd;
     },
     // ABI has no buffer: reads up to 4096 scratch bytes and
     // returns the count (interp stub always returned 3).
     fd_read: (fd) => {
-      const real = fds.get(Number(fd));
-      if (real === undefined) return -1;
-      try { return node.fs.readSync(real, Buffer.alloc(4096), 0, 4096, null); }
-      catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+      const entry = fds.get(Number(fd));
+      if (!entry) return -1;
+      try {
+        const got = entryRead(entry, 4096);
+        return got === null ? -1 : got.length;
+      } catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
     },
-    fd_close: (fd) => {
-      const real = fds.get(Number(fd));
-      if (real === undefined) return -1;
-      fds.delete(Number(fd));
-      try { node.fs.closeSync(real); return 0; }
-      catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+    fd_write: (fd, buf, len) => {
+      const entry = fds.get(Number(fd));
+      if (!entry || Number(len) < 0) return -1;
+      const r = entryWrite(entry, readBytes(buf, len));
+      return r.err ? -1 : r.n;
     },
+    fd_close: (fd) => entryClose(fd),
     // Demo ABI mmap(fd, len) -> ptr: bump-allocate len bytes
     // in linear memory and pread the fd content into it
     // (snapshot, not a live mapping; munmap is a no-op 0).
     // The 6-arg POSIX form stays builtin/host territory.
     mmap: (fd, len) => {
-      const real = fds.get(Number(fd));
+      const entry = fds.get(Number(fd));
       const n = Number(len);
-      if (real === undefined || !(n > 0)) return 0n;
+      if (!entry || !(n > 0)) return 0n;
       const heap = ctx.instance.exports.sa_heap_ptr;
       const ptr = heap.value;
       const end = ptr + n;
@@ -6553,15 +7096,30 @@ function saDefaultHost(ctx) {
       }
       heap.value = (end + 7) & ~7;
       try {
-        const scratch = Buffer.alloc(n);
-        const got = node.fs.readSync(real, scratch, 0, n, null);
-        writeBytes(ptr, scratch.slice(0, Math.max(0, got)));
+        const got = entryRead(entry, n);
+        if (got) writeBytes(ptr, got);
       } catch (e) { ctx.lastError = String(e && e.message || e); }
       return BigInt(ptr);
     },
     munmap: (map, len) => 0,
     sa_fd_read: (fd, buf, cap) => {
       if (Number(cap) < 0) return -1n;
+      const entry = fds.get(Number(fd));
+      if (entry) {
+        try {
+          const got = entryRead(entry, Number(cap));
+          if (got === null) return -1n;
+          if (got.length) writeBytes(buf, got);
+          return BigInt(got.length);
+        } catch (e) {
+          ctx.lastError = String(e && e.message || e); return -1n;
+        }
+      }
+      if (webMode()) {
+        ctx.lastError = "sa-wasm: sa_fd_read on unknown fd " + fd +
+          " in web mode (no raw fds; stdin is not seeded)";
+        return -1n;
+      }
       try {
         const scratch = Buffer.alloc(Number(cap));
         const n = node.fs.readSync(Number(fd), scratch, 0, Number(cap), null);
@@ -6571,14 +7129,420 @@ function saDefaultHost(ctx) {
     },
     sa_fd_write: (fd, buf, len) => {
       if (Number(len) < 0) return -1n;
+      const entry = fds.get(Number(fd));
+      if (entry) {
+        const r = entryWrite(entry, readBytes(buf, len));
+        return r.err ? -1n : BigInt(r.n);
+      }
+      if (webMode()) {
+        if (Number(fd) === 1 || Number(fd) === 2) {
+          const text = new TextDecoder("utf-8")
+            .decode(readBytes(buf, len));
+          if (opts.onStdout) opts.onStdout(text, Number(fd));
+          else if (typeof console !== "undefined") console.log(text);
+          return BigInt(Number(len));
+        }
+        ctx.lastError = "sa-wasm: sa_fd_write on unknown fd " + fd +
+          " in web mode (no raw fds)";
+        return -1n;
+      }
       try {
         return BigInt(node.fs.writeSync(Number(fd),
           Buffer.from(readBytes(buf, len))));
       } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
     },
     sa_fd_close: (fd) => {
+      if (fds.has(Number(fd)))
+        return entryClose(fd) === 0 ? 0n : -1n;
+      if (webMode()) {
+        ctx.lastError = "sa-wasm: sa_fd_close on unknown fd " + fd +
+          " in web mode (no raw fds)";
+        return -1n;
+      }
       try { node.fs.closeSync(Number(fd)); return 0n; }
       catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+    },
+    // sa_fs_* core faces (cluster 25): same shapes as interp
+    // (fs_err_code numbering, fallible [status, handle] for
+    // whole-file reads), backed by Node fs or the localStorage
+    // virtual FS.  Watch/chown/symlink/link faces stay
+    // host-supply territory (missing face = loud throw).
+    sa_fs_file_open: (pathPtr, pathLen, flags) => {
+      const r = openEntry(readStr(pathPtr, pathLen), Number(flags));
+      return r.err ? r.err : r.fd;
+    },
+    sa_fs_file_create: (pathPtr, pathLen) =>
+      wholeWrite(readStr(pathPtr, pathLen), new Uint8Array(0)),
+    sa_fs_file_close: (file) => entryClose(file) === 0 ? 0 : 2,
+    sa_fs_file_read: (file, buf, cap) => {
+      const entry = fds.get(Number(file));
+      if (!entry) return 2;
+      try {
+        const got = entryRead(entry, Number(cap));
+        if (got === null) return 2;
+        if (got.length) writeBytes(buf, got);
+        return 0;
+      } catch (e) { return fsErr(e); }
+    },
+    sa_fs_file_read_exact: (file, buf, len) => {
+      const entry = fds.get(Number(file));
+      if (!entry) return 2;
+      try {
+        const got = entryRead(entry, Number(len));
+        if (!got || got.length < Number(len)) return 6;
+        if (got.length) writeBytes(buf, got);
+        return 0;
+      } catch (e) { return fsErr(e); }
+    },
+    sa_fs_file_write: (file, buf, len) => {
+      const entry = fds.get(Number(file));
+      if (!entry) return 2;
+      const r = entryWrite(entry, readBytes(buf, len));
+      return r.err ? r.err : 0;
+    },
+    sa_fs_file_write_all: (file, buf, len) => {
+      const entry = fds.get(Number(file));
+      if (!entry) return 2;
+      const r = entryWrite(entry, readBytes(buf, len));
+      return r.err ? r.err : 0;
+    },
+    sa_fs_file_flush: (file) => fds.has(Number(file)) ? 0 : 2,
+    sa_fs_file_sync: (file) => fds.has(Number(file)) ? 0 : 2,
+    sa_fs_file_sync_data: (file) => fds.has(Number(file)) ? 0 : 2,
+    sa_fs_file_truncate: (file, newSize) => {
+      const entry = fds.get(Number(file));
+      if (!entry) return 2;
+      if (entry.kind === "web") {
+        const got = vfsGet(entry.path);
+        if (!got || got.dir) return 2;
+        const next = new Uint8Array(Number(newSize));
+        next.set(got.bytes.slice(0, Number(newSize)));
+        return vfsSet(entry.path, next, false);
+      }
+      if (entry.kind === "node") {
+        try { node.fs.ftruncateSync(entry.real, Number(newSize)); return 0; }
+        catch (e) { return fsErr(e); }
+      }
+      return 6;
+    },
+    sa_fs_file_seek: (file, whence, offset) => {
+      const entry = fds.get(Number(file));
+      if (!entry) return 2;
+      const off = Number(offset);
+      if (entry.kind === "node") {
+        let size;
+        try { size = node.fs.fstatSync(entry.real).size; }
+        catch (e) { return fsErr(e); }
+        const pos = Number(whence) === 0 ? off
+          : Number(whence) === 1 ? entry.pos + off
+          : Number(whence) === 2 ? size + off : -1;
+        if (pos < 0) return 1;
+        entry.pos = pos;
+        return 0;
+      }
+      let size = 0;
+      if (entry.kind === "web") {
+        const got = vfsGet(entry.path);
+        size = got && !got.dir ? got.bytes.length : 0;
+      }
+      const pos = Number(whence) === 0 ? off
+        : Number(whence) === 1 ? entry.pos + off
+        : Number(whence) === 2 ? size + off : -1;
+      if (pos < 0) return 1;
+      entry.pos = pos;
+      return 0;
+    },
+    sa_fs_read_file: (pathPtr, pathLen, maxBytes) => {
+      const r = wholeRead(readStr(pathPtr, pathLen));
+      if (r.err) return [BigInt(r.err), 0n];
+      if (r.bytes.length > Number(maxBytes)) return [6n, 0n];
+      return [0n, newBufferHandle(r.bytes)];
+    },
+    sa_fs_read_to_string: (pathPtr, pathLen, maxBytes) => {
+      const r = wholeRead(readStr(pathPtr, pathLen));
+      if (r.err) return [BigInt(r.err), 0n];
+      if (r.bytes.length > Number(maxBytes)) return [6n, 0n];
+      try {
+        new TextDecoder("utf-8", { fatal: true }).decode(r.bytes);
+      } catch (e) { return [1n, 0n]; }
+      return [0n, newBufferHandle(r.bytes)];
+    },
+    sa_fs_write_file: (pathPtr, pathLen, buf, len) =>
+      wholeWrite(readStr(pathPtr, pathLen), readBytes(buf, len)),
+    sa_fs_read_file_base64: (pathPtr, pathLen, maxBytes) => {
+      const r = wholeRead(readStr(pathPtr, pathLen));
+      if (r.err) return [BigInt(r.err), 0n];
+      if (r.bytes.length > Number(maxBytes)) return [6n, 0n];
+      return [0n, newBufferHandle(
+        new TextEncoder().encode(b64enc(r.bytes)))];
+    },
+    sa_fs_write_file_base64: (pathPtr, pathLen, buf, len) => {
+      let bytes;
+      try { bytes = b64dec(readStr(buf, len)); }
+      catch (e) { return 1; }
+      return wholeWrite(readStr(pathPtr, pathLen), bytes);
+    },
+    sa_fs_read_buffer_data: (buffer) => {
+      const bytes = readBuffers.get(Number(buffer));
+      return bytes ? BigInt(allocBytes(bytes)) : 0n;
+    },
+    sa_fs_read_buffer_len: (buffer) => {
+      const bytes = readBuffers.get(Number(buffer));
+      return BigInt(bytes ? bytes.length : 0);
+    },
+    sa_fs_read_buffer_free: (buffer) => {
+      readBuffers.delete(Number(buffer)); return 0;
+    },
+    sa_fs_read_dir_json: (pathPtr, pathLen, maxEntries) => {
+      const path = readStr(pathPtr, pathLen);
+      let entries;
+      if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null) return [4n, 0n];
+        const self = vfsGet(norm);
+        if (self === null) return [3n, 0n];
+        const prefix = norm === "" ? "" : norm + "/";
+        const seen = new Map();
+        for (const e of vfsList()) {
+          if (prefix && !e.path.startsWith(prefix)) continue;
+          const rest = e.path.slice(prefix.length);
+          if (!rest) continue;
+          const name = rest.split("/")[0];
+          const isDir = e.dir || rest.includes("/");
+          if (!seen.has(name))
+            seen.set(name, { name, isDirectory: isDir,
+              isFile: !isDir });
+          else if (isDir) {
+            seen.get(name).isDirectory = true;
+            seen.get(name).isFile = false;
+          }
+        }
+        entries = [...seen.values()];
+      } else {
+        const full = nodePath(path);
+        if (full === null) return [4n, 0n];
+        try {
+          entries = node.fs.readdirSync(full,
+            { withFileTypes: true }).map((d) => ({
+              name: d.name, isDirectory: d.isDirectory(),
+              isFile: d.isFile() }));
+        } catch (e) { return [BigInt(fsErr(e)), 0n]; }
+      }
+      entries = entries.slice(0, Number(maxEntries));
+      return [0n, newBufferHandle(new TextEncoder().encode(
+        JSON.stringify({ entries })))];
+    },
+    sa_fs_dir_buffer_data: (buffer) => {
+      const bytes = readBuffers.get(Number(buffer));
+      return bytes ? BigInt(allocBytes(bytes)) : 0n;
+    },
+    sa_fs_dir_buffer_len: (buffer) => {
+      const bytes = readBuffers.get(Number(buffer));
+      return BigInt(bytes ? bytes.length : 0);
+    },
+    sa_fs_dir_buffer_free: (buffer) => {
+      readBuffers.delete(Number(buffer)); return 0;
+    },
+    sa_fs_remove_file: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null || norm === "") return 4;
+        const got = vfsGet(norm);
+        if (!got) return 3;
+        if (got.dir) return 6;
+        storage.removeItem(fsPrefix + norm);
+        return 0;
+      }
+      const full = nodePath(path);
+      if (full === null) return 4;
+      try { node.fs.unlinkSync(full); return 0; }
+      catch (e) { return fsErr(e); }
+    },
+    sa_fs_rename: (fromPtr, fromLen, toPtr, toLen) => {
+      const from = readStr(fromPtr, fromLen);
+      const to = readStr(toPtr, toLen);
+      if (webMode()) {
+        const a = normPath(from), b = normPath(to);
+        if (a === null || b === null || a === "" || b === "")
+          return 4;
+        const got = vfsGet(a);
+        if (!got) return 3;
+        const st = vfsSet(b, got.bytes, got.dir);
+        if (st) return st;
+        storage.removeItem(fsPrefix + a);
+        return 0;
+      }
+      const fa = nodePath(from), fb = nodePath(to);
+      if (fa === null || fb === null) return 4;
+      try { node.fs.renameSync(fa, fb); return 0; }
+      catch (e) { return fsErr(e); }
+    },
+    sa_fs_make_dir: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null || norm === "") return 4;
+        if (vfsGet(norm)) return 6;
+        return vfsSet(norm, new Uint8Array(0), true);
+      }
+      const full = nodePath(path);
+      if (full === null) return 4;
+      try { node.fs.mkdirSync(full); return 0; }
+      catch (e) { return fsErr(e); }
+    },
+    sa_fs_create_dir: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null || norm === "") return 4;
+        if (vfsGet(norm)) return 6;
+        return vfsSet(norm, new Uint8Array(0), true);
+      }
+      const full = nodePath(path);
+      if (full === null) return 4;
+      try { node.fs.mkdirSync(full); return 0; }
+      catch (e) { return fsErr(e); }
+    },
+    sa_fs_mkdir_p: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null) return 4;
+        if (norm === "") return 0;
+        let cur = "";
+        for (const seg of norm.split("/")) {
+          cur = cur ? cur + "/" + seg : seg;
+          const got = vfsGet(cur);
+          if (got && !got.dir) return 6;
+          if (!got) {
+            const st = vfsSet(cur, new Uint8Array(0), true);
+            if (st) return st;
+          }
+        }
+        return 0;
+      }
+      const full = nodePath(path);
+      if (full === null) return 4;
+      try { node.fs.mkdirSync(full, { recursive: true }); return 0; }
+      catch (e) { return fsErr(e); }
+    },
+    sa_fs_remove_dir: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null || norm === "") return 4;
+        const got = vfsGet(norm);
+        if (!got) return 3;
+        if (!got.dir) return 6;
+        if (vfsList().some((e) => e.path.startsWith(norm + "/")))
+          return 6;
+        storage.removeItem(fsPrefix + norm);
+        return 0;
+      }
+      const full = nodePath(path);
+      if (full === null) return 4;
+      try { node.fs.rmdirSync(full); return 0; }
+      catch (e) { return fsErr(e); }
+    },
+    sa_fs_remove_dir_all: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null || norm === "") return 4;
+        if (!vfsGet(norm)) return 3;
+        for (const e of vfsList())
+          if (e.path === norm || e.path.startsWith(norm + "/"))
+            storage.removeItem(fsPrefix + e.path);
+        return 0;
+      }
+      const full = nodePath(path);
+      if (full === null) return 4;
+      try {
+        node.fs.rmSync(full, { recursive: true, force: false });
+        return 0;
+      } catch (e) { return fsErr(e); }
+    },
+    sa_fs_remove_path: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null || norm === "") return 4;
+        if (!vfsGet(norm)) return 3;
+        for (const e of vfsList())
+          if (e.path === norm || e.path.startsWith(norm + "/"))
+            storage.removeItem(fsPrefix + e.path);
+        return 0;
+      }
+      const full = nodePath(path);
+      if (full === null) return 4;
+      try {
+        node.fs.rmSync(full, { recursive: true, force: false });
+        return 0;
+      } catch (e) { return fsErr(e); }
+    },
+    sa_fs_copy_file: (fromPtr, fromLen, toPtr, toLen) => {
+      const r = wholeRead(readStr(fromPtr, fromLen));
+      if (r.err) return r.err;
+      return wholeWrite(readStr(toPtr, toLen), r.bytes);
+    },
+    sa_fs_metadata: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      let meta = null;
+      if (path === "/dev/null")
+        meta = { isFile: false, isDirectory: false, len: 0 };
+      else if (webMode()) {
+        const norm = normPath(path);
+        if (norm === null) return [4n, 0n];
+        const got = vfsGet(norm);
+        if (!got) return [3n, 0n];
+        meta = { isFile: !got.dir, isDirectory: got.dir,
+          len: got.dir ? 0 : got.bytes.length };
+      } else {
+        const full = nodePath(path);
+        if (full === null) return [4n, 0n];
+        try {
+          const st = node.fs.statSync(full);
+          meta = { isFile: st.isFile(),
+            isDirectory: st.isDirectory(), len: st.size };
+        } catch (e) { return [BigInt(fsErr(e)), 0n]; }
+      }
+      const h = nextHandle++;
+      readBuffers.set(h, meta);
+      return [0n, BigInt(h)];
+    },
+    sa_fs_metadata_json: (pathPtr, pathLen) => {
+      const path = readStr(pathPtr, pathLen);
+      const r = wholeRead(path);
+      let meta;
+      if (r.err) {
+        // Directory shape has no whole-file read; report dir.
+        if (webMode()) {
+          const norm = normPath(path);
+          const got = norm === null ? null : vfsGet(norm);
+          if (!got || !got.dir) return [BigInt(r.err), 0n];
+          meta = { isFile: false, isDirectory: true, len: 0 };
+        } else return [BigInt(r.err), 0n];
+      } else meta = { isFile: true, isDirectory: false,
+        len: r.bytes.length };
+      return [0n, newBufferHandle(new TextEncoder().encode(
+        JSON.stringify(meta)))];
+    },
+    sa_fs_metadata_len: (metadata) => {
+      const m = readBuffers.get(Number(metadata));
+      return BigInt(m && typeof m.len === "number" ? m.len : 0);
+    },
+    sa_fs_metadata_is_file: (metadata) => {
+      const m = readBuffers.get(Number(metadata));
+      return m && m.isFile ? 1 : 0;
+    },
+    sa_fs_metadata_is_directory: (metadata) => {
+      const m = readBuffers.get(Number(metadata));
+      return m && m.isDirectory ? 1 : 0;
+    },
+    // sai declares i32! (fallible): [status, value].
+    sa_fs_metadata_free: (metadata) => {
+      readBuffers.delete(Number(metadata)); return [0n, 0];
     },
     sa_http_client_new: (useTls, outPtr) => httpNew(outPtr),
     sa_http_client_new_v2: (useTls, caPtr, caLen, outPtr) => httpNew(outPtr),
@@ -6605,7 +7569,14 @@ function saDefaultHost(ctx) {
     sa_http_client_async_poll_v2: (op, timeoutMs, outPtr) => httpPoll(op, outPtr),
     sa_http_client_async_take_response: httpTake,
     sa_http_client_async_take_response_v2: httpTake,
-    sa_http_client_async_cancel_v2: (op) => httpOps.has(Number(op)) ? 0 : 5,
+    sa_http_client_async_cancel_v2: (op) => {
+      const state = httpOps.get(Number(op));
+      if (!state) return 5;
+      state.cancelled = true;
+      state.done = true;
+      state.error = "sa-wasm: async http op cancelled";
+      return 0;
+    },
     sa_http_client_async_free: freeFrom(httpOps),
     sa_http_client_async_free_v2: (op) => httpOps.delete(Number(op)) ? 0 : 5,
     sa_http_client_resp_status: (resp) => {
@@ -6642,7 +7613,8 @@ function saDefaultHost(ctx) {
       if (!outLen) return 1;
       writeU64(outLen, 0);
       const url = readStr(urlPtr, urlLen);
-      if (!url.startsWith("http://") && !url.startsWith("https://"))
+      if (!url.startsWith("http://") && !url.startsWith("https://")
+          && !url.startsWith("data:"))
         return 1;
       const resp = httpSend({ method: 1, url, headers: [],
         body: null, timeoutMs: 0, maxBytes: 0 });
@@ -6652,6 +7624,83 @@ function saDefaultHost(ctx) {
       if (resp.body.length > 0) writeBytes(buf, resp.body);
       return 0;
     },
+    sa_http_client_websocket_connect: (client, urlPtr, urlLen, outWs) =>
+      httpClients.has(Number(client))
+        ? wsConnect(readStr(urlPtr, urlLen), outWs) : 2,
+    sa_http_client_websocket_connect_v2:
+      (client, urlPtr, urlLen, timeoutMs, outWs) =>
+        httpClients.has(Number(client))
+          ? wsConnect(readStr(urlPtr, urlLen), outWs) : 2,
+    sa_http_websocket_read: wsRead,
+    sa_http_websocket_read_v2: wsRead,
+    sa_http_websocket_write: (ws, opcode, dataPtr, dataLen) =>
+      wsWrite(ws, opcode, dataPtr, dataLen, 0),
+    sa_http_websocket_write_v2: (ws, opcode, dataPtr, dataLen, outWritten) =>
+      wsWrite(ws, opcode, dataPtr, dataLen, outWritten),
+    sa_http_websocket_poll_v2: (ws, interests, timeoutMs, outEvents) => {
+      const entry = wsHandles.get(Number(ws));
+      if (!entry || !outEvents) return 2;
+      writeU64(outEvents, entry.queue.length ? 1 : 0);
+      return 0;
+    },
+    sa_http_websocket_close_v2: (ws, code, reasonPtr, reasonLen) => {
+      const entry = wsHandles.get(Number(ws));
+      if (!entry) return 2;
+      if (entry.socket) {
+        try { entry.socket.close(Number(code) || 1000,
+          readStr(reasonPtr, reasonLen)); } catch (e) { /* closed */ }
+      }
+      entry.closed = true;
+      return 0;
+    },
+    sa_http_websocket_free: (ws) => {
+      const entry = wsHandles.get(Number(ws));
+      if (entry && entry.socket) {
+        try { entry.socket.close(); } catch (e) { /* closed */ }
+      }
+      return wsHandles.delete(Number(ws)) ? 0 : 2;
+    },
+    sa_http_websocket_free_v2: (ws) => {
+      const entry = wsHandles.get(Number(ws));
+      if (entry && entry.socket) {
+        try { entry.socket.close(); } catch (e) { /* closed */ }
+      }
+      return wsHandles.delete(Number(ws)) ? 0 : 2;
+    },
+    sa_http_client_sse_post: (urlPtr, urlLen, bodyPtr, bodyLen,
+        keyPtr, keyLen, outHandle) =>
+      ssePost(readStr(urlPtr, urlLen), readBytes(bodyPtr, bodyLen),
+        keyLen && Number(keyLen) > 0 ? readStr(keyPtr, keyLen) : "",
+        outHandle),
+    sa_http_client_sse_read: (handle, buf, cap, outLen) => {
+      const entry = sseHandles.get(Number(handle));
+      if (!entry || !outLen) return 1;
+      writeU64(outLen, 0);
+      if (Number(cap) <= 0) return 0;
+      let n = 0;
+      while (n < Number(cap) && entry.chunks.length) {
+        const chunk = entry.chunks[0];
+        const take = Math.min(chunk.length, Number(cap) - n);
+        writeBytes(Number(buf) + n, chunk.slice(0, take));
+        if (take === chunk.length) entry.chunks.shift();
+        else entry.chunks[0] = chunk.slice(take);
+        n += take;
+      }
+      writeU64(outLen, n);
+      return 0;
+    },
+    sa_http_client_sse_poll: (handle, outDone) => {
+      const entry = sseHandles.get(Number(handle));
+      if (!entry || !outDone) return 1;
+      mem()[Number(outDone)] = entry.done;
+      return 0;
+    },
+    sa_http_client_sse_status: (handle) => {
+      const entry = sseHandles.get(Number(handle));
+      return entry ? entry.status : 0;
+    },
+    sa_http_client_sse_free: (handle) =>
+      sseHandles.delete(Number(handle)) ? 0 : 1,
     // signal/dl/sqlite (cluster 15): synthetic handle tables
     // mirroring the interp stubs.  No OS signal is delivered, no
     // native library is loaded, no database file is touched --
@@ -6779,7 +7828,9 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     if (!grants.includes(cap))
       throw new Error("sa-wasm: capability not granted: " + cap);
   }
-  const ctx = { instance: null, node: {}, options, lastError: null };
+  let storage = options.localStorage || null;
+  if (!storage) try { storage = globalThis.localStorage; } catch (e) {}
+  const ctx = { instance: null, node: {}, options, storage, lastError: null };
   const missing = externImports.filter(
     (ext) => typeof host[ext.name] !== "function");
   let defaults = {};
@@ -6791,13 +7842,16 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
       throw new Error("sa-wasm: sync http server unavailable in " +
         "glue default host (accept cannot block): " + server +
         "; seed options.httpServerRequests or supply host." + server);
-    const needFs = names.some((n) => n.startsWith("fd_")
-      || n.startsWith("sa_fd_") || n === "mmap" || n === "munmap");
+    const needFs = names.some((n) => /^(fd_|sa_fd_|sa_fs_)/.test(n)
+      || n === "mmap" || n === "munmap");
     const needHttp = names.some((n) => n.startsWith("sa_http_client")
-      || n === "sa_http_fetch_bytes");
-    const needOs = names.some((n) => n.startsWith("npm_")
-      || n === "os_user_info");
-    if (needFs || needHttp || needOs) {
+      || n.startsWith("sa_http_websocket") || n === "sa_http_fetch_bytes");
+    const needOs = names.some((n) => n.startsWith("npm_") || n === "os_user_info");
+    // Web mode: forced, or localStorage fallback; neither = loud.
+    const webHost = options.webHost === true || !!options.localStorage;
+    const fsName = names.find((n) => n.startsWith("fd_")
+      || n.startsWith("sa_fd_") || n.startsWith("sa_fs_") || n === "mmap");
+    if ((needFs || needHttp || needOs) && !webHost) {
       try {
         if (needFs) {
           ctx.node.fs = await import("node:fs");
@@ -6806,13 +7860,12 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
         if (needHttp) ctx.node.cp = await import("node:child_process");
         if (needOs) ctx.node.os = await import("node:os");
       } catch (e) {
-        if (needFs)
-          throw new Error("sa-wasm: fd host unavailable outside " +
-            "Node (no node:fs): " +
-            names.find((n) => n.startsWith("fd_")
-              || n.startsWith("sa_fd_") || n === "mmap"));
-        // http send / npm faces degrade loudly at call time.
+        if (needFs && !storage)
+          throw new Error("sa-wasm: fd host unavailable: no node:fs " +
+            "and no localStorage for " + fsName);
       }
+    } else if (needFs && webHost && !storage) {
+      throw new Error("sa-wasm: web fs unavailable: no localStorage for " + fsName);
     }
     defaults = saDefaultHost(ctx);
   }
@@ -6888,6 +7941,11 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
     hostError() { return ctx.lastError; },
     httpServerResponses() { return ctx.httpServerResponses || []; },
+    // Web host (cluster 25); needs matching default-host faces.
+    httpSendAsync(input) { if (!ctx.httpSendAsync) throw new Error("sa-wasm: httpSendAsync needs an sa_http_client_*/sa_http_fetch_bytes face"); return ctx.httpSendAsync(input); },
+    prefetchHttp(input) { if (!ctx.prefetchHttp) throw new Error("sa-wasm: prefetchHttp needs an sa_http_client_*/sa_http_fetch_bytes face"); return ctx.prefetchHttp(input); },
+    webFsFiles() { if (!ctx.webFsFiles) throw new Error("sa-wasm: webFsFiles needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.webFsFiles(); },
+    websocketSent() { return ctx.websocketSent || []; },
 %s  };
 }
 |} (cap_arr required) (String.concat "," entries)

@@ -25,9 +25,11 @@ glue 做 marshalling + 默认 host（cluster 14）：capability grant 检查、
 `options.defaultHost:false` 关闭，`{fsRoot}` 限 fd_open 路径、
 `{username}`、`{httpTimeoutMs}`）：npm os/path/util 形、EventEmitter/
 hash（真 SHA-256）/userInfo JS 句柄表、JS callback 队列纯 JS 可跑浏览器；
-fd/sa_fd/mmap 形 Node fs 同步实现（浏览器无 node:fs，实例化响亮拒绝）；
-http client 同步 send Node 下走 curl 子进程（浏览器无同步 fetch，
-send 返回错误码 2、`hostError()` 说明）；signal/dlopen 家族/sqlite3 三件套
+fd/sa_fd/mmap 与 sa_fs_* 核心面 Node 下走真 fs、浏览器走 localStorage
+虚拟 FS（cluster 25，见下节；两者皆无实例化响亮拒绝）；
+http client 同步 send Node 下走 curl 子进程、浏览器走 seeded 预取队列
+（无 seed 返回错误码 2、`hostError()` 说明），异步面走真 fetch；
+signal/dlopen 家族/sqlite3 三件套
 为合成句柄表（cluster 15，镜像 interp 桩：不投递 OS 信号、不加载原生库、
 不碰数据库文件）；http server accept 不能同步阻塞，默认 host 伺服调用方
 seed 的请求队列 `options.httpServerRequests=[{path,headers,body}]`、
@@ -35,6 +37,81 @@ seed 的请求队列 `options.httpServerRequests=[{path,headers,body}]`、
 响亮拒绝，队列空 accept 响亮 throw）。`fd_read(fd)` ABI 无缓冲区：
 读 4096 scratch 返回计数（interp 桩恒返 3，181 demo 因此与 interp 差一形）。
 mmap(fd,len) 为快照形（pread 入线性内存，非活映射）。
+
+## 网页版 host（cluster 25）
+
+同一 .wasm + glue 直接放网页：`instantiateSaWasm(bytes, host, grants, options)`，
+grant 检查在前（未授予 cap_fs/cap_net 响亮 throw，不填面）。
+
+### 文件读写：localStorage 虚拟 FS
+
+浏览器无 node:fs 时 fd/sa_fd/sa_fs 面自动落 localStorage（也可
+`{webHost:true}` 强制、`{localStorage:shim}` 注入任意同步 Storage 形，
+Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无需改 SA 代码。
+
+- 面：`fd_open/read/write/close`、`sa_fd_read/write/close`（1/2 走
+  `options.onStdout` 或 console，未知 raw fd 响亮 -1）、`mmap/munmap` 快照形、
+  `sa_fs_file_open/create/close/read/read_exact/write/write_all/flush/sync/
+  sync_data/truncate/seek`（flags 位 read1/write2/create4/trunc8/append16，
+  同 interp）、`sa_fs_read_file/read_to_string/write_file`（+base64 形、
+  read_buffer 三件套）、`sa_fs_read_dir_json`（+dir_buffer 三件套）、
+  `remove_file/rename/make_dir/create_dir/mkdir_p/remove_dir/remove_dir_all/
+  remove_path/copy_file`、`sa_fs_metadata/metadata_json/len/is_file/
+  is_directory/free`。错误码同 interp fs_err_code（ENOENT 3、EACCES 4、
+  EINVAL 1、EBADF 2、其余 6）。watch/chown/symlink/link 面未填，缺面响亮。
+- 键前缀隔离：`sa-fs:<fsRoot>|<规范化路径>`（`{fsPrefix}` 可覆写），
+  值 `f:`+base64 文件 / `d:` 目录标记；`..` 越根拒绝（4），`/dev/null` 空文件。
+  同源同 fsRoot 跨实例/跨会话持久；不同 fsRoot 互不可见。
+- 配额：localStorage 约 5MB/源（base64 膨胀 4/3）。超限响亮错误 6 +
+  `hostError()` 说明、旧值不变、不静默截断；`{fsQuotaBytes}` 可预检
+  （探针/自限形）。`{webFsFiles:{path:string|Uint8Array}}` seed 缺失文件
+  （不覆盖已持久值）；`api.webFsFiles()` 快照回 `{path:Uint8Array}` 供下载/导出。
+- Node 侧同一组面走真 fs（`{fsRoot}` 限路径），同一 SA 程序两边同形。
+
+OPFS / IndexedDB 评估（未落地，成文）：两者皆异步 API（OPFS
+`getFileHandle/createWritable`、IndexedDB 事务），同步 extern 面接不上；
+可行形是 async 预载——启动时把工作集载入内存 FS、写时脏标记、退出/定时
+回写，代价是崩溃丢未回写数据 + 预载体积/时延，且 OPFS 同步访问句柄
+（`createSyncAccessHandle`）仅 Worker 内可用。结论：小文件/配置/存档类
+localStorage 先行（同步、跨会话、零预载）；大文件（>~3MB）或二进制流
+场景出现时再上 OPFS 预载形，届时以同一虚拟 FS 接口换后端，SA 面不变。
+
+### 网络请求：fetch 异步面 + seeded 预取
+
+- 同步面：`sa_http_client_req_send`/`sa_http_fetch_bytes` 先消费 seeded
+  预取队列 `options.httpPrefetch=[{url,method,status,headers,body}]`
+  （与 http server seeded 对称）；Node 无 seed 走 curl；浏览器无 seed
+  返回错误码 2/6 + `hostError()`（无同步 fetch，废弃的同步 XHR 不用）。
+- 异步面：`api.prefetchHttp(url|{method,url,headers,body})` 真 fetch 后
+  入 seeded 队列，随后 SA 同步 send 直接命中；`api.httpSendAsync(...)`
+  Promise 形返回 `{status,headers,body,text()}`。
+  extern 异步形 `req_send_async`+`async_poll`+`async_take_response`
+  浏览器走真 fetch：op 在 JS 事件循环上完成，SA 须跨事件循环轮次 poll
+  （紧 poll 循环会饿死 fetch），take 未完成响亮错误 2。
+- websocket/SSE 异步句柄表：`sa_http_client_websocket_connect(_v2)` +
+  `sa_http_websocket_read/write/poll_v2/close_v2/free(_v2)`，
+  `sa_http_client_sse_post/read/poll/status/free`。有 WebSocket/fetch
+  流时真连（消息/分片入队），或 seeded 队列
+  `{websocketMessages:[...]}` / `{sseChunks:[...],sseStatus}`。
+  读非阻塞：ws 空队列返回 3（先 poll_v2，events bit0=可读），
+  SSE read 运行中返回 0 字节、poll done 0=运行/1=完成/2=错误；
+  ws 发送帧经 `api.websocketSent()` 取回（seeded 形断言用）。
+  CORS/混合内容仍受浏览器同源策略约束，host 不绕过。
+
+### 网页用法示例
+
+```js
+import { instantiateSaWasm } from './prog.wasm.glue.mjs';
+const bytes = await (await fetch('prog.wasm')).arrayBuffer();
+const api = await instantiateSaWasm(bytes, {}, ['cap_fs', 'cap_net'], {
+  fsRoot: 'myapp',                       // localStorage 前缀隔离
+  webFsFiles: { 'config.txt': 'seed' },  // 首次 seed，不覆盖存档
+  onStdout: (t) => console.log(t),
+});
+await api.prefetchHttp('https://api.example.com/data'); // SA 同步 send 命中
+const rc = api.instance.exports.main();
+const files = api.webFsFiles();          // 导出虚拟 FS 快照
+```
 
 ## 布局（`sa.layout` custom section 同步声明）
 
@@ -110,17 +187,17 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 
 | 类 | demo | extern | 定性 |
 |---|---|---|---|
-| cap_fs | 181 fd RAII / 182 mmap | `fd_open`/`fd_read`/`fd_close`/`mmap`/`munmap` | 默认 host Node fs 同步（cluster 14），浏览器响亮拒绝 |
+| cap_fs | 181 fd RAII / 182 mmap | `fd_open`/`fd_read`/`fd_close`/`mmap`/`munmap` | 默认 host Node fs 同步（cluster 14）；浏览器 localStorage 虚拟 FS（cluster 25） |
 | cap_host | 183 signal | `signal` | 合成句柄表（cluster 15），不投递 OS 信号 |
 | cap_fs | 185 dlopen | `dlopen`/`dlsym`/`dlclose` | 合成句柄表（cluster 15），不加载原生库 |
 | cap_fs | 186 sqlite | `sqlite3_prepare`/`sqlite3_step`/`sqlite3_finalize` | 合成句柄表（cluster 15），step 恒 101，不碰 DB 文件 |
-| cap_net | 301 http client / 302 http server | `sa_http_client_*`（12）/ `sa_http_server_*`（13） | client Node curl 同步（cluster 14）；server seeded 队列（cluster 15），真 socket 须 host 供给 |
+| cap_net | 301 http client / 302 http server | `sa_http_client_*`（12）/ `sa_http_server_*`（13） | client Node curl 同步 / 浏览器 seeded 预取 + fetch 异步（cluster 14/25）；server seeded 队列（cluster 15），真 socket 须 host 供给 |
 | cap_host | 496–501 npm os/path/util | `npm_totalmem`/`npm_parallelism`/`npm_isabs`/`npm_iseq`/`npm_ns_isabs`/`npm_ns_iseq` | 默认 host 纯 JS（cluster 14） |
 | cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | 默认 host JS 句柄表（cluster 14） |
 
 真 host 残余（默认 host 不做、须调用方供给）：真 OS 信号投递、真动态加载、
-真 sqlite、http server 真 socket accept、websocket/SSE。websocket/SSE 在
-1936 语料中无 demo（cluster 14 定性时列入，语料内计数为 0）。
+真 sqlite、http server 真 socket accept、sa_fs watch/chown/symlink/link 面。
+websocket/SSE 在 1936 语料中无 demo（计数为 0），cluster 25 已给异步句柄表形。
 
 ## 性能读数（cluster 15，Node v24.22.1，stage 0 vs 4）
 
