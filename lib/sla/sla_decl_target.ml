@@ -17,23 +17,45 @@ type target = Native | Wasm32
 
 let target_name = function Native -> "native" | Wasm32 -> "wasm32"
 
-let contains_sub src needle =
-  let n = String.length src and m = String.length needle in
-  let rec go i =
-    if i + m > n then false
-    else if src.[i] = needle.[0] && String.sub src i m = needle then true
-    else go (i + 1)
-  in
-  m > 0 && go 0
-
 (* Fast probe, referee-shaped: any marker at all (including a
    stray end/section marker, which is a hard error) routes the
-   file through the full state machine. *)
+   file through the full state machine.
+
+   cold33 single pass, predicate-identical to the former
+   four substring scans
+   [contains "// @target-begin" || contains "// @target-end"
+    || starts-with "// @target " || contains "\n// @target "]:
+   every marker shape has [@] at offset 3 of [// @target], so
+   scan [@] positions only; a hit needs [// ] immediately
+   before and [target] immediately after, then either
+   [-begin]/[-end] anywhere, or [ ] with the [//] at the
+   start of the source or right after a newline. *)
 let contains_target_blocks src =
-  contains_sub src "// @target-begin"
-  || contains_sub src "// @target-end"
-  || (String.length src >= 11 && String.sub src 0 11 = "// @target ")
-  || contains_sub src "\n// @target "
+  let n = String.length src in
+  let has_at pos needle =
+    let m = String.length needle in
+    if pos < 0 || pos + m > n then false
+    else begin
+      let rec go k = k = m || (src.[pos + k] = needle.[k] && go (k + 1)) in
+      go 0
+    end
+  in
+  let rec scan from =
+    match String.index_from_opt src from '@' with
+    | None -> false
+    | Some i ->
+        if
+          i >= 3
+          && src.[i - 3] = '/' && src.[i - 2] = '/' && src.[i - 1] = ' '
+          && has_at (i + 1) "target"
+          && (has_at (i + 7) "-begin"
+              || has_at (i + 7) "-end"
+              || (i + 7 < n && src.[i + 7] = ' '
+                  && (i = 3 || src.[i - 4] = '\n')))
+        then true
+        else scan (i + 1)
+  in
+  scan 0
 
 type marker = Begin | End | Section of string | Not_marker
 

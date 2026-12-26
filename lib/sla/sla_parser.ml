@@ -51,6 +51,12 @@ type state = {
      [shader] declaration is only recognised after its kind
      registers, exactly as in the referee parser *)
   mutable sublanguages : string list;
+  (* cold33: set at the sole [Defer] construction site;
+     [parse_program] skips the whole-AST [desugar_defers]
+     rebuild when no defer was parsed (the desugar is the
+     identity then: no own defers, no emitted copies, no
+     snapshots), so output bytes are unchanged *)
+  mutable saw_defer : bool;
 }
 
 let cur st = st.toks.(st.pos)
@@ -1860,6 +1866,7 @@ and parse_block st =
         stmts := parse_return st :: !stmts; loop ()
     | Sla_lexer.Keyword "defer" ->
         let sp = span st in
+        st.saw_defer <- true;
         advance st;
         let call = parse_expr st in
         (match call.edesc with
@@ -4448,13 +4455,15 @@ let parse_program ?seed ?(seed_complete = false) toks =
       variant_kinds = seed_variants @ own_variants;
       macro_names = [];
       in_async = false;
-      sublanguages = [] }
+      sublanguages = [];
+      saw_defer = false }
   in
   let decls = ref [] in
   while kind st <> Sla_lexer.Eof do
     decls := List.rev_append (parse_decl st) !decls
   done;
-  desugar_defers { decls = List.rev !decls }
+  let prog = { decls = List.rev !decls } in
+  if st.saw_defer then desugar_defers prog else prog
 
 let parse_source ?seed ?seed_complete src =
   parse_program ?seed ?seed_complete (Sla_lexer.tokenize src)
