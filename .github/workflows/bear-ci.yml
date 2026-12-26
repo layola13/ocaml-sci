@@ -30,12 +30,20 @@ jobs:
             exe: obj_encode_test
     steps:
       - uses: actions/checkout@v4
-      - name: Install runtime libraries (best effort)
+      - name: Install runtime libraries
+        # Probes dlopen these sonames: libngtcp2.so.9,
+        # libngtcp2_crypto_gnutls.so.2, libnghttp3.so.3,
+        # libtree-sitter.so.0, libsecret-1.so.0, libbrotlidec.so.1,
+        # libzstd.so.1, libgnutls.so.30. Runner image ships no apt
+        # lists, so update first (install without it exits 100 and
+        # the ssh/asm-e2e probes then fail on missing libraries).
+        # Strict: a failed install must redden this step, not warn.
         run: |
-          for pkg in libngtcp2-dev libngtcp2-crypto-gnutls-dev \
-                     libnghttp3-dev libtree-sitter-dev libsecret-1-0; do
-            sudo apt-get install -y "$pkg" || echo "::warning::apt install failed: $pkg"
-          done
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libngtcp2-dev libngtcp2-crypto-gnutls-dev \
+            libnghttp3-dev libtree-sitter-dev libsecret-1-0 \
+            libbrotli1 libzstd1 libgnutls30
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: 4.14.1
