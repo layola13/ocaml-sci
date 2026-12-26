@@ -13079,7 +13079,39 @@ let expand_source ~dir src : program =
                 Hashtbl.add spliced key ();
                 let (_, _, toks) = Hashtbl.find files key in
                 let sub = Sla_parser.parse_program ~seed toks in
-                expand_decls ~dir ~is_root:false sub.decls
+                (* Modelled std is trusted code (2026-12-26
+                   unsafe boundary): its bodies use raw-pointer
+                   operations internally, so splice them under
+                   an [unsafe] marker, exactly like std-internal
+                   unsafe in Rust.  User modules resolved from
+                   disk are not wrapped, and modelled macros
+                   expand at the call site under the caller's
+                   context (a raw macro like PTR_COPY_BYTES
+                   still needs the caller's [unsafe]). *)
+                let wrap_body (f : func_decl) : func_decl =
+                  if f.is_proto then f
+                  else
+                    { f with
+                      body =
+                        { stmts = [];
+                          tail =
+                            Some
+                              { edesc = Unsafe_expr f.body;
+                                espan = f.fspan } } }
+                in
+                let wrap_decl = function
+                  | Func f -> Func (wrap_body f)
+                  | Impl i ->
+                      Impl
+                        { i with
+                          imethods =
+                            List.map
+                              (fun (f, self) -> (wrap_body f, self))
+                              i.imethods }
+                  | d -> d
+                in
+                expand_decls ~dir ~is_root:false
+                  (List.map wrap_decl sub.decls)
               end
           | None ->
               (* Phase one already raised; keep the guard loud. *)

@@ -2617,6 +2617,7 @@ let collect_ref_names prog changed_body changed_sig_tys =
     | Sla_ast.Nullish (a, b) ->
         walk_expr a;
         walk_expr b
+    | Sla_ast.Unsafe_expr b -> walk_block b
     | Sla_ast.Closure (params, body) ->
         List.iter
           (fun (p : Sla_ast.closure_param) ->

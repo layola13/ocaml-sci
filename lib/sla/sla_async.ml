@@ -1137,6 +1137,9 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       let (pre, a', _) = rw a in
       let (pre2, b', _) = rw_expr ctx mode env ~allow_await:false b in
       (pre @ pre2, expr ~span (Nullish (a', b')), VOther i64_ty)
+  | Unsafe_expr b ->
+      ([], expr ~span (Unsafe_expr (rw_block ctx mode env b)),
+       VOther i64_ty)
 
 and rw_assoc ctx mode env ~allow_await span tname member args =
   let rw = rw_expr ctx mode env ~allow_await in
@@ -2332,6 +2335,7 @@ let rec contains_await (e : expr) =
   | Opt_chain (recv, _, template) ->
       contains_await recv || contains_await template
   | Nullish (a, b) -> contains_await a || contains_await b
+  | Unsafe_expr b -> contains_await_block b
   | Closure _ -> false
   | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
   | None_ctor -> false
@@ -2363,6 +2367,7 @@ let rec contains_control_stmt (s : stmt) =
       || (match else_b with
           | Some b -> contains_control_block b
           | None -> false)
+  | Expr_stmt { edesc = Unsafe_expr b; _ } -> contains_control_block b
   | _ -> false
 
 and contains_control_block (b : block) =
@@ -2382,7 +2387,8 @@ let hoist_awaits ctx (e : expr) : stmt list * expr =
           stmt ~span (Let (name, None, expr ~span (Await inner')))
           :: !pre;
         ident ~span name
-    | If_expr _ | Match_expr _ | Switch_expr _ | Closure _ ->
+    | If_expr _ | Match_expr _ | Switch_expr _ | Closure _
+    | Unsafe_expr _ ->
         if contains_await e then
           err span
             "await inside an if/match/closure expression is not \
@@ -2478,6 +2484,11 @@ and hoist_stmt_awaits ctx (s : stmt) : stmt list =
                   If_expr
                     ( cond, hoist_block_awaits ctx then_b,
                       Option.map (hoist_block_awaits ctx) else_b ) } } ]
+  | Expr_stmt ({ edesc = Unsafe_expr b; _ } as e) ->
+      [ { s with
+          sdesc =
+            Expr_stmt
+              { e with edesc = Unsafe_expr (hoist_block_awaits ctx b) } } ]
   | Expr_stmt e ->
       let (pre, e') = hoist_awaits ctx e in
       pre @ [ { s with sdesc = Expr_stmt e' } ]
@@ -2532,6 +2543,7 @@ let idents_of_stmts stmts =
     | Closure (_, body) -> go_e body
     | Opt_chain (recv, _, template) -> go_e recv; go_e template
     | Nullish (a, b) -> go_e a; go_e b
+    | Unsafe_expr b -> go_b b
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
     | None_ctor -> ()
   and go_b (b : block) =
@@ -3510,6 +3522,7 @@ let uses_async_surface (prog : program) =
     | Opt_chain (recv, _, template) ->
         expr_uses recv || expr_uses template
     | Nullish (a, b) -> expr_uses a || expr_uses b
+    | Unsafe_expr b -> block_uses b
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> false
   and block_uses (b : block) =

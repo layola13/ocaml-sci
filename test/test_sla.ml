@@ -775,8 +775,8 @@ let test_unit4 () =
     "@import \"sa_std/ptr.sa\"\n\
      struct Holder { v: Vec<u8> } \
      fn main() -> i32 { let arr: [u8; 4] = [0, 0, 0, 0]; \
-       let p: ptr = PTR_BYTE_ADD(&arr, 0); \
-       PTR_COPY_BYTES(p, STR_PTR(\"wxyz\"), 4); \
+       let p: ptr = unsafe { PTR_BYTE_ADD(&arr, 0) }; \
+       unsafe { PTR_COPY_BYTES(p, STR_PTR(\"wxyz\"), 4); }; \
        let h = Holder { v: Vec::new() }; !h; \
        return arr[0] as i32 + arr[3] as i32; }"
     241;
@@ -1600,13 +1600,13 @@ let test_unit6 () =
   expect_run_stdout "struct string field 132"
     "struct O { s: ptr, v: i32 } \
      fn main() -> i32 { let o = O { s: \"hi\", v: 3 }; \
-       println(\"{},{}\", len(o.s), o.v); \
-       if str_eq(o.s, \"hi\") { return 1; }; return 0; }"
+       println(\"{},{}\", unsafe { len(o.s) }, o.v); \
+       if unsafe { str_eq(o.s, \"hi\") } { return 1; }; return 0; }"
     1 "2,3\n";
   expect_run "struct string field assign"
     "struct O { s: ptr } \
      fn main() -> i32 { let o = O { s: \"a\" }; o.s = \"abcd\"; \
-       return len(o.s); }"
+       return unsafe { len(o.s) }; }"
     4;
   expect_run "struct array field"
     "struct W { a: [i32; 3] } \
@@ -1820,8 +1820,8 @@ let test_unit6 () =
     10;
   expect_run "switch string bound scrutinee"
     "fn classify(s: ptr) -> i32 { let r = 0; \
-       switch s { \"a\" => { r = 1; }, \"bb\" => { r = 2; }, \
-         default => { r = 3; }, }; return r; } \
+       unsafe { switch s { \"a\" => { r = 1; }, \"bb\" => { r = 2; }, \
+         default => { r = 3; }, }; }; return r; } \
      fn main() -> i32 { return classify(\"bb\") * 10 + classify(\"zz\"); }"
     23;
   expect_sla_error "reject switch duplicate string pattern"
@@ -2052,15 +2052,15 @@ let test_unit7 () =
     2;
   expect_run_stdout "string param ptr annotation 175"
     "fn config_error_message(path: ptr) -> String { \
-       return format(\"invalid config: {}\", path); } \
+       return unsafe { format(\"invalid config: {}\", path) }; } \
      fn main() -> i32 { let err = config_error_message(\"oops\"); \
        println(\"{}\", err); return 0; }"
     0 "invalid config: oops\n";
   (* String returns. *)
   expect_run "string return literal 148"
     "fn get() -> ptr { return \"hi\"; } \
-     fn main() -> i32 { if len(get()) != 2 { return 1; }; \
-       if !str_eq(get(), \"hi\") { return 2; }; return 0; }"
+     fn main() -> i32 { if unsafe { len(get()) } != 2 { return 1; }; \
+       if !unsafe { str_eq(get(), \"hi\") } { return 2; }; return 0; }"
     0;
   expect_run_stdout "string return computed 69"
     "fn serializer_json() -> String { \
@@ -4494,13 +4494,13 @@ let test_unit19 () =
     7;
   expect_run "fixed array ptr struct direct"
     "struct FixedArrayPtrArgs { count: i32, values: [ptr; 4] } \
-     fn with1(a0: ptr) -> FixedArrayPtrArgs { \
+     fn with1(a0: ptr) -> FixedArrayPtrArgs { unsafe { \
      return FixedArrayPtrArgs { count: 1, \
-     values: [a0, \"\", \"\", \"\"] }; } \
+     values: [a0, \"\", \"\", \"\"] }; } } \
      fn main() -> i32 { let args = with1(\"hello\"); \
      if args.count != 1 { return 1; }; \
-     if len(args.values[0]) != 5 { return 2; }; \
-     if len(args.values[1]) != 0 { return 3; }; return 7; }"
+     if unsafe { len(args.values[0]) } != 5 { return 2; }; \
+     if unsafe { len(args.values[1]) } != 0 { return 3; }; return 7; }"
     7
 
 let test_unit20 () =
@@ -6827,9 +6827,9 @@ let test_bq_demos () =
      adjacent const.  Demo rosetta 68 shape. *)
   expect_run "cd ptr array elem to ptr param str_eq"
     "fn token_value(token: ptr) -> i32 { \
-       if str_eq(token, \"let\") { return 10; }; \
-       if str_eq(token, \"=\") { return 3; }; \
-       if str_eq(token, \"x\") { return 1; }; return 1; } \
+       if unsafe { str_eq(token, \"let\") } { return 10; }; \
+       if unsafe { str_eq(token, \"=\") } { return 3; }; \
+       if unsafe { str_eq(token, \"x\") } { return 1; }; return 1; } \
      fn token_score(tokens: [ptr; 4]) -> i32 { \
        let score: i32 = 0; \
        for token in tokens { \
@@ -6840,13 +6840,13 @@ let test_bq_demos () =
        return token_score(tokens); }"
     15;
   expect_run "cd ptr param adjacent const len"
-    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+    "fn v(tok: ptr) -> i32 { return unsafe { STR_LEN(tok) } as i32; } \
      fn main() -> i32 { let t = [\"let\", \"x\"]; \
        return v(t[0]) * 10 + v(t[1]); }"
     31;
   expect_run "cd ptr param literal still"
     "fn v(tok: ptr) -> i32 { \
-       if str_eq(tok, \"let\") { return 10; }; return 1; } \
+       if unsafe { str_eq(tok, \"let\") } { return 10; }; return 1; } \
      fn main() -> i32 { return v(\"let\") + v(\"x\"); }"
     11;
   (* CE: computed strings (format / concat) carry an explicit
@@ -6855,7 +6855,7 @@ let test_bq_demos () =
      Native probe before the fix: format("{}","Z"*16) scanned
      19, the next such string 35, the next 51. *)
   expect_run "ce format ptr param len adjacent"
-    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+    "fn v(tok: ptr) -> i32 { return unsafe { STR_LEN(tok) } as i32; } \
      fn main() -> i32 { \
        let s: String = format(\"{}{}\", \"le\", \"t\"); \
        let a: String = format(\"{}\", \"ZZZZZZZZZZZZZZZZ\"); \
@@ -6864,7 +6864,7 @@ let test_bq_demos () =
        return v(s) * 100 + v(a) + v(b) + v(c); }"
     348;
   expect_run "ce concat ptr param len adjacent"
-    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+    "fn v(tok: ptr) -> i32 { return unsafe { STR_LEN(tok) } as i32; } \
      fn main() -> i32 { \
        let s: String = \"le\" + \"t\"; \
        let a: String = \"ZZZZZZZZ\" + \"ZZZZZZZZ\"; \
@@ -6873,8 +6873,8 @@ let test_bq_demos () =
     332;
   expect_run "ce format ptr param str_eq"
     "fn v(tok: ptr) -> i32 { \
-       if str_eq(tok, \"let\") { return 10; }; \
-       return STR_LEN(tok) as i32; } \
+       if unsafe { str_eq(tok, \"let\") } { return 10; }; \
+       return unsafe { STR_LEN(tok) } as i32; } \
      fn main() -> i32 { \
        let s: String = format(\"{}{}\", \"le\", \"t\"); \
        let a: String = format(\"{}\", \"ZZZZZZZZZZZZZZZZ\"); \
@@ -6886,7 +6886,7 @@ let test_bq_demos () =
      Native probes before the fix: substring triple scanned
      192, collect triple 96, branch triple 96 (expected 48). *)
   expect_run "cf substring ptr param len adjacent"
-    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+    "fn v(tok: ptr) -> i32 { return unsafe { STR_LEN(tok) } as i32; } \
      fn main() -> i32 { \
        let m: String = format(\"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ\"); \
        let a: String = m[0..16]; \
@@ -6895,7 +6895,7 @@ let test_bq_demos () =
        return v(a) + v(b) + v(c); }"
     48;
   expect_run "cf collect ptr param len adjacent"
-    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+    "fn v(tok: ptr) -> i32 { return unsafe { STR_LEN(tok) } as i32; } \
      fn main() -> i32 { \
        let arr: [u8; 16] = [90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90]; \
        let a: String = arr.iter().collect<String>(); \
@@ -6904,13 +6904,46 @@ let test_bq_demos () =
        return v(a) + v(b) + v(c); }"
     48;
   expect_run "cf branch ptr param len adjacent"
-    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+    "fn v(tok: ptr) -> i32 { return unsafe { STR_LEN(tok) } as i32; } \
      fn main() -> i32 { \
        let a: String = if 1 < 2 { format(\"{}\", \"ZZZZZZZZZZZZZZZZ\") } else { format(\"{}\", \"YYYYYYYYYYYYYYYY\") }; \
        let b: String = if 1 < 2 { format(\"{}\", \"ZZZZZZZZZZZZZZZZ\") } else { format(\"{}\", \"YYYYYYYYYYYYYYYY\") }; \
        let c: String = if 1 < 2 { format(\"{}\", \"ZZZZZZZZZZZZZZZZ\") } else { format(\"{}\", \"YYYYYYYYYYYYYYYY\") }; \
        return v(a) + v(b) + v(c); }"
-    48
+    48;
+  (* unsafe boundary (2026-12-26): raw-pointer dereference,
+     raw memory access, C-string scans and pointer arithmetic
+     require an explicit [unsafe] block; creating or storing
+     a pointer stays legal everywhere. *)
+  expect_sla_error "reject typed ptr add outside unsafe"
+    "fn main() -> i32 { let data: [i32; 4] = [1, 2, 3, 4]; \
+       let q = data.as_ptr().add(1); return 0; }"
+    "requires an unsafe block";
+  expect_sla_error "reject raw memory read outside unsafe"
+    "fn main() -> i32 { let p = stack_alloc(8); \
+       return PTR_BYTE_AT(p, 0) as i32; }"
+    "requires an unsafe block";
+  expect_sla_error "reject raw memory write outside unsafe"
+    "fn main() -> i32 { let p = stack_alloc(8); \
+       PTR_BYTE_PUT(p, 0, 65); return 0; }"
+    "requires an unsafe block";
+  expect_sla_error "reject c string scan outside unsafe"
+    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+     fn main() -> i32 { return v(\"hi\"); }"
+    "requires an unsafe block";
+  expect_sla_error "reject len raw ptr outside unsafe"
+    "fn main() -> i32 { let p: ptr = \"hi\"; return len(p); }"
+    "requires an unsafe block";
+  expect_run "unsafe raw memory put at"
+    "fn main() -> i32 { let p = stack_alloc(8); \
+       unsafe { PTR_BYTE_PUT(p, 0, 65); \
+         return PTR_BYTE_AT(p, 0) as i32; }; return 0; }"
+    65;
+  expect_run "ptr create store outside unsafe"
+    "fn main() -> i32 { let data: [i32; 4] = [1, 2, 3, 4]; \
+       let q = data.as_ptr(); let p: ptr = \"hi\"; let r = p; \
+       return unsafe { *q } + unsafe { len(r) }; }"
+    3
 let test_bc_rcarc_arena () =
   expect_run "bc rc clone counts and callee drop"
     "struct Counter { n: i32 } \
