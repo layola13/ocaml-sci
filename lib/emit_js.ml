@@ -34774,6 +34774,212 @@ let exn_throw_body body =
     end
   end
 
+
+(* const1 specialized helpers (js72 audit, A/B default
+   off, SA_JS_CONST1=1 enables): the i64 arithmetic
+   helpers [$a]/[$d]/[$f]/[$r] are called with literal
+   second argument 1 at 3,087 / 2,206 / 2,319 / 4,889
+   sites on the js71 connect 3,293,907 B.  Rewriting
+   [$a(x,1)] -> [$T(x)] etc. with prepended arrow
+   definitions [const $T=x=>$a(x,1);] (names $T/$Q/$W/$Z
+   picked from the unused $<letter> pool by text sim,
+   brotli11-best assignment) measures raw -24,706 B /
+   gzip9 -3,707 B / brotli11 -407 B (final-text sim
+   incl. runtime sites overstates: runtime [$a(x,1)]
+   sites are not rewritten), three口径-negative.
+   Single-helper and subset sims are brotli11-positive;
+   adding [$g(x,8)]/[$c(x,10)] helpers worsens brotli11
+   (-465 / -273), so exactly these four.  Only plain
+   identifier first arguments; a helper is emitted only
+   at >=30 sites (definition fee).  Same guards as
+   bang-paren: strings/comments skipped verbatim,
+   dynamic surface/template/regex shape aborts, and any
+   of $T/$Q/$W/$Z already present in body or runtime
+   aborts to the unchanged body.  Runs outermost, after
+   exn-throw, on final body text. *)
+let const1 =
+  match Sys.getenv_opt "SA_JS_CONST1" with
+  | Some "1" -> true
+  | _ -> false
+
+let const1_body body =
+  if not const1 then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[";
+             "$T"; "$Q"; "$W"; "$Z" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let helpers =
+        [ ("$a", "$T"); ("$d", "$Q"); ("$f", "$W");
+          ("$r", "$Z") ]
+      in
+      (* First pass: count sites per helper. *)
+      let counts = Array.make 4 0 in
+      let scan rewrite =
+        let abort = ref false in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          let site =
+            if
+              c = '$' && !i + 3 < n && body.[!i + 2] = '('
+              && (not (is_ident !prev_sig))
+              && !prev_sig <> '.'
+            then begin
+              let fn = String.sub body !i 2 in
+              match
+                (match fn with
+                 | "$a" -> Some 0
+                 | "$d" -> Some 1
+                 | "$f" -> Some 2
+                 | "$r" -> Some 3
+                 | _ -> None)
+              with
+              | None -> None
+              | Some idx ->
+                  let j = ref (!i + 3) in
+                  if
+                    !j < n && is_ident body.[!j]
+                    && not
+                         (body.[!j] >= '0'
+                          && body.[!j] <= '9')
+                  then begin
+                    while !j < n && is_ident body.[!j] do
+                      incr j
+                    done;
+                    if
+                      !j + 3 < n && body.[!j] = ','
+                      && body.[!j + 1] = '1'
+                      && body.[!j + 2] = ')'
+                    then Some (idx, !j)
+                    else None
+                  end
+                  else None
+            end
+            else None
+          in
+          match site with
+          | Some (idx, j) ->
+              if rewrite then begin
+                if counts.(idx) >= 30 then begin
+                  Buffer.add_string out
+                    (snd (List.nth helpers idx));
+                  Buffer.add_char out '(';
+                  Buffer.add_substring out body (!i + 3)
+                    (j - (!i + 3));
+                  Buffer.add_char out ')'
+                end
+                else
+                  Buffer.add_substring out body !i (j + 3 - !i)
+              end
+              else counts.(idx) <- counts.(idx) + 1;
+              i := j + 3;
+              prev_sig := ')'
+          | None ->
+              if c = '"' || c = '\'' then begin
+                let start = !i in
+                incr i;
+                let closed = ref false in
+                while (not !closed) && !i < n do
+                  let d = body.[!i] in
+                  incr i;
+                  if d = '\\' && !i < n then incr i
+                  else if d = c then closed := true
+                  else if d = '\n' then abort := true
+                done;
+                if not !closed then abort := true;
+                Buffer.add_substring out body start
+                  (!i - start);
+                prev_sig := c
+              end
+              else if
+                c = '/' && !i + 1 < n
+                && (body.[!i + 1] = '/'
+                    || body.[!i + 1] = '*')
+              then begin
+                let start = !i in
+                if body.[!i + 1] = '/' then begin
+                  while !i < n && body.[!i] <> '\n' do
+                    incr i
+                  done
+                end
+                else begin
+                  i := !i + 2;
+                  let closed = ref false in
+                  while (not !closed) && !i + 1 < n do
+                    if
+                      body.[!i] = '*'
+                      && body.[!i + 1] = '/'
+                    then begin
+                      i := !i + 2;
+                      closed := true
+                    end
+                    else incr i
+                  done;
+                  if not !closed then abort := true
+                end;
+                Buffer.add_substring out body start
+                  (!i - start)
+              end
+              else if c = '/' then begin
+                if
+                  not
+                    (is_ident !prev_sig || !prev_sig = ')'
+                     || !prev_sig = ']')
+                then abort := true;
+                Buffer.add_char out c;
+                prev_sig := c;
+                incr i
+              end
+              else begin
+                Buffer.add_char out c;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+        done;
+        (!abort, Buffer.contents out)
+      in
+      let abort1, _ = scan false in
+      if abort1 then body
+      else begin
+        let abort2, out = scan true in
+        if abort2 then body
+        else begin
+          let defs = Buffer.create 128 in
+          List.iteri
+            (fun idx (fn, name) ->
+              if counts.(idx) >= 30 then
+                Buffer.add_string defs
+                  (Printf.sprintf "const %s=x=>%s(x,1);"
+                     name fn))
+            helpers;
+          if Buffer.length defs = 0 then body
+          else Buffer.contents defs ^ out
+        end
+      end
+    end
+  end
+
 (* Dispatch-CFG liveness for a dead temp [x] assigned at
    [pos] and used up to [span_end] (js54, shared by
    cmp-inline js55 and temp-inline): safe iff [x] is not
@@ -43411,7 +43617,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    exn_throw_body
+    const1_body
+      (exn_throw_body
       (refcount_cmp_body
       (bang_paren_body
       (temp_inline_body
@@ -43420,7 +43627,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
