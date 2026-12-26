@@ -2070,7 +2070,8 @@ L_ENTRY:
     return 42
 |} in
   report "glue slim no-extern drops default host"
-    (String.length g0 < 6000
+    (* 6015 at cluster 27: exitCode() api line added *)
+    (String.length g0 < 6200
      && not (glue_has g0 "saDefaultHost")
      && not (glue_has g0 "saSha256")
      && glue_has g0 "defaultHostExterns = []")
@@ -2972,21 +2973,38 @@ L_NO:
   let fake_handle_js =
     "const mkFile=(name,text)=>{"
     ^ "let data=new TextEncoder().encode(text);let perm='granted';"
+    ^ "let mtime=1000;"
     ^ "return{name,kind:'file',"
     ^ "_get:()=>new TextDecoder().decode(data),"
+    ^ "_setData:t=>{data=new TextEncoder().encode(t);mtime++},"
     ^ "_setPerm:p=>{perm=p},"
     ^ "queryPermission:async()=>perm,"
     ^ "requestPermission:async()=>{perm='granted';return perm},"
-    ^ "getFile:async()=>({arrayBuffer:async()=>data.slice().buffer}),"
+    ^ "getFile:async()=>({size:data.length,lastModified:mtime,"
+    ^ "arrayBuffer:async()=>data.slice().buffer}),"
     ^ "createWritable:async()=>{const chunks=[];return{"
     ^ "write:async b=>chunks.push(new Uint8Array(b)),"
     ^ "close:async()=>{const n=chunks.reduce((a,c)=>a+c.length,0);"
-    ^ "data=new Uint8Array(n);let o=0;"
+    ^ "data=new Uint8Array(n);let o=0;mtime++;"
     ^ "for(const c of chunks){data.set(c,o);o+=c.length}}}}}};"
+    ^ "const mkDir=(name,entries)=>{const map=new Map(entries);"
+    ^ "return{name,kind:'directory',_map:map,"
+    ^ "queryPermission:async()=>'granted',"
+    ^ "requestPermission:async()=>'granted',"
+    ^ "values:async function*(){yield*map.values()},"
+    ^ "getFileHandle:async(n,o)=>{if(!map.has(n)){"
+    ^ "if(!(o&&o.create))throw new Error('NotFound');"
+    ^ "map.set(n,mkFile(n,''))}return map.get(n)},"
+    ^ "getDirectoryHandle:async(n,o)=>{if(!map.has(n)){"
+    ^ "if(!(o&&o.create))throw new Error('NotFound');"
+    ^ "map.set(n,mkDir(n,[]))}return map.get(n)},"
+    ^ "removeEntry:async n=>{if(!map.delete(n))"
+    ^ "throw new Error('NotFound')}}};"
     ^ "const mkIdb=()=>{const store=new Map();"
     ^ "const db={createObjectStore:()=>{},"
     ^ "transaction:()=>({objectStore:()=>({"
     ^ "put:(v,k)=>store.set(k,v),"
+    ^ "delete:k=>store.delete(k),"
     ^ "openCursor:()=>{const req={};"
     ^ "const entries=[...store.entries()];let i=0;"
     ^ "const step=()=>{req.result=i<entries.length"
@@ -3012,8 +3030,11 @@ L_NO:
      ^ "const w=api.instance.exports.write_it();"
      ^ "const flushed=await api.fsFlushAuthorized();"
      ^ "console.log(info.path+','+info.size+','+info.persisted"
-     ^ "+','+r+','+w+','+flushed.length+','+handle._get())")
-    "notes/hello.txt,9,true,42,0,1,hello-web";
+     ^ "+','+r+','+w+','+flushed.length"
+     ^ "+','+flushed.skippedClean.length+','+handle._get())")
+    (* cluster 27 dirty-only flush: write_it rewrites the
+       identical bytes, so nothing is written back *)
+    "notes/hello.txt,9,true,42,0,0,1,hello-web";
   check_glue "authorized directory walk restore permission"
     webfs_src
     (shim_js ^ fake_handle_js
@@ -3054,5 +3075,264 @@ L_NO:
      ^ "console.log(e1.includes('File System Access unavailable')"
      ^ "+','+e2.includes('no authorized handles'))")
     "true,true";
+  (* cluster 27 (komodo 98163/lion 98172, muse 98173):
+     negative-offset load/store, OCaml host externs with a
+     hello program running in Node on the default host
+     alone, and authorized-FS hardening (memory-only +
+     revoke, preload caps/exclusions, dirty-only flush with
+     conflict detection and delete semantics). *)
+  check_run "negative offset load store header"
+    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 24\n"
+     ^ "    store p+0, 1024 as i64\n    blk = add p, 8\n"
+     ^ "    hdr = load blk-8 as i64\n"
+     ^ "    store blk-8, 2048 as i64\n"
+     ^ "    hdr2 = load blk-8 as i64\n"
+     ^ "    store blk+8, 7 as i64\n"
+     ^ "    v = load blk+8 as i64\n"
+     ^ "    s = add hdr, hdr2\n    s2 = add s, v\n"
+     ^ "    return s2\n")
+    "console.log(e.f().toString())" "3079";
+  check_trap "negative offset underflow traps"
+    "@f(p: ptr) -> i64:\nL_ENTRY:\n    v = load p-8 as i64\n    return v\n"
+    "e.f(4n)";
+  check_trap "negative offset forged base traps"
+    "@f(p: ptr) -> i64:\nL_ENTRY:\n    v = load p-8 as i64\n    return v\n"
+    "e.f(4294967304n)";
+  let hello_src = {|
+@const MSG = utf8:"hello from ocaml-sa wasm\n"
+@const KEY = utf8:"SA_WASM_HELLO"
+@extern sa_io_stdout() -> i32
+@extern sa_io_write_all(h: i32, &buf: ptr, len: u64) -> i32
+@extern sa_env_get(&key: ptr, klen: u64) -> ptr
+@extern sa_env_buffer_len(buf: ptr) -> u64
+@extern memset(&dst: ptr, val: i32, n: u64) -> ptr
+@extern memcmp(&a: ptr, &b: ptr, n: u64) -> i32
+@extern mprotect(&addr: ptr, len: u64, prot: i32) -> i32
+@extern sa_modstate_slot(key: u64) -> ptr
+@extern sys_argc() -> i32
+@main() -> i32:
+L_ENTRY:
+    buf = alloc 24
+    store buf+0, 1024 as i64
+    blk = add buf, 8
+    hdr = load blk-8 as i64
+    store blk-8, 2048 as i64
+    hdr2 = load blk-8 as i64
+    a = alloc 16
+    b = alloc 16
+    pa = ptr_add a, 0
+    pb = ptr_add b, 0
+    r1 = call @memset(&pa, 65, 4)
+    r2 = call @memset(&pb, 65, 4)
+    cmp = call @memcmp(&pa, &pb, 4)
+    slot = call @sa_modstate_slot(7)
+    store slot+0, 99 as u64
+    slot2 = call @sa_modstate_slot(7)
+    sv = load slot2+0 as u64
+    prot = call @mprotect(&pa, 4096, 3)
+    argc = call @sys_argc()
+    env = call @sa_env_get(&KEY, 13)
+    envlen = call @sa_env_buffer_len(env)
+    out = call @sa_io_stdout()
+    wst = call @sa_io_write_all(out, &MSG, 25)
+    ok1 = eq hdr, 1024
+    ok2 = eq hdr2, 2048
+    ok3 = eq cmp, 0
+    ok4 = eq sv, 99
+    ok5 = eq prot, 0
+    ok6 = eq argc, 2
+    ok7 = eq envlen, 3
+    ok8 = eq wst, 0
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    ok = eq sum, 8
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|} in
+  check_glue "ocaml hello default host node"
+    hello_src
+    ("let out='';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{argv:['hello','x'],env:{SA_WASM_HELLO:'yes'},"
+     ^ "onStdout:t=>{out+=t}});"
+     ^ "const rc=api.instance.exports.main();"
+     ^ "console.log(rc+','+out.trim())")
+    "42,hello from ocaml-sa wasm";
+  check_glue "ocaml host mmap time sys_exit"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern time(tloc: ptr) -> i64
+@extern sa_time_unix_s() -> i64
+@extern sys_exit(code: i32) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    store p+0, 1234 as i64
+    v = load p+0 as i64
+    huge = call @mmap(0, 8589934592, 3, 34, -1, 0)
+    ok1 = eq v, 1234
+    ok2 = eq huge, -1
+    t = call @time(0)
+    ok3 = sgt t, 0
+    t2 = call @sa_time_unix_s()
+    ok4 = sgt t2, 0
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    ok = eq sum, 4
+    br ok -> L_EXIT, L_NO
+L_EXIT:
+    call @sys_exit(7)
+    return 0
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host'],{});"
+     ^ "let msg='';try{api.instance.exports.main()}"
+     ^ "catch(e){msg=e.message}"
+     ^ "console.log(api.exitCode()+','+msg.includes('sys_exit(7)'))")
+    "7,true";
+  let auth_src = {|
+@const P = utf8:"notes/hello.txt"
+@const DATA2 = utf8:"hello-v2!"
+@const PA = utf8:"a.txt"
+@const AV2 = utf8:"a-v2"
+@const PN = utf8:"new.txt"
+@const ND = utf8:"new"
+@const PB = utf8:"b.txt"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_read_file(&path: ptr, path_len: u64, max_bytes: u64) -> u64!
+@extern sa_fs_read_buffer_len(buffer: u64) -> u64
+@extern sa_fs_read_buffer_data(buffer: u64) -> &ptr
+@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32
+@read_it() -> i32:
+L_ENTRY:
+    h = call @sa_fs_read_file(&P, 15, 1024)
+    v = ? h
+    n = call @sa_fs_read_buffer_len(v)
+    ok1 = eq n, 9
+    d = call @sa_fs_read_buffer_data(v)
+    b0 = load d+0 as u8
+    w0 = zext b0 as u64
+    ok2 = eq w0, 104
+    sum = add ok1, ok2
+    ok = eq sum, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+@write_v2() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&P, 15, &DATA2, 9)
+    return st
+@write_a() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&PA, 5, &AV2, 4)
+    return st
+@write_new() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&PN, 7, &ND, 3)
+    return st
+@remove_b() -> i32:
+L_ENTRY:
+    st = call @sa_fs_remove_file(&PB, 5)
+    return st
+|} in
+  check_glue "authorized memory-only dirty flush revoke"
+    auth_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const handle=mkFile('hello.txt','hello-web');"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authmem',indexedDB:idb});"
+     ^ "await api.fsAuthorizeFile("
+     ^ "{picker:async()=>[handle],path:'notes/hello.txt'});"
+     ^ "const lsAfterAuth=store.size;"
+     ^ "const r=api.instance.exports.read_it();"
+     ^ "const clean=await api.fsFlushAuthorized();"
+     ^ "api.instance.exports.write_v2();"
+     ^ "const dirty=await api.fsFlushAuthorized();"
+     ^ "const again=await api.fsFlushAuthorized();"
+     ^ "const revoked=await api.fsRevokeAuthorized();"
+     ^ "const restored=await api.fsRestoreAuthorized();"
+     ^ "let loud='';try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){loud=e.message}"
+     ^ "console.log(lsAfterAuth+','+r+','+clean.length"
+     ^ "+','+clean.skippedClean.join('|')+','+dirty.length"
+     ^ "+','+handle._get()+','+again.length"
+     ^ "+','+revoked.revoked.join('|')"
+     ^ "+','+restored.restored.length+','+store.size"
+     ^ "+','+loud.includes('no authorized handles'))")
+    "0,42,0,notes/hello.txt,1,hello-v2!,0,notes/hello.txt,0,0,true";
+  check_glue "authorized directory caps exclude confirm"
+    auth_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const git=mkDir('.git',[['config',mkFile('config','g')]]);"
+     ^ "const nm=mkDir('node_modules',"
+     ^ "[['pkg.js',mkFile('pkg.js','n')]]);"
+     ^ "const dir=mkDir('proj',[['keep.txt',mkFile('keep.txt','k')],"
+     ^ "['.git',git],['node_modules',nm],"
+     ^ "['big.bin',mkFile('big.bin','x'.repeat(100))]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authcaps',indexedDB:idb});"
+     ^ "const info=await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir,maxFileBytes:10});"
+     ^ "const dir2=mkDir('p2',[['a.txt',mkFile('a.txt','a')],"
+     ^ "['b.txt',mkFile('b.txt','b')]]);"
+     ^ "const api2=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authcaps2',indexedDB:idb});"
+     ^ "let over='';try{await api2.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir2,maxFiles:1})}"
+     ^ "catch(e){over=e.message}"
+     ^ "let cancel='';try{await api2.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir2,"
+     ^ "confirmPreload:async()=>false})}"
+     ^ "catch(e){cancel=e.message}"
+     ^ "console.log(info.files.map(f=>f.path).join('|')"
+     ^ "+','+info.skipped.map(s=>s.path+':'+s.reason).join('|')"
+     ^ "+','+info.totalBytes"
+     ^ "+','+over.includes('over cap')"
+     ^ "+','+over.includes('nothing preloaded')"
+     ^ "+','+cancel.includes('cancelled'))")
+    "keep.txt,.git:excluded|node_modules:excluded|big.bin:file-too-large,1,true,true,true";
+  check_glue "authorized flush conflict created delete"
+    auth_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const a=mkFile('a.txt','aaa');"
+     ^ "const b=mkFile('b.txt','bee');"
+     ^ "const dir=mkDir('proj',[['a.txt',a],['b.txt',b]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'authconf',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.write_a();"
+     ^ "api.instance.exports.write_new();"
+     ^ "api.instance.exports.remove_b();"
+     ^ "a._setData('external!');"
+     ^ "let conflict='';try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){conflict=e.message+':'+e.conflicts[0].reason}"
+     ^ "const notCreated=!dir._map.has('new.txt');"
+     ^ "const forced=await api.fsFlushAuthorized({force:true});"
+     ^ "const pending=forced.pendingDeletes.join('|');"
+     ^ "const confirmed=await api.fsFlushAuthorized("
+     ^ "{confirmDeletes:true});"
+     ^ "console.log(conflict.includes('a.txt')"
+     ^ "+','+conflict.includes('external-modified')"
+     ^ "+','+notCreated+','+a._get()"
+     ^ "+','+forced.created.join('|')"
+     ^ "+','+dir._map.get('new.txt')._get()"
+     ^ "+','+pending+','+confirmed.deleted.join('|')"
+     ^ "+','+dir._map.has('b.txt'))")
+    "true,true,true,a-v2,new.txt,new,b.txt,b.txt,false";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
