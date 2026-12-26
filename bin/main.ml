@@ -32,6 +32,8 @@ let usage =
   \  build-asm <file.sa>... [-o out.s] [--link=static|dynamic] [--object|--runtime]\n\
   \  build-obj-stdin -o out.o [--name unit.sa]  read SA from stdin, write\n\
   \                   object-mode .o directly (no temp .sa/.s; -o - = stdout)\n\
+  \  build-obj-stdin --framed (--out-dir DIR | -o -)  framed multi-unit:\n\
+  \                   SAUNIT1 frames in, .o files / SAOBJ1 frames out\n\
   \        [--emit-obj]  with --object: write .o directly (fallback to as)\n\
   \        [--jobs N] [--cache-dir DIR] [--out-dir DIR]  batch parallel + cache\n\
   \        [--strip]  release density mode (H18 regalloc+density switches;\n\
@@ -208,6 +210,10 @@ let split_options args =
         go rest
     | x :: rest when String.length x > 7 && String.sub x 0 7 = "--link=" ->
         value_opts := ("link", String.sub x 7 (String.length x - 7)) :: !value_opts;
+        go rest
+    | "--framed" :: rest -> flags := "framed" :: !flags; go rest
+    | x :: rest when String.length x > 10 && String.sub x 0 10 = "--out-dir=" ->
+        value_opts := ("out-dir", String.sub x 10 (String.length x - 10)) :: !value_opts;
         go rest
     | "--object" :: rest -> flags := "object" :: !flags; go rest
     | "--emit-obj" :: rest -> flags := "emit-obj" :: !flags; go rest
@@ -745,6 +751,192 @@ let cache_key opts flags path =
    to as exactly like --emit-obj.  File output is published
    atomically (unique temp beside the target + rename), so a
    concurrent reader never sees a half-written .o. *)
+(* Compile one SA unit (source text) to object-mode .o bytes.
+   Returns (code, fallback, bytes, insts, funcs).  Direct encode
+   first; unknown shapes fall back to as via a temp file, exactly
+   like --emit-obj.  Shared by single-unit and framed modes so the
+   two paths cannot drift (equivalence gate in test_sci). *)
+let compile_obj_bytes ~name source =
+  let m = Compile.load_source ~filename:name source in
+  let _gas = Compile.verify m in
+  let src = Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Object m in
+  let insts = Array.length m.Syntax.insts in
+  let funcs = List.length m.Syntax.sigs in
+  match Obj_encode.encode_string_classified src with
+  | Ok bytes -> (0, 0, bytes, insts, funcs)
+  | Error rj ->
+      let (tmp_o, oc) = Filename.open_temp_file "sa_obj_" ".o" in
+      close_out oc;
+      let code = assemble_fallback src tmp_o rj.Obj_encode.rj_why in
+      let bytes =
+        if code = 0 then
+          match read_artifact_opt tmp_o with Some b -> b | None -> ""
+        else ""
+      in
+      (try Sys.remove tmp_o with _ -> ());
+      (code, 1, bytes, insts, funcs)
+
+let publish_obj_file out bytes =
+  let tmp =
+    Printf.sprintf "%s/.%s.tmp-%d-%d" (Filename.dirname out)
+      (Filename.basename out) (Unix.getpid ())
+      (Random.int 1_000_000_000)
+  in
+  try
+    write_file tmp bytes;
+    Unix.rename tmp out
+  with e ->
+    (try Sys.remove tmp with _ -> ());
+    raise e
+
+(* Framed multi-unit protocol (xiaomao SLA frontend, item 2):
+   stdin is a stream of frames, one per SA unit, so a whole
+   274-unit build needs one backend process instead of 274 spawns
+   and no temp .sa files:
+     SAUNIT1 <sa_version> <name_len> <src_len>\n<name><src>
+   repeated until EOF, where <sa_version> is Sa_version.cache_tag
+   (sa=<version>+epoch<n>).  A frame whose version differs from
+   this backend's -- or a pre-version frame with no version field
+   -- is rejected loudly before its body is read: a frontend built
+   against another SA version must never silently feed units to
+   this backend (upgrade/downgrade false-green).  Output is either
+   one atomically published <unit>.o per frame under --out-dir,
+   or, with -o -, a stream of
+     SAOBJ1 <sa_version> <name_len> <obj_len> <fallback>\n<name><obj>
+   on stdout for in-process consumption.  Names must be plain
+   basenames (no directory traversal) and unique per stream.
+   A bad frame/unit fails the whole run; units already published
+   stay published (each is complete), the failing unit publishes
+   nothing. *)
+let do_build_obj_stdin_framed opts =
+  let out_dir = opt_value opts "out-dir" in
+  let to_stdout = opt_value opts "o" = Some "-" in
+  (match (out_dir, to_stdout, opt_value opts "o") with
+   | (Some _, false, None) | (None, true, Some "-") -> ()
+   | _ ->
+       Printf.eprintf
+         "error: build-obj-stdin --framed requires --out-dir DIR or -o -\n%!";
+       exit 2);
+  (* Buffered exact reader over fd 0: frames can be far larger
+     than any pipe buffer and the stream total is unbounded
+     (per-unit source cap still applies). *)
+  let buf = Bytes.create 65536 in
+  let buf_pos = ref 0 and buf_len = ref 0 in
+  let fill () =
+    if !buf_pos >= !buf_len then begin
+      buf_len := Unix.read Unix.stdin buf 0 (Bytes.length buf);
+      buf_pos := 0
+    end;
+    !buf_len > 0
+  in
+  let read_exact n =
+    let out = Bytes.create n in
+    let rec go got =
+      if got = n then Bytes.to_string out
+      else if not (fill ()) then
+        failwith "build-obj-stdin --framed: truncated frame"
+      else begin
+        let take = min (n - got) (!buf_len - !buf_pos) in
+        Bytes.blit buf !buf_pos out got take;
+        buf_pos := !buf_pos + take;
+        go (got + take)
+      end
+    in
+    go 0
+  in
+  let read_header () =
+    (* None at clean EOF between frames. *)
+    let line = Buffer.create 64 in
+    let rec go () =
+      if not (fill ()) then
+        if Buffer.length line = 0 then None
+        else failwith "build-obj-stdin --framed: truncated header"
+      else begin
+        let c = Bytes.get buf !buf_pos in
+        buf_pos := !buf_pos + 1;
+        if c = '\n' then Some (Buffer.contents line)
+        else begin
+          Buffer.add_char line c;
+          if Buffer.length line > 128 then
+            failwith "build-obj-stdin --framed: header too long";
+          go ()
+        end
+      end
+    in
+    go ()
+  in
+  let seen = Hashtbl.create 64 in
+  let units = ref 0 and fallbacks = ref 0 in
+  let tt0 = timing_now () in
+  let rec loop () =
+    match read_header () with
+    | None -> ()
+    | Some header ->
+        let (name_len, src_len) =
+          match String.split_on_char ' ' header with
+          | [ "SAUNIT1"; ver; nl; sl ] ->
+              if ver <> Sa_version.cache_tag then
+                failwith
+                  (Printf.sprintf
+                     "build-obj-stdin --framed: SA version mismatch: \
+                      frame has %s, backend is %s; refusing unit"
+                     ver Sa_version.cache_tag);
+              (match (int_of_string_opt nl, int_of_string_opt sl) with
+               | (Some nl, Some sl) when nl > 0 && nl <= 255 && sl >= 0 ->
+                   (nl, sl)
+               | _ ->
+                   failwith
+                     ("build-obj-stdin --framed: bad frame lengths: " ^ header))
+          | [ "SAUNIT1"; _; _ ] ->
+              failwith
+                (Printf.sprintf
+                   "build-obj-stdin --framed: frame header has no SA \
+                    version field; backend is %s; refusing unit"
+                   Sa_version.cache_tag)
+          | _ ->
+              failwith ("build-obj-stdin --framed: bad frame header: " ^ header)
+        in
+        if src_len > Util.max_source_bytes () then
+          failwith
+            (Printf.sprintf
+               "build-obj-stdin --framed: unit over %d-byte source cap"
+               (Util.max_source_bytes ()));
+        let name = read_exact name_len in
+        if name <> Filename.basename name || name = "." || name = ".."
+           || String.contains name '\000' then
+          failwith ("build-obj-stdin --framed: bad unit name: " ^ name);
+        if Hashtbl.mem seen name then
+          failwith ("build-obj-stdin --framed: duplicate unit name: " ^ name);
+        Hashtbl.add seen name ();
+        let source = read_exact src_len in
+        let (code, fallback, bytes, _insts, _funcs) =
+          compile_obj_bytes ~name source
+        in
+        if code <> 0 then
+          failwith
+            (Printf.sprintf "build-obj-stdin --framed: unit %s failed (rc=%d)"
+               name code);
+        incr units;
+        fallbacks := !fallbacks + fallback;
+        (match out_dir with
+         | Some dir ->
+             publish_obj_file
+               (Filename.concat dir (replace_extension name ".o")) bytes
+         | None ->
+             Printf.printf "SAOBJ1 %s %d %d %d\n" Sa_version.cache_tag
+               (String.length name) (String.length bytes) fallback;
+             output_string stdout name;
+             output_string stdout bytes;
+             flush stdout);
+        loop ()
+  in
+  loop ();
+  if !timing_mode then
+    Printf.eprintf
+      "[timing] build-obj-stdin --framed units=%d fallbacks=%d total=%.3fs\n%!"
+      !units !fallbacks (timing_now () -. tt0);
+  0
+
 let do_build_obj_stdin opts flags pos =
   (match pos with
    | [] | [ "-" ] -> ()
@@ -763,73 +955,38 @@ let do_build_obj_stdin opts flags pos =
        Printf.eprintf
          "error: build-obj-stdin is static-only (got --link=%s)\n%!" other;
        exit 2);
-  let out =
-    match opt_value opts "o" with
-    | Some o -> o
-    | None ->
-        Printf.eprintf "error: build-obj-stdin requires -o out.o (or -o -)\n%!";
-        exit 2
-  in
-  let name =
-    match opt_value opts "name" with
-    | Some n -> n
-    | None -> "<stdin>.sa"
-  in
-  let tt0 = timing_now () in
-  let source = Util.read_channel_capped stdin name in
-  let m = Compile.load_source ~filename:name source in
-  let _gas = Compile.verify m in
-  let tt1 = timing_now () in
-  let src = Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Object m in
-  let publish bytes =
-    if out = "-" then begin
-      output_string stdout bytes;
-      flush stdout;
-      0
-    end else begin
-      let tmp =
-        Printf.sprintf "%s/.%s.tmp-%d-%d" (Filename.dirname out)
-          (Filename.basename out) (Unix.getpid ())
-          (Random.int 1_000_000_000)
-      in
-      (try
-         write_file tmp bytes;
-         Unix.rename tmp out;
-         0
-       with e ->
-         (try Sys.remove tmp with _ -> ());
-         raise e)
-    end
-  in
-  let (code, fallback, out_bytes) =
-    match Obj_encode.encode_string_classified src with
-    | Ok bytes -> (publish bytes, 0, String.length bytes)
-    | Error rj ->
-        if out = "-" then begin
-          let (tmp_o, oc) = Filename.open_temp_file "sa_obj_" ".o" in
-          close_out oc;
-          let code = assemble_fallback src tmp_o rj.Obj_encode.rj_why in
-          let bytes =
-            if code = 0 then
-              match read_artifact_opt tmp_o with Some b -> b | None -> ""
-            else ""
-          in
-          (try Sys.remove tmp_o with _ -> ());
-          if code = 0 then ignore (publish bytes);
-          (code, 1, String.length bytes)
-        end else begin
-          let code = assemble_fallback src out rj.Obj_encode.rj_why in
-          let bytes = try (Unix.stat out).Unix.st_size with _ -> 0 in
-          (code, 1, bytes)
-        end
-  in
-  if !timing_mode then
-    Printf.eprintf
-      "[timing] build-obj-stdin load_verify=%.3fs emit_write=%.3fs total=%.3fs insts=%d funcs=%d out_bytes=%d fallback=%d\n%!"
-      (tt1 -. tt0) (timing_now () -. tt1) (timing_now () -. tt0)
-      (Array.length m.Syntax.insts) (List.length m.Syntax.sigs)
-      out_bytes fallback;
-  code
+  if List.mem "framed" flags then do_build_obj_stdin_framed opts
+  else begin
+    let out =
+      match opt_value opts "o" with
+      | Some o -> o
+      | None ->
+          Printf.eprintf "error: build-obj-stdin requires -o out.o (or -o -)\n%!";
+          exit 2
+    in
+    let name =
+      match opt_value opts "name" with
+      | Some n -> n
+      | None -> "<stdin>.sa"
+    in
+    let tt0 = timing_now () in
+    let source = Util.read_channel_capped stdin name in
+    let tt1 = timing_now () in
+    let (code, fallback, bytes, insts, funcs) =
+      compile_obj_bytes ~name source
+    in
+    if code = 0 then
+      if out = "-" then begin
+        output_string stdout bytes;
+        flush stdout
+      end else publish_obj_file out bytes;
+    if !timing_mode then
+      Printf.eprintf
+        "[timing] build-obj-stdin load_verify=%.3fs emit_write=%.3fs total=%.3fs insts=%d funcs=%d out_bytes=%d fallback=%d\n%!"
+        (tt1 -. tt0) (timing_now () -. tt1) (timing_now () -. tt0)
+        insts funcs (String.length bytes) fallback;
+    code
+  end
 
 let do_build_asm opts flags pos =
   (if emit_obj flags then begin
