@@ -150,7 +150,20 @@
    loop constructs, back edge = br continue); irreducible
    shapes fall back to dispatch, counted in the
    sa.controlflow custom section, never silent.
-   SA_WASM_NO_STRUCTURED=1 forces dispatch for A/B. *)
+   SA_WASM_NO_STRUCTURED=1 forces dispatch for A/B.
+   Cluster 25: web host (localStorage virtual FS, fetch
+   async, websocket/SSE handle tables).  Cluster 26:
+   authorized FS face (File System Access handles in
+   IndexedDB, preload/flush; simulated FS is the test
+   face, authorized files are the real-use face).
+   Cluster 27 (komodo 98163/lion 98172): negative-offset
+   load/store folded into the checked base (OCaml header
+   at ptr-8), OCaml-runtime default-host extern set
+   (io/env/argv/exit/modstate/mem/time/mprotect, hello
+   runs in Node host-free), authorized-FS hardening
+   (memory-only overlay + revoke/clear, preload caps +
+   exclusions, dirty-only flush + conflict detection +
+   delete semantics).  See docs/WASM.md. *)
 
 open Syntax
 
@@ -987,19 +1000,47 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     b 0x04; b 0x40; b 0x00; b 0x0b;
     b 0x20; uleb body tmp; b 0xa7
   in
+  (* Negative / oversized offsets (cluster 27, komodo 98133:
+     OCaml block header at ptr-8 makes [hdr = load v-8]
+     ubiquitous; wasm memarg offset is unsigned).  Fold the
+     offset into the checked base: base must still be a real
+     zero-extended i32 ptr (forged base traps even if the
+     effective address lands in range), and the effective
+     address base+offset must lie in [0, 2^32) or trap --
+     never wrap/alias.  In-range offsets keep the memarg
+     form (code size / perf unchanged for existing code). *)
+  let emit_checked_addr base offset =
+    if offset >= 0L && offset <= 4294967295L then begin
+      emit_checked_base (Reg base);
+      offset
+    end else begin
+      let tmp = declare "$base_tmp" I64 in
+      let eff = declare "$addr_tmp" I64 in
+      let b c = Buffer.add_char body (Char.chr c) in
+      emit_checked_base (Reg base);
+      b 0xad; (* i64.extend_i32_u: checked base back to i64 *)
+      b 0x21; uleb body tmp;
+      b 0x20; uleb body tmp; b 0x42; sleb64 body offset; b 0x7c;
+      b 0x21; uleb body eff;
+      b 0x20; uleb body eff; b 0x42; sleb64 body 0L; b 0x53;
+      b 0x04; b 0x40; b 0x00; b 0x0b;
+      b 0x20; uleb body eff; b 0x42; sleb64 body 4294967295L; b 0x55;
+      b 0x04; b 0x40; b 0x00; b 0x0b;
+      b 0x20; uleb body eff; b 0xa7;
+      0L
+    end
+  in
   let emit_load_at dst ty base offset =
     set_prim dst ty;
     match load_op ty with
     | None -> err ("load type " ^ Sa_types.prim_type_name ty
                    ^ " outside wasm cluster 2")
     | Some (op, signed) ->
-        if offset < 0L || offset > 4294967295L then
-          err "load offset out of i32 range";
         let di = declare dst
             (if op = 0x2b || op = 0x2a then F64 else I64) in
-        emit_checked_base (Reg base);
+        let memarg = emit_checked_addr base offset in
         Buffer.add_char body (Char.chr op);
-        uleb body 0; uleb body (Int64.to_int offset);
+        uleb body 0; uleb body (Int64.to_int memarg);
         (* f32 held promoted in f64 slot (cluster 12) *)
         if op = 0x2a then Buffer.add_char body '\xbb'
         else if op <> 0x29 && op <> 0x2b then
@@ -1011,9 +1052,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     | None -> err ("store type " ^ Sa_types.prim_type_name ty
                    ^ " outside wasm cluster 2")
     | Some op ->
-        if offset < 0L || offset > 4294967295L then
-          err "store offset out of i32 range";
-        emit_checked_base (Reg base);
+        let memarg = emit_checked_addr base offset in
         if op = 0x38 then begin
           emit_value F64 value;
           Buffer.add_char body '\xb6' (* f64.demote_f32 *)
@@ -1025,7 +1064,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
           if value_width value = I64 then Buffer.add_char body '\xa7'
         end;
         Buffer.add_char body (Char.chr op);
-        uleb body 0; uleb body (Int64.to_int offset)
+        uleb body 0; uleb body (Int64.to_int memarg)
   in
   let width_mask = function
     | Sa_types.I1 | Sa_types.I8 | Sa_types.U8 -> 0xffL
@@ -2445,12 +2484,16 @@ let wasm_extern_cap_mask name =
   if starts "fd_" || starts "sqlite3_"
      || List.mem name [ "dlopen"; "dlsym"; "dlclose" ]
   then mask := !mask lor Cap_contract.cap_fs_bit;
-  if starts "npm_" || starts "sa_js_"
+  if starts "npm_" || starts "sa_js_" || starts "sa_env_"
+     || starts "sa_time_" || starts "sa_modstate_"
      || List.mem name
           [ "signal"; "ee_new"; "ee_on"; "ee_emit";
             "ee_max_listeners"; "os_user_info"; "ui_username";
             "hash_new"; "hash_update"; "hash_digest";
-            "buf_length" ]
+            "buf_length";
+            (* cluster 27 OCaml-runtime host surface *)
+            "sys_exit"; "sa_sys_exit"; "sys_argc"; "sys_argv";
+            "mprotect"; "time" ]
   then mask := !mask lor cap_host_bit;
   !mask
 
@@ -3552,7 +3595,13 @@ L_ENTRY:
     br badfd -> L_FAIL, L_OK
 L_OK:
     badaddr = ne addr, 0
-    br badaddr -> L_FAIL, L_ALLOC
+    br badaddr -> L_FAIL, L_LEN
+L_LEN:
+    badlen = ugt len, 536870912
+    br badlen -> L_FAIL, L_ZERO
+L_ZERO:
+    zerolen = eq len, 0
+    br zerolen -> L_FAIL, L_ALLOC
 L_ALLOC:
     q = alloc len
     memset q, 0, len
@@ -6228,7 +6277,18 @@ export const defaultHostExterns = [
   "sa_http_websocket_free_v2","sa_http_client_sse_post",
   "sa_http_client_sse_read","sa_http_client_sse_poll",
   "sa_http_client_sse_status","sa_http_client_sse_free",
-  "sa_http_fetch_bytes"];
+  "sa_http_fetch_bytes",
+  "sa_io_stdin","sa_io_stdout","sa_io_stderr","sa_io_write",
+  "sa_io_write_all","sa_io_read","sys_exit","sa_sys_exit",
+  "exit","abort","getpid","sys_argc","sys_argv",
+  "sa_env_argc","sa_env_args_json","sa_env_get","sa_env_has",
+  "sa_env_set_var","sa_env_remove_var","sa_env_buffer_len",
+  "sa_env_buffer_data","sa_env_buffer_free",
+  "sa_modstate_get_u64","sa_modstate_set_u64",
+  "sa_modstate_slot","memset","memmove","memcpy","memcmp",
+  "strlen","mprotect","time","sa_time_unix_s",
+  "sa_time_unix_ms","sa_time_unix_ns","sa_time_instant_ns",
+  "sa_time_cpu_ns","signal"];
 function saSha256(bytes) {
   const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,
     0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,
@@ -6352,6 +6412,71 @@ function saDefaultHost(ctx) {
     || (node.os && node.os.userInfo().username)
     || (typeof process !== "undefined" && process.env
         && (process.env.USER || process.env.USERNAME)) || "user";
+  // OCaml-runtime host surface (cluster 27, komodo 98133):
+  // the default host fills the extern set an OCaml-frontend
+  // SA program imports (io/env/argv/exit/modstate/mem/time/
+  // mprotect), mirroring interp semantics.  Options:
+  // {env:{K:V}} (default process.env), {argv:[...]}
+  // (default [prog, ...args]), {stdin:string|Uint8Array},
+  // {onStdout(text,fd)}.  sys_exit records ctx.exitCode and
+  // throws (JS cannot unwind the wasm stack otherwise);
+  // api.exitCode() reads it back.  mprotect is a disclosed
+  // no-op 0 (wasm linear memory is always RW; PROT_NONE
+  // reserves are not enforced -- the frontend wasm profile
+  // must shrink GC reservations, host cannot fake them).
+  const allocZero = (n) => {
+    const heap = ctx.instance.exports.sa_heap_ptr;
+    const ptr = heap.value;
+    const end = ptr + n;
+    if (!(n >= 0) || end > 1073741824) return 0;
+    const have = ctx.instance.exports.memory.buffer.byteLength;
+    if (end > have) {
+      const pages = Math.ceil((end - have) / 65536);
+      let grown;
+      try { grown = ctx.instance.exports.memory.grow(pages); }
+      catch (e) { grown = -1; }
+      if (grown === -1) return 0;
+    }
+    heap.value = (end + 7) & ~7;
+    mem().fill(0, ptr, end);
+    return ptr;
+  };
+  const stdoutWrite = (bytes, fd) => {
+    const text = new TextDecoder("utf-8").decode(bytes);
+    if (opts.onStdout) { opts.onStdout(text, fd); return; }
+    if (typeof process !== "undefined" && process.stdout
+        && fd === 1) { process.stdout.write(text); return; }
+    if (typeof process !== "undefined" && process.stderr
+        && fd === 2) { process.stderr.write(text); return; }
+    if (typeof console !== "undefined") console.log(text);
+  };
+  const envMap = () => opts.env
+    || (typeof process !== "undefined" ? process.env : {})
+    || {};
+  const argvList = () => opts.argv
+    || (typeof process !== "undefined" && process.argv
+        ? [process.argv[1] || "sa-wasm",
+           ...process.argv.slice(2)]
+        : ["sa-wasm"]);
+  const argvPtrs = new Map();
+  const modstate = new Map();
+  let stdinBytes = null;
+  let stdinPos = 0;
+  const exitWith = (code) => {
+    ctx.exitCode = Number(code) | 0;
+    const e = new Error("sa-wasm: sys_exit(" + ctx.exitCode + ")");
+    e.exitCode = ctx.exitCode;
+    throw e;
+  };
+  // env descriptor (interp shape): [len u64][pad][bytes],
+  // data at ptr+16, bump-allocated (free is a no-op).
+  const descriptorAlloc = (bytes) => {
+    const buf = new Uint8Array(16 + bytes.length);
+    new DataView(buf.buffer).setBigUint64(0,
+      BigInt(bytes.length), true);
+    buf.set(bytes, 16);
+    return allocBytes(buf);
+  };
   // web-fs (cluster 25): localStorage virtual FS.  Synchronous
   // storage aligns with the synchronous extern faces; Node fs
   // is used instead whenever node:fs was imported (not web
@@ -6389,9 +6514,32 @@ function saDefaultHost(ctx) {
     }
     return parts.join("/");
   };
+  // Authorized overlay (cluster 27, komodo 98163/lion
+  // 98172): user-authorized real-file content is memory-only.
+  // It lives in this overlay Map, never in localStorage
+  // (which holds only simulated/test data); handles persist
+  // in IndexedDB, content does not.  Writes to an authorized
+  // path (handled file, overlay entry, or under an
+  // authorized directory root) route to the overlay and
+  // purge any stale localStorage residue at that path.
+  // authBase is the preload snapshot {size,lastModified,
+  // bytes} for dirty + external-conflict detection.
+  const authOverlay = new Map();
+  const authHandles = new Map();
+  const authBase = new Map();
+  const authRoots = [];
+  let authDirHandle = null;
+  const underAuthRoot = (norm) => authRoots.some((r) =>
+    r.prefix === "" || norm === r.prefix
+    || norm.startsWith(r.prefix + "/"));
+  const isAuthPath = (norm) => authOverlay.has(norm)
+    || authHandles.has(norm) || underAuthRoot(norm);
   const vfsGet = (norm) => {
-    if (!storage) return undefined;
     if (norm === "") return { dir: true, bytes: new Uint8Array(0) };
+    const ov = authOverlay.get(norm);
+    if (ov) return ov.deleted ? null
+      : { dir: ov.dir, bytes: ov.bytes.slice() };
+    if (!storage) return undefined;
     const v = storage.getItem(fsPrefix + norm);
     if (v === null || v === undefined) return null;
     if (v.startsWith("d:"))
@@ -6401,6 +6549,12 @@ function saDefaultHost(ctx) {
     return null;
   };
   const vfsSet = (norm, bytes, isDir) => {
+    if (isAuthPath(norm)) {
+      authOverlay.set(norm,
+        { dir: !!isDir, bytes: bytes.slice(), deleted: false });
+      if (storage) storage.removeItem(fsPrefix + norm);
+      return 0;
+    }
     if (!storage) {
       ctx.lastError = "sa-wasm: web fs unavailable (no " +
         "localStorage); supply options.localStorage or a host face";
@@ -6433,16 +6587,35 @@ function saDefaultHost(ctx) {
   };
   const vfsList = () => {
     const out = [];
-    if (!storage) return out;
-    for (let i = 0; i < storage.length; i++) {
-      const k = storage.key(i);
-      if (!k || !k.startsWith(fsPrefix)) continue;
-      const v = String(storage.getItem(k) || "");
-      out.push({ path: k.slice(fsPrefix.length),
-        dir: v.startsWith("d:"),
-        size: v.startsWith("f:") ? b64dec(v.slice(2)).length : 0 });
+    if (storage) {
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (!k || !k.startsWith(fsPrefix)) continue;
+        const path = k.slice(fsPrefix.length);
+        if (authOverlay.has(path)) continue;
+        const v = String(storage.getItem(k) || "");
+        out.push({ path,
+          dir: v.startsWith("d:"),
+          size: v.startsWith("f:") ? b64dec(v.slice(2)).length : 0 });
+      }
+    }
+    for (const [path, ov] of authOverlay) {
+      if (ov.deleted) continue;
+      out.push({ path, dir: ov.dir,
+        size: ov.dir ? 0 : ov.bytes.length });
     }
     return out.sort((a, b) => a.path < b.path ? -1 : 1);
+  };
+  // Delete semantics (cluster 27): removing an authorized
+  // path tombstones it in the overlay; flush reports it in
+  // pendingDeletes and only really deletes on
+  // {confirmDeletes:true}.  Simulated paths delete at once.
+  const vfsRemove = (norm) => {
+    if (isAuthPath(norm)) {
+      authOverlay.set(norm, { dir: false,
+        bytes: new Uint8Array(0), deleted: true });
+    }
+    if (storage) storage.removeItem(fsPrefix + norm);
   };
   if (webMode() && storage && opts.webFsFiles) {
     for (const [p, content] of Object.entries(opts.webFsFiles)) {
@@ -6459,22 +6632,35 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: webFsFiles() needs web mode " +
         "(browser localStorage or {webHost:true})");
     const out = {};
+    // Simulated snapshot only: authorized overlay content is
+    // memory-only and not exported here (cluster 27).
     for (const e of vfsList())
-      if (!e.dir) out[e.path] = vfsGet(e.path).bytes;
+      if (!e.dir && !authOverlay.has(e.path))
+        out[e.path] = vfsGet(e.path).bytes;
     return out;
   };
-  // authorized fs (cluster 26): real-use face.  Testing and
-  // the default face are the simulated localStorage FS above;
-  // real use goes through user-authorized File System Access
-  // handles (showOpenFilePicker/showDirectoryPicker, Chromium
-  // class; elsewhere loud).  Handles persist in IndexedDB,
-  // permission is re-confirmed on restore, files preload into
-  // the simulated FS so the synchronous extern faces run
-  // unchanged, and fsFlushAuthorized writes back through
-  // createWritable.  options.picker / options.indexedDB are
-  // injectable for probes (headless cannot show the picker).
-  const authHandles = new Map();
-  let authDirHandle = null;
+  // authorized fs (cluster 26, hardened cluster 27):
+  // real-use face.  Testing and the default face are the
+  // simulated localStorage FS above; real use goes through
+  // user-authorized File System Access handles
+  // (showOpenFilePicker/showDirectoryPicker, Chromium
+  // class; elsewhere loud).  Handles (not content) persist
+  // in IndexedDB, permission is re-confirmed on restore,
+  // files preload into the memory overlay so the
+  // synchronous extern faces run unchanged, and
+  // fsFlushAuthorized writes dirty files back through
+  // createWritable (truncating write, not atomic -- a crash
+  // mid-flush can leave a partial file; no temp+rename in
+  // the File System Access surface).  Directory preload is
+  // capped + exclusion-listed (see fsAuthorizeDirectory);
+  // flush is dirty-only with size/mtime conflict detection;
+  // deletes are report-only unless confirmed; revoke/clear
+  // drops handles, overlay and IDB entries together.
+  // Unflushed changes are lost on crash/page close: flush
+  // on exit, explicitly, or on a checkpoint timer (host
+  // beforeunload can only start, not await, the flush).
+  // options.picker / options.indexedDB are injectable for
+  // probes (headless cannot show the picker).
   const idbOpen = () => new Promise((resolve, reject) => {
     const idb = opts.indexedDB || globalThis.indexedDB;
     if (!idb) {
@@ -6514,6 +6700,18 @@ function saDefaultHost(ctx) {
       cur.onerror = () => reject(cur.error);
     });
   };
+  const idbDelete = async (key) => {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("handles", "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ||
+        new Error("sa-wasm: IndexedDB transaction aborted"));
+      try { tx.objectStore("handles").delete(key); }
+      catch (e) { reject(e); }
+    });
+  };
   const authPerm = async (handle, request) => {
     if (!handle.queryPermission) return true;
     let p = await handle.queryPermission({ mode: "readwrite" });
@@ -6521,18 +6719,44 @@ function saDefaultHost(ctx) {
       p = await handle.requestPermission({ mode: "readwrite" });
     return p === "granted";
   };
-  const authPreload = async (path, handle) => {
+  // Preload caps (cluster 27): defaults bound the memory
+  // overlay; per-call options or instantiate options
+  // (fsMaxFiles/fsMaxTotalBytes/fsMaxFileBytes) override.
+  const authCaps = (options = {}) => {
+    const caps = {
+      maxFiles: options.maxFiles ?? opts.fsMaxFiles ?? 1000,
+      maxTotalBytes: options.maxTotalBytes
+        ?? opts.fsMaxTotalBytes ?? 33554432,
+      maxFileBytes: options.maxFileBytes
+        ?? opts.fsMaxFileBytes ?? 8388608,
+    };
+    for (const [k, v] of Object.entries(caps))
+      if (!(v > 0))
+        throw new Error("sa-wasm: preload cap " + k +
+          " must be positive, got " + v);
+    return caps;
+  };
+  const authExclude = (options = {}) => new Set(
+    options.includeExcluded ? []
+    : (options.excludeNames
+       || [".git", "node_modules", "_build", "target",
+           "dist", ".next", "__pycache__", ".cache"]));
+  const bytesEqual = (a, b) => a.length === b.length
+    && a.every((v, i) => v === b[i]);
+  const authPreload = async (path, handle, file) => {
     const norm = normPath(path);
     if (!norm)
       throw new Error("sa-wasm: authorized path escapes root: " +
         path);
-    const file = await handle.getFile();
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const rc = vfsSet(norm, bytes, false);
-    if (rc !== 0)
-      throw new Error(ctx.lastError ||
-        "sa-wasm: authorized preload failed: " + path);
+    const f = file || await handle.getFile();
+    const bytes = new Uint8Array(await f.arrayBuffer());
     authHandles.set(norm, handle);
+    authOverlay.set(norm,
+      { dir: false, bytes: bytes.slice(), deleted: false });
+    authBase.set(norm, { size: f.size ?? bytes.length,
+      lastModified: f.lastModified ?? null,
+      bytes: bytes.slice() });
+    if (storage) storage.removeItem(fsPrefix + norm);
     return { path: norm, size: bytes.length };
   };
   const authPersist = async (key, handle, info) => {
@@ -6561,8 +6785,16 @@ function saDefaultHost(ctx) {
     if (!await authPerm(handle, true))
       throw new Error("sa-wasm: readwrite permission denied " +
         "for " + handle.name);
+    const caps = authCaps(options);
+    const file = await handle.getFile();
+    const size = file.size ?? 0;
+    if (size > caps.maxFileBytes)
+      throw new Error("sa-wasm: authorized file " + handle.name +
+        " is " + size + " bytes, over maxFileBytes " +
+        caps.maxFileBytes + "; not preloaded (raise the cap " +
+        "explicitly to accept it)");
     const info = await authPreload(options.path || handle.name,
-      handle);
+      handle, file);
     return authPersist(fsPrefix + "file|" + info.path, handle,
       info);
   };
@@ -6583,56 +6815,251 @@ function saDefaultHost(ctx) {
     if (!await authPerm(dir, true))
       throw new Error("sa-wasm: readwrite permission denied " +
         "for " + dir.name);
-    authDirHandle = dir;
-    const files = [];
+    const caps = authCaps(options);
+    const exclude = authExclude(options);
+    // Scan first (count + total + skipped), preload only
+    // after caps pass and the optional confirm hook accepts:
+    // over-cap rejects loudly with nothing preloaded, never
+    // a silent truncation.  Excluded dirs and single files
+    // over maxFileBytes are skipped and listed in the
+    // result (not silent either).
+    const found = [];
+    const foundDirs = [];
+    const skipped = [];
+    let totalBytes = 0;
     const walk = async (handle, rel) => {
       for await (const entry of handle.values()) {
         const p = rel ? rel + "/" + entry.name : entry.name;
+        if (exclude.has(entry.name)) {
+          skipped.push({ path: p, reason: "excluded" });
+          continue;
+        }
         if (entry.kind === "directory") {
-          const norm = normPath(p);
-          if (norm) vfsSet(norm, new Uint8Array(0), true);
+          foundDirs.push(p);
           await walk(entry, p);
         } else {
-          files.push(await authPreload(p, entry));
+          const file = await entry.getFile();
+          const size = file.size ?? 0;
+          if (size > caps.maxFileBytes) {
+            skipped.push({ path: p,
+              reason: "file-too-large", size });
+            continue;
+          }
+          totalBytes += size;
+          found.push({ path: p, handle: entry, file, size });
         }
       }
     };
     await walk(dir, options.path || "");
-    const info = { name: dir.name, files };
+    if (found.length > caps.maxFiles
+        || totalBytes > caps.maxTotalBytes) {
+      const e = new Error("sa-wasm: authorized directory " +
+        dir.name + " preload over cap: " + found.length +
+        " files / " + totalBytes + " bytes (caps " +
+        caps.maxFiles + " files / " + caps.maxTotalBytes +
+        " bytes); nothing preloaded, " + skipped.length +
+        " skipped -- raise caps explicitly or authorize a " +
+        "subdirectory");
+      e.skipped = skipped;
+      throw e;
+    }
+    if (options.confirmPreload) {
+      const ok = await options.confirmPreload(
+        { name: dir.name, files: found.length,
+          totalBytes, skipped });
+      if (!ok)
+        throw new Error("sa-wasm: authorized directory " +
+          "preload cancelled by confirmPreload; nothing " +
+          "preloaded");
+    }
+    const prefix = normPath(options.path || "") || "";
+    authDirHandle = dir;
+    authRoots.push({ prefix, handle: dir });
+    for (const d of foundDirs) {
+      const norm = normPath(d);
+      if (norm) authOverlay.set(norm, { dir: true,
+        bytes: new Uint8Array(0), deleted: false });
+    }
+    const files = [];
+    for (const f of found)
+      files.push(await authPreload(f.path, f.handle, f.file));
+    const info = { name: dir.name, files, skipped, totalBytes };
     await authPersist(fsPrefix + "dir|", dir, info);
     for (const f of files)
       await authPersist(fsPrefix + "file|" + f.path,
         authHandles.get(f.path), f);
     return info;
   };
-  ctx.fsFlushAuthorized = async (path) => {
-    const entries = path
-      ? [[normPath(path), authHandles.get(normPath(path))]]
-      : [...authHandles.entries()];
-    if (!entries.length || entries.some((e) => !e[1]))
+  // Flush (cluster 27): dirty-only writeback with external
+  // conflict detection.  A file changed externally since
+  // preload (size or lastModified differs from the base
+  // snapshot) is never silently overwritten: flush throws
+  // listing conflicts (error.conflicts) and writes nothing,
+  // unless {force:true}.  Clean files are skipped
+  // (result.skippedClean); clean-but-externally-changed
+  // files are reported (result.externalChanges) and left
+  // alone.  Files created under an authorized directory
+  // root are created on disk (result.created).  Deleted
+  // authorized files are report-only (result.pendingDeletes)
+  // unless {confirmDeletes:true} really removes them via
+  // the parent directory handle.  Rename = created-at-new
+  // + pending-delete-at-old.  Directory create/delete is
+  // not propagated (files only).  Accepts a path string or
+  // {path, force, confirmDeletes}.
+  ctx.fsFlushAuthorized = async (arg) => {
+    const options = typeof arg === "string"
+      ? { path: arg } : (arg || {});
+    const only = options.path ? normPath(options.path) : null;
+    if (options.path && !only)
+      throw new Error("sa-wasm: authorized path escapes " +
+        "root: " + options.path);
+    if (!authHandles.size && !authRoots.length)
       throw new Error("sa-wasm: no authorized handles; call " +
         "fsAuthorizeFile/fsAuthorizeDirectory or " +
         "fsRestoreAuthorized first");
-    const flushed = [];
-    for (const [norm, handle] of entries) {
-      if (!await authPerm(handle, true))
-        throw new Error("sa-wasm: readwrite permission denied " +
-          "flushing " + norm);
-      const got = vfsGet(norm);
-      if (!got || got.dir)
-        throw new Error("sa-wasm: authorized file missing in " +
-          "simulated FS: " + norm);
-      const writable = await handle.createWritable();
-      await writable.write(got.bytes);
-      await writable.close();
-      flushed.push({ path: norm, size: got.bytes.length });
+    if (only && !authHandles.has(only)
+        && !authOverlay.has(only))
+      throw new Error("sa-wasm: no authorized handles for " +
+        only + "; call fsAuthorizeFile/" +
+        "fsAuthorizeDirectory or fsRestoreAuthorized first");
+    const inScope = (p) => !only || p === only;
+    const plan = [];
+    const conflicts = [];
+    const skippedClean = [];
+    const externalChanges = [];
+    const pendingDeletes = [];
+    for (const [norm, handle] of authHandles) {
+      if (!inScope(norm)) continue;
+      const cur = authOverlay.get(norm);
+      const base = authBase.get(norm);
+      if (!cur || cur.deleted) {
+        pendingDeletes.push(norm);
+        continue;
+      }
+      if (cur.dir) continue;
+      const dirty = !base || !bytesEqual(cur.bytes, base.bytes);
+      let external = false;
+      let extSize = null;
+      try {
+        const f = await handle.getFile();
+        extSize = f.size ?? null;
+        external = !!base && (extSize !== base.size
+          || (base.lastModified !== null
+              && (f.lastModified ?? null) !== base.lastModified));
+      } catch (e) {
+        external = true;
+      }
+      if (dirty && external && !options.force)
+        conflicts.push({ path: norm,
+          reason: extSize === null ? "missing-external"
+            : "external-modified",
+          baseSize: base ? base.size : null,
+          externalSize: extSize });
+      else if (dirty)
+        plan.push({ path: norm, handle, bytes: cur.bytes });
+      else if (external) externalChanges.push(norm);
+      else skippedClean.push(norm);
     }
+    const created = [];
+    for (const [norm, ov] of authOverlay) {
+      if (!inScope(norm) || ov.deleted || ov.dir) continue;
+      if (authHandles.has(norm) || !underAuthRoot(norm))
+        continue;
+      created.push({ path: norm, bytes: ov.bytes });
+    }
+    if (conflicts.length) {
+      const e = new Error("sa-wasm: authorized flush " +
+        "conflict: " + conflicts.map((c) => c.path + " (" +
+          c.reason + ")").join(", ") +
+        "; nothing written -- re-authorize/restore to " +
+        "reload, or flush {force:true} to overwrite");
+      e.conflicts = conflicts;
+      throw e;
+    }
+    const flushed = [];
+    const writeBack = async (norm, handle, bytes, isNew) => {
+      if (!await authPerm(handle, true))
+        throw new Error("sa-wasm: readwrite permission " +
+          "denied flushing " + norm);
+      const writable = await handle.createWritable();
+      await writable.write(bytes);
+      await writable.close();
+      let size = bytes.length, lastModified = null;
+      try {
+        const f = await handle.getFile();
+        size = f.size ?? size;
+        lastModified = f.lastModified ?? null;
+      } catch (e) {}
+      authHandles.set(norm, handle);
+      authBase.set(norm,
+        { size, lastModified, bytes: bytes.slice() });
+      flushed.push(isNew
+        ? { path: norm, size: bytes.length, created: true }
+        : { path: norm, size: bytes.length });
+    };
+    for (const w of plan)
+      await writeBack(w.path, w.handle, w.bytes, false);
+    const rootFor = (norm) => authRoots.find((r) =>
+      r.prefix === "" || norm.startsWith(r.prefix + "/"));
+    const parentHandle = async (norm, create) => {
+      const root = rootFor(norm);
+      if (!root) return null;
+      const rel = root.prefix
+        ? norm.slice(root.prefix.length + 1) : norm;
+      const segs = rel.split("/");
+      let dir = root.handle;
+      for (const seg of segs.slice(0, -1)) {
+        if (!dir.getDirectoryHandle) return null;
+        dir = await dir.getDirectoryHandle(seg,
+          create ? { create: true } : undefined);
+      }
+      return { dir, name: segs[segs.length - 1] };
+    };
+    const createdPaths = [];
+    for (const c of created) {
+      const parent = await parentHandle(c.path, true);
+      if (!parent || !parent.dir.getFileHandle)
+        throw new Error("sa-wasm: cannot create " + c.path +
+          " under authorized directory (no " +
+          "getFileHandle on parent)");
+      const handle = await parent.dir.getFileHandle(
+        parent.name, { create: true });
+      await writeBack(c.path, handle, c.bytes, true);
+      createdPaths.push(c.path);
+      await authPersist(fsPrefix + "file|" + c.path, handle,
+        {});
+    }
+    const deleted = [];
+    if (options.confirmDeletes) {
+      for (const norm of pendingDeletes) {
+        const parent = await parentHandle(norm, false);
+        if (!parent || !parent.dir.removeEntry)
+          throw new Error("sa-wasm: cannot delete " + norm +
+            " (no parent directory handle; single-file " +
+            "authorization cannot delete)");
+        await parent.dir.removeEntry(parent.name);
+        authHandles.delete(norm);
+        authBase.delete(norm);
+        authOverlay.delete(norm);
+        try {
+          await idbDelete(fsPrefix + "file|" + norm);
+        } catch (e) {}
+        deleted.push(norm);
+      }
+    }
+    flushed.skippedClean = skippedClean;
+    flushed.externalChanges = externalChanges;
+    flushed.pendingDeletes = options.confirmDeletes
+      ? [] : pendingDeletes;
+    flushed.deleted = deleted;
+    flushed.created = createdPaths;
     return flushed;
   };
   ctx.fsRestoreAuthorized = async (options = {}) => {
     if (!webMode())
       throw new Error("sa-wasm: fsRestoreAuthorized needs " +
         "web mode (browser or {webHost:true})");
+    const caps = authCaps(options);
     const restored = [];
     const skipped = [];
     for (const [key, handle] of await idbGetAll()) {
@@ -6640,9 +7067,12 @@ function saDefaultHost(ctx) {
       const rest = String(key).slice(fsPrefix.length);
       if (rest === "dir|") {
         if (await authPerm(handle,
-            options.requestPermission === true))
+            options.requestPermission === true)) {
           authDirHandle = handle;
-        else skipped.push("(directory)");
+          const prefix = normPath(options.path || "") || "";
+          if (!authRoots.some((r) => r.handle === handle))
+            authRoots.push({ prefix, handle });
+        } else skipped.push("(directory)");
         continue;
       }
       if (!rest.startsWith("file|")) continue;
@@ -6652,11 +7082,62 @@ function saDefaultHost(ctx) {
         skipped.push(path);
         continue;
       }
-      restored.push(await authPreload(path, handle));
+      const file = await handle.getFile();
+      if ((file.size ?? 0) > caps.maxFileBytes) {
+        skipped.push(path + " (over maxFileBytes)");
+        continue;
+      }
+      restored.push(await authPreload(path, handle, file));
     }
     return { restored, skipped,
       directory: authDirHandle ? authDirHandle.name : null };
   };
+  // Revoke/clear (cluster 27): drop handles, memory overlay
+  // and IndexedDB entries together (plus any localStorage
+  // residue at those paths).  With a path, only that file;
+  // without, everything including the directory root.
+  // Memory is cleared even if IndexedDB delete fails
+  // (reported as idbError, not silently kept).
+  ctx.fsRevokeAuthorized = async (path) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsRevokeAuthorized needs " +
+        "web mode (browser or {webHost:true})");
+    const only = path ? normPath(path) : null;
+    if (path && !only)
+      throw new Error("sa-wasm: authorized path escapes " +
+        "root: " + path);
+    const targets = only ? [only]
+      : [...new Set([...authHandles.keys(),
+                      ...authOverlay.keys()])];
+    const revoked = [];
+    let idbError = null;
+    for (const norm of targets) {
+      const had = authHandles.delete(norm)
+        || authOverlay.delete(norm);
+      authBase.delete(norm);
+      authOverlay.delete(norm);
+      if (storage) storage.removeItem(fsPrefix + norm);
+      try {
+        await idbDelete(fsPrefix + "file|" + norm);
+      } catch (e) {
+        idbError = String(e && e.message ? e.message : e);
+      }
+      if (had || only) revoked.push(norm);
+    }
+    let directoryCleared = false;
+    if (!only) {
+      directoryCleared = authRoots.length > 0
+        || !!authDirHandle;
+      authRoots.length = 0;
+      authDirHandle = null;
+      try { await idbDelete(fsPrefix + "dir|"); }
+      catch (e) {
+        idbError = String(e && e.message ? e.message : e);
+      }
+    }
+    return { revoked, directoryCleared, idbError };
+  };
+  ctx.fsClearAuthorized = () => ctx.fsRevokeAuthorized();
   const fsErr = (e) => {
     ctx.lastError = String(e && e.message ? e.message : e);
     const code = e && e.code;
@@ -7269,26 +7750,40 @@ function saDefaultHost(ctx) {
       return r.err ? -1 : r.n;
     },
     fd_close: (fd) => entryClose(fd),
-    // Demo ABI mmap(fd, len) -> ptr: bump-allocate len bytes
-    // in linear memory and pread the fd content into it
-    // (snapshot, not a live mapping; munmap is a no-op 0).
-    // The 6-arg POSIX form stays builtin/host territory.
-    mmap: (fd, len) => {
+    // mmap, two shapes (cluster 27): demo ABI mmap(fd, len)
+    // bump-allocates len bytes and preads the fd content
+    // (snapshot, not a live mapping; munmap no-op 0).  The
+    // 6-arg POSIX form (canonical signature is a builtin
+    // runtime face; a deviating declaration lands here):
+    // anonymous (fd=-1, addr=0) zeroed bump allocation,
+    // MAP_FAILED (-1) on fixed addr / file-backed / over
+    // the 1GiB wasm32 linear-memory cap / grow failure --
+    // never a lying success (komodo 98133 GC reserves must
+    // shrink in the frontend profile, not be faked here).
+    mmap: (...args) => {
+      if (args.length >= 6) {
+        const [addr, len, prot, flags, fd] = args;
+        const n = Number(len);
+        if (Number(addr) !== 0 || Number(fd) !== -1
+            || !(n > 0) || n > 536870912) {
+          ctx.lastError = "sa-wasm: mmap fixed-addr/" +
+            "file-backed unsupported in default host";
+          return -1n;
+        }
+        const ptr = allocZero(n);
+        if (!ptr) {
+          ctx.lastError = "sa-wasm: mmap of " + n +
+            " bytes exceeds wasm32 linear memory";
+          return -1n;
+        }
+        return BigInt(ptr);
+      }
+      const [fd, len] = args;
       const entry = fds.get(Number(fd));
       const n = Number(len);
       if (!entry || !(n > 0)) return 0n;
-      const heap = ctx.instance.exports.sa_heap_ptr;
-      const ptr = heap.value;
-      const end = ptr + n;
-      const have = ctx.instance.exports.memory.buffer.byteLength;
-      if (end > have) {
-        const pages = Math.ceil((end - have) / 65536);
-        let grown;
-        try { grown = ctx.instance.exports.memory.grow(pages); }
-        catch (e) { grown = -1; }
-        if (grown === -1) return 0n;
-      }
-      heap.value = (end + 7) & ~7;
+      const ptr = allocZero(n);
+      if (!ptr) return 0n;
       try {
         const got = entryRead(entry, n);
         if (got) writeBytes(ptr, got);
@@ -7545,7 +8040,7 @@ function saDefaultHost(ctx) {
         const got = vfsGet(norm);
         if (!got) return 3;
         if (got.dir) return 6;
-        storage.removeItem(fsPrefix + norm);
+        vfsRemove(norm);
         return 0;
       }
       const full = nodePath(path);
@@ -7564,7 +8059,7 @@ function saDefaultHost(ctx) {
         if (!got) return 3;
         const st = vfsSet(b, got.bytes, got.dir);
         if (st) return st;
-        storage.removeItem(fsPrefix + a);
+        vfsRemove(a);
         return 0;
       }
       const fa = nodePath(from), fb = nodePath(to);
@@ -7631,7 +8126,7 @@ function saDefaultHost(ctx) {
         if (!got.dir) return 6;
         if (vfsList().some((e) => e.path.startsWith(norm + "/")))
           return 6;
-        storage.removeItem(fsPrefix + norm);
+        vfsRemove(norm);
         return 0;
       }
       const full = nodePath(path);
@@ -7647,7 +8142,7 @@ function saDefaultHost(ctx) {
         if (!vfsGet(norm)) return 3;
         for (const e of vfsList())
           if (e.path === norm || e.path.startsWith(norm + "/"))
-            storage.removeItem(fsPrefix + e.path);
+            vfsRemove(e.path);
         return 0;
       }
       const full = nodePath(path);
@@ -7665,7 +8160,7 @@ function saDefaultHost(ctx) {
         if (!vfsGet(norm)) return 3;
         for (const e of vfsList())
           if (e.path === norm || e.path.startsWith(norm + "/"))
-            storage.removeItem(fsPrefix + e.path);
+            vfsRemove(e.path);
         return 0;
       }
       const full = nodePath(path);
@@ -7895,6 +8390,183 @@ function saDefaultHost(ctx) {
     },
     sa_http_client_sse_free: (handle) =>
       sseHandles.delete(Number(handle)) ? 0 : 1,
+    // OCaml-runtime externs (cluster 27): interp shapes.
+    // sa_io handles: stdin 1, stdout 2, stderr 3; status 0
+    // ok / 2 bad handle.  sa_io_write's 4th arg (optional
+    // out-written ptr) mirrors interp.
+    sa_io_stdin: () => 1,
+    sa_io_stdout: () => 2,
+    sa_io_stderr: () => 3,
+    sa_io_write_all: (h, ptr, len) => {
+      const n = Number(len);
+      if (Number(h) === 2) stdoutWrite(readBytes(ptr, n), 1);
+      else if (Number(h) === 3) stdoutWrite(readBytes(ptr, n), 2);
+      else return 2;
+      return 0;
+    },
+    sa_io_write: (h, ptr, len, outWritten) => {
+      const n = Number(len);
+      if (Number(h) === 2) stdoutWrite(readBytes(ptr, n), 1);
+      else if (Number(h) === 3) stdoutWrite(readBytes(ptr, n), 2);
+      else return 2;
+      if (outWritten) writeU64(outWritten, n);
+      return 0;
+    },
+    sa_io_read: (h, ptr, cap, outRead) => {
+      if (Number(h) !== 1) return 2;
+      const n = Math.max(0, Number(cap));
+      let got = new Uint8Array(0);
+      if (opts.stdin !== undefined) {
+        if (stdinBytes === null)
+          stdinBytes = typeof opts.stdin === "string"
+            ? new TextEncoder().encode(opts.stdin)
+            : new Uint8Array(opts.stdin);
+        got = stdinBytes.slice(stdinPos, stdinPos + n);
+        stdinPos += got.length;
+      } else if (node.fs) {
+        try {
+          const scratch = Buffer.alloc(n);
+          const r = node.fs.readSync(0, scratch, 0, n, null);
+          got = new Uint8Array(scratch.slice(0, r));
+        } catch (e) {
+          ctx.lastError = String(e && e.message || e);
+          return 2;
+        }
+      }
+      if (got.length) writeBytes(ptr, got);
+      if (outRead) writeU64(outRead, got.length);
+      return 0;
+    },
+    sys_exit: (code) => exitWith(code),
+    sa_sys_exit: (code) => exitWith(code),
+    exit: (code) => exitWith(code),
+    abort: () => exitWith(134),
+    getpid: () => (typeof process !== "undefined"
+      && process.pid) || 1,
+    sys_argc: () => argvList().length,
+    sys_argv: (idx) => {
+      const argv = argvList();
+      const i = Number(idx);
+      if (!(i >= 0) || i >= argv.length) return 0n;
+      if (!argvPtrs.has(i)) {
+        const bytes = new TextEncoder().encode(
+          String(argv[i]) + "\0");
+        argvPtrs.set(i, allocBytes(bytes));
+      }
+      return BigInt(argvPtrs.get(i));
+    },
+    sa_env_argc: () => BigInt(argvList().length),
+    sa_env_args_json: () => BigInt(descriptorAlloc(
+      new TextEncoder().encode(JSON.stringify(argvList())))),
+    sa_env_get: (keyPtr, keyLen) => {
+      const key = readStr(keyPtr, keyLen);
+      if (!key || key.includes("\0") || key.includes("="))
+        return 0n;
+      const v = envMap()[key];
+      if (v === undefined) return 0n;
+      return BigInt(descriptorAlloc(
+        new TextEncoder().encode(String(v))));
+    },
+    sa_env_has: (keyPtr, keyLen) => {
+      const key = readStr(keyPtr, keyLen);
+      if (!key || key.includes("\0") || key.includes("="))
+        return 1;
+      return envMap()[key] === undefined ? 3 : 0;
+    },
+    sa_env_set_var: (keyPtr, keyLen, valPtr, valLen) => {
+      const key = readStr(keyPtr, keyLen);
+      if (!key || key.includes("\0") || key.includes("="))
+        return 1;
+      if (!opts.env) opts.env = { ...envMap() };
+      opts.env[key] = readStr(valPtr, valLen);
+      return 0;
+    },
+    sa_env_remove_var: (keyPtr, keyLen) => {
+      const key = readStr(keyPtr, keyLen);
+      if (!key || key.includes("\0") || key.includes("="))
+        return 1;
+      if (!opts.env) opts.env = { ...envMap() };
+      delete opts.env[key];
+      return 0;
+    },
+    sa_env_buffer_len: (buf) => !buf ? 0n
+      : new DataView(ctx.instance.exports.memory.buffer)
+          .getBigUint64(Number(buf), true),
+    sa_env_buffer_data: (buf) => !buf ? 0n
+      : BigInt(Number(buf) + 16),
+    sa_env_buffer_free: (buf) => 0,
+    sa_modstate_get_u64: (key) => {
+      const cell = modstate.get(BigInt(key).toString());
+      if (cell === undefined) return 0n;
+      return new DataView(ctx.instance.exports.memory.buffer)
+        .getBigUint64(cell, true);
+    },
+    sa_modstate_set_u64: (key, value) => {
+      const k = BigInt(key).toString();
+      let cell = modstate.get(k);
+      if (cell === undefined) {
+        if (modstate.size >= 64) return 5;
+        cell = allocZero(8);
+        if (!cell) return 5;
+        modstate.set(k, cell);
+      }
+      writeU64(cell, BigInt(value));
+      return 0;
+    },
+    sa_modstate_slot: (key) => {
+      const k = BigInt(key).toString();
+      let cell = modstate.get(k);
+      if (cell === undefined) {
+        if (modstate.size >= 64) return 0n;
+        cell = allocZero(8);
+        if (!cell) return 0n;
+        modstate.set(k, cell);
+      }
+      return BigInt(cell);
+    },
+    memset: (dst, val, n) => {
+      mem().fill(Number(val) & 0xff, Number(dst),
+        Number(dst) + Number(n));
+      return BigInt(dst);
+    },
+    memmove: (dst, src, n) => {
+      mem().copyWithin(Number(dst), Number(src),
+        Number(src) + Number(n));
+      return BigInt(dst);
+    },
+    memcpy: (dst, src, n) => {
+      mem().copyWithin(Number(dst), Number(src),
+        Number(src) + Number(n));
+      return BigInt(dst);
+    },
+    memcmp: (a, b, n) => {
+      const x = readBytes(a, n), y = readBytes(b, n);
+      for (let i = 0; i < x.length; i++)
+        if (x[i] !== y[i]) return x[i] - y[i];
+      return 0;
+    },
+    strlen: (ptr) => {
+      const m = mem(); let end = Number(ptr);
+      while (end < m.length && m[end] !== 0) end++;
+      return BigInt(end - Number(ptr));
+    },
+    mprotect: (addr, len, prot) => 0,
+    time: (tloc) => {
+      const sec = Math.floor(Date.now() / 1000);
+      if (tloc) writeU64(tloc, sec);
+      return BigInt(sec);
+    },
+    sa_time_unix_s: () => BigInt(Math.floor(Date.now() / 1000)),
+    sa_time_unix_ms: () => BigInt(Date.now()),
+    sa_time_unix_ns: () => BigInt(Date.now()) * 1000000n,
+    sa_time_instant_ns: () => BigInt(Math.round(
+      (typeof performance !== "undefined"
+        ? performance.now() : Date.now()) * 1e6)),
+    sa_time_cpu_ns: () => BigInt(Math.round(
+      (typeof process !== "undefined" && process.cpuUsage
+        ? (() => { const u = process.cpuUsage();
+            return (u.user + u.system) * 1000; })()
+        : Date.now() * 1e6))),
     // signal/dl/sqlite (cluster 15): synthetic handle tables
     // mirroring the interp stubs.  No OS signal is delivered, no
     // native library is loaded, no database file is touched --
@@ -8145,7 +8817,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsAuthorizeDirectory(options) { if (!ctx.fsAuthorizeDirectory) throw new Error("sa-wasm: fsAuthorizeDirectory needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAuthorizeDirectory(options); },
     fsFlushAuthorized(path) { if (!ctx.fsFlushAuthorized) throw new Error("sa-wasm: fsFlushAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsFlushAuthorized(path); },
     fsRestoreAuthorized(options) { if (!ctx.fsRestoreAuthorized) throw new Error("sa-wasm: fsRestoreAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRestoreAuthorized(options); },
+    fsRevokeAuthorized(path) { if (!ctx.fsRevokeAuthorized) throw new Error("sa-wasm: fsRevokeAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRevokeAuthorized(path); },
+    fsClearAuthorized() { if (!ctx.fsClearAuthorized) throw new Error("sa-wasm: fsClearAuthorized needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsClearAuthorized(); },
     websocketSent() { return ctx.websocketSent || []; },
+    exitCode() { return ctx.exitCode ?? null; },
 %s  };
 }
 |} (cap_arr required) (String.concat "," entries)

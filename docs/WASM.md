@@ -75,12 +75,14 @@ Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无�
 用户在系统选择器里授权后网页才拿到本地文件/目录句柄：
 
 - `api.fsAuthorizeFile({path?})` → `showOpenFilePicker`（须用户手势），
-  请求 readwrite 权限，文件预载进模拟 FS（`path` 缺省用文件名），
+  请求 readwrite 权限，文件预载进**内存 overlay**（`path` 缺省用文件名），
   SA 同步面照常跑；返回 `{path,size,persisted}`。
 - `api.fsAuthorizeDirectory({path?})` → `showDirectoryPicker`，
-  递归预载整棵目录（相对路径入模拟 FS），返回 `{name,files}`。
-- `api.fsFlushAuthorized(path?)`：把模拟 FS 内容经 `createWritable`
-  写回授权文件（缺省全部）；无句柄/权限拒绝响亮 throw，不静默丢写。
+  递归预载整棵目录（相对路径入 overlay），返回
+  `{name,files,skipped,totalBytes}`。
+- `api.fsFlushAuthorized(path?|{path,force,confirmDeletes})`：
+  dirty 文件经 `createWritable` 写回（见下硬化条）；无句柄/权限拒绝
+  响亮 throw，不静默丢写。
 - 句柄存 IndexedDB（库 `sa-fs-handles`，键同 fsPrefix 前缀）；
   `api.fsRestoreAuthorized({requestPermission})` 下次会话恢复：
   权限已 granted 直接预载，prompt 态默认跳过并报 `skipped`
@@ -89,6 +91,71 @@ Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无�
   showOpenFilePicker 时响亮 throw，不回退模拟冒充真文件。
   `options.picker`/`options.indexedDB` 可注入（headless 探针形，
   真选择器无法在 headless 弹出，探针以句柄注入验证并披露）。
+
+硬化（cluster 27，komodo 98163 / lion 98172 评审落地）：
+
+- **授权内容 memory-only**：真文件内容只驻内存 overlay，**不落
+  localStorage**（localStorage 只留模拟/测试数据；授权路径上的旧
+  残留会被清掉，`api.webFsFiles()` 快照也不含授权内容）。IndexedDB
+  只存句柄不存内容副本；跨会话恢复只恢复句柄并重走权限确认。
+  `api.fsRevokeAuthorized(path?)` / `api.fsClearAuthorized()`：
+  句柄、overlay 副本、IndexedDB 条目三样一起清（宿主 UI 触发）。
+- **目录预载上限 + 排除**：默认单文件 8MiB、总字节 32MiB、文件数
+  1000（`{maxFileBytes,maxTotalBytes,maxFiles}` 或实例化
+  `fsMax*` 覆写）；默认排除 `.git`/`node_modules`/`_build`/`target`/
+  `dist`/`.next`/`__pycache__`/`.cache`（`{excludeNames}` 覆写、
+  `{includeExcluded:true}` 关闭）。先扫描计数再预载：文件数/总字节
+  超限响亮拒绝且什么都不预载；排除项与单文件超限项列入返回的
+  `skipped`（不静默截断）。`{confirmPreload(info)}` 可在预载前
+  看计数/总大小并取消。整树预载只适合小目录；项目树二档终局是
+  分块懒读/OPFS Worker 同步句柄，未落地，不冒充能吞整个项目。
+- **flush dirty-only + 冲突检测**：只写预载后改过的文件（与预载
+  快照逐字节比对），干净文件列入 `result.skippedClean`。写回前比对
+  预载时记录的 size/lastModified：外部已改且本地也改 → 响亮 throw
+  列冲突（`error.conflicts`）、什么都不写，宿主决定后
+  `{force:true}` 才覆盖；本地干净但外部已改列入
+  `result.externalChanges` 不动它。授权目录下新建文件 flush 时真
+  创建（`result.created`）；删除默认只报 `result.pendingDeletes`，
+  `{confirmDeletes:true}` 才经父目录句柄真删；改名 = 新路径创建 +
+  旧路径待删。目录本身的建/删不传播（只传播文件）。
+  `createWritable` 是截断写非原子写，中途崩溃可能留半截文件
+  （File System Access 无 temp+rename 面，披露不假装）。
+- **flush 时机**：程序退出时、宿主显式调用、长会话周期检查点；
+  崩溃/关页面未 flush 的改动会丢（`beforeunload` 只能启动不能
+  await flush，尽力而为示例）：
+  `addEventListener('beforeunload', () => { api.fsFlushAuthorized(); })`。
+
+### OCaml 运行时 host 面 + 负偏移（cluster 27）
+
+komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减归
+前端 wasm profile）：
+
+- **负偏移 load/store**：`hdr = load v-8`（OCaml 块头在 ptr-8）折进
+  checked base——base 仍须是真零扩展 i32 ptr（伪造 base 即使有效
+  地址落界内也 trap），有效地址 `base+offset` 须在 `[0,2^32)` 否则
+  trap，不 wrap 别名。界内正偏移保持 memarg 形，代码体积不变。
+  atomic/cmpxchg/rmw 同路。
+- **默认 host OCaml extern 集**（镜像 interp 形状，调用方供给优先）：
+  `sa_io_stdin/stdout/stderr/write/write_all/read`（句柄 1/2/3，
+  stdout 走 `options.onStdout`/process/console，stdin 走
+  `options.stdin` 或 Node fd0）、`sys_exit`/`sa_sys_exit`/`exit`/
+  `abort`（记 `api.exitCode()` 后 throw，JS 无法 unwind wasm 栈）、
+  `sys_argc`/`sys_argv`/`sa_env_argc`/`sa_env_args_json`
+  （`options.argv`）、`sa_env_get/has/set_var/remove_var` +
+  `sa_env_buffer_len/data/free`（descriptor `[len][pad][bytes]`，
+  `options.env` 缺省 process.env）、`sa_modstate_get_u64/set_u64/slot`
+  （64 槽上限同 interp）、`memset/memmove/memcpy/memcmp/strlen`、
+  `mprotect`（披露的 no-op 0：wasm 线性内存恒 RW，PROT_NONE 预留
+  不强制）、`time`/`sa_time_unix_s/ms/ns`/`sa_time_instant_ns`/
+  `sa_time_cpu_ns`、`getpid`、`signal`（合成句柄表）。env/argv/exit/
+  modstate/time/mprotect/signal 归 `cap_host`，grant 须含之。
+- **mmap**：canonical 6 参形是内建运行时面，签名不符形落默认 host
+  同语义：匿名（fd=-1、addr=0）零填充 bump 分配；固定地址/文件
+  映射/单次 >512MiB 返 `MAP_FAILED(-1)` 不说谎成功也不 trap
+  （GC 大预留由前端 profile 缩，host 不伪造）。demo 形 `mmap(fd,len)`
+  快照形不变。
+- hello 探针（负偏移块头 + 上述 extern 集）在 Node 无 host 供给
+  跑通，入 test_wasm（`ocaml hello default host node`）。
 
 OPFS / IndexedDB 评估（未落地，成文）：两者皆异步 API（OPFS
 `getFileHandle/createWritable`、IndexedDB 事务），同步 extern 面接不上；
