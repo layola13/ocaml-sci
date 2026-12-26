@@ -30998,9 +30998,12 @@ let fixed_off_lookup offset =
   | Some _ as r -> r
   | None -> if fixed_off_ext then fixed_off_ext_index offset else None
 
-(* BigInt const alias + frequent-F rename (js44, default on
-   since 2026-12-26 after harness 24/24 both modes;
-   SA_JS_BIGINT_ALIAS=0 / SA_JS_F_RENAME=0 disable):
+(* BigInt const alias (js44, default on since 2026-12-26
+   after harness 24/24 both modes; SA_JS_BIGINT_ALIAS=0
+   disables) + frequent-F rename (js44, default OFF since
+   2026-12-26 per muse DM97919: brotli11反涨 +1,721 B on
+   the js43 base outweighs raw/gzip gains under the
+   compressed-first口径; SA_JS_F_RENAME=1 enables):
    remaining-composition audit of the js42 connect
    (2026-12-26) measured, as text transforms, aliasing the
    top-3 repeated wide BigInt literals (tagged-word
@@ -31043,8 +31046,8 @@ let bigint_alias =
 
 let f_rename =
   match Sys.getenv_opt "SA_JS_F_RENAME" with
-  | Some "0" -> false
-  | _ -> true
+  | Some "1" -> true
+  | _ -> false
 
 let alias_rename_body body =
   if not (bigint_alias || f_rename) then body
