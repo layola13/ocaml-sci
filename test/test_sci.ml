@@ -227663,7 +227663,7 @@ L_E:
     let cpath = Filename.concat dir (name ^ ".c") in
     let bpath = Filename.concat dir (name ^ ".bin") in
     let oc = open_out cpath in
-    output_string oc (Emit_c.emit_c_opt ~shrink:true m);
+    output_string oc (Emit_c.emit_c_opt ~shrink:true ~constpool:false m);
     close_out oc;
     let build =
       Sys.command
@@ -227696,11 +227696,11 @@ L_ENTRY:
   in
   check "shrink76 escape_off_byte_eq"
     (let m = shrink76_load shrink76_hello in
-     Emit_c.emit_c_full m = Emit_c.emit_c_opt ~shrink:false m);
+     Emit_c.emit_c_full m = Emit_c.emit_c_opt ~shrink:false ~constpool:false m);
   check "shrink76 hello_bytes_down"
     (let m = shrink76_load shrink76_hello in
-     let full = Emit_c.emit_c_opt ~shrink:false m in
-     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     let full = Emit_c.emit_c_opt ~shrink:false ~constpool:false m in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m in
      String.length shrunk * 4 < String.length full * 3
      && not (Util.contains shrunk "sa_cx_out_begin")
      && Util.contains shrunk "sa_print_bytes"
@@ -227725,8 +227725,8 @@ L_ERR:
 |}
      in
      let m = shrink76_load src in
-     String.length (Emit_c.emit_c_opt ~shrink:true m) * 20
-     < String.length (Emit_c.emit_c_opt ~shrink:false m) * 11
+     String.length (Emit_c.emit_c_opt ~shrink:true ~constpool:false m) * 20
+     < String.length (Emit_c.emit_c_opt ~shrink:false ~constpool:false m) * 11
      && shrink76_run "shrink76_pure" src = (0, ""));
   check "shrink76 std_bytes_down_run"
     (let src =
@@ -227762,8 +227762,8 @@ L_N:
 |}
      in
      let m = shrink76_load src in
-     String.length (Emit_c.emit_c_opt ~shrink:true m)
-     < String.length (Emit_c.emit_c_opt ~shrink:false m)
+     String.length (Emit_c.emit_c_opt ~shrink:true ~constpool:false m)
+     < String.length (Emit_c.emit_c_opt ~shrink:false ~constpool:false m)
      && shrink76_run "shrink76_std" src = (0, "hi\n42"));
   check "shrink76 empty_run"
     (let src =
@@ -227773,7 +227773,7 @@ L_ENTRY:
 |}
      in
      let m = shrink76_load src in
-     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m in
      not (Util.contains shrunk "sa_panic_user")
      && shrink76_run "shrink76_empty" src = (0, ""));
   check "shrink76 exportonly_keeps_export"
@@ -227790,12 +227790,12 @@ L_ENTRY:
 |}
      in
      let m = shrink76_load src in
-     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m in
      Util.contains shrunk "sa_greet"
      && Util.contains shrunk "sa_helper"
      && Util.contains shrunk "sa_const_HI_MSG"
      && String.length shrunk
-        < String.length (Emit_c.emit_c_opt ~shrink:false m));
+        < String.length (Emit_c.emit_c_opt ~shrink:false ~constpool:false m));
   check "shrink76 weak_core_root_kept"
     (let src =
        {|@extern sa_std_println(&msg: ptr, len: u64) -> i32!
@@ -227807,7 +227807,7 @@ L_ENTRY:
 |}
      in
      let m = shrink76_load src in
-     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m in
      Util.contains shrunk "SA_CORE_LINK"
      && Util.contains shrunk "sa_std_println"
      && Util.contains shrunk "SA_WEAK"
@@ -227824,7 +227824,7 @@ L_ENTRY:
 |}
      in
      let m = shrink76_load src in
-     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m in
      Util.contains shrunk "sa_const_ctor"
      && Util.contains shrunk "sa_const_fill"
      && shrink76_run "shrink76_ctor" src = (0, "ok\n"));
@@ -227866,7 +227866,7 @@ L_N:
 |}
      in
      let m = shrink76_load src in
-     let shrunk = Emit_c.emit_c_opt ~shrink:true m in
+     let shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m in
      Util.contains shrunk "sa_dbl"
      && Util.contains shrunk "sa_const_VT"
      && shrink76_run "shrink76_vtable" src = (0, "ok\n"));
@@ -227899,40 +227899,47 @@ L_N:
     end
   in
   check "shrink77 default_on_eq_shrink"
-    (let m = shrink76_load shrink76_hello in
-     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true m);
+    (Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
+     let m = shrink76_load shrink76_hello in
+     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true ~constpool:true m);
   check "shrink77 default_on_bytes_down"
     (let m = shrink76_load shrink76_hello in
      let dflt = Emit_c.emit_c m in
      String.length dflt * 4
-     < String.length (Emit_c.emit_c_opt ~shrink:false m) * 3
+     < String.length (Emit_c.emit_c_opt ~shrink:false ~constpool:false m) * 3
      && not (Util.contains dflt "sa_cx_out_begin")
      && Util.contains dflt "int main");
   check "shrink77 env0_escape_eq_full"
     (let m = shrink76_load shrink76_hello in
      Unix.putenv "SA_EMIT_C_SHRINK" "0";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
      let esc = Emit_c.emit_c m in
      Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
      esc = Emit_c.emit_c_full m
-     && esc = Emit_c.emit_c_opt ~shrink:false m);
+     && esc = Emit_c.emit_c_opt ~shrink:false ~constpool:false m);
   check "shrink77 env1_default_on"
     (let m = shrink76_load shrink76_hello in
      Unix.putenv "SA_EMIT_C_SHRINK" "1";
-     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true m);
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
+     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true ~constpool:true m);
   check "shrink77 explicit_opt_ignores_env0"
     (let m = shrink76_load shrink76_hello in
      Unix.putenv "SA_EMIT_C_SHRINK" "0";
-     let on = Emit_c.emit_c_opt ~shrink:true m in
+     let on = Emit_c.emit_c_opt ~shrink:true ~constpool:false m in
      Unix.putenv "SA_EMIT_C_SHRINK" "1";
-     on = Emit_c.emit_c_opt ~shrink:true m
+     on = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && String.length on < String.length (Emit_c.emit_c_full m));
   check "shrink77 default_run_eq"
     (shrink77_run_default "shrink77_hello" shrink76_hello
      = (0, "hello, saasm\n"));
   check "shrink77 escape_run_eq"
     (Unix.putenv "SA_EMIT_C_SHRINK" "0";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
      let r = shrink77_run_default "shrink77_hello_esc" shrink76_hello in
      Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
      r = (0, "hello, saasm\n"));
   check "shrink77 pure_default_eq_shrink"
     (let src =
@@ -227942,7 +227949,7 @@ L_ENTRY:
 |}
      in
      let m = shrink76_load src in
-     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true m
+     Emit_c.emit_c m = Emit_c.emit_c_opt ~shrink:true ~constpool:true m
      && String.length (Emit_c.emit_c m)
         < String.length (Emit_c.emit_c_full m));
   check "shrink77 paste_macro_impl_kept"
@@ -227981,7 +227988,90 @@ L_E:
      let dflt = Emit_c.emit_c m in
      Util.contains dflt "SA_CX_TK_WRAP1(int32_t, detach"
      && Util.contains dflt "sa_cx_tk_detach_impl"
-     && shrink77_run_default "shrink77_detach" src = (0, ""))
+     && shrink77_run_default "shrink77_detach" src = (0, ""));
+  (* shrink77 constpool (97813): macro pool, =0 escape. *)
+  let shrink77_detach_src =
+    {|@extern sa_task_detach(handle: u64) -> i32
+@main() -> i32:
+L_E:
+    r = call @sa_task_detach(0)
+    !r
+    return 0
+|}
+  in
+  check "shrink77 pool_detach_bytes_down"
+    (let m = shrink76_load shrink77_detach_src in
+     let pooled =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let unpooled =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     in
+     Util.contains pooled "#define SA_CPOOL_0 \"store to non-pointer\""
+     && not (Util.contains pooled "sa_cx_guard_loud(\"store")
+     && String.length pooled < String.length unpooled);
+  check "shrink77 pool_run_eq"
+    (shrink77_run_default "shrink77_pool_detach"
+       shrink77_detach_src = (0, ""));
+  check "shrink77 pool_off_eq_shrink_only"
+    (let m = shrink76_load shrink77_detach_src in
+     Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true ~constpool:false m)
+             "SA_CPOOL_"));
+  check "shrink77 pool_env0_escape"
+    (let m = shrink76_load shrink77_detach_src in
+     Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
+     let esc = Emit_c.emit_c m in
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
+     esc = Emit_c.emit_c_opt ~shrink:true ~constpool:false m);
+  check "shrink77 pool_both_escape_eq_full"
+    (let m = shrink76_load shrink77_detach_src in
+     Unix.putenv "SA_EMIT_C_SHRINK" "0";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
+     let esc = Emit_c.emit_c m in
+     Unix.putenv "SA_EMIT_C_SHRINK" "1";
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
+     esc = Emit_c.emit_c_full m);
+  check "shrink77 pool_hello_noop"
+    (let m = shrink76_load shrink76_hello in
+     Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     = Emit_c.emit_c_opt ~shrink:true ~constpool:false m);
+  check "shrink77 pool_explicit_ignores_env0"
+    (let m = shrink76_load shrink77_detach_src in
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "0";
+     let on =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_CONSTPOOL" "1";
+     Util.contains on "SA_CPOOL_0");
+  check "shrink77 pool_text_pp_comment_safe"
+    (let lit = "\"store to non-pointer\"" in
+     let input =
+       "#define M " ^ lit ^ "\n/* " ^ lit ^ " */\n"
+       ^ "char q = '\"';\n"
+       ^ String.concat ""
+           (List.init 10 (fun _ -> "f(" ^ lit ^ ");\n"))
+     in
+     let out = Emit_c.constpool_c input in
+     Util.contains out ("#define M " ^ lit)
+     && Util.contains out ("/* " ^ lit ^ " */")
+     && Util.contains out "f(SA_CPOOL_0);"
+     && String.length out < String.length input);
+  check "shrink77 pool_text_collision_skip"
+    (let input =
+       "int SA_CPOOL_0;\n"
+       ^ String.concat ""
+           (List.init 10
+              (fun _ -> "f(\"store to non-pointer\");\n"))
+     in
+     Emit_c.constpool_c input = input);
+  check "shrink77 pool_text_unprofitable_skip"
+    (let input = "f(\"ab\"); g(\"ab\");\n" in
+     Emit_c.constpool_c input = input)
 
 let () =
   test_emit_c ();

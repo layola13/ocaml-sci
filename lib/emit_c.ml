@@ -54296,10 +54296,210 @@ let shrink_c ~extra_roots (text : string) : string =
     chunks;
   Buffer.contents buf
 
-let emit_c_opt ~shrink (m : module_) : string =
-  let text = emit_c_full m in
-  if not shrink then text
+
+(* Segment77 constant pool (muse 97813): duplicate string
+   literals are pooled as object-like macros
+   [#define SA_CPOOL_n "..."] defined once near the top,
+   each use site replaced by the macro name.  Expansion
+   is the identical literal, so address-merging, type,
+   writability, concatenation, sizeof and array-init
+   semantics are unchanged -- unlike a pooled array,
+   whose const-qualification and address identity would
+   differ.  Only literals whose exact byte accounting is
+   positive are pooled (probe: corpus net 0.018%, seven
+   shapes 0, large std shapes 78 bytes; no volume claim).
+   Occurrences in comments, char literals and
+   preprocessor lines are never replaced (a macro body
+   referencing a literal stays unpooled, registered);
+   prefixed literals (L"...", u8"...") are skipped; if
+   [SA_CPOOL_] already occurs in the text the whole pool
+   is skipped.  User @const byte arrays are not deduped:
+   distinct const address identity / registry base-size
+   lookup make aliasing doubtful (registered). *)
+let constpool_c (text : string) : string =
+  let n = String.length text in
+  let contains needle =
+    let ln = String.length needle in
+    let rec go i =
+      i + ln <= n
+      && (String.sub text i ln = needle || go (i + 1))
+    in
+    ln = 0 || go 0
+  in
+  if contains "SA_CPOOL_" then text
   else begin
+    let is_id c =
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+      || (c >= '0' && c <= '9') || c = '_'
+    in
+    (* occurrences: (start, stop, literal), in order *)
+    let occ = ref [] in
+    let bail = ref false in
+    let i = ref 0 in
+    let line_start = ref true in
+    while !i < n && not !bail do
+      let c = text.[!i] in
+      if c = '\n' then begin
+        line_start := true;
+        incr i
+      end
+      else if !line_start && (c = ' ' || c = '\t' || c = '\r')
+      then incr i
+      else if !line_start && c = '#' then begin
+        (* preprocessor logical line, with continuations *)
+        let rec skip () =
+          while !i < n && text.[!i] <> '\n' do
+            incr i
+          done;
+          if !i > 0 && !i <= n && text.[!i - 1] = '\\'
+             && !i < n
+          then begin
+            incr i;
+            skip ()
+          end
+        in
+        skip ()
+      end
+      else begin
+        line_start := false;
+        if c = '/' && !i + 1 < n && text.[!i + 1] = '*' then begin
+          let rec find j =
+            if j + 1 >= n then n
+            else if text.[j] = '*' && text.[j + 1] = '/' then j + 2
+            else find (j + 1)
+          in
+          i := find (!i + 2)
+        end
+        else if c = '/' && !i + 1 < n && text.[!i + 1] = '/'
+        then begin
+          while !i < n && text.[!i] <> '\n' do
+            incr i
+          done
+        end
+        else if c = '\'' then begin
+          let rec find j =
+            if j >= n then n
+            else if text.[j] = '\\' then find (j + 2)
+            else if text.[j] = '\'' then j + 1
+            else if text.[j] = '\n' then j
+            else find (j + 1)
+          in
+          i := find (!i + 1)
+        end
+        else if c = '"' then begin
+          let start = !i in
+          let rec find j =
+            if j >= n then -1
+            else if text.[j] = '\\' then find (j + 2)
+            else if text.[j] = '"' then j + 1
+            else if text.[j] = '\n' then -1
+            else find (j + 1)
+          in
+          let stop = find (start + 1) in
+          if stop < 0 then bail := true
+          else begin
+            let prefixed =
+              start > 0 && is_id text.[start - 1]
+            in
+            if not prefixed then
+              occ :=
+                (start, stop, String.sub text start (stop - start))
+                :: !occ;
+            i := stop
+          end
+        end
+        else incr i
+      end
+    done;
+    if !bail then text
+    else begin
+      let occ = List.rev !occ in
+      let counts : (string, int) Hashtbl.t = Hashtbl.create 64 in
+      List.iter
+        (fun (_, _, lit) ->
+           let v =
+             match Hashtbl.find_opt counts lit with
+             | Some v -> v
+             | None -> 0
+           in
+           Hashtbl.replace counts lit (v + 1))
+        occ;
+      (* assign pool names in first-occurrence order, only
+         where the exact accounting is positive:
+         saving = v*len - define_line - v*name_len *)
+      let pool : (string, string) Hashtbl.t = Hashtbl.create 16 in
+      let defines = ref [] in
+      List.iter
+        (fun (_, _, lit) ->
+           if not (Hashtbl.mem pool lit) then begin
+             let v = Hashtbl.find counts lit in
+             if v > 1 then begin
+               let name =
+                 Printf.sprintf "SA_CPOOL_%d"
+                   (List.length !defines)
+               in
+               let len = String.length lit in
+               let define_len =
+                 String.length "#define " + String.length name
+                 + 1 + len + 1
+               in
+               let saving =
+                 v * len - define_len - v * String.length name
+               in
+               if saving > 0 then begin
+                 Hashtbl.replace pool lit name;
+                 defines :=
+                   Printf.sprintf "#define %s %s\n" name lit
+                   :: !defines
+               end
+             end
+           end)
+        occ;
+      if !defines = [] then text
+      else begin
+        let defines = List.rev !defines in
+        let first_pooled =
+          List.fold_left
+            (fun acc (start, _, lit) ->
+               if Hashtbl.mem pool lit then min acc start
+               else acc)
+            n occ
+        in
+        let insert_at =
+          match String.index_opt text '\n' with
+          | Some e when e + 1 <= first_pooled -> e + 1
+          | _ -> 0
+        in
+        let buf = Buffer.create n in
+        let pos = ref 0 in
+        let emit_until upto =
+          if upto > !pos then begin
+            Buffer.add_substring buf text !pos (upto - !pos);
+            pos := upto
+          end
+        in
+        emit_until insert_at;
+        List.iter (Buffer.add_string buf) defines;
+        List.iter
+          (fun (start, stop, lit) ->
+             match Hashtbl.find_opt pool lit with
+             | Some name ->
+                 emit_until start;
+                 Buffer.add_string buf name;
+                 pos := stop
+             | None -> ())
+          occ;
+        emit_until n;
+        Buffer.contents buf
+      end
+    end
+  end
+
+let emit_c_opt ~shrink ~constpool (m : module_) : string =
+  let text = emit_c_full m in
+  let text =
+    if not shrink then text
+    else begin
     let defined =
       List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
     in
@@ -54312,15 +54512,23 @@ let emit_c_opt ~shrink (m : module_) : string =
            else None)
         defined
     in
-    shrink_c ~extra_roots text
-  end
+      shrink_c ~extra_roots text
+    end
+  in
+  if constpool then constpool_c text else text
 
-(* Segment77 (97813): shrink is the default.  Only the
-   exact value "0" of SA_EMIT_C_SHRINK escapes to the
-   unshrunk (segment76 default-off) text; an explicit
-   [emit_c_opt ~shrink] choice ignores the environment. *)
+(* Segment77 (97813): shrink and the constant pool are
+   the default.  Only the exact value "0" of
+   SA_EMIT_C_SHRINK / SA_EMIT_C_CONSTPOOL escapes to the
+   unshrunk / unpooled text (both escapes together give
+   the segment76 default-off bytes); an explicit
+   [emit_c_opt] choice ignores the environment. *)
 let shrink_default_on () =
   Sys.getenv_opt "SA_EMIT_C_SHRINK" <> Some "0"
 
+let constpool_default_on () =
+  Sys.getenv_opt "SA_EMIT_C_CONSTPOOL" <> Some "0"
+
 let emit_c (m : module_) : string =
-  emit_c_opt ~shrink:(shrink_default_on ()) m
+  emit_c_opt ~shrink:(shrink_default_on ())
+    ~constpool:(constpool_default_on ()) m
