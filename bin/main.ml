@@ -1209,7 +1209,10 @@ let do_build_wasm opts pos =
     | Some o -> o
     | None -> replace_extension path ".wasm"
   in
-  (try write_file out (Emit_wasm.emit_wasm m)
+  (try
+     write_file out (Emit_wasm.emit_wasm m);
+     let glue = Emit_wasm.emit_glue m in
+     if glue <> "" then write_file (out ^ ".glue.mjs") glue
    with Emit_wasm.Emit_error msg ->
      Printf.eprintf "error: build-wasm: %s\n%!" msg;
      exit 1);

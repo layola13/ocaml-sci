@@ -70,6 +70,84 @@ let check_err name src =
   | `Ok -> report name false "emitted, want Emit_error"
   | `Other msg -> report name false ("wrong exception: " ^ msg)
 
+let run_node_imports wasm imports_js js =
+  let dir = Filename.temp_file "sa-wasm-test" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let wpath = Filename.concat dir "prog.wasm" in
+  let jpath = Filename.concat dir "run.cjs" in
+  write_file wpath wasm;
+  write_file jpath
+    ("const fs=require('fs');\n"
+     ^ "WebAssembly.instantiate(fs.readFileSync(process.argv[2]),"
+     ^ imports_js ^ ")"
+     ^ ".then(({instance})=>{const e=instance.exports;\n" ^ js
+     ^ "\n}).catch(err=>{console.error(String(err));process.exit(1)});\n");
+  let cmd =
+    Printf.sprintf "node %s %s" (Filename.quote jpath) (Filename.quote wpath)
+  in
+  let ic = Unix.open_process_in cmd in
+  let out = Buffer.create 64 in
+  (try while true do Buffer.add_channel out ic 64 done
+   with End_of_file -> ());
+  let status = Unix.close_process_in ic in
+  (status, String.trim (Buffer.contents out))
+
+let check_imports name src imports_js js want =
+  match
+    (try Ok (Emit_wasm.emit_wasm (Flattener.parse_string src))
+     with e -> Error (Printexc.to_string e))
+  with
+  | Error msg -> report name false ("emit: " ^ msg)
+  | Ok wasm ->
+      let status, out = run_node_imports wasm imports_js js in
+      report name (status = Unix.WEXITED 0 && out = want)
+        (Printf.sprintf "out=%S want=%S" out want)
+
+let check_link_fail name src imports_js =
+  match
+    (try Ok (Emit_wasm.emit_wasm (Flattener.parse_string src))
+     with e -> Error (Printexc.to_string e))
+  with
+  | Error msg -> report name false ("emit: " ^ msg)
+  | Ok wasm ->
+      let status, _ = run_node_imports wasm imports_js "console.log('linked')" in
+      report name (status <> Unix.WEXITED 0) "linked, want LinkError"
+
+let run_node_glue src js =
+  let m = Flattener.parse_string src in
+  let wasm = Emit_wasm.emit_wasm m in
+  let glue = Emit_wasm.emit_glue m in
+  let dir = Filename.temp_file "sa-wasm-glue" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let wpath = Filename.concat dir "prog.wasm" in
+  write_file wpath wasm;
+  write_file (Filename.concat dir "glue.mjs") glue;
+  let jpath = Filename.concat dir "run.mjs" in
+  write_file jpath
+    ("import fs from 'fs';\n"
+     ^ "import {instantiateSaWasm,requiredCapabilities,externImports}"
+     ^ " from './glue.mjs';\n"
+     ^ "const bytes=fs.readFileSync(process.argv[2]);\n" ^ js ^ "\n");
+  let cmd =
+    Printf.sprintf "node %s %s" (Filename.quote jpath) (Filename.quote wpath)
+  in
+  let ic = Unix.open_process_in cmd in
+  let out = Buffer.create 64 in
+  (try while true do Buffer.add_channel out ic 64 done
+   with End_of_file -> ());
+  let status = Unix.close_process_in ic in
+  (status, String.trim (Buffer.contents out))
+
+let check_glue name src js want =
+  match (try Ok (run_node_glue src js)
+         with e -> Error (Printexc.to_string e)) with
+  | Error msg -> report name false ("emit: " ^ msg)
+  | Ok (status, out) ->
+      report name (status = Unix.WEXITED 0 && out = want)
+        (Printf.sprintf "out=%S want=%S" out want)
+
 let () =
   check_run "add i64"
     "@add(a: i64, b: i64) -> i64:\nL_ENTRY:\n    s = add a, b\n    return s\n"
@@ -88,9 +166,15 @@ let () =
   check_run "i32 params"
     "@add32(a: i32, b: i32) -> i32:\nL_ENTRY:\n    s = add a, b\n    return s\n"
     "console.log(e.add32(40,2))" "42";
-  check_err "extern call loud"
-    ("@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
-     ^ "@main() -> i32:\nL_ENTRY:\n    call @sa_print_bytes(0, 0)\n    return 0\n");
+  check_imports "extern import call"
+    ("@extern host_add(a: i64, b: i64) -> i64\n"
+     ^ "@f(a: i64) -> i64:\nL_ENTRY:\n    r = call @host_add(a, 40)\n    return r\n")
+    "{sa:{host_add:(a,b)=>a+b}}"
+    "console.log(e.f(2n).toString())" "42";
+  check_link_fail "extern missing host link fails loud"
+    ("@extern host_add(a: i64, b: i64) -> i64\n"
+     ^ "@f(a: i64) -> i64:\nL_ENTRY:\n    r = call @host_add(a, 40)\n    return r\n")
+    "{}";
   (* cluster 2: linear memory.  Word = i64 (tagged int
      unchanged); ptr = i64 register holding a zero-extended
      i32 linear-memory offset; null = 0; heap bump from 1024,
@@ -181,9 +265,11 @@ let () =
      ^ "    return s\n")
     "console.log(((e.f(9007199254740993n*2n+1n)-1n)/2n).toString())"
     "9007199254740993";
-  check_err "load f64 loud"
-    ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
-     ^ "    v = load p+0 as f64\n    return 0\n");
+  check_run "float load/store/arith"
+    ("@f(a: f64) -> f64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, a as f64\n    v = load p+0 as f64\n"
+     ^ "    w = add v, v\n    return w\n")
+    "console.log(e.f(1.25))" "2.5";
   check_err "atomic loud"
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
      ^ "    v = atomic_load p+0 as i64 seq_cst\n    return v\n");
@@ -294,5 +380,66 @@ let () =
      ^ "    b = load p+0 as u8\n    s = add a, b\n"
      ^ "    t = add s, v\n    return t\n")
     "console.log(e.f().toString())" "187";
+
+  (* cluster 3b: extern capability imports + glue *)
+  check_imports "cap_fs extern module granted"
+    ("@extern sa_fs_read(fd: i64) -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @sa_fs_read(3)\n    return r\n")
+    "{sa_cap_fs:{sa_fs_read:(fd)=>fd*10n}}"
+    "console.log(e.f().toString())" "30";
+  check_link_fail "cap_fs extern ungranted link fails loud"
+    ("@extern sa_fs_read(fd: i64) -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @sa_fs_read(3)\n    return r\n")
+    "{sa:{sa_fs_read:(fd)=>fd}}";
+  check_imports "cap_net extern module granted"
+    ("@extern sa_net_send(fd: i64) -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @sa_net_send(2)\n    return r\n")
+    "{sa_cap_net:{sa_net_send:(fd)=>fd+5n}}"
+    "console.log(e.f().toString())" "7";
+  check_run "uncalled extern not imported"
+    ("@extern sa_fs_read(fd: i64) -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    return 9\n")
+    "console.log(e.f().toString())" "9";
+  check_imports "extern fallible multi-value"
+    ("@extern host_maybe(a: i64) -> i64!\n"
+     ^ "@f() -> i64!:\nL_ENTRY:\n    r = call @host_maybe(41)\n"
+     ^ "    v = ? r\n    s = add v, 1\n    return s\n")
+    "{sa:{host_maybe:(a)=>[0n,a]}}"
+    "console.log(e.f().join(','))" "0,42";
+  check_glue "glue grant+string utf8+bigint untag"
+    ("@const MSG = utf8:\"h\\xc3\\xa9llo\"\n"
+     ^ "@extern sa_log(p: ptr, len: u64) -> void\n"
+     ^ "@extern sa_fs_size() -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    call @sa_log(&MSG, 6)\n"
+     ^ "    r = call @sa_fs_size()\n    return r\n")
+    ("let api,captured='';"
+     ^ "api=await instantiateSaWasm(bytes,"
+     ^ "{sa_log:(p,l)=>{captured=api.readString(p,l)},"
+     ^ "sa_fs_size:()=>9007199254740993n*2n+1n},['cap_fs']);"
+     ^ "const r=api.instance.exports.f();"
+     ^ "console.log(requiredCapabilities.join('+')+','+captured+','"
+     ^ "+api.untagInt(r).toString())")
+    "cap_fs,h\xc3\xa9llo,9007199254740993";
+  check_glue "glue ungranted capability loud"
+    ("@extern sa_fs_size() -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @sa_fs_size()\n    return r\n")
+    ("try{await instantiateSaWasm(bytes,{sa_fs_size:()=>1n},[]);"
+     ^ "console.log('linked')}catch(e){console.log(e.message)}")
+    "sa-wasm: capability not granted: cap_fs";
+  check_glue "glue missing host loud no stub"
+    ("@extern host_add(a: i64) -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @host_add(1)\n    return r\n")
+    ("try{await instantiateSaWasm(bytes,{},[]);"
+     ^ "console.log('linked')}catch(e){console.log(e.message)}")
+    "sa-wasm: missing host extern: host_add";
+  check_glue "glue host throw is JS throw class"
+    ("@extern host_boom() -> i64\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    r = call @host_boom()\n    return r\n")
+    ("const api=await instantiateSaWasm(bytes,"
+     ^ "{host_boom:()=>{throw new Error('kaput')}},[]);"
+     ^ "try{api.instance.exports.f();console.log('nothrow')}"
+     ^ "catch(e){console.log(e.message+','"
+     ^ "+api.instance.exports.sa_exn_flag.value)}")
+    "sa extern host_boom threw: kaput,0";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
