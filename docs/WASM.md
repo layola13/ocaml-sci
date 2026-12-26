@@ -316,6 +316,23 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   真机 intervalMs=200 定时写回 hello-web、dirty
   total 1→0、beforeunload dirty 时 prevented=1 干净
   prevented2=0、lsKeys=0。
+- **外部变更检查 + 重载（cluster 37）**：flush 冲突此前
+  只有 force 覆盖或重新授权/恢复（重新预载会静默丢
+  本地 dirty 编辑）。`api.fsCheckExternal(path?|{path,
+  opfsOnly})` 只读扫描授权/OPFS 句柄（size/mtime 对
+  base 快照，与 flush 同判定），回 `{checked,conflicts
+  (dirty+外部),externalChanges(干净+外部),missing,
+  pendingDeletes,dirty}`，不写不改 overlay；
+  `api.fsReloadExternal(...)` 把外部版载入 overlay+base：
+  干净文件自由重载，dirty/待删文件拒绝（列明、本地版
+  保留）除非显式 `{discardDirty:true}`；外部缺失只
+  列明永不删 overlay；超 cap 候选在重载前响亮拒绝
+  （`maxFileBytes`，OPFS 缺省 64MiB）。flush 冲突错误
+  文案指向两面。面在懒 chunk；实测同 e2e 形主 glue
+  25042→**25625B**、chunk 27883→**32369B**、wasm
+  2610B；Chrome 159 真 OPFS 外部改写→conflicts=1→
+  reload refused=1→discardDirty reloaded=1→干净、
+  lsKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
