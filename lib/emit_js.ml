@@ -3122,6 +3122,9 @@ function $l(ptr, ty, off) {
     default: throw new Error("sa-js: load of unsupported type " + ty);
   }
 }
+function $U(ptr) {
+  return __dv.getUint8($t(ptr));
+}
 const __load = $l;
 function $s(ptr, ty, v, off) {
   ptr = (typeof ptr === "bigint" ? Number(ptr) : ptr) + (off || 0);
@@ -32196,6 +32199,176 @@ let arrow_chain_body body =
     end
   end
 
+(* u8-load specialization (js49 structural audit, A/B
+   default off; SA_JS_U8_LOAD=1 enables): rename-class cuts
+   keep hitting the brotli11 wall (js44-48; js49 sims:
+   locals-as-params raw -9,806 B / gzip9 -577 B but
+   brotli11 +170 B, dead-case drop raw -1,266 B /
+   gzip9 -508 B but brotli11 +42 B, default-trap arg drop
+   brotli11 +91 B, true->!0 brotli11 +1,285 B), so js49
+   audited call-shape structure on the js48 connect
+   (3,770,167 B): 355 of 358 generic [$l] loads are
+   [$l(x,"u8",0)] (u16 x2, ptr x1).  Rewriting those to
+   the dedicated runtime helper [$U(x)] (exact [$l] u8
+   semantics: [$t] untags a bigint ptr and truncates,
+   which getUint8's index conversion does anyway;
+   offset 0) measured raw -2,433 B / gzip9 -663 B /
+   brotli11 -344 B including the helper definition,
+   the one three口径-negative cut.  [$U] lives in the runtime
+   next to [$l]; with the switch off no body token
+   references it and prune_runtime drops it, so default
+   output is byte-identical.  Safety: only a bare
+   identifier argument rewrites; strings/comments are
+   skipped verbatim; any dynamic identifier surface,
+   template literal, or unclassifiable span
+   (unterminated string/comment, possible regex
+   literal) aborts the whole transform and returns the
+   body unchanged. *)
+let u8_load =
+  match Sys.getenv_opt "SA_JS_U8_LOAD" with
+  | Some "1" -> true
+  | _ -> false
+
+let u8_load_body body =
+  if not u8_load then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let skip_string i =
+        let q = body.[!i] in
+        incr i;
+        let closed = ref false in
+        while (not !closed) && !i < n do
+          let d = body.[!i] in
+          incr i;
+          if d = '\\' && !i < n then incr i
+          else if d = q then closed := true
+          else if d = '\n' then abort := true
+        done;
+        if not !closed then abort := true
+      in
+      let skip_comment i =
+        if body.[!i + 1] = '/' then begin
+          while !i < n && body.[!i] <> '\n' do
+            incr i
+          done
+        end
+        else begin
+          i := !i + 2;
+          let closed = ref false in
+          while (not !closed) && !i + 1 < n do
+            if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+              i := !i + 2;
+              closed := true
+            end
+            else incr i
+          done;
+          if not !closed then abort := true
+        end
+      in
+      (* Match [$l(<ident>,"u8",0)] at [i]; returns
+         (ident, span_end) option. *)
+      let match_u8 i =
+        let kw = "$l(" in
+        let lk = String.length kw in
+        if i + lk > n || String.sub body i lk <> kw then None
+        else begin
+          let j = ref (i + lk) in
+          if
+            !j >= n
+            || not
+                 ((body.[!j] >= 'a' && body.[!j] <= 'z')
+                  || (body.[!j] >= 'A' && body.[!j] <= 'Z')
+                  || body.[!j] = '_' || body.[!j] = '$')
+          then None
+          else begin
+            while !j < n && is_ident body.[!j] do
+              incr j
+            done;
+            let tail = ",\"u8\",0)" in
+            let lt = String.length tail in
+            if
+              !j + lt > n
+              || String.sub body !j lt <> tail
+            then None
+            else
+              Some
+                ( String.sub body (i + lk) (!j - i - lk),
+                  !j + lt )
+          end
+        end
+      in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        match
+          if is_ident !prev_sig then None else match_u8 !i
+        with
+        | Some (ident, span_end) ->
+            Buffer.add_string out "$U(";
+            Buffer.add_string out ident;
+            Buffer.add_char out ')';
+            i := span_end;
+            prev_sig := ')'
+        | None ->
+            let c = body.[!i] in
+            if c = '"' || c = '\'' then begin
+              let start = !i in
+              skip_string i;
+              Buffer.add_substring out body start (!i - start);
+              prev_sig := c
+            end
+            else if
+              c = '/' && !i + 1 < n
+              && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+            then begin
+              let start = !i in
+              skip_comment i;
+              Buffer.add_substring out body start (!i - start)
+            end
+            else if c = '/' then begin
+              (* Division follows an operand; anything else
+                 may be a regex literal: abort. *)
+              if
+                not
+                  (is_ident !prev_sig || !prev_sig = ')'
+                   || !prev_sig = ']')
+              then abort := true;
+              Buffer.add_char out c;
+              prev_sig := c;
+              incr i
+            end
+            else begin
+              Buffer.add_char out c;
+              if c <> ' ' && c <> '\n' && c <> '\t' then
+                prev_sig := c;
+              incr i
+            end
+      done;
+      if !abort then body else Buffer.contents out
+    end
+  end
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -39579,8 +39752,9 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    arrow_chain_body
-      (anon_table_body (alias_rename_body (Buffer.contents ctx.out)))
+    u8_load_body
+      (arrow_chain_body
+         (anon_table_body (alias_rename_body (Buffer.contents ctx.out))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
