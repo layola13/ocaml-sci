@@ -6591,8 +6591,9 @@ let glue_filter_default_host (extern_names : string list)
      "fsStorageEstimate"; "fsInstallAutoFlush";
      "authExternalScan"; "fsCheckExternal";
      "fsReloadExternal"; "fsInstallCrossTab";
-     "fsImportFiles"; "fsExportFile";
-     "fsDownloadFile"; "fsInstallDropImport"] in
+     "fsImportFiles"; "exportMime"; "fsExportFile";
+     "fsDownloadFile"; "dropSeenEvents";
+     "fsInstallDropImport"] in
   let lines, auth_chunk =
     if not need_auth then (lines, None)
     else begin
@@ -6646,7 +6647,7 @@ let glue_filter_default_host (extern_names : string list)
          "          normPath, authOverlay, authHandles, authBase,";
          "          authBaseDirs, authResurrected, authEmptyAdopted,";
          "          authRoots, underAuthRoot, storage, fsPrefix,";
-         "          vfsSet, vfsGet });";
+         "          vfsSet, vfsGet, isAuthPath });";
          "      } catch (e) {";
          "        for (const n of faces)";
          "          if (ctx[n] !== prev[n]) ctx[n] = prev[n];";
@@ -6714,7 +6715,7 @@ let glue_filter_default_host (extern_names : string list)
         ^ "    authHandles, authBase, authBaseDirs, authRoots,\n"
         ^ "    authResurrected, authEmptyAdopted,\n"
         ^ "    underAuthRoot,\n"
-        ^ "    storage, fsPrefix, vfsSet, vfsGet } = env;\n"
+        ^ "    storage, fsPrefix, vfsSet, vfsGet, isAuthPath } = env;\n"
         ^ "  let authDirHandle = null;\n"
         ^ String.concat "\n" (List.rev !chunk_lines)
         ^ "\n  return ctx;\n}\n" in
@@ -7387,10 +7388,15 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: fsImportFiles batch of "
         + list.length + " over maxFiles " + maxFiles
         + "; nothing imported");
-    const into = normPath(options.into ?? "");
-    if (into === null)
+    const intoRaw = normPath(options.into ?? "");
+    if (intoRaw === null)
       throw new Error("sa-wasm: fsImportFiles into "
         + "escapes root: " + options.into);
+    // Cluster 46: stored names are NFC-canonical, so the
+    // folded-duplicate key and the stored key agree; an
+    // NFD webkitRelativePath and its NFC twin are one
+    // target, stored under the NFC spelling.
+    const into = intoRaw.normalize("NFC");
     const fold = (p) => p.normalize("NFC").toLowerCase();
     const batch = [];
     const seen = new Map();
@@ -7400,17 +7406,38 @@ function saDefaultHost(ctx) {
       if (!rel || typeof f.arrayBuffer !== "function")
         throw new Error("sa-wasm: fsImportFiles entry "
           + "is not a File (name + arrayBuffer needed)");
-      const norm = normPath((into ? into + "/" : "")
-        + String(rel).replace(/\\/g, "/"));
-      if (!norm)
+      // Cluster 46: import names are relative file paths,
+      // never traversals.  Absolute spellings, any ".."
+      // segment (even one that stays inside), and a
+      // trailing slash (zero-byte directory item from a
+      // directory drop) refuse the whole batch instead
+      // of being silently normalized into a file.
+      const relSlash = String(rel).replace(/\\/g, "/");
+      if (relSlash.startsWith("/")
+          || relSlash.split("/").includes("..")
+          || relSlash.endsWith("/"))
+        throw new Error("sa-wasm: fsImportFiles path "
+          + "escapes root / is not a relative file "
+          + "path: " + rel
+          + "; nothing imported");
+      const norm0 = normPath((into ? into + "/" : "")
+        + relSlash);
+      if (!norm0)
         throw new Error("sa-wasm: fsImportFiles path "
           + "escapes root: " + rel + "; nothing imported");
-      const size = typeof f.size === "number" ? f.size : null;
-      if (size !== null && size > maxFileBytes)
+      const norm = norm0.normalize("NFC");
+      const size = f.size;
+      if (size !== undefined && size !== null
+          && !(typeof size === "number"
+               && Number.isFinite(size) && size >= 0))
+        throw new Error("sa-wasm: fsImportFiles " + norm
+          + " has invalid size " + size
+          + "; nothing imported");
+      if (typeof size === "number" && size > maxFileBytes)
         throw new Error("sa-wasm: fsImportFiles " + norm
           + " is " + size + " bytes, over maxFileBytes "
           + maxFileBytes + "; nothing imported");
-      if (size !== null) total += size;
+      if (typeof size === "number") total += size;
       if (total > maxTotalBytes)
         throw new Error("sa-wasm: fsImportFiles batch "
           + "over maxTotalBytes " + maxTotalBytes
@@ -7425,10 +7452,13 @@ function saDefaultHost(ctx) {
       if (cur && cur.dir)
         throw new Error("sa-wasm: fsImportFiles target "
           + norm + " is a directory; nothing imported");
-      if (cur && options.overwrite !== true)
+      if (cur && options.overwrite !== true
+          && options.resume !== true)
         throw new Error("sa-wasm: fsImportFiles target "
           + norm + " already exists (pass "
-          + "{overwrite:true}); nothing imported");
+          + "{overwrite:true}, or {resume:true} to skip "
+          + "identical already-imported files); "
+          + "nothing imported");
       const parts = norm.split("/");
       for (let i = 1; i < parts.length; i++) {
         const parent = parts.slice(0, i).join("/");
@@ -7438,59 +7468,168 @@ function saDefaultHost(ctx) {
             + parent + " of " + norm + " is a file; "
             + "nothing imported");
       }
-      batch.push({ file: f, norm, existed: !!cur });
+      batch.push({ file: f, norm, existed: !!cur,
+        curBytes: cur && !cur.dir ? cur.bytes : null });
     }
-    const read = [];
-    let readTotal = 0;
-    for (const b of batch) {
-      const bytes = new Uint8Array(
-        await b.file.arrayBuffer());
-      if (bytes.length > maxFileBytes)
-        throw new Error("sa-wasm: fsImportFiles " + b.norm
-          + " read " + bytes.length + " bytes, over "
-          + "maxFileBytes " + maxFileBytes
-          + "; nothing imported");
-      readTotal += bytes.length;
-      if (readTotal > maxTotalBytes)
-        throw new Error("sa-wasm: fsImportFiles batch "
-          + "read over maxTotalBytes " + maxTotalBytes
-          + "; nothing imported");
-      read.push({ ...b, bytes });
+    // Cluster 46 (lion 99121 #1): an authorized-root
+    // target can exist externally without being in the
+    // overlay (added after preload, or excluded from
+    // it).  Preflight against the external scan before
+    // reading or writing: an external-added exact/folded
+    // target refuses the batch unless overwrite, and
+    // even then it is reported in externalConflicts --
+    // import overwrite never silently covers external
+    // content, because the later flush still conflicts
+    // (external-added / external-modified) unless the
+    // consumer flushes {force:true} explicitly.
+    const externalConflicts = [];
+    if (batch.some((b) => isAuthPath(b.norm))
+        && (authHandles.size || authRoots.length)
+        && typeof ctx.fsCheckExternal === "function") {
+      const check = await ctx.fsCheckExternal(
+        options.maxScanEntries !== undefined
+          ? { maxScanEntries: options.maxScanEntries }
+          : {});
+      const addedByFold = new Map();
+      for (const a of check.addedExternal || [])
+        addedByFold.set(fold(a.path), a);
+      const conflictByPath = new Map();
+      for (const c of (check.conflicts || [])
+          .concat(check.externalChanges || []))
+        conflictByPath.set(c.path, c);
+      for (const b of batch) {
+        if (!isAuthPath(b.norm)) continue;
+        const added = addedByFold.get(fold(b.norm));
+        if (added && !b.existed) {
+          if (options.overwrite !== true)
+            throw new Error("sa-wasm: fsImportFiles "
+              + "target " + b.norm + " already exists "
+              + "externally (" + added.path + ", "
+              + added.reason + "; pass {overwrite:true} "
+              + "to import over it, flush still conflicts "
+              + "unless {force:true}); nothing imported");
+          externalConflicts.push({ path: b.norm,
+            reason: added.reason,
+            externalPath: added.path });
+          b.existed = true;
+        }
+        const conf = conflictByPath.get(b.norm);
+        if (conf && conf.reason === "external-modified")
+          externalConflicts.push({ path: b.norm,
+            reason: conf.reason,
+            externalSize: conf.externalSize });
+      }
     }
+    // Cluster 46 (lion 99121 #2/#3): files are read and
+    // written serially, one at a time -- peak import
+    // memory is one file (plus its overlay copy), not
+    // the whole batch.  Caps are rechecked on the
+    // ACTUAL bytes read before that file is written, so
+    // a lying File.size cannot smuggle an over-cap file
+    // in; the offending file is not written.  A failure
+    // mid-batch (read error, actual-cap, quota) throws
+    // with error.imported / error.remaining /
+    // error.failed / error.createdDirs naming exactly
+    // what landed -- partial import is never dressed as
+    // atomic, and a simulated-FS quota failure leaves
+    // the target file unchanged (no truncated file
+    // visible).  Retry converges with {resume:true}:
+    // already-imported identical targets are skipped
+    // (reported in skipped), differing ones refuse.
     const imported = [];
     const overwritten = [];
-    for (const b of read) {
+    const skipped = [];
+    const createdDirs = [];
+    let readTotal = 0;
+    const fail = (b, idx, msg) => {
+      const err = new Error(msg + "; imported so far: "
+        + (imported.join(", ") || "none")
+        + "; retry with {resume:true} to converge");
+      err.imported = imported.slice();
+      err.remaining = batch.slice(idx)
+        .map((x) => x.norm);
+      err.failed = b.norm;
+      err.createdDirs = createdDirs.slice();
+      err.externalConflicts = externalConflicts.slice();
+      throw err;
+    };
+    for (let idx = 0; idx < batch.length; idx++) {
+      const b = batch[idx];
+      let bytes;
+      try {
+        bytes = new Uint8Array(await b.file.arrayBuffer());
+      } catch (e) {
+        fail(b, idx, "sa-wasm: fsImportFiles read failed "
+          + "at " + b.norm + ": "
+          + (e && e.message ? e.message : String(e)));
+      }
+      if (bytes.length > maxFileBytes)
+        fail(b, idx, "sa-wasm: fsImportFiles " + b.norm
+          + " read " + bytes.length + " bytes, over "
+          + "maxFileBytes " + maxFileBytes
+          + " (actual bytes, File.size not trusted); "
+          + "file not written");
+      readTotal += bytes.length;
+      if (readTotal > maxTotalBytes)
+        fail(b, idx, "sa-wasm: fsImportFiles batch read "
+          + "over maxTotalBytes " + maxTotalBytes
+          + " at " + b.norm + " (actual bytes); "
+          + "file not written");
+      if (b.existed && options.resume === true
+          && options.overwrite !== true) {
+        const same = b.curBytes
+          && b.curBytes.length === bytes.length
+          && b.curBytes.every((v, i) => v === bytes[i]);
+        if (same) { skipped.push(b.norm); continue; }
+        fail(b, idx, "sa-wasm: fsImportFiles resume "
+          + "target " + b.norm + " already exists with "
+          + "different content (pass {overwrite:true} "
+          + "to replace it); file not written");
+      }
       const parts = b.norm.split("/");
       for (let i = 1; i < parts.length; i++) {
         const parent = parts.slice(0, i).join("/");
-        if (!vfsGet(parent))
+        if (!vfsGet(parent)) {
           vfsSet(parent, new Uint8Array(0), true);
+          createdDirs.push(parent);
+        }
       }
-      const rc = vfsSet(b.norm, b.bytes, false);
-      if (rc !== 0) {
-        const err = new Error("sa-wasm: fsImportFiles "
-          + "write failed (code " + rc + ") at " + b.norm
+      const rc = vfsSet(b.norm, bytes, false);
+      if (rc !== 0)
+        fail(b, idx, "sa-wasm: fsImportFiles write "
+          + "failed (code " + rc + ") at " + b.norm
           + ": " + (ctx.lastError || "quota")
-          + "; imported so far: "
-          + (imported.join(", ") || "none"));
-        err.imported = imported.slice();
-        throw err;
-      }
+          + "; target unchanged");
       imported.push(b.norm);
       if (b.existed) overwritten.push(b.norm);
     }
-    return { imported, overwritten,
-      totalBytes: readTotal };
+    return { imported, overwritten, skipped,
+      externalConflicts, totalBytes: readTotal };
   };
+  // Cluster 46 (lion 99121 #5): export bytes are a copy
+  // (mutating them touches neither the overlay nor the
+  // Blob, which snapshots its parts); type is the
+  // caller's, else guessed from a small extension map
+  // and flagged typeGuessed so a wrong guess is never
+  // presented as stored metadata (no mime is stored).
+  const exportMime = { txt: "text/plain",
+    md: "text/markdown", json: "application/json",
+    html: "text/html", css: "text/css",
+    js: "text/javascript", mjs: "text/javascript",
+    png: "image/png", jpg: "image/jpeg",
+    jpeg: "image/jpeg", gif: "image/gif",
+    svg: "image/svg+xml", pdf: "application/pdf",
+    wasm: "application/wasm" };
   ctx.fsExportFile = (path, options = {}) => {
     if (!webMode())
       throw new Error("sa-wasm: fsExportFile() needs "
         + "web mode (browser localStorage or "
         + "{webHost:true})");
-    const norm = normPath(path);
-    if (!norm)
+    const norm0 = normPath(path);
+    if (!norm0)
       throw new Error("sa-wasm: fsExportFile path "
         + "escapes root: " + path);
+    const norm = norm0.normalize("NFC");
     const got = vfsGet(norm);
     if (!got)
       throw new Error("sa-wasm: fsExportFile no such "
@@ -7500,12 +7639,20 @@ function saDefaultHost(ctx) {
         + " is a directory");
     const name = options.name
       || norm.split("/").pop();
+    const ext = name.includes(".")
+      ? name.split(".").pop().toLowerCase() : "";
+    const guessed = !options.type
+      && Object.prototype.hasOwnProperty.call(
+        exportMime, ext);
     const type = options.type
-      || "application/octet-stream";
+      || (guessed ? exportMime[ext]
+                  : "application/octet-stream");
+    const bytes = got.bytes.slice();
     const out = { path: norm, name, type,
-      size: got.bytes.length, bytes: got.bytes };
+      typeGuessed: guessed,
+      size: bytes.length, bytes };
     if (typeof Blob !== "undefined")
-      out.blob = new Blob([got.bytes], { type });
+      out.blob = new Blob([bytes.slice()], { type });
     return out;
   };
   ctx.fsDownloadFile = (path, options = {}) => {
@@ -7520,33 +7667,83 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: fsDownloadFile needs a "
         + "browser document + URL.createObjectURL "
         + "(use fsExportFile for bytes/Blob elsewhere)");
+    // Cluster 46 (lion 99121 #6): the download name is a
+    // bare filename -- path separators and shell/hostile
+    // characters are stripped, never passed through;
+    // the object URL is revoked on a delay (immediate
+    // revoke can cancel the download in some browsers),
+    // and the anchor is removed even if click throws.
+    const rawName = String(exp.name).replace(/\\/g, "/");
+    let dlName = rawName.split("/").pop()
+      .replace(/[\u0000-\u001f\u007f\/:*?"<>|]/g, "_")
+      .trim();
+    if (!dlName || dlName === "." || dlName === "..")
+      dlName = "download";
     const url = urlApi.createObjectURL(exp.blob);
+    let anchor = null;
     try {
-      const a = doc.createElement("a");
-      a.href = url;
-      a.download = exp.name;
+      anchor = doc.createElement("a");
+      anchor.href = url;
+      anchor.download = dlName;
       if (doc.body && doc.body.appendChild)
-        doc.body.appendChild(a);
-      a.click();
-      if (a.remove) a.remove();
+        doc.body.appendChild(anchor);
+      anchor.click();
     } finally {
-      if (urlApi.revokeObjectURL)
-        urlApi.revokeObjectURL(url);
+      if (anchor && anchor.remove) {
+        try { anchor.remove(); } catch (e) {}
+      }
+      if (urlApi.revokeObjectURL) {
+        const delay = options.revokeDelayMs ?? 1000;
+        const timer = options.setTimeout
+          || (typeof setTimeout !== "undefined"
+              ? setTimeout : null);
+        if (timer && delay > 0) {
+          const t = timer(
+            () => urlApi.revokeObjectURL(url), delay);
+          if (t && t.unref) t.unref();
+        } else urlApi.revokeObjectURL(url);
+      }
     }
-    return { path: exp.path, name: exp.name,
+    return { path: exp.path, name: dlName,
       size: exp.size };
   };
+  // Cluster 46 (lion 99121 #7): drop import only claims
+  // file drags (a text/link dragover is not
+  // preventDefaulted), a drop event is imported once
+  // even through nested/double installs (stopPropagation
+  // plus a seen-event guard), non-file drops are counted
+  // ignored not errors, and uninstall really detaches.
+  const dropSeenEvents = new WeakSet();
   ctx.fsInstallDropImport = (target, options = {}) => {
     if (!target || !target.addEventListener)
       throw new Error("sa-wasm: fsInstallDropImport "
         + "needs an EventTarget (element/window)");
     const stats = { drops: 0, imported: 0, errors: 0,
-      lastError: null };
+      ignored: 0, lastError: null };
+    const hasFiles = (e) => {
+      const dt = e && e.dataTransfer;
+      if (!dt) return false;
+      if (dt.types
+          && typeof dt.types.includes === "function")
+        return dt.types.includes("Files");
+      if (dt.files && dt.files.length) return true;
+      if (dt.items && dt.items.length)
+        return Array.from(dt.items)
+          .some((it) => it && it.kind === "file");
+      return false;
+    };
     const onOver = (e) => {
+      if (!hasFiles(e)) return;
       if (e.preventDefault) e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
     };
     const onDrop = (e) => {
+      if (e && typeof e === "object") {
+        if (dropSeenEvents.has(e)) return;
+        dropSeenEvents.add(e);
+      }
+      if (e.stopPropagation) e.stopPropagation();
+      if (!hasFiles(e)) { stats.ignored++; return; }
       if (e.preventDefault) e.preventDefault();
       stats.drops++;
       const dt = e.dataTransfer;
