@@ -56358,9 +56358,7 @@ let blocklist_analyze_families ~extra_roots
               source piece span vs classifier chunk span
               for this entry, when it is family-aligned
               or its first non-whitespace byte lies in a
-              standalone piece group; the shared group
-              (segment87) is shadow only until its own
-              dual is zero-diff, earlier groups cut *)
+              standalone piece group *)
            let span_home =
              match fam_home with
              | Some f ->
@@ -56378,8 +56376,7 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false,
-                          g.pg_name <> "shared" )
+                          g.pg_ws_prefix, false, true )
                   | None -> None)
            in
            let span_source =
@@ -56470,10 +56467,12 @@ let blocklist_analyze_families ~extra_roots
               their own shadow dual (span_exact =
               span_covered, 1374 shapes / 43021 corpus
               incl. piece 100/4926, zero diff); the
-              segment87 shared group stays shadow only
-              ([piece_cut] false for it) until its dual
-              is zero-diff.  Entries with no home keep
-              the classifier span. *)
+              segment87 shared group cut after its own
+              shadow dual (corpus span_exact =
+              span_covered 60269 incl. shared piece
+              17248, zero diff; shapes occ 0).
+              Entries with no home keep the classifier
+              span. *)
            let (unit_lo, unit_hi) =
              match span_source with
              | `Source (is_family, piece_cut, lo, hi)
