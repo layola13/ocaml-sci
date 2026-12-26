@@ -32596,6 +32596,433 @@ let comma_break_body body =
     end
   end
 
+(* cmp-inline (js53 audit, A/B default off;
+   SA_JS_CMP_INLINE=1 enables): micro-cuts exhausted, the
+   remaining big structure is the dead-temp comparison
+   shape [x=lhs OP rhs|0;if(!x){...}] / [if(x)] (6,458
+   sites on the js52 connect, 3,705,529 B).  Inlining the
+   comparison into the if and dropping the temp assignment
+   is exact for every value: [if(x)] -> [if(lhs OP rhs)],
+   [if(!x)] with OP [==]/[!=] -> flipped operator, other
+   negated operators -> [if(!(lhs OP rhs))] (never the
+   arithmetic negation, which differs on NaN).  Only sites
+   whose temp has no later whole-word occurrence in the
+   enclosing function span are rewritten (6,395 of 6,458;
+   20 read-later and 43 outside any function span stay).
+   Simulated on the js52 connect: raw -43,837 B /
+   gzip9 -15,784 B / brotli11 -3,840 B, three口径-negative.
+   Rejected sims: exn-dispatch header absorption
+   (if($L1(c)){$p=0;break} -> if($L1(c))break +
+   switch($L1(c)?0:$p), raw -134,485 B but brotli11 +316),
+   $L1 alias brotli11 +1,115, C-const rename +1,829,
+   cmp-or0 drop alone brotli11 -92 but semantics unsafe
+   for temps used as values.  Safety: strings/comments
+   skipped verbatim; dynamic identifier surface, template
+   literal, or regex-shaped span aborts and returns body
+   unchanged; the temp must be a plain register name at a
+   statement boundary. *)
+let cmp_inline =
+  match Sys.getenv_opt "SA_JS_CMP_INLINE" with
+  | Some "1" -> true
+  | _ -> false
+
+let cmp_inline_body body =
+  if not cmp_inline then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_alpha c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || c = '_'
+      in
+      let abort = ref false in
+      (* skip a string/comment starting at [!i]; advance [!i]
+         past it.  Returns false on unterminated span. *)
+      let skip_span i =
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true
+        end
+        else if
+          c = '/' && !i + 1 < n && body.[!i + 1] = '/'
+        then begin
+          while !i < n && body.[!i] <> '\n' do
+            incr i
+          done
+        end
+        else if
+          c = '/' && !i + 1 < n && body.[!i + 1] = '*'
+        then begin
+          i := !i + 2;
+          let closed = ref false in
+          while (not !closed) && !i + 1 < n do
+            if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+              i := !i + 2;
+              closed := true
+            end
+            else incr i
+          done;
+          if not !closed then abort := true
+        end
+      in
+      (* function spans: (open_brace, close_brace) for every
+         [=>{] and [function(...){] in the body *)
+      let spans = ref [] in
+      let brace_match open_i =
+        let depth = ref 0 in
+        let i = ref open_i in
+        let prev_sig = ref '{' in
+        let result = ref (-1) in
+        while (not !abort) && !i < n && !result < 0 do
+          let c = body.[!i] in
+          if
+            c = '"' || c = '\''
+            || (c = '/' && !i + 1 < n
+                && (body.[!i + 1] = '/'
+                    || body.[!i + 1] = '*'))
+          then begin
+            skip_span i;
+            prev_sig := c
+          end
+          else if c = '/' then begin
+            if
+              not
+                (is_ident !prev_sig || !prev_sig = ')'
+                 || !prev_sig = ']')
+            then abort := true;
+            prev_sig := c;
+            incr i
+          end
+          else begin
+            if c = '{' then incr depth
+            else if c = '}' then begin
+              decr depth;
+              if !depth = 0 then result := !i
+            end;
+            if c <> ' ' && c <> '\n' && c <> '\t' then
+              prev_sig := c;
+            incr i
+          end
+        done;
+        !result
+      in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if
+          c = '"' || c = '\''
+          || (c = '/' && !i + 1 < n
+              && (body.[!i + 1] = '/' || body.[!i + 1] = '*'))
+        then begin
+          skip_span i;
+          prev_sig := c
+        end
+        else if
+          c = '=' && !i + 2 < n && body.[!i + 1] = '>'
+          && body.[!i + 2] = '{'
+        then begin
+          let close_i = brace_match (!i + 2) in
+          if close_i < 0 then abort := true
+          else spans := (!i + 2, close_i) :: !spans;
+          prev_sig := '{';
+          i := !i + 3
+        end
+        else if
+          c = 'f' && !i + 8 <= n
+          && String.sub body !i 8 = "function"
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          (* function [name] ( params ) { *)
+          let j = ref (!i + 8) in
+          while !j < n && body.[!j] = ' ' do
+            incr j
+          done;
+          while !j < n && is_ident body.[!j] do
+            incr j
+          done;
+          while !j < n && body.[!j] = ' ' do
+            incr j
+          done;
+          if !j < n && body.[!j] = '(' then begin
+            while !j < n && body.[!j] <> ')' do
+              incr j
+            done;
+            if
+              !j + 1 < n && body.[!j] = ')'
+              && body.[!j + 1] = '{'
+            then begin
+              let close_i = brace_match (!j + 1) in
+              if close_i < 0 then abort := true
+              else spans := (!j + 1, close_i) :: !spans
+            end
+          end;
+          prev_sig := 'n';
+          i := !i + 8
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort then body
+      else begin
+        let spans = Array.of_list !spans in
+        (* largest span containing [pos], if any *)
+        let enclosing pos =
+          let best = ref None in
+          Array.iter
+            (fun (o, cl) ->
+              if o <= pos && pos <= cl then
+                match !best with
+                | None -> best := Some (o, cl)
+                | Some (bo, bcl) ->
+                    if cl - o > bcl - bo then
+                      best := Some (o, cl))
+            spans;
+          !best
+        in
+        let occurs_after x from upto =
+          let lx = String.length x in
+          let rec go k =
+            if k + lx > upto then false
+            else if
+              String.sub body k lx = x
+              && (k = 0
+                  || (not (is_ident body.[k - 1]))
+                     && body.[k - 1] <> '.')
+              && (k + lx >= n
+                  || not (is_ident body.[k + lx]))
+            then true
+            else go (k + 1)
+          in
+          go from
+        in
+        (* try to parse [x=lhs OP rhs|0;if(!?x)] at [pos];
+           returns (replacement, span_end) *)
+        let parse pos =
+          let j = ref pos in
+          let ident () =
+            if !j < n && is_alpha body.[!j] then begin
+              let start = !j in
+              while !j < n && is_ident body.[!j] do
+                incr j
+              done;
+              Some (String.sub body start (!j - start))
+            end
+            else None
+          in
+          match ident () with
+          | None -> None
+          | Some x ->
+              if
+                !j + 1 >= n || body.[!j] <> '='
+                || body.[!j + 1] = '='
+                || body.[!j + 1] = '>'
+              then None
+              else begin
+                incr j;
+                match ident () with
+                | None -> None
+                | Some lhs ->
+                    let op =
+                      if !j + 1 < n then
+                        match
+                          String.sub body !j 2
+                        with
+                        | "==" | "!=" | "<=" | ">=" as o ->
+                            j := !j + 2;
+                            Some o
+                        | _ ->
+                            if
+                              body.[!j] = '<'
+                              || body.[!j] = '>'
+                            then begin
+                              let o =
+                                String.make 1 body.[!j]
+                              in
+                              incr j;
+                              Some o
+                            end
+                            else None
+                      else None
+                    in
+                    (match op with
+                     | None -> None
+                     | Some op ->
+                         let neg_rhs =
+                           if !j < n && body.[!j] = '-' then begin
+                             incr j;
+                             true
+                           end
+                           else false
+                         in
+                         let rhs =
+                           if
+                             !j < n
+                             && (is_alpha body.[!j]
+                                 || (body.[!j] >= '0'
+                                     && body.[!j] <= '9'))
+                           then begin
+                             let start = !j in
+                             while
+                               !j < n && is_ident body.[!j]
+                             do
+                               incr j
+                             done;
+                             Some
+                               ((if neg_rhs then "-" else "")
+                                ^ String.sub body start
+                                    (!j - start))
+                           end
+                           else None
+                         in
+                         (match rhs with
+                          | None -> None
+                          | Some rhs ->
+                              let tail = "|0;" in
+                              if
+                                !j + 3 > n
+                                || String.sub body !j 3 <> tail
+                              then None
+                              else begin
+                                j := !j + 3;
+                                while
+                                  !j < n
+                                  && (body.[!j] = '\n'
+                                      || body.[!j] = ' ')
+                                do
+                                  incr j
+                                done;
+                                if
+                                  !j + 3 > n
+                                  || String.sub body !j 3
+                                     <> "if("
+                                then None
+                                else begin
+                                  j := !j + 3;
+                                  let neg =
+                                    if
+                                      !j < n
+                                      && body.[!j] = '!'
+                                    then begin
+                                      incr j;
+                                      true
+                                    end
+                                    else false
+                                  in
+                                  match ident () with
+                                  | Some y
+                                    when y = x && !j < n
+                                         && body.[!j] = ')' ->
+                                      incr j;
+                                      let repl =
+                                        if not neg then
+                                          "if(" ^ lhs ^ op
+                                          ^ rhs ^ ")"
+                                        else if op = "==" then
+                                          "if(" ^ lhs ^ "!="
+                                          ^ rhs ^ ")"
+                                        else if op = "!=" then
+                                          "if(" ^ lhs ^ "=="
+                                          ^ rhs ^ ")"
+                                        else
+                                          "if(!(" ^ lhs ^ op
+                                          ^ rhs ^ "))"
+                                      in
+                                      Some (x, repl, !j)
+                                  | _ -> None
+                                end
+                              end))
+              end
+        in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          let parsed =
+            if
+              is_alpha c
+              && (!prev_sig = '\000' || !prev_sig = ';'
+                  || !prev_sig = '{' || !prev_sig = '}'
+                  || !prev_sig = ':')
+            then parse !i
+            else None
+          in
+          match parsed with
+          | Some (x, repl, span_end)
+            when (match enclosing !i with
+                  | None -> false
+                  | Some (_, cl) ->
+                      not (occurs_after x span_end cl)) ->
+              Buffer.add_string out repl;
+              i := span_end;
+              prev_sig := ')'
+          | _ ->
+              if
+                c = '"' || c = '\''
+                || (c = '/' && !i + 1 < n
+                    && (body.[!i + 1] = '/'
+                        || body.[!i + 1] = '*'))
+              then begin
+                let start = !i in
+                skip_span i;
+                Buffer.add_substring out body start
+                  (!i - start);
+                prev_sig := c
+              end
+              else if c = '/' then begin
+                if
+                  not
+                    (is_ident !prev_sig || !prev_sig = ')'
+                     || !prev_sig = ']')
+                then abort := true;
+                Buffer.add_char out c;
+                prev_sig := c;
+                incr i
+              end
+              else begin
+                Buffer.add_char out c;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+        done;
+        if !abort then body else Buffer.contents out
+      end
+    end
+  end
+
 let join_body body =
   let n = String.length body in
   let out = Buffer.create n in
@@ -39979,11 +40406,12 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    comma_break_body
-      (u8_load_body
+    cmp_inline_body
+      (comma_break_body
+         (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))
+               (alias_rename_body (Buffer.contents ctx.out))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
