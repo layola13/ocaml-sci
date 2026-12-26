@@ -7890,6 +7890,16 @@ function saDefaultHost(ctx) {
   // flushNow() rejects loud.  Async flush on pagehide is
   // best-effort (browser may kill the page first) --
   // disclosed, not a durability guarantee.
+  // Cluster 36: options.intervalMs adds a periodic flush
+  // (bounds loss on crash/kill to one interval; timer
+  // injectable via options.setInterval/clearInterval,
+  // unref'd when the host supports it so Node can exit);
+  // the returned handle gains dirty() -- a synchronous
+  // summary of unflushed authorized/OPFS overlay paths
+  // (dirty/created/pendingDeletes per scope, no IO) --
+  // and options.warnOnUnload installs a beforeunload
+  // guard that asks the browser to confirm leaving while
+  // dirty() is non-empty (clean state never warns).
   ctx.fsInstallAutoFlush = async (options = {}) => {
     const target = options.target || globalThis;
     const doc = options.document !== undefined
@@ -7898,8 +7908,42 @@ function saDefaultHost(ctx) {
         || !target.removeEventListener)
       throw new Error("sa-wasm: fsInstallAutoFlush needs " +
         "an EventTarget (options.target in non-browser)");
+    const intervalMs = options.intervalMs;
+    if (intervalMs !== undefined
+        && !(Number.isFinite(intervalMs) && intervalMs > 0))
+      throw new Error("sa-wasm: fsInstallAutoFlush " +
+        "intervalMs must be a positive finite number, got "
+        + intervalMs);
     const stats = { triggers: 0, flushes: 0, errors: 0,
-      lastError: null };
+      intervalTicks: 0, lastError: null };
+    const dirtySummary = () => {
+      const scope = () => ({ dirty: [], created: [],
+        pendingDeletes: [] });
+      const authorized = scope(), opfs = scope();
+      const bucket = (norm) => opfsPaths.has(norm)
+        ? opfs : authorized;
+      for (const [norm] of authHandles) {
+        const cur = authOverlay.get(norm);
+        const base = authBase.get(norm);
+        if (!cur || cur.deleted)
+          bucket(norm).pendingDeletes.push(norm);
+        else if (!cur.dir
+            && (!base || !bytesEqual(cur.bytes, base.bytes)))
+          bucket(norm).dirty.push(norm);
+      }
+      for (const [norm, ov] of authOverlay) {
+        if (ov.deleted || ov.dir || authHandles.has(norm)
+            || !underAuthRoot(norm)) continue;
+        const inOpfs = authRoots.some((r) => r.opfs
+          && (r.prefix === "" || norm === r.prefix
+              || norm.startsWith(r.prefix + "/")));
+        (inOpfs ? opfs : authorized).created.push(norm);
+      }
+      const n = (s) => s.dirty.length + s.created.length
+        + s.pendingDeletes.length;
+      return { authorized, opfs,
+        total: n(authorized) + n(opfs) };
+    };
     let inFlight = null;
     let queued = false;
     let installed = true;
@@ -7962,15 +8006,47 @@ function saDefaultHost(ctx) {
       if (!doc || doc.visibilityState === undefined
           || doc.visibilityState === "hidden") onEvent();
     };
+    const onBeforeUnload = (e) => {
+      if (!installed || !dirtySummary().total) return;
+      if (e && e.preventDefault) e.preventDefault();
+      if (e) e.returnValue = "";
+      return "";
+    };
     target.addEventListener("pagehide", onEvent);
     if (doc && doc.addEventListener)
       doc.addEventListener("visibilitychange", onVis);
+    if (options.warnOnUnload === true)
+      target.addEventListener("beforeunload",
+        onBeforeUnload);
+    let timer = null;
+    const clearTimer = options.clearInterval
+      || globalThis.clearInterval;
+    if (intervalMs !== undefined) {
+      const setTimer = options.setInterval
+        || globalThis.setInterval;
+      if (!setTimer)
+        throw new Error("sa-wasm: fsInstallAutoFlush " +
+          "intervalMs needs setInterval (options.setInterval)");
+      timer = setTimer(() => {
+        if (!installed) return;
+        stats.intervalTicks++;
+        onEvent();
+      }, intervalMs);
+      if (timer && timer.unref) timer.unref();
+    }
     return {
       flushNow,
+      dirty: dirtySummary,
       stats: () => ({ ...stats }),
       uninstall() {
         installed = false;
+        if (timer !== null && clearTimer)
+          clearTimer(timer);
+        timer = null;
         target.removeEventListener("pagehide", onEvent);
+        if (options.warnOnUnload === true)
+          target.removeEventListener("beforeunload",
+            onBeforeUnload);
         if (doc && doc.removeEventListener)
           doc.removeEventListener("visibilitychange", onVis);
       },

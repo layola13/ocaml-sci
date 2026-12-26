@@ -301,6 +301,21 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   面在懒 chunk；实测同 e2e 形主 glue 24729→**25042B**、
   chunk 22430→25349B；Chrome 159 真 OPFS 预载→
   main=42→派发 pagehide→写回 hello-web、triggers=1。
+- **定时 flush + dirty 摘要 + 关页警告（cluster 36）**：
+  `fsInstallAutoFlush` 增 `intervalMs` 定时 flush（崩溃/
+  杀页损失界定在一个间隔内；timer 可注入
+  `options.setInterval/clearInterval`，宿主支持时 unref
+  不阻 Node 退出，非法值响亮 throw，uninstall 清 timer，
+  `stats().intervalTicks` 计数，定时触发同计 triggers）；
+  返回句柄增 `dirty()` 同步摘要（授权/OPFS 两作用域
+  dirty/created/pendingDeletes 路径表 + total，无 IO，
+  与 flush 同 dirty 判定）；`warnOnUnload:true` 装
+  `beforeunload` 守卫，dirty 非空才 preventDefault 请
+  浏览器确认离开，干净永不警告。实测同 e2e 形主 glue
+  **25042B 不变**、chunk 25349→**27883B**；Chrome 159
+  真机 intervalMs=200 定时写回 hello-web、dirty
+  total 1→0、beforeunload dirty 时 prevented=1 干净
+  prevented2=0、lsKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
