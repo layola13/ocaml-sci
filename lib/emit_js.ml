@@ -31520,6 +31520,37 @@ let rt_tbig =
   | Some "1" -> true
   | _ -> false
 
+(* Runtime [__i64] rename (js67 audit, A/B default off;
+   SA_JS_RT_I64=1 enables): [__i64] is runtime-internal --
+   every one of its 179 code-region sites on the js66
+   connect (3,600,852 B) is in the retained runtime, the
+   body emitter only ever emits [__i64bits], never [__i64]
+   -- so the strip lexer can rename the definition and all
+   call sites to [$I] with no alias definition cost.
+   Text sim on js66 connect: raw -537 / gzip9 -24 /
+   brotli11 -13, three口径-negative (js65 sim was
+   brotli11 +123; the js66 bigint-alias flip moved the
+   marginal).  Rejected in same audit: fixed-offset ext4
+   (generic $L/$S offsets >1024, 4,975 sites) raw-positive
+   at every range/threshold (3-digit index + ~87 B helper
+   definition outweighs ~2 B/site: S-only sites>=25 sim
+   raw +260 / gzip9 -389 / brotli11 -366), [__dv]->[$V]
+   gzip9 +15 / brotli11 +621, [__bigret]/[__sdiv64]
+   renames brotli11-positive, and opt-in marginals
+   (tbig/indexed/rt-false/rt-undef/rt-math/rt-process)
+   all gzip- or brotli-positive on the js66 baseline.
+   Safety: lexer word branch only (strings/regex/comments
+   verbatim, never after [.] or an object key), [$I]
+   body-token collision guard via [allow_alias] as for
+   [$N], and the rename disables itself if the retained
+   runtime already contains [$I] or a dynamic-identifier
+   surface ([eval(]/[new Function]/[globalThis[) that
+   could look [__i64] up by name. *)
+let rt_i64 =
+  match Sys.getenv_opt "SA_JS_RT_I64" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Exact-shape [function $L<k>(ptr){return EXPR;}] ->
    [const $L<k>=ptr=>EXPR;] on stripped runtime text
    (see [rt_larrow] above); any guard hit returns the
@@ -31692,6 +31723,23 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
   let alias_math = ref 0 in
   let alias_process = ref 0 in
   let alias_tbig = ref 0 in
+  (* [__i64] -> [$I] rename (see [rt_i64] above): off if
+     [$I] already occurs in the retained runtime or a
+     dynamic-identifier surface could look the name up. *)
+  let i64_rename_ok =
+    let contains sub =
+      let ls = String.length sub in
+      let rec match_at i j =
+        j >= ls || (s.[i + j] = sub.[j] && match_at i (j + 1))
+      in
+      let rec go i = i + ls <= n && (match_at i 0 || go (i + 1)) in
+      go 0
+    in
+    rt_i64 && allow_alias "$I"
+    && not
+         (contains "$I" || contains "eval("
+          || contains "new Function" || contains "globalThis[")
+  in
   let note_ws strength =
     if runtime_ws && Buffer.length out > 0 then
       pending := max !pending strength
@@ -31919,6 +31967,7 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
           incr alias_process;
           Some "$P"
         end
+        else if word = "__i64" && i64_rename_ok then Some "$I"
         else if word = "true" && rt_true then Some "!0"
         else if word = "false" && rt_false then Some "!1"
         else if
