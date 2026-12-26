@@ -22627,7 +22627,7 @@ let test_exn_check () =
     prog
       ("@check_ret(bounce: i64) -> i64:\nL_ENTRY:\n    flag = load bounce+24 as i64\n    br flag -> L_EXN, L_OK\nL_EXN:\n    return 1\nL_OK:\n    return 0\n"
        ^ "@check_jmp(bounce: i64) -> i64:\nL_ENTRY:\n    flag = load bounce+24 as i64\n    br flag -> L_EXN, L_OK\nL_EXN:\n    jmp L_HANDLER\nL_OK:\n    return 0\nL_HANDLER:\n    return 2\n"
-       ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    buf = alloc 256\n    store buf+24, 0 as i64\n    r = call @check_ret(buf)\n    store buf+24, 7 as i64\n    r2 = call @check_ret(buf)\n    r3 = call @check_jmp(buf)\n    store buf+24, 0 as i64\n    r4 = call @check_jmp(buf)\n    ok1 = eq r, 0\n    ok2 = eq r2, 1\n    ok3 = eq r3, 2\n    ok4 = eq r4, -4611686018427387904\n    ok = and ok1, ok2\n    ok = and ok, ok3\n    ok = and ok, ok4\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    return 1\n")
+       ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    buf = alloc 256\n    store buf+24, 0 as i64\n    r = call @check_ret(buf)\n    store buf+24, 7 as i64\n    r2 = call @check_ret(buf)\n    r3 = call @check_jmp(buf)\n    store buf+24, 0 as i64\n    r4 = call @check_jmp(buf)\n    ok1 = eq r, 0\n    ok2 = eq r2, 1\n    ok3 = eq r3, 2\n    ok4 = eq r4, 0\n    ok = and ok1, ok2\n    ok = and ok, ok3\n    ok = and ok, ok4\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    return 1\n")
   in
   expect_run "exn-check interp" src 0 "ok\n";
   (try
