@@ -228855,6 +228855,183 @@ L_ENTRY:
        && Util.contains line "\"fine_anchored82\":"
        && Util.contains line "\"fam_new_anchored\":"
      in
+     with_report = without && reported);
+  (* blocklist84 (98591): source-side family reference
+     table; family-aligned entries read their verdict
+     reference list from the declaration, guarded by a
+     per-entry superset check with counted fallback *)
+  check "blocklist84 ref_table_covers_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text blocks families
+     in
+     a.Emit_c.bla_ref_covered > 0
+     && a.Emit_c.bla_ref_covered
+        = a.Emit_c.bla_family.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_named > 0
+     && a.Emit_c.bla_ref_unnamed > 0
+     && a.Emit_c.bla_ref_named + a.Emit_c.bla_ref_unnamed
+        = a.Emit_c.bla_ref_covered
+     && a.Emit_c.bla_ref_from_family
+        = a.Emit_c.bla_ref_covered
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_group_mismatch = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_ref_examples = []);
+  check "blocklist84 ref_table_declared_complete"
+    (let decls =
+       [ Emit_c.need_registry_decl; Emit_c.need_frame_decl;
+         Emit_c.need_stage_decl; Emit_c.need_out_decl;
+         Emit_c.need_checked_decl; Emit_c.need_fast_decl ]
+     in
+     List.length decls = 6
+     && List.fold_left
+          (fun acc d ->
+             acc + List.length d.Emit_c.fam_droppable_names)
+          0 decls
+        = 132
+     && List.for_all
+          (fun d ->
+             List.length d.Emit_c.fam_refs
+             = List.length d.Emit_c.fam_droppable_names
+             && List.for_all
+                  (fun nm ->
+                     List.mem_assoc nm d.Emit_c.fam_refs)
+                  d.Emit_c.fam_droppable_names
+             && List.for_all
+                  (fun (nm, _) ->
+                     List.mem nm d.Emit_c.fam_droppable_names)
+                  d.Emit_c.fam_refs)
+          decls);
+  check "blocklist84 ref_synthetic_stale_fallback"
+    (let text =
+       "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze refs =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "need_synth";
+               fam_droppable_names = [ "sa_foo" ];
+               fam_root_names = []; fam_unnamed_root = true;
+               fam_refs = [ ("sa_foo", refs) ];
+               fam_unnamed_refs = [] };
+           fs_start = 0; fs_stop = len }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let stale = analyze [ "SA_UNUSED"; "sa_foo" ] in
+     let fresh = analyze [ "SA_UNUSED"; "sa_foo"; "sa_bar" ] in
+     stale.Emit_c.bla_ref_covered = 1
+     && stale.Emit_c.bla_ref_fallback = 1
+     && stale.Emit_c.bla_ref_from_family = 0
+     && stale.Emit_c.bla_ref_group_missing = 1
+     && fresh.Emit_c.bla_ref_covered = 1
+     && fresh.Emit_c.bla_ref_fallback = 0
+     && fresh.Emit_c.bla_ref_from_family = 1
+     && fresh.Emit_c.bla_ref_group_missing = 0
+     && fresh.Emit_c.bla_ref_group_extra = 0);
+  check "blocklist84 ref_verdict_eq_text_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json "\"ref_covered\":"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_closure_missing\":0"
+     && Util.contains dr.Emit_c.dr_json "\"ref_fallback\":0");
+  check "blocklist84 ref_edges_accounting"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text blocks families
+     in
+     a.Emit_c.bla_ref_edges_source > 0
+     && a.Emit_c.bla_ref_edges_text_sa > 0
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_ref_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries);
+  check "blocklist84 escapes_independent_ref"
+    (let m = shrink76_load shrink77_pool_src in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist84 report_ref_fields_byte_eq"
+    (let m = shrink76_load shrink76_hello in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist84_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"ref_covered\":"
+       && Util.contains line "\"ref_from_family\":"
+       && Util.contains line "\"ref_group_missing\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
      with_report = without && reported)
 
 let () =
