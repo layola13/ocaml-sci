@@ -6502,7 +6502,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsRevokeAuthorized"; "fsClearAuthorized";
         "fsOpfsLoad"; "fsOpfsFlush"; "fsStorageEstimate";
         "fsInstallAutoFlush"; "fsCheckExternal";
-        "fsReloadExternal"; "\000seed"]
+        "fsReloadExternal"; "fsInstallCrossTab"; "\000seed"]
      else [])
     @ (if need_http then ["httpSendAsync"; "prefetchHttp"] else [])
     @ (if need_ws then ["websocketSent"] else [])
@@ -6550,6 +6550,7 @@ let glue_filter_default_host (extern_names : string list)
                  || starts "    fsOpfs" line
                  || starts "    fsStorage" line
                  || starts "    fsInstallAutoFlush" line
+                 || starts "    fsInstallCrossTab" line
                  || starts "    fsCheckExternal" line
                  || starts "    fsReloadExternal" line
                  || starts "    fsOverlayFiles" line
@@ -6582,7 +6583,7 @@ let glue_filter_default_host (extern_names : string list)
      "fsClearAuthorized"; "fsOpfsLoad"; "fsOpfsFlush";
      "fsStorageEstimate"; "fsInstallAutoFlush";
      "authExternalScan"; "fsCheckExternal";
-     "fsReloadExternal"] in
+     "fsReloadExternal"; "fsInstallCrossTab"] in
   let lines, auth_chunk =
     if not need_auth then (lines, None)
     else begin
@@ -6626,7 +6627,7 @@ let glue_filter_default_host (extern_names : string list)
          "        \"fsClearAuthorized\", \"fsOpfsLoad\",";
          "        \"fsOpfsFlush\", \"fsStorageEstimate\",";
          "        \"fsInstallAutoFlush\", \"fsCheckExternal\",";
-         "        \"fsReloadExternal\"];";
+         "        \"fsReloadExternal\", \"fsInstallCrossTab\"];";
          "      const prev = {};";
          "      for (const n of faces) prev[n] = ctx[n];";
          "      try {";
@@ -6653,7 +6654,8 @@ let glue_filter_default_host (extern_names : string list)
              "fsRevokeAuthorized"; "fsClearAuthorized";
              "fsOpfsLoad"; "fsOpfsFlush";
              "fsStorageEstimate"; "fsInstallAutoFlush";
-             "fsCheckExternal"; "fsReloadExternal"] in
+             "fsCheckExternal"; "fsReloadExternal";
+             "fsInstallCrossTab"] in
       let chunk_lines = ref [] in
       let stub_done = ref false in
       let rec extract in_host cur_auth acc = function
@@ -9262,6 +9264,185 @@ function saDefaultHost(ctx) {
       },
     };
   };
+  // Cluster 44: cross-tab coordination (web-first).  Two
+  // tabs on the same authorized dir / OPFS root each hold
+  // a private overlay; without coordination tab B only
+  // learns of tab A's flush as a surprise conflict.
+  // fsInstallCrossTab joins a BroadcastChannel
+  // (options.channel instance/name, options.channelName,
+  // default "sa-wasm-fs"; missing BroadcastChannel is a
+  // loud throw, inject options.channel/BroadcastChannel
+  // in non-browser hosts).  flushExclusive() flushes
+  // authorized+OPFS scopes under a Web Lock
+  // (options.locks / navigator.locks, lockName default
+  // "sa-wasm-fs-flush") so concurrent tabs serialize
+  // instead of racing writes, then announces each
+  // flushed scope {type,id,scope,paths} on the channel;
+  // announce(scope,result|paths) posts manually for
+  // flushes done outside flushExclusive.  Receivers
+  // ignore their own id and foreign/malformed messages,
+  // run fsCheckExternal (unless autoCheck:false) and
+  // hand (message, check) to options.onExternal -- the
+  // consumer then decides fsReloadExternal (dirty-safe)
+  // vs keeping local edits; nothing is auto-reloaded or
+  // overwritten here.  No Web Locks: requireLock:true
+  // throws loud, otherwise flushExclusive runs unlocked
+  // and stats().unlockedFlushes counts it (disclosed,
+  // never silently claimed exclusive).  Receiver errors
+  // go to options.onError / stats, never crash the tab.
+  ctx.fsInstallCrossTab = async (options = {}) => {
+    if (options.onExternal !== undefined
+        && typeof options.onExternal !== "function")
+      throw new Error("sa-wasm: fsInstallCrossTab " +
+        "onExternal must be a function");
+    const id = options.id !== undefined
+      ? String(options.id)
+      : "tab-" + Date.now().toString(36) + "-"
+        + Math.random().toString(36).slice(2, 10);
+    let channel = null, ownChannel = false;
+    if (options.channel && typeof options.channel === "object")
+      channel = options.channel;
+    else {
+      const name = typeof options.channel === "string"
+        ? options.channel
+        : (options.channelName || "sa-wasm-fs");
+      const BC = options.BroadcastChannel !== undefined
+        ? options.BroadcastChannel
+        : globalThis.BroadcastChannel;
+      if (!BC)
+        throw new Error("sa-wasm: fsInstallCrossTab needs " +
+          "BroadcastChannel (inject options.channel or " +
+          "options.BroadcastChannel)");
+      channel = new BC(name);
+      ownChannel = true;
+    }
+    if (!channel || !channel.postMessage
+        || (!channel.addEventListener
+            && !("onmessage" in channel)))
+      throw new Error("sa-wasm: fsInstallCrossTab channel " +
+        "needs postMessage + addEventListener/onmessage");
+    const locks = options.locks !== undefined
+      ? options.locks
+      : (globalThis.navigator && navigator.locks);
+    const lockName = options.lockName || "sa-wasm-fs-flush";
+    const stats = { sent: 0, received: 0, ignored: 0,
+      checks: 0, errors: 0, lockedFlushes: 0,
+      unlockedFlushes: 0, lastError: null };
+    let installed = true;
+    const pathsOf = (result) => {
+      // fsFlushAuthorized/fsOpfsFlush return an array of
+      // {path,size,created?} entries carrying created /
+      // deleted / createdDirs / deletedDirs / resurrected
+      // path lists as properties; a plain string array
+      // (manual announce) is taken as-is.
+      if (!result || typeof result !== "object") return [];
+      const out = [];
+      if (Array.isArray(result))
+        for (const e of result)
+          out.push(typeof e === "string" ? e : e && e.path);
+      for (const k of ["flushed", "created", "deleted",
+          "createdDirs", "deletedDirs", "resurrected"])
+        if (Array.isArray(result[k])) out.push(...result[k]);
+      return [...new Set(out.filter(
+        (x) => typeof x === "string"))];
+    };
+    const announce = (scope, result) => {
+      const msg = { type: "sa-wasm-fs-flushed", id,
+        scope: scope || "authorized",
+        paths: pathsOf(result), at: Date.now() };
+      channel.postMessage(msg);
+      stats.sent++;
+      return msg;
+    };
+    const onMessage = async (e) => {
+      if (!installed) return;
+      const msg = e && e.data !== undefined ? e.data : e;
+      if (!msg || msg.type !== "sa-wasm-fs-flushed"
+          || msg.id === id) { stats.ignored++; return; }
+      stats.received++;
+      try {
+        let check = null;
+        if (options.autoCheck !== false
+            && ctx.fsCheckExternal) {
+          check = await ctx.fsCheckExternal(
+            msg.scope === "opfs" ? { opfsOnly: true } : {});
+          stats.checks++;
+        }
+        if (options.onExternal)
+          await options.onExternal(msg, check);
+      } catch (err) {
+        stats.errors++;
+        stats.lastError = String(err && err.message
+          ? err.message : err);
+        ctx.lastError = stats.lastError;
+        if (options.onError) options.onError(err);
+        else if (globalThis.console)
+          console.error(stats.lastError);
+      }
+    };
+    if (channel.unref) channel.unref();
+    if (channel.addEventListener)
+      channel.addEventListener("message", onMessage);
+    else channel.onmessage = onMessage;
+    const flushExclusive = async (fopts = {}) => {
+      const run = async () => {
+        // OPFS first: the authorized flush otherwise
+        // writes OPFS handles too (its scope is
+        // everything), leaving the OPFS pass empty and
+        // mislabeling paths.  Partitioned this way each
+        // announce carries its own scope's paths; empty
+        // scopes announce nothing.
+        const results = {};
+        if (fopts.opfs !== false && opfsLoaded) {
+          results.opfs = await ctx.fsOpfsFlush(
+            { force: fopts.force === true,
+              confirmDeletes: fopts.confirmDeletes === true });
+          if (pathsOf(results.opfs).length)
+            announce("opfs", results.opfs);
+        }
+        if (fopts.authorized !== false
+            && (authHandles.size || authRoots.length)) {
+          results.authorized = await ctx.fsFlushAuthorized(
+            { force: fopts.force === true,
+              confirmDeletes: fopts.confirmDeletes === true });
+          if (pathsOf(results.authorized).length)
+            announce("authorized", results.authorized);
+        }
+        return results;
+      };
+      try {
+        if (locks && locks.request) {
+          stats.lockedFlushes++;
+          return await locks.request(lockName, run);
+        }
+        if (options.requireLock === true
+            || fopts.requireLock === true)
+          throw new Error("sa-wasm: fsInstallCrossTab " +
+            "requireLock but Web Locks unavailable " +
+            "(inject options.locks)");
+        stats.unlockedFlushes++;
+        return await run();
+      } catch (err) {
+        stats.errors++;
+        stats.lastError = String(err && err.message
+          ? err.message : err);
+        ctx.lastError = stats.lastError;
+        throw err;
+      }
+    };
+    return {
+      id, announce, flushExclusive,
+      stats: () => ({ ...stats }),
+      uninstall() {
+        installed = false;
+        if (channel.removeEventListener)
+          channel.removeEventListener("message", onMessage);
+        else if (channel.onmessage === onMessage)
+          channel.onmessage = null;
+        if (ownChannel && channel.close) channel.close();
+      },
+    };
+  };
   const fsErr = (e) => {
     ctx.lastError = String(e && e.message ? e.message : e);
     const code = e && e.code;
@@ -10952,6 +11133,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsInstallAutoFlush(options) { if (!ctx.fsInstallAutoFlush) throw new Error("sa-wasm: fsInstallAutoFlush needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallAutoFlush(options); },
     fsCheckExternal(options) { if (!ctx.fsCheckExternal) throw new Error("sa-wasm: fsCheckExternal needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCheckExternal(options); },
     fsReloadExternal(options) { if (!ctx.fsReloadExternal) throw new Error("sa-wasm: fsReloadExternal needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReloadExternal(options); },
+    fsInstallCrossTab(options) { if (!ctx.fsInstallCrossTab) throw new Error("sa-wasm: fsInstallCrossTab needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallCrossTab(options); },
     websocketSent() { return ctx.websocketSent || []; },
     exitCode() { return ctx.exitCode ?? null; },
     memoryPages() {
