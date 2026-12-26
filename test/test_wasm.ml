@@ -632,5 +632,38 @@ let () =
      ^ "console.log(r.toString()+','+(p1===p2)+','"
      ^ "+(closureTargets.addcap>=0))")
     "42,true,true";
+  (* cluster 6: carried_sig narrowing *)
+  check_run "call_indirect carried_sig narrows ambiguity"
+    ("@export a(x: i64) -> i64:\nL_ENTRY:\n    r = add x, 1\n    return r\n"
+     ^ "@export b(x: f64) -> f64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    c = alloc 16\n"
+     ^ "    store c+0, 0 as i64\n    store c+8, 0 as i64\n"
+     ^ "    v = call_indirect c(41) : (i64) -> i64\n    return v\n")
+    "console.log(e.main().toString())" "42";
+  check_run "call_indirect carried_sig fallible narrows"
+    ("@export a(x: i64) -> i64!:\nL_ENTRY:\n    r = add x, 1\n    return r\n"
+     ^ "@export b(x: f64) -> f64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    c = alloc 16\n"
+     ^ "    store c+0, 0 as i64\n    store c+8, 0 as i64\n"
+     ^ "    v = call_indirect c(41) : (i64) -> i64!\n    return v\n")
+    "console.log(e.main().toString())" "42";
+  check_err "call_indirect carried_sig mismatch loud"
+    ("@export a(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main(p: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = call_indirect p(&p) : (i32) -> i32\n    return v\n");
+  check_err "call_indirect carried_sig arity mismatch loud"
+    ("@export a(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main(p: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    v = call_indirect p(&p) : (i64, i64) -> i64\n"
+     ^ "    return v\n");
+  check_run "stack_alloc exit restore reuses region"
+    ("@export f() -> i64:\nL_ENTRY:\n    p = stack_alloc 4096\n"
+     ^ "    store p+0, 42 as i64\n    v = load p+0 as i64\n"
+     ^ "    return v\n")
+    ("const h0=e.sa_heap_ptr.value;const a=e.f();"
+     ^ "const h1=e.sa_heap_ptr.value;const b=e.f();"
+     ^ "console.log(a+','+b+','+(h0===h1)+','"
+     ^ "+(e.sa_heap_ptr.value===h0))")
+    "42,42,true,true";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

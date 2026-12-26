@@ -79,7 +79,17 @@
      and stack/arena alloc still bump -- debt disclosed).
    - Memory: maximum 16384 pages (1 GiB) declared and
      instantiation-verified; grow past it traps via the
-     existing grow-failure nail. *)
+     existing grow-failure nail.
+   Cluster 6 (xiaohuoche, 2026-12-26): carried_sig narrowing
+   for call_indirect ([call_indirect p(&p) : (ptr) -> i64],
+   fallible [-> i64!]) -- the carried key must match a
+   same-arity candidate when candidates exist, mismatch or
+   arity drift is loud; without it the unique-type inference
+   and ambiguity error stand.  Stack-exit restore, narrow
+   safe form: a function bump-allocating only via stack_alloc
+   (no heap/arena Alloc, no call) checkpoints the heap
+   pointer on entry and rewinds on return; wider shapes stay
+   bump-only (release no-op debt disclosed). *)
 
 open Syntax
 
@@ -193,7 +203,8 @@ let store_op = function
 let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     (index_of : (string, int) Hashtbl.t)
     (const_addr : (string, int) Hashtbl.t)
-    (indirect : bool -> int -> int * wty list * wty list * bool)
+    (indirect : bool -> int -> string option ->
+                int * wty list * wty list * bool)
     (table_size : int) (sg : func_sig) : Buffer.t =
   let body = Buffer.create 256 in
   let locals : (string, int * wty) Hashtbl.t = Hashtbl.create 32 in
@@ -336,8 +347,34 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
   in
   let saw_return = ref false in
   let b_ c = Buffer.add_char body (Char.chr c) in
+  (* Stack-exit restore, narrow safe form (cluster 6): when a
+     function bump-allocates only via stack_alloc -- no heap/
+     arena Alloc and no call whose callee allocations could
+     escape -- checkpoint the heap pointer on entry and rewind
+     it on return, so repeated calls reuse the same region
+     instead of growing pages.  Wider shapes stay bump-only
+     (release no-op debt disclosed): rewinding past a heap
+     object that escaped would corrupt it. *)
+  let stack_restore =
+    let has_stack = ref false and unsafe = ref false in
+    for i = sg.entry to stop - 1 do
+      match m.insts.(i).body with
+      | Alloc { stack = true; _ } -> has_stack := true
+      | Alloc _ | Call _ | Call_indirect _ -> unsafe := true
+      | _ -> ()
+    done;
+    !has_stack && not !unsafe in
+  let stack_ckpt =
+    if stack_restore then Some (declare "$stack_ckpt" I32) else None in
+  let emit_stack_restore () =
+    match stack_ckpt with
+    | Some ck -> b_ 0x20; uleb body ck; b_ 0x24; uleb body 0
+    | None -> () in
   (* clear exn flag on entry; panic sets it before trapping *)
   b_ 0x41; sleb64 body 0L; b_ 0x24; uleb body 1;
+  (match stack_ckpt with
+   | Some ck -> b_ 0x23; uleb body 0; b_ 0x21; uleb body ck
+   | None -> ());
   b_ 0x03; b_ 0x40;
   for _ = 1 to nblocks do b_ 0x02; b_ 0x40 done;
   b_ 0x20; uleb body pc; b_ 0x0e;
@@ -444,14 +481,15 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
               | None, ty when ty <> Sa_types.Void -> Buffer.add_char body '\x1a'
               | None, _ -> ())
          | _ -> err ("call to undefined function " ^ func ^ " in wasm backend"))
-    | Call_indirect { dst; fn; args; carried_sig = _ } ->
+    | Call_indirect { dst; fn; args; carried_sig } ->
         (* Closure object {code_index, ncaptures, captures...}:
            args first, then checked code_index, call_indirect.
-           Signature inferred uniquely from same-arity defined/
-           extern functions (see emit_wasm_stage); ambiguity
-           fails loudly at emit time. *)
+           Signature narrowed by carried_sig when present
+           (cluster 6), else inferred uniquely from same-arity
+           defined/extern functions (see emit_wasm_stage);
+           ambiguity without a carried sig fails loudly. *)
         let (type_idx, param_wtys, result_wtys, fallible) =
-          indirect (dst <> None) (List.length args) in
+          indirect (dst <> None) (List.length args) carried_sig in
         List.iter2 (fun arg w -> emit_value w arg.aval) args param_wtys;
         let code = declare "$closure_code" I64 in
         emit_checked_base fn;
@@ -489,6 +527,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                      ^ sg.fname))
     | Return v ->
         saw_return := true; terminated := true;
+        emit_stack_restore ();
         if sg.return_fallible then begin
           Buffer.add_char body '\x42'; sleb64 body 0L;
           (match v, sg.return_ty with
@@ -555,6 +594,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         saw_return := true; terminated := true;
         if not sg.return_fallible then
           err ("early_return in non-fallible " ^ sg.fname);
+        emit_stack_restore ();
         b_ 0x42; sleb64 body 1L;
         if sg.return_ty <> Sa_types.Void then begin
           let w = wty_of_prim_exn sg.fname sg.return_ty in
@@ -1601,46 +1641,119 @@ let emit_wasm_stage (stage : int) (m0 : module_) : string =
   in
   let import_type_idxs = List.map type_index externs in
   let func_type_idxs = List.map type_index defined in
-  (* call_indirect signature inference: unique wasm type among
-     same-arity extern/defined functions; ambiguity is loud. *)
+  (* call_indirect signature resolution (cluster 6): a carried
+     signature narrows first -- syntax after the call parens,
+     e.g. [call_indirect p(&p) : (ptr) -> i64], fallible with a
+     trailing [!] on the result ([-> i64!]), void result allowed,
+     [fn(...)] wrapper and [name: ty] params accepted.  The
+     carried key must match a same-arity extern/defined
+     candidate when candidates exist (a mismatch is loud, never
+     a silent reinterpretation); with no candidate the carried
+     type stands alone (host-supplied closure target).  Without
+     a carried sig, the unique same-arity wasm type is inferred
+     and ambiguity stays loud. *)
   let sig_wasm_key sg =
     (List.map (fun p -> wty_of_prim_exn sg.fname p.pty) sg.params,
      (if sg.return_fallible then [ I64 ] else [])
      @ (if sg.return_ty = Sa_types.Void then []
         else [ wty_of_prim_exn sg.fname sg.return_ty ]))
   in
-  let indirect _has_dst nargs =
+  let parse_carried s =
+    let trim = String.trim in
+    let strip_prefix pfx s =
+      let n = String.length pfx in
+      if String.length s >= n && String.sub s 0 n = pfx
+      then trim (String.sub s n (String.length s - n)) else s in
+    let s = strip_prefix ":" (trim s) in
+    let s = strip_prefix "fn" s in
+    let (params_text, result_text) =
+      let rec find_arrow i =
+        if i + 1 >= String.length s then None
+        else if s.[i] = '-' && s.[i + 1] = '>' then Some i
+        else find_arrow (i + 1) in
+      match find_arrow 0 with
+      | Some i ->
+          (trim (String.sub s 0 i),
+           trim (String.sub s (i + 2) (String.length s - i - 2)))
+      | None -> err ("call_indirect carried_sig lacks '->': " ^ s) in
+    let params_text =
+      let t = params_text in
+      if String.length t >= 2 && t.[0] = '('
+         && t.[String.length t - 1] = ')'
+      then trim (String.sub t 1 (String.length t - 2)) else t in
+    let wty_of_name tok =
+      let tok = trim tok in
+      let tok =
+        match String.rindex_opt tok ':' with
+        | Some i -> trim (String.sub tok (i + 1)
+                            (String.length tok - i - 1))
+        | None -> tok in
+      let tok =
+        if tok <> "" && (tok.[0] = '&' || tok.[0] = '^'
+                         || tok.[0] = '*')
+        then "ptr" else tok in
+      match Sa_types.parse_nominal_type tok with
+      | Ok (ty, _) -> wty_of_prim_exn "call_indirect carried_sig" ty
+      | Error _ -> err ("call_indirect carried_sig bad type: " ^ tok) in
+    let params =
+      if params_text = "" then []
+      else List.map wty_of_name
+             (String.split_on_char ',' params_text) in
+    let (fallible, result_text) =
+      let n = String.length result_text in
+      if n > 0 && result_text.[n - 1] = '!'
+      then (true, trim (String.sub result_text 0 (n - 1)))
+      else (false, result_text) in
+    let results =
+      (if fallible then [ I64 ] else [])
+      @ (if result_text = "void" || result_text = "" then []
+         else [ wty_of_name result_text ]) in
+    (params, results, fallible)
+  in
+  let indirect _has_dst nargs carried =
+    let candidates =
+      List.filter (fun sg -> List.length sg.params = nargs)
+        (externs @ defined) in
     let keys =
       List.fold_left (fun acc sg ->
-          if List.length sg.params = nargs then
-            let k = sig_wasm_key sg in
-            if List.mem k acc then acc else k :: acc
-          else acc) [] (externs @ defined)
-    in
-    match keys with
-    | [ (params, results) ] ->
-        let fallible =
-          List.for_all (fun sg ->
-              List.length sg.params <> nargs
-              || sig_wasm_key sg <> (params, results)
-              || sg.return_fallible) (externs @ defined)
-          && List.exists (fun sg ->
-                 List.length sg.params = nargs
-                 && sig_wasm_key sg = (params, results)
-                 && sg.return_fallible) (externs @ defined) in
-        let rec find i = function
-          | [] -> types := !types @ [ (params, results) ];
-                  List.length !types - 1
-          | k :: _ when k = (params, results) -> i
-          | _ :: rest -> find (i + 1) rest
-        in (find 0 !types, params, results, fallible)
-    | [] -> err (Printf.sprintf
-                   "call_indirect arity %d has no candidate signature"
-                   nargs)
-    | _ -> err (Printf.sprintf
-                  "call_indirect arity %d signature ambiguous (%d types); \
-                   carried_sig narrowing not yet implemented"
-                  nargs (List.length keys))
+          let k = sig_wasm_key sg in
+          if List.mem k acc then acc else k :: acc) [] candidates in
+    let finish (params, results) fallible =
+      let rec find i = function
+        | [] -> types := !types @ [ (params, results) ];
+                List.length !types - 1
+        | k :: _ when k = (params, results) -> i
+        | _ :: rest -> find (i + 1) rest
+      in (find 0 !types, params, results, fallible) in
+    match carried with
+    | Some s ->
+        let (params, results, fallible) = parse_carried s in
+        if List.length params <> nargs then
+          err (Printf.sprintf
+                 "call_indirect carried_sig arity %d <> call arity %d"
+                 (List.length params) nargs);
+        if keys <> [] && not (List.mem (params, results) keys) then
+          err ("call_indirect carried_sig matches no candidate \
+                signature: " ^ s);
+        finish (params, results) fallible
+    | None ->
+        (match keys with
+         | [ (params, results) ] ->
+             let fallible =
+               List.for_all (fun sg ->
+                   sig_wasm_key sg <> (params, results)
+                   || sg.return_fallible) candidates
+               && List.exists (fun sg ->
+                      sig_wasm_key sg = (params, results)
+                      && sg.return_fallible) candidates in
+             finish (params, results) fallible
+         | [] -> err (Printf.sprintf
+                        "call_indirect arity %d has no candidate \
+                         signature" nargs)
+         | _ -> err (Printf.sprintf
+                       "call_indirect arity %d signature ambiguous \
+                        (%d types); add a carried_sig"
+                       nargs (List.length keys)))
   in
   let table_size = n_imports + List.length defined in
   (* Static consts: packed data from 1024, 8-aligned each;
