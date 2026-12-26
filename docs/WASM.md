@@ -104,7 +104,8 @@ Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无�
 - **目录预载上限 + 排除**：默认单文件 8MiB、总字节 32MiB、文件数
   1000（`{maxFileBytes,maxTotalBytes,maxFiles}` 或实例化
   `fsMax*` 覆写）；默认排除 `.git`/`node_modules`/`_build`/`target`/
-  `dist`/`.next`/`__pycache__`/`.cache`（`{excludeNames}` 覆写、
+  `dist`/`.next`/`__pycache__`/`.cache`（按名任意深度匹配，
+  cluster 41；`{excludeNames}` 覆写、
   `{includeExcluded:true}` 关闭）。先扫描计数再预载：文件数/总字节
   超限响亮拒绝且什么都不预载；排除项与单文件超限项列入返回的
   `skipped`（不静默截断）。`{confirmPreload(info)}` 可在预载前
@@ -405,6 +406,45 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   collide:external-added-folded→reload 父拒子拒→
   discard 载入 box/inner→force flush 折叠冲突
   external 原样、Collide 未建、lsKeys=0。
+- **lion 补探针四项（cluster 41）**：① 中止时已 flush
+  部分状态锁定：已写文件 base 已更新（`dirty()` 不再
+  报 dirty）、已建目录入 base 集、已建文件入句柄集；
+  中止错误带 `error.flushed`/`error.created`/
+  `error.createdDirs`/`error.resurrected` 部分结果；
+  移除冲突后重试只写剩余项收敛，不重复冲突、不重写
+  已 flush 部分。新建文件条目带
+  `emptyAdoptionPossible:true`（写前 size=0，最后一瞬
+  外部空文件接管与真新建不可区分，归属不明示不冒充）。
+  ② 排除匹配**按条目名、任意深度**：嵌套
+  `sub/.git`/`sub/node_modules` 同样排除（预载/OPFS/
+  外部扫描同口径），`{excludeNames}` 换名集、
+  `{includeExcluded:true}` 关闭；扫描结果新增
+  `excluded` 计数（不计 `scanned`/`maxScanEntries`，
+  但排除条目本身仍占父目录一层遍历步，数量无界时
+  父层成本线性，残余明写）。③ 本地-本地折叠对
+  （同时新建 `Collide.txt`+`collide.txt`）flush 预检
+  `local-folded-duplicate` 什么都不写，删一侧后重试
+  收敛；本地墓碑与外部折叠新增分类
+  `external-added-folded`（`foldedWith` 墓碑路径），
+  且 `{confirmDeletes:true}` 删除预检新增
+  `delete-folded-sibling` 冲突（force 亦不越）——
+  大小写不敏感卷上 `removeEntry(精确名)` 可能误删
+  折叠文件，须先改名/移除折叠兄弟再重试。④
+  `resurrected` 消费方契约：墓碑删除后 flush 前重建
+  的路径出现在三处——`dirty().authorized/opfs.
+  resurrected`（字符串数组，flush 前）、flush 结果
+  `result.resurrected`（字符串数组，含干净复活）与
+  对应条目 `resurrected:true`；它只报「曾删又建」
+  事实、不计入 `dirty().total` 待办数，flush 后
+  清空；消费方据此提示用户而非当普通 dirty 处理。
+  面在懒 chunk；实测同 e2e37 形 wasm 2610B、主 glue
+  **25923B 不变**、chunk 49864→**51185B**；test_wasm
+  **219/219**（215 不退化 +4）；Chrome 159 真 OPFS
+  main=42 nested skipped=sub/node_modules|sub/.git
+  scanned=5 excluded=2 conflicts=collide:
+  external-added-folded|Collide flushErr=
+  delete-folded-sibling|collide both=true→移除后
+  deleted=Collide lsKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
