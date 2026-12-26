@@ -169,3 +169,23 @@ Chrome 159 真机 bench_loop 20 次 main 210.7ms、fib 15.6ms，
 - 线程同步模型：sleep/yield/select 超时不走墙钟；supervised sink 永不触发；
   `sa_thr_exit` trap 不 unwind；chan cap 只记不 enforce。
 - `call_indirect` 无 carried_sig 时同 arity 歧义响亮报错（有 carried_sig 则收窄校验）。
+
+cluster 18 起可归约 CFG 发射结构化控制流（嵌套 block/loop/if
+替代 pc dispatch）：前向跳转目标是恰在目标块前关闭的 block
+构造（br 跳出即落目标块），自然循环 [header..latch] 是 loop
+构造（回边 = br 到 loop 即 continue，出口 br 到前向目标块）；
+构造按区域嵌套（循环内目标块在 loop 内打开，header 自身的
+目标块在 loop 外打开）。不可归约形状（跳入循环中部、回跳
+非 header、循环范围不连续/非层叠、不可达块）回退 dispatch，
+计数写入 `sa.controlflow` custom section
+（structured_funcs/dispatch_funcs），不静默；
+`SA_WASM_NO_STRUCTURED=1` 强制 dispatch（A/B），
+`SA_WASM_STRUCTURED_STATS=1` 打印计数到 stderr。读数
+（Node v24.22.1，instantiate+run 20 次）：10M 求和循环
+dispatch ~189ms → 结构化 ~118ms（再 -38%，相对 cluster 16
+前 459.7ms 累计 -74%）；fib(25) 约 19ms 不变（call/return
+为主）；964_multipart 体积 21359→19766B（-7.5%，
+30 结构化 / 2 dispatch 函数），运行约 6ms 同级。语料差分
+抽样（comparable 每 8 取 1，214 程序）interp 对照 214/214
+match，样本函数结构化 374 / dispatch 1。Chrome for Testing
+159.0.8154.112 真机 bench_loop/964 BROWSER_OK 输出逐字。

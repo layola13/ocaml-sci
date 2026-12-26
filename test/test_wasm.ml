@@ -2175,5 +2175,120 @@ L_ENTRY:
     !b
     return s
 |} "console.log(e.main())" "42";
+  (* Cluster 18: structured control flow -- nested loops with
+     a far break out of both, sequential loops, and an
+     irreducible entry-into-loop-middle shape that must fall
+     back to dispatch (counted in sa.controlflow, not silent)
+     and still run correctly. *)
+  let check_cf name src want =
+    match
+      (try Ok (Emit_wasm.emit_wasm (Flattener.parse_string src))
+       with e -> Error (Printexc.to_string e))
+    with
+    | Error msg -> report name false ("emit: " ^ msg)
+    | Ok wasm ->
+        let found =
+          let n = String.length wasm and m = String.length want in
+          let rec go i =
+            i + m <= n && (String.sub wasm i m = want || go (i + 1)) in
+          go 0 in
+        report name found ("want controlflow " ^ want)
+  in
+  let nested_src = {|
+@main() -> i32:
+L_ENTRY:
+    i = add 0, 0
+    acc = add 0, 0
+    jmp L_OUTER
+L_OUTER:
+    odone = sge i, 100
+    br odone -> L_DONE, L_OINIT
+L_OINIT:
+    !odone
+    j = add 0, 0
+    jmp L_INNER
+L_INNER:
+    idone = sge j, 100
+    br idone -> L_OEND, L_IBODY
+L_IBODY:
+    !idone
+    acc = add acc, 1
+    hit = eq acc, 7
+    br hit -> L_DONE, L_ICONT
+L_ICONT:
+    !hit
+    j = add j, 1
+    jmp L_INNER
+L_OEND:
+    !idone
+    i = add i, 1
+    jmp L_OUTER
+L_DONE:
+    r = add acc, 35
+    !acc
+    return r
+|} in
+  check_run "structured nested loops far break" nested_src
+    "console.log(e.main())" "42";
+  check_cf "structured nested counted structured" nested_src
+    "structured_funcs=1 dispatch_funcs=0";
+  check_run "structured sequential loops" {|
+@main() -> i32:
+L_ENTRY:
+    i = add 0, 0
+    acc = add 0, 0
+    jmp L_LOOP1
+L_LOOP1:
+    done = sge i, 10
+    br done -> L_MID, L_BODY1
+L_BODY1:
+    !done
+    acc = add acc, i
+    i = add i, 1
+    jmp L_LOOP1
+L_MID:
+    !done
+    i = add 0, 0
+    jmp L_LOOP2
+L_LOOP2:
+    done2 = sge i, 10
+    br done2 -> L_DONE, L_BODY2
+L_BODY2:
+    !done2
+    acc = add acc, i
+    i = add i, 1
+    jmp L_LOOP2
+L_DONE:
+    !done2
+    r = sub acc, 48
+    !acc
+    return r
+|} "console.log(e.main())" "42";
+  let irreducible_src = {|
+@main() -> i32:
+L_ENTRY:
+    i = add 0, 0
+    acc = add 0, 0
+    c = eq i, 0
+    br c -> L_MID, L_LOOP
+L_LOOP:
+    done = sge i, 3
+    br done -> L_DONE, L_BODY
+L_MID:
+    acc = add acc, 10
+    jmp L_BODY
+L_BODY:
+    acc = add acc, 1
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    r = add acc, 29
+    !acc
+    return r
+|} in
+  check_run "irreducible fallback dispatch runs" irreducible_src
+    "console.log(e.main())" "42";
+  check_cf "irreducible counted dispatch" irreducible_src
+    "structured_funcs=0 dispatch_funcs=1";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1
