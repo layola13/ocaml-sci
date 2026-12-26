@@ -32524,11 +32524,29 @@ let helper_rename2 =
   | Some "0" -> false
   | _ -> true
 
+(* [__bigret] body alias (js68 audit, A/B default off;
+   SA_JS_BIGRET_ALIAS=1 enables): the js45 frequent-helper
+   alias takes only the top-10 [__*] by saving, leaving
+   [__bigret] (52 body sites on the js67 connect
+   3,600,315 B, saving 312 B) unaliased.  Aliasing it to
+   [$J] (const def prepended, runtime definition
+   untouched; [$J] chosen by text sim over the unused
+   [$<letter>] pool, brotli11 -129 B vs -107 B for [$Q])
+   measures raw -299 B / gzip9 -5 B / brotli11 -129 B,
+   three口径-negative.  Same code-region / dynamic-surface
+   guards as the js45 alias pass; skipped if [$J] is
+   already used or [__bigret] was already renamed. *)
+let bigret_alias =
+  match Sys.getenv_opt "SA_JS_BIGRET_ALIAS" with
+  | Some "1" -> true
+  | _ -> false
+
 let alias_rename_body body =
   if
     not
       (bigint_alias || f_rename || helper_rename
-     || indexed_rename || num_alias || helper_rename2)
+     || indexed_rename || num_alias || helper_rename2
+     || bigret_alias)
   then body
   else begin
     let n = String.length body in
@@ -32823,6 +32841,30 @@ let alias_rename_body body =
                 ("const " ^ name ^ "=" ^ h ^ ";")
             end)
           (take 10 cands)
+      end;
+      (* js68: [__bigret] alias to [$J] (see [bigret_alias]
+         above), allocated before helper2/indexed pools and
+         marked used so they cannot collide. *)
+      if bigret_alias then begin
+        let taken = Hashtbl.create 32 in
+        Hashtbl.iter
+          (fun _ v -> Hashtbl.replace taken v ())
+          rename_of;
+        let cnt =
+          match Hashtbl.find_opt helper_counts "__bigret" with
+          | Some v -> v
+          | None -> 0
+        in
+        if
+          cnt * (String.length "__bigret" - 2) > 200
+          && (not (Hashtbl.mem rename_of "__bigret"))
+          && (not (Hashtbl.mem used "$J"))
+          && not (Hashtbl.mem taken "$J")
+        then begin
+          Hashtbl.replace used "$J" ();
+          Hashtbl.replace rename_of "__bigret" "$J";
+          Buffer.add_string alias_defs "const $J=__bigret;"
+        end
       end;
       (* js46: short-helper aliases, indexed-helper rename,
          bitmask-literal alias.  Allocated names are marked
