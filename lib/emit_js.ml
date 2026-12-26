@@ -31471,8 +31471,10 @@ let rt_process =
   | _ -> false
 
 (* Runtime fixed-offset load helpers as arrows + typeof-bigint
-   extraction (js65 audit, A/B default off;
-   SA_JS_RT_LARROW=1 / SA_JS_RT_TBIG=1 enable): rename-class
+   extraction (js65 audit, [rt_larrow] default on since
+   2026-12-27 per muse DM98039 three口径-negative rule after
+   harness 24/24 default/larrow/stack; SA_JS_RT_LARROW=0
+   disables, SA_JS_RT_TBIG=1 opt-in): rename-class
    cuts are brotli-walled (runtime-internal renames simulated
    on the js64 connect 3,602,909 B: [__dv]->[$V] raw -582 /
    gzip9 -34 / brotli11 +566, [__i64]->[$I] -537 / -7 / +123,
@@ -31510,8 +31512,8 @@ let rt_process =
    global. *)
 let rt_larrow =
   match Sys.getenv_opt "SA_JS_RT_LARROW" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let rt_tbig =
   match Sys.getenv_opt "SA_JS_RT_TBIG" with
