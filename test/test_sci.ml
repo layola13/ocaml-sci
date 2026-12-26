@@ -229036,6 +229036,201 @@ L_ENTRY:
        && Util.contains line "\"ref_group_missing\":0"
        && Util.contains line "\"ref_fallback\":0"
      in
+     with_report = without && reported);
+  (* blocklist85 (98703): source-side per-definition
+     piece spans for the need_* six families; aligned
+     entries read unit/entry/emission spans from the
+     piece registration, guarded by exact match with
+     counted fallback to the chunk span *)
+  check "blocklist85 span_covers_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text blocks families
+     in
+     a.Emit_c.bla_span_covered > 0
+     && a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_aligned
+     && a.Emit_c.bla_span_exact
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_from_family
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_mismatch = 0
+     && a.Emit_c.bla_span_missing = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_examples = []
+     && List.length a.Emit_c.bla_span_map
+        = a.Emit_c.bla_span_from_family);
+  check "blocklist85 pieces_partition_family_span"
+    (let m = shrink76_load shrink76_hello in
+     let (_, _, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     families <> []
+     && List.for_all
+          (fun f ->
+             let pieces = f.Emit_c.fs_pieces in
+             pieces <> []
+             && (List.hd pieces).Emit_c.fp_start
+                = f.Emit_c.fs_start
+             && (List.hd (List.rev pieces)).Emit_c.fp_stop
+                = f.Emit_c.fs_stop - 1
+             && List.for_all
+                  (fun p ->
+                     p.Emit_c.fp_start < p.Emit_c.fp_stop
+                     && p.Emit_c.fp_core_stop
+                        <= p.Emit_c.fp_stop
+                     && p.Emit_c.fp_start
+                        < p.Emit_c.fp_core_stop)
+                  pieces
+             && (let rec adjacent = function
+                   | a :: (b :: _ as rest) ->
+                       a.Emit_c.fp_stop = b.Emit_c.fp_start
+                       && adjacent rest
+                   | _ -> true
+                 in
+                 adjacent pieces))
+          families);
+  check "blocklist85 span_synthetic_guard_fallback"
+    (let text =
+       "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze pieces =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "need_synth";
+               fam_droppable_names = [ "sa_foo" ];
+               fam_root_names = []; fam_unnamed_root = true;
+               fam_refs =
+                 [ ("sa_foo",
+                    [ "SA_UNUSED"; "sa_bar"; "sa_foo" ]) ];
+               fam_unnamed_refs = [] };
+           fs_start = 0; fs_stop = len; fs_pieces = pieces;
+           fs_ws_prefix = 0 }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let missing = analyze [] in
+     let exact =
+       analyze
+         [ { Emit_c.fp_start = 0; fp_stop = len;
+             fp_core_stop = len - 1 } ]
+     in
+     let ws_diff =
+       analyze
+         [ { Emit_c.fp_start = 0; fp_stop = len;
+             fp_core_stop = len } ]
+     in
+     missing.Emit_c.bla_span_missing = 1
+     && missing.Emit_c.bla_span_fallback = 1
+     && missing.Emit_c.bla_span_from_family = 0
+     && exact.Emit_c.bla_span_exact = 1
+     && exact.Emit_c.bla_span_from_family = 1
+     && exact.Emit_c.bla_span_fallback = 0
+     && ws_diff.Emit_c.bla_span_ws_diff = 1
+     && ws_diff.Emit_c.bla_span_fallback = 1
+     && ws_diff.Emit_c.bla_span_from_family = 0);
+  check "blocklist85 span_verdict_eq_text_hello"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_covered\":"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_fallback\":0");
+  check "blocklist85 span_accounting"
+    (let m = shrink76_load shrink76_hello in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_span_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_span_exact
+        + a.Emit_c.bla_span_ws_diff
+        + a.Emit_c.bla_span_mismatch
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_fallback
+        = a.Emit_c.bla_span_covered
+          + a.Emit_c.bla_span_missing);
+  check "blocklist85 escapes_independent_span"
+    (let m = shrink76_load shrink77_pool_src in
+     let (text, blocks, families) =
+       Emit_c.emit_c_full_blocks_families m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist85 report_span_fields_byte_eq"
+    (let m = shrink76_load shrink76_hello in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist85_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"span_covered\":"
+       && Util.contains line "\"span_from_family\":"
+       && Util.contains line "\"span_mismatch\":0"
+       && Util.contains line "\"span_fallback\":0"
+     in
      with_report = without && reported)
 
 let () =
