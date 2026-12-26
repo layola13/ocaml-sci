@@ -255,7 +255,10 @@ def borrow_splits(text):
             elif c == "}":
                 depth -= 1
             j += 1
-        body = re.sub(r"\bst\b", "ctx[0].state", text[m.end():j - 1])
+        body = text[m.end():j - 1]
+        body = body.replace("&st", "&ctx[0].state")
+        body = re.sub(r"\bst\.", "ctx[0].state.", body)
+        body = re.sub(r"\bst\b", "&ctx[0].state", body)
         params = [p for p in split_args(m.group(1))
                   if not re.match(r"\s*st\s*:", p)]
         text = (text[:m.start()]
