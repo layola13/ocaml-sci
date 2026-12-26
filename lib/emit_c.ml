@@ -5307,6 +5307,415 @@ let string_decl : family_decl =
         ("sa_cx_st_num_checked", ["SA_UNUSED"; "sa_cx_st_num_checked"; "sa_panic"]);
       ];
     fam_unnamed_refs = ["sa_cx_st_bbuf"; "sa_cx_st_global"; "sa_cx_st_gv"; "sa_cx_st_kv"; "sa_cx_st_map"; "sa_cx_st_slice"] }
+(* Segment89 (98998): the shared fs/proc/net/http/term
+   literal (segment87 piece group, 539 pieces/190818B)
+   moves to full family registration, muse ruling (1)
+   shared family registration after segment88 (probe:
+   287 droppable names, 1645 reference edges, 18 unnamed
+   union edges, est. 17248 corpus entries at occ 32, all
+   named entries droppable, no root names, no multi-name
+   or paste-macro pieces, unnamed entries root incl. 204
+   pp pieces, no name overlap with the nine registered
+   families; variant names sa_cx_fs_intern x2 and
+   sa_cx_fs_loud_store x3 take the reference union).
+   The declaration is authored next to the emission
+   literals like the need_*/present declarations; the
+   pieces and their span registration are segment87's,
+   unchanged.  Shadow first ([fs_cut] false at the emit
+   site): alignment/ref-group counters count the family,
+   verdict/refs stay classifier-derived until the dual
+   is all-zero. *)
+let shared_decl : family_decl =
+  { fam_name = "shared_present";
+    fam_droppable_names =
+      [ "sa_cx_fs_i63"; "sa_cx_fs_err"; "sa_cx_fs_tab";
+        "sa_cx_fs_n"; "sa_cx_fs_find"; "sa_cx_fs_add";
+        "sa_cx_fs_remove"; "sa_cx_procs"; "sa_cx_procs_n";
+        "sa_cx_pidfds"; "sa_cx_pidfds_n"; "sa_cx_proc_find";
+        "sa_cx_pidfd_find"; "sa_cx_pidfd_add"; "sa_cx_pidfd_add_at";
+        "sa_cx_pidfd_remove"; "sa_cx_proc_remove"; "sa_cx_fs_path";
+        "sa_cx_fs_data_bad"; "sa_cx_fs_oflags"; "sa_cx_fs_do_open";
+        "sa_cx_fs_read_into"; "sa_cx_fs_write_all"; "sa_cx_fs_read_exact_fd";
+        "sa_cx_net_fds"; "sa_cx_net_fds_n"; "sa_cx_net_addrs";
+        "sa_cx_net_addrs_n"; "sa_cx_net_opts"; "sa_cx_net_opts_n";
+        "sa_cx_net_fd_find"; "sa_cx_net_fd_add"; "sa_cx_net_fd_remove";
+        "sa_cx_net_addr_find"; "sa_cx_net_addr_add"; "sa_cx_net_opt_set";
+        "sa_cx_net_opt_get"; "sa_cx_net_parse_ipv4"; "sa_cx_net_hexval";
+        "sa_cx_net_parse_ipv6"; "sa_cx_net_resolve"; "sa_cx_net_sockaddr";
+        "sa_cx_net_addr_of_sockaddr"; "sa_cx_net_host"; "sa_cx_net_listen";
+        "sa_cx_net_accept"; "sa_cx_net_local_addr"; "sa_cx_net_peer_addr";
+        "sa_cx_net_connect_addr"; "sa_cx_net_connect"; "sa_cx_net_connect_timeout";
+        "sa_cx_net_connect_timeout_arm"; "sa_cx_net_connect_timeout_addr_arm"; "sa_cx_net_stream_read";
+        "sa_cx_net_stream_peek"; "sa_cx_net_stream_write"; "sa_cx_net_stream_peek_std";
+        "sa_cx_net_stream_write_std"; "sa_cx_net_vectored"; "sa_cx_net_try_clone";
+        "sa_cx_net_from_raw_fd"; "sa_cx_net_set_nonblocking"; "sa_cx_net_opt_set_arm";
+        "sa_cx_net_opt_get_arm"; "sa_cx_net_take_error"; "sa_cx_net_send_file";
+        "sa_cx_net_fallible"; "sa_cx_net_bind_fallible"; "sa_cx_net_connect_fallible";
+        "sa_cx_net_accept_fallible"; "sa_cx_net_local_fallible"; "sa_cx_net_read_fallible";
+        "sa_cx_net_write_all_fallible"; "sa_cx_net_read_exact_fallible"; "sa_cx_net_close_fallible";
+        "sa_cx_net_peer_addr_plain"; "sa_cx_net_shutdown"; "sa_cx_net_udp_bind";
+        "sa_cx_net_udp_bind_plain"; "sa_cx_net_udp_connect_na"; "sa_cx_net_udp_connect";
+        "sa_cx_net_udp_connect_addr"; "sa_cx_net_udp_send"; "sa_cx_net_udp_send_to_na";
+        "sa_cx_net_udp_send_to"; "sa_cx_net_udp_send_to_addr"; "sa_cx_net_udp_recv";
+        "sa_cx_net_udp_recv_from"; "sa_cx_net_udp_local_plain"; "sa_cx_net_udp_close";
+        "sa_cx_net_udp_join"; "sa_cx_net_udp_vectored"; "sa_cx_net_udp_recv_msg";
+        "sa_cx_net_udp_recv_multi"; "sa_cx_net_udp_set_mif4"; "sa_cx_net_udp_get_mif4";
+        "sa_cx_net_opt_get_u32_arm"; "sa_cx_fs_intern"; "sa_cx_net_uaddrs";
+        "sa_cx_net_uaddrs_n"; "sa_cx_net_uaddr_find"; "sa_cx_net_uaddr_add";
+        "sa_cx_net_unix_addr_from"; "sa_cx_net_unix_sockaddr"; "sa_cx_net_unix_addr_of_sockaddr";
+        "sa_cx_net_unix_listen_common"; "sa_cx_net_unix_listen_path"; "sa_cx_net_unix_connect_common";
+        "sa_cx_net_unix_connect_path"; "sa_cx_net_unix_listen_addr"; "sa_cx_net_unix_connect_addr";
+        "sa_cx_net_unix_accept"; "sa_cx_net_unix_pair"; "sa_cx_net_unix_local_addr";
+        "sa_cx_net_unix_peer_addr"; "sa_cx_net_unix_peer_cred"; "sa_cx_net_unix_datagram_unbound";
+        "sa_cx_net_unix_datagram_bind_common"; "sa_cx_net_unix_datagram_bind_path"; "sa_cx_net_unix_datagram_bind_addr";
+        "sa_cx_net_unix_datagram_connect_common"; "sa_cx_net_unix_datagram_connect"; "sa_cx_net_unix_datagram_connect_addr";
+        "sa_cx_net_unix_datagram_shutdown"; "sa_cx_net_unix_datagram_send_common"; "sa_cx_net_unix_datagram_send_to";
+        "sa_cx_net_unix_datagram_send_to_addr"; "sa_cx_net_unix_datagram_recv_from"; "sa_cx_net_unix_addr_kind";
+        "sa_cx_net_unix_addr_is_unnamed"; "sa_cx_net_unix_addr_path_ptr"; "sa_cx_net_unix_addr_path_len";
+        "sa_cx_net_unix_addr_abstract_ptr"; "sa_cx_net_unix_addr_abstract_len"; "sa_cx_net_unix_addr_free";
+        "sa_cx_fs_utf8_ok"; "sa_cx_fs_b64_encode"; "sa_cx_fs_b64_val";
+        "sa_cx_fs_b64_decode"; "sa_cx_fs_interns"; "sa_cx_fs_interns_n";
+        "sa_cx_fs_read_whole"; "sa_cx_fs_loud_store"; "sa_cx_fs_file_open";
+        "sa_cx_fs_file_create"; "sa_cx_fs_file_close"; "sa_cx_fs_std_close";
+        "sa_cx_fs_file_read"; "sa_cx_fs_std_read"; "sa_cx_fs_file_read_exact";
+        "sa_cx_fs_file_write"; "sa_cx_fs_file_sync"; "sa_cx_fs_file_truncate";
+        "sa_cx_fs_whence"; "sa_cx_fs_file_seek"; "sa_cx_fs_open_read";
+        "sa_cx_fs_open_write"; "sa_cx_fs_open_options"; "sa_cx_fs_open_create_excl";
+        "sa_cx_fs_from_raw_fd"; "sa_cx_fs_std_file_read"; "sa_cx_fs_std_file_read_at";
+        "sa_cx_fs_std_file_read_exact_at"; "sa_cx_fs_std_file_write"; "sa_cx_fs_std_file_write_at";
+        "sa_cx_fs_std_file_write_all_at"; "sa_cx_fs_std_file_seek"; "sa_cx_fs_std_len";
+        "sa_cx_fs_read_fallible"; "sa_cx_fs_std_read_whole"; "sa_cx_fs_read_view";
+        "sa_cx_fs_buffer_data"; "sa_cx_fs_write_whole"; "sa_cx_fs_write_file";
+        "sa_cx_fs_write_file_b64"; "sa_cx_fs_metas"; "sa_cx_fs_metas_n";
+        "sa_cx_fs_meta_find"; "sa_cx_fs_meta_add"; "sa_cx_fs_meta_free";
+        "sa_cx_fs_kind_code"; "sa_cx_fs_stat_nsec"; "sa_cx_fs_floor_d";
+        "sa_cx_fs_meta_fill"; "sa_cx_fs_meta_field"; "sa_cx_fs_sbuf_put";
+        "sa_cx_fs_sbuf_str"; "sa_cx_fs_sbuf_json_str"; "sa_cx_fs_meta_json_handle";
+        "sa_cx_fs_dirs"; "sa_cx_fs_dirs_n"; "sa_cx_fs_dir_find";
+        "sa_cx_fs_dir_add"; "sa_cx_fs_dir_free"; "sa_cx_fs_dir_scan";
+        "sa_cx_fs_dir_json_handle"; "sa_cx_fs_dir_items_free"; "sa_cx_fs_meta_fallible";
+        "sa_cx_fs_std_metadata"; "sa_cx_fs_std_read_dir"; "sa_cx_fs_dir_get";
+        "sa_cx_fs_dir_entries_len"; "sa_cx_fs_dir_entries_entry"; "sa_cx_fs_dir_entry_name_ptr";
+        "sa_cx_fs_dir_entry_field"; "sa_cx_fs_dir_bulk"; "sa_cx_fs_mkdir_p";
+        "sa_cx_fs_rm_tree"; "sa_cx_fs_path_op"; "sa_cx_fs_two_path";
+        "sa_cx_fs_set_times"; "sa_cx_fs_chown"; "sa_cx_fs_fchown";
+        "sa_cx_fs_exists"; "sa_cx_fs_canonicalize"; "sa_cx_fs_read_link";
+        "sa_cx_fs_watch_create"; "sa_cx_fd_dup_raw"; "sa_cx_fd_from_raw";
+        "sa_cx_fd_into_raw"; "sa_cx_fd_as_raw"; "sa_cx_fd_close_raw";
+        "sa_cx_fd_dup"; "sa_cx_fd_is_terminal"; "sa_cx_net_host_text";
+        "sa_cx_net_addr_host"; "sa_cx_net_addr_host_len"; "sa_cx_net_addr_port";
+        "sa_cx_net_addr_family"; "sa_cx_net_addr_scope_id"; "sa_cx_net_addr_free";
+        "sa_cx_net_addr_format"; "sa_cx_net_addr_reverse"; "sa_cx_net_to_addr_first";
+        "sa_cx_net_alists"; "sa_cx_net_alists_n"; "sa_cx_net_alist_find";
+        "sa_cx_net_to_addr_list"; "sa_cx_net_alist_next"; "sa_cx_net_alist_remaining";
+        "sa_cx_net_alist_reset"; "sa_cx_net_alist_free"; "sa_cx_net_err_from_status";
+        "sa_cx_net_err_from_posix"; "sa_cx_net_err_from_wsa"; "sa_cx_net_err_name";
+        "sa_cx_net_sockopts"; "sa_cx_net_sockopts_n"; "sa_cx_net_sockopt_find";
+        "sa_cx_net_sockopt_store"; "sa_cx_net_setsockopt"; "sa_cx_net_getsockopt";
+        "sa_cx_net_setsockopt_int"; "sa_cx_net_getsockopt_int"; "sa_cx_net_hostname";
+        "sa_cx_net_ifaddrs_json"; "sa_cx_net_rotr32"; "sa_cx_net_sha256";
+        "sa_cx_net_rotl32"; "sa_cx_net_md5"; "sa_cx_net_digest_hex";
+        "sa_cx_net_poll_fd"; "sa_cx_net_poll_wait"; "sa_cx_net_raw_socket";
+        "sa_cx_netx_initialized"; "sa_cx_netx_capacity"; "sa_cx_netx_reactors";
+        "sa_cx_netx_listener"; "sa_cx_netx_listened"; "sa_cx_netx_slots";
+        "sa_cx_netx_slots_n"; "sa_cx_netx_queue"; "sa_cx_netx_queue_n";
+        "sa_cx_netx_next_slot"; "sa_cx_netx_enqueue"; "sa_cx_netx_slot_find";
+        "sa_cx_netx_slot_remove"; "sa_cx_netx_init"; "sa_cx_netx_listen";
+        "sa_cx_netx_contains"; "sa_cx_netx_classify"; "sa_cx_netx_recv_ticket";
+        "sa_cx_netx_send_slot"; "sa_cx_netx_push"; "sa_cx_netx_broadcast";
+        "sa_cx_netx_close_slot"; "sa_cx_netx_shutdown" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_fs_i63", ["SA_UNUSED"; "sa_cx_fs_i63"]);
+        ("sa_cx_fs_err", ["SA_UNUSED"; "sa_cx_fs_err"]);
+        ("sa_cx_fs_tab", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_tab"]);
+        ("sa_cx_fs_n", ["SA_UNUSED"; "sa_cx_fs_n"]);
+        ("sa_cx_fs_find", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_n"; "sa_cx_fs_tab"]);
+        ("sa_cx_fs_add", ["SA_UNUSED"; "sa_cx_fs_add"; "sa_cx_fs_ent"; "sa_cx_fs_n"; "sa_cx_fs_tab"; "sa_fs_alloc"]);
+        ("sa_cx_fs_remove", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_n"; "sa_cx_fs_remove"; "sa_cx_fs_tab"]);
+        ("sa_cx_procs", ["SA_UNUSED"; "sa_cx_proc_ent"; "sa_cx_procs"]);
+        ("sa_cx_procs_n", ["SA_UNUSED"; "sa_cx_procs_n"]);
+        ("sa_cx_pidfds", ["SA_UNUSED"; "sa_cx_pidfd_ent"; "sa_cx_pidfds"]);
+        ("sa_cx_pidfds_n", ["SA_UNUSED"; "sa_cx_pidfds_n"]);
+        ("sa_cx_proc_find", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_procs"; "sa_cx_procs_n"]);
+        ("sa_cx_pidfd_find", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_pidfd_ent"; "sa_cx_pidfd_find"; "sa_cx_pidfds"; "sa_cx_pidfds_n"]);
+        ("sa_cx_pidfd_add", ["SA_UNUSED"; "sa_cx_pidfd_add"; "sa_cx_pidfd_ent"; "sa_cx_pidfds"; "sa_cx_pidfds_n"; "sa_fs_alloc"]);
+        ("sa_cx_pidfd_add_at", ["SA_UNUSED"; "sa_cx_pidfd_add_at"; "sa_cx_pidfd_ent"; "sa_cx_pidfds"; "sa_cx_pidfds_n"]);
+        ("sa_cx_pidfd_remove", ["SA_UNUSED"; "sa_cx_pidfd_ent"; "sa_cx_pidfd_remove"; "sa_cx_pidfds"; "sa_cx_pidfds_n"]);
+        ("sa_cx_proc_remove", ["SA_UNUSED"; "sa_cx_proc_ent"; "sa_cx_proc_remove"; "sa_cx_procs"; "sa_cx_procs_n"]);
+        ("sa_cx_fs_path", ["SA_CX_FS_PATH_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_fs_path"; "sa_cx_stage"]);
+        ("sa_cx_fs_data_bad", ["SA_UNUSED"; "sa_cx_fs_data_bad"; "sa_cx_fs_i63"]);
+        ("sa_cx_fs_oflags", ["SA_UNUSED"; "sa_cx_fs_oflags"]);
+        ("sa_cx_fs_do_open", ["SA_CX_FS_LSTAT"; "SA_CX_FS_OPEN"; "SA_CX_FS_STAT"; "SA_UNUSED"; "sa_cx_fs_add"; "sa_cx_fs_do_open"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_oflags"; "sa_cx_fs_stat_t"]);
+        ("sa_cx_fs_read_into", ["SA_CX_DATA_MAX"; "SA_CX_FS_READ"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_read_into"; "sa_cx_out_ok"]);
+        ("sa_cx_fs_write_all", ["SA_CX_DATA_MAX"; "SA_CX_FS_WRITE"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_fs_write_all"; "sa_cx_stage"]);
+        ("sa_cx_fs_read_exact_fd", ["SA_CX_DATA_MAX"; "SA_CX_FS_READ"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_fs_read_exact_fd"; "sa_cx_out_ok"]);
+        ("sa_cx_net_fds", ["SA_UNUSED"; "sa_cx_net_fd_ent"; "sa_cx_net_fds"]);
+        ("sa_cx_net_fds_n", ["SA_UNUSED"; "sa_cx_net_fds_n"]);
+        ("sa_cx_net_addrs", ["SA_UNUSED"; "sa_cx_net_addr_ent"; "sa_cx_net_addrs"]);
+        ("sa_cx_net_addrs_n", ["SA_UNUSED"; "sa_cx_net_addrs_n"]);
+        ("sa_cx_net_opts", ["SA_UNUSED"; "sa_cx_net_opt_ent"; "sa_cx_net_opts"]);
+        ("sa_cx_net_opts_n", ["SA_UNUSED"; "sa_cx_net_opts_n"]);
+        ("sa_cx_net_fd_find", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_fds"; "sa_cx_net_fds_n"]);
+        ("sa_cx_net_fd_add", ["SA_UNUSED"; "sa_cx_net_fd_add"; "sa_cx_net_fd_ent"; "sa_cx_net_fds"; "sa_cx_net_fds_n"; "sa_fs_alloc"]);
+        ("sa_cx_net_fd_remove", ["SA_UNUSED"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_remove"; "sa_cx_net_fds"; "sa_cx_net_fds_n"]);
+        ("sa_cx_net_addr_find", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_addrs"; "sa_cx_net_addrs_n"]);
+        ("sa_cx_net_addr_add", ["SA_UNUSED"; "sa_cx_net_addr_add"; "sa_cx_net_addr_ent"; "sa_cx_net_addrs"; "sa_cx_net_addrs_n"; "sa_fs_alloc"]);
+        ("sa_cx_net_opt_set", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_opt_ent"; "sa_cx_net_opt_set"; "sa_cx_net_opts"; "sa_cx_net_opts_n"]);
+        ("sa_cx_net_opt_get", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_opt_get"; "sa_cx_net_opts"; "sa_cx_net_opts_n"]);
+        ("sa_cx_net_parse_ipv4", ["SA_UNUSED"; "sa_cx_net_parse_ipv4"]);
+        ("sa_cx_net_hexval", ["SA_UNUSED"; "sa_cx_net_hexval"]);
+        ("sa_cx_net_parse_ipv6", ["SA_UNUSED"; "sa_cx_net_hexval"; "sa_cx_net_parse_ipv4"; "sa_cx_net_parse_ipv6"]);
+        ("sa_cx_net_resolve", ["SA_UNUSED"; "sa_cx_net_addr"; "sa_cx_net_parse_ipv4"; "sa_cx_net_parse_ipv6"; "sa_cx_net_resolve"]);
+        ("sa_cx_net_sockaddr", ["SA_UNUSED"; "sa_cx_net_addr"; "sa_cx_net_sockaddr"]);
+        ("sa_cx_net_addr_of_sockaddr", ["SA_UNUSED"; "sa_cx_net_addr_add"; "sa_cx_net_addr_of_sockaddr"]);
+        ("sa_cx_net_host", ["SA_UNUSED"; "sa_cx_fs_path"; "sa_cx_net_host"]);
+        ("sa_cx_net_listen", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_fd_add"; "sa_cx_net_host"; "sa_cx_net_listen"; "sa_cx_net_resolve"; "sa_cx_net_sockaddr"; "sa_cx_slot32"; "sa_cx_slot64"]);
+        ("sa_cx_net_accept", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_guard_store_out"; "sa_cx_net_accept"; "sa_cx_net_addr_of_sockaddr"; "sa_cx_net_fd_add"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_slot64"]);
+        ("sa_cx_net_local_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_addr_of_sockaddr"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_local_addr"; "sa_cx_slot64"]);
+        ("sa_cx_net_peer_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_addr_of_sockaddr"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_peer_addr"; "sa_cx_slot64"]);
+        ("sa_cx_net_connect_addr", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_net_addr"; "sa_cx_net_connect_addr"; "sa_cx_net_fd_add"; "sa_cx_net_sockaddr"; "sa_cx_slot64"]);
+        ("sa_cx_net_connect", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_connect"; "sa_cx_net_connect_addr"; "sa_cx_net_host"; "sa_cx_net_resolve"; "sa_cx_slot64"]);
+        ("sa_cx_net_connect_timeout", ["SA_UNUSED"; "sa_cx_net_addr"; "sa_cx_net_connect_timeout"; "sa_cx_net_fd_add"; "sa_cx_net_sockaddr"]);
+        ("sa_cx_net_connect_timeout_arm", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_connect_timeout"; "sa_cx_net_connect_timeout_arm"; "sa_cx_net_host"; "sa_cx_net_resolve"; "sa_cx_slot64"]);
+        ("sa_cx_net_connect_timeout_addr_arm", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_connect_timeout"; "sa_cx_net_connect_timeout_addr_arm"; "sa_cx_slot64"]);
+        ("sa_cx_net_stream_read", ["SA_UNUSED"; "sa_cx_fs_read_into"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_stream_read"; "sa_cx_slot64"]);
+        ("sa_cx_net_stream_peek", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_stream_peek"; "sa_cx_out_ok"; "sa_cx_slot64"]);
+        ("sa_cx_net_stream_write", ["SA_CX_DATA_MAX"; "SA_CX_FS_WRITE"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_stream_write"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_net_stream_peek_std", ["SA_UNUSED"; "sa_cx_net_stream_peek"; "sa_cx_net_stream_peek_std"; "sa_cx_slot64"]);
+        ("sa_cx_net_stream_write_std", ["SA_UNUSED"; "sa_cx_net_stream_write"; "sa_cx_net_stream_write_std"; "sa_cx_slot64"]);
+        ("sa_cx_net_vectored", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_fs_read_into"; "sa_cx_fs_write_all"; "sa_cx_guard_store_out"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_vectored"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_net_try_clone", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_add"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_try_clone"; "sa_cx_slot64"]);
+        ("sa_cx_net_from_raw_fd", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_fd_add"; "sa_cx_net_from_raw_fd"; "sa_cx_slot64"]);
+        ("sa_cx_net_set_nonblocking", ["SA_UNUSED"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_set_nonblocking"]);
+        ("sa_cx_net_opt_set_arm", ["SA_UNUSED"; "sa_cx_net_fd_find"; "sa_cx_net_opt_set"; "sa_cx_net_opt_set_arm"]);
+        ("sa_cx_net_opt_get_arm", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_opt_get"; "sa_cx_net_opt_get_arm"; "sa_cx_slot64"]);
+        ("sa_cx_net_take_error", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_find"; "sa_cx_net_take_error"; "sa_cx_slot64"]);
+        ("sa_cx_net_send_file", ["SA_CX_FS_LSEEK"; "SA_CX_FS_READ"; "SA_CX_FS_WRITE"; "SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_err"; "sa_cx_fs_find"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_send_file"; "sa_cx_slot64"]);
+        ("sa_cx_net_fallible", ["SA_UNUSED"; "sa_cx_net_fallible"; "sa_fallible"]);
+        ("sa_cx_net_bind_fallible", ["SA_UNUSED"; "sa_cx_net_bind_fallible"; "sa_cx_net_fallible"; "sa_cx_net_listen"; "sa_fallible"]);
+        ("sa_cx_net_connect_fallible", ["SA_UNUSED"; "sa_cx_net_connect"; "sa_cx_net_connect_fallible"; "sa_cx_net_fallible"; "sa_fallible"]);
+        ("sa_cx_net_accept_fallible", ["SA_UNUSED"; "sa_cx_net_accept"; "sa_cx_net_accept_fallible"; "sa_cx_net_fallible"; "sa_fallible"]);
+        ("sa_cx_net_local_fallible", ["SA_UNUSED"; "sa_cx_net_fallible"; "sa_cx_net_local_addr"; "sa_cx_net_local_fallible"; "sa_fallible"]);
+        ("sa_cx_net_read_fallible", ["SA_UNUSED"; "sa_cx_net_fallible"; "sa_cx_net_read_fallible"; "sa_cx_net_stream_read"; "sa_fallible"]);
+        ("sa_cx_net_write_all_fallible", ["SA_UNUSED"; "sa_cx_fs_write_all"; "sa_cx_net_fallible"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_write_all_fallible"; "sa_fallible"]);
+        ("sa_cx_net_read_exact_fallible", ["SA_UNUSED"; "sa_cx_fs_read_exact_fd"; "sa_cx_net_fallible"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_read_exact_fallible"; "sa_fallible"]);
+        ("sa_cx_net_close_fallible", ["SA_CX_FS_CLOSE"; "SA_UNUSED"; "sa_cx_net_close_fallible"; "sa_cx_net_fallible"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_fd_remove"; "sa_fallible"]);
+        ("sa_cx_net_peer_addr_plain", ["SA_UNUSED"; "sa_cx_net_peer_addr"; "sa_cx_net_peer_addr_plain"]);
+        ("sa_cx_net_shutdown", ["SA_UNUSED"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_shutdown"]);
+        ("sa_cx_net_udp_bind", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_fd_add"; "sa_cx_net_host"; "sa_cx_net_resolve"; "sa_cx_net_sockaddr"; "sa_cx_net_udp_bind"; "sa_cx_slot64"]);
+        ("sa_cx_net_udp_bind_plain", ["SA_UNUSED"; "sa_cx_net_udp_bind"; "sa_cx_net_udp_bind_plain"]);
+        ("sa_cx_net_udp_connect_na", ["SA_UNUSED"; "sa_cx_net_addr"; "sa_cx_net_fd_ent"; "sa_cx_net_sockaddr"; "sa_cx_net_udp_connect_na"]);
+        ("sa_cx_net_udp_connect", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_addr"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_host"; "sa_cx_net_resolve"; "sa_cx_net_udp_connect"; "sa_cx_net_udp_connect_na"]);
+        ("sa_cx_net_udp_connect_addr", ["SA_UNUSED"; "sa_cx_net_addr"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_udp_connect_addr"; "sa_cx_net_udp_connect_na"]);
+        ("sa_cx_net_udp_send", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_udp_send"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_net_udp_send_to_na", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_addr"; "sa_cx_net_fd_ent"; "sa_cx_net_sockaddr"; "sa_cx_net_udp_send_to_na"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_net_udp_send_to", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_addr"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_host"; "sa_cx_net_resolve"; "sa_cx_net_udp_send_to"; "sa_cx_net_udp_send_to_na"]);
+        ("sa_cx_net_udp_send_to_addr", ["SA_UNUSED"; "sa_cx_net_addr"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_udp_send_to_addr"; "sa_cx_net_udp_send_to_na"]);
+        ("sa_cx_net_udp_recv", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_udp_recv"; "sa_cx_out_ok"; "sa_cx_slot64"]);
+        ("sa_cx_net_udp_recv_from", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_addr_of_sockaddr"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_udp_recv_from"; "sa_cx_out_ok"; "sa_cx_slot64"]);
+        ("sa_cx_net_udp_local_plain", ["SA_UNUSED"; "sa_cx_net_local_addr"; "sa_cx_net_udp_local_plain"]);
+        ("sa_cx_net_udp_close", ["SA_CX_FS_CLOSE"; "SA_UNUSED"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_fd_remove"; "sa_cx_net_udp_close"]);
+        ("sa_cx_net_udp_join", ["SA_UNUSED"; "sa_cx_net_fd_find"; "sa_cx_net_udp_join"]);
+        ("sa_cx_net_udp_vectored", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_fs_write_all"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_addr_of_sockaddr"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_host"; "sa_cx_net_resolve"; "sa_cx_net_udp_send_to_na"; "sa_cx_net_udp_vectored"; "sa_cx_out_ok"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_net_udp_recv_msg", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_addr_of_sockaddr"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_udp_recv_msg"; "sa_cx_out_ok"; "sa_cx_slot32"; "sa_cx_slot64"]);
+        ("sa_cx_net_udp_recv_multi", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_addr_of_sockaddr"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_udp_recv_multi"; "sa_cx_out_ok"; "sa_cx_slot64"]);
+        ("sa_cx_net_udp_set_mif4", ["SA_UNUSED"; "sa_cx_net_opt_set"; "sa_cx_net_udp_set_mif4"]);
+        ("sa_cx_net_udp_get_mif4", ["SA_UNUSED"; "sa_cx_net_opt_get"; "sa_cx_net_udp_get_mif4"]);
+        ("sa_cx_net_opt_get_u32_arm", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_opt_get"; "sa_cx_net_opt_get_u32_arm"; "sa_cx_slot32"]);
+        ("sa_cx_fs_intern", ["SA_UNUSED"; "sa_cx_fs_intern"; "sa_cx_fs_intern_ent"; "sa_cx_fs_interns"; "sa_cx_fs_interns_n"; "sa_reg_add"]);
+        ("sa_cx_net_uaddrs", ["SA_UNUSED"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddrs"]);
+        ("sa_cx_net_uaddrs_n", ["SA_UNUSED"; "sa_cx_net_uaddrs_n"]);
+        ("sa_cx_net_uaddr_find", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_uaddrs"; "sa_cx_net_uaddrs_n"]);
+        ("sa_cx_net_uaddr_add", ["SA_UNUSED"; "sa_cx_net_uaddr_add"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddrs"; "sa_cx_net_uaddrs_n"; "sa_fs_alloc"]);
+        ("sa_cx_net_unix_addr_from", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_uaddr_add"; "sa_cx_net_unix_addr_from"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_net_unix_sockaddr", ["SA_UNUSED"; "sa_cx_net_unix_sockaddr"]);
+        ("sa_cx_net_unix_addr_of_sockaddr", ["SA_UNUSED"; "sa_cx_net_uaddr_add"; "sa_cx_net_unix_addr_of_sockaddr"]);
+        ("sa_cx_net_unix_listen_common", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_net_fd_add"; "sa_cx_net_unix_listen_common"; "sa_cx_net_unix_sockaddr"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_listen_path", ["SA_UNUSED"; "sa_cx_fs_path"; "sa_cx_guard_store_out"; "sa_cx_net_unix_listen_common"; "sa_cx_net_unix_listen_path"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_connect_common", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_net_fd_add"; "sa_cx_net_unix_connect_common"; "sa_cx_net_unix_sockaddr"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_connect_path", ["SA_UNUSED"; "sa_cx_fs_path"; "sa_cx_guard_store_out"; "sa_cx_net_unix_connect_common"; "sa_cx_net_unix_connect_path"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_listen_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_listen_addr"; "sa_cx_net_unix_listen_common"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_connect_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_connect_addr"; "sa_cx_net_unix_connect_common"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_accept", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_guard_store_out"; "sa_cx_net_fd_add"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_accept"; "sa_cx_net_unix_addr_of_sockaddr"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_pair", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_add"; "sa_cx_net_unix_pair"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_local_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_addr_of_sockaddr"; "sa_cx_net_unix_local_addr"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_peer_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_addr_of_sockaddr"; "sa_cx_net_unix_peer_addr"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_peer_cred", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_unix_peer_cred"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_datagram_unbound", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_fd_add"; "sa_cx_net_unix_datagram_unbound"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_datagram_bind_common", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_net_fd_add"; "sa_cx_net_unix_datagram_bind_common"; "sa_cx_net_unix_sockaddr"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_datagram_bind_path", ["SA_UNUSED"; "sa_cx_fs_path"; "sa_cx_guard_store_out"; "sa_cx_net_unix_datagram_bind_common"; "sa_cx_net_unix_datagram_bind_path"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_datagram_bind_addr", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_datagram_bind_addr"; "sa_cx_net_unix_datagram_bind_common"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_datagram_connect_common", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_net_fd_ent"; "sa_cx_net_unix_datagram_connect_common"; "sa_cx_net_unix_sockaddr"]);
+        ("sa_cx_net_unix_datagram_connect", ["SA_UNUSED"; "sa_cx_fs_path"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_datagram_connect"; "sa_cx_net_unix_datagram_connect_common"]);
+        ("sa_cx_net_unix_datagram_connect_addr", ["SA_UNUSED"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_datagram_connect_addr"; "sa_cx_net_unix_datagram_connect_common"]);
+        ("sa_cx_net_unix_datagram_shutdown", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_datagram_shutdown"]);
+        ("sa_cx_net_unix_datagram_send_common", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_unix_datagram_send_common"; "sa_cx_net_unix_sockaddr"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_net_unix_datagram_send_to", ["SA_UNUSED"; "sa_cx_fs_path"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_datagram_send_common"; "sa_cx_net_unix_datagram_send_to"]);
+        ("sa_cx_net_unix_datagram_send_to_addr", ["SA_UNUSED"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_datagram_send_common"; "sa_cx_net_unix_datagram_send_to_addr"]);
+        ("sa_cx_net_unix_datagram_recv_from", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_unix_addr_of_sockaddr"; "sa_cx_net_unix_datagram_recv_from"; "sa_cx_slot64"]);
+        ("sa_cx_net_unix_addr_kind", ["SA_UNUSED"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_addr_kind"]);
+        ("sa_cx_net_unix_addr_is_unnamed", ["SA_UNUSED"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_addr_is_unnamed"]);
+        ("sa_cx_net_unix_addr_path_ptr", ["SA_UNUSED"; "sa_cx_fs_intern"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_addr_path_ptr"]);
+        ("sa_cx_net_unix_addr_path_len", ["SA_UNUSED"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_addr_path_len"]);
+        ("sa_cx_net_unix_addr_abstract_ptr", ["SA_UNUSED"; "sa_cx_fs_intern"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_addr_abstract_ptr"]);
+        ("sa_cx_net_unix_addr_abstract_len", ["SA_UNUSED"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_unix_addr_abstract_len"]);
+        ("sa_cx_net_unix_addr_free", ["SA_UNUSED"; "sa_cx_net_fallible"; "sa_cx_net_uaddr_ent"; "sa_cx_net_uaddr_find"; "sa_cx_net_uaddrs"; "sa_cx_net_uaddrs_n"; "sa_cx_net_unix_addr_free"; "sa_fallible"]);
+        ("sa_cx_fs_utf8_ok", ["SA_UNUSED"; "sa_cx_fs_utf8_ok"]);
+        ("sa_cx_fs_b64_encode", ["SA_UNUSED"; "sa_cx_fs_b64_encode"]);
+        ("sa_cx_fs_b64_val", ["SA_UNUSED"; "sa_cx_fs_b64_val"]);
+        ("sa_cx_fs_b64_decode", ["SA_UNUSED"; "sa_cx_fs_b64_decode"; "sa_cx_fs_b64_val"; "sa_cx_fs_i63"]);
+        ("sa_cx_fs_interns", ["SA_UNUSED"; "sa_cx_fs_intern_ent"; "sa_cx_fs_interns"]);
+        ("sa_cx_fs_interns_n", ["SA_UNUSED"; "sa_cx_fs_interns_n"]);
+        ("sa_cx_fs_read_whole", ["SA_CX_FS_CLOSE"; "SA_CX_FS_OPEN"; "SA_CX_FS_READ"; "SA_UNUSED"; "sa_cx_fs_b64_encode"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_path"; "sa_cx_fs_read_whole"; "sa_cx_fs_utf8_ok"; "sa_fmt_new"]);
+        ("sa_cx_fs_loud_store", ["SA_UNUSED"; "sa_cx_fs_loud_store"]);
+        ("sa_cx_fs_file_open", ["SA_UNUSED"; "sa_cx_fs_do_open"; "sa_cx_fs_file_open"; "sa_cx_fs_i63"; "sa_cx_fs_path"]);
+        ("sa_cx_fs_file_create", ["SA_CX_FS_CLOSE"; "SA_CX_FS_OPEN"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_file_create"; "sa_cx_fs_path"]);
+        ("sa_cx_fs_file_close", ["SA_CX_FS_CLOSE"; "SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_file_close"; "sa_cx_fs_find"; "sa_cx_fs_remove"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_fd_remove"]);
+        ("sa_cx_fs_std_close", ["SA_CX_FS_CLOSE"; "SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_remove"; "sa_cx_fs_std_close"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_fd_remove"]);
+        ("sa_cx_fs_file_read", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_file_read"; "sa_cx_fs_find"; "sa_cx_fs_read_into"]);
+        ("sa_cx_fs_std_read", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_read_into"; "sa_cx_fs_std_read"; "sa_cx_slot64"]);
+        ("sa_cx_fs_file_read_exact", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_file_read_exact"; "sa_cx_fs_find"; "sa_cx_fs_read_exact_fd"]);
+        ("sa_cx_fs_file_write", ["SA_UNUSED"; "sa_cx_fs_data_bad"; "sa_cx_fs_ent"; "sa_cx_fs_file_write"; "sa_cx_fs_find"; "sa_cx_fs_write_all"]);
+        ("sa_cx_fs_file_sync", ["SA_CX_FS_FSYNC"; "SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_file_sync"; "sa_cx_fs_find"]);
+        ("sa_cx_fs_file_truncate", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_err"; "sa_cx_fs_file_truncate"; "sa_cx_fs_find"; "sa_cx_fs_i63"]);
+        ("sa_cx_fs_whence", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_fs_whence"]);
+        ("sa_cx_fs_file_seek", ["SA_CX_FS_LSEEK"; "SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_err"; "sa_cx_fs_file_seek"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_whence"]);
+        ("sa_cx_fs_open_read", ["SA_CX_FS_CLOSE"; "SA_CX_FS_OPEN"; "SA_UNUSED"; "sa_cx_fs_add"; "sa_cx_fs_err"; "sa_cx_fs_loud_store"; "sa_cx_fs_open_read"; "sa_cx_fs_path"; "sa_cx_slot64"]);
+        ("sa_cx_fs_open_write", ["SA_CX_FS_CLOSE"; "SA_CX_FS_OPEN"; "SA_UNUSED"; "sa_cx_fs_add"; "sa_cx_fs_err"; "sa_cx_fs_loud_store"; "sa_cx_fs_open_write"; "sa_cx_fs_path"; "sa_cx_slot64"]);
+        ("sa_cx_fs_open_options", ["SA_UNUSED"; "sa_cx_fs_do_open"; "sa_cx_fs_i63"; "sa_cx_fs_loud_store"; "sa_cx_fs_open_options"; "sa_cx_fs_path"; "sa_cx_slot64"]);
+        ("sa_cx_fs_open_create_excl", ["SA_UNUSED"; "sa_cx_fs_do_open"; "sa_cx_fs_loud_store"; "sa_cx_fs_open_create_excl"; "sa_cx_fs_path"; "sa_cx_slot64"]);
+        ("sa_cx_fs_from_raw_fd", ["SA_UNUSED"; "sa_cx_fs_add"; "sa_cx_fs_from_raw_fd"; "sa_cx_fs_i63"; "sa_cx_fs_loud_store"; "sa_cx_slot64"]);
+        ("sa_cx_fs_std_file_read", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_read_into"; "sa_cx_fs_std_file_read"; "sa_cx_slot64"]);
+        ("sa_cx_fs_std_file_read_at", ["SA_CX_FS_LSEEK"; "SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_read_into"; "sa_cx_fs_std_file_read_at"; "sa_cx_slot64"]);
+        ("sa_cx_fs_std_file_read_exact_at", ["SA_CX_DATA_MAX"; "SA_CX_FS_LSEEK"; "SA_CX_FS_READ"; "SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_std_file_read_exact_at"; "sa_cx_out_ok"]);
+        ("sa_cx_fs_std_file_write", ["SA_CX_DATA_MAX"; "SA_CX_FS_WRITE"; "SA_UNUSED"; "sa_cx_fs_data_bad"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_std_file_write"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_fs_std_file_write_at", ["SA_CX_DATA_MAX"; "SA_CX_FS_LSEEK"; "SA_CX_FS_WRITE"; "SA_UNUSED"; "sa_cx_fs_data_bad"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_std_file_write_at"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_fs_std_file_write_all_at", ["SA_CX_DATA_MAX"; "SA_CX_FS_LSEEK"; "SA_UNUSED"; "sa_cx_fs_data_bad"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_std_file_write_all_at"; "sa_cx_fs_write_all"]);
+        ("sa_cx_fs_std_file_seek", ["SA_CX_FS_LSEEK"; "SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_err"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_fs_std_file_seek"; "sa_cx_fs_whence"; "sa_cx_slot64"]);
+        ("sa_cx_fs_std_len", ["SA_CX_FS_STAT"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_path"; "sa_cx_fs_stat_t"; "sa_cx_fs_std_len"; "sa_cx_slot64"]);
+        ("sa_cx_fs_read_fallible", ["SA_UNUSED"; "sa_cx_fs_read_fallible"; "sa_cx_fs_read_whole"; "sa_fallible"]);
+        ("sa_cx_fs_std_read_whole", ["SA_UNUSED"; "sa_cx_fs_loud_store"; "sa_cx_fs_read_whole"; "sa_cx_fs_std_read_whole"; "sa_cx_slot64"]);
+        ("sa_cx_fs_read_view", ["SA_CX_FS_CLOSE"; "SA_CX_FS_OPEN"; "SA_CX_FS_READ"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_intern"; "sa_cx_fs_loud_store"; "sa_cx_fs_path"; "sa_cx_fs_read_view"; "sa_cx_slot64"; "sa_cx_slotptr"]);
+        ("sa_cx_fs_buffer_data", ["SA_UNUSED"; "sa_cx_fs_buffer_data"; "sa_cx_fs_i63"; "sa_cx_fs_intern"; "sa_fmt_data"; "sa_fmt_len"]);
+        ("sa_cx_fs_write_whole", ["SA_CX_FS_CLOSE"; "SA_CX_FS_OPEN"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_path"; "sa_cx_fs_write_all"; "sa_cx_fs_write_whole"]);
+        ("sa_cx_fs_write_file", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_data_bad"; "sa_cx_fs_i63"; "sa_cx_fs_path"; "sa_cx_fs_write_file"; "sa_cx_fs_write_whole"]);
+        ("sa_cx_fs_write_file_b64", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_b64_decode"; "sa_cx_fs_data_bad"; "sa_cx_fs_i63"; "sa_cx_fs_write_file_b64"; "sa_cx_fs_write_whole"]);
+        ("sa_cx_fs_metas", ["SA_UNUSED"; "sa_cx_fs_meta"; "sa_cx_fs_metas"]);
+        ("sa_cx_fs_metas_n", ["SA_UNUSED"; "sa_cx_fs_metas_n"]);
+        ("sa_cx_fs_meta_find", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_fs_meta"; "sa_cx_fs_meta_find"; "sa_cx_fs_metas"; "sa_cx_fs_metas_n"]);
+        ("sa_cx_fs_meta_add", ["SA_UNUSED"; "sa_cx_fs_meta"; "sa_cx_fs_meta_add"; "sa_cx_fs_metas"; "sa_cx_fs_metas_n"; "sa_fs_alloc"]);
+        ("sa_cx_fs_meta_free", ["SA_UNUSED"; "sa_cx_fs_meta"; "sa_cx_fs_meta_find"; "sa_cx_fs_meta_free"; "sa_cx_fs_metas"; "sa_cx_fs_metas_n"]);
+        ("sa_cx_fs_kind_code", ["SA_UNUSED"; "sa_cx_fs_kind_code"]);
+        ("sa_cx_fs_stat_nsec", ["SA_UNUSED"; "sa_cx_fs_stat_nsec"; "sa_cx_fs_stat_t"]);
+        ("sa_cx_fs_floor_d", ["SA_UNUSED"; "sa_cx_fs_floor_d"]);
+        ("sa_cx_fs_meta_fill", ["SA_CX_FS_LSTAT"; "SA_CX_FS_STAT"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_meta"; "sa_cx_fs_meta_fill"; "sa_cx_fs_stat_nsec"; "sa_cx_fs_stat_t"]);
+        ("sa_cx_fs_meta_field", ["SA_UNUSED"; "sa_cx_fs_floor_d"; "sa_cx_fs_meta"; "sa_cx_fs_meta_field"; "sa_cx_fs_meta_find"]);
+        ("sa_cx_fs_sbuf_put", ["SA_UNUSED"; "sa_cx_fs_sbuf"; "sa_cx_fs_sbuf_put"]);
+        ("sa_cx_fs_sbuf_str", ["SA_UNUSED"; "sa_cx_fs_sbuf"; "sa_cx_fs_sbuf_put"; "sa_cx_fs_sbuf_str"]);
+        ("sa_cx_fs_sbuf_json_str", ["SA_UNUSED"; "sa_cx_fs_sbuf"; "sa_cx_fs_sbuf_json_str"; "sa_cx_fs_sbuf_put"; "sa_cx_fs_sbuf_str"]);
+        ("sa_cx_fs_meta_json_handle", ["SA_UNUSED"; "sa_cx_fs_floor_d"; "sa_cx_fs_meta"; "sa_cx_fs_meta_json_handle"; "sa_fmt_new"]);
+        ("sa_cx_fs_dirs", ["SA_UNUSED"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dirs"]);
+        ("sa_cx_fs_dirs_n", ["SA_UNUSED"; "sa_cx_fs_dirs_n"]);
+        ("sa_cx_fs_dir_find", ["SA_UNUSED"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_find"; "sa_cx_fs_dirs"; "sa_cx_fs_dirs_n"; "sa_cx_fs_i63"]);
+        ("sa_cx_fs_dir_add", ["SA_UNUSED"; "sa_cx_fs_dir_add"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_item"; "sa_cx_fs_dirs"; "sa_cx_fs_dirs_n"; "sa_fs_alloc"]);
+        ("sa_cx_fs_dir_free", ["SA_UNUSED"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_find"; "sa_cx_fs_dir_free"; "sa_cx_fs_dirs"; "sa_cx_fs_dirs_n"]);
+        ("sa_cx_fs_dir_scan", ["SA_CX_FS_HAVE_DIRENT"; "SA_CX_FS_LSTAT"; "SA_UNUSED"; "sa_cx_fs_dir_item"; "sa_cx_fs_dir_scan"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_kind_code"; "sa_cx_fs_stat_t"]);
+        ("sa_cx_fs_dir_json_handle", ["SA_UNUSED"; "sa_cx_fs_dir_item"; "sa_cx_fs_dir_json_handle"; "sa_cx_fs_sbuf"; "sa_cx_fs_sbuf_json_str"; "sa_cx_fs_sbuf_str"; "sa_fmt_new"]);
+        ("sa_cx_fs_dir_items_free", ["SA_UNUSED"; "sa_cx_fs_dir_item"; "sa_cx_fs_dir_items_free"]);
+        ("sa_cx_fs_meta_fallible", ["SA_UNUSED"; "sa_cx_fs_dir_add"; "sa_cx_fs_dir_item"; "sa_cx_fs_dir_items_free"; "sa_cx_fs_dir_json_handle"; "sa_cx_fs_dir_scan"; "sa_cx_fs_meta"; "sa_cx_fs_meta_add"; "sa_cx_fs_meta_fallible"; "sa_cx_fs_meta_fill"; "sa_cx_fs_meta_json_handle"; "sa_cx_fs_path"; "sa_fallible"]);
+        ("sa_cx_fs_std_metadata", ["SA_UNUSED"; "sa_cx_fs_meta"; "sa_cx_fs_meta_add"; "sa_cx_fs_meta_fill"; "sa_cx_fs_meta_json_handle"; "sa_cx_fs_path"; "sa_cx_fs_std_metadata"; "sa_cx_slot64"]);
+        ("sa_cx_fs_std_read_dir", ["SA_UNUSED"; "sa_cx_fs_dir_add"; "sa_cx_fs_dir_item"; "sa_cx_fs_dir_items_free"; "sa_cx_fs_dir_json_handle"; "sa_cx_fs_dir_scan"; "sa_cx_fs_loud_store"; "sa_cx_fs_path"; "sa_cx_fs_std_read_dir"; "sa_cx_slot64"]);
+        ("sa_cx_fs_dir_get", ["SA_UNUSED"; "sa_cx_fs_dir_add"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_find"; "sa_cx_fs_dir_get"; "sa_cx_fs_dir_item"; "sa_cx_fs_i63"; "sa_cx_fs_loud_store"; "sa_cx_slot64"]);
+        ("sa_cx_fs_dir_entries_len", ["SA_UNUSED"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_entries_len"; "sa_cx_fs_dir_find"]);
+        ("sa_cx_fs_dir_entries_entry", ["SA_UNUSED"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_entries_entry"; "sa_cx_fs_dir_find"; "sa_cx_fs_i63"; "sa_cx_fs_intern"; "sa_cx_fs_loud_store"; "sa_cx_slot32"; "sa_cx_slot64"; "sa_cx_slotptr"]);
+        ("sa_cx_fs_dir_entry_name_ptr", ["SA_UNUSED"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_entry_name_ptr"; "sa_cx_fs_dir_find"; "sa_cx_fs_intern"]);
+        ("sa_cx_fs_dir_entry_field", ["SA_UNUSED"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_entry_field"; "sa_cx_fs_dir_find"]);
+        ("sa_cx_fs_dir_bulk", ["SA_UNUSED"; "sa_cx_fs_dir_bulk"; "sa_cx_fs_dir_ent"; "sa_cx_fs_dir_find"; "sa_cx_fs_i63"; "sa_cx_fs_intern"]);
+        ("sa_cx_fs_mkdir_p", ["SA_CX_FS_MKDIR"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_mkdir_p"]);
+        ("sa_cx_fs_rm_tree", ["SA_CX_FS_HAVE_DIRENT"; "SA_CX_FS_LSTAT"; "SA_CX_FS_RMDIR"; "SA_CX_FS_UNLINK"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_rm_tree"; "sa_cx_fs_stat_t"]);
+        ("sa_cx_fs_path_op", ["SA_CX_FS_CHMOD"; "SA_CX_FS_MKDIR"; "SA_CX_FS_RMDIR"; "SA_CX_FS_UNLINK"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_mkdir_p"; "sa_cx_fs_path"; "sa_cx_fs_path_op"; "sa_cx_fs_rm_tree"]);
+        ("sa_cx_fs_two_path", ["SA_CX_FS_CLOSE"; "SA_CX_FS_OPEN"; "SA_CX_FS_READ"; "SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_path"; "sa_cx_fs_two_path"; "sa_cx_fs_write_all"]);
+        ("sa_cx_fs_set_times", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_path"; "sa_cx_fs_set_times"]);
+        ("sa_cx_fs_chown", ["SA_UNUSED"; "sa_cx_fs_chown"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_path"]);
+        ("sa_cx_fs_fchown", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_err"; "sa_cx_fs_fchown"; "sa_cx_fs_find"; "sa_cx_fs_i63"]);
+        ("sa_cx_fs_exists", ["SA_CX_FS_ACCESS"; "SA_UNUSED"; "sa_cx_fs_exists"; "sa_cx_fs_loud_store"; "sa_cx_fs_path"; "sa_cx_slot64"]);
+        ("sa_cx_fs_canonicalize", ["SA_CX_FS_PATH_MAX"; "SA_UNUSED"; "sa_cx_fs_canonicalize"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_loud_store"; "sa_cx_slot64"; "sa_fmt_new"]);
+        ("sa_cx_fs_read_link", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_loud_store"; "sa_cx_fs_path"; "sa_cx_fs_read_link"; "sa_cx_slot64"; "sa_fmt_new"]);
+        ("sa_cx_fs_watch_create", ["SA_UNUSED"; "sa_cx_fs_watch_create"; "sa_cx_slot64"]);
+        ("sa_cx_fd_dup_raw", ["SA_CX_FS_DUP"; "SA_UNUSED"; "sa_cx_fd_dup_raw"; "sa_cx_fs_add"; "sa_cx_fs_i63"; "sa_cx_fs_loud_store"; "sa_cx_pidfd_add"; "sa_cx_pidfd_ent"; "sa_cx_pidfd_find"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_slot64"]);
+        ("sa_cx_fd_from_raw", ["SA_UNUSED"; "sa_cx_fd_from_raw"; "sa_cx_fs_add"; "sa_cx_fs_i63"; "sa_cx_fs_loud_store"; "sa_cx_pidfd_add_at"; "sa_cx_pidfd_ent"; "sa_cx_pidfd_find"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_slot64"]);
+        ("sa_cx_fd_into_raw", ["SA_UNUSED"; "sa_cx_fd_into_raw"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_loud_store"; "sa_cx_fs_remove"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_fd_remove"; "sa_cx_pidfd_ent"; "sa_cx_pidfd_find"; "sa_cx_slot32"]);
+        ("sa_cx_fd_as_raw", ["SA_UNUSED"; "sa_cx_fd_as_raw"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_loud_store"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_pidfd_ent"; "sa_cx_pidfd_find"; "sa_cx_slot32"]);
+        ("sa_cx_fd_close_raw", ["SA_CX_FS_CLOSE"; "SA_UNUSED"; "sa_cx_fd_close_raw"; "sa_cx_fs_i63"]);
+        ("sa_cx_fd_dup", ["SA_CX_FS_DUP"; "SA_UNUSED"; "sa_cx_fd_dup"; "sa_cx_fs_add"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_loud_store"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_slot64"]);
+        ("sa_cx_fd_is_terminal", ["SA_CX_FS_ISATTY"; "SA_UNUSED"; "sa_cx_fd_is_terminal"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_loud_store"; "sa_cx_slot64"]);
+        ("sa_cx_net_host_text", ["SA_UNUSED"; "sa_cx_net_addr_ent"; "sa_cx_net_host_text"]);
+        ("sa_cx_net_addr_host", ["SA_UNUSED"; "sa_cx_fs_intern"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_addr_host"; "sa_cx_net_host_text"; "sa_cx_std_last_error"]);
+        ("sa_cx_net_addr_host_len", ["SA_UNUSED"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_addr_host_len"; "sa_cx_net_host_text"; "sa_cx_std_last_error"]);
+        ("sa_cx_net_addr_port", ["SA_UNUSED"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_addr_port"; "sa_cx_std_last_error"]);
+        ("sa_cx_net_addr_family", ["SA_UNUSED"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_family"; "sa_cx_net_addr_find"; "sa_cx_std_last_error"]);
+        ("sa_cx_net_addr_scope_id", ["SA_UNUSED"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_addr_scope_id"; "sa_cx_std_last_error"]);
+        ("sa_cx_net_addr_free", ["SA_UNUSED"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_addr_free"; "sa_cx_net_addrs"; "sa_cx_net_addrs_n"; "sa_cx_net_fallible"; "sa_cx_std_last_error"; "sa_fallible"]);
+        ("sa_cx_net_addr_format", ["SA_UNUSED"; "sa_cx_finish_std"; "sa_cx_fs_i63"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_addr_format"; "sa_cx_net_host_text"; "sa_cx_slot64"]);
+        ("sa_cx_net_addr_reverse", ["SA_UNUSED"; "sa_cx_finish_std"; "sa_cx_fs_i63"; "sa_cx_net_addr_ent"; "sa_cx_net_addr_find"; "sa_cx_net_addr_reverse"; "sa_cx_slot64"]);
+        ("sa_cx_net_to_addr_first", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_addr_add"; "sa_cx_net_host"; "sa_cx_net_resolve"; "sa_cx_net_to_addr_first"; "sa_cx_slot64"]);
+        ("sa_cx_net_alists", ["SA_UNUSED"; "sa_cx_net_alist_ent"; "sa_cx_net_alists"]);
+        ("sa_cx_net_alists_n", ["SA_UNUSED"; "sa_cx_net_alists_n"]);
+        ("sa_cx_net_alist_find", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_alist_ent"; "sa_cx_net_alist_find"; "sa_cx_net_alists"; "sa_cx_net_alists_n"]);
+        ("sa_cx_net_to_addr_list", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_alist_ent"; "sa_cx_net_alists"; "sa_cx_net_alists_n"; "sa_cx_net_host"; "sa_cx_net_resolve"; "sa_cx_net_to_addr_list"; "sa_cx_slot64"; "sa_fs_alloc"]);
+        ("sa_cx_net_alist_next", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_addr"; "sa_cx_net_addr_add"; "sa_cx_net_alist_ent"; "sa_cx_net_alist_find"; "sa_cx_net_alist_next"; "sa_cx_slot64"]);
+        ("sa_cx_net_alist_remaining", ["SA_UNUSED"; "sa_cx_guard_store_out"; "sa_cx_net_alist_ent"; "sa_cx_net_alist_find"; "sa_cx_net_alist_remaining"; "sa_cx_slot64"]);
+        ("sa_cx_net_alist_reset", ["SA_UNUSED"; "sa_cx_net_alist_ent"; "sa_cx_net_alist_find"; "sa_cx_net_alist_reset"]);
+        ("sa_cx_net_alist_free", ["SA_UNUSED"; "sa_cx_net_alist_ent"; "sa_cx_net_alist_find"; "sa_cx_net_alist_free"; "sa_cx_net_alists"; "sa_cx_net_alists_n"]);
+        ("sa_cx_net_err_from_status", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_err_from_status"]);
+        ("sa_cx_net_err_from_posix", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_err_from_posix"]);
+        ("sa_cx_net_err_from_wsa", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_err_from_wsa"]);
+        ("sa_cx_net_err_name", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_err_name"; "sa_cx_slot64"]);
+        ("sa_cx_net_sockopts", ["SA_UNUSED"; "sa_cx_net_sockopt_ent"; "sa_cx_net_sockopts"]);
+        ("sa_cx_net_sockopts_n", ["SA_UNUSED"; "sa_cx_net_sockopts_n"]);
+        ("sa_cx_net_sockopt_find", ["SA_UNUSED"; "sa_cx_net_sockopt_ent"; "sa_cx_net_sockopt_find"; "sa_cx_net_sockopts"; "sa_cx_net_sockopts_n"]);
+        ("sa_cx_net_sockopt_store", ["SA_UNUSED"; "sa_cx_net_sockopt_ent"; "sa_cx_net_sockopt_find"; "sa_cx_net_sockopt_store"; "sa_cx_net_sockopts"; "sa_cx_net_sockopts_n"]);
+        ("sa_cx_net_setsockopt", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_opt_set"; "sa_cx_net_setsockopt"; "sa_cx_net_sockopt_store"]);
+        ("sa_cx_net_getsockopt", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_getsockopt"; "sa_cx_net_sockopt_ent"; "sa_cx_net_sockopt_find"; "sa_cx_slot64"]);
+        ("sa_cx_net_setsockopt_int", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_setsockopt_int"; "sa_cx_net_sockopt_store"]);
+        ("sa_cx_net_getsockopt_int", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_getsockopt_int"; "sa_cx_net_sockopt_ent"; "sa_cx_net_sockopt_find"; "sa_cx_slot32"]);
+        ("sa_cx_net_hostname", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_hostname"; "sa_cx_slot64"]);
+        ("sa_cx_net_ifaddrs_json", ["SA_CX_NET_HAVE_IFADDRS"; "SA_UNUSED"; "sa_cx_net_ifaddrs_json"; "sa_cx_slot64"; "sa_family"; "sa_fmt_new"]);
+        ("sa_cx_net_rotr32", ["SA_UNUSED"; "sa_cx_net_rotr32"]);
+        ("sa_cx_net_sha256", ["SA_UNUSED"; "sa_cx_net_rotr32"; "sa_cx_net_sha256"]);
+        ("sa_cx_net_rotl32", ["SA_UNUSED"; "sa_cx_net_rotl32"]);
+        ("sa_cx_net_md5", ["SA_UNUSED"; "sa_cx_net_md5"; "sa_cx_net_rotl32"]);
+        ("sa_cx_net_digest_hex", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_digest_hex"; "sa_cx_net_md5"; "sa_cx_net_sha256"; "sa_cx_slot64"]);
+        ("sa_cx_net_poll_fd", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_net_poll_fd"]);
+        ("sa_cx_net_poll_wait", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_net_poll_fd"; "sa_cx_net_poll_wait"; "sa_cx_slot64"]);
+        ("sa_cx_net_raw_socket", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_guard_store_out"; "sa_cx_net_fd_add"; "sa_cx_net_raw_socket"; "sa_cx_slot64"]);
+        ("sa_cx_netx_initialized", ["SA_UNUSED"; "sa_cx_netx_initialized"]);
+        ("sa_cx_netx_capacity", ["SA_UNUSED"; "sa_cx_netx_capacity"]);
+        ("sa_cx_netx_reactors", ["SA_UNUSED"; "sa_cx_netx_reactors"]);
+        ("sa_cx_netx_listener", ["SA_UNUSED"; "sa_cx_netx_listener"]);
+        ("sa_cx_netx_listened", ["SA_UNUSED"; "sa_cx_netx_listened"]);
+        ("sa_cx_netx_slots", ["SA_UNUSED"; "sa_cx_netx_slot_ent"; "sa_cx_netx_slots"]);
+        ("sa_cx_netx_slots_n", ["SA_UNUSED"; "sa_cx_netx_slots_n"]);
+        ("sa_cx_netx_queue", ["SA_UNUSED"; "sa_cx_netx_queue"; "sa_cx_netx_ticket_ent"]);
+        ("sa_cx_netx_queue_n", ["SA_UNUSED"; "sa_cx_netx_queue_n"]);
+        ("sa_cx_netx_next_slot", ["SA_UNUSED"; "sa_cx_netx_next_slot"]);
+        ("sa_cx_netx_enqueue", ["SA_UNUSED"; "sa_cx_netx_enqueue"; "sa_cx_netx_queue"; "sa_cx_netx_queue_n"; "sa_cx_netx_ticket_ent"]);
+        ("sa_cx_netx_slot_find", ["SA_UNUSED"; "sa_cx_netx_slot_ent"; "sa_cx_netx_slot_find"; "sa_cx_netx_slots"; "sa_cx_netx_slots_n"]);
+        ("sa_cx_netx_slot_remove", ["SA_UNUSED"; "sa_cx_netx_slot_ent"; "sa_cx_netx_slot_remove"; "sa_cx_netx_slots"; "sa_cx_netx_slots_n"]);
+        ("sa_cx_netx_init", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_netx_capacity"; "sa_cx_netx_init"; "sa_cx_netx_initialized"; "sa_cx_netx_listened"; "sa_cx_netx_listener"; "sa_cx_netx_next_slot"; "sa_cx_netx_queue_n"; "sa_cx_netx_reactors"; "sa_cx_netx_slots_n"]);
+        ("sa_cx_netx_listen", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_netx_initialized"; "sa_cx_netx_listen"; "sa_cx_netx_listened"; "sa_cx_netx_listener"]);
+        ("sa_cx_netx_contains", ["SA_UNUSED"; "sa_cx_netx_contains"]);
+        ("sa_cx_netx_classify", ["SA_UNUSED"; "sa_cx_netx_classify"; "sa_cx_netx_contains"; "sa_cx_netx_enqueue"; "sa_cx_netx_slot_ent"]);
+        ("sa_cx_netx_recv_ticket", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_netx_capacity"; "sa_cx_netx_classify"; "sa_cx_netx_enqueue"; "sa_cx_netx_initialized"; "sa_cx_netx_listener"; "sa_cx_netx_next_slot"; "sa_cx_netx_queue"; "sa_cx_netx_queue_n"; "sa_cx_netx_reactors"; "sa_cx_netx_recv_ticket"; "sa_cx_netx_slot_ent"; "sa_cx_netx_slot_remove"; "sa_cx_netx_slots"; "sa_cx_netx_slots_n"; "sa_cx_netx_ticket_ent"]);
+        ("sa_cx_netx_send_slot", ["SA_UNUSED"; "sa_cx_netx_send_slot"; "sa_cx_netx_slot_ent"; "sa_cx_netx_slot_find"]);
+        ("sa_cx_netx_push", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_netx_initialized"; "sa_cx_netx_push"; "sa_cx_netx_reactors"; "sa_cx_netx_send_slot"; "sa_cx_stage"]);
+        ("sa_cx_netx_broadcast", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_netx_broadcast"; "sa_cx_netx_initialized"; "sa_cx_netx_reactors"; "sa_cx_netx_send_slot"]);
+        ("sa_cx_netx_close_slot", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_netx_close_slot"; "sa_cx_netx_initialized"; "sa_cx_netx_slot_ent"; "sa_cx_netx_slot_find"; "sa_cx_netx_slot_remove"]);
+        ("sa_cx_netx_shutdown", ["SA_UNUSED"; "sa_cx_netx_initialized"; "sa_cx_netx_listened"; "sa_cx_netx_listener"; "sa_cx_netx_queue"; "sa_cx_netx_queue_n"; "sa_cx_netx_shutdown"; "sa_cx_netx_slots"; "sa_cx_netx_slots_n"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_fs_dir_ent"; "sa_cx_fs_dir_item"; "sa_cx_fs_ent"; "sa_cx_fs_intern_ent"; "sa_cx_fs_meta"; "sa_cx_fs_sbuf"; "sa_cx_fs_stat_t"; "sa_cx_net_addr"; "sa_cx_net_addr_ent"; "sa_cx_net_alist_ent"; "sa_cx_net_fd_ent"; "sa_cx_net_opt_ent"; "sa_cx_net_sockopt_ent"; "sa_cx_net_uaddr_ent"; "sa_cx_netx_slot_ent"; "sa_cx_netx_ticket_ent"; "sa_cx_pidfd_ent"; "sa_cx_proc_ent"] }
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -5408,16 +5817,11 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
-  let emit_pieces (name : string) (pieces : string list) =
-    let (start, stop, spans, prefix) =
-      emit_pieces_record pieces
-    in
-    piece_groups86 :=
-      { pg_name = name; pg_start = start;
-        pg_stop = stop; pg_pieces = spans;
-        pg_ws_prefix = prefix }
-      :: !piece_groups86
-  in
+  (* segment89: no standalone piece group remains
+     (shared was the last), so the [emit_pieces]
+     registrar is gone; [piece_groups86] stays empty
+     and the piece-group analysis path remains for
+     synthetic guards / future split literals *)
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -34145,7 +34549,8 @@ static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
 |};
   if fs_present || proc_present || net_present
      || http_server_present || http_client_present
-     || term_present then emit_pieces "shared"
+     || term_present then
+    emit_family_pieces ~cut:false shared_decl
     [ {|
 /* fs whole-family segment one core helpers (IO backbone,
    inventory cut 1/3 file+read+write): the 39 sa_fs_file_* /
