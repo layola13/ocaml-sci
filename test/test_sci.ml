@@ -47627,7 +47627,7 @@ L_PARENT:
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
-  (* residual7 stub pins (2026-12-22; oc1+od1+oe1+of1+og1+oh1 mirrored 64, 145 left): the ruled
+  (* residual7 stub pins (2026-12-22; oc1+od1+oe1+of1+og1+oh1+oi1 mirrored 73, 136 left): the ruled
      not-mirrored names (tls/ssh/quic/http3/dtls/http2/ws/db/
      ts/keyring) stay weak stubs; the runtime strong symbol is
      the ruled route.  hybrid_strong_override above covers a
@@ -226177,6 +226177,1169 @@ L_D:
     return 42
 |} in
      panb1_count t "sa_std_ssh_server_accept:" = 1 && panb1_count t "sa_std_ssh_server_bind_close:" = 1 && panb1_count t "lea rcx, [rax + 1090500848]" = 11);
+  (* oi1 (97341): sa_std_ws client 8 + tls add_ca
+     9-name guard (supported/connect/add_ca_file x2/
+     send_text/send_binary/ping/recv/close); interp len
+     full-i64 caps (connect 65536, ws ca 500, tls ca
+     180; plus32 used to PANIC OOB) + handle i63 + send
+     len 16MiB cap, ASM live ws-slot check on send/recv/
+     close (unknown handle -22, was -5/0), connect len
+     cap + https scheme rejected, tls add_ca PEM
+     BEGIN/END scan (non-PEM -5, was 0), emit_c mirrors
+     9 names (was weak stub): connect guard-then -5,
+     add_ca real file checks, recv clears slots -22.
+     Probe 107 shapes match0/fork107/silent105 ->
+     match107/fork0/silent0.  Live handshake/frame io
+     is residual. *)
+  try4_all "oi1 sup_ok"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ws_client_supported(&slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 conn_https_scheme"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ws_client_connect(&HTTPS, 20, &slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 conn_len_plus32"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ws_client_connect(&WSS, 4294967314, &slot)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 wsca_hosts_ok"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ws_client_add_ca_file(&HOSTS, 10)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 tlsca_hosts_nonpem"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_add_ca_file(&HOSTS, 10)
+    c = call @chk(st, -5)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 tlsca_cacrt_ok"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_add_ca_file(&CACRT, 34)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 stext_cross_cfg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_tls_client_config_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_ws_client_send_text(h, &DATA, 2)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tls_client_config_set_server_name(h, &DATA, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 ping_len126_bad"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ws_client_ping(424242, &hb, 126)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 recv_null_op"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ws_client_recv(424242, &np, &slot2)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "oi1 close_double_unk"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ws_client_close(424242, 1000, &DATA, 2)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_ws_client_close(424242, 1000, &DATA, 2)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "oi1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const WSS = utf8:"wss://127.0.0.1/ws"
+@const WS1 = utf8:"ws://127.0.0.1:1/ws"
+@const HTTP = utf8:"http://x/"
+@const HTTPS = utf8:"https://127.0.0.1/ws"
+@const DATA = utf8:"hello"
+@const MISS = utf8:"/nonexistent/x.pem"
+@const REL = utf8:"cert.pem"
+@const HOSTS = utf8:"/etc/hosts"
+@const HNAME = utf8:"/etc/hostname"
+@const CACRT = utf8:"/etc/ssl/certs/ca-certificates.crt"
+@const LONGPATH = utf8:"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_client_supported(&out: ptr) -> i32
+@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out: ptr) -> i32
+@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32
+@extern sa_std_ws_client_send_text(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_send_binary(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_ping(h: u64, &buf: ptr, len: u64) -> i32
+@extern sa_std_ws_client_recv(h: u64, &out_op: ptr, &out_buf: ptr) -> i32
+@extern sa_std_ws_client_close(h: u64, code: u16, &reason: ptr, reason_len: u64) -> i32
+@extern sa_std_tls_client_config_new(out: ptr) -> i32
+@extern sa_std_tls_client_config_set_server_name(h: u64, p: ptr, l: u64) -> i32
+@extern sa_std_tls_server_status_json(out: ptr) -> i32
+@extern sa_std_tls_server_buffer_len(h: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    t = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 512
+    hb = alloc 1048576
+    np = 0 as ptr
+    bp = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store hb+0, 47 as i64
+    st = call @sa_std_ws_client_close(424242, 1000, &DATA, 2)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_ws_client_close(424242, 1000, &DATA, 2)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !t
+    !v
+    !buf
+    !hb
+    !bp
+    return 42
+|} in
+     panb1_count t "sa_std_ws_client_close:" = 1 && panb1_count t "lea rcx, [rip + sa_http_ws_slots]" = 2 && panb1_count t "lea r8, [rip + sa_http_ws_slots]" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
