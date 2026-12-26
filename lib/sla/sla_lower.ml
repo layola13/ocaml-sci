@@ -282,6 +282,14 @@ type ctx = {
      homes canonicalise to [base+off], buffer loads to
      [B(base)], element slots to [B(base)+dyn]. *)
   addr_canon : (string, string) Hashtbl.t;
+  (* cold28: two-entry memo for [vec_canon]; aggregate copy
+     expansion alternates dst/src homes, so the last two
+     lookups cover ~47% of calls (cli_wire instrumented:
+     144944 calls, 68444 memo2 hits).  [canon_replace]
+     refreshes a memo entry whose key it rewrites, and the
+     per-function clear resets both slots. *)
+  mutable canon_memo1 : (string * string) option;
+  mutable canon_memo2 : (string * string) option;
   (* unit 21 S3b L3b1: modelled JSON handle registers.
      The sai surface carries JSON node handles as owned
      [u64] values (copyable integers), while sla user
@@ -1435,10 +1443,11 @@ let string_const ctx content =
       ctx.const_order <- name :: ctx.const_order;
       Hashtbl.replace ctx.str_info ("&" ^ name)
         (String.length content, content);
-      Hashtbl.replace ctx.str_lens ("&" ^ name)
-        (string_of_int (String.length content));
+      (* cold28: str_lens/str_durable writes for consts are
+         redundant since cold27 (helpers fall back to
+         str_info) and die at the per-function clear;
+         str_maxlen has no fallback, keep it. *)
       Hashtbl.replace ctx.str_maxlen ("&" ^ name) (String.length content);
-      Hashtbl.replace ctx.str_durable ("&" ^ name) true;
       "&" ^ name
 
 (* Call-argument text for a string ptr operand at a [&ptr]
@@ -5822,10 +5831,35 @@ and lower_deref ctx env ~expected (e : expr) (inner : expr)
    generation through an index branch chain, or falls back
    to releasing the loaded buffer pointer [buf] when the
    home has no registered roots in this function. *)
+and canon_replace ctx k v =
+  Hashtbl.replace ctx.addr_canon k v;
+  (match ctx.canon_memo1 with
+   | Some (mk, _) when mk == k || mk = k ->
+       ctx.canon_memo1 <- Some (k, v)
+   | _ -> ());
+  (match ctx.canon_memo2 with
+   | Some (mk, _) when mk == k || mk = k ->
+       ctx.canon_memo2 <- Some (k, v)
+   | _ -> ())
+
 and vec_canon ctx r =
-  match Hashtbl.find_opt ctx.addr_canon r with
-  | Some c -> c
-  | None -> r
+  match ctx.canon_memo1 with
+  | Some (k, c) when k == r || k = r -> c
+  | _ ->
+      (match ctx.canon_memo2 with
+       | Some (k, c) when k == r || k = r ->
+           ctx.canon_memo2 <- ctx.canon_memo1;
+           ctx.canon_memo1 <- Some (r, c);
+           c
+       | _ ->
+           let c =
+             match Hashtbl.find_opt ctx.addr_canon r with
+             | Some c -> c
+             | None -> r
+           in
+           ctx.canon_memo2 <- ctx.canon_memo1;
+           ctx.canon_memo1 <- Some (r, c);
+           c)
 
 and vec_root_add ctx home root =
   let key = vec_canon ctx home in
@@ -6250,7 +6284,7 @@ and release_elems_loop ctx buf len elem =
         emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
         let slot = fresh_reg ctx in
         emit ctx ((slot) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
-        Hashtbl.replace ctx.addr_canon slot
+        canon_replace ctx slot
           (vec_canon ctx buf ^ "+dyn");
         release_at ctx slot elem;
         emit ctx ("^" ^ (slot));
@@ -6372,7 +6406,7 @@ and release_dup_at_raw ctx addr ty =
         emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
         let slot = fresh_reg ctx in
         emit ctx ((slot) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
-        Hashtbl.replace ctx.addr_canon slot
+        canon_replace ctx slot
           (vec_canon ctx buf ^ "+dyn");
         release_dup_at ctx slot elem;
         emit ctx ("^" ^ (slot));
@@ -9194,7 +9228,7 @@ and vec_load_len ctx home = vec_load_field ctx home 8 "u64"
 
 and vec_load_buf ctx home =
   let r = vec_load_field ctx home 0 "ptr" in
-  Hashtbl.replace ctx.addr_canon r ("B(" ^ vec_canon ctx home ^ ")");
+  canon_replace ctx r ("B(" ^ vec_canon ctx home ^ ")");
   r
 
 and vec_load_cap ctx home = vec_load_field ctx home 16 "u64"
@@ -9270,10 +9304,10 @@ and vec_copy_loop ctx span dst_buf src_buf n_reg elem =
   emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
   let sp = fresh_reg ctx in
   emit ctx ((sp) ^ " = ptr_add " ^ (src_buf) ^ ", " ^ (off));
-  Hashtbl.replace ctx.addr_canon sp (vec_canon ctx src_buf ^ "+dyn");
+  canon_replace ctx sp (vec_canon ctx src_buf ^ "+dyn");
   let dp = fresh_reg ctx in
   emit ctx ((dp) ^ " = ptr_add " ^ (dst_buf) ^ ", " ^ (off));
-  Hashtbl.replace ctx.addr_canon dp (vec_canon ctx dst_buf ^ "+dyn");
+  canon_replace ctx dp (vec_canon ctx dst_buf ^ "+dyn");
   vec_copy_elem ctx span dp sp elem;
   (* Settle the interior pointers with moves before the
      back edge (a [ptr_add] on a heap base is not
@@ -9347,7 +9381,7 @@ and vec_copy_into_raw ctx span dst src elem =
      stored.  A zero buffer word (a fresh element slot)
      holds no generation and skips the release. *)
   let idx = vec_root_add ctx dst dst_buf in
-  Hashtbl.replace ctx.addr_canon dst_buf
+  canon_replace ctx dst_buf
     ("B(" ^ vec_canon ctx dst ^ ")");
   if memcpy_on && memcpy_elem_ok elem then begin
     move_count "vcopy_memcpy";
@@ -10290,7 +10324,7 @@ and vec_index_addr ctx env home elem (idx : expr) =
   emit ctx ((off) ^ " = mul " ^ ((operand_text ix)) ^ ", " ^ string_of_int (stride));
   let ptr = fresh_reg ctx in
   emit ctx ((ptr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
-  Hashtbl.replace ctx.addr_canon ptr (vec_canon ctx buf ^ "+dyn");
+  canon_replace ctx ptr (vec_canon ctx buf ^ "+dyn");
   (ptr, l_miss)
 
 (* Element home of a Vec index expression (for struct/enum/Vec
@@ -10663,7 +10697,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
   let known = vec_roots_of ctx home <> [] in
   let root_a = fresh_reg ctx in
   let idx_a = vec_root_add ctx home root_a in
-  Hashtbl.replace ctx.addr_canon root_a
+  canon_replace ctx root_a
     ("B(" ^ vec_canon ctx home ^ ")");
   let oldbuf = vec_load_buf ctx home in
   let grow_move =
@@ -10699,10 +10733,10 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
       emit_label ctx l_b;
       let sp = fresh_reg ctx in
       emit ctx ((sp) ^ " = ptr_add " ^ (oldbuf) ^ ", " ^ (wi));
-      Hashtbl.replace ctx.addr_canon sp (vec_canon ctx oldbuf ^ "+dyn");
+      canon_replace ctx sp (vec_canon ctx oldbuf ^ "+dyn");
       let dp = fresh_reg ctx in
       emit ctx ((dp) ^ " = ptr_add " ^ (root) ^ ", " ^ (wi));
-      Hashtbl.replace ctx.addr_canon dp (vec_canon ctx root ^ "+dyn");
+      canon_replace ctx dp (vec_canon ctx root ^ "+dyn");
       let w = fresh_reg ctx in
       emit ctx ((w) ^ " = load " ^ (sp) ^ "+0 as u64");
       emit ctx ("store " ^ (dp) ^ "+0, " ^ (w) ^ " as u64");
@@ -10744,7 +10778,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
       emit ctx ((goff) ^ " = mul " ^ (gi) ^ ", " ^ string_of_int (stride));
       let gslot = fresh_reg ctx in
       emit ctx ((gslot) ^ " = ptr_add " ^ (oldbuf) ^ ", " ^ (goff));
-      Hashtbl.replace ctx.addr_canon gslot
+      canon_replace ctx gslot
         (vec_canon ctx oldbuf ^ "+dyn");
       release_dup_at ctx gslot elem;
       emit ctx ("^" ^ (gslot));
@@ -10776,7 +10810,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
   let root_b = fresh_reg ctx in
   if known then begin
     let idx_b = vec_root_add ctx home root_b in
-    Hashtbl.replace ctx.addr_canon root_b
+    canon_replace ctx root_b
       ("B(" ^ vec_canon ctx home ^ ")");
     let l_grow_b = fresh_label ctx "VPUSH_GROWB" in
     let p = vec_load_field ctx home 24 "u64" in
@@ -13050,7 +13084,7 @@ and addr_of ctx home off =
   else begin
     let r = fresh_reg ctx in
     emit ctx ((r) ^ " = ptr_add " ^ (home) ^ ", " ^ string_of_int (off));
-    Hashtbl.replace ctx.addr_canon r
+    canon_replace ctx r
       (vec_canon ctx home ^ "+" ^ string_of_int off);
     r
   end
@@ -24566,6 +24600,8 @@ let lower_func_body ctx (f : func_decl) =
   (* Unit 21 S4b-3 route A: Vec buffer roots are per function. *)
   Hashtbl.clear ctx.vec_roots;
   Hashtbl.clear ctx.addr_canon;
+  ctx.canon_memo1 <- None;
+  ctx.canon_memo2 <- None;
   (* Unit 21 S4b-2: view bookkeeping is per function body. *)
   ctx.view_origins <- [];
   Hashtbl.clear ctx.view_invalidated;
@@ -25302,6 +25338,8 @@ let lower_test ctx (t : test_decl) =
   Hashtbl.clear ctx.handle_regs;
   Hashtbl.clear ctx.vec_roots;
   Hashtbl.clear ctx.addr_canon;
+  ctx.canon_memo1 <- None;
+  ctx.canon_memo2 <- None;
   ctx.view_origins <- [];
   Hashtbl.clear ctx.view_invalidated;
   (* str_view: durable/length state is keyed by register
@@ -25600,6 +25638,7 @@ let lower_program (prog : program) : string =
       vec_roots = Hashtbl.create 16;
       vec_infer = Hashtbl.create 16;
       addr_canon = Hashtbl.create 16;
+      canon_memo1 = None; canon_memo2 = None;
       need_print_i64 = false; need_print_u64 = false;
       need_print_bool = false; need_str_build = false;
       need_fmt_f64 = false; loops = [];
