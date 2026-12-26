@@ -31216,10 +31216,15 @@ let num_alias =
   | Some "0" -> false
   | _ -> true
 
+(* Default on since 2026-12-27 js60 marginal retest:
+   after refcount-cmp + comma-space, helper2 marginal
+   raw -90 / gzip9 -43 / brotli11 -249 three口径-
+   negative, harness 24/24 stack; SA_JS_HELPER_RENAME2=0
+   disables. *)
 let helper_rename2 =
   match Sys.getenv_opt "SA_JS_HELPER_RENAME2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let alias_rename_body body =
   if
