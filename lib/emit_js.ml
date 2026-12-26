@@ -32936,6 +32936,241 @@ let bang_paren_body body =
     end
   end
 
+(* refcount-cmp (js60 audit, SA_JS_REFCOUNT_CMP=1):
+   the exact refcount-decrement shape
+   [v=$Lk(p);v=$d(v,1);$Sk(p,v);if(!(v<=0))] (1,459
+   sites on connect) -> [if(v>0)].  Only this shape:
+   [v] comes from a fixed-offset i64 load
+   (getBigInt64) through [$d] sub64
+   (__w64(__i64(a)-__i64(b))), so it is an integer /
+   BigInt and never NaN, making [!(v<=0)] and [v>0]
+   equivalent.  The generic [!(x<=0)] -> [x>0] is
+   NOT sound (NaN: left true, right false) and is
+   not done; js60 sim generic single-char form
+   raw -5,844 / gzip9 -260 / brotli11 -344 rejected
+   on NaN semantics, exact shape raw -5,836 /
+   gzip9 -260 / brotli11 -269 three口径-negative.
+   Same guards as bang-paren: strings/comments
+   skipped verbatim, dynamic surface/template/regex
+   shape aborts.  Runs after bang-paren (final body
+   text shape). *)
+let refcount_cmp =
+  match Sys.getenv_opt "SA_JS_REFCOUNT_CMP" with
+  | Some "1" -> true
+  | _ -> false
+
+let refcount_cmp_body body =
+  if not refcount_cmp then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_lower c = c >= 'a' && c <= 'z' in
+      let abort = ref false in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      (* try parse exact shape at [!i]; on success return
+         (if_pos, end_pos, v) where [if_pos] is the index
+         of [if] and [end_pos] just past the closing [)] *)
+      let parse_shape () =
+        let j = ref !i in
+        let ws () =
+          while
+            !j < n
+            && (body.[!j] = ' ' || body.[!j] = '\n'
+                || body.[!j] = '\t')
+          do
+            incr j
+          done
+        in
+        let chr c =
+          ws ();
+          if !j < n && body.[!j] = c then begin
+            incr j;
+            true
+          end
+          else false
+        in
+        let lit s =
+          ws ();
+          let ls = String.length s in
+          if !j + ls <= n && String.sub body !j ls = s
+          then begin
+            j := !j + ls;
+            true
+          end
+          else false
+        in
+        let lower () =
+          ws ();
+          if !j < n && is_lower body.[!j] then begin
+            let c = body.[!j] in
+            incr j;
+            Some c
+          end
+          else None
+        in
+        let digits () =
+          ws ();
+          let a = !j in
+          while
+            !j < n && body.[!j] >= '0' && body.[!j] <= '9'
+          do
+            incr j
+          done;
+          if !j > a then Some (String.sub body a (!j - a))
+          else None
+        in
+        match lower () with
+        | None -> None
+        | Some v ->
+            if not (chr '=') then None
+            else if not (lit "$L") then None
+            else
+              match digits () with
+              | None -> None
+              | Some k ->
+                  if not (chr '(') then None
+                  else
+                    match lower () with
+                    | None -> None
+                    | Some p ->
+                        if
+                          not
+                            (chr ')' && chr ';'
+                             && chr v && chr '='
+                             && lit "$d" && chr '('
+                             && chr v && chr ','
+                             && chr '1' && chr ')'
+                             && chr ';' && lit "$S")
+                        then None
+                        else
+                          match digits () with
+                          | Some k2 when k2 = k ->
+                              if
+                                not
+                                  (chr '(' && chr p
+                                   && chr ',' && chr v
+                                   && chr ')' && chr ';')
+                              then None
+                              else begin
+                                ws ();
+                                let if_pos = !j in
+                                if
+                                  lit "if" && chr '('
+                                  && chr '!' && chr '('
+                                  && chr v && lit "<="
+                                  && chr '0' && chr ')'
+                                  && chr ')'
+                                then Some (if_pos, !j, v)
+                                else None
+                              end
+                          | _ -> None
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        let shape =
+          if
+            is_lower c
+            && (!prev_sig = ';' || !prev_sig = '{'
+                || !prev_sig = '}' || !prev_sig = ':'
+                || !prev_sig = '\000')
+          then parse_shape ()
+          else None
+        in
+        match shape with
+        | Some (if_pos, end_pos, v) ->
+            Buffer.add_substring out body !i (if_pos - !i);
+            Buffer.add_string out "if(";
+            Buffer.add_char out v;
+            Buffer.add_string out ">0)";
+            i := end_pos;
+            prev_sig := ')'
+        | None ->
+            if c = '"' || c = '\'' then begin
+              let start = !i in
+              incr i;
+              let closed = ref false in
+              while (not !closed) && !i < n do
+                let d = body.[!i] in
+                incr i;
+                if d = '\\' && !i < n then incr i
+                else if d = c then closed := true
+                else if d = '\n' then abort := true
+              done;
+              if not !closed then abort := true;
+              Buffer.add_substring out body start
+                (!i - start);
+              prev_sig := c
+            end
+            else if
+              c = '/' && !i + 1 < n
+              && (body.[!i + 1] = '/'
+                  || body.[!i + 1] = '*')
+            then begin
+              let start = !i in
+              if body.[!i + 1] = '/' then begin
+                while !i < n && body.[!i] <> '\n' do
+                  incr i
+                done
+              end
+              else begin
+                i := !i + 2;
+                let closed = ref false in
+                while (not !closed) && !i + 1 < n do
+                  if
+                    body.[!i] = '*'
+                    && body.[!i + 1] = '/'
+                  then begin
+                    i := !i + 2;
+                    closed := true
+                  end
+                  else incr i
+                done;
+                if not !closed then abort := true
+              end;
+              Buffer.add_substring out body start
+                (!i - start)
+            end
+            else if c = '/' then begin
+              if
+                not
+                  (is_ident !prev_sig || !prev_sig = ')'
+                   || !prev_sig = ']')
+              then abort := true;
+              Buffer.add_char out c;
+              prev_sig := c;
+              incr i
+            end
+            else begin
+              Buffer.add_char out c;
+              if c <> ' ' && c <> '\n' && c <> '\t' then
+                prev_sig := c;
+              incr i
+            end
+      done;
+      if !abort then body else Buffer.contents out
+    end
+  end
+
 (* Dispatch-CFG liveness for a dead temp [x] assigned at
    [pos] and used up to [span_end] (js54, shared by
    cmp-inline js55 and temp-inline): safe iff [x] is not
@@ -41554,14 +41789,15 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    bang_paren_body
+    refcount_cmp_body
+      (bang_paren_body
       (temp_inline_body
       (cmp_inline_body
       (comma_break_body
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
