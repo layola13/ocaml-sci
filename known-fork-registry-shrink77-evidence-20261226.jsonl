@@ -1,0 +1,7 @@
+{"shape":"hello","mode":"shrink-default","c_bytes":35049,"lit_bytes":352,"dup_excess":0,"macro_pool_save":0}
+{"shape":"std","mode":"shrink-default","c_bytes":42281,"lit_bytes":370,"dup_excess":0,"macro_pool_save":0}
+{"shape":"vtable","mode":"shrink-default","c_bytes":52404,"lit_bytes":364,"dup_excess":6,"macro_pool_save":0}
+{"shape":"th1","mode":"shrink-default","c_bytes":93956,"lit_bytes":660,"dup_excess":204,"macro_pool_save":78}
+{"shape":"ta1","mode":"shrink-default","c_bytes":87132,"lit_bytes":682,"dup_excess":204,"macro_pool_save":78}
+{"shape":"corpus478-shrink","files":363,"c_bytes":17623449,"lit_bytes":207179,"dup_excess":21568,"macro_pool_save":3178,"pooled_lits":53}
+{"shape":"corpus478-full","files":363,"c_bytes":32382797,"lit_bytes":338809,"dup_excess":45864,"macro_pool_save":4562}
