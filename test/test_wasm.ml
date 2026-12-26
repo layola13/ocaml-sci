@@ -4685,6 +4685,226 @@ L_ENTRY:
      ^ "+fl.pendingDeletes.length+','"
      ^ "+d2.authorized.resurrected.length+','+d2.total)")
     "true,keep.txt|old,true,keep.txt|old,true,0,0,0";
+  (* Cluster 42 (lion/komodo probes): emptyAdoption
+     lifecycle + createdDirs retry, folded exclusion +
+     allowlist + excluded enumeration cap, folded pair
+     contents/double-dirty/double-delete, resurrected
+     abort retention + cycle dedup + attention union. *)
+  let lion42_src = {|
+@const PK = utf8:"keep.txt"
+@const BACK = utf8:"back"
+@const KEEP = utf8:"keep"
+@const PA = utf8:"aaa.txt"
+@const AAA = utf8:"aaa"
+@const ND = utf8:"newdir"
+@const ND2 = utf8:"newdir2"
+@const PC = utf8:"Collide.txt"
+@const PL = utf8:"collide.txt"
+@const UP = utf8:"upper-content"
+@const LO = utf8:"lower"
+@const OLD = utf8:"old"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@extern sa_fs_remove_file(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_mkdir_p(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_remove_dir(&path: ptr, path_len: u64) -> i32
+@setup_adopt() -> i32:
+L_ENTRY:
+    a = call @sa_fs_write_file(&PA, 7, &AAA, 3)
+    b = call @sa_fs_mkdir_p(&ND, 6)
+    c = call @sa_fs_mkdir_p(&ND2, 7)
+    d = call @sa_fs_write_file(&PC, 11, &UP, 13)
+    s1 = add a, b
+    s2 = add s1, c
+    s3 = add s2, d
+    return s3
+@write_diff_pair() -> i32:
+L_ENTRY:
+    a = call @sa_fs_write_file(&PC, 11, &UP, 13)
+    b = call @sa_fs_write_file(&PL, 11, &LO, 5)
+    s1 = add a, b
+    return s1
+@remove_both() -> i32:
+L_ENTRY:
+    a = call @sa_fs_remove_file(&PC, 11)
+    b = call @sa_fs_remove_file(&PL, 11)
+    s1 = add a, b
+    return s1
+@remove_lower() -> i32:
+L_ENTRY:
+    st = call @sa_fs_remove_file(&PL, 11)
+    return st
+@resurrect_dirty() -> i32:
+L_ENTRY:
+    a = call @sa_fs_remove_file(&PK, 8)
+    b = call @sa_fs_write_file(&PK, 8, &BACK, 4)
+    c = call @sa_fs_write_file(&PC, 11, &UP, 13)
+    s1 = add a, b
+    s2 = add s1, c
+    return s2
+@cycle() -> i32:
+L_ENTRY:
+    a = call @sa_fs_remove_file(&PK, 8)
+    b = call @sa_fs_write_file(&PK, 8, &KEEP, 4)
+    c = call @sa_fs_remove_dir(&OLD, 3)
+    d = call @sa_fs_mkdir_p(&OLD, 3)
+    s1 = add a, b
+    s2 = add s1, c
+    s3 = add s2, d
+    return s3
+|} in
+  check_glue "lion42 emptyAdoption lifecycle createdDirs retry"
+    lion42_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion42a',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.setup_adopt();"
+     ^ "const ogf=dir.getFileHandle.bind(dir);"
+     ^ "let raced=false;"
+     ^ "dir.getFileHandle=async(n,o)=>{"
+     ^ "if(n==='Collide.txt'&&o&&o.create&&!raced){raced=true;"
+     ^ "dir._map.set(n,mkFile(n,'raced'))}"
+     ^ "return ogf(n,o)};"
+     ^ "let e=null;try{await api.fsFlushAuthorized()}"
+     ^ "catch(x){e=x}"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:new EventTarget(),document:null});"
+     ^ "const d=af.dirty();"
+     ^ "dir._map.delete('Collide.txt');"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "const d2=af.dirty();"
+     ^ "console.log(e.conflicts[0].reason+','"
+     ^ "+e.createdDirs.join('|')+','"
+     ^ "+e.emptyAdoptionPossible.join('|')+','"
+     ^ "+d.authorized.emptyAdoptionPossible.join('|')+','"
+     ^ "+d.authorized.createdDirs.length+','"
+     ^ "+d.authorized.created.join('|')+','"
+     ^ "+fl.createdDirs.join('|')+','"
+     ^ "+fl.emptyAdoptionPossible.join('|')+','"
+     ^ "+fl.skippedClean.join('|')+','"
+     ^ "+dir._map.has('newdir')+','"
+     ^ "+dir._map.has('newdir2')+','"
+     ^ "+dir._map.get('Collide.txt')._get()+','"
+     ^ "+d2.authorized.emptyAdoptionPossible.length+','"
+     ^ "+d2.attentionTotal)")
+    "external-added,newdir|newdir2,aaa.txt,aaa.txt,0,Collide.txt,,aaa.txt|Collide.txt,keep.txt|aaa.txt,true,true,upper-content,0,0";
+  check_glue "lion42 folded exclusion allowlist enum cap"
+    lion42_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const nm=mkDir('node_modules',["
+     ^ "['keep.txt',mkFile('keep.txt','k')],"
+     ^ "['other.txt',mkFile('other.txt','o')]]);"
+     ^ "const dir=mkDir('proj',["
+     ^ "['keep.txt',mkFile('keep.txt','keep')],"
+     ^ "['.git',mkFile('.git','gitfile')],"
+     ^ "['.GIT',mkDir('.GIT',[['x',mkFile('x','x')]])],"
+     ^ "['Node_Modules',mkDir('Node_Modules',"
+     ^ "[['y',mkFile('y','y')]])],"
+     ^ "['node_modules',nm]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion42b',indexedDB:idb});"
+     ^ "const info=await api.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir,"
+     ^ "allowPaths:['node_modules/keep.txt'],"
+     ^ "maxSkippedPaths:2});"
+     ^ "dir._map.set('TARGET',mkDir('TARGET',"
+     ^ "[['z',mkFile('z','z')]]));"
+     ^ "dir._map.set('dist',mkDir('dist',"
+     ^ "[['w',mkFile('w','w')]]));"
+     ^ "const chk=await api.fsCheckExternal("
+     ^ "{allowPaths:['node_modules/keep.txt'],"
+     ^ "maxExcludedPaths:2});"
+     ^ "console.log(info.files.map(f=>f.path).join('|')+','"
+     ^ "+info.skipped.map(x=>x.path).join('|')+','"
+     ^ "+info.skippedTruncated+','"
+     ^ "+chk.excluded+','+chk.excludedPaths.join('|')+','"
+     ^ "+chk.excludedTruncated+','"
+     ^ "+chk.addedExternal.length)")
+    "keep.txt|node_modules/keep.txt,.git|.GIT,2,6,.git|.GIT,4,0";
+  check_glue "lion42 folded pair contents double dirty delete"
+    lion42_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',"
+     ^ "[['keep.txt',mkFile('keep.txt','keep')]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion42c',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.write_diff_pair();"
+     ^ "let e1=null;try{await api.fsFlushAuthorized()}"
+     ^ "catch(e){e1=e.conflicts[0]}"
+     ^ "const snap=api.fsOverlayFiles();"
+     ^ "api.instance.exports.remove_lower();"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "const idb2=mkIdb();"
+     ^ "const dir2=mkDir('proj2',["
+     ^ "['Collide.txt',mkFile('Collide.txt','origU')],"
+     ^ "['collide.txt',mkFile('collide.txt','origL')]]);"
+     ^ "const api2=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion42d',indexedDB:idb2});"
+     ^ "await api2.fsAuthorizeDirectory("
+     ^ "{picker:async()=>dir2});"
+     ^ "api2.instance.exports.write_diff_pair();"
+     ^ "let e2=null;try{await api2.fsFlushAuthorized()}"
+     ^ "catch(e){e2=e.conflicts[0]}"
+     ^ "const untouched=dir2._map.get('Collide.txt')._get()"
+     ^ "+'|'+dir2._map.get('collide.txt')._get();"
+     ^ "api2.instance.exports.remove_both();"
+     ^ "const conf=await api2.fsFlushAuthorized("
+     ^ "{confirmDeletes:true});"
+     ^ "console.log(e1.reason+','+e1.localSize+','"
+     ^ "+e1.collidesSize+','+e1.contentsDiffer+','"
+     ^ "+new TextDecoder().decode(snap['Collide.txt'])"
+     ^ "+','+new TextDecoder().decode(snap['collide.txt'])"
+     ^ "+','"
+     ^ "+fl.created.join('|')+','"
+     ^ "+dir._map.get('Collide.txt')._get()+','"
+     ^ "+e2.reason+','+e2.contentsDiffer+','+untouched+','"
+     ^ "+conf.deleted.join('|')+','"
+     ^ "+dir2._map.has('Collide.txt')+','"
+     ^ "+dir2._map.has('collide.txt'))")
+    "local-folded-duplicate,5,13,true,upper-content,lower,Collide.txt,upper-content,local-folded-duplicate,true,origU|origL,Collide.txt|collide.txt,false,false";
+  check_glue "lion42 resurrected abort retention cycle attention"
+    lion42_src
+    (shim_js ^ fake_handle_js
+     ^ "const idb=mkIdb();"
+     ^ "const dir=mkDir('proj',["
+     ^ "['keep.txt',mkFile('keep.txt','keep')],"
+     ^ "['old',mkDir('old',[])]]);"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],"
+     ^ "{localStorage:shim,fsRoot:'lion42e',indexedDB:idb});"
+     ^ "await api.fsAuthorizeDirectory({picker:async()=>dir});"
+     ^ "api.instance.exports.cycle();"
+     ^ "api.instance.exports.cycle();"
+     ^ "const af=await api.fsInstallAutoFlush("
+     ^ "{target:new EventTarget(),document:null});"
+     ^ "const d0=af.dirty();"
+     ^ "api.instance.exports.resurrect_dirty();"
+     ^ "const ogf=dir.getFileHandle.bind(dir);"
+     ^ "let raced=false;"
+     ^ "dir.getFileHandle=async(n,o)=>{"
+     ^ "if(n==='Collide.txt'&&o&&o.create&&!raced){raced=true;"
+     ^ "dir._map.set(n,mkFile(n,'raced'))}"
+     ^ "return ogf(n,o)};"
+     ^ "let e=null;try{await api.fsFlushAuthorized()}"
+     ^ "catch(x){e=x}"
+     ^ "const d=af.dirty();"
+     ^ "dir._map.delete('Collide.txt');"
+     ^ "const fl=await api.fsFlushAuthorized();"
+     ^ "const d2=af.dirty();"
+     ^ "console.log(d0.authorized.resurrected.join('|')+','"
+     ^ "+d0.total+','+d0.attentionPaths.join('|')+','"
+     ^ "+e.resurrected.join('|')+','"
+     ^ "+d.authorized.resurrected.join('|')+','"
+     ^ "+fl.resurrected.join('|')+','"
+     ^ "+dir._map.get('keep.txt')._get()+','"
+     ^ "+d2.authorized.resurrected.length+','"
+     ^ "+d2.attentionTotal)")
+    "keep.txt|old,0,keep.txt|old,keep.txt|old,old|keep.txt,old|keep.txt,back,0,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
