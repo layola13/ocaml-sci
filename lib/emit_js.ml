@@ -3257,9 +3257,10 @@ function $S48(ptr, v) {
    13,226 generic $L/$S sites on connect; text sim raw
    -7,723 / gzip9 -5,001 / brotli11 -7,826 incl. helper
    defs).  Same normalization/conversion as generic
-   $L/$S; emitted only under SA_JS_FIXED_OFF_EXT3,
-   otherwise unreferenced and pruned, so default output
-   is byte-identical. */
+   $L/$S; emitted only under SA_JS_FIXED_OFF_EXT3
+   (default on since 2026-12-27 js62, =0 disables),
+   otherwise unreferenced and pruned, so =0 output is
+   byte-identical to js61. */
 function $L49(ptr) {
   return __dv.getBigInt64((typeof ptr === "bigint" ? Number(ptr) : ptr) + 376, true);
 }
@@ -31773,8 +31774,10 @@ let fixed_off_ext2_index offset =
     Some (25 + Int64.to_int (Int64.div (Int64.sub offset 184L) 8L))
   else None
 
-(* Fixed-offset ext3 table (js62, A/B default off;
-   SA_JS_FIXED_OFF_EXT3=1 enables): offsets 376..1024
+(* Fixed-offset ext3 table (js62, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 both modes;
+   SA_JS_FIXED_OFF_EXT3=0 disables): offsets 376..1024
    step 8 (index 49..130) plus 8376/8384/8392 (131..133),
    13,226 generic sites on the js61 connect 3,612,610 B;
    text sim raw -7,723 / gzip9 -5,001 / brotli11 -7,826
@@ -31784,8 +31787,8 @@ let fixed_off_ext2_index offset =
    sites, deferred as separate single items. *)
 let fixed_off_ext3 =
   match Sys.getenv_opt "SA_JS_FIXED_OFF_EXT3" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let fixed_off_ext3_index offset =
   if offset >= 376L && offset <= 1024L
