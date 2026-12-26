@@ -385,6 +385,16 @@ let core_externs =
     "sa_std_ssh_channel_read";
     "sa_std_ssh_channel_send_exit";
     "sa_std_ssh_channel_close";
+    (* oh1 (96743): ssh server 9-name guard mirror *)
+    "sa_std_ssh_server_listen";
+    "sa_std_ssh_server_accept";
+    "sa_std_ssh_server_auth_next";
+    "sa_std_ssh_server_auth_accept";
+    "sa_std_ssh_server_auth_deny";
+    "sa_std_ssh_server_bind_close";
+    "sa_std_ssh_server_channel_accept";
+    "sa_std_ssh_server_channel_exec";
+    "sa_std_ssh_server_session_close";
     (* E-class multipart whole-family expansion (muse 60634,
        first of multipart/regex/json/toml/yaml, ts not
        mirrored): 18 names over the shared next_handle counter
@@ -1641,7 +1651,16 @@ let probe_externs =
     "sa_std_ssh_channel_write";
     "sa_std_ssh_channel_read";
     "sa_std_ssh_channel_send_exit";
-    "sa_std_ssh_channel_close" ]
+    "sa_std_ssh_channel_close";
+    "sa_std_ssh_server_listen";
+    "sa_std_ssh_server_accept";
+    "sa_std_ssh_server_auth_next";
+    "sa_std_ssh_server_auth_accept";
+    "sa_std_ssh_server_auth_deny";
+    "sa_std_ssh_server_bind_close";
+    "sa_std_ssh_server_channel_accept";
+    "sa_std_ssh_server_channel_exec";
+    "sa_std_ssh_server_session_close" ]
 
 (* E-class multipart names whose core definition needs the
    sa_cx_mp_*/sa_nh_* helper block *)
@@ -15426,6 +15445,37 @@ static SA_UNUSED int32_t sa_cx_og1_connect(const void *host,
   return 7;
 }
 static SA_UNUSED int32_t sa_cx_og1_bad(void) { return 2; }
+/* oh1 (96743): ssh server guard mirror of lib/interp.ml.
+   No live bind/session on this side (listen/accept/
+   handshake/auth/channel io are the registered live
+   residual): listen validates out (cleared first)/
+   hostkey ptr/addr+hostkey len 65536 caps/port (u32
+   domain [0,65535])/null addr with len in interp order,
+   guard-pass returns 6 like an unreadable hostkey.
+   accept/channel_accept check out first (null 1, else
+   slot cleared) then the handle; the remaining ops
+   check the handle first, so they return 2 leaving
+   every out slot untouched. */
+static SA_UNUSED int32_t sa_cx_oh1_listen(const void *addr,
+                                          uint64_t addr_len,
+                                          uint64_t port,
+                                          const void *hostkey,
+                                          uint64_t hostkey_len,
+                                          void *out) {
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  port &= 4294967295ULL;
+  if (!hostkey || addr_len > 65536 || hostkey_len > 65536 ||
+      port > 65535 || (addr_len > 0 && !addr))
+    return 1;
+  return 6;
+}
+static SA_UNUSED int32_t sa_cx_oh1_accept(void *out) {
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  return 2;
+}
+static SA_UNUSED int32_t sa_cx_oh1_bad(void) { return 2; }
 /* OCaml int_of_string_opt on a 63-bit int: optional sign, 0x/0o/0b
    prefixes, underscores after the first digit (repeating/trailing ok),
    no surrounding whitespace; overflow rejects */
@@ -46243,6 +46293,25 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       | "sa_std_ssh_channel_send_exit"
       | "sa_std_ssh_channel_close" when n >= 1 ->
           Some ([], "sa_cx_og1_bad()")
+      | "sa_std_ssh_server_listen" when n >= 6 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_oh1_listen(%s, %s, %s, %s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (u64_p 2) (ptr_p 3)
+                (u64_p 4) (ptr_p 5) )
+      | "sa_std_ssh_server_accept"
+      | "sa_std_ssh_server_channel_accept" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_oh1_accept(%s)" (ptr_p 1) )
+      | "sa_std_ssh_server_auth_next"
+      | "sa_std_ssh_server_auth_accept"
+      | "sa_std_ssh_server_auth_deny"
+      | "sa_std_ssh_server_bind_close"
+      | "sa_std_ssh_server_channel_exec"
+      | "sa_std_ssh_server_session_close" when n >= 1 ->
+          Some ([], "sa_cx_oh1_bad()")
       (* E-class multipart whole-family expansion (muse 60634):
          helper calls mirror lib/interp.ml argument order,
          out-slot clearing and failure codes 0/1/2/3/9/100 *)
@@ -50301,7 +50370,9 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_oe1_close"; "sa_cx_oe1_peer";
            "sa_cx_of1_connect"; "sa_cx_of1_json";
            "sa_cx_of1_hello"; "sa_cx_og1_supported";
-           "sa_cx_og1_connect"; "sa_cx_og1_bad" ]
+           "sa_cx_og1_connect"; "sa_cx_og1_bad";
+           "sa_cx_oh1_listen"; "sa_cx_oh1_accept";
+           "sa_cx_oh1_bad" ]
        else [])
     @ (if probe_present || json_present then
          [ "sa_cx_jval";

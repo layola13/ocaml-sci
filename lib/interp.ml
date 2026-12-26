@@ -17935,7 +17935,9 @@ and call_builtin it name args =
         mem_store it (need 5) U64 (VInt 0L);
         let addr_len = to_int64 (need 1) in
         let hk_len = to_int64 (need 4) in
-        let port = to_int64 (need 2) in
+        (* oh1 (96743): port is u32 in the declared surface;
+           ASM/C truncate to 32 bits, mirror that. *)
+        let port = Int64.logand (to_int64 (need 2)) 0xFFFFFFFFL in
         if to_int64 (need 3) = 0L
            || Int64.unsigned_compare addr_len 65536L > 0
            || Int64.unsigned_compare hk_len 65536L > 0
@@ -17967,7 +17969,8 @@ and call_builtin it name args =
       if to_int64 (need 1) = 0L then VInt 1L
       else begin
         mem_store it (need 1) U64 (VInt 0L);
-        let h = Int64.to_int (to_int64 (need 0)) in
+        let h64 = to_int64 (need 0) in
+        let h = if h64 < 0L then -1 else Int64.to_int h64 in
         (match Hashtbl.find_opt it.ssh_binds h with
          | None -> VInt 2L
          | Some bind -> (
@@ -17986,7 +17989,8 @@ and call_builtin it name args =
       if to_int64 (need 1) = 0L then VInt 1L
       else begin
         mem_store it (need 1) U64 (VInt 0L);
-        let h = Int64.to_int (to_int64 (need 0)) in
+        let h64 = to_int64 (need 0) in
+        let h = if h64 < 0L then -1 else Int64.to_int h64 in
         (match Hashtbl.find_opt it.ssh_server_sessions h with
          | None -> VInt 2L
          | Some ss -> (
@@ -18212,7 +18216,8 @@ and call_builtin it name args =
                 Ssh_transport.disconnect client.ssh_sess;
                 VInt 0L))
   | "sa_std_ssh_server_bind_close" ->
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h = if h64 < 0L then -1 else Int64.to_int h64 in
       (match Hashtbl.find_opt it.ssh_binds h with
        | None -> VInt 2L
        | Some bind ->
@@ -18225,7 +18230,8 @@ and call_builtin it name args =
       (* pending-message state machine (sci sa_ssh_server.zig):
          bad session -> 2, null out / no pending / double pending
          -> 1, wire io -> 6 *)
-      let h = Int64.to_int (to_int64 (need 0)) in
+      let h64 = to_int64 (need 0) in
+      let h = if h64 < 0L then -1 else Int64.to_int h64 in
       (match Hashtbl.find_opt it.ssh_server_sessions h with
        | None -> VInt 2L
        | Some ss -> (
