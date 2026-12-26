@@ -32371,8 +32371,11 @@ let u8_load_body body =
     end
   end
 
-(* comma-space / break-semi (js50 audit, A/B default off;
-   SA_JS_COMMA_SPACE=1 / SA_JS_BREAK_SEMI=1 enable):
+(* comma-space / break-semi (js50 audit; break-semi
+   default on since 2026-12-27 per muse DM98039
+   three口径-negative rule after harness 24/24 both
+   modes, SA_JS_BREAK_SEMI=0 disables; comma-space
+   stays opt-in, SA_JS_COMMA_SPACE=1 enables):
    js49 left comma-space as a follow-up single item
    (simulated three口径-negative on the js48 connect),
    but on the js49 connect (3,767,734 B) code-region
@@ -32400,8 +32403,8 @@ let comma_space =
 
 let break_semi =
   match Sys.getenv_opt "SA_JS_BREAK_SEMI" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let comma_break_body body =
   if not (comma_space || break_semi) then body
