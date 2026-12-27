@@ -39608,8 +39608,10 @@ let s0l0_rename_body body =
     end
   end
 
-(* ac-rename (js88 audit, A/B default off;
-   SA_JS_AC_RENAME=1 enables): the one-character [T] is
+(* ac-rename (js88 audit, default on since 2026-12-27
+   per muse DM98039 three口径-negative rule after
+   harness 24/24 default/ac; SA_JS_AC_RENAME=0
+   disables): the one-character [T] is
    unused as a code identifier while the program
    function [ac] has 6,035 sites (6,034 calls, one
    declaration, one table entry) on the js87 connect
@@ -39629,8 +39631,8 @@ let s0l0_rename_body body =
 
 let ac_rename =
   match Sys.getenv_opt "SA_JS_AC_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let ac_rename_body body =
   if not ac_rename then body
