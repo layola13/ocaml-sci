@@ -231356,8 +231356,9 @@ L_ENTRY:
     (match
        verify_str
          (cap94_wrap
-            [ "handle = 5"; "assume_cap = 7"; "x = assume_cap";
-              "!x"; "!assume_cap"; "!handle" ])
+            [ "hslot = alloc 8"; "handle = load hslot+0 as i64";
+              "assume_cap = 7"; "x = assume_cap";
+              "!x"; "!handle"; "!hslot" ])
      with
      | Ok _ -> true
      | Error _ -> false)
