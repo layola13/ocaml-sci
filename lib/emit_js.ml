@@ -31566,8 +31566,8 @@ let rt_i64 =
    sides can never disagree. *)
 let l3_alias =
   match Sys.getenv_opt "SA_JS_L3_ALIAS" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let l3_renamed = ref false
 
@@ -35188,8 +35188,10 @@ let exn_dedupe_body body =
     end
   end
 
-(* $L3 alias (js74 audit, A/B default off;
-   SA_JS_L3_ALIAS=1 enables): the fixed-offset load
+(* $L3 alias (js74 audit, default on since 2026-12-27
+   per muse DM98039 three口径-negative rule after
+   harness 24/24 default/l3; SA_JS_L3_ALIAS=0 disables):
+   the fixed-offset load
    helper [$L3] (offset 24, the exn-flag cell) is called
    at 14,183 sites on the js73 connect 3,228,953 B, the
    most frequent 3-char helper name left.  Renaming body
