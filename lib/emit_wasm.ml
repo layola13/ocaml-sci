@@ -6503,7 +6503,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsOpfsLoad"; "fsOpfsFlush"; "fsStorageEstimate";
         "fsInstallAutoFlush"; "fsCheckExternal";
         "fsReloadExternal"; "fsInstallCrossTab";
-        "fsImportFiles"; "fsExportFile"; "fsStat"; "fsChmod";
+        "fsImportFiles"; "fsExportFile"; "fsStat"; "fsChmod"; "fsWatch";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6562,6 +6562,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsExportFile" line
                 || starts "    fsStat" line
                 || starts "    fsChmod" line
+                || starts "    fsWatch" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -6656,7 +6657,8 @@ let glue_filter_default_host (extern_names : string list)
          "          normPath, authOverlay, authHandles, authBase,";
          "          authBaseDirs, authResurrected, authEmptyAdopted,";
          "          authRoots, underAuthRoot, storage, fsPrefix,";
-         "          vfsSet, vfsGet, isAuthPath, validMtime, validMode });";
+         "          vfsSet, vfsGet, isAuthPath, validMtime, validMode,\n"
+         ^ "          emitFsWatch });";
          "      } catch (e) {";
          "        for (const n of faces)";
          "          if (ctx[n] !== prev[n]) ctx[n] = prev[n];";
@@ -6726,7 +6728,7 @@ let glue_filter_default_host (extern_names : string list)
         ^ "    authResurrected, authEmptyAdopted,\n"
         ^ "    underAuthRoot,\n"
         ^ "    storage, fsPrefix, vfsSet, vfsGet, isAuthPath,\n"
-        ^ "    validMtime, validMode } = env;\n"
+        ^ "    validMtime, validMode, emitFsWatch } = env;\n"
         ^ "  let authDirHandle = null;\n"
         ^ String.concat "\n" (List.rev !chunk_lines)
         ^ "\n  return ctx;\n}\n" in
@@ -7223,6 +7225,109 @@ function saDefaultHost(ctx) {
     || norm.startsWith(r.prefix + "/"));
   const isAuthPath = (norm) => authOverlay.has(norm)
     || authHandles.has(norm) || underAuthRoot(norm);
+  // Watch (cluster 54): in-page change events for the
+  // web FS faces, closing the watch residual for the
+  // simulated + overlay layers.  Every vfsSet/vfsRemove
+  // (program writes via fd/sa_fs faces, import, chmod,
+  // rename as set+remove, delete) emits synchronously
+  // AFTER the write lands; a failed write (quota)
+  // emits nothing.  Authorized/OPFS preload, external
+  // reload and revoke emit from the lazy chunk with
+  // source preload/external/revoke; flush itself does
+  // not change overlay content, so it emits nothing.
+  // Cross-tab simulated changes arrive via the storage
+  // event (source storage; it never fires in the
+  // originating tab, so no double delivery).  There is
+  // no File System Access watch: real external edits
+  // still surface through fsCheckExternal /
+  // fsInstallCrossTab onExternal, not here.  A throwing
+  // callback is isolated and counted on the handle
+  // (errors), never breaking the write or other
+  // watchers.
+  const fsWatchers = new Set();
+  let fsWatchHint = null;
+  const fsWatchDeliver = (w, ev) => {
+    if (w.path !== "" && ev.path !== w.path
+        && !(w.recursive
+             && ev.path.startsWith(w.path + "/")))
+      return;
+    try { w.cb(ev); }
+    catch (e) { w.errors++; }
+  };
+  const emitFsWatch = (type, path, got, source) => {
+    if (!fsWatchers.size) return;
+    const ev = { type, path,
+      dir: !!(got && got.dir),
+      size: got && !got.dir && got.bytes
+        ? got.bytes.length : 0,
+      lastModified: got ? (got.lastModified ?? null)
+        : null,
+      mode: got ? (got.mode ?? null) : null,
+      source: source || "local" };
+    for (const w of [...fsWatchers])
+      fsWatchDeliver(w, ev);
+  };
+  ctx.fsWatch = (cb, options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsWatch() needs web mode "
+        + "(browser localStorage or {webHost:true})");
+    if (typeof cb !== "function")
+      throw new Error("sa-wasm: fsWatch() needs a "
+        + "callback function");
+    const norm0 = normPath(options.path ?? "");
+    if (norm0 === null)
+      throw new Error("sa-wasm: fsWatch path escapes "
+        + "root: " + options.path);
+    const w = { cb, path: norm0.normalize("NFC"),
+      recursive: options.recursive !== false,
+      errors: 0, off: null };
+    fsWatchers.add(w);
+    const target = options.eventTarget
+      || (typeof globalThis !== "undefined"
+          ? globalThis : null);
+    if (options.storageEvents !== false && storage
+        && target
+        && typeof target.addEventListener === "function"
+        && typeof target.removeEventListener
+           === "function") {
+      const onStorage = (e) => {
+        if (!e || typeof e.key !== "string"
+            || !e.key.startsWith(fsPrefix)) return;
+        const path = e.key.slice(fsPrefix.length);
+        if (!path || authOverlay.has(path)) return;
+        const oldV = e.oldValue ?? null;
+        const newV = e.newValue ?? null;
+        if (oldV === newV) return;
+        const got = newV !== null
+          ? parseStored(String(newV))
+          : oldV !== null
+            ? parseStored(String(oldV)) : null;
+        fsWatchDeliver(w, { type: oldV === null
+            ? "create" : newV === null ? "delete"
+            : "modify",
+          path, dir: !!(got && got.dir),
+          size: got && !got.dir && got.bytes
+            ? got.bytes.length : 0,
+          lastModified: got
+            ? (got.lastModified ?? null) : null,
+          mode: got ? (got.mode ?? null) : null,
+          source: "storage" });
+      };
+      target.addEventListener("storage", onStorage);
+      w.off = () =>
+        target.removeEventListener("storage", onStorage);
+    }
+    let live = true;
+    return { path: w.path, recursive: w.recursive,
+      get errors() { return w.errors; },
+      unsubscribe() {
+        if (!live) return false;
+        live = false;
+        fsWatchers.delete(w);
+        if (w.off) w.off();
+        return true;
+      } };
+  };
   const vfsGet = (norm) => {
     if (norm === "") return { dir: true,
       bytes: new Uint8Array(0), lastModified: null,
@@ -7248,8 +7353,10 @@ function saDefaultHost(ctx) {
     const lastModified = isDir ? null
       : mtime === undefined ? Date.now()
       : validMtime(mtime);
+    const prevEntry = vfsGet(norm);
+    const hint = fsWatchHint; fsWatchHint = null;
     const keepMode = mode === undefined
-      ? ((vfsGet(norm) || {}).mode ?? null)
+      ? ((prevEntry || {}).mode ?? null)
       : validMode(mode);
     if (isAuthPath(norm)) {
       const prev = authOverlay.get(norm);
@@ -7262,6 +7369,10 @@ function saDefaultHost(ctx) {
           deleted: false, lastModified,
           mode: keepMode });
       if (storage) storage.removeItem(fsPrefix + norm);
+      emitFsWatch(hint || (prevEntry ? "modify"
+          : "create"), norm,
+        { dir: !!isDir, bytes, lastModified,
+          mode: keepMode });
       return 0;
     }
     if (!storage) {
@@ -7299,6 +7410,10 @@ function saDefaultHost(ctx) {
         "; file unchanged";
       return 6;
     }
+    emitFsWatch(hint || (prevEntry ? "modify"
+        : "create"), norm,
+      { dir: !!isDir, bytes, lastModified,
+        mode: keepMode });
     return 0;
   };
   const vfsList = () => {
@@ -7332,6 +7447,7 @@ function saDefaultHost(ctx) {
   // pendingDeletes and only really deletes on
   // {confirmDeletes:true}.  Simulated paths delete at once.
   const vfsRemove = (norm) => {
+    const prevEntry = vfsGet(norm);
     authResurrected.delete(norm);
     // Cluster 43: deleting the adopted file locally
     // retires its emptyAdoptionPossible marker -- the
@@ -7344,6 +7460,8 @@ function saDefaultHost(ctx) {
         bytes: new Uint8Array(0), deleted: true });
     }
     if (storage) storage.removeItem(fsPrefix + norm);
+    if (prevEntry)
+      emitFsWatch("delete", norm, prevEntry);
   };
   if (webMode() && storage && opts.webFsFiles) {
     for (const [p, content] of Object.entries(opts.webFsFiles)) {
@@ -7479,6 +7597,7 @@ function saDefaultHost(ctx) {
     if (!got)
       throw new Error("sa-wasm: fsChmod no such path: "
         + norm);
+    fsWatchHint = "chmod";
     const rc = vfsSet(norm, got.bytes, got.dir,
       got.lastModified ?? null, mode);
     if (rc !== 0)
@@ -9076,6 +9195,10 @@ function saDefaultHost(ctx) {
       lastModified: f.lastModified ?? null,
       bytes: bytes.slice() });
     if (storage) storage.removeItem(fsPrefix + norm);
+    emitFsWatch("create", norm,
+      { dir: false, bytes,
+        lastModified: validMtime(f.lastModified),
+        mode: validMode(f.mode) }, "preload");
     return { path: norm, size: bytes.length };
   };
   const authPersist = async (key, handle, info) => {
@@ -9229,6 +9352,10 @@ function saDefaultHost(ctx) {
         authOverlay.set(norm, { dir: true,
           bytes: new Uint8Array(0), deleted: false });
         authBaseDirs.add(norm);
+        emitFsWatch("create", norm,
+          { dir: true, bytes: new Uint8Array(0),
+            lastModified: null, mode: null },
+          "preload");
       }
     }
     const files = [];
@@ -10287,6 +10414,10 @@ function saDefaultHost(ctx) {
         bytes: new Uint8Array(0), deleted: false });
       authBaseDirs.add(a.path);
       if (storage) storage.removeItem(fsPrefix + a.path);
+      emitFsWatch("create", a.path,
+        { dir: true, bytes: new Uint8Array(0),
+          lastModified: null, mode: null },
+        "external");
       loadedDirs.push(a.path);
     }
     const reloaded = [];
@@ -10307,6 +10438,11 @@ function saDefaultHost(ctx) {
         lastModified: f.lastModified ?? null,
         bytes: bytes.slice() });
       if (storage) storage.removeItem(fsPrefix + r.path);
+      emitFsWatch(r.deleted ? "create" : "modify",
+        r.path,
+        { dir: false, bytes,
+          lastModified: validMtime(f.lastModified),
+          mode: validMode(f.mode) }, "external");
       reloaded.push({ path: r.path, size: bytes.length,
         discardedDirty: r.dirty || r.deleted });
     }
@@ -10381,6 +10517,7 @@ function saDefaultHost(ctx) {
       authResurrected.delete(norm);
       authEmptyAdopted.delete(norm);
       opfsPaths.delete(norm);
+      const prevOv = authOverlay.get(norm);
       const had = authHandles.delete(norm)
         || authOverlay.delete(norm);
       authBase.delete(norm);
@@ -10392,6 +10529,8 @@ function saDefaultHost(ctx) {
       } catch (e) {
         idbError = String(e && e.message ? e.message : e);
       }
+      if (prevOv && !prevOv.deleted)
+        emitFsWatch("delete", norm, prevOv, "revoke");
       if (had || only) revoked.push(norm);
     }
     let directoryCleared = false;
@@ -10549,6 +10688,10 @@ function saDefaultHost(ctx) {
         authOverlay.set(norm, { dir: true,
           bytes: new Uint8Array(0), deleted: false });
         authBaseDirs.add(norm);
+        emitFsWatch("create", norm,
+          { dir: true, bytes: new Uint8Array(0),
+            lastModified: null, mode: null },
+          "preload");
       }
     }
     const files = [];
@@ -11728,7 +11871,7 @@ function saDefaultHost(ctx) {
     // sa_fs_* core faces (cluster 25): same shapes as interp
     // (fs_err_code numbering, fallible [status, handle] for
     // whole-file reads), backed by Node fs or the localStorage
-    // virtual FS.  Watch/chown/symlink/link faces stay
+    // virtual FS.  Chown/symlink/link faces stay
     // host-supply territory (missing face = loud throw).
     sa_fs_file_open: (pathPtr, pathLen, flags) => {
       const r = openEntry(readStr(pathPtr, pathLen), Number(flags));
@@ -12706,6 +12849,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsExportFile(path, options) { if (!ctx.fsExportFile) throw new Error("sa-wasm: fsExportFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExportFile(path, options); },
     fsStat(path) { if (!ctx.fsStat) throw new Error("sa-wasm: fsStat needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsStat(path); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
+    fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
     fsInstallDropImport(target, options) { if (!ctx.fsInstallDropImport) throw new Error("sa-wasm: fsInstallDropImport needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallDropImport(target, options); },
     fsExportZip(path, options) { if (!ctx.fsExportZip) throw new Error("sa-wasm: fsExportZip needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExportZip(path, options); },

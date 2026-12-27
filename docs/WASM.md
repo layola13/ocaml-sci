@@ -827,6 +827,51 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   exec=true chmodApplied=overlay
   flushApplies=false zipRun=755 zipDoc=640
   lsProjKeys=0。
+- **fsWatch + 差分 harness 六修（cluster 54）**：
+  `api.fsWatch(cb,{path?,recursive?,storageEvents?,
+  eventTarget?})` 同步主 glue，关闭 watch 残余
+  （模拟 + overlay 层）。`vfsSet`/`vfsRemove` 统一
+  发事件：程序 fd/sa_fs 写、import、chmod（type
+  `chmod`）、rename（set+remove 对）、delete 均在
+  写落地后同步发 `{type:create|modify|delete|chmod,
+  path,dir,size,lastModified,mode,source}`；quota
+  等失败写不发。授权/OPFS preload、外部 reload、
+  revoke 从懒 chunk 发 source
+  `preload`/`external`/`revoke`；flush 不改 overlay
+  内容故不发。跨标签模拟 FS 变更走 storage 事件
+  （source `storage`，发起标签不触发故不双发；
+  `eventTarget` 可注入探针）。path 过滤 +
+  recursive（缺省 true），回调抛错隔离并计入
+  handle `errors`，`unsubscribe()` 幂等摘监听。
+  File System Access 无 watch：真外部编辑仍走
+  `fsCheckExternal`/`fsInstallCrossTab` 的
+  onExternal，不冒充。实测 wasm 2610B、主 glue
+  34471→38025B（e2e 形）、chunk
+  112976→113933B；test_wasm **260/260**
+  （257 不退化 +3）；Chrome 159 真 OPFS/File/
+  iframe-storage BROWSER_OK main=42
+  ev=create:notes:preload|create:notes/hello.txt:
+  preload|modify:notes/hello.txt:local|
+  create:proj:local|create:proj/run.sh:local|
+  create:proj/doc.txt:local|chmod:proj/run.sh:
+  local|create:other.txt:storage
+  unsubQuiet=true lsProjKeys=0。
+  同簇 BEAR 六处修 `tools/wasm_differential.py`：
+  ①路径参数化（--corpus/--exe/--out 或
+  SA_DIFF_CORPUS/SA_DIFF_EXE，缺省由脚本位置推导，
+  无 home 字面量）；②summary 钉
+  backend_head+corpus_head（git rev-parse 或
+  --backend-head/--corpus-version 覆盖）；
+  ③临时名唯一（mkdtemp run dir、per-item build
+  目录隔离 sa-authfs.mjs 同名、per-item batch
+  文件）；④run_batch 单项超时（每程序独立 Node
+  进程，--item-timeout 缺省 10s，超时杀进程计
+  wasm-timeout 不拖整 chunk）；⑤match 与
+  both-trap 分计（match_detail exact/seeded-302/
+  interp-timeout 子计数，标题行分开打）；
+  ⑥sa_print_bytes 字节累积一次解码（跨 print
+  切分的 UTF-8 多字节不损坏）。最新头全量差分
+  重跑读数见证据 cluster54（summary 钉头）。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
@@ -963,7 +1008,7 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 | cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | 默认 host JS 句柄表（cluster 14） |
 
 真 host 残余（默认 host 不做、须调用方供给）：真 OS 信号投递、真动态加载、
-真 sqlite、http server 真 socket accept、sa_fs watch/chown/symlink/link 面。
+真 sqlite、http server 真 socket accept、sa_fs chown/symlink/link 面（watch 已 cluster 54 落地模拟+overlay 层）。
 websocket/SSE 在 1936 语料中无 demo（计数为 0），cluster 25 已给异步句柄表形。
 
 ## 性能读数（cluster 15，Node v24.22.1，stage 0 vs 4）
