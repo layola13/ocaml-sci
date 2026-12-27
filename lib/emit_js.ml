@@ -37886,8 +37886,10 @@ let const_helper4_body body =
     end
   end
 
-(* const-helper5 (js83 audit, A/B default off;
-   SA_JS_CONST_HELPER5=1 enables): seventeen remaining
+(* const-helper5 (js83 audit, default on since
+   2026-12-27 per muse DM98039 three-negative rule
+   after harness 24/24 both modes;
+   SA_JS_CONST_HELPER5=0 disables): seventeen remaining
    composed const-arg call shapes on the js82 connect
    2,858,207 B rewrite to prepended arrow helpers
    (names $f1..$g7 from the free $<letter><digit> pool,
@@ -37923,8 +37925,8 @@ let const_helper4_body body =
    $<letter> names remain for $S0/$L0-class renames. *)
 let const_helper5 =
   match Sys.getenv_opt "SA_JS_CONST_HELPER5" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let const_helper5_body body =
   if not const_helper5 then body
