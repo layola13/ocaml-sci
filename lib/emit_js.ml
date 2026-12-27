@@ -31655,8 +31655,10 @@ let fn_dedup =
   | Some "0" -> false
   | _ -> true
 
-(* Chain global sort switch (js101 audit, A/B
-   default off; SA_JS_FN_SORT2=1 enables): pure
+(* Chain global sort switch (js101 audit, default
+   on since 2026-12-28 per muse DM98039 stacked
+   three-negative rule after harness 24/24
+   default/combo; SA_JS_FN_SORT2=0 disables): pure
    arrow units of the program [let F..] chain sort
    globally by (whole-unit normalized text
    [ident->I, digit-run->N], unit length), dedup
@@ -31664,8 +31666,8 @@ let fn_dedup =
    See [fn_sort2_body] below. *)
 let fn_sort2 =
   match Sys.getenv_opt "SA_JS_FN_SORT2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Raw const-pool + [$L0]->[$9] / [$S4]->[$1] rename
    switches (js96 audit, default on since
@@ -31815,10 +31817,11 @@ let c5_rename =
 
 let c5_renamed = ref false
 
-(* [$L8]->[$3] rename (js100 audit, opt-in only:
-   alone three-negative but stacked on [$L7]->[$$]
-   combo brotli +280, so default off;
-   SA_JS_L8_RENAME=1 enables): [$L8] is the
+(* [$L8]->[$3] rename (js100 audit opt-in, default
+   on since 2026-12-28 js101 stacked with chain
+   global sort2 three-negative -797/-78/-502 after
+   harness 24/24 default/combo;
+   SA_JS_L8_RENAME=0 disables): [$L8] is the
    fixed-offset-48 load helper with 802 sites on
    the js99 connect 2,725,797 B; [$3] is the last
    free short name (pool-string occurrences held
@@ -31833,8 +31836,8 @@ let c5_renamed = ref false
    same as [$H].  Please BEAR review. *)
 let l8_rename =
   match Sys.getenv_opt "SA_JS_L8_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let l8_renamed = ref false
 
@@ -36599,8 +36602,10 @@ let fn_dedup_body body =
     end
   end
 
-(* Chain global sort (js101 audit, A/B default off;
-   SA_JS_FN_SORT2=1 enables): js100 left [$L8]->[$3]
+(* Chain global sort (js101 audit, default on
+   since 2026-12-28 per muse DM98039 stacked
+   three-negative rule after harness 24/24
+   default/combo; SA_JS_FN_SORT2=0 disables): js100 left [$L8]->[$3]
    opt-in (stacked brotli +280) and every further
    rename on the js100 connect 2,724,070 B is
    brotli-positive ($S1/$S5/$S6/$S2/$S8/$S10/$K0/
