@@ -8939,7 +8939,7 @@ let emit_c_full_blocks_pieces (m : module_)
   let thr_other_cut = true in
   (* segment114 (101628): header cut flag; shadow
      first, cut after the dual came back all-zero *)
-  let header_cut = false in
+  let header_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
