@@ -1122,6 +1122,27 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   10000 候选文件）响亮拒无部分结果不截断；
   空 pattern/非法正则 EINVAL:1。授权/OPFS
   路径走 overlay，flush 语义不变。
+- **JS 文本差异面（cluster 66）**：
+  `api.fsDiff(left,right,{context?,ignoreCase?,
+  ignoreWhitespace?,maxLines?,leftLabel?,
+  rightLabel?})`（网页编辑/审阅闭环：每侧为路径
+  字符串（模拟+overlay 层、symlink 跟随）或
+  `{text}` 字面缓冲（未保存编辑区对已存文件）；
+  `\n` 分行、尾 `\r` 剥、尾随换行不造幻影行且
+  以 leftEndsWithNewline/rightEndsWithNewline
+  明示。LCS 动态规划，maxLines 缺省每侧 5000
+  + 单元格上限，超限响亮拒不挂页面。回
+  `{equal,left,right,leftLines,rightLines,added,
+  removed,unchanged,hunks,unified}`：hunk 为
+  `{leftStart,leftLines,rightStart,rightLines,
+  lines:[{type,text,leftLine,rightLine}]}`，
+  type `" "/"-"/"+"`、行号 1 起缺侧 null，
+  context 缺省 3、相距 ≤2*context 的变更合并
+  一 hunk；unified 为同 hunk 的 unified-diff
+  文本（`---`/`+++`/`@@` 头），equal 时空串。
+  缺失 ENOENT:3、目录 EISDIR:6、symlink 成环
+  ELOOP:40、含 NUL 二进制 EINVAL:1，不猜 diff。
+  授权/OPFS 路径走 overlay，flush 语义不变。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
