@@ -31972,6 +31972,33 @@ let assign_inline2 =
   | Some "0" -> false
   | _ -> true
 
+(* Assign-inline round 3 (js105 audit, A/B default
+   off; SA_JS_ASSIGN_INLINE3=1 enables): js104
+   leaves [x=H(complex-args);[y=|return]H2(plain
+   ...,x,plain...);] (958 sites on the js104
+   connect 2,593,989 B: first-call arguments are
+   nested calls / operators, not plain idents) and
+   [x=H(args);if(x)] / [if(!x)] / [if(x OP ident)]
+   (950 sites).  Text sim B+IF raw -3,088 /
+   gzip9 -2,961 / brotli11 -729.  Semantics: the
+   merged form delays [H(args)] past the callee
+   read [H2] and the plain arguments before [x]
+   (unobservable ident reads, [H] cannot assign
+   caller locals, exactly-once [x], [H2<>x] as
+   js103); complex first arguments must contain
+   no assignment operator, [++]/[--], arrow,
+   brace, semicolon or [/] (division/regex
+   ambiguity), so nothing in them can assign a
+   preceding plain argument or [y] before it is
+   read, and throw points are unchanged ([H]
+   throws before [x] assigned, [H2] after).  For
+   the if forms the condition reads the assigned
+   value in both forms.  Please BEAR review. *)
+let assign_inline3 =
+  match Sys.getenv_opt "SA_JS_ASSIGN_INLINE3" with
+  | Some "1" -> true
+  | _ -> false
+
 (* [$e1]->[$4] rename (js104 audit, A/B default
    off; SA_JS_E1_RENAME=1 enables): [$e1] is the
    const-helper [const $e1=x=>$r($T(x),1);] with
@@ -37794,6 +37821,82 @@ let assign_inline_body body =
                     if !ok then
                       (String.sub body (k + 1) (!pos - k - 1),
                        !pos)
+                    else if assign_inline3 then begin
+                      (* js105: complex first-call
+                         arguments, balanced scan.
+                         Reject assignment operators,
+                         [++]/[--], arrows, braces,
+                         semicolons and [/]. *)
+                      let pos = ref (k + 1) in
+                      let depth = ref 0 in
+                      let ok = ref true in
+                      let found = ref (-1) in
+                      let prev = ref '\000' in
+                      while !ok && !found < 0 && !pos < n do
+                        let c = body.[!pos] in
+                        if c = '"' || c = '\'' then begin
+                          incr pos;
+                          let closed = ref false in
+                          while (not !closed) && !pos < n do
+                            let d = body.[!pos] in
+                            incr pos;
+                            if d = '\\' && !pos < n then
+                              incr pos
+                            else if d = c then closed := true
+                            else if d = '\n' then ok := false
+                          done;
+                          if not !closed then ok := false;
+                          prev := c
+                        end
+                        else if c = '(' || c = '[' then begin
+                          incr depth; prev := c; incr pos
+                        end
+                        else if c = ')' || c = ']' then begin
+                          if !depth = 0 then begin
+                            if c = ')' then found := !pos
+                            else ok := false
+                          end
+                          else begin
+                            decr depth; prev := c; incr pos
+                          end
+                        end
+                        else if
+                          c = '{' || c = '}' || c = ';'
+                          || c = '/' || c = '`'
+                        then ok := false
+                        else if c = '=' then begin
+                          let nxt =
+                            if !pos + 1 < n then body.[!pos + 1]
+                            else '\000'
+                          in
+                          if
+                            nxt = '>'
+                            || not
+                                 (!prev = '!' || !prev = '<'
+                                  || !prev = '>' || !prev = '='
+                                  || nxt = '=')
+                          then ok := false
+                          else begin
+                            prev := c; incr pos
+                          end
+                        end
+                        else if
+                          (c = '+' || c = '-')
+                          && !pos + 1 < n
+                          && body.[!pos + 1] = c
+                        then ok := false
+                        else begin
+                          if c <> ' ' && c <> '\n' then
+                            prev := c;
+                          incr pos
+                        end
+                      done;
+                      if (not !ok) || !found < 0 then
+                        ("\001", k + 1)
+                      else
+                        (String.sub body (k + 1)
+                           (!found - k - 1), !found)
+                    end
                     else ("\001", k + 1)
                   end
                 in
@@ -37835,10 +37938,43 @@ let assign_inline_body body =
                       incr sites;
                       matched := true
                     end
+                    else if
+                      assign_inline3
+                      && starts_with_at p ("if(!" ^ x ^ ")")
+                    then begin
+                      Buffer.add_string out
+                        ("if(!(" ^ x ^ "=" ^ h ^ "(" ^ a
+                         ^ ")))");
+                      i := p + 5 + String.length x;
+                      prev_sig := ')';
+                      incr sites;
+                      matched := true
+                    end
                     else if starts_with_at p ("if(" ^ x) then begin
                       let q = p + 3 + String.length x in
+                      if
+                        assign_inline3 && q < n
+                        && body.[q] = ')'
+                      then begin
+                        Buffer.add_string out
+                          ("if((" ^ x ^ "=" ^ h ^ "(" ^ a
+                           ^ ")))");
+                        i := q + 1;
+                        prev_sig := ')';
+                        incr sites;
+                        matched := true
+                      end
+                      else begin
                       let op, q =
-                        if starts_with_at q "==" then ("==", q + 2)
+                        if
+                          assign_inline3
+                          && starts_with_at q "==="
+                        then ("===", q + 3)
+                        else if
+                          assign_inline3
+                          && starts_with_at q "!=="
+                        then ("!==", q + 3)
+                        else if starts_with_at q "==" then ("==", q + 2)
                         else if starts_with_at q "!=" then
                           ("!=", q + 2)
                         else if starts_with_at q "<=" then
@@ -37860,18 +37996,32 @@ let assign_inline_body body =
                         while !j < n && is_digit body.[!j] do
                           incr j
                         done;
-                        if !j > q2 && !j < n && body.[!j] = ')'
+                        let j =
+                          if !j > q2 then !j
+                          else if assign_inline3 then begin
+                            let rhs, q3 = read_ident q in
+                            if
+                              rhs <> ""
+                              && not (is_digit rhs.[0])
+                              && not (List.mem rhs keywords)
+                            then q3
+                            else q
+                          end
+                          else q
+                        in
+                        if j > q && j < n && body.[j] = ')'
                         then begin
                           Buffer.add_string out
                             ("if((" ^ x ^ "=" ^ h ^ "(" ^ a
                              ^ "))" ^ op
-                             ^ String.sub body q (!j - q)
+                             ^ String.sub body q (j - q)
                              ^ ")");
-                          i := !j + 1;
+                          i := j + 1;
                           prev_sig := ')';
                           incr sites;
                           matched := true
                         end
+                      end
                       end
                     end
                   end;
