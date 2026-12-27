@@ -38553,6 +38553,405 @@ let const_helper6_body body =
     end
   end
 
+(* const-helper7 (js85 audit, A/B default off;
+   SA_JS_CONST_HELPER7=1 enables): twenty-seven remaining
+   const-arg call shapes on the js84 connect 2,847,615 B
+   rewrite to prepended arrow helpers (names $i1/$y0/
+   $i3..$i9/$b0..$b9/$t0..$t8 from the free
+   $<letter><digit> pool, coordinate name search, text
+   sim -2,483/-345/-284 three-negative):
+   [$m(56/40/128)] 41/34/29, [$L(x,30592/28920/
+   23968/26608/28968/30656)] 40/38/38/29/28/24,
+   [ay(x,y,0)] 31, [$D3(x,y,4,1)] 31, [$f($p2(x),1)] 33,
+   [ab($H(x),7,0)/(2,4)/(2,11)/(2,248)/(64,0)]
+   26/26/22/22/20, [$d($Z(x),1)] 23, [ai(x,y,3,z)] 23,
+   and [$S(x,y,1200/1192/1184/1208/1248/1232/1224/1216)]
+   26/24/24/22/21/20/20/20.  [$r]/[$m]/[$L]/[$S]/[$f]/
+   [$d]/[$D3] must never be assigned in body (runtime
+   helpers); [$H]/[$Z]/[$p2] are const arrow defs from
+   earlier clusters (absent shape when those are off);
+   [ab]/[ai]/[ay] binding stability as in const-helper5.
+   Only plain identifier arguments; a helper is emitted
+   only at >=20 sites.  Same guards as const-helper6:
+   strings/comments skipped verbatim, dynamic surface/
+   template/regex shape aborts, and any helper name
+   already present in body or runtime aborts to the
+   unchanged body.  Runs outermost, after const-helper6,
+   on final body text.  [$r(1,1)] 47 sites dropped: run median +3% over
+   three rounds with it, neutral without (n=21), and
+   brotli improves.  Rejected sims: thr30/26/15/12
+   bundles brotli positive at exact def position;
+   rename4 top5..40 gzip/brotli positive; if(x!=0)
+   brotli +566; case+->case-space +489. *)
+
+let const_helper7 =
+  match Sys.getenv_opt "SA_JS_CONST_HELPER7" with
+  | Some "1" -> true
+  | _ -> false
+
+let const_helper7_body body =
+  if not const_helper7 then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    let word_stable w =
+      let ok = ref true in
+      let i = ref 0 in
+      while !ok && !i + 1 < n do
+        if
+          body.[!i] = w.[0] && body.[!i + 1] = w.[1]
+          && (!i = 0 || not (is_ident body.[!i - 1]))
+          && (!i + 2 >= n || not (is_ident body.[!i + 2]))
+        then begin
+          let next =
+            if !i + 2 < n then body.[!i + 2] else '\000'
+          in
+          let prev =
+            if !i > 0 then body.[!i - 1] else '\000'
+          in
+          if
+            next = '('
+            || (prev = ',' && next = ',')
+            || (!i >= 9
+                && String.sub body (!i - 9) 9
+                   = "function ")
+            || (next = '='
+                && !i + 3 < n && body.[!i + 3] = '('
+                && (prev = ','
+                    || (!i >= 4
+                        && String.sub body (!i - 4) 4
+                           = "let ")))
+          then i := !i + 2
+          else ok := false
+        end
+        else incr i
+      done;
+      !ok
+    in
+    if
+      (not (word_stable "ab"))
+      || (not (word_stable "ai"))
+      || (not (word_stable "ay"))
+      || contains "`" body
+      || contains "$m=" body
+      || contains "$L=" body
+      || contains "$d=" body
+      || contains "$r=" body
+      || contains "$S=" body
+      || contains "$f=" body
+      || contains "$D3=" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[";
+"$i1"; "$y0"; "$i3"; "$i4"; "$i5"; "$i6"; "$i7"; "$i8"; "$i9"; "$b0"; "$b1"; "$b2"; "$b3"; "$b4"; "$b5"; "$b6"; "$b7"; "$b8"; "$b9"; "$t0"; "$t1"; "$t2"; "$t4"; "$t5"; "$t6"; "$t7"; "$t8" ]
+    then body
+    else begin
+      let names =
+[| "$i1"; "$y0"; "$i3"; "$i4"; "$i5"; "$i6"; "$i7"; "$i8"; "$i9"; "$b0"; "$b1"; "$b2"; "$b3"; "$b4"; "$b5"; "$b6"; "$b7"; "$b8"; "$b9"; "$t0"; "$t1"; "$t2"; "$t4"; "$t5"; "$t6"; "$t7"; "$t8" |]
+      in
+      let counts = Array.make 27 0 in
+      let parse_ident j =
+        if
+          !j < n && is_ident body.[!j]
+          && not (body.[!j] >= '0' && body.[!j] <= '9')
+        then begin
+          let start = !j in
+          while !j < n && is_ident body.[!j] do
+            incr j
+          done;
+          Some (start, !j)
+        end
+        else None
+      in
+      let expect j s =
+        let ls = String.length s in
+        if !j + ls <= n && String.sub body !j ls = s then begin
+          j := !j + ls;
+          true
+        end
+        else false
+      in
+      let site_at i prev_sig =
+        if
+          (is_ident prev_sig
+           && not
+                (i >= 7
+                 && String.sub body (i - 7) 7 = "return "))
+          || prev_sig = '.'
+        then None
+        else begin
+          let shapes =
+            [ (3, "$L(", ",30592)");
+              (4, "$L(", ",28920)");
+              (5, "$L(", ",23968)");
+              (6, "$L(", ",26608)");
+              (7, "$L(", ",28968)");
+              (8, "$L(", ",30656)");
+              (11, "$f($p2(", "),1)");
+              (12, "ab($H(", "),7,0)");
+              (13, "ab($H(", "),2,4)");
+              (14, "$d($Z(", "),1)");
+              (15, "ab($H(", "),2,11)");
+              (16, "ab($H(", "),2,248)");
+              (17, "ab($H(", "),64,0)") ]
+          in
+          let rec try_shapes = function
+            | [] -> None
+            | (idx, pre, suf) :: rest ->
+                let lp = String.length pre in
+                if
+                  i + lp <= n
+                  && String.sub body i lp = pre
+                then begin
+                  let j = ref (i + lp) in
+                  match parse_ident j with
+                  | Some a when expect j suf ->
+                      Some (idx, !j, [ a ])
+                  | _ -> try_shapes rest
+                end
+                else try_shapes rest
+          in
+          let zero_shapes =
+            [ (0, "$m(56)"); (1, "$m(40)"); (2, "$m(128)") ]
+          in
+          let rec try_zero = function
+            | [] -> None
+            | (idx, txt) :: rest ->
+                let lt = String.length txt in
+                if i + lt <= n && String.sub body i lt = txt
+                then Some (idx, i + lt, [])
+                else try_zero rest
+          in
+          let two_shapes =
+            [ (9, "ay(", ",0)"); (10, "$D3(", ",4,1)") ]
+          in
+          let rec try_two = function
+            | [] -> None
+            | (idx, pre, suf) :: rest ->
+                let lp = String.length pre in
+                if
+                  i + lp <= n
+                  && String.sub body i lp = pre
+                then begin
+                  let j = ref (i + lp) in
+                  match parse_ident j with
+                  | Some a when expect j "," ->
+                      (match parse_ident j with
+                       | Some b when expect j suf ->
+                           Some (idx, !j, [ a; b ])
+                       | _ -> try_two rest)
+                  | _ -> try_two rest
+                end
+                else try_two rest
+          in
+          let try_ai () =
+            if i + 3 <= n && String.sub body i 3 = "ai("
+            then begin
+              let j = ref (i + 3) in
+              match parse_ident j with
+              | Some a when expect j "," ->
+                  (match parse_ident j with
+                   | Some b when expect j ",3," ->
+                       (match parse_ident j with
+                        | Some c when expect j ")" ->
+                            Some (18, !j, [ a; b; c ])
+                        | _ -> None)
+                   | _ -> None)
+              | _ -> None
+            end
+            else None
+          in
+          match try_zero zero_shapes with
+          | Some _ as r -> r
+          | None ->
+          match try_two two_shapes with
+          | Some _ as r -> r
+          | None ->
+          match try_ai () with
+          | Some _ as r -> r
+          | None ->
+          match try_shapes shapes with
+          | Some _ as r -> r
+          | None ->
+              if
+                i + 3 <= n
+                && String.sub body i 3 = "$S("
+              then begin
+                let j = ref (i + 3) in
+                match parse_ident j with
+                | Some a when expect j "," ->
+                    (match parse_ident j with
+                     | Some b ->
+                         let offs = [ (19, ",1200)"); (20, ",1192)"); (21, ",1184)"); (22, ",1208)"); (23, ",1248)"); (24, ",1232)"); (25, ",1224)"); (26, ",1216)") ] in
+                         let rec try_offs = function
+                           | [] -> None
+                           | (idx, suf) :: rest ->
+                               let save = !j in
+                               if expect j suf then
+                                 Some (idx, !j, [ a; b ])
+                               else begin
+                                 j := save;
+                                 try_offs rest
+                               end
+                         in
+                         try_offs offs
+                     | None -> None)
+                | _ -> None
+              end
+              else None
+        end
+      in
+      let scan rewrite =
+        let abort = ref false in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          match site_at !i !prev_sig with
+          | Some (idx, j, args) ->
+              if rewrite then begin
+                if counts.(idx) >= 20 then begin
+                  Buffer.add_string out names.(idx);
+                  Buffer.add_char out '(';
+                  List.iteri
+                    (fun k (a, b) ->
+                      if k > 0 then Buffer.add_char out ',';
+                      Buffer.add_substring out body a (b - a))
+                    args;
+                  Buffer.add_char out ')'
+                end
+                else
+                  Buffer.add_substring out body !i (j - !i)
+              end
+              else counts.(idx) <- counts.(idx) + 1;
+              i := j;
+              prev_sig := ')'
+          | None ->
+              if c = '"' || c = '\'' then begin
+                let start = !i in
+                incr i;
+                let closed = ref false in
+                while (not !closed) && !i < n do
+                  let d = body.[!i] in
+                  incr i;
+                  if d = '\\' && !i < n then incr i
+                  else if d = c then closed := true
+                  else if d = '\n' then abort := true
+                done;
+                if not !closed then abort := true;
+                Buffer.add_substring out body start
+                  (!i - start);
+                prev_sig := c
+              end
+              else if
+                c = '/' && !i + 1 < n
+                && (body.[!i + 1] = '/'
+                    || body.[!i + 1] = '*')
+              then begin
+                let start = !i in
+                if body.[!i + 1] = '/' then begin
+                  while !i < n && body.[!i] <> '\n' do
+                    incr i
+                  done
+                end
+                else begin
+                  i := !i + 2;
+                  let closed = ref false in
+                  while (not !closed) && !i + 1 < n do
+                    if
+                      body.[!i] = '*'
+                      && body.[!i + 1] = '/'
+                    then begin
+                      i := !i + 2;
+                      closed := true
+                    end
+                    else incr i
+                  done;
+                  if not !closed then abort := true
+                end;
+                Buffer.add_substring out body start
+                  (!i - start)
+              end
+              else if c = '/' then begin
+                if
+                  not
+                    (is_ident !prev_sig || !prev_sig = ')'
+                     || !prev_sig = ']')
+                then abort := true;
+                Buffer.add_char out c;
+                prev_sig := c;
+                incr i
+              end
+              else begin
+                Buffer.add_char out c;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+        done;
+        (!abort, Buffer.contents out)
+      in
+      let abort1, _ = scan false in
+      if abort1 then body
+      else begin
+        let abort2, out = scan true in
+        if abort2 then body
+        else begin
+          let defs = Buffer.create 512 in
+          let def_texts =
+            [| "const $i1=()=>$m(56);";
+               "const $y0=()=>$m(40);";
+               "const $i3=()=>$m(128);";
+               "const $i4=x=>$L(x,30592);";
+               "const $i5=x=>$L(x,28920);";
+               "const $i6=x=>$L(x,23968);";
+               "const $i7=x=>$L(x,26608);";
+               "const $i8=x=>$L(x,28968);";
+               "const $i9=x=>$L(x,30656);";
+               "const $b0=(x,y)=>ay(x,y,0);";
+               "const $b1=(x,y)=>$D3(x,y,4,1);";
+               "const $b2=x=>$f($p2(x),1);";
+               "const $b3=x=>ab($H(x),7,0);";
+               "const $b4=x=>ab($H(x),2,4);";
+               "const $b5=x=>$d($Z(x),1);";
+               "const $b6=x=>ab($H(x),2,11);";
+               "const $b7=x=>ab($H(x),2,248);";
+               "const $b8=x=>ab($H(x),64,0);";
+               "const $b9=(x,y,z)=>ai(x,y,3,z);";
+               "const $t0=(x,y)=>$S(x,y,1200);";
+               "const $t1=(x,y)=>$S(x,y,1192);";
+               "const $t2=(x,y)=>$S(x,y,1184);";
+               "const $t4=(x,y)=>$S(x,y,1208);";
+               "const $t5=(x,y)=>$S(x,y,1248);";
+               "const $t6=(x,y)=>$S(x,y,1232);";
+               "const $t7=(x,y)=>$S(x,y,1224);";
+               "const $t8=(x,y)=>$S(x,y,1216);" |]
+          in
+          Array.iteri
+            (fun idx text ->
+              if counts.(idx) >= 20 then
+                Buffer.add_string defs text)
+            def_texts;
+          if Buffer.length defs = 0 then body
+          else Buffer.contents defs ^ out
+        end
+      end
+    end
+  end
+
+
 (* cmp-inline (js53 audit, default on since 2026-12-27
    per muse DM98039 three口径-negative rule after harness
    24/24 both modes; SA_JS_CMP_INLINE=0 disables): micro-cuts exhausted, the
@@ -47008,7 +47407,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    const_helper6_body
+    const_helper7_body
+      (const_helper6_body
       (const_helper5_body
       (const_helper4_body
       (const_helper3_body
@@ -47029,7 +47429,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
