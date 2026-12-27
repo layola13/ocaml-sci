@@ -231227,7 +231227,131 @@ L_ENTRY:
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
      in
-     with_report = without && reported)
+     with_report = without && reported);
+  (* cap94 (99621): capability-contract metadata at BEAR pin
+     3f4637f -- contract/handle/header-fails strictly validated
+     then no-op, assume_cap binds literal 0; malformed shapes
+     trap ForbiddenSyntax, never silently swallowed *)
+  let cap94_legal =
+    "contract sla_main_cap_fs cap_fs line 2\n\
+     contract sla_main_cap_net cap_net line 2\n\
+     contract sla_fetch_fails fails line 1\n\
+     @extern ext_read(fd: i64, __sla_cap_fs: cap_fs(i64)) -> i64 fails io\n\
+     @fetch(__sla_cap_fs: cap_fs(i64)) -> i64 fails io,net:\n\
+     L_E:\n\
+     \    handle fails=io from contract:sla_fetch_fails:1\n\
+     \    r = call @ext_read(1, __sla_cap_fs)\n\
+     \    return r\n\
+     @main() -> i32:\n\
+     L_E:\n\
+     \    __sla_cap_fs = assume_cap cap_fs from contract:sla_main_cap_fs:2\n\
+     \    __sla_cap_net = assume_cap cap_net from contract:sla_main_cap_net:2\n\
+     \    handle fails=none from entry_policy\n\
+     \    v = call @fetch(__sla_cap_fs)\n\
+     \    !v\n\
+     \    !__sla_cap_net\n\
+     \    return 0\n"
+  in
+  let cap94_stripped =
+    "@extern ext_read(fd: i64, __sla_cap_fs: cap_fs(i64)) -> i64\n\
+     @fetch(__sla_cap_fs: cap_fs(i64)) -> i64:\n\
+     L_E:\n\
+     \    r = call @ext_read(1, __sla_cap_fs)\n\
+     \    return r\n\
+     @main() -> i32:\n\
+     L_E:\n\
+     \    __sla_cap_fs = 0\n\
+     \    __sla_cap_net = 0\n\
+     \    v = call @fetch(__sla_cap_fs)\n\
+     \    !v\n\
+     \    !__sla_cap_net\n\
+     \    return 0\n"
+  in
+  let cap94_emit src shrink constpool =
+    let m = Compile.load_source ~filename:"<cap94>" src in
+    ignore (Compile.verify m);
+    Emit_c.emit_c_opt ~shrink ~constpool m
+  in
+  let cap94_traps srcs =
+    List.for_all
+      (fun src ->
+         match verify_str src with
+         | Error t -> t = Trap.Forbidden_syntax
+         | Ok _ -> false)
+      srcs
+  in
+  let cap94_wrap lines =
+    "@main() -> i32:\nL_E:\n"
+    ^ String.concat "" (List.map (fun l -> "    " ^ l ^ "\n") lines)
+    ^ "    return 0\n"
+  in
+  check "cap94 legal_byte_eq_stripped"
+    (cap94_emit cap94_legal true true
+     = cap94_emit cap94_stripped true true
+     && cap94_emit cap94_legal false false
+        = cap94_emit cap94_stripped false false);
+  check "cap94 legal_run42"
+    (run_str
+       ("contract sla_main_cap_fs cap_fs line 2\n\
+         @main() -> i32:\nL_E:\n\
+         \    __sla_cap_fs = assume_cap cap_fs from contract:sla_main_cap_fs:2\n\
+         \    handle fails=none from entry_policy\n\
+         \    !__sla_cap_fs\n\
+         \    return 42\n")
+     = (42, ""));
+  check "cap94 malformed_contract"
+    (cap94_traps
+       (List.map
+          (fun l -> l ^ "\n" ^ cap94_wrap [])
+          [ "contract x cap_io line 1";
+            "contract x cap_fs line 1a";
+            "contract x cap_fs line 1 extra";
+            "contract 9x cap_fs line 1";
+            "contract x cap_fs 1" ]));
+  check "cap94 malformed_handle"
+    (cap94_traps
+       (List.map
+          (fun l -> cap94_wrap [ l ])
+          [ "handle fails=bogus from entry_policy";
+            "handle fails= from entry_policy";
+            "handle fails=none,io from entry_policy";
+            "handle fails=io from nowhere";
+            "handle fails=io from entry_policy extra";
+            "handle fails=io";
+            "handle fails=io, from entry_policy" ]));
+  check "cap94 malformed_assume_cap"
+    (cap94_traps
+       (List.map
+          (fun l -> cap94_wrap [ l; "!t" ])
+          [ "t = assume_cap cap_io from contract:x:1";
+            "t = assume_cap cap_fs from entry_policy";
+            "t = assume_cap cap_fs contract:x:1";
+            "t = assume_cap cap_fs from contract:x:1 extra";
+            "t = assume_cap cap_fs from contract:x:y" ]
+        @ [ cap94_wrap [ "assume_cap cap_fs from contract:x:1" ] ]));
+  check "cap94 malformed_header_fails"
+    (cap94_traps
+       (List.map
+          (fun h ->
+             h ^ "\nL_E:\n    return 4\n" ^ cap94_wrap [])
+          [ "@h() -> i64 fails bogus:";
+            "@h() -> i64 fails:";
+            "@h() -> i64 fails io extra:";
+            "@h() -> fails io:";
+            "@h() -> i64 fails none,io:" ]));
+  check "cap94 kinds_grammar_legal"
+    (match
+       verify_str
+         ("contract sla_h_fails fails line 1\n\
+           @h() -> i64! fails arith,unknown:\nL_E:\n\
+           \    handle fails=io,net,oom,parse,arith,unknown from contract:sla_h_fails:1\n\
+           \    return 4\n\
+           @g() -> i64 fails none:\nL_E:\n    return 5\n\
+           @d() -> i64 fails io,io:\nL_E:\n    return 6\n"
+          ^ cap94_wrap [])
+     with
+     | Ok _ -> true
+     | Error _ -> false)
 
 let () =
   test_emit_c ();
