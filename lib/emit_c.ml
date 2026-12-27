@@ -6761,6 +6761,161 @@ let mem_decl : family_decl =
         ("sa_cx_libc_realloc", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_libc_realloc"; "sa_cx_libc_realloc_impl"]);
       ];
     fam_unnamed_refs = ["sa_cx_mem_ent"] }
+(* Segment102 (100498): the rsa/core2/fe piece
+   groups of segment101 -- core2 (47179B/61
+   pieces), rsa (10548B/13) and fe (2803B/10,
+   ed||ecdsa field core) -- move to full
+   per-family registration, muse ruling
+   rsa/core2/fe per-family registration after
+   segment101 (probe: core2 52 droppable
+   names/245 reference edges/3 unnamed union
+   edges, rsa 12/58/0, fe 9/38/1; 73 names/341
+   edges total, est. 199 corpus entries at occ
+   1/6/6, all named entries droppable, no root
+   names, unnamed entries root, no variant/
+   multi-name/paste surprise, pp pieces core2 6
+   and rsa 1 ordinary chunks, no plain
+   unit-name or non-sa_/SA_ edges, no name
+   overlap with the twenty-three registered
+   families (1160 names) or each other,
+   closure-extra estimate 0).  The declarations
+   are authored next to the emission literals
+   like the need_*/present/shared/http/task/
+   crypto/env/ed/ecdsa/od1/mem declarations;
+   the pieces and their span registration are
+   segment101's, unchanged.  Shadow first
+   ([fs_cut] false at the emit sites):
+   alignment/ref-group counters count the
+   families, verdict/refs stay
+   classifier-derived and span still counts
+   piece-group until the dual is all-zero.
+   These were the last standalone piece groups,
+   so the [emit_pieces] registrar is removed
+   again (segment93/100 precedent); the
+   piece-group analysis surface stays for the
+   synthetic guards. *)
+let core2_decl : family_decl =
+  { fam_name = "core2_present";
+    fam_droppable_names =
+      [ "sa_cx_parse_ipv4"; "sa_cx_parse_port"; "sa_cx_hex_group";
+        "sa_cx_split"; "sa_cx_expand_side"; "sa_cx_parse_ipv6";
+        "sa_cx_parse_scope"; "sa_cx_parse_ipv6_scoped"; "sa_cx_format_ipv6";
+        "sa_cx_format_out"; "sa_cx_net_ipv4_parse"; "sa_cx_net_ipv6_parse";
+        "sa_cx_net_sock_v4_parse"; "sa_cx_net_sock_v6_parse"; "sa_cx_net_ipv4_format";
+        "sa_cx_net_ipv6_format"; "sa_cx_net_sock_v4_format"; "sa_cx_net_sock_v6_format";
+        "sa_cx_base64url_encode"; "sa_cx_b64url_val"; "sa_cx_base64url_decode";
+        "sa_cx_b64dec"; "sa_cx_hexdec"; "sa_cx_mfind_u8";
+        "sa_cx_mfind_u32"; "sa_cx_esc_html"; "sa_cx_parse_float";
+        "sa_cx_ws_frame_parse"; "sa_cx_ws_unmask"; "sa_cx_ws_loud";
+        "sa_cx_ws_i63"; "sa_cx_ws_rol"; "sa_cx_ws_sha1_block";
+        "sa_cx_ws_sha1_update"; "sa_cx_ws_sha1_final"; "sa_cx_ws_accept_key";
+        "sa_cx_ws_frame_build"; "sa_cx_url_copy_out"; "sa_cx_url_parse_port";
+        "sa_cx_url_parse"; "sa_cx_div_floor"; "sa_cx_mod_floor";
+        "sa_cx_civil_parts"; "sa_cx_days_from_civil"; "sa_cx_time_get";
+        "sa_cx_time_set_field"; "sa_cx_pad_num"; "sa_cx_time_iso_handle";
+        "sa_cx_iso_take"; "sa_cx_parse_iso_ms"; "sa_cx_time_parse_iso";
+        "sa_cx_time_format_utc_handle" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_parse_ipv4", ["SA_UNUSED"; "sa_cx_parse_ipv4"]);
+        ("sa_cx_parse_port", ["SA_UNUSED"; "sa_cx_parse_port"]);
+        ("sa_cx_hex_group", ["SA_UNUSED"; "sa_cx_hex_group"]);
+        ("sa_cx_split", ["SA_UNUSED"; "sa_cx_slice"; "sa_cx_split"]);
+        ("sa_cx_expand_side", ["SA_UNUSED"; "sa_cx_expand_side"; "sa_cx_hex_group"; "sa_cx_parse_ipv4"; "sa_cx_slice"]);
+        ("sa_cx_parse_ipv6", ["SA_UNUSED"; "sa_cx_expand_side"; "sa_cx_parse_ipv6"; "sa_cx_slice"; "sa_cx_split"]);
+        ("sa_cx_parse_scope", ["SA_CX_HAVE_IF_NAMETOINDEX"; "SA_UNUSED"; "sa_cx_parse_scope"]);
+        ("sa_cx_parse_ipv6_scoped", ["SA_UNUSED"; "sa_cx_parse_ipv6"; "sa_cx_parse_ipv6_scoped"; "sa_cx_parse_scope"]);
+        ("sa_cx_format_ipv6", ["SA_UNUSED"; "sa_cx_format_ipv6"]);
+        ("sa_cx_format_out", ["SA_UNUSED"; "sa_cx_format_out"; "sa_cx_out_copy"; "sa_cx_slot64"]);
+        ("sa_cx_net_ipv4_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_net_ipv4_parse"; "sa_cx_out_copy"; "sa_cx_out_zero"; "sa_cx_parse_ipv4"; "sa_cx_stage"]);
+        ("sa_cx_net_ipv6_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_net_ipv6_parse"; "sa_cx_out_copy"; "sa_cx_out_zero"; "sa_cx_parse_ipv6_scoped"; "sa_cx_stage"]);
+        ("sa_cx_net_sock_v4_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_net_sock_v4_parse"; "sa_cx_out_begin"; "sa_cx_out_end"; "sa_cx_out_zero"; "sa_cx_parse_ipv4"; "sa_cx_parse_port"; "sa_cx_stage"]);
+        ("sa_cx_net_sock_v6_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_net_sock_v6_parse"; "sa_cx_out_begin"; "sa_cx_out_end"; "sa_cx_out_zero"; "sa_cx_parse_ipv6_scoped"; "sa_cx_parse_port"; "sa_cx_stage"]);
+        ("sa_cx_net_ipv4_format", ["SA_UNUSED"; "sa_cx_format_out"; "sa_cx_net_ipv4_format"; "sa_cx_slot64"]);
+        ("sa_cx_net_ipv6_format", ["SA_UNUSED"; "sa_cx_format_ipv6"; "sa_cx_format_out"; "sa_cx_net_ipv6_format"; "sa_cx_slot64"]);
+        ("sa_cx_net_sock_v4_format", ["SA_UNUSED"; "sa_cx_format_out"; "sa_cx_net_sock_v4_format"; "sa_cx_slot64"]);
+        ("sa_cx_net_sock_v6_format", ["SA_UNUSED"; "sa_cx_format_ipv6"; "sa_cx_format_out"; "sa_cx_net_sock_v6_format"; "sa_cx_slot64"]);
+        ("sa_cx_base64url_encode", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_base64url_encode"; "sa_cx_out_begin"; "sa_cx_out_end"; "sa_cx_overlap"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_b64url_val", ["SA_UNUSED"; "sa_cx_b64url_val"]);
+        ("sa_cx_base64url_decode", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_b64url_val"; "sa_cx_base64url_decode"; "sa_cx_out_begin"; "sa_cx_out_end"; "sa_cx_overlap"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_b64dec", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_b64dec"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_hexdec", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_hexdec"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_mfind_u8", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_mfind_u8"; "sa_cx_stage"]);
+        ("sa_cx_mfind_u32", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_mfind_u32"; "sa_cx_stage"]);
+        ("sa_cx_esc_html", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_esc_html"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_parse_float", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_parse_float"; "sa_cx_stage"]);
+        ("sa_cx_ws_frame_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_slot64"; "sa_cx_stage"; "sa_cx_ws_frame_parse"]);
+        ("sa_cx_ws_unmask", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_stage"; "sa_cx_ws_unmask"]);
+        ("sa_cx_ws_loud", ["SA_UNUSED"; "sa_cx_ws_loud"]);
+        ("sa_cx_ws_i63", ["SA_UNUSED"; "sa_cx_ws_i63"]);
+        ("sa_cx_ws_rol", ["SA_UNUSED"; "sa_cx_ws_rol"]);
+        ("sa_cx_ws_sha1_block", ["SA_UNUSED"; "sa_cx_ws_rol"; "sa_cx_ws_sha1_block"; "sa_cx_ws_sha1_ctx"]);
+        ("sa_cx_ws_sha1_update", ["SA_UNUSED"; "sa_cx_ws_sha1_block"; "sa_cx_ws_sha1_ctx"; "sa_cx_ws_sha1_update"]);
+        ("sa_cx_ws_sha1_final", ["SA_UNUSED"; "sa_cx_ws_sha1_block"; "sa_cx_ws_sha1_ctx"; "sa_cx_ws_sha1_final"; "sa_cx_ws_sha1_update"]);
+        ("sa_cx_ws_accept_key", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"; "sa_cx_ws_accept_key"; "sa_cx_ws_i63"; "sa_cx_ws_loud"; "sa_cx_ws_sha1_ctx"; "sa_cx_ws_sha1_final"; "sa_cx_ws_sha1_update"]);
+        ("sa_cx_ws_frame_build", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"; "sa_cx_ws_frame_build"; "sa_cx_ws_i63"; "sa_cx_ws_loud"]);
+        ("sa_cx_url_copy_out", ["SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_url_copy_out"]);
+        ("sa_cx_url_parse_port", ["SA_UNUSED"; "sa_cx_url_parse_port"]);
+        ("sa_cx_url_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_overlap"; "sa_cx_slot32"; "sa_cx_stage"; "sa_cx_url_copy_out"; "sa_cx_url_parse"; "sa_cx_url_parse_port"]);
+        ("sa_cx_div_floor", ["SA_UNUSED"; "sa_cx_div_floor"]);
+        ("sa_cx_mod_floor", ["SA_UNUSED"; "sa_cx_mod_floor"]);
+        ("sa_cx_civil_parts", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_div_floor"; "sa_cx_mod_floor"]);
+        ("sa_cx_days_from_civil", ["SA_UNUSED"; "sa_cx_days_from_civil"; "sa_cx_div_floor"; "sa_cx_mod_floor"]);
+        ("sa_cx_time_get", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_mod_floor"; "sa_cx_time_get"]);
+        ("sa_cx_time_set_field", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_days_from_civil"; "sa_cx_div_floor"; "sa_cx_mod_floor"; "sa_cx_time_set_field"]);
+        ("sa_cx_pad_num", ["SA_UNUSED"; "sa_cx_pad_num"]);
+        ("sa_cx_time_iso_handle", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_pad_num"; "sa_cx_time_iso_handle"; "sa_fmt_new"]);
+        ("sa_cx_iso_take", ["SA_UNUSED"; "sa_cx_iso_take"]);
+        ("sa_cx_parse_iso_ms", ["SA_UNUSED"; "sa_cx_days_from_civil"; "sa_cx_iso_take"; "sa_cx_mod_floor"; "sa_cx_parse_iso_ms"]);
+        ("sa_cx_time_parse_iso", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_parse_iso_ms"; "sa_cx_slot64"; "sa_cx_time_parse_iso"; "sa_panic"]);
+        ("sa_cx_time_format_utc_handle", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_mod_floor"; "sa_cx_pad_num"; "sa_cx_time_format_utc_handle"; "sa_fmt_new"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_civil"; "sa_cx_slice"; "sa_cx_ws_sha1_ctx"] }
+let rsa_decl : family_decl =
+  { fam_name = "rsa_present";
+    fam_droppable_names =
+      [ "sa_cx_der_rsa_private"; "sa_cx_bn_limbs"; "sa_cx_bn_of_bytes";
+        "sa_cx_bn_to_bytes"; "sa_cx_bn_cmp"; "sa_cx_bn_sub_inplace";
+        "sa_cx_bn_mulmod"; "sa_cx_bn_modexp"; "sa_cx_rsa_prefix";
+        "sa_cx_rsa_emsa"; "sa_cx_rsa_pkcs1_verify"; "sa_cx_rsa_pkcs1_sign" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_der_rsa_private", ["SA_UNUSED"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_int_mag"; "sa_cx_der_oid_is"; "sa_cx_der_rsa_private"; "sa_cx_der_top"]);
+        ("sa_cx_bn_limbs", ["SA_UNUSED"; "sa_cx_bn_limbs"]);
+        ("sa_cx_bn_of_bytes", ["SA_UNUSED"; "sa_cx_bn_of_bytes"]);
+        ("sa_cx_bn_to_bytes", ["SA_UNUSED"; "sa_cx_bn_to_bytes"]);
+        ("sa_cx_bn_cmp", ["SA_UNUSED"; "sa_cx_bn_cmp"]);
+        ("sa_cx_bn_sub_inplace", ["SA_UNUSED"; "sa_cx_bn_sub_inplace"]);
+        ("sa_cx_bn_mulmod", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_bn_cmp"; "sa_cx_bn_mulmod"; "sa_cx_bn_sub_inplace"]);
+        ("sa_cx_bn_modexp", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_bn_modexp"; "sa_cx_bn_mulmod"]);
+        ("sa_cx_rsa_prefix", ["SA_UNUSED"; "sa_cx_rsa_prefix"]);
+        ("sa_cx_rsa_emsa", ["SA_UNUSED"; "sa_cx_rsa_emsa"]);
+        ("sa_cx_rsa_pkcs1_verify", ["SA_CX_BN_LIMBS"; "SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bn_cmp"; "sa_cx_bn_limbs"; "sa_cx_bn_modexp"; "sa_cx_bn_of_bytes"; "sa_cx_bn_to_bytes"; "sa_cx_der_rsa_public"; "sa_cx_rsa_emsa"; "sa_cx_rsa_pkcs1_verify"; "sa_cx_rsa_prefix"; "sa_cx_slot32"; "sa_cx_stage"]);
+        ("sa_cx_rsa_pkcs1_sign", ["SA_CX_BN_LIMBS"; "SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bn_limbs"; "sa_cx_bn_modexp"; "sa_cx_bn_of_bytes"; "sa_cx_bn_to_bytes"; "sa_cx_der_rsa_private"; "sa_cx_out_copy"; "sa_cx_rsa_emsa"; "sa_cx_rsa_pkcs1_sign"; "sa_cx_rsa_prefix"; "sa_cx_slot64"; "sa_cx_stage"]);
+      ];
+    fam_unnamed_refs = [] }
+let fe_decl : family_decl =
+  { fam_name = "fe_present";
+    fam_droppable_names =
+      [ "sa_cx_fe_cmp"; "sa_cx_fe_is_zero"; "sa_cx_fe_copy";
+        "sa_cx_fe_add_raw"; "sa_cx_fe_sub_raw"; "sa_cx_fe_addmod";
+        "sa_cx_fe_submod"; "sa_cx_fe_mulmod"; "sa_cx_fe_powmod" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_fe_cmp", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_cmp"]);
+        ("sa_cx_fe_is_zero", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_is_zero"]);
+        ("sa_cx_fe_copy", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_copy"]);
+        ("sa_cx_fe_add_raw", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_add_raw"]);
+        ("sa_cx_fe_sub_raw", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_sub_raw"]);
+        ("sa_cx_fe_addmod", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_add_raw"; "sa_cx_fe_addmod"; "sa_cx_fe_cmp"; "sa_cx_fe_copy"; "sa_cx_fe_sub_raw"]);
+        ("sa_cx_fe_submod", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_add_raw"; "sa_cx_fe_copy"; "sa_cx_fe_sub_raw"; "sa_cx_fe_submod"]);
+        ("sa_cx_fe_mulmod", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_addmod"; "sa_cx_fe_copy"; "sa_cx_fe_mulmod"]);
+        ("sa_cx_fe_powmod", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_copy"; "sa_cx_fe_mulmod"; "sa_cx_fe_powmod"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_fe"] }
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -6862,23 +7017,12 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
-  let emit_pieces (name : string)
-      (pieces : string list) =
-    let (start, stop, spans, prefix) =
-      emit_pieces_record pieces
-    in
-    piece_groups86 :=
-      { pg_name = name; pg_start = start;
-        pg_stop = stop; pg_pieces = spans;
-        pg_ws_prefix = prefix }
-      :: !piece_groups86
-  in
-  (* segment100 (100339): [emit_pieces] registrar
-     removed -- the ecdsa/ed/od1/mem groups were
-     the last standalone piece groups and rose to
-     families.  Segment101 (100404) reinstates it
-     for the rsa/core2/fe medium literals, the
-     same registrar shape as segments86-98. *)
+  (* segment102 (100498): [emit_pieces] registrar
+     removed again -- the rsa/core2/fe groups
+     were the last standalone piece groups and
+     rose to families; [piece_groups86] stays
+     empty and the piece-group analysis surface
+     remains for the synthetic guards *)
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -11106,7 +11250,8 @@ static SA_UNUSED int64_t sa_cx_signal_pending(void) {
   let core2_present =
     List.exists (fun s -> List.mem s.fname core2_externs) externs
   in
-  if core2_present then emit_pieces "core2"
+  if core2_present then
+    emit_family_pieces ~cut:false core2_decl
     [ {|/* A-class core helpers (muse 60270): pure-small externs mirrored
    from lib/interp.ml semantics byte for byte (out clearing,
    failure codes, cap and argument order). */
@@ -13138,7 +13283,8 @@ static SA_UNUSED int32_t sa_cx_der_x509_public_key(
                              kids[1].content + 1, kids[1].clen - 1);
 }
 |} ];
-  if rsa_present then emit_pieces "rsa"
+  if rsa_present then
+    emit_family_pieces ~cut:false rsa_decl
     [ {|/* B-class RSA PKCS1 core helpers (muse 60335, order 5):
    sa_rsa_pkcs1_verify/sign mirrored from lib/interp.ml byte for
    byte (SPKI/PKCS#1 public and PKCS#8/PKCS#1 private DER via the
@@ -20739,7 +20885,8 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
   let ecdsa_present =
     List.exists (fun s -> List.mem s.fname ecdsa_externs) externs
   in
-  if ed_present || ecdsa_present then emit_pieces "fe"
+  if ed_present || ecdsa_present then
+    emit_family_pieces ~cut:false fe_decl
     [ {|/* Generic-modulus 8x32-limb field core (sa_cx_fe_*, the
    interpreter's p256_*_m double-and-add shape), shared by the
    Ed25519 and ECDSA P-256 core helpers. */
