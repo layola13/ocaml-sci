@@ -40076,6 +40076,548 @@ let ac_rename_body body =
     end
   end
 
+(* fn-sort + y3-rename + s0-alias (js90 audit, A/B
+   default off; SA_JS_FN_SORT=1 / SA_JS_Y3_RENAME=1 /
+   SA_JS_S0_ALIAS=1 enable): the js86-89 brotli wall
+   rejected every rename/helper bundle (1-char renames
+   $L0/$S0/$R/$S4/$Y3->$C/$F brotli +75..+937, ch10
+   const-helper bundle +1,518, y3s12 case-body helper
+   +300..+982), so js90 audited definition order.
+   Sorting contiguous pure arrow-chain segments
+   [let F0=...,F1=...] before [__fns = [] by
+   normalized body text (identifier runs -> I, digit
+   runs -> N, stable; segments carrying trailing
+   top-level declarations are barriers) clusters
+   similar bodies for the compressors: measured on
+   the js89 connect 2,799,872 B sort alone raw 0 /
+   gzip9 -10,014 / brotli11 -138.  Raw-neutral alone,
+   it flips two brotli-positive renames
+   three-negative in combination: [$Y3]->[F] (4,567
+   sites, body const def) and [$S0]->[C] with alias
+   [const C=$S0;] inserted before the const-helper
+   block (5,294 sites; alias position is
+   brotli-sensitive).  Combined measured raw -19,708
+   / gzip9 -11,913 / brotli11 -454, node stdout
+   byte-identical.
+   Semantics: arrow initializers have no side effects
+   and bodies run only after module top level
+   completes (table assignment and [__run_main]
+   follow), so segment order among [F*] names is
+   unobservable (same argument as arrow-chain js48);
+   name/length inference preserved.  Guards: dynamic
+   surface/template aborts; the chain must be exactly
+   [let F0=(...] segments [F<alnum>=(params)=>{...}]
+   split at top-level commas, names unique, each
+   segment brace-balanced, else body unchanged;
+   standalone [C]/[F] code identifier aborts the
+   respective rename; strings/comments skipped
+   verbatim, regex shape aborts, property names after
+   [.] are not renamed.  Runs outermost, after
+   ac-rename. *)
+
+let fn_sort =
+  match Sys.getenv_opt "SA_JS_FN_SORT" with
+  | Some "1" -> true
+  | _ -> false
+
+let y3_rename =
+  match Sys.getenv_opt "SA_JS_Y3_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let s0_alias =
+  match Sys.getenv_opt "SA_JS_S0_ALIAS" with
+  | Some "1" -> true
+  | _ -> false
+
+let js90_contains sub s =
+  let ls = String.length sub and m = String.length s in
+  let rec go i =
+    i + ls <= m
+    && ((String.sub s i ls = sub) || go (i + 1))
+  in
+  go 0
+
+let js90_dynamic body =
+  js90_contains "`" body
+  || List.exists
+       (fun sub ->
+         js90_contains sub runtime
+         || js90_contains sub body)
+       [ "eval("; "new Function"; "globalThis[" ]
+
+let js90_is_ident c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  || (c >= '0' && c <= '9') || c = '_' || c = '$'
+
+(* Generic body rename [$Xy -> Z] with standalone [Z]
+   guard; [alias] is prepended when non-empty and at
+   least one site renamed. *)
+let js90_rename_body ~old ~news ~alias body =
+  let n = String.length body in
+  let lo = String.length old in
+  if js90_dynamic body then body
+  else begin
+    let abort = ref false in
+    let renamed = ref false in
+    let out = Buffer.create n in
+    let i = ref 0 in
+    let prev_sig = ref '\000' in
+    while (not !abort) && !i < n do
+      let c = body.[!i] in
+      if c = '"' || c = '\'' then begin
+        let start = !i in
+        incr i;
+        let closed = ref false in
+        while (not !closed) && !i < n do
+          let d = body.[!i] in
+          incr i;
+          if d = '\\' && !i < n then incr i
+          else if d = c then closed := true
+          else if d = '\n' then abort := true
+        done;
+        if not !closed then abort := true;
+        Buffer.add_substring out body start (!i - start);
+        prev_sig := c
+      end
+      else if
+        c = '/' && !i + 1 < n
+        && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+      then begin
+        let start = !i in
+        if body.[!i + 1] = '/' then begin
+          while !i < n && body.[!i] <> '\n' do
+            incr i
+          done
+        end
+        else begin
+          i := !i + 2;
+          let closed = ref false in
+          while (not !closed) && !i + 1 < n do
+            if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+              i := !i + 2;
+              closed := true
+            end
+            else incr i
+          done;
+          if not !closed then abort := true
+        end;
+        Buffer.add_substring out body start (!i - start)
+      end
+      else if c = '/' then begin
+        if
+          not
+            (js90_is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']')
+        then abort := true;
+        Buffer.add_char out c;
+        prev_sig := c;
+        incr i
+      end
+      else if
+        !i + lo <= n
+        && String.sub body !i lo = old
+        && (!i + lo >= n
+            || not (js90_is_ident body.[!i + lo]))
+        && (!i = 0
+            || not
+                 (js90_is_ident body.[!i - 1]
+                  || body.[!i - 1] = '.'))
+      then begin
+        Buffer.add_string out news;
+        renamed := true;
+        prev_sig := news.[String.length news - 1];
+        i := !i + lo
+      end
+      else if
+        !i + String.length news <= n
+        && String.sub body !i (String.length news) = news
+        && (!i + String.length news >= n
+            || not
+                 (js90_is_ident
+                    body.[!i + String.length news]))
+        && (!i = 0
+            || not
+                 (js90_is_ident body.[!i - 1]
+                  || body.[!i - 1] = '.'))
+      then abort := true
+      else begin
+        Buffer.add_char out c;
+        if c <> ' ' && c <> '\n' && c <> '\t' then
+          prev_sig := c;
+        incr i
+      end
+    done;
+    if !abort || not !renamed then body
+    else if alias = "" then Buffer.contents out
+    else begin
+      (* Alias position is brotli-sensitive (js90:
+         body-head +6, before the const-helper block
+         [const $A4=] -113, at the fn chain +172);
+         insert there when present. *)
+      let out = Buffer.contents out in
+      let marker = "const $A4=" in
+      let lm = String.length marker in
+      let rec find i =
+        if i + lm > String.length out then None
+        else if String.sub out i lm = marker then Some i
+        else find (i + 1)
+      in
+      match find 0 with
+      | Some i ->
+          String.sub out 0 i ^ alias
+          ^ String.sub out i (String.length out - i)
+      | None -> alias ^ out
+    end
+  end
+
+let y3_rename_body body =
+  if not y3_rename then body
+  else
+    js90_rename_body ~old:"$Y3" ~news:"F" ~alias:"" body
+
+let s0_alias_body body =
+  if not s0_alias then body
+  else
+    js90_rename_body ~old:"$S0" ~news:"C"
+      ~alias:"const C=$S0;" body
+
+let fn_sort_body body =
+  if not fn_sort then body
+  else if js90_dynamic body then body
+  else begin
+    let n = String.length body in
+    let find_from sub start =
+      let ls = String.length sub in
+      let rec go i =
+        if i + ls > n then None
+        else if String.sub body i ls = sub then Some i
+        else go (i + 1)
+      in
+      go start
+    in
+    match
+      ( find_from "let F0=(" 0,
+        find_from "__fns = [" 0 )
+    with
+    | Some start, Some tend when tend > start -> begin
+        let chain = String.sub body start (tend - start) in
+        let m = String.length chain in
+        (* Scan chain, recording split points at
+           top-level [,F<alnum>=(] and validating
+           string/comment spans. *)
+        let abort = ref false in
+        let splits = ref [] in
+        let depth = ref 0 in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        while (not !abort) && !i < m do
+          let c = chain.[!i] in
+          if c = '"' || c = '\'' then begin
+            incr i;
+            let closed = ref false in
+            while (not !closed) && !i < m do
+              let d = chain.[!i] in
+              incr i;
+              if d = '\\' && !i < m then incr i
+              else if d = c then closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            prev_sig := c
+          end
+          else if
+            c = '/' && !i + 1 < m
+            && (chain.[!i + 1] = '/'
+                || chain.[!i + 1] = '*')
+          then begin
+            if chain.[!i + 1] = '/' then begin
+              while !i < m && chain.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < m do
+                if chain.[!i] = '*' && chain.[!i + 1] = '/'
+                then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then abort := true
+            end
+          end
+          else if c = '/' then begin
+            if
+              not
+                (js90_is_ident !prev_sig
+                 || !prev_sig = ')' || !prev_sig = ']')
+            then abort := true;
+            prev_sig := c;
+            incr i
+          end
+          else begin
+            if c = '{' || c = '(' || c = '[' then
+              incr depth
+            else if c = '}' || c = ')' || c = ']' then
+              decr depth;
+            if !depth < 0 then abort := true;
+            if
+              c = ',' && !depth = 0 && !i + 2 < m
+              && chain.[!i + 1] = 'F'
+            then begin
+              let j = ref (!i + 2) in
+              while
+                !j < m
+                && ((chain.[!j] >= '0'
+                     && chain.[!j] <= '9')
+                    || (chain.[!j] >= 'a'
+                        && chain.[!j] <= 'z')
+                    || (chain.[!j] >= 'A'
+                        && chain.[!j] <= 'Z'))
+              do
+                incr j
+              done;
+              if
+                !j > !i + 2 && !j + 1 < m
+                && chain.[!j] = '='
+                && chain.[!j + 1] = '('
+              then splits := (!i + 1) :: !splits
+            end;
+            if c <> ' ' && c <> '\n' && c <> '\t' then
+              prev_sig := c;
+            incr i
+          end
+        done;
+        if !abort || !depth <> 0 then body
+        else begin
+          let starts =
+            0 :: List.rev !splits
+          in
+          let bounds =
+            List.combine starts
+              (List.tl starts @ [ m ])
+          in
+          let segs =
+            List.map
+              (fun (a, b) ->
+                let seg = String.sub chain a (b - a) in
+                let seg =
+                  if
+                    String.length seg > 0
+                    && seg.[String.length seg - 1] = ','
+                  then
+                    String.sub seg 0
+                      (String.length seg - 1)
+                  else seg
+                in
+                seg)
+              bounds
+          in
+          (* Validate segment shape and unique names. *)
+          let seen = Hashtbl.create 1024 in
+          let valid = ref (List.length segs >= 2) in
+          let check idx seg =
+            let seg =
+              if idx = 0 then begin
+                if
+                  String.length seg > 4
+                  && String.sub seg 0 4 = "let "
+                then
+                  String.sub seg 4
+                    (String.length seg - 4)
+                else begin
+                  valid := false;
+                  seg
+                end
+              end
+              else seg
+            in
+            let ls = String.length seg in
+            if ls < 8 || seg.[0] <> 'F' then
+              valid := false
+            else begin
+              let j = ref 1 in
+              while
+                !j < ls
+                && ((seg.[!j] >= '0' && seg.[!j] <= '9')
+                    || (seg.[!j] >= 'a'
+                        && seg.[!j] <= 'z')
+                    || (seg.[!j] >= 'A'
+                        && seg.[!j] <= 'Z'))
+              do
+                incr j
+              done;
+              let name = String.sub seg 0 !j in
+              if Hashtbl.mem seen name then
+                valid := false;
+              Hashtbl.replace seen name ();
+              (* [= ( params ) => { ... }] with the
+                 final char [}] (or [};]). *)
+              let tail_ok =
+                let k = ref (ls - 1) in
+                while
+                  !k >= 0
+                  && (seg.[!k] = ' ' || seg.[!k] = '\n'
+                      || seg.[!k] = '\t'
+                      || seg.[!k] = ';')
+                do
+                  decr k
+                done;
+                !k >= 0 && seg.[!k] = '}'
+              in
+              if
+                !j + 1 >= ls || seg.[!j] <> '='
+                || seg.[!j + 1] <> '(' || not tail_ok
+                || not (js90_contains ")=>{" seg)
+              then valid := false
+            end;
+            seg
+          in
+          let segs = List.mapi check segs in
+          if not !valid then body
+          else begin
+            let norm seg =
+              (* Key on the normalized body only (after
+                 [=>{]): sim brotli -856 vs -325 for the
+                 whole segment. *)
+              let seg =
+                let rec find i =
+                  if i + 3 > String.length seg then seg
+                  else if String.sub seg i 3 = "=>{" then
+                    String.sub seg (i + 3)
+                      (String.length seg - i - 3)
+                  else find (i + 1)
+                in
+                find 0
+              in
+              let buf = Buffer.create (String.length seg) in
+              let i = ref 0 in
+              let ls = String.length seg in
+              while !i < ls do
+                let c = seg.[!i] in
+                if c >= '0' && c <= '9' then begin
+                  while
+                    !i < ls
+                    && seg.[!i] >= '0'
+                    && seg.[!i] <= '9'
+                  do
+                    incr i
+                  done;
+                  Buffer.add_char buf 'N'
+                end
+                else if
+                  (c >= 'a' && c <= 'z')
+                  || (c >= 'A' && c <= 'Z')
+                  || c = '_' || c = '$'
+                then begin
+                  while
+                    !i < ls && js90_is_ident seg.[!i]
+                  do
+                    incr i
+                  done;
+                  Buffer.add_char buf 'I'
+                end
+                else begin
+                  Buffer.add_char buf c;
+                  incr i
+                end
+              done;
+              Buffer.contents buf
+            in
+            (* Python sim normalizes digit runs first,
+               then identifier runs (so [F0] -> [I], not
+               [IN]); the scan above merges a trailing
+               digit run into the identifier, which
+               differs only inside identifiers and keeps
+               the same clustering intent. *)
+            (* Segments that also carry trailing
+               top-level declarations (function decls or
+               a following [let] chain between arrow
+               chains) are barriers: they stay in place
+               and only contiguous pure arrow segments
+               sort among themselves.  A segment is pure
+               when brace depth first returns to zero at
+               its final [}] (strings/comments skipped). *)
+            let pure seg =
+              let ls = String.length seg in
+              let depth = ref 0 in
+              let i = ref 0 in
+              let ok = ref true in
+              while !ok && !i < ls do
+                let c = seg.[!i] in
+                if c = '"' || c = '\'' then begin
+                  incr i;
+                  let closed = ref false in
+                  while (not !closed) && !i < ls do
+                    let d = seg.[!i] in
+                    incr i;
+                    if d = '\\' && !i < ls then incr i
+                    else if d = c then closed := true
+                  done;
+                  if not !closed then ok := false
+                end
+                else begin
+                  if c = '{' then incr depth
+                  else if c = '}' then begin
+                    decr depth;
+                    if !depth = 0 && !i <> ls - 1 then begin
+                      (* allow trailing whitespace/semicolon *)
+                      let rest =
+                        String.sub seg (!i + 1)
+                          (ls - !i - 1)
+                      in
+                      let rec ws k =
+                        k >= String.length rest
+                        || ((rest.[k] = ' '
+                             || rest.[k] = '\n'
+                             || rest.[k] = '\t'
+                             || rest.[k] = ';')
+                            && ws (k + 1))
+                      in
+                      if not (ws 0) then ok := false
+                    end
+                  end;
+                  incr i
+                end
+              done;
+              !ok && !depth = 0
+            in
+            let sorted =
+              let sort_run run =
+                List.map snd
+                  (List.stable_sort
+                     (fun (a, _) (b, _) ->
+                       String.compare a b)
+                     (List.map
+                        (fun seg -> (norm seg, seg))
+                        (List.rev run)))
+              in
+              let rec go run acc = function
+                | [] ->
+                    List.rev (List.rev (sort_run run) @ acc)
+                | seg :: rest ->
+                    if pure seg then go (seg :: run) acc rest
+                    else
+                      go []
+                        (seg :: List.rev (sort_run run) @ acc)
+                        rest
+              in
+              go [] [] segs
+            in
+            String.sub body 0 start
+            ^ "let "
+            ^ String.concat "," sorted
+            ^ String.sub body tend (n - tend)
+          end
+        end
+      end
+    | _ -> body
+  end
+
 (* cmp-inline (js53 audit, default on since 2026-12-27
    per muse DM98039 three口径-negative rule after harness
    24/24 both modes; SA_JS_CMP_INLINE=0 disables): micro-cuts exhausted, the
@@ -48531,7 +49073,10 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    ac_rename_body
+    fn_sort_body
+      (y3_rename_body
+      (s0_alias_body
+      (ac_rename_body
       (s0l0_rename_body
       (pc_rename_body
       (const_helper9_body
@@ -48558,7 +49103,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
