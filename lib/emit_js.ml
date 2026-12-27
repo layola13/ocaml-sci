@@ -36493,14 +36493,16 @@ let const_arg_body body =
     end
   end
 
-(* ab-$H const-pair helpers (js79 audit, A/B default off;
-   SA_JS_ABH=1 enables): [ab($H(x),2,0)] / [ab($H(x),0,0)]
+(* ab-$H const-pair helpers (js79 audit, default on
+   since 2026-12-27 per muse DM98039 three口径-negative
+   rule after harness 24/24 default/abh;
+   SA_JS_ABH=0 disables): [ab($H(x),2,0)] / [ab($H(x),0,0)]
    / [ab($H(x),3,0)] at 4,566 / 2,146 / 994 sites on the
    js78 connect 2,951,522 B rewrite to [$Y3(x)] / [$Y4(x)]
    / [$C5(x)] with prepended arrow definitions (names from
    the free $<letter><digit> pool, text-sim brotli11-best
-   combo tried).  Sim: raw -53,861 B / gzip9 -2,186 B /
-   brotli11 -592 B, three口径-negative.  [ab] is a hoisted
+   combo tried).  Measured: raw -53,861 B / gzip9
+   -2,183 B / brotli11 -764 B, three口径-negative.  [ab] is a hoisted
    function declaration in body; the pass aborts unless
    every word-[ab] occurrence is a call, its [function ab(]
    declaration, or a table entry [,ab,] (no local shadow /
@@ -36518,8 +36520,8 @@ let const_arg_body body =
    helper brotli11 worse (-294 vs -592). *)
 let abh =
   match Sys.getenv_opt "SA_JS_ABH" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let abh_body body =
   if not abh then body
