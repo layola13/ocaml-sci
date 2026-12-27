@@ -1015,6 +1015,18 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   授权/OPFS 路径走 overlay（flush dirty/tombstone
   语义不变）；symlink 移入授权根响亮拒（模拟层
   限定），硬链接移入授权根落副本不保身份。
+- **JS 文件读写面（cluster 60）**：`api.fsReadFile(path,
+  {encoding?:"utf8"})`（bytes 副本+元数据，symlink 跟随，
+  成环 ELOOP:40、悬空 ENOENT:3、目录 EISDIR 形）、
+  `api.fsWriteFile(path,data,{mode?,uid?,gid?,
+  lastModified?,createParents?})` 与
+  `api.fsAppendFile(...)`（data string/Uint8Array/
+  ArrayBuffer/typed array，缺父 ENOENT 形或
+  createParents 建链，symlink 写穿透、硬链接共享
+  inode，未给 mode/owner 保留原值）、
+  `api.fsTruncate(path,length=0)`（缩短/零扩展，
+  元数据保留）。授权/OPFS 路径走 overlay，flush
+  语义不变。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

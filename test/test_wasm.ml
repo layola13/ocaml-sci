@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 78000
+     && String.length e2e_glue < 82000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -6955,6 +6955,101 @@ L_ENTRY:
     ("moved|moved/b.txt|moved/c.txt|moved/link"
      ^ "|moved/sub|moved/sub/a.txt,null,2,beta,6,"
      ^ "rename:proj->moved,EINVAL,EEXIST");
+  (* Cluster 60: JS file read/write faces
+     fsReadFile / fsWriteFile / fsAppendFile /
+     fsTruncate. *)
+  check_glue "rw60 write read append truncate"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rw60a',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha'}});"
+     ^ "const w=api.fsWriteFile('proj/b.txt','beta',"
+     ^ "{mode:0o640,uid:1000,gid:100});"
+     ^ "const r=api.fsReadFile('proj/b.txt',"
+     ^ "{encoding:'utf8'});"
+     ^ "const ap=api.fsAppendFile('proj/b.txt',"
+     ^ "new Uint8Array([33]));"
+     ^ "const st=api.fsStat('proj/b.txt');"
+     ^ "const tr=api.fsTruncate('proj/b.txt',4);"
+     ^ "const ex=api.fsTruncate('proj/b.txt',6);"
+     ^ "const rb=api.fsReadFile('proj/b.txt');"
+     ^ "let eno='';try{api.fsReadFile('nope.txt')}"
+     ^ "catch(e){eno=e.code+':'+e.errno}"
+     ^ "let eis='';try{api.fsWriteFile('proj','x')}"
+     ^ "catch(e){eis=e.code}"
+     ^ "let miss='';try{api.fsWriteFile('ghost/x.txt',"
+     ^ "'x')}catch(e){miss=e.code}"
+     ^ "const cp=api.fsWriteFile('deep/nest/c.txt',"
+     ^ "'gamma',{createParents:true});"
+     ^ "console.log(w.created+','+w.size+','+r.text"
+     ^ "+','+ap.size+','+ap.created+','"
+     ^ "+st.mode.toString(8)+','+st.uid+','+tr.size"
+     ^ "+','+ex.previousSize+','+rb.size+','"
+     ^ "+rb.bytes[4]+','+rb.bytes[5]+','+eno+','+eis"
+     ^ "+','+miss+','+cp.created+','"
+     ^ "+api.fsReadFile('deep/nest/c.txt',"
+     ^ "{encoding:'utf8'}).text)")
+    ("true,4,beta,5,false,640,1000,4,4,6,0,0,"
+     ^ "ENOENT:3,EISDIR,ENOENT,true,gamma");
+  check_glue "rw60 symlink hardlink write-through"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rw60b',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsWriteFile('proj/link','omega');"
+     ^ "const via=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const hard=api.fsReadFile('proj/hard.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "api.fsAppendFile('proj/hard.txt','!');"
+     ^ "const after=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "api.fsSymlink('loop2','loop1');"
+     ^ "api.fsSymlink('loop1','loop2');"
+     ^ "let loop='';try{api.fsReadFile('loop1')}"
+     ^ "catch(e){loop=e.code+':'+e.errno}"
+     ^ "api.fsSymlink('ghost.txt','dangle');"
+     ^ "let dang='';try{api.fsReadFile('dangle')}"
+     ^ "catch(e){dang=e.code}"
+     ^ "const fill=api.fsWriteFile('dangle','filled');"
+     ^ "console.log(via+','+hard+','+after+','+loop"
+     ^ "+','+dang+','+fill.created+','"
+     ^ "+api.fsReadFile('ghost.txt',"
+     ^ "{encoding:'utf8'}).text)")
+    "omega,omega,omega!,ELOOP:40,ENOENT,true,filled";
+  check_glue "rw60 refusals preserve metadata"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rw60c'});"
+     ^ "api.fsWriteFile('a.txt','one',"
+     ^ "{mode:0o751,uid:7,gid:8,"
+     ^ "lastModified:1234567890000});"
+     ^ "api.fsWriteFile('a.txt','two');"
+     ^ "const st=api.fsStat('a.txt');"
+     ^ "let bad='';try{api.fsWriteFile('a.txt',42)}"
+     ^ "catch(e){bad=e.message.includes('data must')}"
+     ^ "let enc='';try{api.fsReadFile('a.txt',"
+     ^ "{encoding:'latin1'})}"
+     ^ "catch(e){enc=e.message.includes('encoding')}"
+     ^ "let neg='';try{api.fsTruncate('a.txt',-1)}"
+     ^ "catch(e){neg=e.message.includes('length')}"
+     ^ "let tno='';try{api.fsTruncate('nope',0)}"
+     ^ "catch(e){tno=e.code}"
+     ^ "const buf=api.fsWriteFile('b.bin',"
+     ^ "new Uint16Array([0x4241]));"
+     ^ "const rb=api.fsReadFile('b.bin');"
+     ^ "console.log(st.mode.toString(8)+','+st.uid"
+     ^ "+','+st.gid+','+(st.lastModified>"
+     ^ "1234567890000)+','+bad+','+enc+','+neg+','"
+     ^ "+tno+','+buf.size+','+rb.bytes[0]+','"
+     ^ "+rb.bytes[1])")
+    "751,7,8,true,true,true,true,ENOENT,2,65,66";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -7014,7 +7109,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 68000)
+     && String.length g_fs < 72000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
