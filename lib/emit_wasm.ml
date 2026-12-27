@@ -6628,6 +6628,8 @@ let glue_filter_default_host (extern_names : string list)
         "fsSymlink"; "fsReadlink"; "fsLstat"; "fsRealpath";
         "fsRemove"; "fsChown"; "fsLink";
         "fsReaddir"; "fsMkdir"; "fsCopyFile"; "fsRename";
+        "fsReadFile"; "fsWriteFile"; "fsAppendFile";
+        "fsTruncate";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6698,6 +6700,10 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsMkdir" line
                 || starts "    fsCopyFile" line
                 || starts "    fsRename" line
+                || starts "    fsReadFile" line
+                || starts "    fsWriteFile" line
+                || starts "    fsAppendFile" line
+                || starts "    fsTruncate" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -8767,6 +8773,136 @@ function saDefaultHost(ctx) {
         "local", e.path);
     }
     return { path: d, from: s, moved };
+  };
+  // File read/write faces (cluster 60): directory
+  // faces landed in 59, but a JS file manager still
+  // could not read or write a file's bytes without
+  // export/import round-trips.  Same simulated +
+  // overlay layers; symlinks follow (write-through),
+  // hardlinks share the inode, metadata preserved
+  // unless explicitly overridden.
+  const fsDataBytes = (face, data) => {
+    if (typeof data === "string")
+      return new TextEncoder().encode(data);
+    if (data instanceof Uint8Array) return data.slice();
+    if (data instanceof ArrayBuffer)
+      return new Uint8Array(data.slice(0));
+    if (ArrayBuffer.isView(data))
+      return new Uint8Array(data.buffer.slice(
+        data.byteOffset,
+        data.byteOffset + data.byteLength));
+    throw new Error("sa-wasm: " + face
+      + " data must be a string, Uint8Array, "
+      + "ArrayBuffer, or typed array");
+  };
+  const fsWriteCommon = (face, path, data, options,
+      append) => {
+    const norm = fsNormArg(face, path, false);
+    const bytes = fsDataBytes(face, data);
+    if (options.mode !== undefined
+        && options.mode !== null
+        && validMode(options.mode) === null)
+      throw new Error("sa-wasm: " + face
+        + " mode must be an integer 0..0o7777 or "
+        + "null, got " + options.mode);
+    if (vfsResolve(norm).loop) throw eloopError(norm);
+    const prev = vfsGet(norm);
+    if ((prev && prev.dir) || (!prev
+        && vfsList().some((e) =>
+          e.path.startsWith(norm + "/"))))
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (!prev) {
+      const parent = fsParentOf(norm);
+      const pg = parent ? vfsGet(parent) : null;
+      const implicit = parent && !pg
+        && vfsList().some((e) =>
+          e.path.startsWith(parent + "/"));
+      if (parent && !pg && !implicit) {
+        if (options.createParents !== true)
+          throw fsDirErr("ENOENT", 3, face
+            + " parent does not exist: " + parent
+            + " (pass {createParents:true})");
+        ctx.fsMkdir(parent, { recursive: true });
+      } else if (parent && pg && !pg.dir)
+        throw fsDirErr("ENOTDIR", 6, face
+          + " parent is not a directory: " + parent);
+    }
+    const out = append && prev
+      ? (() => { const o = new Uint8Array(
+          prev.bytes.length + bytes.length);
+          o.set(prev.bytes); o.set(bytes,
+            prev.bytes.length); return o; })()
+      : bytes;
+    if (options.uid !== undefined
+        || options.gid !== undefined)
+      fsOwnerHint = { uid: options.uid ?? null,
+        gid: options.gid ?? null };
+    const rc = vfsSet(norm, out, false,
+      options.lastModified, options.mode);
+    fsOwnerHint = undefined;
+    if (rc !== 0)
+      throw new Error("sa-wasm: " + face
+        + " failed (code " + rc + ") at " + norm
+        + ": " + (ctx.lastError || "quota"));
+    return { path: norm, size: out.length,
+      written: bytes.length, created: !prev };
+  };
+  ctx.fsReadFile = (path, options = {}) => {
+    const norm = fsNormArg("fsReadFile", path, false);
+    if (options.encoding !== undefined
+        && options.encoding !== "utf8"
+        && options.encoding !== "utf-8")
+      throw new Error("sa-wasm: fsReadFile encoding "
+        + "must be \"utf8\" when given, got "
+        + options.encoding);
+    if (vfsResolve(norm).loop) throw eloopError(norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsReadFile no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        "fsReadFile path is a directory: " + norm);
+    const bytes = got.bytes.slice();
+    const r = { path: norm, size: bytes.length,
+      bytes, lastModified: got.lastModified ?? null,
+      mode: got.mode ?? null };
+    if (options.encoding)
+      r.text = new TextDecoder().decode(bytes);
+    return r;
+  };
+  ctx.fsWriteFile = (path, data, options = {}) =>
+    fsWriteCommon("fsWriteFile", path, data, options,
+      false);
+  ctx.fsAppendFile = (path, data, options = {}) =>
+    fsWriteCommon("fsAppendFile", path, data,
+      options, true);
+  ctx.fsTruncate = (path, length = 0) => {
+    const norm = fsNormArg("fsTruncate", path, false);
+    if (!(Number.isInteger(length) && length >= 0))
+      throw new Error("sa-wasm: fsTruncate length "
+        + "must be a non-negative integer, got "
+        + length);
+    if (vfsResolve(norm).loop) throw eloopError(norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsTruncate no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        "fsTruncate path is a directory: " + norm);
+    const out = new Uint8Array(length);
+    out.set(got.bytes.subarray(0,
+      Math.min(length, got.bytes.length)));
+    const rc = vfsSet(norm, out, false,
+      undefined, undefined);
+    if (rc !== 0)
+      throw new Error("sa-wasm: fsTruncate failed "
+        + "(code " + rc + ") at " + norm + ": "
+        + (ctx.lastError || "quota"));
+    return { path: norm, size: length,
+      previousSize: got.bytes.length };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -14471,6 +14607,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsMkdir(path, options) { if (!ctx.fsMkdir) throw new Error("sa-wasm: fsMkdir needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsMkdir(path, options); },
     fsCopyFile(src, dst, options) { if (!ctx.fsCopyFile) throw new Error("sa-wasm: fsCopyFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCopyFile(src, dst, options); },
     fsRename(src, dst, options) { if (!ctx.fsRename) throw new Error("sa-wasm: fsRename needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRename(src, dst, options); },
+    fsReadFile(path, options) { if (!ctx.fsReadFile) throw new Error("sa-wasm: fsReadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadFile(path, options); },
+    fsWriteFile(path, data, options) { if (!ctx.fsWriteFile) throw new Error("sa-wasm: fsWriteFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteFile(path, data, options); },
+    fsAppendFile(path, data, options) { if (!ctx.fsAppendFile) throw new Error("sa-wasm: fsAppendFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAppendFile(path, data, options); },
+    fsTruncate(path, length) { if (!ctx.fsTruncate) throw new Error("sa-wasm: fsTruncate needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTruncate(path, length); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
