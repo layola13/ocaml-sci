@@ -680,6 +680,51 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   fallback=loose.txt merged=proj aBack=alpha
   bBack=beta looseBack=loose emptyOk=true
   unreadErr=true dupErr=true lsProj=0。
+- **折叠目录规范化 + ZIP 整目录带走/带入（cluster
+  49，lion 99311 A–F 补注后修三洞）**：A 口径
+  `lsProjKeys` = localStorage 含 proj 键数（OPFS
+  内容不入 localStorage 之证）。修：①空/非 file
+  items 不再吞 `dt.files`（回退之）；②折叠目录
+  拼写规范化（既有拼写优先、否则首见，文件父段
+  按规范名改写，proj/Proj 真合并，
+  `mergedDirectories` 报保留的全规范路径）；
+  ③批内 file-vs-directory、父为批内文件整批
+  预检拒批（此前只查预存）；④`maxDepth` 覆盖
+  fallback/FileList/ZIP 相对路径（into 不计，
+  与条目口径一致；fallback 不计 maxEntries、
+  计 maxFiles；合并两根 maxEntries 计 2）。
+  原子边界不变：预检类零导入，中途读错/实际
+  cap/quota/resume 异内容 partial 带
+  `error.imported/remaining/failed/createdDirs`。
+  新增 `api.fsExportZip(path,{includeRoot?,name?,
+  date?,maxFiles?,maxTotalBytes?})` 整目录（或单
+  文件/根）打 ZIP：stored 条目+CRC-32+UTF-8 名，
+  空目录保留，隐含父目录补齐，caps 缺省
+  1000/64MiB，zip64 需求响亮拒；FS 无 per-file
+  mtime，条目日期固定 1980-01-01（`{date}` 可给，
+  不冒充存的时间）。`api.fsDownloadZip` 同
+  download 清洗/延迟 revoke。
+  `api.fsImportZip(file|blob|bytes,{into?,overwrite?,
+  resume?,caps})` 读 stored/deflate
+  （DecompressionStream），中央目录 caps 预检、
+  全条目解压+size+CRC 校验后才进
+  `fsImportFiles` 同一整批预检（折叠重复/已有/
+  外部冲突/resume 同口径）；zip-slip（绝对/`..`/
+  盘符）、symlink/非普通条目、加密、多盘、zip64、
+  损坏 CRC 全整包拒零导入。导入峰值内存为整包
+  + caps 内解压总量（先全校验后写的取舍，明示）。
+  面在懒 chunk；实测 wasm 2610B 不变、主 glue
+  29059→**29895B**、chunk 85938→**105584B**；
+  test_wasm **248/248**（244 不退化 +4）；
+  Chrome 159 真 File/OPFS：main=42
+  imported=proj/a.txt|proj/b.txt merged=proj
+  zip=proj.zip:proj/a.txt|proj/b.txt:407
+  zipImported=restored/proj/a.txt|restored/proj/b.txt
+  emptyItems=loose.txt fvdErr=true aBack=alpha
+  bBack=beta rbBack=beta emptyOk=true
+  lsProjKeys=0。残余：ZIP 写出 stored 无压缩
+  （读入支持 deflate）；导入不保留 mtime/权限；
+  真拖放手势 headless 未证。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
