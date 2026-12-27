@@ -6504,6 +6504,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsInstallAutoFlush"; "fsCheckExternal";
         "fsReloadExternal"; "fsInstallCrossTab";
         "fsImportFiles"; "fsExportFile"; "fsStat"; "fsChmod"; "fsWatch";
+        "fsSymlink"; "fsReadlink"; "fsLstat";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6563,6 +6564,9 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsStat" line
                 || starts "    fsChmod" line
                 || starts "    fsWatch" line
+                || starts "    fsSymlink" line
+                || starts "    fsReadlink" line
+                || starts "    fsLstat" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -6657,7 +6661,8 @@ let glue_filter_default_host (extern_names : string list)
          "          normPath, authOverlay, authHandles, authBase,";
          "          authBaseDirs, authResurrected, authEmptyAdopted,";
          "          authRoots, underAuthRoot, storage, fsPrefix,";
-         "          vfsSet, vfsGet, isAuthPath, validMtime, validMode,\n"
+         "          vfsSet, vfsGet, vfsGetRaw, vfsSetRaw, vfsSetLink,\n"
+         ^ "          linkTargetPath, isAuthPath, validMtime, validMode,\n"
          ^ "          emitFsWatch });";
          "      } catch (e) {";
          "        for (const n of faces)";
@@ -6727,7 +6732,8 @@ let glue_filter_default_host (extern_names : string list)
         ^ "    authHandles, authBase, authBaseDirs, authRoots,\n"
         ^ "    authResurrected, authEmptyAdopted,\n"
         ^ "    underAuthRoot,\n"
-        ^ "    storage, fsPrefix, vfsSet, vfsGet, isAuthPath,\n"
+        ^ "    storage, fsPrefix, vfsSet, vfsGet, vfsGetRaw,\n"
+        ^ "    vfsSetRaw, vfsSetLink, linkTargetPath, isAuthPath,\n"
         ^ "    validMtime, validMode, emitFsWatch } = env;\n"
         ^ "  let authDirHandle = null;\n"
         ^ String.concat "\n" (List.rev !chunk_lines)
@@ -7161,6 +7167,28 @@ function saDefaultHost(ctx) {
         mode: validMode(
           parseInt(rest.slice(c1 + 1, c2), 8)) };
     }
+    if (v.startsWith("l2:") || v.startsWith("l:")) {
+      // Cluster 55: symlink, simulated layer only.
+      // "l:"+b64(target); "l2:"+mtimeOrEmpty+":"
+      // +modeOctal+":"+b64(target).
+      let mt = null, md = null, body = v.slice(2);
+      if (v.startsWith("l2:")) {
+        const rest = v.slice(3);
+        const c1 = rest.indexOf(":");
+        const c2 = c1 < 0 ? -1
+          : rest.indexOf(":", c1 + 1);
+        if (c2 < 0) return null;
+        const mts = rest.slice(0, c1);
+        mt = /^\d+$/.test(mts) ? Number(mts) : null;
+        md = validMode(parseInt(
+          rest.slice(c1 + 1, c2), 8));
+        body = rest.slice(c2 + 1);
+      }
+      const bytes = b64dec(body);
+      return { dir: false, symlink: true,
+        target: new TextDecoder().decode(bytes),
+        bytes, lastModified: mt, mode: md };
+    }
     if (!v.startsWith("f:")) return null;
     const rest = v.slice(2);
     const colon = rest.indexOf(":");
@@ -7246,24 +7274,85 @@ function saDefaultHost(ctx) {
   // watchers.
   const fsWatchers = new Set();
   let fsWatchHint = null;
-  const fsWatchDeliver = (w, ev) => {
-    if (w.path !== "" && ev.path !== w.path
-        && !(w.recursive
-             && ev.path.startsWith(w.path + "/")))
-      return;
+  let fsWatchMute = 0;
+  // Cluster 55 (lion 99556): (1) rename emits ONE
+  // {type:"rename",path,oldPath} after both sides land
+  // -- no transient both-visible window for callbacks;
+  // (2) the path filter folds NFC+lowercase like the
+  // import duplicate key, so watching "Proj" (or an
+  // NFD spelling, or a path that does not exist yet)
+  // sees creates under any folded spelling, while
+  // ev.path keeps the stored spelling; (3) opt-in
+  // {coalesceMs} merges bursts per path (latest state
+  // wins; create+delete cancels, delete+create reads
+  // modify, create+modify/chmod stays create) and
+  // delivers on a timer or handle.flush(); default 0
+  // keeps the synchronous contract.  errors is
+  // cumulative per subscription, never shared.
+  const foldWatch = (p) =>
+    p.normalize("NFC").toLowerCase();
+  const fsWatchMatch = (w, path) => {
+    if (w.path === "") return true;
+    const f = foldWatch(path);
+    return f === w.fold
+      || (w.recursive
+          && f.startsWith(w.fold + "/"));
+  };
+  const fsWatchFire = (w, ev) => {
     try { w.cb(ev); }
     catch (e) { w.errors++; }
   };
-  const emitFsWatch = (type, path, got, source) => {
-    if (!fsWatchers.size) return;
+  const fsWatchFlush = (w) => {
+    if (w.timer !== null) {
+      clearTimeout(w.timer); w.timer = null;
+    }
+    const pending = [...w.pending.values()];
+    w.pending.clear();
+    for (const ev of pending) fsWatchFire(w, ev);
+    return pending.length;
+  };
+  const fsWatchDeliver = (w, ev) => {
+    if (!fsWatchMatch(w, ev.path)
+        && !(ev.oldPath
+             && fsWatchMatch(w, ev.oldPath)))
+      return;
+    if (!w.coalesceMs) { fsWatchFire(w, ev); return; }
+    const key = foldWatch(ev.path);
+    const prev = w.pending.get(key);
+    if (prev) {
+      w.coalesced++;
+      if (prev.type === "create"
+          && ev.type === "delete") {
+        w.pending.delete(key);
+        return;
+      }
+      const type = prev.type === "create"
+          && ev.type !== "delete" ? "create"
+        : prev.type === "delete"
+          && ev.type === "create" ? "modify"
+        : ev.type;
+      w.pending.set(key, { ...ev, type,
+        oldPath: ev.oldPath ?? prev.oldPath });
+    } else w.pending.set(key, ev);
+    if (w.timer === null) {
+      w.timer = setTimeout(
+        () => fsWatchFlush(w), w.coalesceMs);
+      if (w.timer && w.timer.unref) w.timer.unref();
+    }
+  };
+  const emitFsWatch = (type, path, got, source,
+      oldPath) => {
+    if (!fsWatchers.size || fsWatchMute) return;
     const ev = { type, path,
       dir: !!(got && got.dir),
+      symlink: !!(got && got.symlink),
       size: got && !got.dir && got.bytes
         ? got.bytes.length : 0,
       lastModified: got ? (got.lastModified ?? null)
         : null,
       mode: got ? (got.mode ?? null) : null,
       source: source || "local" };
+    if (oldPath) ev.oldPath = oldPath;
     for (const w of [...fsWatchers])
       fsWatchDeliver(w, ev);
   };
@@ -7274,13 +7363,21 @@ function saDefaultHost(ctx) {
     if (typeof cb !== "function")
       throw new Error("sa-wasm: fsWatch() needs a "
         + "callback function");
+    const coalesceMs = options.coalesceMs ?? 0;
+    if (!(Number.isInteger(coalesceMs)
+        && coalesceMs >= 0))
+      throw new Error("sa-wasm: fsWatch coalesceMs "
+        + "must be a non-negative integer, got "
+        + coalesceMs);
     const norm0 = normPath(options.path ?? "");
     if (norm0 === null)
       throw new Error("sa-wasm: fsWatch path escapes "
         + "root: " + options.path);
     const w = { cb, path: norm0.normalize("NFC"),
+      fold: foldWatch(norm0),
       recursive: options.recursive !== false,
-      errors: 0, off: null };
+      coalesceMs, pending: new Map(), timer: null,
+      coalesced: 0, errors: 0, off: null };
     fsWatchers.add(w);
     const target = options.eventTarget
       || (typeof globalThis !== "undefined"
@@ -7306,6 +7403,7 @@ function saDefaultHost(ctx) {
             ? "create" : newV === null ? "delete"
             : "modify",
           path, dir: !!(got && got.dir),
+          symlink: !!(got && got.symlink),
           size: got && !got.dir && got.bytes
             ? got.bytes.length : 0,
           lastModified: got
@@ -7319,16 +7417,25 @@ function saDefaultHost(ctx) {
     }
     let live = true;
     return { path: w.path, recursive: w.recursive,
+      coalesceMs,
       get errors() { return w.errors; },
+      get coalesced() { return w.coalesced; },
+      get pending() { return w.pending.size; },
+      flush() { return live ? fsWatchFlush(w) : 0; },
       unsubscribe() {
         if (!live) return false;
         live = false;
+        // Pending coalesced events are dropped, not
+        // delivered after unsubscribe (flush() first
+        // to drain).
+        if (w.timer !== null) clearTimeout(w.timer);
+        w.timer = null; w.pending.clear();
         fsWatchers.delete(w);
         if (w.off) w.off();
         return true;
       } };
   };
-  const vfsGet = (norm) => {
+  const vfsGetDirect = (norm) => {
     if (norm === "") return { dir: true,
       bytes: new Uint8Array(0), lastModified: null,
       mode: null };
@@ -7342,7 +7449,104 @@ function saDefaultHost(ctx) {
     if (v === null || v === undefined) return null;
     return parseStored(v);
   };
-  const vfsSet = (norm, bytes, isDir, mtime, mode) => {
+  // Symlinks (cluster 55): simulated layer only --
+  // File System Access / OPFS cannot create them, so
+  // an authorized-root symlink is refused loudly
+  // instead of flushing target bytes as a fake file.
+  // Targets are relative and confined: resolution
+  // joins the link's parent and must stay under the
+  // root; a dangling or looping link reads as absent
+  // through vfsGet (follow) but is visible raw
+  // (fsLstat/fsReadlink, rename, delete act on the
+  // link itself, POSIX-shaped).  Writes through a
+  // link land on the target.
+  const linkTargetPath = (norm, target) => {
+    const parent = norm.includes("/")
+      ? norm.slice(0, norm.lastIndexOf("/")) : "";
+    return normPath((parent ? parent + "/" : "")
+      + target);
+  };
+  // Intermediate components that are symlinks resolve
+  // (link/file reads through); the final component
+  // stays raw for lstat/readlink/rename/delete.
+  const resolveParent = (norm, depth = 0) => {
+    if (!norm || depth >= 40) return norm;
+    const parts = norm.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const prefix = parts.slice(0, i).join("/");
+      const got = vfsGetDirect(prefix);
+      if (got && got.symlink) {
+        const dest = linkTargetPath(prefix,
+          got.target);
+        if (!dest) return norm;
+        return resolveParent(
+          dest + "/" + parts.slice(i).join("/"),
+          depth + 1);
+      }
+    }
+    return norm;
+  };
+  const vfsGetRaw = (norm) =>
+    vfsGetDirect(resolveParent(norm));
+  const vfsGet = (norm, depth = 0) => {
+    const got = vfsGetRaw(norm);
+    if (!got || !got.symlink) return got;
+    if (depth >= 40) return null;
+    const dest = linkTargetPath(norm, got.target);
+    if (!dest) return null;
+    return vfsGet(dest, depth + 1);
+  };
+  const vfsSet = (norm, bytes, isDir, mtime, mode,
+      depth = 0) => {
+    const raw = vfsGetRaw(norm);
+    if (raw && raw.symlink && !isDir) {
+      if (depth >= 40) {
+        ctx.lastError = "sa-wasm: symlink loop at "
+          + norm;
+        return 6;
+      }
+      const dest = linkTargetPath(norm, raw.target);
+      if (!dest) {
+        ctx.lastError = "sa-wasm: symlink target "
+          + "escapes root at " + norm;
+        return 6;
+      }
+      return vfsSet(dest, bytes, isDir, mtime, mode,
+        depth + 1);
+    }
+    return vfsSetRaw(norm, bytes, isDir, mtime, mode);
+  };
+  const vfsSetLink = (normIn, target, mtime,
+      mode) => {
+    const norm = resolveParent(normIn);
+    if (isAuthPath(norm)) {
+      ctx.lastError = "sa-wasm: symlinks are "
+        + "simulated-layer only (authorized/OPFS "
+        + "roots cannot create them): " + norm;
+      return 6;
+    }
+    if (!storage) return 4;
+    const bytes = new TextEncoder().encode(target);
+    const lastModified = mtime === undefined
+      ? Date.now() : validMtime(mtime);
+    const keepMode = validMode(mode) ?? 0o777;
+    const prevEntry = vfsGetRaw(norm);
+    const val = "l2:" + (lastModified ?? "") + ":"
+      + keepMode.toString(8) + ":" + b64enc(bytes);
+    try { storage.setItem(fsPrefix + norm, val); }
+    catch (e) {
+      ctx.lastError = "sa-wasm: web fs quota "
+        + "exceeded writing symlink " + norm;
+      return 6;
+    }
+    emitFsWatch(prevEntry ? "modify" : "create",
+      norm, { dir: false, symlink: true, bytes,
+        lastModified, mode: keepMode });
+    return 0;
+  };
+  const vfsSetRaw = (normIn, bytes, isDir, mtime,
+      mode) => {
+    const norm = resolveParent(normIn);
     // Cluster 52: mtime undefined = a fresh write (now);
     // an explicit number preserves it (import); null
     // stores none.  Dirs carry none.
@@ -7353,7 +7557,7 @@ function saDefaultHost(ctx) {
     const lastModified = isDir ? null
       : mtime === undefined ? Date.now()
       : validMtime(mtime);
-    const prevEntry = vfsGet(norm);
+    const prevEntry = vfsGetRaw(norm);
     const hint = fsWatchHint; fsWatchHint = null;
     const keepMode = mode === undefined
       ? ((prevEntry || {}).mode ?? null)
@@ -7428,6 +7632,9 @@ function saDefaultHost(ctx) {
           String(storage.getItem(k) || ""));
         if (!parsed) continue;
         out.push({ path, dir: parsed.dir,
+          symlink: !!parsed.symlink,
+          target: parsed.symlink ? parsed.target
+            : null,
           size: parsed.dir ? 0 : parsed.bytes.length,
           lastModified: parsed.lastModified,
           mode: parsed.mode ?? null });
@@ -7435,7 +7642,8 @@ function saDefaultHost(ctx) {
     }
     for (const [path, ov] of authOverlay) {
       if (ov.deleted) continue;
-      out.push({ path, dir: ov.dir,
+      out.push({ path, dir: ov.dir, symlink: false,
+        target: null,
         size: ov.dir ? 0 : ov.bytes.length,
         lastModified: ov.lastModified ?? null,
         mode: ov.mode ?? null });
@@ -7446,8 +7654,9 @@ function saDefaultHost(ctx) {
   // path tombstones it in the overlay; flush reports it in
   // pendingDeletes and only really deletes on
   // {confirmDeletes:true}.  Simulated paths delete at once.
-  const vfsRemove = (norm) => {
-    const prevEntry = vfsGet(norm);
+  const vfsRemove = (normIn) => {
+    const norm = resolveParent(normIn);
+    const prevEntry = vfsGetRaw(norm);
     authResurrected.delete(norm);
     // Cluster 43: deleting the adopted file locally
     // retires its emptyAdoptionPossible marker -- the
@@ -7562,7 +7771,7 @@ function saDefaultHost(ctx) {
   // mode in the overlay only and says so
   // (flushApplies:false) instead of pretending the real
   // file changed.  fsStat is the read face.
-  ctx.fsStat = (path) => {
+  ctx.fsStat = (path, options = {}) => {
     if (!webMode())
       throw new Error("sa-wasm: fsStat() needs web mode "
         + "(browser localStorage or {webHost:true})");
@@ -7571,15 +7780,85 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: fsStat path escapes "
         + "root: " + path);
     const norm = norm0.normalize("NFC");
-    const got = vfsGet(norm);
+    const raw = vfsGetRaw(norm);
+    if (!raw) return null;
+    const got = options.follow === false ? raw
+      : vfsGet(norm);
     if (!got) return null;
     return { path: norm, dir: !!got.dir,
+      symlink: !!got.symlink,
+      target: got.symlink ? got.target : null,
       size: got.dir ? 0 : got.bytes.length,
       lastModified: got.lastModified ?? null,
       mode: got.mode ?? null,
       executable: got.mode !== null
         && got.mode !== undefined
         && (got.mode & 0o111) !== 0 };
+  };
+  ctx.fsLstat = (path) =>
+    ctx.fsStat(path, { follow: false });
+  ctx.fsSymlink = (target, path, options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsSymlink() needs "
+        + "web mode (browser localStorage or "
+        + "{webHost:true})");
+    if (typeof target !== "string" || !target
+        || target.startsWith("/")
+        || /^[a-zA-Z]:/.test(target)
+        || target.includes("\\"))
+      throw new Error("sa-wasm: fsSymlink target "
+        + "must be a relative path, got " + target);
+    const norm0 = normPath(path ?? "");
+    if (!norm0)
+      throw new Error("sa-wasm: fsSymlink path "
+        + "escapes root / is the root: " + path);
+    const norm = norm0.normalize("NFC");
+    if (!linkTargetPath(norm, target))
+      throw new Error("sa-wasm: fsSymlink target "
+        + target + " escapes root from " + norm);
+    if (isAuthPath(norm))
+      throw new Error("sa-wasm: fsSymlink is "
+        + "simulated-layer only (authorized/OPFS "
+        + "roots cannot create symlinks): " + norm);
+    const parent = norm.includes("/")
+      ? norm.slice(0, norm.lastIndexOf("/")) : "";
+    if (parent) {
+      const pg = vfsGet(parent);
+      if (!pg || !pg.dir)
+        throw new Error("sa-wasm: fsSymlink parent "
+          + "is not a directory: " + parent);
+    }
+    if (vfsGetRaw(norm) && options.overwrite !== true)
+      throw new Error("sa-wasm: fsSymlink target "
+        + "path already exists (pass "
+        + "{overwrite:true}): " + norm);
+    const rc = vfsSetLink(norm, target,
+      options.lastModified, options.mode);
+    if (rc !== 0)
+      throw new Error("sa-wasm: fsSymlink failed "
+        + "(code " + rc + ") at " + norm + ": "
+        + (ctx.lastError || "quota"));
+    return { path: norm, target,
+      appliedTo: "simulated", flushApplies: false };
+  };
+  ctx.fsReadlink = (path) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsReadlink() needs "
+        + "web mode (browser localStorage or "
+        + "{webHost:true})");
+    const norm0 = normPath(path ?? "");
+    if (!norm0)
+      throw new Error("sa-wasm: fsReadlink path "
+        + "escapes root / is the root: " + path);
+    const norm = norm0.normalize("NFC");
+    const raw = vfsGetRaw(norm);
+    if (!raw)
+      throw new Error("sa-wasm: fsReadlink no such "
+        + "path: " + norm);
+    if (!raw.symlink)
+      throw new Error("sa-wasm: fsReadlink not a "
+        + "symlink: " + norm);
+    return raw.target;
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -7684,6 +7963,7 @@ function saDefaultHost(ctx) {
           } catch (e) { reject(e); }
         });
         out.push({ name: entry.name || f.name,
+          symlinkTarget: f.symlinkTarget ?? null,
           webkitRelativePath: full, size: f.size,
           lastModified: f.lastModified,
           mode: f.mode ?? entry.mode,
@@ -7977,7 +8257,8 @@ function saDefaultHost(ctx) {
       if (cur && cur.dir)
         throw new Error("sa-wasm: fsImportFiles target "
           + norm + " is a directory; nothing imported");
-      if (cur && options.overwrite !== true
+      if ((cur || vfsGetRaw(norm))
+          && options.overwrite !== true
           && options.resume !== true)
         throw new Error("sa-wasm: fsImportFiles target "
           + norm + " already exists (pass "
@@ -7999,7 +8280,25 @@ function saDefaultHost(ctx) {
             + "nothing imported");
         batchDirFolds.add(fold(parent));
       }
-      batch.push({ file: f, norm, existed: !!cur,
+      const symlinkTarget = typeof f.symlinkTarget
+          === "string" ? f.symlinkTarget : null;
+      if (symlinkTarget !== null) {
+        if (!symlinkTarget
+            || symlinkTarget.startsWith("/")
+            || /^[a-zA-Z]:/.test(symlinkTarget)
+            || !linkTargetPath(norm, symlinkTarget))
+          throw new Error("sa-wasm: fsImportFiles "
+            + "symlink target " + symlinkTarget
+            + " escapes root from " + norm
+            + "; nothing imported");
+        if (isAuthPath(norm))
+          throw new Error("sa-wasm: fsImportFiles "
+            + "symlink " + norm + " is under an "
+            + "authorized/OPFS root (simulated-layer "
+            + "only); nothing imported");
+      }
+      batch.push({ file: f, norm, symlinkTarget,
+        existed: !!vfsGetRaw(norm),
         curBytes: cur && !cur.dir ? cur.bytes : null });
     }
     // Cluster 46 (lion 99121 #1): an authorized-root
@@ -8136,6 +8435,52 @@ function saDefaultHost(ctx) {
           + "over maxTotalBytes " + maxTotalBytes
           + " at " + b.norm + " (actual bytes); "
           + "file not written");
+      if (b.symlinkTarget !== null) {
+        const rawCur = vfsGetRaw(b.norm);
+        if (b.existed && options.resume === true
+            && options.overwrite !== true) {
+          if (rawCur && rawCur.symlink
+              && rawCur.target === b.symlinkTarget) {
+            skipped.push(b.norm);
+            continue;
+          }
+          fail(b, idx, "sa-wasm: fsImportFiles "
+            + "resume target " + b.norm + " already "
+            + "exists with different content (pass "
+            + "{overwrite:true} to replace it); "
+            + "file not written");
+        }
+        const lparts = b.norm.split("/");
+        for (let i = 1; i < lparts.length; i++) {
+          const parent = lparts.slice(0, i).join("/");
+          if (!vfsGet(parent)) {
+            vfsSet(parent, new Uint8Array(0), true);
+            createdDirs.push(parent);
+          }
+        }
+        const keepMtime = options.preserveMtime
+            === false ? null
+          : validMtime(b.file.lastModified);
+        const keepMode = options.preserveMode
+            === false ? null : validMode(b.file.mode);
+        const rc = vfsSetLink(b.norm,
+          b.symlinkTarget,
+          keepMtime === null ? undefined : keepMtime,
+          keepMode === null ? undefined : keepMode);
+        if (rc !== 0)
+          fail(b, idx, "sa-wasm: fsImportFiles "
+            + "symlink write failed (code " + rc
+            + ") at " + b.norm + ": "
+            + (ctx.lastError || "quota")
+            + "; target unchanged");
+        imported.push(b.norm);
+        if (keepMtime !== null)
+          mtimes[b.norm] = keepMtime;
+        if (keepMode !== null)
+          modes[b.norm] = keepMode;
+        if (b.existed) overwritten.push(b.norm);
+        continue;
+      }
       if (b.existed && options.resume === true
           && options.overwrite !== true) {
         const same = b.curBytes
@@ -8188,7 +8533,11 @@ function saDefaultHost(ctx) {
         ? null : validMtime(b.file.lastModified);
       const keepMode = options.preserveMode === false
         ? null : validMode(b.file.mode);
-      const rc = vfsSet(b.norm, bytes, false,
+      const rc = (vfsGetRaw(b.norm) || {}).symlink
+        ? vfsSetRaw(b.norm, bytes, false,
+            keepMtime === null ? undefined : keepMtime,
+            keepMode === null ? undefined : keepMode)
+        : vfsSet(b.norm, bytes, false,
         keepMtime === null ? undefined : keepMtime,
         // No source mode: keep any existing mode
         // rather than stripping it (cluster 53).
@@ -8252,9 +8601,13 @@ function saDefaultHost(ctx) {
                   : "application/octet-stream");
     const bytes = got.bytes.slice();
     const lastModified = got.lastModified ?? null;
+    const rawExp = vfsGetRaw(norm);
     const out = { path: norm, name, type,
       typeGuessed: guessed, lastModified,
       mode: got.mode ?? null,
+      symlink: !!(rawExp && rawExp.symlink),
+      target: rawExp && rawExp.symlink
+        ? rawExp.target : null,
       size: bytes.length, bytes };
     if (typeof Blob !== "undefined")
       out.blob = new Blob([bytes.slice()], { type });
@@ -8396,8 +8749,8 @@ function saDefaultHost(ctx) {
   // stored and deflate entries (DecompressionStream
   // deflate-raw), verifies size + CRC of every entry
   // BEFORE anything is imported, and refuses zip-slip
-  // (absolute / ".." / drive-letter), symlink and
-  // other non-regular entries, encrypted and
+  // (absolute / ".." / drive-letter) and other
+  // non-regular entries, encrypted and
   // multi-disk archives, and zip64 (loud, not
   // truncated).  Deflate entries inflate streaming,
   // counting as they read: the stream is cancelled
@@ -8492,9 +8845,11 @@ function saDefaultHost(ctx) {
         cen.setUint32(24, size, true);
         cen.setUint16(28, nameBytes.length, true);
         cen.setUint32(38,
-          (((e.dir ? 0o040000 : 0o100000)
+          (((e.dir ? 0o040000
+              : e.symlink ? 0o120000 : 0o100000)
             | (validMode(e.mode)
-               ?? (e.dir ? 0o775 : 0o644))) << 16)
+               ?? (e.dir ? 0o775
+                   : e.symlink ? 0o777 : 0o644))) << 16)
           | (e.dir ? 0x10 : 0), true);
         cen.setUint32(42, offset, true);
         central.push(new Uint8Array(cen.buffer),
@@ -8599,11 +8954,9 @@ function saDefaultHost(ctx) {
         const unixMode = extAttrs >>> 16;
         const fileType = unixMode & 0o170000;
         const isDir = name.endsWith("/");
-        if (fileType === 0o120000)
-          bad("symlink entry " + name
-            + " refused (zip-slip)");
+        const isSymlink = fileType === 0o120000;
         if (fileType !== 0 && fileType !== 0o100000
-            && fileType !== 0o040000)
+            && fileType !== 0o040000 && !isSymlink)
           bad("non-regular entry " + name
             + " (unix type " + fileType.toString(8)
             + ") refused");
@@ -8620,7 +8973,8 @@ function saDefaultHost(ctx) {
         if (dataOff + compSize > centralOff)
           bad("entry data overruns the archive at "
             + name);
-        entries.push({ name, dir: isDir, method, crc,
+        entries.push({ name, dir: isDir,
+          symlink: isSymlink, method, crc,
           size, compSize, lastModified,
           // Cluster 53: unix permission bits from the
           // external attrs; a DOS-only archive (high
@@ -8725,6 +9079,7 @@ function saDefaultHost(ctx) {
     // Enumerate simulated + overlay (overlay wins,
     // tombstones hide), same view as vfsList.
     const live = new Map();
+    const symlinkPaths = new Set();
     if (storage) {
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i);
@@ -8733,6 +9088,8 @@ function saDefaultHost(ctx) {
         if (authOverlay.has(p)) continue;
         const v = String(storage.getItem(k) || "");
         live.set(p, v.startsWith("d:") || v.startsWith("d2:"));
+        if (v.startsWith("l:") || v.startsWith("l2:"))
+          symlinkPaths.add(p);
       }
     }
     for (const [p, ov] of authOverlay) {
@@ -8763,9 +9120,11 @@ function saDefaultHost(ctx) {
         dirs.add(parts.slice(0, i).join("/"));
     };
     if (!rootEntry.dir) {
-      const got = vfsGet(root);
+      const rawRoot = vfsGetRaw(root);
+      const got = rawRoot && rawRoot.symlink
+        ? rawRoot : vfsGet(root);
       files.push({ name: entryName(root),
-        bytes: got.bytes,
+        bytes: got.bytes, symlink: !!got.symlink,
         lastModified: got.lastModified ?? null,
         mode: got.mode ?? null });
       totalBytes = got.bytes.length;
@@ -8781,9 +9140,11 @@ function saDefaultHost(ctx) {
             dirModes.set(name, dg.mode);
         }
         else {
-          const got = vfsGet(p);
+          const got = symlinkPaths.has(p)
+            ? vfsGetRaw(p) : vfsGet(p);
           if (!got || got.dir) continue;
           files.push({ name, bytes: got.bytes,
+            symlink: !!got.symlink,
             lastModified: got.lastModified ?? null,
             mode: got.mode ?? null });
           totalBytes += got.bytes.length;
@@ -8820,6 +9181,7 @@ function saDefaultHost(ctx) {
           + f.name + " contains backslash/control "
           + "characters; rename before zipping");
       entries.push({ name: f.name, dir: false,
+        symlink: !!f.symlink,
         bytes: f.bytes, lastModified: f.lastModified,
         mode: f.mode ?? null });
     }
@@ -8860,7 +9222,8 @@ function saDefaultHost(ctx) {
           + "(unavailable here)");
       let compressedFiles = 0;
       for (const e of entries) {
-        if (e.dir || !e.bytes.length) continue;
+        if (e.dir || e.symlink || !e.bytes.length)
+          continue;
         const stream = new Blob([e.bytes]).stream()
           .pipeThrough(
             new CompressionStream("deflate-raw"));
@@ -8995,6 +9358,8 @@ function saDefaultHost(ctx) {
         fullPath: "/" + slash,
         file: (ok) => ok({
           name: slash.split("/").pop(),
+          symlinkTarget: e.symlink
+            ? new TextDecoder().decode(data) : null,
           size: data.length, mode: e.mode,
           lastModified: e.lastModified,
           arrayBuffer: async () =>
@@ -12072,12 +12437,27 @@ function saDefaultHost(ctx) {
         const a = normPath(from), b = normPath(to);
         if (a === null || b === null || a === "" || b === "")
           return 4;
-        const got = vfsGet(a);
+        if (a === b) return vfsGetRaw(a) ? 0 : 3;
+        const got = vfsGetRaw(a);
         if (!got) return 3;
-        const st = vfsSet(b, got.bytes, got.dir,
-          got.lastModified ?? null, got.mode ?? null);
+        // Cluster 55 (lion 99556 #1): mute the
+        // set+remove pair, emit one rename after both
+        // sides land -- callbacks never observe the
+        // transient both-visible state.
+        fsWatchMute++;
+        let st;
+        try {
+          st = got.symlink
+            ? vfsSetLink(b, got.target,
+                got.lastModified ?? null,
+                got.mode ?? null)
+            : vfsSetRaw(b, got.bytes, got.dir,
+                got.lastModified ?? null,
+                got.mode ?? null);
+          if (!st) vfsRemove(a);
+        } finally { fsWatchMute--; }
         if (st) return st;
-        vfsRemove(a);
+        emitFsWatch("rename", b, got, "local", a);
         return 0;
       }
       const fa = nodePath(from), fb = nodePath(to);
@@ -12847,7 +13227,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsInstallCrossTab(options) { if (!ctx.fsInstallCrossTab) throw new Error("sa-wasm: fsInstallCrossTab needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallCrossTab(options); },
     fsImportFiles(files, options) { if (!ctx.fsImportFiles) throw new Error("sa-wasm: fsImportFiles needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsImportFiles(files, options); },
     fsExportFile(path, options) { if (!ctx.fsExportFile) throw new Error("sa-wasm: fsExportFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExportFile(path, options); },
-    fsStat(path) { if (!ctx.fsStat) throw new Error("sa-wasm: fsStat needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsStat(path); },
+    fsStat(path, options) { if (!ctx.fsStat) throw new Error("sa-wasm: fsStat needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsStat(path, options); },
+    fsLstat(path) { if (!ctx.fsLstat) throw new Error("sa-wasm: fsLstat needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsLstat(path); },
+    fsSymlink(target, path, options) { if (!ctx.fsSymlink) throw new Error("sa-wasm: fsSymlink needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsSymlink(target, path, options); },
+    fsReadlink(path) { if (!ctx.fsReadlink) throw new Error("sa-wasm: fsReadlink needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadlink(path); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
