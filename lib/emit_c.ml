@@ -58575,16 +58575,7 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false,
-                          (* segment98 shadow: the
-                             ecdsa/ed/od1/mem groups count
-                             span coverage/exactness but
-                             do not cut until their dual
-                             is zero-diff *)
-                          not
-                            (List.mem g.pg_name
-                               [ "ecdsa"; "ed"; "od1";
-                                 "mem" ]) )
+                          g.pg_ws_prefix, false, true )
                   | None ->
                       (* misaligned entry inside an uncut
                          family keeps its piece span, as
@@ -58707,7 +58698,11 @@ let blocklist_analyze_families ~extra_roots
               185 exact); the segment97 crypto/env groups
               cut after their shadow dual (corpus
               span_exact = span_covered 64646 incl.
-              piece 512, zero diff; shapes occ 0).
+              piece 512, zero diff; shapes occ 0); the
+              segment98 ecdsa/ed/od1/mem groups cut
+              after their shadow dual (corpus
+              span_exact = span_covered 65111 incl.
+              piece 977, zero diff; shapes occ 0).
               Entries with no home keep the classifier
               span. *)
            let (unit_lo, unit_hi) =
