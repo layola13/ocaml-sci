@@ -990,6 +990,58 @@ let header_kind_of_prefix t =
     Some (Normal, "@")
   else None
 
+(* Capability-contract metadata (SLA @capability/@fails lowering,
+   BEAR pin 3f4637f, muse 99621): [contract <id>
+   cap_fs|cap_net|fails line <n>] registrations, [handle
+   fails=<kinds> from contract:<id>:<n>|entry_policy]
+   discharges, [assume_cap cap_fs|cap_net from
+   contract:<id>:<n>] root grants and the header
+   [-> T fails <kinds>] suffix are checker metadata over the
+   token parameters the frontend already emits as nominal
+   [cap_fs(i64)] scalars.  The flattener validates the exact
+   generated shapes and passes them through as no-ops (assume
+   binds the same literal 0 a renounced cap passes); malformed
+   metadata still traps.  Semantic enforcement stays with the
+   SLA frontend checks and the BEAR cap-contract checker.
+   Validators and interception points mirror the pin. *)
+let contract_fails_kinds_ok s =
+  s = "none"
+  || (s <> ""
+      && List.for_all
+           (fun k ->
+              List.mem k [ "io"; "net"; "oom"; "parse"; "arith"; "unknown" ])
+           (String.split_on_char ',' s))
+
+let contract_ref_ok s =
+  (* contract:<id>:<line> *)
+  match String.split_on_char ':' s with
+  | [ "contract"; id; n ] ->
+      Util.is_ident id
+      && n <> ""
+      && (let rec digits i =
+            i >= String.length n
+            || (n.[i] >= '0' && n.[i] <= '9' && digits (i + 1))
+          in
+          digits 0)
+  | _ -> false
+
+let contract_line_ok t =
+  match Util.split_ws t with
+  | [ "contract"; id; kind; "line"; n ] ->
+      Util.is_ident id
+      && List.mem kind [ "cap_fs"; "cap_net"; "fails" ]
+      && contract_ref_ok ("contract:" ^ id ^ ":" ^ n)
+  | _ -> false
+
+let handle_line_ok t =
+  match Util.split_ws t with
+  | [ "handle"; fails; "from"; src ] ->
+      Util.starts_with fails "fails="
+      && contract_fails_kinds_ok
+           (String.sub fails 6 (String.length fails - 6))
+      && (src = "entry_policy" || contract_ref_ok src)
+  | _ -> false
+
 let parse_header ctx ln ~entry =
   let t = String.trim ln.text in
   let (kind, prefix) =
@@ -1072,6 +1124,20 @@ let parse_header ctx ln ~entry =
         ~msg:"expected '-> type' in function header" ()
     else begin
       let rt = String.trim (String.sub tail 2 (String.length tail - 2)) in
+      (* contract metadata suffix: [-> T fails <kinds>] *)
+      let rt =
+        match Util.split_ws rt with
+        | [ ty; "fails"; kinds ] ->
+            if not (contract_fails_kinds_ok kinds) then
+              trap_at Trap.Forbidden_syntax ~file:ln.file
+                ~lineno:ln.lineno
+                ~msg:(Printf.sprintf "invalid fails kinds '%s'" kinds) ();
+            ty
+        | toks when List.mem "fails" toks ->
+            trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+              ~msg:"malformed fails suffix in function header" ()
+        | _ -> rt
+      in
       let (fallible, rt) =
         let n = String.length rt in
         if n > 0 && rt.[n - 1] = '!' then
@@ -1336,6 +1402,18 @@ let classify_assignment ctx ln lhs rhs =
     if not (Util.is_ident src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"? source must be a register" ();
     append_inst ctx ln (Try_op { dst; src }) ln.text
+  end
+  else if first_word = "assume_cap" then begin
+    (* root cap grant metadata: bind the token register to the
+       same literal 0 a renounced cap passes *)
+    (match Util.split_ws rhs with
+     | [ "assume_cap"; kind; "from"; src ]
+       when List.mem kind [ "cap_fs"; "cap_net" ]
+            && contract_ref_ok src -> ()
+     | _ ->
+         trap_at Trap.Forbidden_syntax ~file ~lineno
+           ~msg:"malformed assume_cap contract grant" ());
+    append_inst ctx ln (Assign { dst; src = Imm 0L }) ln.text
   end
   else if first_word = "assume_safe" then begin
     let src = String.trim (rest_of "assume_safe") in
@@ -1647,6 +1725,12 @@ let classify_direct ctx ln t =
        source form was dead; trim before matching.
        [early_return <arg>] still rejects below. *)
     append_inst ctx ln Early_return ln.text
+  else if first_word = "contract" then begin
+    if not (contract_line_ok t) then
+      trap_at Trap.Forbidden_syntax ~file ~lineno
+        ~msg:(Printf.sprintf "malformed contract metadata line '%s'" t) ()
+    (* registration metadata: no instruction *)
+  end
   else if Util.starts_with t "#version" || Util.starts_with t "#npm_bind" then
     ()
   else if Util.starts_with t "@target-" then
@@ -1954,6 +2038,13 @@ let rec classify_line ctx ln =
   else if is_label_line t then begin
     let label = String.sub t 0 (String.length t - 1) in
     append_inst ctx ln (Label label) ln.text
+  end
+  else if starts_word t "handle" then begin
+    (* fails discharge metadata; intercepted here because the
+       [fails=] would otherwise read as an assignment *)
+    if not (handle_line_ok t) then
+      trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+        ~msg:(Printf.sprintf "malformed handle contract line '%s'" t) ()
   end
   else if Util.starts_with t "$" then begin
     if not (Util.ends_with t "$" && String.length t >= 2) then
