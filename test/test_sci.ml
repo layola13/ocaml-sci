@@ -230956,6 +230956,277 @@ L_ENTRY:
        && Util.contains line "\"span_mismatch\":0"
        && Util.contains line "\"span_fallback\":0"
      in
+     with_report = without && reported);
+  (* blocklist93 (99506): the task/der/io_time/proc
+     piece groups move to full per-family registration
+     (der 36 names/178 edges/2 unnamed, io_time
+     17/82/1, task 81/453/13, proc 24/135/1; 158
+     names/848 edges; task paste-macro invocation
+     pieces define the synthesized wrapper+_impl pair
+     droppable, 49 variant names reference union);
+     shadow first via fs_cut=false, cut after the dual
+     came back all-zero, no standalone piece group
+     remains *)
+  check "blocklist93 quad_family_covers_quad"
+    (let m = shrink76_load blocklist92_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort String.compare
+          (List.filter_map
+             (fun f ->
+                if
+                  List.mem f.Emit_c.fs_decl.Emit_c.fam_name
+                    [ "der_present"; "io_time_present";
+                      "proc_present"; "task_present" ]
+                  && f.Emit_c.fs_cut
+                then Some f.Emit_c.fs_decl.Emit_c.fam_name
+                else None)
+             families)
+        = [ "der_present"; "io_time_present";
+            "proc_present"; "task_present" ]
+     && fam.Emit_c.fr_aligned = fam.Emit_c.fr_entries
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 263
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist93 quad_decl_complete"
+    (let quad =
+       [ Emit_c.der_decl; Emit_c.io_time_decl;
+         Emit_c.task_decl; Emit_c.proc_decl ]
+     in
+     let all =
+       quad
+       @ [ Emit_c.shared_json_decl; Emit_c.http_server_decl;
+           Emit_c.http_client_decl; Emit_c.shared_decl;
+           Emit_c.core_decl; Emit_c.probe_decl;
+           Emit_c.string_decl; Emit_c.need_registry_decl;
+           Emit_c.need_frame_decl; Emit_c.need_stage_decl;
+           Emit_c.need_out_decl; Emit_c.need_checked_decl;
+           Emit_c.need_fast_decl ]
+     in
+     List.map
+       (fun d -> List.length d.Emit_c.fam_droppable_names)
+       quad
+     = [ 36; 17; 81; 24 ]
+     && List.map
+          (fun d ->
+             List.fold_left
+               (fun acc (_, rr) -> acc + List.length rr)
+               0 d.Emit_c.fam_refs)
+          quad
+        = [ 178; 82; 453; 135 ]
+     && List.map
+          (fun d -> List.length d.Emit_c.fam_unnamed_refs)
+          quad
+        = [ 2; 1; 13; 1 ]
+     && List.for_all
+          (fun d ->
+             d.Emit_c.fam_root_names = []
+             && d.Emit_c.fam_unnamed_root
+             && List.length d.Emit_c.fam_refs
+                = List.length d.Emit_c.fam_droppable_names
+             && List.for_all
+                  (fun nm ->
+                     List.mem_assoc nm d.Emit_c.fam_refs)
+                  d.Emit_c.fam_droppable_names)
+          quad
+     && (match
+           ( List.assoc_opt "sa_cx_tk_done_has"
+               Emit_c.task_decl.Emit_c.fam_refs,
+             List.assoc_opt "sa_cx_tk_done_has_impl"
+               Emit_c.task_decl.Emit_c.fam_refs,
+             List.assoc_opt "sa_cx_proc_id_field"
+               Emit_c.proc_decl.Emit_c.fam_refs )
+         with
+         | Some wrap, Some impl, Some proc ->
+             List.mem "SA_CX_TK_WRAP1" wrap
+             && List.mem "sa_cx_tk_done_has_impl" wrap
+             && List.mem "SA_CX_TK_WRAP1" impl
+             && List.mem "sa_cx_tk_done_has" impl
+             && List.mem "_getpid" proc
+             && List.mem "_getpid"
+                  Emit_c.task_decl.Emit_c.fam_unnamed_refs
+         | _ -> false)
+     && (let names =
+           List.concat_map
+             (fun d -> d.Emit_c.fam_droppable_names)
+             all
+         in
+         List.length names = 940
+         && List.length (List.sort_uniq String.compare names)
+            = 940));
+  check "blocklist93 quad_synthetic_shadow_uncut"
+    (let text =
+       "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "task_present";
+               fam_droppable_names = [ "sa_foo" ];
+               fam_root_names = []; fam_unnamed_root = true;
+               fam_refs =
+                 [ ("sa_foo",
+                    [ "SA_UNUSED"; "sa_bar"; "sa_foo" ]) ];
+               fam_unnamed_refs = [] };
+           fs_start = 0; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 0; fp_stop = len;
+                 fp_core_stop = len - 1 } ];
+           fs_ws_prefix = 0; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 0
+     && shadow.Emit_c.bla_fine_derived = 1
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist93 quad_verdict_eq_text"
+    (let m = shrink76_load blocklist92_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_closure_extra_entry\":263"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist93 quad_accounting"
+    (let m = shrink76_load blocklist92_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist93 escapes_independent_quad"
+    (let m = shrink76_load blocklist92_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist93 report_quad_fields_byte_eq"
+    (let m = shrink76_load blocklist92_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist93_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":"
+       && Util.contains line "\"ref_from_family\":"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
      with_report = without && reported)
 
 let () =
