@@ -8747,8 +8747,9 @@ let emit_c_full_blocks_pieces (m : module_)
      are unchanged. *)
   let cond_dyn_cut = true in
   (* segment110 (101269): argc/argv + builtin cut
-     flag, shadow first ([false] at checkpoint) *)
-  let argc_builtin_cut = false in
+     flag; shadow first, cut after the dual came
+     back all-zero *)
+  let argc_builtin_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
