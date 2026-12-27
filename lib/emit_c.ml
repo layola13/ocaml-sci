@@ -6726,6 +6726,40 @@ let thr_fd_sig_decl : family_decl =
         ("sa_cx_signal_pending", ["SA_UNUSED"; "sa_cx_sig_handler"; "sa_cx_sig_installed"; "sa_cx_sig_mask"; "sa_cx_signal_pending"]);
       ];
     fam_unnamed_refs = [] }
+(* Segment113 (101543): other small emit.  The two
+   comment chunks segment112 left as plain emits
+   (the thr header comment merged with the _WIN32
+   pp line, the KF-NBR-07 comment merged with the
+   signal declaration -- the segment108 "other"
+   residue, 2 chunks in each of the 5 thr cases)
+   register as two single-piece families beside
+   the segment112 pair, so the existing families'
+   accounting is untouched and the shadow dual
+   stays a true zero-diff check.  The head piece
+   carries its trailing newline (exact_last, the
+   pp chunk span includes it) and its span starts
+   at the two blank-line bytes before the comment
+   (ws prefix); the KF piece span starts at the
+   newline after the write prototype (ws prefix
+   1).  Neither chunk references an sa_/SA_ name
+   (classifier refs empty / void,signal,int,void),
+   so both unnamed_refs are empty and both are
+   unnamed roots.  Shadow first, cut after the
+   dual came back all-zero.  Internal registration
+   only: the emit_c interface and build-c wiring
+   are unchanged. *)
+let thr_other_head_decl : family_decl =
+  { fam_name = "thr_other_head";
+    fam_droppable_names = [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs = [];
+    fam_unnamed_refs = [] }
+let thr_other_kf_decl : family_decl =
+  { fam_name = "thr_other_kf";
+    fam_droppable_names = [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs = [];
+    fam_unnamed_refs = [] }
 (* Segment108 (101061): guard chunk families.  Each
    r22_guard_chunks entry rises to a family in the
    segment83/84/85 shape: authored declaration
@@ -8870,6 +8904,9 @@ let emit_c_full_blocks_pieces (m : module_)
      shadow first, cut after the dual came back
      all-zero *)
   let thr_fd_sig_cut = true in
+  (* segment113 (101543): other cut flag; shadow
+     first, cut after the dual came back all-zero *)
+  let thr_other_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13161,8 +13198,9 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
       externs
   in
   if thr_present then begin
-    emit
-      {|/* thr family + fd/errno/signal gaps (ococ hello
+    emit_family_pieces ~cut:thr_other_cut
+      ~exact_last:true thr_other_head_decl
+      [ {|/* thr family + fd/errno/signal gaps (ococ hello
    blocker, komodo 67800 signatures, 67894 nails): one
    _Thread_local slot, unset reads 0; mutex/cond live in
    zeroed 32-byte slots and are NOT cast to pthread
@@ -13180,7 +13218,8 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
    pending mask with a locked exchange, bit = signo.
    Non-linux: mutex/cond degrade to atomic spin/spurious
    shapes (registered), windows TLS is a plain static. */
-#if !defined(_WIN32)|};
+#if !defined(_WIN32)
+|} ];
     emit_family_pieces ~cut:thr_fd_sig_cut
       ~exact_first:true thr_pp_decl
       [ {|#include <errno.h>
@@ -13225,14 +13264,15 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
         {|#endif
 |};
         {|long write(int, const void *, unsigned long);|} ];
-    emit
-      {|/* KF-NBR-07 (muse 86837): the SA-shape void* declaration,
+    emit_family_pieces ~cut:thr_other_cut
+      thr_other_kf_decl
+      [ {|/* KF-NBR-07 (muse 86837): the SA-shape void* declaration,
    the same shape the mem_direct chunk emits for a declared
    signal extern; the ISO fn-pointer shape here conflicted
    with it when both chunks were present (signal +
    sa_last_errno failed to compile).  The ABI is the same
    pointer either way. */
-void *signal(int, void *);|};
+void *signal(int, void *);|} ];
     emit_family_pieces ~cut:thr_fd_sig_cut
       thr_fd_sig_decl
       [ {|#if defined(__linux__)
