@@ -7787,6 +7787,112 @@ let term_decl : family_decl =
         ("sa_cx_tui_poll_event", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_tui_consume"; "sa_cx_tui_event"; "sa_cx_tui_find"; "sa_cx_tui_now"; "sa_cx_tui_parse"; "sa_cx_tui_poll_event"; "sa_cx_tui_queue_push"; "sa_cx_tui_sess"]);
       ];
     fam_unnamed_refs = ["SA_CX_TM_POSIX"; "sa_cx_pty_ent"; "sa_cx_tm_ep"; "sa_cx_tm_ep_ent"; "sa_cx_tm_sess"; "sa_cx_tm_winsz"; "sa_cx_tui_buf"; "sa_cx_tui_cell"; "sa_cx_tui_event"; "sa_cx_tui_sess"] }
+
+(* Segment104 (100685): the two unregistered
+   present families -- compress (8756B/18
+   pieces) and js (9734B/28 pieces), 18490B/46
+   pieces total -- split per definition and
+   move to full per-family registration in one
+   cut, muse ruling compress/js unregistered
+   present families split-then-register after
+   segment103 (probe: compress 17 droppable
+   names/71 reference edges/1 unnamed union
+   edge, js 23/104/5; 40 names/175 edges/6
+   unnamed total, corpus and eleven shapes
+   occ 0/0 for both families measured, est. 0
+   corpus entries, all named entries
+   droppable, no root names, unnamed entries
+   root, multi-name 0, unterminated 0, pp
+   pieces 0, variant names 0, no paste macro,
+   no plain edges, no name overlap with the
+   thirty-three registered families (1802
+   names) or each other, closure-extra
+   estimate per pin instance 0).  The
+   declarations are authored next to the
+   emission literals like the need_*/present/
+   shared/http/task/crypto/env/ed/ecdsa/od1/
+   mem/core2/rsa/fe/multipart/regex/json/
+   toml/yaml/cookie/term declarations.  Shadow
+   first ([fs_cut] false at the emit sites):
+   alignment and ref-group counters count the
+   families, verdict/refs stay
+   classifier-derived and span still counts
+   piece-group until the dual is all-zero on
+   the pin program that triggers both (corpus/
+   shapes occ 0 makes those duals vacuous for
+   the two; the pin dual is the real gate). *)
+let compress_decl : family_decl =
+  { fam_name = "compress_present";
+    fam_droppable_names =
+      [ "sa_cx_comp_bufs"; "sa_cx_comp_bufs_n"; "sa_cx_comp_find";
+        "sa_cx_comp_new"; "sa_cx_comp_crc32"; "sa_cx_comp_adler32";
+        "sa_cx_comp_stored"; "sa_cx_comp_unstored"; "sa_cx_comp_loud";
+        "sa_cx_comp_i63"; "sa_cx_comp_input"; "sa_cx_comp_supported";
+        "sa_cx_comp_encode"; "sa_cx_comp_decode"; "sa_cx_comp_buffer_data";
+        "sa_cx_comp_buffer_len"; "sa_cx_comp_buffer_free" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_comp_bufs", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_bufs"]);
+        ("sa_cx_comp_bufs_n", ["SA_UNUSED"; "sa_cx_comp_bufs_n"]);
+        ("sa_cx_comp_find", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_bufs"; "sa_cx_comp_bufs_n"; "sa_cx_comp_find"]);
+        ("sa_cx_comp_new", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_bufs"; "sa_cx_comp_bufs_n"; "sa_cx_comp_new"; "sa_nh_alloc"]);
+        ("sa_cx_comp_crc32", ["SA_UNUSED"; "sa_cx_comp_crc32"]);
+        ("sa_cx_comp_adler32", ["SA_UNUSED"; "sa_cx_comp_adler32"]);
+        ("sa_cx_comp_stored", ["SA_UNUSED"; "sa_cx_comp_stored"]);
+        ("sa_cx_comp_unstored", ["SA_UNUSED"; "sa_cx_comp_unstored"]);
+        ("sa_cx_comp_loud", ["SA_UNUSED"; "sa_cx_comp_loud"]);
+        ("sa_cx_comp_i63", ["SA_UNUSED"; "sa_cx_comp_i63"]);
+        ("sa_cx_comp_input", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_comp_i63"; "sa_cx_comp_input"; "sa_cx_comp_loud"; "sa_panic"]);
+        ("sa_cx_comp_supported", ["SA_UNUSED"; "sa_cx_comp_loud"; "sa_cx_comp_supported"; "sa_cx_slot32"]);
+        ("sa_cx_comp_encode", ["SA_UNUSED"; "sa_cx_comp_adler32"; "sa_cx_comp_crc32"; "sa_cx_comp_encode"; "sa_cx_comp_i63"; "sa_cx_comp_input"; "sa_cx_comp_loud"; "sa_cx_comp_new"; "sa_cx_comp_stored"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_comp_decode", ["SA_UNUSED"; "sa_cx_comp_decode"; "sa_cx_comp_i63"; "sa_cx_comp_input"; "sa_cx_comp_loud"; "sa_cx_comp_new"; "sa_cx_comp_unstored"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_comp_buffer_data", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_buffer_data"; "sa_cx_comp_find"; "sa_reg_add"]);
+        ("sa_cx_comp_buffer_len", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_buffer_len"; "sa_cx_comp_find"]);
+        ("sa_cx_comp_buffer_free", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_buffer_free"; "sa_cx_comp_find"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_comp_buf"] }
+
+let js_decl : family_decl =
+  { fam_name = "js_present";
+    fam_droppable_names =
+      [ "sa_cx_js_i63"; "sa_cx_js_btoa"; "sa_cx_js_b64val";
+        "sa_cx_js_atob"; "sa_cx_js_uuid"; "sa_cx_js_rand_state";
+        "sa_cx_js_rand_next"; "sa_cx_js_random"; "sa_cx_js_ees";
+        "sa_cx_js_cbs"; "sa_cx_js_qhead"; "sa_cx_js_qtail";
+        "sa_cx_js_ee_find"; "sa_cx_js_ee_new"; "sa_cx_js_ee_on";
+        "sa_cx_js_ee_emit"; "sa_cx_js_make_callback"; "sa_cx_js_callback_poll";
+        "sa_cx_js_value_release"; "sa_cx_js_assert_eq"; "sa_cx_js_tds";
+        "sa_cx_js_tds_n"; "sa_cx_js_test_debug" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_js_i63", ["SA_UNUSED"; "sa_cx_js_i63"]);
+        ("sa_cx_js_btoa", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_btoa"; "sa_cx_js_i63"; "sa_fmt_new"; "sa_panic"]);
+        ("sa_cx_js_b64val", ["SA_UNUSED"; "sa_cx_js_b64val"]);
+        ("sa_cx_js_atob", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_atob"; "sa_cx_js_b64val"; "sa_cx_js_i63"; "sa_fmt_new"; "sa_panic"]);
+        ("sa_cx_js_uuid", ["SA_UNUSED"; "sa_cx_js_uuid"; "sa_fmt_new"]);
+        ("sa_cx_js_rand_state", ["SA_UNUSED"; "sa_cx_js_rand_state"]);
+        ("sa_cx_js_rand_next", ["SA_UNUSED"; "sa_cx_js_rand_next"; "sa_cx_js_rand_state"]);
+        ("sa_cx_js_random", ["SA_UNUSED"; "sa_cx_js_rand_next"; "sa_cx_js_random"]);
+        ("sa_cx_js_ees", ["SA_UNUSED"; "sa_cx_js_ee"; "sa_cx_js_ees"]);
+        ("sa_cx_js_cbs", ["SA_UNUSED"; "sa_cx_js_cb"; "sa_cx_js_cbs"]);
+        ("sa_cx_js_qhead", ["SA_UNUSED"; "sa_cx_js_q"; "sa_cx_js_qhead"]);
+        ("sa_cx_js_qtail", ["SA_UNUSED"; "sa_cx_js_q"; "sa_cx_js_qtail"]);
+        ("sa_cx_js_ee_find", ["SA_UNUSED"; "sa_cx_js_ee"; "sa_cx_js_ee_find"; "sa_cx_js_ees"]);
+        ("sa_cx_js_ee_new", ["SA_UNUSED"; "sa_cx_js_ee_find"; "sa_cx_js_ee_new"; "sa_nh_alloc"]);
+        ("sa_cx_js_ee_on", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_ee"; "sa_cx_js_ee_find"; "sa_cx_js_ee_on"; "sa_cx_js_i63"; "sa_cx_js_listener"; "sa_panic"]);
+        ("sa_cx_js_ee_emit", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_cb"; "sa_cx_js_cbs"; "sa_cx_js_ee"; "sa_cx_js_ee_emit"; "sa_cx_js_ee_find"; "sa_cx_js_i63"; "sa_cx_js_listener"; "sa_cx_js_q"; "sa_cx_js_qhead"; "sa_cx_js_qtail"; "sa_panic"]);
+        ("sa_cx_js_make_callback", ["SA_UNUSED"; "sa_cx_js_cb"; "sa_cx_js_cbs"; "sa_cx_js_make_callback"; "sa_nh_alloc"]);
+        ("sa_cx_js_callback_poll", ["SA_UNUSED"; "sa_cx_js_callback_poll"; "sa_cx_js_q"; "sa_cx_js_qhead"; "sa_cx_js_qtail"; "sa_cx_slot64"; "sa_cx_slotf64"]);
+        ("sa_cx_js_value_release", ["SA_UNUSED"; "sa_cx_js_cb"; "sa_cx_js_cbs"; "sa_cx_js_ee"; "sa_cx_js_ees"; "sa_cx_js_listener"; "sa_cx_js_value_release"]);
+        ("sa_cx_js_assert_eq", ["SA_UNUSED"; "sa_cx_js_assert_eq"; "sa_cx_js_i63"; "sa_panic_user"]);
+        ("sa_cx_js_tds", ["SA_UNUSED"; "sa_cx_js_td"; "sa_cx_js_tds"]);
+        ("sa_cx_js_tds_n", ["SA_UNUSED"; "sa_cx_js_tds_n"]);
+        ("sa_cx_js_test_debug", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_i63"; "sa_cx_js_td"; "sa_cx_js_tds"; "sa_cx_js_tds_n"; "sa_cx_js_test_debug"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_js_cb"; "sa_cx_js_ee"; "sa_cx_js_listener"; "sa_cx_js_q"; "sa_cx_js_td"] }
+
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -30212,7 +30318,9 @@ static SA_UNUSED int32_t sa_cx_yaml_stringify(int which, uint64_t h,
   return 0;
 }
 |} ];
-  if compress_present then emit {|/* F-class compress whole-family core helpers (inventory order 1):
+  if compress_present then
+    emit_family_pieces ~cut:false compress_decl
+    [ {|/* F-class compress whole-family core helpers (inventory order 1):
    all 6 sa_std_compress_* names mirrored from lib/interp.ml
    stored-block gzip/zlib/deflate (fmt 1/2/3, fmt 4 returns 8,
    other fmt 1; no -lz, the byte form differs from zlib).
@@ -30238,15 +30346,19 @@ typedef struct {
   char *data;
   uint64_t len;
   int alive;
-} sa_cx_comp_buf;
-static sa_cx_comp_buf *sa_cx_comp_bufs SA_UNUSED;
-static uint64_t sa_cx_comp_bufs_n SA_UNUSED;
+} sa_cx_comp_buf;|};
+    {|
+static sa_cx_comp_buf *sa_cx_comp_bufs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_comp_bufs_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_comp_buf *sa_cx_comp_find(uint64_t h) {
   for (uint64_t i = 0; i < sa_cx_comp_bufs_n; i++)
     if (sa_cx_comp_bufs[i].alive && sa_cx_comp_bufs[i].h == h)
       return &sa_cx_comp_bufs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_comp_new(const char *data, uint64_t len) {
   sa_cx_comp_bufs = realloc(sa_cx_comp_bufs,
                             (size_t)(sa_cx_comp_bufs_n + 1) *
@@ -30259,7 +30371,8 @@ static SA_UNUSED uint64_t sa_cx_comp_new(const char *data, uint64_t len) {
   b->len = len;
   b->alive = 1;
   return b->h;
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_comp_crc32(const unsigned char *data,
                                            uint64_t len) {
   uint32_t crc = 0xFFFFFFFFu;
@@ -30269,7 +30382,8 @@ static SA_UNUSED uint32_t sa_cx_comp_crc32(const unsigned char *data,
       crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1u)));
   }
   return crc ^ 0xFFFFFFFFu;
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_comp_adler32(const unsigned char *data,
                                              uint64_t len) {
   uint32_t a = 1, b = 0;
@@ -30278,7 +30392,8 @@ static SA_UNUSED uint32_t sa_cx_comp_adler32(const unsigned char *data,
     b = (b + a) % 65521u;
   }
   return (b << 16) | a;
-}
+}|};
+    {|
 /* stored-block deflate; returns malloc'd bytes, length via out_len */
 static SA_UNUSED char *sa_cx_comp_stored(const char *data, uint64_t len,
                                          uint64_t *out_len) {
@@ -30301,7 +30416,8 @@ static SA_UNUSED char *sa_cx_comp_stored(const char *data, uint64_t len,
   }
   *out_len = o;
   return buf;
-}
+}|};
+    {|
 /* stored-block deflate decode from start; 0 ok (malloc'd bytes via
    out/out_len), -1 on the interpreter Deflate_error conditions */
 static SA_UNUSED int sa_cx_comp_unstored(const unsigned char *data,
@@ -30327,15 +30443,18 @@ static SA_UNUSED int sa_cx_comp_unstored(const unsigned char *data,
   *out = buf;
   *out_len = o;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_comp_loud(const char *msg) {
   fprintf(stderr, "error[Runtime]: %s\n", msg);
   exit(1);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_comp_i63(int64_t v) {
   int64_t r = (int64_t)((uint64_t)v << 1);
   return r >> 1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_comp_input(void *data, int64_t len) {
   /* interpreter bytes_of_ptr on the i63 length: <= 0 empty,
      null positive loud, over DATA_MAX panic101. */
@@ -30344,12 +30463,14 @@ static SA_UNUSED uint64_t sa_cx_comp_input(void *data, int64_t len) {
   if (!data) sa_cx_comp_loud("expected pointer");
   if (v > SA_CX_DATA_MAX) sa_panic(101);
   return (uint64_t)v;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_comp_supported(void *out) {
   if (!out) sa_cx_comp_loud("store to non-pointer");
   sa_cx_slot32(out, 1);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_comp_encode(int64_t fmt, void *data,
                                            int64_t len, void *out) {
   uint64_t n = sa_cx_comp_input(data, len);
@@ -30394,7 +30515,8 @@ static SA_UNUSED int32_t sa_cx_comp_encode(int64_t fmt, void *data,
   sa_cx_slot64(out, sa_cx_comp_new(full, full_len));
   free(full);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
                                            int64_t len, void *out) {
   uint64_t n = sa_cx_comp_input(data, len);
@@ -30438,23 +30560,26 @@ static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
   sa_cx_slot64(out, sa_cx_comp_new(plain, plain_len));
   free(plain);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_comp_buffer_data(uint64_t h) {
   sa_cx_comp_buf *b = sa_cx_comp_find(h);
   if (b && b->data) sa_reg_add(b->data, b->len);
   return b ? (void *)b->data : (void *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_comp_buffer_len(uint64_t h) {
   sa_cx_comp_buf *b = sa_cx_comp_find(h);
   return b ? b->len : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_comp_buffer_free(uint64_t h) {
   sa_cx_comp_buf *b = sa_cx_comp_find(h);
   if (!b) return 2;
   b->alive = 0;
   return 0;
 }
-|};
+|} ];
   if cookie_present then
     emit_family_pieces cookie_decl
     [ {|/* F-class cookie whole-family core helpers (muse 61117 order 2):
@@ -36005,7 +36130,9 @@ static SA_UNUSED int32_t sa_cx_time_buffer_free(uint64_t h) {
   return sa_cx_finish_std(2);
 }
 |} ];
-  if js_present then emit {|/* F-class js/deno/ee/misc whole-family core helpers (muse
+  if js_present then
+    emit_family_pieces ~cut:false js_decl
+    [ {|/* F-class js/deno/ee/misc whole-family core helpers (muse
    61117 order 7): the 15 remaining names of the inventory
    family (sa_std_last_error landed with io+time_rest),
    mirrored from lib/interp.ml.  deno btoa/atob/uuid produce
@@ -36021,7 +36148,8 @@ static SA_UNUSED int64_t sa_cx_js_i63(int64_t v) {
   /* interpreter Int64.to_int on 63-bit int: keep low 63 bits,
      sign-extended (same truncation as the env/string arms) */
   return (int64_t)((uint64_t)v << 1) >> 1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_btoa(const void *p, int64_t len) {
   static const char tab[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -36054,7 +36182,8 @@ static SA_UNUSED uint64_t sa_cx_js_btoa(const void *p, int64_t len) {
   h = sa_fmt_new(out, (uint64_t)o);
   free(out);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_js_b64val(int c) {
   if (c >= 'A' && c <= 'Z') return c - 65;
   if (c >= 'a' && c <= 'z') return c - 71;
@@ -36062,7 +36191,8 @@ static SA_UNUSED int sa_cx_js_b64val(int c) {
   if (c == '+') return 62;
   if (c == '/') return 63;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_atob(const void *p, int64_t len) {
   int64_t n = sa_cx_js_i63(len);
   const unsigned char *s = (const unsigned char *)p;
@@ -36096,7 +36226,8 @@ static SA_UNUSED uint64_t sa_cx_js_atob(const void *p, int64_t len) {
   h = sa_fmt_new(out, (uint64_t)o);
   free(out);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_uuid(void) {
   static const char hexd[] = "0123456789abcdef";
   unsigned char raw[16];
@@ -36115,10 +36246,12 @@ static SA_UNUSED uint64_t sa_cx_js_uuid(void) {
     out[o++] = hexd[raw[i] & 15];
   }
   return sa_fmt_new(out, 36);
-}
+}|};
+    {|
 static uint64_t sa_cx_js_rand_state[4] SA_UNUSED = {
   0x00434f29874c34d3ULL, 0xa37f6dcb497ef56fULL,
-  0x0a1cacd0a2a2d710ULL, 0xab24446a83712cadULL };
+  0x0a1cacd0a2a2d710ULL, 0xab24446a83712cadULL };|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_rand_next(void) {
   uint64_t *s = sa_cx_js_rand_state;
   uint64_t z = s[1] + s[2];
@@ -36130,37 +36263,47 @@ static SA_UNUSED uint64_t sa_cx_js_rand_next(void) {
   s[2] = ((s[2] << 24) | (s[2] >> 40)) ^ x ^ (x << 16);
   s[3] = (x << 37) | (x >> 27);
   return z ^ (z >> 32);
-}
+}|};
+    {|
 static SA_UNUSED double sa_cx_js_random(void) {
   uint64_t n;
   do { n = sa_cx_js_rand_next() >> 11; } while (n == 0);
   return (double)n * 0x1.p-53;
-}
+}|};
+    {|
 typedef struct sa_cx_js_listener {
   char *ev;
   uint64_t ev_len;
   uint64_t cb;
   struct sa_cx_js_listener *next;
-} sa_cx_js_listener;
+} sa_cx_js_listener;|};
+    {|
 typedef struct sa_cx_js_ee {
   uint64_t h;
   sa_cx_js_listener *listeners;
   struct sa_cx_js_ee *next;
-} sa_cx_js_ee;
-static sa_cx_js_ee *sa_cx_js_ees SA_UNUSED;
+} sa_cx_js_ee;|};
+    {|
+static sa_cx_js_ee *sa_cx_js_ees SA_UNUSED;|};
+    {|
 typedef struct sa_cx_js_cb {
   uint64_t h;
   uint64_t fnv;
   struct sa_cx_js_cb *next;
-} sa_cx_js_cb;
-static sa_cx_js_cb *sa_cx_js_cbs SA_UNUSED;
+} sa_cx_js_cb;|};
+    {|
+static sa_cx_js_cb *sa_cx_js_cbs SA_UNUSED;|};
+    {|
 typedef struct sa_cx_js_q {
   uint64_t fnv;
   double arg;
   struct sa_cx_js_q *next;
-} sa_cx_js_q;
-static sa_cx_js_q *sa_cx_js_qhead SA_UNUSED;
-static sa_cx_js_q *sa_cx_js_qtail SA_UNUSED;
+} sa_cx_js_q;|};
+    {|
+static sa_cx_js_q *sa_cx_js_qhead SA_UNUSED;|};
+    {|
+static sa_cx_js_q *sa_cx_js_qtail SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_js_ee *sa_cx_js_ee_find(uint64_t h, int create) {
   sa_cx_js_ee *e;
   for (e = sa_cx_js_ees; e; e = e->next) if (e->h == h) return e;
@@ -36171,12 +36314,14 @@ static SA_UNUSED sa_cx_js_ee *sa_cx_js_ee_find(uint64_t h, int create) {
   e->next = sa_cx_js_ees;
   sa_cx_js_ees = e;
   return e;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_ee_new(void) {
   uint64_t h = sa_nh_alloc();
   sa_cx_js_ee_find(h, 1);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_ee_on(uint64_t self, const void *evp,
                                          int64_t ev_len, uint64_t cb) {
   int64_t n = sa_cx_js_i63(ev_len);
@@ -36193,7 +36338,8 @@ static SA_UNUSED uint64_t sa_cx_js_ee_on(uint64_t self, const void *evp,
   l->next = e->listeners;
   e->listeners = l;
   return self;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_ee_emit(uint64_t self, const void *evp,
                                           int64_t ev_len, double arg) {
   int64_t n = sa_cx_js_i63(ev_len);
@@ -36221,7 +36367,8 @@ static SA_UNUSED int64_t sa_cx_js_ee_emit(uint64_t self, const void *evp,
     fired++;
   }
   return fired;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_make_callback(uint64_t v) {
   uint64_t h = sa_nh_alloc();
   sa_cx_js_cb *c = calloc(1, sizeof *c);
@@ -36232,7 +36379,8 @@ static SA_UNUSED uint64_t sa_cx_js_make_callback(uint64_t v) {
     sa_cx_js_cbs = c;
   }
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_callback_poll(void *fnv, void *flag,
                                                 void *arg) {
   sa_cx_js_q *q = sa_cx_js_qhead;
@@ -36244,7 +36392,8 @@ static SA_UNUSED int64_t sa_cx_js_callback_poll(void *fnv, void *flag,
   if (arg) sa_cx_slotf64(arg, q->arg);
   free(q);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_value_release(uint64_t h) {
   sa_cx_js_ee **ep = &sa_cx_js_ees;
   sa_cx_js_cb **cp = &sa_cx_js_cbs;
@@ -36274,21 +36423,26 @@ static SA_UNUSED int64_t sa_cx_js_value_release(uint64_t h) {
     cp = &(*cp)->next;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_assert_eq(int64_t a, int64_t b,
                                             int64_t code) {
   if (a != b)
     sa_panic_user((uint64_t)sa_cx_js_i63(code), "assert_eq", 9);
   return 0;
-}
+}|};
+    {|
 typedef struct sa_cx_js_td {
   char *name;
   uint64_t nlen;
   int64_t v;
   struct sa_cx_js_td *next;
-} sa_cx_js_td;
-static sa_cx_js_td *sa_cx_js_tds SA_UNUSED;
-static int sa_cx_js_tds_n SA_UNUSED;
+} sa_cx_js_td;|};
+    {|
+static sa_cx_js_td *sa_cx_js_tds SA_UNUSED;|};
+    {|
+static int sa_cx_js_tds_n SA_UNUSED;|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
                                              int64_t v) {
   int64_t n = sa_cx_js_i63(nlen);
@@ -36317,7 +36471,7 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
   }
   return 0;
 }
-|};
+|} ];
   if task_present then
     emit_family_pieces task_decl
     [ {|/* F-class task/thread/sync/chan/coop whole-family core
