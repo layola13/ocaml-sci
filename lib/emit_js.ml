@@ -36105,6 +36105,24 @@ let temp_e =
   | Some "0" -> false
   | _ -> true
 
+(* js75 audit: F-form first-arg call inline
+   [x=EXPR;y=FN(x,...)] -> [y=FN(EXPR,...)] (21,097
+   sites on the js74 connect 3,214,770 B, mostly
+   [k=$H(c);l=ab(k,2,0)] and [k=$H(c);l=$L4(k)];
+   text sim raw -106,076 / gzip9 -52,327 /
+   brotli11 -8,689 before the dead-temp criterion).
+   EXPR stays the first evaluated argument; the only
+   order change is the callee binding read moving
+   before EXPR, so FN must never be an assignment
+   target anywhere in the body (precomputed set) and
+   EXPR must contain no bare assignment.  The temp
+   must still be dead under [dispatch_dead_temp].
+   A/B default off; SA_JS_TEMP_F=1 enables. *)
+let temp_f =
+  match Sys.getenv_opt "SA_JS_TEMP_F" with
+  | Some "1" -> true
+  | _ -> false
+
 
 let temp_inline_body body =
   if not temp_inline then body
@@ -36318,6 +36336,51 @@ let temp_inline_body body =
           dispatch_dead_temp ~body ~enclosing ~contains
             ~occurs_after ~skip_span ~is_ident
         in
+        (* F-form guard: idents assigned anywhere in the
+           body (callee binding must be stable across
+           EXPR evaluation).  Over-approximate: strings
+           and comments are scanned too, which only
+           keeps sites. *)
+        let assigned = Hashtbl.create 1024 in
+        if temp_f then begin
+          let k = ref 0 in
+          while !k < n do
+            let c = body.[!k] in
+            if is_alpha c || c = '$' then begin
+              let start = !k in
+              while !k < n && is_ident body.[!k] do
+                incr k
+              done;
+              if
+                !k + 1 < n && body.[!k] = '='
+                && body.[!k + 1] <> '='
+                && body.[!k + 1] <> '>'
+                && (start = 0 || body.[start - 1] <> '.')
+              then
+                Hashtbl.replace assigned
+                  (String.sub body start (!k - start)) ()
+            end
+            else incr k
+          done
+        end;
+        let expr_no_assign expr =
+          let m = String.length expr in
+          let rec go k =
+            if k >= m then true
+            else if
+              expr.[k] = '='
+              && (k = 0
+                  || not
+                       (List.mem expr.[k - 1]
+                          [ '='; '!'; '<'; '>' ]))
+              && (k + 1 >= m
+                  || (expr.[k + 1] <> '='
+                      && expr.[k + 1] <> '>'))
+            then false
+            else go (k + 1)
+          in
+          go 0
+        in
         (* try [x=EXPR;USE] at [pos]; (x, replacement, end) *)
         let parse pos =
           let j = ref pos in
@@ -36471,7 +36534,32 @@ let temp_inline_body body =
                                     y ^ "=(" ^ expr ^ ")",
                                     !j )
                               else None
-                          | _ -> None
+                          | Some fn ->
+                              if
+                                temp_f && !j < n
+                                && body.[!j] = '('
+                                && not
+                                     (Hashtbl.mem assigned fn)
+                                && expr_no_assign expr
+                              then begin
+                                (* F: y=FN(x[,)] first-arg
+                                   call inline (js75) *)
+                                incr j;
+                                match ident () with
+                                | Some z
+                                  when z = x && !j < n
+                                       && (body.[!j] = ','
+                                           || body.[!j] = ')')
+                                  ->
+                                    Some
+                                      ( x,
+                                        y ^ "=" ^ fn ^ "("
+                                        ^ expr,
+                                        !j )
+                                | _ -> None
+                              end
+                              else None
+                          | None -> None
                         end
                         else if
                           temp_e && !j < n && body.[!j] = '('
