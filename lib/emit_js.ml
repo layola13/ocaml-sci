@@ -31942,6 +31942,55 @@ let s8_rename =
 
 let s8_renamed = ref false
 
+(* Assign-inline round 2 (js104 audit, A/B default
+   off; SA_JS_ASSIGN_INLINE2=1 enables): the js103
+   pass only merges a single-argument first call
+   [x=H(a);] and its [case] colon check misses the
+   emitted [case+N:] spelling, leaving 11,540
+   residual [x=H(args);[y=|return]H2(...,x,...);]
+   sites (multi-argument / zero-argument [H], or
+   [case+N:] boundary) plus 4,019 [x=H(args);
+   if(x OP num)] sites, 36 copy [x=H(args);y=x;]
+   and 7 [x=H(args);return x;] on the js103 connect
+   2,620,620 B.  Text sim (bare/y=/return residual
+   + copy + return-same + if-cmp) raw -30,433 /
+   gzip9 -17,903 / brotli11 -6,795.  Same
+   evaluation-order / throw-point argument as
+   js103: [H] arguments are plain idents/integer
+   literals read before the assignment in both
+   forms, [H] cannot assign caller locals, the
+   exactly-once [x] rule and [H2<>x] exclude reads
+   of the old [x]; for if-cmp the comparison reads
+   the assigned value in both forms and [H] throws
+   before [x] is assigned in both; copy/return
+   read [x] after assignment in both.  Please BEAR
+   review. *)
+let assign_inline2 =
+  match Sys.getenv_opt "SA_JS_ASSIGN_INLINE2" with
+  | Some "1" -> true
+  | _ -> false
+
+(* [$e1]->[$4] rename (js104 audit, A/B default
+   off; SA_JS_E1_RENAME=1 enables): [$e1] is the
+   const-helper [const $e1=x=>$r($T(x),1);] with
+   1,067 sites on the js103 connect; [$4] is free
+   in code by default (the js103 [$S8]->[$4]
+   opt-in stacked brotli-positive; the standalone
+   guard makes the two [$4] renames mutually
+   exclusive).  Text sim alone raw -1,067 /
+   gzip9 -83 / brotli11 -142, but marginal
+   stacked on assign-inline2 brotli11 +304
+   measured, so it stays opt-in.
+   Same digit_rename guards; strip word rename
+   gated [e1_renamed], prune seed [$e1].
+   Please BEAR review. *)
+let e1_rename =
+  match Sys.getenv_opt "SA_JS_E1_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let e1_renamed = ref false
+
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
    ([catch]/[try{]/[$A] as const data), which would
@@ -32470,6 +32519,7 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$L8" && !l8_renamed then Some "$3"
         else if word = "$L7" && !l7_renamed then Some "$$"
         else if word = "$S8" && !s8_renamed then Some "$4"
+        else if word = "$e1" && !e1_renamed then Some "$4"
         else if
           word = "atob" && raw_pool && next_sig = '('
           && next_sig2 = 'b' && !j + 3 <= n
@@ -37328,6 +37378,10 @@ let s8_rename_body body =
   digit_rename_body ~enabled:s8_rename ~flag:s8_renamed
     ~old:"$S8" ~new_name:"$4" body
 
+let e1_rename_body body =
+  digit_rename_body ~enabled:e1_rename ~flag:e1_renamed
+    ~old:"$e1" ~new_name:"$4" body
+
 (* Refcount-decrement helper pass (js102 audit; switch
    above [strip_runtime_text]): runs outermost, after
    the l7/l8 renames, so the idiom is spelled with
@@ -37631,6 +37685,9 @@ let assign_inline_body body =
           while !j >= 0 && is_digit body.[!j] do
             decr j
           done;
+          (* js104: emitted spelling is [case+N:]. *)
+          if assign_inline2 && !j >= 0 && body.[!j] = '+'
+          then decr j;
           (!j >= 3 && String.sub body (!j - 3) 4 = "case")
           || (pos >= 8
               && String.sub body (pos - 8) 7 = "default")
@@ -37708,12 +37765,115 @@ let assign_inline_body body =
                 h <> "" && not (List.mem h keywords)
                 && k < n && body.[k] = '('
               then begin
-                let a, k2 = read_ident (k + 1) in
+                (* First-call argument list: js103 single
+                   plain ident; js104 (assign_inline2)
+                   any plain ident/integer list incl.
+                   empty.  [a] is the verbatim list. *)
+                let a, k2 =
+                  if not assign_inline2 then
+                    read_ident (k + 1)
+                  else begin
+                    let pos = ref (k + 1) in
+                    let ok = ref true in
+                    if !pos < n && body.[!pos] = ')' then ()
+                    else begin
+                      let more = ref true in
+                      while !ok && !more do
+                        let arg, q2 = read_ident !pos in
+                        if arg = "" then ok := false
+                        else if q2 < n && body.[q2] = ',' then
+                          pos := q2 + 1
+                        else begin
+                          pos := q2;
+                          more := false
+                        end
+                      done
+                    end;
+                    if !ok then
+                      (String.sub body (k + 1) (!pos - k - 1),
+                       !pos)
+                    else ("\001", k + 1)
+                  end
+                in
                 if
-                  a <> "" && not (is_digit a.[0])
+                  a <> "\001"
+                  && (assign_inline2
+                      || (a <> "" && not (is_digit a.[0])))
                   && starts_with_at k2 ");"
                 then begin
                   let p = skip_nl (k2 + 2) in
+                  (* js104 extra forms (assign_inline2):
+                     copy [y=x;], [return x;], and
+                     [if(x OP num)] merge the assignment
+                     into the second statement. *)
+                  if assign_inline2 then begin
+                    let y, q = read_ident p in
+                    if
+                      y <> "" && y <> x
+                      && not (is_digit y.[0])
+                      && not (List.mem y keywords)
+                      && starts_with_at q ("=" ^ x ^ ";")
+                    then begin
+                      Buffer.add_string out
+                        (y ^ "=" ^ x ^ "=" ^ h ^ "(" ^ a
+                         ^ ");");
+                      i := q + String.length x + 2;
+                      prev_sig := ';';
+                      incr sites;
+                      matched := true
+                    end
+                    else if
+                      starts_with_at p ("return " ^ x ^ ";")
+                    then begin
+                      Buffer.add_string out
+                        ("return " ^ x ^ "=" ^ h ^ "(" ^ a
+                         ^ ");");
+                      i := p + 8 + String.length x;
+                      prev_sig := ';';
+                      incr sites;
+                      matched := true
+                    end
+                    else if starts_with_at p ("if(" ^ x) then begin
+                      let q = p + 3 + String.length x in
+                      let op, q =
+                        if starts_with_at q "==" then ("==", q + 2)
+                        else if starts_with_at q "!=" then
+                          ("!=", q + 2)
+                        else if starts_with_at q "<=" then
+                          ("<=", q + 2)
+                        else if starts_with_at q ">=" then
+                          (">=", q + 2)
+                        else if q < n && body.[q] = '<' then
+                          ("<", q + 1)
+                        else if q < n && body.[q] = '>' then
+                          (">", q + 1)
+                        else ("", q)
+                      in
+                      if op <> "" then begin
+                        let q2 =
+                          if q < n && body.[q] = '-' then q + 1
+                          else q
+                        in
+                        let j = ref q2 in
+                        while !j < n && is_digit body.[!j] do
+                          incr j
+                        done;
+                        if !j > q2 && !j < n && body.[!j] = ')'
+                        then begin
+                          Buffer.add_string out
+                            ("if((" ^ x ^ "=" ^ h ^ "(" ^ a
+                             ^ "))" ^ op
+                             ^ String.sub body q (!j - q)
+                             ^ ")");
+                          i := !j + 1;
+                          prev_sig := ')';
+                          incr sites;
+                          matched := true
+                        end
+                      end
+                    end
+                  end;
+                  if not !matched then begin
                   (* Statement 2 prefix: [y=], [return ], or
                      empty (bare call). *)
                   let pre, p =
@@ -37785,6 +37945,7 @@ let assign_inline_body body =
                       incr sites;
                       matched := true
                     end
+                  end;
                   end
                 end
               end
@@ -44382,7 +44543,10 @@ let prune_runtime ?(seed_text = "") body =
       let toks =
         if !l7_renamed then "$L7" :: toks else toks
       in
-      if !s8_renamed then "$S8" :: toks else toks
+      let toks =
+        if !s8_renamed then "$S8" :: toks else toks
+      in
+      if !e1_renamed then "$e1" :: toks else toks
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -44569,6 +44733,7 @@ let prune_runtime ?(seed_text = "") body =
     if !l8_renamed then Queue.add "$L8" queue;
     if !l7_renamed then Queue.add "$L7" queue;
     if !s8_renamed then Queue.add "$S8" queue;
+    if !e1_renamed then Queue.add "$e1" queue;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -51684,6 +51849,7 @@ let emit_js ?(test_mode = false) m ~format =
   let body =
     assign_inline_body
       (refdec_body
+      (e1_rename_body
       (s8_rename_body
       (l8_rename_body
       (fn_sort2_body
@@ -51731,7 +51897,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
