@@ -59,7 +59,7 @@ Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无�
   `remove_file/rename/make_dir/create_dir/mkdir_p/remove_dir/remove_dir_all/
   remove_path/copy_file`、`sa_fs_metadata/metadata_json/len/is_file/
   is_directory/free`。错误码同 interp fs_err_code（ENOENT 3、EACCES 4、
-  EINVAL 1、EBADF 2、其余 6）。watch 已填（cluster 54/55）；chown/link 面未填，缺面响亮；symlink 模拟层已填（cluster 55），授权面响亮拒。
+  EINVAL 1、EBADF 2、其余 6）。watch 已填（cluster 54/55/56）；chown/hardlink 模拟层已填（cluster 56），授权面 overlay-only/响亮拒；symlink 模拟层已填（cluster 55），授权面响亮拒。
 - 键前缀隔离：`sa-fs:<fsRoot>|<规范化路径>`（`{fsPrefix}` 可覆写），
   值 `f:`+base64 文件 / `d:` 目录标记；`..` 越根拒绝（4），`/dev/null` 空文件。
   同源同 fsRoot 跨实例/跨会话持久；不同 fsRoot 互不可见。
@@ -905,6 +905,48 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   BROWSER_OK main=42 link=a.txt linkBytes=alpha
   zipLink=a.txt cev=create:c.txt pend=1 coal=2
   aBack=echo hi lsProjKeys=0。
+- **lion 三点 + chown/hardlink（cluster 56）**：lion
+  99608 三点亲核修：①watch 折叠按根敏感性——
+  `caseSensitive:"auto"`（缺省）模拟 localStorage 与
+  OPFS 名大小写敏感走 NFC 精确匹配、仅大小写不同的
+  文件不互投，用户授权目录底层敏感性不可知走折叠；
+  `{caseSensitive:true|false}` 可钉死。②coalesce
+  合并表全述（create+delete 抵消、delete+create=
+  modify、create+modify/chmod/rename=create、
+  modify/chmod+delete=delete、modify+chmod 与
+  chmod+modify=modify、delete+modify/chmod 保持
+  delete、rename+delete=delete 留 oldPath、
+  delete+rename=rename、rename+modify/chmod 保持
+  rename、modify/chmod+rename=rename）；定时器自
+  首个 pending 事件起不重置，`{maxDelayMs}` 封顶
+  交付延迟 `min(coalesceMs,maxDelayMs)`，连续写入
+  不饿死。③成环 follow 是 ELOOP（errno 40，同
+  interp；程序面 sa_fs_read/open 返 40，fsStat/
+  fsExportFile/fsRealpath 抛 `code:"ELOOP"`），悬空
+  仍 ENOENT（3）；绝对 symlink 目标缺省拒、
+  `{absoluteTarget:"root-relative"}` 显式改写为
+  限根相对目标；授权/OPFS 全根 load 覆盖模拟
+  symlink 是**丢失**（碰撞路径预载清 localStorage
+  条目、其余被 overlay 遮蔽且不可 flush 成 link），
+  load 结果回 `shadowedSimulatedLinks:[{path,target}]`
+  明示。自选净项：`api.fsRealpath`（限根规范路径）、
+  `api.fsRemove(path,{recursive?,missingOk?})`、
+  chown/hardlink 填实——`api.fsChown(path,uid,gid,
+  {follow?})`（-1/null 保留该侧；模拟层 f3/d3/l3
+  值形存 uid/gid、import 保 owner 回 `owners`、
+  fsStat/fsExportFile/watch 事件带 uid/gid；授权面
+  overlay-only `flushApplies:false` 不冒充真文件）；
+  `api.fsLink(existing,path)` 模拟层硬链接共享
+  inode（`h2:<id>`→`\0inode|<id>` 本体，任一 link
+  写全见、nlink 计数、删末 link 清 inode、rename
+  保 link；目录/symlink/授权根响亮拒；ZIP 导出
+  硬链接按普通文件复制字节、不保 link 身份，
+  披露）；程序面 `sa_fs_hard_link`/`sa_fs_symlink`
+  按 komodo 99648 签名落 host（Node 真 fs 同形）。
+  标准 name section 缺省 emit（module + function
+  names，imports 在前、defined 按 index，V8 栈
+  `wasm-function[N]` 可映射回 SA 函数名，komodo
+  99728 trace 需）；`SA_WASM_NAMES=0` 剥离省体积。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
@@ -1041,7 +1083,7 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 | cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | 默认 host JS 句柄表（cluster 14） |
 
 真 host 残余（默认 host 不做、须调用方供给）：真 OS 信号投递、真动态加载、
-真 sqlite、http server 真 socket accept、sa_fs chown/link 面（watch cluster 54/55、symlink 模拟层 cluster 55 已落地）。
+真 sqlite、http server 真 socket accept、sa_fs chown/link 授权面（watch cluster 54/55/56、symlink/chown/hardlink 模拟层 cluster 55/56 已落地）。
 websocket/SSE 在 1936 语料中无 demo（计数为 0），cluster 25 已给异步句柄表形。
 
 ## 性能读数（cluster 15，Node v24.22.1，stage 0 vs 4）
