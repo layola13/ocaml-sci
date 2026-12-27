@@ -35490,6 +35490,38 @@ let dispatch_dead_temp ~body ~enclosing ~contains
             done;
             (* use/kill for x per block *)
             let lx = String.length x in
+            (* js75 fix: a write [x=...x...] reads x on
+               its RHS before killing it (tiny harness:
+               [N=8192;O=__sgt(N,G)] inlined dropping
+               [N=8192], but successor case read
+               [N=$b(N,-2)]); scan the RHS statement
+               for a whole-word read of x. *)
+            let rhs_reads from upto =
+              let k = ref from in
+              let found = ref false in
+              while
+                (not !found) && !k + lx <= upto
+                && body.[!k] <> ';'
+              do
+                let c = body.[!k] in
+                if
+                  c = '"' || c = '\''
+                  || (c = '/' && !k + 1 < n
+                      && (body.[!k + 1] = '/'
+                          || body.[!k + 1] = '*'))
+                then skip_span k
+                else if
+                  String.sub body !k lx = x
+                  && (!k = 0
+                      || (not (is_ident body.[!k - 1]))
+                         && body.[!k - 1] <> '.')
+                  && (!k + lx >= n
+                      || not (is_ident body.[!k + lx]))
+                then found := true
+                else incr k
+              done;
+              !found
+            in
             let use = Array.make nb false in
             let kill = Array.make nb false in
             for i = 0 to nb - 1 do
@@ -35528,6 +35560,10 @@ let dispatch_dead_temp ~body ~enclosing ~contains
                     rest = '=' && rest2 <> '='
                     && rest2 <> '>'
                   then begin
+                    if
+                      (not !written)
+                      && rhs_reads (!k + lx + 1) be
+                    then use.(i) <- true;
                     written := true;
                     kill.(i) <- true
                   end
@@ -35601,7 +35637,11 @@ let dispatch_dead_temp ~body ~enclosing ~contains
                   if
                     rest = '=' && rest2 <> '='
                     && rest2 <> '>'
-                  then stop := true
+                  then begin
+                    if rhs_reads (!k + lx + 1) be then
+                      read_after := true;
+                    stop := true
+                  end
                   else begin
                     read_after := true;
                     stop := true
