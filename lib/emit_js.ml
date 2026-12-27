@@ -31571,6 +31571,18 @@ let l3_alias =
 
 let l3_renamed = ref false
 
+(* [$L4] -> [$E] rename switch + body-pass success flag
+   (js91 audit, A/B default off; SA_JS_L4_ALIAS=1
+   enables, see [l4_alias_body] below): same shape as
+   [$L3]->[$H] (js74); [$E] was freed by pc-rename
+   (js87 [$E]->[$]). *)
+let l4_alias =
+  match Sys.getenv_opt "SA_JS_L4_ALIAS" with
+  | Some "1" -> true
+  | _ -> false
+
+let l4_renamed = ref false
+
 (* Store-run helper success flag (see [store_pair_body]
    below): the prepended helper definitions reference
    the strip-generated [$B]/[$N] aliases and the
@@ -31652,6 +31664,15 @@ let larrow_runtime_text s =
         defs := (!i, !i + 11) :: !defs;
         i := !i + 11
       end
+      else if
+        (* [$L4]->[$E] rename (js91): same arrow form. *)
+        !l4_renamed && !i + 11 <= n
+        && String.sub s !i 11 = "function $E"
+        && (!i + 11 >= n || not (is_ident s.[!i + 11]))
+      then begin
+        defs := (!i, !i + 11) :: !defs;
+        i := !i + 11
+      end
       else incr i
     done;
     match List.rev !defs with
@@ -31666,6 +31687,8 @@ let larrow_runtime_text s =
             s.[!i] = '$'
             && ((s.[!i + 1] = 'L' && is_digit s.[!i + 2])
                 || (!l3_renamed && s.[!i + 1] = 'H'
+                    && s.[!i + 2] = '(')
+                || (!l4_renamed && s.[!i + 1] = 'E'
                     && s.[!i + 2] = '('))
             && not (!i >= 9 && String.sub s (!i - 9) 9 = "function ")
           then begin
@@ -32012,6 +32035,7 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
           Some "$P"
         end
         else if word = "$L3" && !l3_renamed then Some "$H"
+        else if word = "$L4" && !l4_renamed then Some "$E"
         else if word = "__i64" && i64_rename_ok then Some "$I"
         else if word = "true" && rt_true then Some "!0"
         else if word = "false" && rt_false then Some "!1"
@@ -35325,6 +35349,146 @@ let l3_alias_body body =
       if !abort || !sites < 30 then body
       else begin
         l3_renamed := true;
+        Buffer.contents out
+      end
+    end
+  end
+
+(* $L4 alias (js91 audit, A/B default off;
+   SA_JS_L4_ALIAS=1 enables): fixed-offset load helper
+   [$L4] (offset 40) at 3,489 sites on the js90 connect
+   2,780,164 B renamed to [$E] (freed by pc-rename js87;
+   [$L0]->[$E] brotli +201, [$S4]->[$E] +694,
+   [$L4]->[$p] brotli +319, [$L4]->[$E] sim raw -3,489 /
+   gzip9 -182 / brotli11 -112 three-negative).  Runtime
+   definition and runtime-internal sites renamed in the
+   strip word branch gated on [l4_renamed]; prune seeds
+   [$L4]; larrow treats [function $E] like [$H].
+   Guards same as l3: strings/comments verbatim,
+   dynamic surface/template/regex abort, [$E] already
+   in body or runtime aborts unchanged, <30 sites
+   unchanged.  Runs outermost, after fn-sort, so
+   const-helper pattern passes still see [$L4] text.
+   Switch/flag live above [strip_runtime_text]. *)
+let l4_alias_body body =
+  if not l4_alias then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    (* Standalone [$E] guard (not substring: [$E3] etc.
+       are unrelated names and must not abort). *)
+    let standalone_e s =
+      let m = String.length s in
+      let is_id c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let rec go i =
+        i + 1 < m
+        && ((s.[i] = '$' && s.[i + 1] = 'E'
+             && (i + 2 >= m || not (is_id s.[i + 2]))
+             && (i = 0 || not (is_id s.[i - 1])))
+            || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || standalone_e runtime || standalone_e body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if
+          c = '$' && !i + 2 < n && body.[!i + 1] = 'L'
+          && body.[!i + 2] = '4'
+          && (!i + 3 >= n || not (is_ident body.[!i + 3]))
+          && (not (is_ident !prev_sig))
+          && !prev_sig <> '.'
+        then begin
+          incr sites;
+          Buffer.add_string out "$E";
+          i := !i + 3;
+          prev_sig := 'E'
+        end
+        else if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else begin
+        l4_renamed := true;
         Buffer.contents out
       end
     end
@@ -41852,8 +42016,11 @@ let prune_runtime ?(seed_text = "") body =
     (* [$L3]->[$H] rename (js74): body sites now say [$H],
        so seed reachability with the runtime decl name. *)
     let toks =
-      if !l3_renamed then "$L3" :: scan_tokens body
-      else scan_tokens body
+      let toks =
+        if !l3_renamed then "$L3" :: scan_tokens body
+        else scan_tokens body
+      in
+      if !l4_renamed then "$L4" :: toks else toks
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -42027,6 +42194,7 @@ let prune_runtime ?(seed_text = "") body =
       starts;
     List.iter (fun t -> Queue.add t queue) (scan_tokens body);
     if !l3_renamed then Queue.add "$L3" queue;
+    if !l4_renamed then Queue.add "$L4" queue;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -49075,7 +49243,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    fn_sort_body
+    l4_alias_body
+      (fn_sort_body
       (y3_rename_body
       (s0_alias_body
       (ac_rename_body
@@ -49105,7 +49274,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
