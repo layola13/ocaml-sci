@@ -8953,7 +8953,7 @@ let emit_c_full_blocks_pieces (m : module_)
      first, cut after the dual came back all-zero.
      Separate from [extern_core_cut] so the segment116
      sa_global batch stays cut during shadow *)
-  let extern_core_fs_env_cut = false in
+  let extern_core_fs_env_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
