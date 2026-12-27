@@ -6368,11 +6368,16 @@ let proc_decl : family_decl =
    emission literals like the need_*/present/shared/
    http/task declarations; the pieces and their span
    registration are segment97's, unchanged.  Shadow
-   first ([fs_cut] false at the emit sites):
-   alignment/ref-group counters count the families,
-   verdict/refs stay classifier-derived and span
-   still counts piece-group until the dual is
-   all-zero.  The ecdsa/ed/od1/mem piece groups of
+   first ([fs_cut] false), cut after the dual came
+   back all-zero (corpus aligned 64134 -> 64646,
+   name/verdict/straddle/declared-missing/overlap
+   and ref group/closure-missing/decl counters all
+   zero, ref_fallback 0, ref_closure_extra_entry
+   unchanged 1031, bytes identical): pair entries
+   now read verdict and reference list from the
+   declarations under the segment83/84 guards, span
+   counts as family span.  The ecdsa/ed/od1/mem
+   piece groups of
    segment98 remain standalone, so the [emit_pieces]
    registrar stays. *)
 let crypto_decl : family_decl =
@@ -30294,7 +30299,7 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_store_response(uint64_t h,
 }
 |};
   if crypto_present then
-    emit_family_pieces ~cut:false crypto_decl
+    emit_family_pieces crypto_decl
     [ {|/* F-class crypto_rest whole-family core helpers (muse 61117
    order 3): all 23 names mirrored from lib/interp.ml --
    md5/sha1/sha256/sha384/sha512 one-shot digests, hmac
@@ -32859,7 +32864,7 @@ static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
 }
 |} ];
   if env_present then
-    emit_family_pieces ~cut:false env_decl
+    emit_family_pieces env_decl
     [ {|/* F-class env/os whole-family core helpers (muse 61117 order 5):
    all 32 env/os names mirrored from lib/interp.ml.  The
    interpreter env_overrides table layers over the real environ:
