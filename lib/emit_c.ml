@@ -58013,16 +58013,7 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false,
-                          (* segment92 shadow: the
-                             task/der/io_time/proc groups
-                             count span coverage/exactness
-                             but do not cut until their
-                             dual is zero-diff *)
-                          not
-                            (List.mem g.pg_name
-                               [ "task"; "der"; "io_time";
-                                 "proc" ]) )
+                          g.pg_ws_prefix, false, true )
                   | None ->
                       (* misaligned entry inside an uncut
                          family keeps its piece span, as
@@ -58137,9 +58128,13 @@ let blocklist_analyze_families ~extra_roots
               (http_client/http_server/shared_json) cut
               after their shadow dual (corpus
               span_exact = span_covered 62457 incl.
-              piece 2188, zero diff; shapes occ 0).
-              Entries with no home keep the classifier
-              span. *)
+              piece 2188, zero diff; shapes occ 0); the
+              segment92 task/der/io_time/proc groups cut
+              after their shadow dual (corpus
+              span_exact = span_covered 64134 incl.
+              piece 1677, zero diff; task shapes piece
+              185 exact).  Entries with no home keep the
+              classifier span. *)
            let (unit_lo, unit_hi) =
              match span_source with
              | `Source (is_family, piece_cut, lo, hi)
