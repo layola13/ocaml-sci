@@ -31653,9 +31653,11 @@ let fn_dedup =
   | _ -> true
 
 (* Raw const-pool + [$L0]->[$9] / [$S4]->[$1] rename
-   switches (js96 audit, A/B default off;
-   SA_JS_RAW_POOL=1 / SA_JS_L0_RENAME=1 /
-   SA_JS_S4_RENAME=1 enable): the packed @const blob
+   switches (js96 audit, default on since
+   2026-12-28 per muse DM98039 stacked
+   three-negative rule after harness 24/24
+   default/combo; SA_JS_RAW_POOL=0 /
+   SA_JS_L0_RENAME=0 / SA_JS_S4_RENAME=0 disable): the packed @const blob
    is mostly printable text, so emitting it as a raw
    double-quoted string (short escapes, [\xNN] for
    other non-printables) instead of base64 costs raw
@@ -31679,20 +31681,20 @@ let fn_dedup =
    stacked-flip口径. *)
 let raw_pool =
   match Sys.getenv_opt "SA_JS_RAW_POOL" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let l0_rename =
   match Sys.getenv_opt "SA_JS_L0_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let l0_renamed = ref false
 
 let s4_rename =
   match Sys.getenv_opt "SA_JS_S4_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let s4_renamed = ref false
 
@@ -40516,8 +40518,10 @@ let const_helper8_body body =
 
 
 
-(* const-helper9 (js89 audit, A/B default off;
-   SA_JS_CONST_HELPER9=1 enables): eighteen remaining
+(* const-helper9 (js89 audit, default on since
+   2026-12-28 js96 marginal retest three-negative
+   -789/-3/-150 on raw-pool combo default, harness
+   24/24; SA_JS_CONST_HELPER9=0 disables): eighteen remaining
    const-arg call shapes on the js88 connect 2,799,872 B
    rewrite to prepended arrow helpers (names from the
    free $<letter><digit> pool): [$b(x,4294967295)] 14,
@@ -40546,8 +40550,8 @@ let const_helper8_body body =
 
 let const_helper9 =
   match Sys.getenv_opt "SA_JS_CONST_HELPER9" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let const_helper9_body body =
   if not const_helper9 then body
