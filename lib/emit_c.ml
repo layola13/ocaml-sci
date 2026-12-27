@@ -6667,6 +6667,65 @@ let std_last_error_decl : family_decl =
             "sa_cx_std_last_error" ] );
       ];
     fam_unnamed_refs = [] }
+(* Segment112 (101471): thr/fd/sig small emit.
+   The thr_present literal (TLS slot, futex
+   mutex/cond, raw fd write, errno read, signal
+   pending mask, with its POSIX prototype/pp
+   preamble) is one conditional emit under the
+   nine sa_thr_*/sa_fd_write/sa_last_errno/
+   sa_signal_pending externs, so no constant
+   emission is claimed: the families register
+   only where the literal actually emits.  It
+   splits at the two comment chunks the segment108
+   classification counted as other (the thr
+   header comment merged with the _WIN32 pp line,
+   the KF-NBR-07 comment merged with the signal
+   declaration): those two chunks stay plain
+   emits, unregistered, and the 54 remaining
+   classifier chunks register as two families --
+   the pp/prototype preamble (19 unnamed chunks)
+   and the thr/fd/sig definitions (35 chunks,
+   16 droppable names) -- pieces concatenating
+   with the plain emits to the former literal
+   byte for byte.  Shadow first, cut after the
+   dual came back all-zero.  Internal
+   registration only: the emit_c interface and
+   build-c wiring are unchanged. *)
+let thr_pp_decl : family_decl =
+  { fam_name = "thr_fd_sig_pp";
+    fam_droppable_names = [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs = [];
+    fam_unnamed_refs = ["sa_cx_timespec"] }
+let thr_fd_sig_decl : family_decl =
+  { fam_name = "thr_fd_sig";
+    fam_droppable_names = [ "sa_cx_thr_tls"; "sa_cx_thr_tls_get"; "sa_cx_thr_tls_set";
+      "sa_cx_futex"; "sa_cx_thr_null_mutex"; "sa_cx_thr_null_cond";
+      "sa_cx_thr_mutex_lock"; "sa_cx_thr_mutex_unlock"; "sa_cx_thr_cond_wait";
+      "sa_cx_thr_cond_broadcast"; "sa_cx_fd_write"; "sa_cx_last_errno";
+      "sa_cx_sig_mask"; "sa_cx_sig_installed"; "sa_cx_sig_handler";
+      "sa_cx_signal_pending" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_thr_tls", ["SA_UNUSED"; "sa_cx_thr_tls"]);
+        ("sa_cx_thr_tls_get", ["SA_UNUSED"; "sa_cx_thr_tls"; "sa_cx_thr_tls_get"]);
+        ("sa_cx_thr_tls_set", ["SA_UNUSED"; "sa_cx_thr_tls"; "sa_cx_thr_tls_set"]);
+        ("sa_cx_futex", ["SA_CX_FUTEX_NR"; "SA_CX_THR_TS"; "SA_UNUSED"; "sa_cx_futex"]);
+        ("sa_cx_thr_null_mutex", ["SA_UNUSED"; "sa_cx_thr_null_mutex"]);
+        ("sa_cx_thr_null_cond", ["SA_UNUSED"; "sa_cx_thr_null_cond"]);
+        ("sa_cx_thr_mutex_lock", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_mutex_lock"; "sa_cx_thr_null_mutex"]);
+        ("sa_cx_thr_mutex_unlock", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_mutex_unlock"; "sa_cx_thr_null_mutex"]);
+        ("sa_cx_thr_cond_wait", ["SA_CX_THR_CLOCK_MONO"; "SA_CX_THR_TS"; "SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_cond_wait"; "sa_cx_thr_mutex_lock"; "sa_cx_thr_mutex_unlock"; "sa_cx_thr_null_cond"]);
+        ("sa_cx_thr_cond_broadcast", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_cond_broadcast"; "sa_cx_thr_null_cond"]);
+        ("sa_cx_fd_write", ["SA_UNUSED"; "sa_cx_fd_write"]);
+        ("sa_cx_last_errno", ["SA_UNUSED"; "sa_cx_last_errno"]);
+        ("sa_cx_sig_mask", ["SA_UNUSED"; "sa_cx_sig_mask"]);
+        ("sa_cx_sig_installed", ["SA_UNUSED"; "sa_cx_sig_installed"]);
+        ("sa_cx_sig_handler", ["SA_UNUSED"; "sa_cx_sig_handler"; "sa_cx_sig_mask"]);
+        ("sa_cx_signal_pending", ["SA_UNUSED"; "sa_cx_sig_handler"; "sa_cx_sig_installed"; "sa_cx_sig_mask"; "sa_cx_signal_pending"]);
+      ];
+    fam_unnamed_refs = [] }
 (* Segment108 (101061): guard chunk families.  Each
    r22_guard_chunks entry rises to a family in the
    segment83/84/85 shape: authored declaration
@@ -8807,6 +8866,10 @@ let emit_c_full_blocks_pieces (m : module_)
      shadow first, cut after the dual came back
      all-zero *)
   let fs_nh_std_cut = true in
+  (* segment112 (101471): thr/fd/sig cut flag;
+     shadow first, cut after the dual came back
+     all-zero *)
+  let thr_fd_sig_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13097,7 +13160,7 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
              "sa_signal_pending" ])
       externs
   in
-  if thr_present then
+  if thr_present then begin
     emit
       {|/* thr family + fd/errno/signal gaps (ococ hello
    blocker, komodo 67800 signatures, 67894 nails): one
@@ -13117,64 +13180,107 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
    pending mask with a locked exchange, bit = signo.
    Non-linux: mutex/cond degrade to atomic spin/spurious
    shapes (registered), windows TLS is a plain static. */
-#if !defined(_WIN32)
-#include <errno.h>
-#if defined(__has_include)
-# if __has_include(<time.h>)
-#  include <time.h>
-# endif
-#endif
-/* Strict C99 hides the POSIX prototypes used below
+#if !defined(_WIN32)|};
+    emit_family_pieces ~cut:thr_fd_sig_cut
+      ~exact_first:true thr_pp_decl
+      [ {|#include <errno.h>
+|};
+        {|#if defined(__has_include)
+|};
+        {|# if __has_include(<time.h>)
+|};
+        {|#  include <time.h>
+|};
+        {|# endif
+|};
+        {|#endif
+|};
+        {|/* Strict C99 hides the POSIX prototypes used below
    (write/syscall/signal/clock_gettime, struct timespec);
    self-declare over ABI-identical shapes, the io_time
    chunk precedent.  signal() replaces sigaction so no
    struct sigaction layout is needed. */
 #if defined(CLOCK_MONOTONIC)
-#define SA_CX_THR_TS struct timespec
-#define SA_CX_THR_CLOCK_MONO CLOCK_MONOTONIC
-#elif defined(__linux__)
-#ifndef SA_CX_TIMESPEC_DEFINED
-#define SA_CX_TIMESPEC_DEFINED 1
-struct sa_cx_timespec { long tv_sec; long tv_nsec; };
+|};
+        {|#define SA_CX_THR_TS struct timespec
+|};
+        {|#define SA_CX_THR_CLOCK_MONO CLOCK_MONOTONIC
+|};
+        {|#elif defined(__linux__)
+|};
+        {|#ifndef SA_CX_TIMESPEC_DEFINED
+|};
+        {|#define SA_CX_TIMESPEC_DEFINED 1
+|};
+        {|struct sa_cx_timespec { long tv_sec; long tv_nsec; };|};
+        {|
 #endif
-int clock_gettime(int, struct sa_cx_timespec *);
+|};
+        {|int clock_gettime(int, struct sa_cx_timespec *);|};
+        {|
 #define SA_CX_THR_TS struct sa_cx_timespec
-#define SA_CX_THR_CLOCK_MONO 1
-#endif
-long write(int, const void *, unsigned long);
-/* KF-NBR-07 (muse 86837): the SA-shape void* declaration,
+|};
+        {|#define SA_CX_THR_CLOCK_MONO 1
+|};
+        {|#endif
+|};
+        {|long write(int, const void *, unsigned long);|} ];
+    emit
+      {|/* KF-NBR-07 (muse 86837): the SA-shape void* declaration,
    the same shape the mem_direct chunk emits for a declared
    signal extern; the ISO fn-pointer shape here conflicted
    with it when both chunks were present (signal +
    sa_last_errno failed to compile).  The ABI is the same
    pointer either way. */
-void *signal(int, void *);
-#if defined(__linux__)
-long syscall(long, ...);
+void *signal(int, void *);|};
+    emit_family_pieces ~cut:thr_fd_sig_cut
+      thr_fd_sig_decl
+      [ {|#if defined(__linux__)
+|};
+        {|long syscall(long, ...);|};
+        {|
 #if defined(SYS_futex)
-#define SA_CX_FUTEX_NR SYS_futex
-#elif defined(__x86_64__)
-#define SA_CX_FUTEX_NR 202
-#elif defined(__aarch64__)
-#define SA_CX_FUTEX_NR 98
-#endif
-#endif
-#endif
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+|};
+        {|#define SA_CX_FUTEX_NR SYS_futex
+|};
+        {|#elif defined(__x86_64__)
+|};
+        {|#define SA_CX_FUTEX_NR 202
+|};
+        {|#elif defined(__aarch64__)
+|};
+        {|#define SA_CX_FUTEX_NR 98
+|};
+        {|#endif
+|};
+        {|#endif
+|};
+        {|#endif
+|};
+        {|#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
     && !defined(_WIN32)
-static _Thread_local uint64_t sa_cx_thr_tls SA_UNUSED;
+|};
+        {|static _Thread_local uint64_t sa_cx_thr_tls SA_UNUSED;|};
+        {|
 #elif defined(__GNUC__) && !defined(_WIN32)
-static __thread uint64_t sa_cx_thr_tls SA_UNUSED;
+|};
+        {|static __thread uint64_t sa_cx_thr_tls SA_UNUSED;|};
+        {|
 #else
-static uint64_t sa_cx_thr_tls SA_UNUSED;
+|};
+        {|static uint64_t sa_cx_thr_tls SA_UNUSED;|};
+        {|
 #endif
-static SA_UNUSED uint64_t sa_cx_thr_tls_get(void) {
+|};
+        {|static SA_UNUSED uint64_t sa_cx_thr_tls_get(void) {
   return sa_cx_thr_tls;
-}
+}|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_tls_set(uint64_t v) {
   sa_cx_thr_tls = v;
   return 0;
-}
+}|};
+        {|
 static SA_UNUSED int sa_cx_futex(uint32_t *u, int op, uint32_t v,
                                  int64_t timeout_ms) {
 #if defined(SA_CX_FUTEX_NR)
@@ -13190,9 +13296,12 @@ static SA_UNUSED int sa_cx_futex(uint32_t *u, int op, uint32_t v,
   (void)u; (void)op; (void)v; (void)timeout_ms;
   return -1;
 #endif
-}
-static uint32_t sa_cx_thr_null_mutex SA_UNUSED;
-static uint32_t sa_cx_thr_null_cond SA_UNUSED;
+}|};
+        {|
+static uint32_t sa_cx_thr_null_mutex SA_UNUSED;|};
+        {|
+static uint32_t sa_cx_thr_null_cond SA_UNUSED;|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_mutex_lock(void *m) {
   uint32_t *w = (uint32_t *)(m ? m : (void *)&sa_cx_thr_null_mutex);
   uint32_t exp = 0;
@@ -13205,13 +13314,15 @@ static SA_UNUSED int32_t sa_cx_thr_mutex_lock(void *m) {
       return 0;
     sa_cx_futex(w, 0, 2u, -1);
   }
-}
+}|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_mutex_unlock(void *m) {
   uint32_t *w = (uint32_t *)(m ? m : (void *)&sa_cx_thr_null_mutex);
   if (__atomic_exchange_n(w, 0u, __ATOMIC_RELEASE) == 2u)
     sa_cx_futex(w, 1, 1u, -1);
   return 0;
-}
+}|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_cond_wait(void *c, void *m,
                                              int64_t timeout_ms) {
   uint32_t *seq = (uint32_t *)(c ? c : (void *)&sa_cx_thr_null_cond);
@@ -13247,13 +13358,15 @@ static SA_UNUSED int32_t sa_cx_thr_cond_wait(void *c, void *m,
   }
   sa_cx_thr_mutex_lock(m);
   return rc;
-}
+}|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_cond_broadcast(void *c) {
   uint32_t *seq = (uint32_t *)(c ? c : (void *)&sa_cx_thr_null_cond);
   __atomic_add_fetch(seq, 1u, __ATOMIC_RELEASE);
   sa_cx_futex(seq, 1, 0x7fffffffu, -1);
   return 0;
-}
+}|};
+        {|
 static SA_UNUSED int64_t sa_cx_fd_write(int64_t fd, void *buf,
                                         int64_t len) {
 #if defined(_WIN32)
@@ -13265,24 +13378,31 @@ static SA_UNUSED int64_t sa_cx_fd_write(int64_t fd, void *buf,
   r = write((int)fd, buf, (size_t)len);
   return (int64_t)r;
 #endif
-}
+}|};
+        {|
 static SA_UNUSED int64_t sa_cx_last_errno(void) {
 #if defined(_WIN32)
   return 0;
 #else
   return (int64_t)errno;
 #endif
-}
-static uint64_t sa_cx_sig_mask SA_UNUSED;
-static int sa_cx_sig_installed SA_UNUSED;
+}|};
+        {|
+static uint64_t sa_cx_sig_mask SA_UNUSED;|};
+        {|
+static int sa_cx_sig_installed SA_UNUSED;|};
+        {|
 #if !defined(_WIN32)
-static SA_UNUSED void sa_cx_sig_handler(int sig) {
+|};
+        {|static SA_UNUSED void sa_cx_sig_handler(int sig) {
   if (sig >= 0 && sig < 64)
     __atomic_fetch_or(&sa_cx_sig_mask, (uint64_t)1 << sig,
                       __ATOMIC_SEQ_CST);
-}
+}|};
+        {|
 #endif
-static SA_UNUSED int64_t sa_cx_signal_pending(void) {
+|};
+        {|static SA_UNUSED int64_t sa_cx_signal_pending(void) {
 #if defined(_WIN32)
   return 0;
 #else
@@ -13299,7 +13419,8 @@ static SA_UNUSED int64_t sa_cx_signal_pending(void) {
                                       __ATOMIC_SEQ_CST);
 #endif
 }
-|};
+|} ];
+  end;
   let core2_present =
     List.exists (fun s -> List.mem s.fname core2_externs) externs
   in
