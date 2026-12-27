@@ -22650,6 +22650,89 @@ let test_word_copy () =
      Unix.putenv "SA_NO_INLINE" "0";
      report "word-copy asm" false (Printexc.to_string e))
 
+let test_sdiv_wrap () =
+  (* SA wrap: INT64_MIN / -1 = INT64_MIN, INT64_MIN % -1 = 0;
+     bare idiv would #DE.  Operands come from memory so the
+     runtime guard (not const folding) is what runs in asm;
+     the last two checks fold at compile time. *)
+  let src =
+    prog
+      ("@ffi_wrapper main() -> i32:\nL_ENTRY:\n\
+        \    buf = alloc 64\n\
+        \    one = 1 as i64\n\
+        \    mn = shl one, 63\n\
+        \    store buf+0, mn as i64\n\
+        \    store buf+8, -1 as i64\n\
+        \    store buf+16, -7 as i64\n\
+        \    a = load buf+0 as i64\n\
+        \    d = load buf+8 as i64\n\
+        \    q = sdiv a, d\n\
+        \    r = srem a, d\n\
+        \    q2 = div a, d\n\
+        \    r2 = rem a, d\n\
+        \    b = load buf+16 as i64\n\
+        \    q3 = sdiv b, d\n\
+        \    r3 = srem b, d\n\
+        \    q4 = sdiv a, 2\n\
+        \    ok1 = eq q, mn\n\
+        \    ok2 = eq r, 0\n\
+        \    ok3 = eq q2, mn\n\
+        \    ok4 = eq r2, 0\n\
+        \    ok5 = eq q3, 7\n\
+        \    ok6 = eq r3, 0\n\
+        \    half = shl one, 62\n\
+        \    neghalf = neg half\n\
+        \    ok7 = eq q4, neghalf\n\
+        \    qc = sdiv -9223372036854775808, -1\n\
+        \    rc = srem -9223372036854775808, -1\n\
+        \    ok8 = eq qc, mn\n\
+        \    ok9 = eq rc, 0\n\
+        \    ok = and ok1, ok2\n\
+        \    ok = and ok, ok3\n\
+        \    ok = and ok, ok4\n\
+        \    ok = and ok, ok5\n\
+        \    ok = and ok, ok6\n\
+        \    ok = and ok, ok7\n\
+        \    ok = and ok, ok8\n\
+        \    ok = and ok, ok9\n\
+        \    !buf\n    !one\n    !mn\n    !a\n    !d\n    !q\n    !r\n    !q2\n    !r2\n    !b\n    !q3\n    !r3\n    !q4\n    !ok1\n    !ok2\n    !ok3\n    !ok4\n    !ok5\n    !ok6\n    !half\n    !neghalf\n    !ok7\n    !qc\n    !rc\n    !ok8\n    !ok9\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n\
+        \    call @sa_print_bytes(&OK_MSG, 3)\n\
+        \    return 0\n\
+        L_N:\n\
+        \    return 1\n")
+  in
+  expect_run "sdiv-wrap interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "sdiv-wrap asm text"
+       (Util.contains asm "cmp rcx, -1" && Util.contains asm "sdiv_wrap")
+       "divisor -1 guard not emitted";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_sdiv_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "sdiv.s" in
+     let opath = Filename.concat dir "sdiv.o" in
+     let bpath = Filename.concat dir "sdiv" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "sdiv-wrap asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "sdiv-wrap asm" false (Printexc.to_string e))
+
 let test_exn_check () =
   let src =
     prog
@@ -38927,6 +39010,7 @@ let () =
   test_alloc_bump_inline ();
   test_tick_dec_mem ();
   test_word_copy ();
+  test_sdiv_wrap ();
   test_exn_check ();
   test_bool_tag ();
   test_alloc_free_slim ();

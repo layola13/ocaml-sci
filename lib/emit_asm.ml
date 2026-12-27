@@ -875,13 +875,28 @@ let emit_op ctx dst op a b c target_ty =
             load_op ctx "rax" a;
             if use_unsigned then begin
               emit ctx "    xor edx, edx";
-              emit ctx "    div rcx"
+              emit ctx "    div rcx";
+              if is_rem then emit ctx "    mov rax, rdx"
             end
             else begin
+              (* SA signed div/rem wrap modulo 2^64 (interp Int64.div/rem,
+                 emit_c explicit wrap): INT64_MIN / -1 = INT64_MIN and
+                 INT64_MIN % -1 = 0, but bare idiv raises #DE there.
+                 Divisor -1 never reaches idiv: q = -a (neg wraps min
+                 to itself), r = 0 for every a. *)
+              let l_wrap = fresh_id ctx in
+              let l_done = fresh_id ctx in
+              emit ctx "    cmp rcx, -1";
+              emit_fresh ctx "    je " "sdiv_wrap" l_wrap "";
               emit ctx "    cqo";
-              emit ctx "    idiv rcx"
-            end;
-            if is_rem then emit ctx "    mov rax, rdx");
+              emit ctx "    idiv rcx";
+              if is_rem then emit ctx "    mov rax, rdx";
+              emit_fresh ctx "    jmp " "sdiv_done" l_done "";
+              emit_fresh ctx "" "sdiv_wrap" l_wrap ":";
+              if is_rem then emit ctx "    xor eax, eax"
+              else emit ctx "    neg rax";
+              emit_fresh ctx "" "sdiv_done" l_done ":"
+            end);
        trunc ();
        store_op ctx "rax" dst
    | Op_neg ->
