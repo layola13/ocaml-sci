@@ -8943,7 +8943,7 @@ let emit_c_full_blocks_pieces (m : module_)
   (* segment115 (101699): extern weak-stub root cut
      flag; shadow first, cut after the dual came
      back all-zero *)
-  let extern_weak_cut = false in
+  let extern_weak_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
