@@ -12,7 +12,11 @@
      sa build-js <file.sa> [-o out.mjs] [--format esm|cjs]
      sa build-ll <file.sa> [-o out.ll]        LLVM IR text (scalar subset)
      sa build-wasm <file.sa> [-o out.wasm]    WebAssembly binary (subset)
-     sa build-c <file.sa>                     deferred (sci emit_c port)
+     sa build-c <file.sa> [-o out.c] [--shrink[=0|1]]  C99 source (scalar/ptr
+     subset; shrink drops unreachable static runtime chunks, on by default,
+     --shrink=0 / --no-shrink / SA_EMIT_C_SHRINK=0 escapes to unshrunk;
+     constant pool dedups repeated string literals, on by default,
+     --constpool=0 / --no-constpool / SA_EMIT_C_CONSTPOOL=0 escapes)
      sa layout --name N --fields a:u32,b:f64 [--format text|json] [--target 64]
      sa explain <trap-code-or-name>
      sa test <file.sa> [--list] [--filter sub]
@@ -49,7 +53,7 @@ let usage =
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
-  \  build-c <file.sa> [-o out.c]             deferred\n\
+  \  build-c <file.sa> [-o out.c] [--shrink[=0|1]] [--constpool[=0|1]]  C99 source (shrink+constpool on by default; =0 escapes)\n\
   \  test <file.sa> [--list] [--filter SUB]   run @test functions\n\
   \  layout --name N --fields a:u32,b:f64     struct layout as #def dict\n\
   \  explain <code-or-name>                    explain a trap code\n\
@@ -193,6 +197,14 @@ let split_options args =
     | "--runtime" :: rest -> flags := "runtime" :: !flags; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
+    | "--shrink" :: rest -> flags := "shrink" :: !flags; go rest
+    | "--shrink=1" :: rest -> flags := "shrink" :: !flags; go rest
+    | "--shrink=0" :: rest -> flags := "no-shrink" :: !flags; go rest
+    | "--no-shrink" :: rest -> flags := "no-shrink" :: !flags; go rest
+    | "--constpool" :: rest -> flags := "constpool" :: !flags; go rest
+    | "--constpool=1" :: rest -> flags := "constpool" :: !flags; go rest
+    | "--constpool=0" :: rest -> flags := "no-constpool" :: !flags; go rest
+    | "--no-constpool" :: rest -> flags := "no-constpool" :: !flags; go rest
     | x :: rest -> pos := x :: !pos; go rest
   in
   go args;
@@ -1257,12 +1269,37 @@ let do_build_wasm opts pos =
      exit 1);
   0
 
-let do_build_c opts pos =
-  ignore opts;
-  ignore (file_arg pos "build-c");
-  Printf.eprintf
-    "error: build-c is deferred in ocaml-sci (SA->C backend port is phase 4; see docs/MIGRATION.md)\n%!";
-  1
+let do_build_c opts flags pos =
+  let path = file_arg pos "build-c" in
+  let (m, _gas) = load_and_verify path in
+  let out =
+    match opt_value opts "o" with
+    | Some o -> o
+    | None -> replace_extension path ".c"
+  in
+  (* ruili segment77: shrink and constpool on by default;
+     the last explicit flag wins, else the =0 environment
+     escape applies.  Ported selectively from ruili
+     65e6460 (segment94 cap metadata) 2026-12-27. *)
+  let opt_on on_flag off_flag env =
+    let rec last = function
+      | [] -> Sys.getenv_opt env <> Some "0"
+      | f :: _ when f = on_flag -> true
+      | f :: _ when f = off_flag -> false
+      | _ :: r -> last r
+    in
+    last flags
+  in
+  let shrink = opt_on "shrink" "no-shrink" "SA_EMIT_C_SHRINK" in
+  let constpool =
+    opt_on "constpool" "no-constpool" "SA_EMIT_C_CONSTPOOL"
+  in
+  (try
+     write_file out (Emit_c.emit_c_opt ~shrink ~constpool m)
+   with Emit_c.Emit_error msg ->
+     Printf.eprintf "error: build-c: %s\n%!" msg;
+     exit 1);
+  0
 
 let do_sab_disasm _opts pos =
   let path = file_arg pos "sab-disasm" in
@@ -1427,7 +1464,7 @@ let run argv =
        | "build-js" -> do_build_js opts pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos
-       | "build-c" -> do_build_c opts pos
+       | "build-c" -> do_build_c opts flags pos
        | "sab-disasm" | "sab" -> do_sab_disasm opts pos
        | "layout" -> do_layout opts pos
        | "explain" -> do_explain pos
