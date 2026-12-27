@@ -35371,16 +35371,22 @@ let store_pair =
   | Some "0" -> false
   | _ -> true
 
-(* Store-run extension patterns (js77 audit, A/B default
-   off; SA_JS_STORE_PAIR_EXT=1 enables): the store runs
+(* Store-run extension patterns (js77 audit, default on
+   since 2026-12-27 per muse DM98039 three口径-negative
+   rule after harness 24/24 default/ext;
+   SA_JS_STORE_PAIR_EXT=0 disables): the store runs
    js76 left behind -- [$S131/$S132/$S133] (offsets
    8376/8384/8392) prefixes into [$S2;$S5;$S0], the
    canonical prefixes of length 5/7 and canonical +
    sequential [$S10..] runs up to 24 stores, and
    sequential 8-store blocks [$S10..17]..[$S58..65].
-   Text sim on the js76 connect 2,996,134 B: raw
-   -42,137 / gzip9 -10,055 / brotli11 -4,047 incl.
-   definitions (names [$D]/[$D0..$D25] picked by sim;
+   Measured on the js76 connect 2,996,134 ->
+   2,953,739 B: raw -42,395 / gzip9 -10,083 /
+   brotli11 -3,607 incl. definitions, three口径-
+   negative; samples 17/24 down, 7 same, 0 up; run
+   median 1670 -> 1628 ms, parse 254 -> 251 ms
+   neutral (alternating order, n=11).  Names
+   [$D]/[$D0..$D25] picked by text sim;
    [$D] occurs in connect only inside a string literal,
    so the ext tier guards helper names with a lexical
    whole-word scan skipping strings/comments/templates/
@@ -35391,8 +35397,8 @@ let store_pair =
    and partial-write-on-throw preserved in the helper. *)
 let store_pair_ext =
   match Sys.getenv_opt "SA_JS_STORE_PAIR_EXT" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let store_pair_body body =
   store_pair_active := false;
