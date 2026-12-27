@@ -933,40 +933,64 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | None, None, None ->
              err ("undefined register " ^ nm ^ " in " ^ sg.fname))
   in
+  (* Width conversion on the stack: float/integer crossings
+     are bit reinterprets (interp uniform representation). *)
+  let convert_width nm cur w =
+    match cur, w with
+    | I64, I32 | F64, I32 ->
+        if cur = F64 then Buffer.add_char body '\xbd';
+        Buffer.add_char body '\xa7'
+    | I32, I64 ->
+        (* widen by prim signedness (interp value semantics;
+           unsigned/ptr zero-extend, signed i8/i16/i32
+           sign-extend, cluster 11) *)
+        Buffer.add_char body
+          (match prim_of_reg nm with
+           | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 -> '\xac'
+           | _ -> '\xad')
+    | F64, I64 -> Buffer.add_char body '\xbd'
+    | I64, F64 -> Buffer.add_char body '\xbf'
+    | I32, F64 ->
+        if prim_of_reg nm = Sa_types.F32 then begin
+          Buffer.add_char body '\xbe';
+          Buffer.add_char body '\xbb'
+        end else begin
+          Buffer.add_char body
+            (match prim_of_reg nm with
+             | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 -> '\xac'
+             | _ -> '\xad');
+          Buffer.add_char body '\xbf'
+        end
+    | _ -> ()
+  in
   let emit_value w = function
     | Reg nm ->
-        (match find_slot nm w with
-         | Some (i, _) ->
+        (* Read the register's current (last-defined) slot and
+           convert to the requested width.  Float/integer
+           crossings are bit reinterprets, never numeric
+           conversions: interp's uniform representation reads
+           a VFloat at integer width as its bits (to_int64)
+           and a VInt at float width as float_of_bits
+           (to_float).  Reading a stale same-width slot
+           instead would resurrect a shadowed definition. *)
+        (match find_slot nm I64, find_slot nm I32,
+               find_slot nm F64 with
+         | None, None, None ->
+             let i = declare nm w in
              Buffer.add_char body '\x20'; uleb body i
-         | None ->
-             (match w, find_slot nm I32, find_slot nm I64 with
-              | I64, Some (i, _), _ ->
-                  (* i32 -> i64 widen by prim signedness (interp
-                     value semantics; unsigned/ptr zero-extend,
-                     signed i8/i16/i32 sign-extend, cluster 11) *)
-                  Buffer.add_char body '\x20'; uleb body i;
-                  Buffer.add_char body
-                    (match prim_of_reg nm with
-                     | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 ->
-                         '\xac'
-                     | _ -> '\xad')
-              | I32, _, Some (i, _) ->
-                  Buffer.add_char body '\x20'; uleb body i;
-                  Buffer.add_char body '\xa7'
-              | _ ->
-                  if find_slot nm F64 <> None || w = F64 then
-                    err ("register " ^ nm
-                         ^ " float/integer width mix in " ^ sg.fname);
-                  let i = declare nm w in
-                  Buffer.add_char body '\x20'; uleb body i))
+         | _ ->
+             let cur = type_of_reg nm in
+             let (i, _) = Option.get (find_slot nm cur) in
+             Buffer.add_char body '\x20'; uleb body i;
+             convert_width nm cur w)
     | Imm v | Imm_u v ->
         if w = F64 then begin
-          (* Imm@F64 (cluster 58, komodo): integer
-             literal at float width is the float value,
-             not i64 bits (bitcast does bits) *)
+          (* Imm@F64: the immediate is the f64 bit pattern
+             (interp to_float = float_of_bits on a VInt),
+             not the numeric value; NaN payloads and -0.0
+             pass through bit-exact. *)
           Buffer.add_char body '\x44';
-          let bits = Int64.bits_of_float
-              (Int64.to_float v) in
+          let bits = v in
           for i = 0 to 7 do
             Buffer.add_char body
               (Char.chr (Int64.to_int
@@ -986,12 +1010,11 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
              if w = I32 then begin
                Buffer.add_char body '\x41'; sleb64 body (Int64.of_int addr)
              end else begin
-               Buffer.add_char body '\x42'; sleb64 body (Int64.of_int addr)
+               Buffer.add_char body '\x42'; sleb64 body (Int64.of_int addr);
+               if w = F64 then Buffer.add_char body '\xbf'
              end
          | None -> err ("undefined const &" ^ nm ^ " in " ^ sg.fname))
     | Float_lit f ->
-        if w <> F64 then
-          err ("float literal at integer width in " ^ sg.fname);
         Buffer.add_char body '\x44';
         let bits = Int64.bits_of_float f in
         for i = 0 to 7 do
@@ -1000,9 +1023,26 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                          (Int64.logand
                             (Int64.shift_right_logical bits (8 * i))
                             0xffL)))
-        done
+        done;
+        if w = I64 then Buffer.add_char body '\xbd'
+        else if w = I32 then begin
+          Buffer.add_char body '\xbd';
+          Buffer.add_char body '\xa7'
+        end
     | Text_lit _ ->
         err ("text literal value outside wasm cluster 7 in " ^ sg.fname)
+  in
+  (* Read a register from a width snapshotted before the
+     destination slot was declared: [declare dst] updates
+     last_width, so when dst reuses an operand name at a
+     new width, a plain emit_value would read the fresh
+     (zero/stale) dst slot instead of the operand. *)
+  let emit_value_from srcw w = function
+    | Reg nm when find_slot nm srcw <> None ->
+        let (i, _) = Option.get (find_slot nm srcw) in
+        Buffer.add_char body '\x20'; uleb body i;
+        convert_width nm srcw w
+    | v -> emit_value w v
   in
   let value_width = function
     | Reg nm -> type_of_reg nm
@@ -1419,7 +1459,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
         set_prim dst (prim_of_value src);
         let w = value_width src in
         let di = declare dst w in
-        emit_value w src;
+        emit_value_from w w src;
         Buffer.add_char body '\x21'; uleb body di
     | Op { dst; op; a; b; c; target_ty } ->
         if c <> None then err "ternary op outside wasm cluster 1";
@@ -1447,20 +1487,19 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | None ->
              let aw = value_width a in
              (match op with
-              | Op_neg when aw = F64 ->
-                  let di = declare dst aw in
-                  emit_value aw a;
-                  Buffer.add_char body '\x9a';
-                  Buffer.add_char body '\x21'; uleb body di
               | Op_neg ->
-                  let di = declare dst aw in
-                  emit_value aw (Imm 0L); emit_value aw a;
-                  Buffer.add_char body (Char.chr (binop_byte aw Op_sub));
+                  (* integer neg on the bit pattern when the
+                     operand sits in an f64 slot (interp iv) *)
+                  let dw = if aw = F64 then I64 else aw in
+                  let di = declare dst dw in
+                  emit_value dw (Imm 0L); emit_value_from aw dw a;
+                  Buffer.add_char body (Char.chr (binop_byte dw Op_sub));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_not ->
-                  let di = declare dst aw in
-                  emit_value aw a; emit_value aw (Imm (-1L));
-                  Buffer.add_char body (Char.chr (binop_byte aw Op_xor));
+                  let dw = if aw = F64 then I64 else aw in
+                  let di = declare dst dw in
+                  emit_value_from aw dw a; emit_value dw (Imm (-1L));
+                  Buffer.add_char body (Char.chr (binop_byte dw Op_xor));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_trunc | Op_zext | Op_sext ->
                   (* no target: interp width=None is 64, so trunc/sext
@@ -1470,12 +1509,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                     | Some ty -> wty_of_prim_exn sg.fname ty
                     | None -> aw in
                   let di = declare dst tw in
-                  emit_value aw a;
+                  (* f64-slot operand: work on its i64 bits *)
+                  let srcw = if aw = F64 then I64 else aw in
+                  emit_value_from aw srcw a;
                   (match op with
-                   | Op_trunc when aw <> F64 && target_ty <> None ->
+                   | Op_trunc when target_ty <> None ->
                        (* interp: mask to target width, sign-extend
                           signed targets (cluster 11) *)
-                       if aw = I32 then Buffer.add_char body '\xac';
+                       if srcw = I32 then Buffer.add_char body '\xac';
                        let t = Option.get target_ty in
                        let bits = Sa_types.prim_type_bits t in
                        if bits < 64 then begin
@@ -1490,10 +1531,11 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                            (if signed then '\x87' else '\x88')
                        end;
                        if tw = I32 then Buffer.add_char body '\xa7'
-                   | Op_zext when aw <> F64 ->
+                       else if tw = F64 then Buffer.add_char body '\xbf'
+                   | Op_zext ->
                        (* interp: mask to the *source* prim width
                           (i16 load -1 zexts to 65535, cluster 11) *)
-                       if aw = I32 then Buffer.add_char body '\xad';
+                       if srcw = I32 then Buffer.add_char body '\xad';
                        let bits = Sa_types.prim_type_bits lhs_ty in
                        if bits < 64 then begin
                          Buffer.add_char body '\x42';
@@ -1502,20 +1544,24 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                          Buffer.add_char body '\x83'
                        end;
                        if tw = I32 then Buffer.add_char body '\xa7'
+                       else if tw = F64 then Buffer.add_char body '\xbf'
                    | _ ->
-                  (match aw, tw, op with
+                  (match srcw, tw, op with
                    | I64, I32, _ -> Buffer.add_char body '\xa7'
                    | I32, I64, Op_sext -> Buffer.add_char body '\xac'
                    | I32, I64, _ -> Buffer.add_char body '\xad'
-                   | F64, I64, _ -> Buffer.add_char body '\xb0'
-                   | F64, I32, _ -> Buffer.add_char body '\xaa'
-                   | I64, F64, _ -> Buffer.add_char body '\xb9'
-                   | I32, F64, _ -> Buffer.add_char body '\xb7'
+                   | I64, F64, _ -> Buffer.add_char body '\xbf'
+                   | I32, F64, Op_sext ->
+                       Buffer.add_char body '\xac';
+                       Buffer.add_char body '\xbf'
+                   | I32, F64, _ ->
+                       Buffer.add_char body '\xad';
+                       Buffer.add_char body '\xbf'
                    | _ -> ()));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_fneg ->
                   let di = declare dst F64 in
-                  emit_value aw a;
+                  emit_value_from aw aw a;
                   if aw = I64 then Buffer.add_char body '\xbf'
                   else if aw = I32 then begin
                     Buffer.add_char body '\xbe';
@@ -1538,7 +1584,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                        Buffer.add_char body '\xbe';
                        Buffer.add_char body '\xbb'
                    | _ ->
-                  emit_value aw a;
+                  emit_value_from aw aw a;
                   (match tw with
                    | F64 ->
                        if aw = I64 then Buffer.add_char body '\xbf'
@@ -1581,14 +1627,39 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                   let tw = match op with
                     | Op_fptosi -> I64 | _ -> F64 in
                   let di = declare dst tw in
-                  emit_value aw a;
+                  emit_value_from aw aw a;
+                  (* operand in the wrong slot kind reinterprets
+                     first: an i64 operand of fptosi/fptrunc is
+                     float bits, an f64 operand of sitofp/uitofp
+                     is the integer bit pattern *)
                   (match op, aw with
                    | Op_fptosi, F64 ->
                        (* trunc_sat: interp saturates, plain trunc traps *)
                        Buffer.add_char body '\xfc';
                        Buffer.add_char body '\x06'
-                   | Op_fptosi, I32 -> Buffer.add_char body '\xad'
-                   | Op_fptosi, I64 -> ()
+                   | Op_fptosi, I32 ->
+                       Buffer.add_char body '\xad';
+                       Buffer.add_char body '\xbf';
+                       Buffer.add_char body '\xfc';
+                       Buffer.add_char body '\x06'
+                   | Op_fptosi, I64 ->
+                       Buffer.add_char body '\xbf';
+                       Buffer.add_char body '\xfc';
+                       Buffer.add_char body '\x06'
+                   | Op_sitofp, F64 when target_ty = Some Sa_types.F32 ->
+                       Buffer.add_char body '\xbd';
+                       Buffer.add_char body '\xb4';
+                       Buffer.add_char body '\xbb'
+                   | Op_uitofp, F64 when target_ty = Some Sa_types.F32 ->
+                       Buffer.add_char body '\xbd';
+                       Buffer.add_char body '\xb5';
+                       Buffer.add_char body '\xbb'
+                   | Op_sitofp, F64 ->
+                       Buffer.add_char body '\xbd';
+                       Buffer.add_char body '\xb9'
+                   | Op_uitofp, F64 ->
+                       Buffer.add_char body '\xbd';
+                       Buffer.add_char body '\xba'
                    | Op_sitofp, I64 when target_ty = Some Sa_types.F32 ->
                        Buffer.add_char body '\xb4';
                        Buffer.add_char body '\xbb'
@@ -1608,11 +1679,20 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                    | Op_fptrunc, F64 ->
                        Buffer.add_char body '\xb6';
                        Buffer.add_char body '\xbb'
+                   | Op_fptrunc, I64 ->
+                       Buffer.add_char body '\xbf';
+                       Buffer.add_char body '\xb6';
+                       Buffer.add_char body '\xbb'
+                   | Op_fptrunc, I32 ->
+                       Buffer.add_char body '\xbe';
+                       Buffer.add_char body '\xbb';
+                       Buffer.add_char body '\xb6';
+                       Buffer.add_char body '\xbb'
                    | Op_fpext, I32 ->
                        Buffer.add_char body '\xbe';
                        Buffer.add_char body '\xbb'
                    | Op_fpext, I64 -> Buffer.add_char body '\xbf'
-                   | _, F64 -> ()
+                   | Op_fpext, F64 -> ()
                    | _ -> err ("fp conversion shape outside wasm cluster 9 in "
                                ^ sg.fname));
                   Buffer.add_char body '\x21'; uleb body di
@@ -1624,8 +1704,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                | Op_fcmp_eq | Op_fcmp_ne | Op_fcmp_lt | Op_fcmp_le
                | Op_fcmp_gt | Op_fcmp_ge | Op_fadd | Op_fsub
                | Op_fmul | Op_fdiv -> true | _ -> false in
-             let w = if is_fcmp || aw = F64 || bw = F64 then F64
-                     else if aw = I64 || bw = I64 then I64 else I32 in
+             (* Only float ops compute at f64 width.  An
+                integer op on an f64-slot operand works on
+                its bits (interp iv; ocaml_round shape
+                [d = fadd x, x; r = add d, 1]). *)
+             let w = if is_fcmp then F64
+                     else if aw = I64 || bw = I64
+                             || aw = F64 || bw = F64 then I64
+                     else I32 in
              let rw = if is_compare op then I32 else w in
              let di = declare dst rw in
              (* cluster 9 const fold: both-immediate integer binop
@@ -1670,20 +1756,18 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
               | None ->
                   (* widths snapshot before declare: dst may be an
                      operand name gaining a wider slot (cluster 7) *)
-                  let emit_widened vw prim v =
-                    emit_value vw v;
-                    if vw = I32 && w = I64 then
-                      Buffer.add_char body
-                        (match prim with
-                         | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 ->
-                             '\xac'
-                         | _ -> '\xad')
-                    else if is_fcmp && vw = I64 then
-                      Buffer.add_char body '\xbf'
-                    else if is_fcmp && vw = I32 then begin
+                  let emit_widened vw _prim v =
+                    if is_fcmp && vw = I32 then begin
+                      (* i32 operand of a float op: f32 bits,
+                         promoted *)
+                      emit_value_from vw vw v;
                       Buffer.add_char body '\xbe';
                       Buffer.add_char body '\xbb'
-                    end
+                    end else
+                      (* emit_value converts across slot kinds
+                         by reinterpret (f64 bits at i64 width,
+                         i64 bits at f64 width, imm@f64 bits) *)
+                      emit_value_from vw w v
                   in
                   emit_widened aw lhs_ty a;
                   (* interp: div/rem/shr/lt/gt aliases are
@@ -1872,29 +1956,23 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
            dispatch only on the other side, fallthrough otherwise *)
         if tb = bi + 1 && eb = bi + 1 then ()
         else if eb = bi + 1 then begin
-          emit_value (type_of_reg cond) (Reg cond);
-          if type_of_reg cond = I64 then begin
-            Buffer.add_char body '\x42'; sleb64 body 0L;
-            Buffer.add_char body '\x52'
-          end;
+          emit_value I64 (Reg cond);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x52';
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           goto ~extra:1 tb;
           Buffer.add_char body '\x0b'
         end else if tb = bi + 1 then begin
-          emit_value (type_of_reg cond) (Reg cond);
-          if type_of_reg cond = I64 then begin
-            Buffer.add_char body '\x42'; sleb64 body 0L;
-            Buffer.add_char body '\x51'
-          end else Buffer.add_char body '\x45';
+          emit_value I64 (Reg cond);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x51';
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           goto ~extra:1 eb;
           Buffer.add_char body '\x0b'
         end else if structured then begin
-          emit_value (type_of_reg cond) (Reg cond);
-          if type_of_reg cond = I64 then begin
-            Buffer.add_char body '\x42'; sleb64 body 0L;
-            Buffer.add_char body '\x52'
-          end;
+          emit_value I64 (Reg cond);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x52';
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           goto ~extra:1 tb;
           Buffer.add_char body '\x05';
@@ -1902,11 +1980,9 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
           Buffer.add_char body '\x0b';
           Buffer.add_char body '\x00'
         end else begin
-          emit_value (type_of_reg cond) (Reg cond);
-          if type_of_reg cond = I64 then begin
-            Buffer.add_char body '\x42'; sleb64 body 0L;
-            Buffer.add_char body '\x52'
-          end;
+          emit_value I64 (Reg cond);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x52';
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           b_ 0x41; sleb64 body (Int64.of_int tb);
           b_ 0x21; uleb body pc;
