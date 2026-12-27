@@ -1102,6 +1102,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   入账条目（文件/symlink/真+隐式目录/命名根
   本身），虚拟根 `""` 不计，无过滤选项故子树
   内无排除项、子树外条目不计。
+- **JS 文本搜索面（cluster 65）**：
+  `api.fsGrep(pattern,{path?,regex?,ignoreCase?,
+  context?,followSymlinks?,maxMatches?,maxFiles?,
+  maxFileBytes?})`（项目内查找：pattern 缺省字面
+  字符串，`{regex:true}` 或传 RegExp 按正则；逐行
+  匹配（`\n` 分行、尾 `\r` 剥），每处命中一条
+  `{path,line,column,text,match}`，line/column
+  均为 1 起（column 为码元序），按 path/line/
+  column 排序；`context:n` 附 contextBefore/
+  contextAfter 行数组。path 可指文件（搜自身）、
+  目录子树或 `""` 全根，缺失 ENOENT:3。symlink
+  缺省不跟随计 skippedLinks，`followSymlinks`
+  跟随、悬空/成环仍只计数；硬链接各路径分别搜。
+  含 NUL 字节计 skippedBinary 不搜，超
+  maxFileBytes（缺省 1MiB）计 skippedLarge；回
+  filesScanned/filesMatched 与三类 skipped 计数。
+  超 maxMatches（缺省 1000）/maxFiles（缺省
+  10000 候选文件）响亮拒无部分结果不截断；
+  空 pattern/非法正则 EINVAL:1。授权/OPFS
+  路径走 overlay，flush 语义不变。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

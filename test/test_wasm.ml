@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 102000
+     && String.length e2e_glue < 107000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -7393,6 +7393,74 @@ L_ENTRY:
      ^ "+cap('proj/a.bin',1))")
     ("6,30,proj/a.bin:10|proj/sub/b.bin:4,6,true,"
      ^ "6,2,2,true,1");
+  (* Cluster 65: fsGrep text search face. *)
+  check_glue "grep65 literal occurrences context path"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'grep65a',"
+     ^ "webFsFiles:{'proj/a.txt':'one needle two needle\\n"
+     ^ "plain\\nNeedle end','proj/sub/b.txt':'needle\\n',"
+     ^ "'other.txt':'needle'}});"
+     ^ "const r=api.fsGrep('needle',{path:'proj',"
+     ^ "context:1});"
+     ^ "const ci=api.fsGrep('needle',{path:'proj',"
+     ^ "ignoreCase:true});"
+     ^ "const one=api.fsGrep('needle',"
+     ^ "{path:'proj/sub/b.txt'});"
+     ^ "console.log(r.matches.map(m=>m.path+':'+m.line"
+     ^ "+':'+m.column+':'+m.match).join('|')+','"
+     ^ "+r.filesScanned+','+r.filesMatched+','"
+     ^ "+r.matches[0].contextAfter.join('/')+','"
+     ^ "+api.fsGrep('needle',{path:'proj',"
+     ^ "ignoreCase:true,context:1}).matches[2]"
+     ^ ".contextBefore.join('/')+','"
+     ^ "+ci.matches.length+','+one.matches.length)")
+    ("proj/a.txt:1:5:needle|proj/a.txt:1:16:needle|"
+     ^ "proj/sub/b.txt:1:1:needle,2,2,plain,plain,4,1");
+  check_glue "grep65 regex binary large link skips"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'grep65b',"
+     ^ "webFsFiles:{'proj/a.txt':'id=42 id=7\\nnone',"
+     ^ "'proj/big.txt':'id=12345678901234567890'}});"
+     ^ "api.fsWriteFile('proj/bin.dat',"
+     ^ "new Uint8Array([105,100,61,57,0,10]));"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsSymlink('missing','proj/dangle');"
+     ^ "const r=api.fsGrep(/id=\\d+/,{path:'proj',"
+     ^ "maxFileBytes:20});"
+     ^ "const f=api.fsGrep('id=42',{path:'proj',"
+     ^ "followSymlinks:true});"
+     ^ "console.log(r.matches.map(m=>m.path+':'+m.line"
+     ^ "+':'+m.column+':'+m.match).join('|')+','"
+     ^ "+r.filesScanned+','+r.skippedBinary+','"
+     ^ "+r.skippedLarge+','+r.skippedLinks+','"
+     ^ "+f.matches.map(m=>m.path).join('|')+','"
+     ^ "+f.skippedLinks)")
+    ("proj/a.txt:1:1:id=42|proj/a.txt:1:7:id=7,1,1,1,2,"
+     ^ "proj/a.txt|proj/link,1");
+  check_glue "grep65 refusals caps empty regex"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'grep65c',"
+     ^ "webFsFiles:{'proj/a.txt':'x x x','proj/b.txt':'x'}});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code||e.message"
+     ^ ".includes('max')}};"
+     ^ "console.log(err(()=>api.fsGrep(''))+','"
+     ^ "+err(()=>api.fsGrep('[',{regex:true}))+','"
+     ^ "+err(()=>api.fsGrep('x',{path:'nope'}))+','"
+     ^ "+err(()=>api.fsGrep('x',{maxMatches:3}))+','"
+     ^ "+api.fsGrep('x',{maxMatches:4}).matches.length"
+     ^ "+','+err(()=>api.fsGrep('x',{maxFiles:1}))"
+     ^ "+','+api.fsGrep('x*',{regex:true,path:'proj/b.txt'})"
+     ^ ".matches.map(m=>m.column+':'+m.match.length)"
+     ^ ".join('|'))")
+    "EINVAL,EINVAL,ENOENT,true,4,true,1:1|2:0";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -7452,7 +7520,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 92000)
+     && String.length g_fs < 97000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
