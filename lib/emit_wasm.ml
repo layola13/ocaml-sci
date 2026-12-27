@@ -858,6 +858,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                 int * wty list * wty list * bool *
                 Sa_types.prim_type option)
     (table_size : int) (try_table_form : bool)
+    (thr_tag : int option)
     (sg : func_sig) : Buffer.t * (string * string * wty * int) list * int =
   let body = Buffer.create 256 in
   (* Cluster 7: locals keyed by (name, width) -- one SA
@@ -959,7 +960,21 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                   let i = declare nm w in
                   Buffer.add_char body '\x20'; uleb body i))
     | Imm v | Imm_u v ->
-        if w = I32 then begin
+        if w = F64 then begin
+          (* Imm@F64 (cluster 58, komodo): integer
+             literal at float width is the float value,
+             not i64 bits (bitcast does bits) *)
+          Buffer.add_char body '\x44';
+          let bits = Int64.bits_of_float
+              (Int64.to_float v) in
+          for i = 0 to 7 do
+            Buffer.add_char body
+              (Char.chr (Int64.to_int
+                           (Int64.logand
+                              (Int64.shift_right_logical
+                                 bits (8 * i)) 0xffL)))
+          done
+        end else if w = I32 then begin
           Buffer.add_char body '\x41';
           sleb64 body (Int64.of_int32 (Int64.to_int32 v))
         end else begin
@@ -1065,14 +1080,52 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     | Some op ->
         let memarg = emit_checked_addr base offset in
         if op = 0x38 then begin
-          emit_value F64 value;
-          Buffer.add_char body '\xb6' (* f64.demote_f32 *)
+          (* narrow f32 store: float value demotes,
+             integer value is the bit pattern *)
+          if value_width value = F64
+             || (match value with Imm _ | Imm_u _ -> true
+                 | _ -> false) then begin
+            emit_value F64 value;
+            Buffer.add_char body '\xb6'
+          end else begin
+            emit_value I32 value;
+            Buffer.add_char body '\xbe'
+          end
         end
-        else if op = 0x39 then emit_value F64 value
-        else if op = 0x37 then emit_value I64 value
+        else if op = 0x39 then begin
+          if value_width value = F64
+             || (match value with Imm _ | Imm_u _ -> true
+                 | _ -> false)
+          then emit_value F64 value
+          else begin
+            emit_value I64 value;
+            Buffer.add_char body '\xbf'
+          end
+        end
+        else if op = 0x37 then begin
+          if value_width value = F64 then begin
+            emit_value F64 value;
+            Buffer.add_char body '\xbd'
+          end else emit_value I64 value
+        end
         else begin
-          emit_value (value_width value) value;
-          if value_width value = I64 then Buffer.add_char body '\xa7'
+          if value_width value = F64 then begin
+            (* narrow int store of a float: low bits
+               of the f64 pattern (f32 source demotes
+               first, matching bitcast) *)
+            emit_value F64 value;
+            if prim_of_value value = Sa_types.F32 then begin
+              Buffer.add_char body '\xb6';
+              Buffer.add_char body '\xbc'
+            end else begin
+              Buffer.add_char body '\xbd';
+              Buffer.add_char body '\xa7'
+            end
+          end else begin
+            emit_value (value_width value) value;
+            if value_width value = I64
+            then Buffer.add_char body '\xa7'
+          end
         end;
         Buffer.add_char body (Char.chr op);
         uleb body 0; uleb body (Int64.to_int memarg)
@@ -1477,6 +1530,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                     | Some ty -> wty_of_prim_exn sg.fname ty
                     | None -> aw in
                   let di = declare dst tw in
+                  (match a, target_ty with
+                   | (Imm v | Imm_u v), Some Sa_types.F32 ->
+                       (* imm bits -> f32 (cluster 58):
+                          low 32 bits, not f64 denormal *)
+                       emit_value I32 (Imm v);
+                       Buffer.add_char body '\xbe';
+                       Buffer.add_char body '\xbb'
+                   | _ ->
                   emit_value aw a;
                   (match tw with
                    | F64 ->
@@ -1514,7 +1575,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                                 (if signed then '\x87' else '\x88')
                             end
                         | None -> ());
-                       if tw = I32 then Buffer.add_char body '\xa7');
+                       if tw = I32 then Buffer.add_char body '\xa7'));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_fptosi | Op_sitofp | Op_uitofp | Op_fptrunc | Op_fpext ->
                   let tw = match op with
@@ -1720,6 +1781,25 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | Some d, None, [ I64; F64 ] -> set_prim d Sa_types.F64
          | Some d, None, _ -> set_prim d Sa_types.I64
          | None, _, _ -> ());
+        let thr_wrap =
+          match sg.fname, thr_tag with
+          | ("sa_wasm_thr_run_i64" | "sa_wasm_thr_run_i32"
+             | "sa_wasm_thr_run_void"), Some tag ->
+              Some tag
+          | _ -> None in
+        (match thr_wrap with
+         | Some tag ->
+             (* block $catch (result i64)
+                  try_table (result i64)
+                    (catch thr_tag $catch) ... *)
+             Buffer.add_char body '\x02';
+             Buffer.add_char body '\x7e';
+             Buffer.add_char body '\x1f';
+             Buffer.add_char body '\x7e';
+             Buffer.add_char body '\x01';
+             Buffer.add_char body '\x00';
+             uleb body tag; uleb body 1
+         | None -> ());
         List.iter2 (fun arg w -> emit_value w arg.aval) args param_wtys;
         let code = declare "$closure_code" I64 in
         emit_checked_base fn;
@@ -1739,6 +1819,18 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
         Buffer.add_char body '\x20'; uleb body code;
         Buffer.add_char body '\xa7';
         Buffer.add_char body '\x11'; uleb body type_idx; uleb body 0;
+        (match thr_wrap, result_wtys with
+         | Some _, [] ->
+             Buffer.add_char body '\x42'; sleb64 body 0L;
+             Buffer.add_char body '\x0b';
+             Buffer.add_char body '\x0b';
+             Buffer.add_char body '\x1a'
+         | Some _, [ I64 ] ->
+             Buffer.add_char body '\x0b';
+             Buffer.add_char body '\x0b'
+         | Some _, _ ->
+             err ("thr spawn result shape in " ^ sg.fname)
+         | None, _ -> ());
         (match result_wtys, dst, fallible with
          | [], None, _ -> ()
          | [ w ], Some d, false ->
@@ -1868,12 +1960,19 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
         emit_value I64 code; b_ 0x24; uleb body 2;
         b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 3;
         b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 4;
+        (match sg.fname, thr_tag with
+         | "sa_thr_exit", Some tag ->
+             (* cluster 58: internal thr-exit tag(result);
+                create/spawn try_table catches only this,
+                panic/trap penetrate *)
+             b_ 0x23; uleb body 2; b_ 0x08; uleb body tag
+         | _ ->
         if try_table_form then begin
           (* second form: throw sa_exn_tag(code, 0, 0);
              exn globals already set for flag readers *)
           b_ 0x23; uleb body 2; b_ 0x23; uleb body 3;
           b_ 0x23; uleb body 4; b_ 0x08; uleb body 0
-        end else b_ 0x00
+        end else b_ 0x00)
     | Panic_msg { code; msg; len } ->
         saw_return := true; terminated := true;
         b_ 0x41; sleb64 body 1L; b_ 0x24; uleb body 1;
@@ -2244,10 +2343,11 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                 int * wty list * wty list * bool *
                 Sa_types.prim_type option)
     (table_size : int) (try_table_form : bool)
+    (thr_tag : int option)
     (sg : func_sig) : Buffer.t =
   let (out1, slots, n_params) =
     emit_func_gen None m sigs index_of const_addr indirect
-      table_size try_table_form sg in
+      table_size try_table_form thr_tag sg in
   locals_before := !locals_before + List.length slots;
   (* cluster 28: coalesce cost is superlinear in slot count
      (list-set liveness/interference); skip it for large
@@ -2479,7 +2579,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     else
       let (out2, _, _) =
         emit_func_gen (Some preassign) m sigs index_of const_addr
-          indirect table_size try_table_form sg in
+          indirect table_size try_table_form thr_tag sg in
       out2
   end
 
@@ -2662,6 +2762,14 @@ L_ENTRY:
 L_ENTRY:
     r = call_indirect arg(arg) : (ptr) -> i64
     return r
+@sa_wasm_thr_run_i64(*entry: ptr, arg: ptr) -> i64:
+L_ENTRY:
+    r = call_indirect entry(arg) : (ptr) -> i64
+    return r
+@sa_wasm_thr_run_void(*entry: ptr, arg: ptr) -> void:
+L_ENTRY:
+    call_indirect entry(arg) : (ptr) -> void
+    return
 @sa_wasm_thr_check(h: i64, kind: i64) -> i64:
 L_ENTRY:
     dummy = eq kind, 999999
@@ -2833,7 +2941,7 @@ L_ENTRY:
 L_GO:
     h = call @sa_wasm_thr_new(1, 32)
     store out_handle+0, h as u64
-    call_indirect entry(arg) : (ptr) -> void
+    call @sa_wasm_thr_run_void(*entry, arg)
     obj = call @sa_wasm_thr_check(h, 1)
     br_null obj -> L_OK, L_DONE
 L_DONE:
@@ -2849,7 +2957,7 @@ L_ENTRY:
 L_GO:
     h = call @sa_wasm_thr_new(1, 32)
     store out_handle+0, h as u64
-    call_indirect entry(arg) : (ptr) -> void
+    call @sa_wasm_thr_run_void(*entry, arg)
     obj = call @sa_wasm_thr_check(h, 1)
     br_null obj -> L_OK, L_DONE
 L_DONE:
@@ -3298,7 +3406,7 @@ L_OK:
 L_ENTRY:
     br_null entry -> L_ZERO, L_CALL
 L_CALL:
-    result = call_indirect entry(arg) : (ptr) -> i64
+    result = call @sa_wasm_thr_run_i64(*entry, arg)
     jmp L_REG
 L_ZERO:
     result = 0
@@ -3313,7 +3421,7 @@ L_ENTRY:
     t = call @sa_wasm_thr_check(0, 0)
     br_null entry -> L_OK, L_CALL
 L_CALL:
-    result = call_indirect entry(arg) : (ptr) -> i64
+    result = call @sa_wasm_thr_run_i64(*entry, arg)
     jmp L_OK
 L_OK:
     return 0
@@ -3436,7 +3544,7 @@ L_TID:
     store st+40, tid as i64
     store st+32, tid as i64
     store st+24, 0 as i64
-    result = call_indirect entry(arg) : (ptr) -> i64
+    result = call @sa_wasm_thr_run_i64(*entry, arg)
     store st+24, saved_tls as i64
     store st+32, saved_tid as i64
     h = call @sa_wasm_thr_new(7, 32)
@@ -5388,8 +5496,8 @@ let inject_thread_runtime (m : module_) : module_ =
   let runtime_src0 =
     if not entry_i32 then thread_runtime_src
     else begin
-      let needle = "result = call_indirect entry(arg) : (ptr) -> i64" in
-      let repl = "result = call_indirect entry(arg) : (ptr) -> i32" in
+      let needle = "result = call @sa_wasm_thr_run_i64(*entry, arg)" in
+      let repl = "result = call @sa_wasm_thr_run_i32(*entry, arg)" in
       let buf = Buffer.create (String.length thread_runtime_src) in
       let n = String.length needle and len = String.length thread_runtime_src in
       let replaced = ref 0 in
@@ -5402,7 +5510,20 @@ let inject_thread_runtime (m : module_) : module_ =
           Buffer.add_char buf thread_runtime_src.[!i]; incr i
         end
       done;
-      Buffer.contents buf
+      let patched = Buffer.contents buf in
+      let anchor = "@sa_wasm_thr_run_void" in
+      let helper =
+        "@sa_wasm_thr_run_i32(*entry: ptr, arg: ptr) -> i64:\n"
+        ^ "L_ENTRY:\n"
+        ^ "    r = call_indirect entry(arg) : (ptr) -> i32\n"
+        ^ "    return r\n" in
+      let rec find i =
+        if i + String.length anchor <= String.length patched
+           && String.sub patched i (String.length anchor) = anchor
+        then i else find (i + 1) in
+      let at = find 0 in
+      String.sub patched 0 at ^ helper
+      ^ String.sub patched at (String.length patched - at)
     end in
   let runtime_src =
     if gc_reserve_cap = 536870912 then runtime_src0
@@ -8576,7 +8697,7 @@ function saDefaultHost(ctx) {
         if (authOverlay.has(pth)) continue;
         const v = String(storage.getItem(k) || "");
         existing.set(fold(pth),
-          { path: pth, dir: v.startsWith("d:") || v.startsWith("d2:") });
+          { path: pth, dir: v.startsWith("d:") || v.startsWith("d2:") || v.startsWith("d3:") });
       }
     }
     for (const [pth, ov] of authOverlay) {
@@ -9298,6 +9419,48 @@ function saDefaultHost(ctx) {
                  Date.UTC(1980, 0, 1) + 86400000))
              : dosDateTime(null));
         const nameBytes = enc.encode(e.name);
+        // Cluster 58: owner extra 0x7875 (Info-ZIP
+        // Unix UID/GID, version 1, variable-length
+        // little-endian ids; a null side is omitted
+        // only when both are null -- one-sided owner
+        // writes the other as 0 and import keeps
+        // one-sided via the sa extra below) plus sa
+        // extra 0x7361: hardlink target entry name
+        // and/or one-sided owner mask.  Entry bytes
+        // stay complete, so foreign unzip still gets
+        // plain files (identity is sa-roundtrip only).
+        const extraParts = [];
+        const uid = validOwnerId(e.uid);
+        const gid = validOwnerId(e.gid);
+        if (uid !== null || gid !== null) {
+          const idBytes = (v) => {
+            const out = [];
+            let x = v >>> 0;
+            do { out.push(x & 0xff); x >>>= 8; }
+            while (x);
+            return out;
+          };
+          const ub = idBytes(uid ?? 0);
+          const gb = idBytes(gid ?? 0);
+          extraParts.push(new Uint8Array(
+            [0x75, 0x78, 3 + ub.length + gb.length,
+             0, 1, ub.length, ...ub, gb.length, ...gb]));
+        }
+        const saParts = [];
+        if (e.hardlinkTo)
+          saParts.push("h:" + e.hardlinkTo);
+        if ((uid === null) !== (gid === null))
+          saParts.push("o:" + (uid !== null ? "u" : "g"));
+        if (saParts.length) {
+          const body = enc.encode(saParts.join("\n"));
+          const hdr = new Uint8Array(4);
+          hdr[0] = 0x61; hdr[1] = 0x73;
+          hdr[2] = body.length & 0xff;
+          hdr[3] = body.length >> 8;
+          extraParts.push(hdr, body);
+        }
+        let extraLen = 0;
+        for (const x of extraParts) extraLen += x.length;
         const crc = e.dir ? 0 : crc32(e.bytes);
         const size = e.dir ? 0 : e.bytes.length;
         const method = e.dir ? 0 : (e.method || 0);
@@ -9314,9 +9477,9 @@ function saDefaultHost(ctx) {
         local.setUint32(18, compSize, true);
         local.setUint32(22, size, true);
         local.setUint16(26, nameBytes.length, true);
-        local.setUint16(28, 0, true);
+        local.setUint16(28, extraLen, true);
         chunks.push(new Uint8Array(local.buffer),
-          nameBytes);
+          nameBytes, ...extraParts);
         if (!e.dir && compSize)
           chunks.push(comp || e.bytes);
         const cen = new DataView(new ArrayBuffer(46));
@@ -9331,6 +9494,7 @@ function saDefaultHost(ctx) {
         cen.setUint32(20, compSize, true);
         cen.setUint32(24, size, true);
         cen.setUint16(28, nameBytes.length, true);
+        cen.setUint16(30, extraLen, true);
         cen.setUint32(38,
           (((e.dir ? 0o040000
               : e.symlink ? 0o120000 : 0o100000)
@@ -9340,8 +9504,9 @@ function saDefaultHost(ctx) {
           | (e.dir ? 0x10 : 0), true);
         cen.setUint32(42, offset, true);
         central.push(new Uint8Array(cen.buffer),
-          nameBytes);
-        offset += 30 + nameBytes.length + compSize;
+          nameBytes, ...extraParts);
+        offset += 30 + nameBytes.length + extraLen
+          + compSize;
       }
       let centralSize = 0;
       for (const c of central) centralSize += c.length;
@@ -9438,6 +9603,56 @@ function saDefaultHost(ctx) {
         if (nameBytes.length !== nameLen)
           bad("truncated entry name");
         const name = dec.decode(nameBytes);
+        // Cluster 58: parse owner/hardlink extras
+        // from the central directory; malformed
+        // extra blocks refuse the whole archive.
+        let uid = null, gid = null, hardlinkTo = null;
+        let ownerMask = null;
+        {
+          let xp = at + 46 + nameLen;
+          const xEnd = xp + extraLen;
+          if (xEnd > eocd) bad("truncated extra "
+            + "field at " + name);
+          while (xp < xEnd) {
+            if (xp + 4 > xEnd) bad("corrupt extra "
+              + "field at " + name);
+            const tag = view.getUint16(xp, true);
+            const len = view.getUint16(xp + 2, true);
+            if (xp + 4 + len > xEnd) bad("corrupt "
+              + "extra field at " + name);
+            const body = bytes.subarray(xp + 4,
+              xp + 4 + len);
+            if (tag === 0x7875 && len >= 3
+                && body[0] === 1) {
+              let q = 1;
+              const readId = () => {
+                if (q >= len) return null;
+                const n = body[q++];
+                if (n > 4 || q + n > len) return null;
+                let v = 0;
+                for (let i = n - 1; i >= 0; i--)
+                  v = v * 256 + body[q + i];
+                q += n;
+                return v;
+              };
+              uid = readId(); gid = readId();
+              if (uid === null || gid === null)
+                bad("corrupt uid/gid extra at " + name);
+            } else if (tag === 0x7361) {
+              for (const line of dec.decode(body)
+                  .split("\n")) {
+                if (line.startsWith("h:"))
+                  hardlinkTo = line.slice(2);
+                else if (line === "o:u"
+                    || line === "o:g")
+                  ownerMask = line.slice(2);
+              }
+            }
+            xp += 4 + len;
+          }
+          if (ownerMask === "u") gid = null;
+          if (ownerMask === "g") uid = null;
+        }
         const unixMode = extAttrs >>> 16;
         const fileType = unixMode & 0o170000;
         const isDir = name.endsWith("/");
@@ -9468,6 +9683,7 @@ function saDefaultHost(ctx) {
           // half zero) carries none -> null, not 0.
           mode: unixMode === 0 ? null
             : validMode(unixMode & 0o7777),
+          uid, gid, hardlinkTo,
           comp: bytes.subarray(dataOff,
             dataOff + compSize) });
         at += 46 + nameLen + extraLen + commentLen;
@@ -9572,9 +9788,10 @@ function saDefaultHost(ctx) {
         const k = storage.key(i);
         if (!k || !k.startsWith(fsPrefix)) continue;
         const p = k.slice(fsPrefix.length);
+        if (p.startsWith("\0inode|")) continue;
         if (authOverlay.has(p)) continue;
         const v = String(storage.getItem(k) || "");
-        live.set(p, v.startsWith("d:") || v.startsWith("d2:"));
+        live.set(p, v.startsWith("d:") || v.startsWith("d2:") || v.startsWith("d3:"));
         if (v.startsWith("l:") || v.startsWith("l2:"))
           symlinkPaths.add(p);
       }
@@ -9595,10 +9812,12 @@ function saDefaultHost(ctx) {
           : "";
         return p.slice(parent.length);
       }
+      if (root === "") return p;
       return p === root ? "" : p.slice(root.length + 1);
     };
     const dirs = new Set();
     const dirModes = new Map();
+    const dirOwners = new Map();
     const files = [];
     let totalBytes = 0;
     const noteDirs = (name) => {
@@ -9613,7 +9832,9 @@ function saDefaultHost(ctx) {
       files.push({ name: entryName(root),
         bytes: got.bytes, symlink: !!got.symlink,
         lastModified: got.lastModified ?? null,
-        mode: got.mode ?? null });
+        mode: got.mode ?? null,
+        uid: got.uid ?? null, gid: got.gid ?? null,
+        inode: got.inode ?? null });
       totalBytes = got.bytes.length;
     } else {
       for (const [p, isDir] of live) {
@@ -9625,6 +9846,10 @@ function saDefaultHost(ctx) {
           const dg = vfsGet(p);
           if (dg && validMode(dg.mode) !== null)
             dirModes.set(name, dg.mode);
+          if (dg && (dg.uid != null || dg.gid != null))
+            dirOwners.set(name,
+              { uid: dg.uid ?? null,
+                gid: dg.gid ?? null });
         }
         else {
           const got = symlinkPaths.has(p)
@@ -9633,7 +9858,10 @@ function saDefaultHost(ctx) {
           files.push({ name, bytes: got.bytes,
             symlink: !!got.symlink,
             lastModified: got.lastModified ?? null,
-            mode: got.mode ?? null });
+            mode: got.mode ?? null,
+            uid: got.uid ?? null,
+            gid: got.gid ?? null,
+            inode: got.inode ?? null });
           totalBytes += got.bytes.length;
           noteDirs(name);
         }
@@ -9642,6 +9870,11 @@ function saDefaultHost(ctx) {
         dirs.add(entryName(root));
         if (validMode(rootEntry.mode) !== null)
           dirModes.set(entryName(root), rootEntry.mode);
+        if (rootEntry.uid != null
+            || rootEntry.gid != null)
+          dirOwners.set(entryName(root),
+            { uid: rootEntry.uid ?? null,
+              gid: rootEntry.gid ?? null });
       }
     }
     if (files.length > maxFiles)
@@ -9660,8 +9893,19 @@ function saDefaultHost(ctx) {
     const entries = [];
     for (const d of Array.from(dirs).sort())
       entries.push({ name: d + "/", dir: true,
-        mode: dirModes.get(d) ?? null });
+        mode: dirModes.get(d) ?? null,
+        uid: (dirOwners.get(d) || {}).uid ?? null,
+        gid: (dirOwners.get(d) || {}).gid ?? null });
     files.sort((a, b) => a.name < b.name ? -1 : 1);
+    // Cluster 58: first entry per inode is the
+    // canonical copy; later links carry hardlinkTo.
+    const inodeFirst = new Map();
+    for (const f of files) {
+      if (!f.inode || f.symlink) continue;
+      if (inodeFirst.has(f.inode))
+        f.hardlinkTo = inodeFirst.get(f.inode);
+      else inodeFirst.set(f.inode, f.name);
+    }
     for (const f of files) {
       if (/[\\\u0000-\u001f\u007f]/.test(f.name))
         throw new Error("sa-wasm: fsExportZip name "
@@ -9670,7 +9914,9 @@ function saDefaultHost(ctx) {
       entries.push({ name: f.name, dir: false,
         symlink: !!f.symlink,
         bytes: f.bytes, lastModified: f.lastModified,
-        mode: f.mode ?? null });
+        mode: f.mode ?? null,
+        uid: f.uid ?? null, gid: f.gid ?? null,
+        hardlinkTo: f.hardlinkTo ?? null });
     }
     for (const d of dirs)
       if (/[\\\u0000-\u001f\u007f]/.test(d))
@@ -9690,6 +9936,14 @@ function saDefaultHost(ctx) {
           .filter((f) => f.mode !== null
             && f.mode !== undefined)
           .map((f) => [f.name, f.mode])),
+        owners: Object.fromEntries(entries
+          .filter((e) => e.uid !== null
+            || e.gid !== null)
+          .map((e) => [e.name.replace(/\/$/, ""),
+            { uid: e.uid, gid: e.gid }])),
+        hardlinks: Object.fromEntries(files
+          .filter((f) => f.hardlinkTo)
+          .map((f) => [f.name, f.hardlinkTo])),
         directories: Array.from(dirs).sort(),
         totalBytes, compressedFiles };
       if (typeof Blob !== "undefined")
@@ -9811,6 +10065,7 @@ function saDefaultHost(ctx) {
         if (!dirName) continue;
         fakeEntries.push({ isFile: false,
           isDirectory: true, mode: e.mode,
+          uid: e.uid, gid: e.gid,
           name: dirName.split("/").pop(),
           fullPath: "/" + dirName,
           createReader: () => ({
@@ -9848,13 +10103,83 @@ function saDefaultHost(ctx) {
           symlinkTarget: e.symlink
             ? new TextDecoder().decode(data) : null,
           size: data.length, mode: e.mode,
+          uid: e.uid, gid: e.gid,
           lastModified: e.lastModified,
           arrayBuffer: async () =>
             data.slice().buffer }) });
     }
+    // Cluster 58: hardlink extra must name another
+    // file entry in this archive with identical
+    // bytes; a dangling/mismatched target refuses
+    // the whole archive before import.
+    const byName = new Map(entries
+      .filter((e) => !e.dir)
+      .map((e) => [e.name.replace(/\\/g, "/"), e]));
+    const linkEntries = entries.filter(
+      (e) => e.hardlinkTo);
+    for (const e of linkEntries) {
+      const t = byName.get(e.hardlinkTo);
+      if (!t || t === e || t.symlink || e.symlink
+          || t.size !== e.size || t.crc !== e.crc)
+        throw new Error("sa-wasm: fsImportZip entry "
+          + e.name + " hardlink target "
+          + e.hardlinkTo + " is not an identical "
+          + "file entry in this archive; nothing "
+          + "imported");
+    }
     const res = await ctx.fsImportFiles(fakeEntries,
       options);
-    return { ...res, zipEntries: entries.length };
+    // Relink imported copies into shared inodes on
+    // the simulated layer; authorized/OPFS roots
+    // cannot create hardlinks, so copies stay and
+    // are reported as hardlinkCopies, not hidden.
+    // Cluster 58: apply archived owners (dirs too;
+    // fsImportFiles carries file owners, directory
+    // owners land here) unless preserveOwner:false.
+    if (options.preserveOwner !== false) {
+      const into0 = options.into
+        ? String(options.into).replace(/\/+$/, "")
+          + "/" : "";
+      for (const e of entries) {
+        if (e.uid === null && e.gid === null) continue;
+        const pth = into0 + e.name.replace(/\\/g, "/")
+          .replace(/\/+$/, "");
+        try { ctx.fsChown(pth, e.uid, e.gid); }
+        catch (_) {}
+      }
+    }
+    const into = options.into
+      ? String(options.into).replace(/\/+$/, "")
+        + "/" : "";
+    const hardlinks = [];
+    const hardlinkCopies = [];
+    for (const e of linkEntries) {
+      const dst = into + e.name.replace(/\\/g, "/");
+      const src = into + e.hardlinkTo;
+      try {
+        ctx.fsRemove(dst);
+        ctx.fsLink(src, dst);
+        hardlinks.push(dst);
+      } catch (err) {
+        // Restore the plain copy if relink failed
+        // after removal (best effort, then report).
+        try {
+          const back = ctx.fsExportFile(src);
+          await ctx.fsImportFiles([{
+            name: dst.split("/").pop(),
+            webkitRelativePath: dst,
+            size: back.bytes.length,
+            mode: e.mode, uid: e.uid, gid: e.gid,
+            lastModified: e.lastModified,
+            arrayBuffer: async () =>
+              back.bytes.slice().buffer }],
+            { overwrite: true });
+        } catch (_) {}
+        hardlinkCopies.push(dst);
+      }
+    }
+    return { ...res, zipEntries: entries.length,
+      hardlinks, hardlinkCopies };
   };
   // authorized fs (cluster 26, hardened cluster 27):
   // real-use face.  Testing and the default face are the
@@ -14178,21 +14503,30 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
   (* try_table form: sa_exn_tag type (i64,i64,i64)->() must
      exist before the type section is written; bodies throw
      tag index 0. *)
+  let find_type key =
+    let rec find i = function
+      | [] -> types := !types @ [ key ];
+          List.length !types - 1
+      | k :: _ when k = key -> i
+      | _ :: rest -> find (i + 1) rest
+    in find 0 !types in
   let tag_type_idx =
     if not try_table_form then -1
-    else begin
-      let key = ([ I64; I64; I64 ], []) in
-      let rec find i = function
-        | [] -> types := !types @ [ key ]; List.length !types - 1
-        | k :: _ when k = key -> i
-        | _ :: rest -> find (i + 1) rest
-      in find 0 !types
-    end
-  in
+    else find_type ([ I64; I64; I64 ], []) in
+  (* Cluster 58: internal thr-exit tag (i64)->() only
+     when the thread runtime is in the module, so
+     plain modules keep no exn requirement. *)
+  let has_thr = List.exists
+      (fun sg -> sg.fname = "sa_thr_exit") defined in
+  let thr_tag_type_idx =
+    if has_thr then find_type ([ I64 ], []) else -1 in
+  let thr_tag =
+    if not has_thr then None
+    else Some (if try_table_form then 1 else 0) in
   let bodies =
     List.map
       (emit_func m sigs index_of const_addr indirect table_size
-         try_table_form)
+         try_table_form thr_tag)
       defined in
   let out = Buffer.create 1024 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
@@ -14228,11 +14562,18 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
       uleb buf (max 1 ((heap_start + 65535) / 65536));
       uleb buf 16384 (* memory maximum: 16384 pages = 1 GiB *));
   section out 5 sec;
-  if try_table_form then begin
+  if try_table_form || has_thr then begin
     (* tag section (13) sits between memory and global *)
     let sec = Buffer.create 8 in
-    uleb sec 1;
-    Buffer.add_char sec '\x00'; uleb sec tag_type_idx;
+    uleb sec ((if try_table_form then 1 else 0)
+              + (if has_thr then 1 else 0));
+    if try_table_form then begin
+      Buffer.add_char sec '\x00'; uleb sec tag_type_idx
+    end;
+    if has_thr then begin
+      Buffer.add_char sec '\x00';
+      uleb sec thr_tag_type_idx
+    end;
     section out 13 sec
   end;
   (* globals: 0 heap ptr i32, 1 exn_flag i32, 2 exn_code i64,

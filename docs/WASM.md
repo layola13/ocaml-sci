@@ -968,6 +968,38 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   wt57 显式覆盖：delete+create 同路径合并 modify、
   create+delete 抵消无事件（pending 归零），
   `coalesced` 两格各计 1。
+- **ZIP owner/hardlink + float/fd/thr_exit（cluster 58）**：
+  ZIP 导出盖 owner extra `0x7875`（Info-ZIP Unix
+  UID/GID v1，含目录；单侧 owner 以 sa extra
+  `0x7361` 的 `o:u|o:g` 掩码保真）与硬链接身份
+  （首 link 为正本，后续条目 sa extra `h:<条目名>`；
+  条目字节仍完整，外部 unzip 得普通文件，身份仅
+  sa 往返保真）；导入校验硬链接目标为同包同字节
+  文件条目（悬空/异字节整包拒零导入），模拟层
+  relink 共享 inode（`hardlinks` 回报），授权/OPFS
+  根不能建硬链接则保留副本并回 `hardlinkCopies`
+  不隐藏；`{preserveOwner:false}` 关 owner 应用。
+  根路径导出名与 inode 本体条目两真洞同簇修。
+  float 四形（komodo）：bitcast imm→f32 低 32 位、
+  Imm@F64 为数值（return/store 7 as f64 = 7.0，
+  bitcast 才走位模式）、窄 store 浮点/整数位模式
+  互转（f32/f64 store 收整数位模式、窄整数 store
+  收浮点低位）。fd 面（BEAR 裁定②）：fd_open/
+  fd_read/fd_close 按 capability import（cap_fs，
+  未授权 LinkError 响亮失败），授权后 host 等价
+  （/dev/null 读 0），与 interp 桩 3 的 DIFF 不排除、
+  差分如实计。差分口径（BEAR）：interp-timeout
+  单列 verdict 不进 match_count，seeded-302 为
+  弱对照子计数（`seeded-302-weak`/
+  `weak_match_count`），口径读数 1926 match
+  （含 2 弱）+2 interp-timeout+2 DIFF+6 build-fail。
+  sa_thr_exit 边界：内部 tag（i64 result，仅线程
+  运行时入模块时 emit，普通模块无 exn 要求）+
+  create/spawn（sa_thr_create/pthread_spawn(_detached)/
+  sa_task_spawn(_supervised)）经 run helper
+  try_table 只接内部 tag；正常 finish、深栈 exit、
+  嵌套 create、join result 皆探针覆盖，panic
+  穿透（默认 trap / try_table 形 sa_exn_tag 不被接）。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

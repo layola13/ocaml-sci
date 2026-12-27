@@ -22,13 +22,20 @@ Verdicts:
 
 Special cases, disclosed not hidden:
   - 302_http_server demos get a seeded httpServerRequests
-    queue and must print "ok" rc 0 (interp has no socket).
-  - interp-timeout programs count match iff wasm rc == 0.
+    queue and must print "ok" rc 0 (interp has no socket);
+    these are weak matches, subcounted seeded-302-weak
+    inside match_detail / weak_match_count, never
+    presented as exact differential evidence.
+  - interp-timeout programs are their own verdict
+    (interp-timeout), never in match_count: no interp
+    baseline exists to match against (BEAR, cluster 58).
+    wasm rc is recorded in the row.
 
 History: cluster 11 first ran this shape (1708/1708
 print-only comparable); cluster 15/19 widened to the
 full corpus via the glue default host (1936 programs,
-1930 build-ok, 1928 match / 2 known DIFF = the two
+1930 build-ok, 1926 match (incl. 2 seeded-302-weak)
++ 2 interp-timeout / 2 known DIFF = the two
 181_file_descriptor_raii copies, interp fd_read stub
 returns 3 vs real /dev/null 0).  This tool is that
 harness, generalized out of the evidence directory so
@@ -50,8 +57,9 @@ name cannot collide.  run_batch enforces a per-item
 timeout (--item-timeout): each program runs in its
 own Node process, killed and counted wasm-timeout
 instead of stalling a whole chunk.  match and
-both-trap are counted separately (exact match /
-seeded-302 / interp-timeout subcounts too), never
+both-trap are counted separately (exact /
+seeded-302-weak subcounts; interp-timeout is its
+own verdict outside match_count), never
 merged into one headline.  sa_print_bytes output is
 accumulated as bytes and decoded once at the end, so
 a multi-byte UTF-8 sequence split across print calls
@@ -281,7 +289,7 @@ def main():
         elif "302_http_server" in r["file"]:
             verdict = ("match" if w.get("stdout") == "ok\n"
                        and w.get("rc") == 0 else "DIFF")
-            detail = "seeded-302"
+            detail = "seeded-302-weak"
         elif "trap" in w:
             verdict = ("both-trap" if r.get("interp_rc")
                        not in (0, "timeout", None)
@@ -289,8 +297,8 @@ def main():
         elif "link_error" in w:
             verdict = "link-fail"
         elif r.get("interp_rc") == "timeout":
-            verdict = "match" if w.get("rc") == 0 else "DIFF"
-            detail = "interp-timeout"
+            verdict = "interp-timeout"
+            detail = "wasm-rc-" + str(w.get("rc"))
         elif (r.get("interp_out") == w.get("stdout")
               and r.get("interp_rc") == w.get("rc")):
             verdict = "match"
@@ -325,6 +333,10 @@ def main():
         "match_count": counts.get("match", 0),
         "both_trap_count": counts.get("both-trap", 0),
         "match_detail": dict(details),
+        "weak_match_count": details.get(
+            "seeded-302-weak", 0),
+        "interp_timeout_count": counts.get(
+            "interp-timeout", 0),
         "wasm_bytes_total": sum(x["wasm_bytes"] for x in rows),
         "glue_bytes_total": sum(x["glue_bytes"] for x in rows),
         "diff_files": [x["file"] for x in rows
@@ -343,7 +355,9 @@ def main():
     print("wasm_bytes_total", summary["wasm_bytes_total"],
           "glue_bytes_total", summary["glue_bytes_total"])
     for x in rows:
-        if x["verdict"] not in ("match", "both-trap", "build-fail"):
+        if x["verdict"] not in ("match", "both-trap",
+                                "build-fail",
+                                "interp-timeout"):
             print(x["verdict"], x["file"], x["wasm"],
                   "interp", x["interp_rc"],
                   repr(x["interp_out"])[:80])
