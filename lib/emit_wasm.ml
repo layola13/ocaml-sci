@@ -6503,7 +6503,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsOpfsLoad"; "fsOpfsFlush"; "fsStorageEstimate";
         "fsInstallAutoFlush"; "fsCheckExternal";
         "fsReloadExternal"; "fsInstallCrossTab";
-        "fsImportFiles"; "fsExportFile";
+        "fsImportFiles"; "fsExportFile"; "fsStat"; "fsChmod";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6560,6 +6560,8 @@ let glue_filter_default_host (extern_names : string list)
                  || starts "    fsOverlayFiles" line
                 || starts "    fsImportFiles" line
                 || starts "    fsExportFile" line
+                || starts "    fsStat" line
+                || starts "    fsChmod" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -6654,7 +6656,7 @@ let glue_filter_default_host (extern_names : string list)
          "          normPath, authOverlay, authHandles, authBase,";
          "          authBaseDirs, authResurrected, authEmptyAdopted,";
          "          authRoots, underAuthRoot, storage, fsPrefix,";
-         "          vfsSet, vfsGet, isAuthPath, validMtime });";
+         "          vfsSet, vfsGet, isAuthPath, validMtime, validMode });";
          "      } catch (e) {";
          "        for (const n of faces)";
          "          if (ctx[n] !== prev[n]) ctx[n] = prev[n];";
@@ -6724,7 +6726,7 @@ let glue_filter_default_host (extern_names : string list)
         ^ "    authResurrected, authEmptyAdopted,\n"
         ^ "    underAuthRoot,\n"
         ^ "    storage, fsPrefix, vfsSet, vfsGet, isAuthPath,\n"
-        ^ "    validMtime } = env;\n"
+        ^ "    validMtime, validMode } = env;\n"
         ^ "  let authDirHandle = null;\n"
         ^ String.concat "\n" (List.rev !chunk_lines)
         ^ "\n  return ctx;\n}\n" in
@@ -7102,7 +7104,11 @@ function saDefaultHost(ctx) {
   // mode).  Keys are prefix-isolated per fsRoot, values are
   // "f:"+base64 (file, cluster 25) or, when an mtime is
   // known (cluster 52), "f:"+mtimeMs+":"+base64; "d:"
-  // (dir).  Old values parse with lastModified null.
+  // (dir).  When a unix mode is known (cluster 53) the
+  // value is "f2:"+mtimeMsOrEmpty+":"+modeOctal+":"
+  // +base64 (dir: "d2:"+modeOctal) -- a distinct prefix
+  // so old values never misparse.  Old values parse
+  // with lastModified/mode null.
   // Quota overflow returns
   // error 6 with hostError() set and the old value untouched
   // (setItem is atomic); nothing is silently truncated.
@@ -7126,19 +7132,43 @@ function saDefaultHost(ctx) {
   const validMtime = (v) =>
     (typeof v === "number" && Number.isFinite(v)
       && v >= 0) ? Math.floor(v) : null;
+  // Unix permission bits (cluster 53): 0..0o7777
+  // (rwx + setuid/setgid/sticky).  Anything else is
+  // not a mode -- ignored on import, loud in fsChmod.
+  const validMode = (v) =>
+    (Number.isInteger(v) && v >= 0 && v <= 0o7777)
+      ? v : null;
   const parseStored = (v) => {
+    if (v.startsWith("d2:"))
+      return { dir: true, bytes: new Uint8Array(0),
+        lastModified: null,
+        mode: validMode(parseInt(v.slice(3), 8)) };
     if (v.startsWith("d:"))
       return { dir: true, bytes: new Uint8Array(0),
-        lastModified: null };
+        lastModified: null, mode: null };
+    if (v.startsWith("f2:")) {
+      const rest = v.slice(3);
+      const c1 = rest.indexOf(":");
+      const c2 = c1 < 0 ? -1 : rest.indexOf(":", c1 + 1);
+      if (c2 < 0) return null;
+      const mt = rest.slice(0, c1);
+      return { dir: false,
+        bytes: b64dec(rest.slice(c2 + 1)),
+        lastModified: /^\d+$/.test(mt) ? Number(mt)
+          : null,
+        mode: validMode(
+          parseInt(rest.slice(c1 + 1, c2), 8)) };
+    }
     if (!v.startsWith("f:")) return null;
     const rest = v.slice(2);
     const colon = rest.indexOf(":");
     if (colon > 0 && /^\d+$/.test(rest.slice(0, colon)))
       return { dir: false,
         bytes: b64dec(rest.slice(colon + 1)),
-        lastModified: Number(rest.slice(0, colon)) };
+        lastModified: Number(rest.slice(0, colon)),
+        mode: null };
     return { dir: false, bytes: b64dec(rest),
-      lastModified: null };
+      lastModified: null, mode: null };
   };
   // Lexical normalization confined to the virtual root: ".."
   // above the root is an escape (null), "" is the root dir.
@@ -7194,23 +7224,33 @@ function saDefaultHost(ctx) {
   const isAuthPath = (norm) => authOverlay.has(norm)
     || authHandles.has(norm) || underAuthRoot(norm);
   const vfsGet = (norm) => {
-    if (norm === "") return { dir: true, bytes: new Uint8Array(0) };
+    if (norm === "") return { dir: true,
+      bytes: new Uint8Array(0), lastModified: null,
+      mode: null };
     const ov = authOverlay.get(norm);
     if (ov) return ov.deleted ? null
       : { dir: ov.dir, bytes: ov.bytes.slice(),
-          lastModified: ov.lastModified ?? null };
+          lastModified: ov.lastModified ?? null,
+          mode: ov.mode ?? null };
     if (!storage) return undefined;
     const v = storage.getItem(fsPrefix + norm);
     if (v === null || v === undefined) return null;
     return parseStored(v);
   };
-  const vfsSet = (norm, bytes, isDir, mtime) => {
+  const vfsSet = (norm, bytes, isDir, mtime, mode) => {
     // Cluster 52: mtime undefined = a fresh write (now);
     // an explicit number preserves it (import); null
     // stores none.  Dirs carry none.
+    // Cluster 53: mode undefined = keep the existing
+    // entry's mode (fresh writes / rename do not strip
+    // permissions); an explicit number sets it, null
+    // clears it.
     const lastModified = isDir ? null
       : mtime === undefined ? Date.now()
       : validMtime(mtime);
+    const keepMode = mode === undefined
+      ? ((vfsGet(norm) || {}).mode ?? null)
+      : validMode(mode);
     if (isAuthPath(norm)) {
       const prev = authOverlay.get(norm);
       if (prev && prev.deleted
@@ -7219,7 +7259,8 @@ function saDefaultHost(ctx) {
         authResurrected.add(norm);
       authOverlay.set(norm,
         { dir: !!isDir, bytes: bytes.slice(),
-          deleted: false, lastModified });
+          deleted: false, lastModified,
+          mode: keepMode });
       if (storage) storage.removeItem(fsPrefix + norm);
       return 0;
     }
@@ -7229,7 +7270,12 @@ function saDefaultHost(ctx) {
       return 4;
     }
     const key = fsPrefix + norm;
-    const val = isDir ? "d:"
+    const val = isDir
+      ? (keepMode === null ? "d:"
+         : "d2:" + keepMode.toString(8))
+      : keepMode !== null
+        ? "f2:" + (lastModified ?? "") + ":"
+          + keepMode.toString(8) + ":" + b64enc(bytes)
       : lastModified === null ? "f:" + b64enc(bytes)
       : "f:" + lastModified + ":" + b64enc(bytes);
     if (opts.fsQuotaBytes) {
@@ -7268,14 +7314,16 @@ function saDefaultHost(ctx) {
         if (!parsed) continue;
         out.push({ path, dir: parsed.dir,
           size: parsed.dir ? 0 : parsed.bytes.length,
-          lastModified: parsed.lastModified });
+          lastModified: parsed.lastModified,
+          mode: parsed.mode ?? null });
       }
     }
     for (const [path, ov] of authOverlay) {
       if (ov.deleted) continue;
       out.push({ path, dir: ov.dir,
         size: ov.dir ? 0 : ov.bytes.length,
-        lastModified: ov.lastModified ?? null });
+        lastModified: ov.lastModified ?? null,
+        mode: ov.mode ?? null });
     }
     return out.sort((a, b) => a.path < b.path ? -1 : 1);
   };
@@ -7301,9 +7349,23 @@ function saDefaultHost(ctx) {
     for (const [p, content] of Object.entries(opts.webFsFiles)) {
       const norm = normPath(p);
       if (norm && vfsGet(norm) === null) {
-        const bytes = typeof content === "string"
-          ? new TextEncoder().encode(content) : new Uint8Array(content);
-        vfsSet(norm, bytes, false);
+        // Cluster 53: seed values may be {bytes|text,
+        // mode, lastModified} to plant an executable /
+        // stamped file; plain string/bytes unchanged.
+        const obj = content && typeof content === "object"
+          && !(content instanceof Uint8Array)
+          && !(content instanceof ArrayBuffer)
+          && (content.bytes !== undefined
+              || content.text !== undefined);
+        const raw = obj
+          ? (content.text !== undefined ? content.text
+             : content.bytes) : content;
+        const bytes = typeof raw === "string"
+          ? new TextEncoder().encode(raw)
+          : new Uint8Array(raw);
+        vfsSet(norm, bytes, false,
+          obj ? content.lastModified : undefined,
+          obj ? content.mode : undefined);
       }
     }
   }
@@ -7375,6 +7437,59 @@ function saDefaultHost(ctx) {
     }
     return out;
   };
+  // Stat/chmod (cluster 53): mode is metadata the web
+  // faces can carry (simulated FS + overlay + ZIP
+  // external attrs); File System Access / OPFS have no
+  // chmod, so on an authorized path fsChmod records the
+  // mode in the overlay only and says so
+  // (flushApplies:false) instead of pretending the real
+  // file changed.  fsStat is the read face.
+  ctx.fsStat = (path) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsStat() needs web mode "
+        + "(browser localStorage or {webHost:true})");
+    const norm0 = normPath(path ?? "");
+    if (norm0 === null)
+      throw new Error("sa-wasm: fsStat path escapes "
+        + "root: " + path);
+    const norm = norm0.normalize("NFC");
+    const got = vfsGet(norm);
+    if (!got) return null;
+    return { path: norm, dir: !!got.dir,
+      size: got.dir ? 0 : got.bytes.length,
+      lastModified: got.lastModified ?? null,
+      mode: got.mode ?? null,
+      executable: got.mode !== null
+        && got.mode !== undefined
+        && (got.mode & 0o111) !== 0 };
+  };
+  ctx.fsChmod = (path, mode) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsChmod() needs web mode "
+        + "(browser localStorage or {webHost:true})");
+    if (mode !== null && validMode(mode) === null)
+      throw new Error("sa-wasm: fsChmod mode must be an "
+        + "integer 0..0o7777 or null, got " + mode);
+    const norm0 = normPath(path ?? "");
+    if (!norm0)
+      throw new Error("sa-wasm: fsChmod path escapes "
+        + "root / is the root: " + path);
+    const norm = norm0.normalize("NFC");
+    const got = vfsGet(norm);
+    if (!got)
+      throw new Error("sa-wasm: fsChmod no such path: "
+        + norm);
+    const rc = vfsSet(norm, got.bytes, got.dir,
+      got.lastModified ?? null, mode);
+    if (rc !== 0)
+      throw new Error("sa-wasm: fsChmod write failed "
+        + "(code " + rc + ") at " + norm + ": "
+        + (ctx.lastError || "quota"));
+    const auth = isAuthPath(norm);
+    return { path: norm, dir: !!got.dir, mode,
+      appliedTo: auth ? "overlay" : "simulated",
+      flushApplies: !auth };
+  };
   // Import/export (cluster 45): the picker is not the
   // only real-use entry.  Drag-drop / <input type=file>
   // hand the page File objects the user chose; importing
@@ -7421,6 +7536,7 @@ function saDefaultHost(ctx) {
     // structure); without entries the FileList /
     // getAsFile faces are unchanged.
     const entryDirs = [];
+    const entryDirModes = new Map();
     let entryCount = 0;
     const walkEntry = async (entry, out) => {
       if (!entry || (!entry.isFile && !entry.isDirectory))
@@ -7451,10 +7567,17 @@ function saDefaultHost(ctx) {
         out.push({ name: entry.name || f.name,
           webkitRelativePath: full, size: f.size,
           lastModified: f.lastModified,
+          mode: f.mode ?? entry.mode,
           arrayBuffer: () => f.arrayBuffer() });
         return;
       }
-      if (full) entryDirs.push(full);
+      if (full) {
+        entryDirs.push(full);
+        // Cluster 53: first-seen dir mode wins on merge.
+        if (!entryDirModes.has(full)
+            && validMode(entry.mode) !== null)
+          entryDirModes.set(full, entry.mode);
+      }
       const reader = entry.createReader();
       for (;;) {
         const batchEntries = await new Promise(
@@ -7589,7 +7712,7 @@ function saDefaultHost(ctx) {
         if (authOverlay.has(pth)) continue;
         const v = String(storage.getItem(k) || "");
         existing.set(fold(pth),
-          { path: pth, dir: v.startsWith("d:") });
+          { path: pth, dir: v.startsWith("d:") || v.startsWith("d2:") });
       }
     }
     for (const [pth, ov] of authOverlay) {
@@ -7618,6 +7741,7 @@ function saDefaultHost(ctx) {
       }
     }
     const batchDirFolds = new Set();
+    const dirModeByCanon = new Map();
     const directories = [];
     mergedDirectories = [];
     const seenEntryDirs = new Set();
@@ -7638,6 +7762,11 @@ function saDefaultHost(ctx) {
           + "directory " + dnRaw + " is a file; "
           + "nothing imported");
       const dn = canonDir(dnRaw);
+      if (!dirModeByCanon.has(dn)) {
+        const dm = entryDirModes.get(dSlash);
+        if (validMode(dm) !== null)
+          dirModeByCanon.set(dn, dm);
+      }
       if (seenEntryDirs.has(fold(dn))
           && !mergedDirectories.includes(dn))
         mergedDirectories.push(dn);
@@ -7827,6 +7956,8 @@ function saDefaultHost(ctx) {
     const skipped = [];
     const mtimes = {};
     const mtimeUpdated = [];
+    const modes = {};
+    const modeUpdated = [];
     const createdDirs = [];
     let readTotal = 0;
     const fail = (b, idx, msg) => {
@@ -7849,6 +7980,19 @@ function saDefaultHost(ctx) {
           vfsSet(parent, new Uint8Array(0), true);
           createdDirs.push(parent);
         }
+      }
+      // Cluster 53: preserved directory mode (zip
+      // external attrs); {preserveMode:false} skips.
+      const dm = options.preserveMode === false
+        ? null : validMode(dirModeByCanon.get(dn));
+      const curDir = vfsGet(dn);
+      if (dm !== null && curDir && curDir.dir
+          && curDir.mode !== dm
+          && vfsSet(dn, new Uint8Array(0), true,
+               null, dm) === 0) {
+        modes[dn] = dm;
+        if (!createdDirs.includes(dn))
+          modeUpdated.push(dn);
       }
     }
     for (let idx = 0; idx < batch.length; idx++) {
@@ -7880,16 +8024,31 @@ function saDefaultHost(ctx) {
           && b.curBytes.every((v, i) => v === bytes[i]);
         if (same) {
           skipped.push(b.norm);
-          // Cluster 52: identical bytes, newer source
-          // mtime -- converge metadata too on resume.
+          // Cluster 52/53: identical bytes, differing
+          // source mtime/mode -- converge metadata too
+          // on resume, in one write preserving the
+          // other field.
           const want = options.preserveMtime === false
             ? null : validMtime(b.file.lastModified);
+          const wantMode = options.preserveMode === false
+            ? null : validMode(b.file.mode);
           const cur = vfsGet(b.norm);
-          if (want !== null && cur
-              && cur.lastModified !== want
-              && vfsSet(b.norm, bytes, false, want) === 0) {
-            mtimes[b.norm] = want;
-            mtimeUpdated.push(b.norm);
+          const mtDiff = want !== null && cur
+            && cur.lastModified !== want;
+          const mdDiff = wantMode !== null && cur
+            && cur.mode !== wantMode;
+          if ((mtDiff || mdDiff) && cur
+              && vfsSet(b.norm, bytes, false,
+                   mtDiff ? want : cur.lastModified,
+                   mdDiff ? wantMode : cur.mode) === 0) {
+            if (mtDiff) {
+              mtimes[b.norm] = want;
+              mtimeUpdated.push(b.norm);
+            }
+            if (mdDiff) {
+              modes[b.norm] = wantMode;
+              modeUpdated.push(b.norm);
+            }
           }
           continue;
         }
@@ -7908,8 +8067,13 @@ function saDefaultHost(ctx) {
       }
       const keepMtime = options.preserveMtime === false
         ? null : validMtime(b.file.lastModified);
+      const keepMode = options.preserveMode === false
+        ? null : validMode(b.file.mode);
       const rc = vfsSet(b.norm, bytes, false,
-        keepMtime === null ? undefined : keepMtime);
+        keepMtime === null ? undefined : keepMtime,
+        // No source mode: keep any existing mode
+        // rather than stripping it (cluster 53).
+        keepMode === null ? undefined : keepMode);
       if (rc !== 0)
         fail(b, idx, "sa-wasm: fsImportFiles write "
           + "failed (code " + rc + ") at " + b.norm
@@ -7917,10 +8081,11 @@ function saDefaultHost(ctx) {
           + "; target unchanged");
       imported.push(b.norm);
       if (keepMtime !== null) mtimes[b.norm] = keepMtime;
+      if (keepMode !== null) modes[b.norm] = keepMode;
       if (b.existed) overwritten.push(b.norm);
     }
     return { imported, overwritten, skipped,
-      mtimes, mtimeUpdated,
+      mtimes, mtimeUpdated, modes, modeUpdated,
       directories, externalConflicts,
       fallbackFiles, mergedDirectories,
       totalBytes: readTotal };
@@ -7970,6 +8135,7 @@ function saDefaultHost(ctx) {
     const lastModified = got.lastModified ?? null;
     const out = { path: norm, name, type,
       typeGuessed: guessed, lastModified,
+      mode: got.mode ?? null,
       size: bytes.length, bytes };
     if (typeof Blob !== "undefined")
       out.blob = new Blob([bytes.slice()], { type });
@@ -8160,7 +8326,7 @@ function saDefaultHost(ctx) {
           | ((d.getMonth() + 1) << 5) | d.getDate() };
     };
     const writeZip = (entries, date) => {
-      // entries: [{name, dir, bytes}]
+      // entries: [{name, dir, bytes, mode?}]
       const enc = new TextEncoder();
       const dtAll = date ? dosDateTime(date) : null;
       const chunks = [];
@@ -8207,7 +8373,9 @@ function saDefaultHost(ctx) {
         cen.setUint32(24, size, true);
         cen.setUint16(28, nameBytes.length, true);
         cen.setUint32(38,
-          ((e.dir ? 0o40775 : 0o100644) << 16)
+          (((e.dir ? 0o040000 : 0o100000)
+            | (validMode(e.mode)
+               ?? (e.dir ? 0o775 : 0o644))) << 16)
           | (e.dir ? 0x10 : 0), true);
         cen.setUint32(42, offset, true);
         central.push(new Uint8Array(cen.buffer),
@@ -8335,6 +8503,11 @@ function saDefaultHost(ctx) {
             + name);
         entries.push({ name, dir: isDir, method, crc,
           size, compSize, lastModified,
+          // Cluster 53: unix permission bits from the
+          // external attrs; a DOS-only archive (high
+          // half zero) carries none -> null, not 0.
+          mode: unixMode === 0 ? null
+            : validMode(unixMode & 0o7777),
           comp: bytes.subarray(dataOff,
             dataOff + compSize) });
         at += 46 + nameLen + extraLen + commentLen;
@@ -8440,7 +8613,7 @@ function saDefaultHost(ctx) {
         const p = k.slice(fsPrefix.length);
         if (authOverlay.has(p)) continue;
         const v = String(storage.getItem(k) || "");
-        live.set(p, v.startsWith("d:"));
+        live.set(p, v.startsWith("d:") || v.startsWith("d2:"));
       }
     }
     for (const [p, ov] of authOverlay) {
@@ -8462,6 +8635,7 @@ function saDefaultHost(ctx) {
       return p === root ? "" : p.slice(root.length + 1);
     };
     const dirs = new Set();
+    const dirModes = new Map();
     const files = [];
     let totalBytes = 0;
     const noteDirs = (name) => {
@@ -8473,24 +8647,35 @@ function saDefaultHost(ctx) {
       const got = vfsGet(root);
       files.push({ name: entryName(root),
         bytes: got.bytes,
-        lastModified: got.lastModified ?? null });
+        lastModified: got.lastModified ?? null,
+        mode: got.mode ?? null });
       totalBytes = got.bytes.length;
     } else {
       for (const [p, isDir] of live) {
         if (!inScope(p)) continue;
         const name = entryName(p);
         if (!name) continue;
-        if (isDir) { dirs.add(name); noteDirs(name); }
+        if (isDir) {
+          dirs.add(name); noteDirs(name);
+          const dg = vfsGet(p);
+          if (dg && validMode(dg.mode) !== null)
+            dirModes.set(name, dg.mode);
+        }
         else {
           const got = vfsGet(p);
           if (!got || got.dir) continue;
           files.push({ name, bytes: got.bytes,
-            lastModified: got.lastModified ?? null });
+            lastModified: got.lastModified ?? null,
+            mode: got.mode ?? null });
           totalBytes += got.bytes.length;
           noteDirs(name);
         }
       }
-      if (includeRoot) dirs.add(entryName(root));
+      if (includeRoot) {
+        dirs.add(entryName(root));
+        if (validMode(rootEntry.mode) !== null)
+          dirModes.set(entryName(root), rootEntry.mode);
+      }
     }
     if (files.length > maxFiles)
       throw new Error("sa-wasm: fsExportZip "
@@ -8507,7 +8692,8 @@ function saDefaultHost(ctx) {
         + "not supported");
     const entries = [];
     for (const d of Array.from(dirs).sort())
-      entries.push({ name: d + "/", dir: true });
+      entries.push({ name: d + "/", dir: true,
+        mode: dirModes.get(d) ?? null });
     files.sort((a, b) => a.name < b.name ? -1 : 1);
     for (const f of files) {
       if (/[\\\u0000-\u001f\u007f]/.test(f.name))
@@ -8515,7 +8701,8 @@ function saDefaultHost(ctx) {
           + f.name + " contains backslash/control "
           + "characters; rename before zipping");
       entries.push({ name: f.name, dir: false,
-        bytes: f.bytes, lastModified: f.lastModified });
+        bytes: f.bytes, lastModified: f.lastModified,
+        mode: f.mode ?? null });
     }
     for (const d of dirs)
       if (/[\\\u0000-\u001f\u007f]/.test(d))
@@ -8531,6 +8718,10 @@ function saDefaultHost(ctx) {
       const out = { path: root, name,
         type: "application/zip", size: bytes.length,
         bytes, files: files.map((f) => f.name),
+        modes: Object.fromEntries(files
+          .filter((f) => f.mode !== null
+            && f.mode !== undefined)
+          .map((f) => [f.name, f.mode])),
         directories: Array.from(dirs).sort(),
         totalBytes, compressedFiles };
       if (typeof Blob !== "undefined")
@@ -8650,7 +8841,7 @@ function saDefaultHost(ctx) {
         const dirName = slash.replace(/\/+$/, "");
         if (!dirName) continue;
         fakeEntries.push({ isFile: false,
-          isDirectory: true,
+          isDirectory: true, mode: e.mode,
           name: dirName.split("/").pop(),
           fullPath: "/" + dirName,
           createReader: () => ({
@@ -8685,7 +8876,7 @@ function saDefaultHost(ctx) {
         fullPath: "/" + slash,
         file: (ok) => ok({
           name: slash.split("/").pop(),
-          size: data.length,
+          size: data.length, mode: e.mode,
           lastModified: e.lastModified,
           arrayBuffer: async () =>
             data.slice().buffer }) });
@@ -8879,7 +9070,8 @@ function saDefaultHost(ctx) {
     authEmptyAdopted.delete(norm);
     authOverlay.set(norm,
       { dir: false, bytes: bytes.slice(), deleted: false,
-        lastModified: validMtime(f.lastModified) });
+        lastModified: validMtime(f.lastModified),
+        mode: validMode(f.mode) });
     authBase.set(norm, { size: f.size ?? bytes.length,
       lastModified: f.lastModified ?? null,
       bytes: bytes.slice() });
@@ -10109,7 +10301,8 @@ function saDefaultHost(ctx) {
       const bytes = new Uint8Array(await f.arrayBuffer());
       authOverlay.set(r.path, { dir: false,
         bytes: bytes.slice(), deleted: false,
-        lastModified: validMtime(f.lastModified) });
+        lastModified: validMtime(f.lastModified),
+        mode: validMode(f.mode) });
       authBase.set(r.path, { size: f.size ?? bytes.length,
         lastModified: f.lastModified ?? null,
         bytes: bytes.slice() });
@@ -11738,7 +11931,8 @@ function saDefaultHost(ctx) {
           return 4;
         const got = vfsGet(a);
         if (!got) return 3;
-        const st = vfsSet(b, got.bytes, got.dir);
+        const st = vfsSet(b, got.bytes, got.dir,
+          got.lastModified ?? null, got.mode ?? null);
         if (st) return st;
         vfsRemove(a);
         return 0;
@@ -12510,6 +12704,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsInstallCrossTab(options) { if (!ctx.fsInstallCrossTab) throw new Error("sa-wasm: fsInstallCrossTab needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallCrossTab(options); },
     fsImportFiles(files, options) { if (!ctx.fsImportFiles) throw new Error("sa-wasm: fsImportFiles needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsImportFiles(files, options); },
     fsExportFile(path, options) { if (!ctx.fsExportFile) throw new Error("sa-wasm: fsExportFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExportFile(path, options); },
+    fsStat(path) { if (!ctx.fsStat) throw new Error("sa-wasm: fsStat needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsStat(path); },
+    fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
     fsInstallDropImport(target, options) { if (!ctx.fsInstallDropImport) throw new Error("sa-wasm: fsInstallDropImport needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallDropImport(target, options); },
     fsExportZip(path, options) { if (!ctx.fsExportZip) throw new Error("sa-wasm: fsExportZip needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExportZip(path, options); },

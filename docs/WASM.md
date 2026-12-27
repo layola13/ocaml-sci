@@ -797,6 +797,36 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   159 真 File/OPFS BROWSER_OK main=42
   mtimeKept/expMtime/fileMtime/zipBack/zipBackB
   全 true、lsProjKeys=0。
+- **权限 mode 保留（cluster 53）**：关闭历簇「权限
+  不保留」残余（web 面可携带的范围）。模拟 FS 值形
+  `f2:<mtimeMsOrEmpty>:<modeOctal>:<b64>` / 目录
+  `d2:<modeOctal>`（独立前缀，旧 `f:`/`d:` 值仍可读，
+  mode=null）；overlay 条目带 mode。`fsImportFiles`
+  默认保留 File.mode（ZIP external attrs 经此路，
+  目录 mode 同路，`{preserveMode:false}` 关；无效
+  mode 忽略不拒批；源无 mode 时不剥已有 mode），
+  结果回 `modes`，resume 同内容收敛 mode
+  （`modeUpdated`，与 mtime 一次写）。ZIP 导出
+  external attrs 盖存储 mode（无 mode 默认
+  0o644/0o775），导入读 unix 权限位（DOS-only
+  档案高半字为零 → mode=null 不是 0）。新面
+  `api.fsStat(path)`（dir/size/lastModified/mode/
+  executable，不存在回 null）与
+  `api.fsChmod(path,mode|null)`（同步，主 glue；
+  模拟 FS 真改，授权/OPFS 路径只记 overlay 并回
+  `appliedTo:"overlay",flushApplies:false`——
+  File System Access 无 chmod，不冒充真文件已改）。
+  种子 `webFsFiles` 值可为 `{text|bytes,mode,
+  lastModified}`。rename 带 mode+mtime。残余：
+  授权 flush 后真文件权限不变（FSA 无 chmod）；
+  真拖放手势 headless 未证。实测 wasm 2610B、
+  主 glue 30767→34471B（fsStat/fsChmod 同步面）、
+  chunk 110447→112976B；test_wasm **257/257**
+  （254 不退化 +3）；Chrome 159 真 File/OPFS
+  BROWSER_OK main=42 modeKept=true statMode=755
+  exec=true chmodApplied=overlay
+  flushApplies=false zipRun=755 zipDoc=640
+  lsProjKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
