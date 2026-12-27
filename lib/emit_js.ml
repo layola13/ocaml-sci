@@ -31405,10 +31405,14 @@ let rt_true =
   | Some "0" -> false
   | _ -> true
 
+(* Default on since js95 (2026-12-27): alone
+   brotli-positive on the js94 connect, stacked
+   with fn-dedup three-negative -6,270/-305/-5;
+   SA_JS_RT_FALSE=0 disables. *)
 let rt_false =
   match Sys.getenv_opt "SA_JS_RT_FALSE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let rt_undef =
   match Sys.getenv_opt "SA_JS_RT_UNDEF" with
@@ -31636,14 +31640,17 @@ let fn_arrow =
   | _ -> false
 
 (* Chain duplicate-body dedup switch (js95 audit,
-   A/B default off; SA_JS_FN_DEDUP=1 enables):
-   identical arrow units in the program [let F..]
-   chain become aliases of the first occurrence.
+   default on since 2026-12-27 per muse DM98039
+   three口径-negative rule stacked with rt-false
+   after harness 24/24 default/combo;
+   SA_JS_FN_DEDUP=0 disables): identical arrow
+   units in the program [let F..] chain become
+   aliases of the first occurrence.
    See [fn_dedup_body] below. *)
 let fn_dedup =
   match Sys.getenv_opt "SA_JS_FN_DEDUP" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Store-run helper success flag (see [store_pair_body]
    below): the prepended helper definitions reference
@@ -35993,8 +36000,9 @@ let fn_arrow_body body =
     end
   end
 
-(* Chain duplicate-body dedup (js95 audit, A/B
-   default off; SA_JS_FN_DEDUP=1 enables): the
+(* Chain duplicate-body dedup (js95 audit,
+   default on stacked with rt-false;
+   SA_JS_FN_DEDUP=0 disables): the
    js94 brotli wall rejected renames (brotli
    +287..+911), name swaps ($p<->$L0 -4,478/-211/
    +507), table dedup (-7,153/-219/+680), locals
