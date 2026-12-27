@@ -1027,6 +1027,24 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   `api.fsTruncate(path,length=0)`（缩短/零扩展，
   元数据保留）。授权/OPFS 路径走 overlay，flush
   语义不变。
+- **JS 存在/访问/时间/递归复制面（cluster 61）**：
+  `api.fsExists(path,{follow?})`（悬空/成环跟随形
+  false、`follow:false` 看 link 本身、隐式目录
+  true）、`api.fsAccess(path,mode)`（mode 为
+  `rwx` 子集串或 4/2/1 掩码；web 层无进程 uid，
+  任一类权限位授予即算有，mode null 视为无限制；
+  缺失 ENOENT:3、成环 ELOOP:40、拒绝 EACCES:4）、
+  `api.fsUtimes(path,lastModified,{follow?})`
+  （只盖 mtime 不动字节/mode/owner，`follow:false`
+  盖 link 本身；目录无存储 mtime 响亮 EISDIR 形拒；
+  授权面盖 overlay，flush 后真文件 mtime 为回写
+  时刻）、`api.fsCp(src,dst,{overwrite?,deref?})`
+  （整子树递归复制含隐式/空目录，symlink 缺省作
+  link 复制、`deref:true` 跟随，硬链接落新文件，
+  目标在源子树内 EINVAL 形拒，已存在需
+  overwrite 且目录合并、文件/目录种类冲突响亮拒；
+  中途失败抛错带 `e.copied` 明示已落地部分）。
+  授权/OPFS 路径走 overlay，flush 语义不变。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

@@ -6629,7 +6629,8 @@ let glue_filter_default_host (extern_names : string list)
         "fsRemove"; "fsChown"; "fsLink";
         "fsReaddir"; "fsMkdir"; "fsCopyFile"; "fsRename";
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
-        "fsTruncate";
+        "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
+        "fsCp";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6704,6 +6705,10 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteFile" line
                 || starts "    fsAppendFile" line
                 || starts "    fsTruncate" line
+                || starts "    fsExists" line
+                || starts "    fsAccess" line
+                || starts "    fsUtimes" line
+                || starts "    fsCp" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -8903,6 +8908,298 @@ function saDefaultHost(ctx) {
         + (ctx.lastError || "quota"));
     return { path: norm, size: length,
       previousSize: got.bytes.length };
+  };
+  // Existence/access/utimes/cp faces (cluster 61):
+  // the JS surface could stat/read/write/rename but
+  // had no exists/access probe, no way to stamp a
+  // file's mtime without rewriting bytes, and no
+  // recursive directory copy (fsCopyFile is one
+  // file).  Same simulated + overlay layers.
+  ctx.fsExists = (path, options = {}) => {
+    const norm = fsNormArg("fsExists", path, true);
+    if (!norm) return true;
+    const raw = vfsGetRaw(norm);
+    if (!raw)
+      return vfsList().some((e) =>
+        e.path.startsWith(norm + "/"));
+    if (options.follow === false) return true;
+    return !!vfsGet(norm);
+  };
+  // fsAccess: mode is a subset string of "rwx" or a
+  // numeric mask (4 read / 2 write / 1 execute, Node
+  // constants shape).  There is no process uid in
+  // the web layer, so a bit counts when ANY class
+  // (owner/group/other) grants it; a stored mode of
+  // null means no restriction was recorded and every
+  // bit reads accessible.  Missing path ENOENT:3,
+  // loop ELOOP:40, denied EACCES:4 (compressed
+  // table, cluster 57).
+  ctx.fsAccess = (path, mode = "") => {
+    const norm = fsNormArg("fsAccess", path, true);
+    let want = 0;
+    if (typeof mode === "string") {
+      for (const c of mode) {
+        if (c === "r") want |= 4;
+        else if (c === "w") want |= 2;
+        else if (c === "x") want |= 1;
+        else throw new Error("sa-wasm: fsAccess "
+          + "mode must be a subset of \"rwx\" or a "
+          + "numeric 4/2/1 mask, got " + mode);
+      }
+    } else if (Number.isInteger(mode)
+        && mode >= 0 && mode <= 7) {
+      want = mode;
+    } else {
+      throw new Error("sa-wasm: fsAccess mode must "
+        + "be a subset of \"rwx\" or a numeric 4/2/1 "
+        + "mask, got " + mode);
+    }
+    let got = null;
+    if (!norm) {
+      got = { dir: true, mode: 0o755 };
+    } else {
+      if (vfsResolve(norm).loop)
+        throw eloopError(norm);
+      got = vfsGet(norm);
+      if (!got && vfsList().some((e) =>
+          e.path.startsWith(norm + "/")))
+        got = { dir: true, mode: null };
+    }
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsAccess no such path: " + norm);
+    const m = got.mode ?? null;
+    const has = (bit) => m === null
+      || (m & (bit << 6 | bit << 3 | bit)) !== 0;
+    const out = { path: norm, dir: !!got.dir,
+      mode: m, readable: has(4), writable: has(2),
+      executable: has(1) };
+    if ((want & 4 && !out.readable)
+        || (want & 2 && !out.writable)
+        || (want & 1 && !out.executable))
+      throw fsDirErr("EACCES", 4,
+        "fsAccess denied (mode "
+        + (m === null ? "null" : m.toString(8))
+        + "): " + norm);
+    return out;
+  };
+  // fsUtimes: stamp lastModified without touching
+  // bytes/mode/owner.  Follows symlinks by default;
+  // {follow:false} stamps the link itself (simulated
+  // layer).  Directories carry no stored mtime in
+  // this layer, so a dir stamp refuses loud instead
+  // of pretending.  Authorized/OPFS paths stamp the
+  // overlay; flush writes bytes back and the real
+  // file mtime becomes the flush instant (FSA has
+  // no utimes, cluster 52 disclosure stands).
+  ctx.fsUtimes = (path, lastModified,
+      options = {}) => {
+    const norm = fsNormArg("fsUtimes", path, false);
+    const stamp = validMtime(lastModified);
+    if (stamp === null)
+      throw new Error("sa-wasm: fsUtimes "
+        + "lastModified must be a finite number "
+        + ">= 0 (ms), got " + lastModified);
+    const raw = vfsGetRaw(norm);
+    if (!raw)
+      throw fsDirErr("ENOENT", 3,
+        "fsUtimes no such path: " + norm);
+    if (options.follow === false && raw.symlink) {
+      fsOwnerHint = { uid: raw.uid ?? null,
+        gid: raw.gid ?? null };
+      const rc = vfsSetLink(norm, raw.target,
+        stamp, raw.mode ?? null);
+      fsOwnerHint = undefined;
+      if (rc !== 0)
+        throw new Error("sa-wasm: fsUtimes failed "
+          + "(code " + rc + ") at " + norm + ": "
+          + (ctx.lastError || "quota"));
+      return { path: norm, lastModified: stamp,
+        symlink: true };
+    }
+    if (vfsResolve(norm).loop)
+      throw eloopError(norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsUtimes no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        "fsUtimes directories carry no stored "
+        + "mtime in this layer: " + norm);
+    const dest = vfsResolve(norm).path;
+    fsOwnerHint = { uid: got.uid ?? null,
+      gid: got.gid ?? null };
+    const rc = vfsSetRaw(dest, got.bytes.slice(),
+      false, stamp, got.mode ?? null);
+    fsOwnerHint = undefined;
+    if (rc !== 0)
+      throw new Error("sa-wasm: fsUtimes failed "
+        + "(code " + rc + ") at " + norm + ": "
+        + (ctx.lastError || "quota"));
+    return { path: dest, lastModified: stamp,
+      symlink: false };
+  };
+  // fsCp: recursive copy.  Files copy like
+  // fsCopyFile (metadata preserved, hardlinks land
+  // as new files); directories copy the whole
+  // subtree including implicit dirs and empty dirs;
+  // symlinks copy as links unless {deref:true}.
+  // Destination inside the source subtree refuses
+  // EINVAL; an existing destination needs
+  // {overwrite:true} (a non-empty destination dir
+  // merges entry-wise under overwrite, a file over
+  // a dir or dir over a file always refuses).
+  // A mid-copy failure throws with e.copied naming
+  // what already landed (no silent partial).
+  ctx.fsCp = (src, dst, options = {}) => {
+    const s = fsNormArg("fsCp", src, false);
+    const d = fsNormArg("fsCp", dst, false);
+    if (s === d)
+      throw fsDirErr("EINVAL", 1,
+        "fsCp source and destination are the "
+        + "same path: " + s);
+    if (d.startsWith(s + "/"))
+      throw fsDirErr("EINVAL", 1,
+        "fsCp destination is inside the source "
+        + "subtree: " + d);
+    const raw = vfsGetRaw(s);
+    const kids = vfsList().filter((e) =>
+      e.path.startsWith(s + "/"));
+    if (!raw && !kids.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsCp no such path: " + s);
+    const srcDir = raw ? !!raw.dir : true;
+    if (raw && raw.symlink
+        && options.deref !== true) {
+      fsRequireParent("fsCp", d);
+      const prev = vfsGetRaw(d);
+      if (prev && options.overwrite !== true)
+        throw fsDirErr("EEXIST", 6,
+          "fsCp destination exists (pass "
+          + "{overwrite:true}): " + d);
+      if (prev && prev.dir)
+        throw fsDirErr("EISDIR", 6,
+          "fsCp destination is a directory: " + d);
+      fsOwnerHint = { uid: raw.uid ?? null,
+        gid: raw.gid ?? null };
+      const rc = vfsSetLink(d, raw.target,
+        raw.lastModified ?? null, raw.mode ?? null);
+      fsOwnerHint = undefined;
+      if (rc !== 0)
+        throw new Error("sa-wasm: fsCp failed "
+          + "(code " + rc + ") at " + d + ": "
+          + (ctx.lastError || "quota"));
+      return { path: d, from: s, copied: [d] };
+    }
+    if (!srcDir) {
+      const one = ctx.fsCopyFile(s, d,
+        { overwrite: options.overwrite === true });
+      return { path: d, from: s,
+        copied: [one.path] };
+    }
+    fsRequireParent("fsCp", d);
+    const prev = vfsGetRaw(d);
+    if (prev && !prev.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsCp destination is not a directory: "
+        + d);
+    if (prev && options.overwrite !== true)
+      throw fsDirErr("EEXIST", 6,
+        "fsCp destination exists (pass "
+        + "{overwrite:true} to merge): " + d);
+    // Snapshot the subtree before mutating.
+    const entries = [];
+    const seen = new Set();
+    const pushEntry = (e) => {
+      if (seen.has(e.path)) return;
+      seen.add(e.path); entries.push(e);
+    };
+    if (raw) pushEntry({ path: s, dir: true,
+      symlink: false, target: null,
+      lastModified: raw.lastModified ?? null,
+      mode: raw.mode ?? null, uid: raw.uid ?? null,
+      gid: raw.gid ?? null });
+    else pushEntry({ path: s, dir: true,
+      symlink: false, target: null,
+      lastModified: null, mode: null,
+      uid: null, gid: null });
+    for (const e of kids) {
+      const parts = e.path.slice(s.length + 1)
+        .split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const ip = s + "/"
+          + parts.slice(0, i).join("/");
+        if (!vfsGetRaw(ip))
+          pushEntry({ path: ip, dir: true,
+            symlink: false, target: null,
+            lastModified: null, mode: null,
+            uid: null, gid: null });
+      }
+      pushEntry(e);
+    }
+    entries.sort((a, b) =>
+      a.path < b.path ? -1 : 1);
+    const snap = entries.map((e) => {
+      const g = vfsGetRaw(e.path);
+      return { ...e,
+        bytes: g && !g.dir && !g.symlink
+          ? g.bytes.slice() : new Uint8Array(0) };
+    });
+    const copied = [];
+    try {
+      for (const e of snap) {
+        const nd = d + e.path.slice(s.length);
+        const ex = vfsGetRaw(nd);
+        if (ex && options.overwrite !== true)
+          throw fsDirErr("EEXIST", 6,
+            "fsCp destination exists (pass "
+            + "{overwrite:true}): " + nd);
+        if (ex && !!ex.dir !== !!e.dir)
+          throw fsDirErr(ex.dir ? "EISDIR"
+            : "ENOTDIR", 6,
+            "fsCp destination kind mismatch: "
+            + nd);
+        let rc;
+        if (e.symlink && options.deref !== true) {
+          fsOwnerHint = { uid: e.uid ?? null,
+            gid: e.gid ?? null };
+          rc = vfsSetLink(nd, e.target,
+            e.lastModified ?? null,
+            e.mode ?? null);
+          fsOwnerHint = undefined;
+        } else if (e.symlink) {
+          if (vfsResolve(e.path).loop)
+            throw eloopError(e.path);
+          const g = vfsGet(e.path);
+          if (!g)
+            throw fsDirErr("ENOENT", 3,
+              "fsCp dangling symlink: " + e.path);
+          fsOwnerHint = { uid: g.uid ?? null,
+            gid: g.gid ?? null };
+          rc = vfsSetRaw(nd, g.bytes.slice(),
+            !!g.dir, g.lastModified ?? null,
+            g.mode ?? null);
+          fsOwnerHint = undefined;
+        } else {
+          fsOwnerHint = { uid: e.uid ?? null,
+            gid: e.gid ?? null };
+          rc = vfsSetRaw(nd, e.bytes, !!e.dir,
+            e.lastModified ?? null,
+            e.mode ?? null);
+          fsOwnerHint = undefined;
+        }
+        if (rc !== 0)
+          throw new Error("sa-wasm: fsCp failed "
+            + "(code " + rc + ") at " + nd + ": "
+            + (ctx.lastError || "quota"));
+        copied.push(nd);
+      }
+    } catch (err) {
+      err.copied = copied;
+      throw err;
+    }
+    return { path: d, from: s, copied };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -14611,6 +14908,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteFile(path, data, options) { if (!ctx.fsWriteFile) throw new Error("sa-wasm: fsWriteFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteFile(path, data, options); },
     fsAppendFile(path, data, options) { if (!ctx.fsAppendFile) throw new Error("sa-wasm: fsAppendFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAppendFile(path, data, options); },
     fsTruncate(path, length) { if (!ctx.fsTruncate) throw new Error("sa-wasm: fsTruncate needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTruncate(path, length); },
+    fsExists(path, options) { if (!ctx.fsExists) throw new Error("sa-wasm: fsExists needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExists(path, options); },
+    fsAccess(path, mode) { if (!ctx.fsAccess) throw new Error("sa-wasm: fsAccess needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAccess(path, mode); },
+    fsUtimes(path, lastModified, options) { if (!ctx.fsUtimes) throw new Error("sa-wasm: fsUtimes needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsUtimes(path, lastModified, options); },
+    fsCp(src, dst, options) { if (!ctx.fsCp) throw new Error("sa-wasm: fsCp needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCp(src, dst, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
