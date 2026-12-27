@@ -3661,9 +3661,10 @@ L_NO:
        lazy chunk takes the picker/IDB/flush segments out of
        the main glue (stub + dynamic import only); cluster
        53 sync fsStat/fsChmod + mode metadata in main glue
-       (35347 recorded, bound 37000) *)
+       (35347 recorded); cluster 54 sync fsWatch in main
+       glue (38901 recorded, bound 40000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 37000
+     && String.length e2e_glue < 40000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -6303,6 +6304,83 @@ const mkZip51=async(list)=>{
      ^ "+api.fsStat('in/a.sh').mode.toString(8)+','"
      ^ "+r2.modeUpdated.length)")
     "in/a.sh,in/a.sh,755,0";
+  (* Cluster 54: fsWatch -- in-page create/modify/
+     chmod/delete events from import + program write,
+     path/recursive filtering, throwing-callback
+     isolation, unsubscribe, cross-tab storage events. *)
+  check_glue "wt54 watch import chmod program-write delete"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'wt54a'});"
+     ^ "const ev=[];"
+     ^ "const h=api.fsWatch(e=>ev.push(e.type+':'+e.path"
+     ^ "+':'+e.source+':'+e.size));"
+     ^ "await api.fsImportFiles([mkUp('a.txt','alpha'),"
+     ^ "mkUp('b.txt','beta','sub/b.txt')],{into:'in'});"
+     ^ "api.fsChmod('in/a.txt',0o600);"
+     ^ "api.instance.exports.write_keep_long();"
+     ^ "api.instance.exports.write_keep_long();"
+     ^ "await api.fsImportFiles([mkUp('a.txt','ALPHA!')],"
+     ^ "{into:'in',overwrite:true});"
+     ^ "console.log(ev.join('|'))")
+    ("create:in:local:0|create:in/a.txt:local:5"
+     ^ "|create:in/sub:local:0|create:in/sub/b.txt:local:4"
+     ^ "|chmod:in/a.txt:local:5"
+     ^ "|create:keep.txt:local:9|modify:keep.txt:local:9"
+     ^ "|modify:in/a.txt:local:6");
+  check_glue "wt54 watch filter errors unsubscribe escape"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'wt54b'});"
+     ^ "const ev=[];"
+     ^ "const bad=api.fsWatch(()=>{throw new Error('x')});"
+     ^ "const sub=api.fsWatch(e=>ev.push(e.type+':'+e.path),"
+     ^ "{path:'in/sub',storageEvents:false});"
+     ^ "const exact=api.fsWatch(e=>ev.push('E:'+e.path),"
+     ^ "{path:'in',recursive:false,storageEvents:false});"
+     ^ "await api.fsImportFiles([mkUp('a.txt','a'),"
+     ^ "mkUp('b.txt','b','sub/b.txt')],{into:'in'});"
+     ^ "const un1=sub.unsubscribe(),un2=sub.unsubscribe();"
+     ^ "await api.fsImportFiles([mkUp('c.txt','c')],"
+     ^ "{into:'in/sub'});"
+     ^ "let esc='';try{api.fsWatch(()=>{},{path:'../x'})}"
+     ^ "catch(e){esc=e.message}"
+     ^ "let nocb='';try{api.fsWatch(1)}"
+     ^ "catch(e){nocb=e.message}"
+     ^ "console.log(ev.join('|')+','+bad.errors+','"
+     ^ "+un1+','+un2+','+esc.includes('escapes')+','"
+     ^ "+nocb.includes('callback'))")
+    ("E:in|create:in/sub|create:in/sub/b.txt,5,true,false,true,true");
+  check_glue "wt54 watch storage cross-tab quota-silent"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "const ls=new Set();"
+     ^ "const target={addEventListener:(t,f)=>ls.add(f),"
+     ^ "removeEventListener:(t,f)=>ls.delete(f)};"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'wt54c',"
+     ^ "fsQuotaBytes:200});"
+     ^ "const ev=[];"
+     ^ "const h=api.fsWatch(e=>ev.push(e.type+':'+e.path"
+     ^ "+':'+e.source),{eventTarget:target});"
+     ^ "const fire=(key,oldValue,newValue)=>"
+     ^ "ls.forEach(f=>f({key,oldValue,newValue}));"
+     ^ "fire('sa-fs:wt54c|other.txt',null,'f:'+btoa('hi'));"
+     ^ "fire('sa-fs:wt54c|other.txt','f:'+btoa('hi'),"
+     ^ "'f:'+btoa('hello'));"
+     ^ "fire('sa-fs:wt54c|other.txt','f:'+btoa('hello'),null);"
+     ^ "fire('sa-fs:other|nope.txt',null,'f:'+btoa('x'));"
+     ^ "let quota='';try{await api.fsImportFiles("
+     ^ "[mkUp('big.txt','x'.repeat(500))],{into:'in'})}"
+     ^ "catch(e){quota=e.message}"
+     ^ "h.unsubscribe();"
+     ^ "fire('sa-fs:wt54c|late.txt',null,'f:'+btoa('y'));"
+     ^ "console.log(ev.join('|')+','+ls.size+','"
+     ^ "+quota.includes('quota'))")
+    ("create:other.txt:storage|modify:other.txt:storage"
+     ^ "|delete:other.txt:storage|create:in:local,0,true");
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
