@@ -8720,7 +8720,7 @@ let emit_c_full_blocks_pieces (m : module_)
      came back all-zero.  Internal registration
      only: the emit_c interface and build-c wiring
      are unchanged. *)
-  let cond_dyn_cut = false in
+  let cond_dyn_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
