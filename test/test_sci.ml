@@ -229266,8 +229266,7 @@ L_ENTRY:
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     List.map (fun g -> g.Emit_c.pg_name) piece_groups
-     = [ "shared_json" ]
+     piece_groups = []
      && List.sort String.compare
           (List.filter_map
              (fun f ->
@@ -229282,14 +229281,14 @@ L_ENTRY:
             "string_present" ]
      && a.Emit_c.bla_span_piece_covered = 18
      && a.Emit_c.bla_span_covered
-        = a.Emit_c.bla_family.Emit_c.fr_aligned + 18
+        = a.Emit_c.bla_family.Emit_c.fr_aligned
      && a.Emit_c.bla_span_exact
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_source
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_piece_from_source = 18
      && a.Emit_c.bla_span_from_family
-        = a.Emit_c.bla_family.Emit_c.fr_aligned
+        = a.Emit_c.bla_family.Emit_c.fr_aligned - 18
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_mismatch = 0
      && a.Emit_c.bla_span_missing = 0
@@ -229310,12 +229309,7 @@ L_ENTRY:
                 "string_present" ])
          families
      in
-     List.map
-       (fun g ->
-          ( g.Emit_c.pg_name,
-            List.length g.Emit_c.pg_pieces ))
-       piece_groups
-     = [ ("shared_json", 18) ]
+     piece_groups = []
      && List.length trio = 3
      && List.fold_left
           (fun acc f ->
@@ -229426,7 +229420,6 @@ L_ENTRY:
      List.length a.Emit_c.bla_fine_entries
      - a.Emit_c.bla_span_covered
      = a.Emit_c.bla_family.Emit_c.fr_uncovered
-       - a.Emit_c.bla_span_piece_covered
      && a.Emit_c.bla_span_exact
         + a.Emit_c.bla_span_ws_diff
         + a.Emit_c.bla_span_mismatch
@@ -229743,8 +229736,7 @@ L_ENTRY:
          ~piece_groups text blocks families
      in
      let fam = a.Emit_c.bla_family in
-     List.map (fun g -> g.Emit_c.pg_name) piece_groups
-     = [ "shared_json" ]
+     piece_groups = []
      && List.sort String.compare
           (List.filter_map
              (fun f ->
@@ -229767,10 +229759,10 @@ L_ENTRY:
      && fam.Emit_c.fr_overlap_names = 0
      && fam.Emit_c.fr_span_overlap = 0
      && a.Emit_c.bla_fam_verdict_from_family
-        = fam.Emit_c.fr_aligned
+        = fam.Emit_c.fr_aligned - 18
      && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
      && a.Emit_c.bla_ref_from_family
-        = fam.Emit_c.fr_aligned
+        = fam.Emit_c.fr_aligned - 18
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
@@ -229778,7 +229770,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 18
      && a.Emit_c.bla_span_from_family
-        = fam.Emit_c.fr_aligned);
+        = fam.Emit_c.fr_aligned - 18);
   check "blocklist88 present_decl_complete"
     (let trio =
        [ Emit_c.core_decl; Emit_c.probe_decl;
@@ -229910,7 +229902,6 @@ L_ENTRY:
      && List.length a.Emit_c.bla_fine_entries
         - a.Emit_c.bla_span_covered
         = a.Emit_c.bla_family.Emit_c.fr_uncovered
-          - a.Emit_c.bla_span_piece_covered
      && a.Emit_c.bla_fine_anchored
         + a.Emit_c.bla_fine_derived
         = List.length a.Emit_c.bla_fine_entries
@@ -229919,7 +229910,7 @@ L_ENTRY:
         = a.Emit_c.bla_span_from_source
      && a.Emit_c.bla_ref_from_family
         + a.Emit_c.bla_ref_fallback
-        = a.Emit_c.bla_ref_covered);
+        = a.Emit_c.bla_ref_covered - 18);
   check "blocklist88 escapes_independent_present"
     (let m = shrink76_load blocklist86_src in
      let (text, blocks, families, piece_groups) =
@@ -230236,19 +230227,25 @@ L_ENTRY:
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     List.sort String.compare
-       (List.map (fun g -> g.Emit_c.pg_name) piece_groups)
-     = [ "http_client"; "http_server"; "shared_json" ]
+     piece_groups = []
+     && List.sort String.compare
+          (List.filter_map
+             (fun f ->
+                if f.Emit_c.fs_cut then None
+                else Some f.Emit_c.fs_decl.Emit_c.fam_name)
+             families)
+        = [ "http_client_present"; "http_server_present";
+            "shared_json" ]
      && a.Emit_c.bla_span_piece_covered = 218
      && a.Emit_c.bla_span_piece_from_source = 218
      && a.Emit_c.bla_span_covered
-        = a.Emit_c.bla_family.Emit_c.fr_aligned + 218
+        = a.Emit_c.bla_family.Emit_c.fr_aligned
      && a.Emit_c.bla_span_exact
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_source
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_family
-        = a.Emit_c.bla_family.Emit_c.fr_aligned
+        = a.Emit_c.bla_family.Emit_c.fr_aligned - 218
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_mismatch = 0
      && a.Emit_c.bla_span_missing = 0
@@ -230258,25 +230255,30 @@ L_ENTRY:
         = a.Emit_c.bla_span_from_source);
   check "blocklist90 pieces_partition_group_spans"
     (let m = shrink76_load blocklist90_src in
-     let (_, _, _, piece_groups) =
+     let (_, _, families, piece_groups) =
        Emit_c.emit_c_full_blocks_pieces m
      in
-     List.sort compare
-       (List.map
-          (fun g ->
-             ( g.Emit_c.pg_name,
-               List.length g.Emit_c.pg_pieces ))
-          piece_groups)
-     = [ ("http_client", 126); ("http_server", 74);
-         ("shared_json", 18) ]
+     let trio91 =
+       List.filter (fun f -> not f.Emit_c.fs_cut) families
+     in
+     piece_groups = []
+     && List.sort compare
+          (List.map
+             (fun f ->
+                ( f.Emit_c.fs_decl.Emit_c.fam_name,
+                  List.length f.Emit_c.fs_pieces ))
+             trio91)
+        = [ ("http_client_present", 126);
+            ("http_server_present", 74);
+            ("shared_json", 18) ]
      && List.for_all
-          (fun g ->
-             let pieces = g.Emit_c.pg_pieces in
+          (fun f ->
+             let pieces = f.Emit_c.fs_pieces in
              pieces <> []
              && (List.hd pieces).Emit_c.fp_start
-                = g.Emit_c.pg_start
+                = f.Emit_c.fs_start
              && (List.hd (List.rev pieces)).Emit_c.fp_stop
-                = g.Emit_c.pg_stop - 1
+                = f.Emit_c.fs_stop - 1
              && List.for_all
                   (fun p ->
                      p.Emit_c.fp_start < p.Emit_c.fp_stop
@@ -230292,7 +230294,7 @@ L_ENTRY:
                    | _ -> true
                  in
                  adjacent pieces))
-          piece_groups);
+          trio91);
   check "blocklist90 piece_span_synthetic_guard_fallback"
     (let text =
        "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
@@ -230373,7 +230375,6 @@ L_ENTRY:
      List.length a.Emit_c.bla_fine_entries
      - a.Emit_c.bla_span_covered
      = a.Emit_c.bla_family.Emit_c.fr_uncovered
-       - a.Emit_c.bla_span_piece_covered
      && a.Emit_c.bla_span_exact
         + a.Emit_c.bla_span_ws_diff
         + a.Emit_c.bla_span_mismatch
