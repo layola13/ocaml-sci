@@ -775,6 +775,28 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   bigOk=true lsProjKeys=0。残余：chunk 粒度由
   引擎定（峰值含一个 chunk，明示）；导入不
   保留 mtime/权限；真拖放手势 headless 未证。
+- **mtime 保留（cluster 52）**：关闭历簇「导入不
+  保留 mtime」残余。模拟 FS 值形 `f:<mtimeMs>:<b64>`
+  （旧 `f:<b64>` 仍可读，lastModified=null）；overlay
+  条目带 lastModified（授权/OPFS 预载取真文件值）。
+  `fsImportFiles` 默认保留 File.lastModified
+  （目录拖放 entry 形同路，`{preserveMtime:false}`
+  关；无效戳忽略不拒批），结果回 `mtimes`，
+  resume 同内容亦收敛元数据（`mtimeUpdated`）。
+  `fsExportFile` 回 `lastModified` + 带戳 `file`
+  （File 构造可用时）。ZIP 导出逐条目盖存储 mtime
+  （无戳固定 1980-01-01，`{date}` 覆盖全部），
+  导入读 DOS 日期回 mtime（2 秒粒度、本地时，
+  DOS 格式固有限制）。新写入（wasm/种子）盖当前
+  时间。残余：权限仍不保留；授权/OPFS flush 后
+  真文件 mtime 为回写时刻（File System Access
+  无 utimes，盖不回去，明示）；真拖放手势
+  headless 未证。实测 wasm 2610B、主 glue
+  29895→30767B、chunk 108506→110447B；
+  test_wasm **254/254**（251 不退化 +3）；Chrome
+  159 真 File/OPFS BROWSER_OK main=42
+  mtimeKept/expMtime/fileMtime/zipBack/zipBackB
+  全 true、lsProjKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

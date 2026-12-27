@@ -6144,6 +6144,81 @@ const mkZip51=async(list)=>{
      ^ "||e.includes('nothing imported')).join('|')"
      ^ "+','+Object.keys(wf).length)")
     "true|true|true|true|true,0";
+  (* Cluster 52: mtime preservation -- import keeps
+     File.lastModified (simulated format stays readable
+     for pre-52 values), export/zip carry it back,
+     resume converges metadata, invalid stamps ignored. *)
+  check_glue "mt52 import preserve export old-format"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "shim.setItem('sa-fs:mt52a|old.txt',"
+     ^ "'f:'+btoa('old'));"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mt52a'});"
+     ^ "const T=1700000000000;"
+     ^ "const r=await api.fsImportFiles([Object.assign("
+     ^ "mkUp('a.txt','alpha'),{lastModified:T})],"
+     ^ "{into:'in'});"
+     ^ "const exp=api.fsExportFile('in/a.txt');"
+     ^ "const old=api.fsExportFile('old.txt');"
+     ^ "await api.fsImportFiles([Object.assign("
+     ^ "mkUp('b.txt','beta'),{lastModified:T})],"
+     ^ "{into:'in',preserveMtime:false});"
+     ^ "const expB=api.fsExportFile('in/b.txt');"
+     ^ "console.log((r.mtimes['in/a.txt']===T)+','"
+     ^ "+exp.lastModified+','"
+     ^ "+(exp.file&&exp.file.lastModified)+','"
+     ^ "+old.lastModified+','"
+     ^ "+new TextDecoder().decode(old.bytes)+','"
+     ^ "+(expB.lastModified>T))")
+    "true,1700000000000,1700000000000,null,old,true";
+  check_glue "mt52 zip mtime roundtrip date override"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mt52b'});"
+     ^ "const T=new Date(2020,0,2,3,4,6).getTime();"
+     ^ "await api.fsImportFiles([Object.assign("
+     ^ "mkUp('a.txt','alpha'),{lastModified:T})],"
+     ^ "{into:'proj'});"
+     ^ "const z=await api.fsExportZip('proj');"
+     ^ "const r=await api.fsImportZip(z.bytes,"
+     ^ "{into:'restored'});"
+     ^ "const back=api.fsExportFile("
+     ^ "'restored/proj/a.txt');"
+     ^ "const D=new Date(2021,5,7,8,9,10);"
+     ^ "const z2=await api.fsExportZip('proj',"
+     ^ "{date:D});"
+     ^ "await api.fsImportZip(z2.bytes,{into:'r2'});"
+     ^ "const back2=api.fsExportFile('r2/proj/a.txt');"
+     ^ "console.log((r.mtimes['restored/proj/a.txt']"
+     ^ "===T)+','+(back.lastModified===T)+','"
+     ^ "+(back2.lastModified===D.getTime()))")
+    "true,true,true";
+  check_glue "mt52 resume converge invalid stamp"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mt52c'});"
+     ^ "const T1=1600000000000,T2=1700000000000;"
+     ^ "await api.fsImportFiles([Object.assign("
+     ^ "mkUp('a.txt','alpha'),{lastModified:T1})],"
+     ^ "{into:'in'});"
+     ^ "const r=await api.fsImportFiles([Object.assign("
+     ^ "mkUp('a.txt','alpha'),{lastModified:T2})],"
+     ^ "{into:'in',resume:true});"
+     ^ "const exp=api.fsExportFile('in/a.txt');"
+     ^ "const r2=await api.fsImportFiles([Object.assign("
+     ^ "mkUp('bad.txt','x'),{lastModified:NaN}),"
+     ^ "Object.assign(mkUp('neg.txt','y'),"
+     ^ "{lastModified:-5})],{into:'in'});"
+     ^ "const bad=api.fsExportFile('in/bad.txt');"
+     ^ "console.log(r.skipped.join('|')+','"
+     ^ "+r.mtimeUpdated.join('|')+','"
+     ^ "+exp.lastModified+','"
+     ^ "+Object.keys(r2.mtimes).length+','"
+     ^ "+(bad.lastModified>T2))")
+    "in/a.txt,in/a.txt,1700000000000,0,true";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
