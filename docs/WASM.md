@@ -745,6 +745,36 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   （summary/full json + log）。1708/1708 为
   cluster11 print-only comparable 旧读数，已被
   本全量口径取代。
+- **流式 inflate + ZIP 导出压缩（cluster 51，
+  komodo 99372 残余）**：`fsImportZip` deflate
+  条目改流式解压边读边计数——上限为中央目录
+  声明 size（解压前已过 maxFileBytes/累计
+  maxTotalBytes 预检），实际字节一过声明即
+  `reader.cancel()` 中止并响亮拒整包，错误带
+  `streaming abort at N bytes seen`；declared
+  小/actual 巨大条目峰值保留 = 声明 + 一个引擎
+  chunk，不再整条物化后才比长度。CRC 逐 chunk
+  增量折叠（无二次扫描）；stored 条目
+  comp 长过声明亦预检拒（不复制）。import
+  caps（maxFiles/maxFileBytes/maxTotalBytes）
+  校验非负整数/Infinity，NaN/负/小数响亮拒。
+  `api.fsExportZip(path,{compress:true})` 经
+  CompressionStream deflate（不小于 stored 时
+  保留 stored，结果回 `compressedFiles`；此形
+  返回 Promise，await 两形皆可；无
+  CompressionStream 响亮拒），`fsDownloadZip`
+  同步/压缩两形同路。实测 wasm 2610B、主 glue
+  29895B 不变、chunk 105584→**108506B**；
+  test_wasm **251/251**（248 不退化 +3：4MiB
+  实际/声明 10 流式中止 seen<1MiB+stored 谎报
+  拒、compress 往返+download、caps 校验+CRC/
+  截断拒）；Chrome 159 真 File/OPFS：
+  main=42 storedSize=131381 zipSize=524
+  compressed=1 abortSeen=65536（4MiB 实际在
+  64KiB chunk 处中止）bombAbsent=true
+  bigOk=true lsProjKeys=0。残余：chunk 粒度由
+  引擎定（峰值含一个 chunk，明示）；导入不
+  保留 mtime/权限；真拖放手势 headless 未证。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
