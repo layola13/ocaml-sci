@@ -6614,6 +6614,59 @@ let argc_argv_decl : family_decl =
         ("sa_argv_g", [ "SA_UNUSED"; "sa_argv_g" ]);
       ];
     fam_unnamed_refs = [] }
+(* Segment111 (101380): fs/nh/std shared-helper
+   pairs.  Each pair is a conditional small emit
+   (fs_next counter under probe/regex/json/string/
+   fs/proc/net/http/term presence, next_handle
+   counter under multipart/toml/yaml/compress/
+   cookie/crypto/string/env/js/task/http/term
+   presence, std last-error under fs/proc/net/
+   http/term/parse_iso presence without io+time,
+   whose own family already registers the same two
+   names when it emits them), so no constant
+   emission is claimed: the family registers only
+   where the pair actually emits, as two pieces
+   (comment+decl, func) whose concatenation is
+   the former literal byte for byte.  Shadow
+   first, cut after the dual came back all-zero.
+   Internal registration only: the emit_c
+   interface and build-c wiring are unchanged. *)
+let fs_counter_decl : family_decl =
+  { fam_name = "fs_counter_shared";
+    fam_droppable_names = [ "sa_fs_next"; "sa_fs_alloc" ];
+    fam_root_names = []; fam_unnamed_root = false;
+    fam_refs =
+      [
+        ("sa_fs_next", [ "SA_UNUSED"; "sa_fs_next" ]);
+        ( "sa_fs_alloc",
+          [ "SA_UNUSED"; "sa_fs_alloc"; "sa_fs_next" ] );
+      ];
+    fam_unnamed_refs = [] }
+let nh_counter_decl : family_decl =
+  { fam_name = "nh_counter_shared";
+    fam_droppable_names = [ "sa_nh_next"; "sa_nh_alloc" ];
+    fam_root_names = []; fam_unnamed_root = false;
+    fam_refs =
+      [
+        ("sa_nh_next", [ "SA_UNUSED"; "sa_nh_next" ]);
+        ( "sa_nh_alloc",
+          [ "SA_UNUSED"; "sa_nh_alloc"; "sa_nh_next" ] );
+      ];
+    fam_unnamed_refs = [] }
+let std_last_error_decl : family_decl =
+  { fam_name = "std_last_error_shared";
+    fam_droppable_names =
+      [ "sa_cx_std_last_error"; "sa_cx_finish_std" ];
+    fam_root_names = []; fam_unnamed_root = false;
+    fam_refs =
+      [
+        ( "sa_cx_std_last_error",
+          [ "SA_UNUSED"; "sa_cx_std_last_error" ] );
+        ( "sa_cx_finish_std",
+          [ "SA_UNUSED"; "sa_cx_finish_std";
+            "sa_cx_std_last_error" ] );
+      ];
+    fam_unnamed_refs = [] }
 (* Segment108 (101061): guard chunk families.  Each
    r22_guard_chunks entry rises to a family in the
    segment83/84/85 shape: authored declaration
@@ -8750,6 +8803,10 @@ let emit_c_full_blocks_pieces (m : module_)
      flag; shadow first, cut after the dual came
      back all-zero *)
   let argc_builtin_cut = true in
+  (* segment111 (101380): fs/nh/std cut flag;
+     shadow first, cut after the dual came back
+     all-zero *)
+  let fs_nh_std_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -19397,14 +19454,16 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
      || fs_present || proc_present || net_present
      || http_server_present || http_client_present
      || term_present then
-    emit {|/* Shared fs_next handle counter (base 1000000, append-only,
+    emit_family_pieces ~cut:fs_nh_std_cut fs_counter_decl
+      [ {|/* Shared fs_next handle counter (base 1000000, append-only,
    never reused): the D-class probe family, the E-class
    regex/json families and the fs file family allocate from
    the same sequence as the interpreter fs_next, so
    interleaved handles keep the interpreter numbering. */
-static uint64_t sa_fs_next SA_UNUSED = 1000000;
+static uint64_t sa_fs_next SA_UNUSED = 1000000;|};
+        {|
 static SA_UNUSED uint64_t sa_fs_alloc(void) { return sa_fs_next++; }
-|};
+|} ];
   if probe_present || json_present || http_client_present then
     emit_family_pieces shared_json_decl
     [ {|/* Shared JSON document parser: a faithful mirror of the
@@ -20685,18 +20744,20 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
      || string_present || env_present || js_present
      || task_present || http_server_present
      || http_client_present || term_present then
-    emit {|/* Shared next_handle counter (base 100000, append-only,
+    emit_family_pieces ~cut:fs_nh_std_cut nh_counter_decl
+      [ {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
    and the F-class compress, cookie and crypto_rest families
    allocate from the same sequence as the interpreter
    next_handle, so interleaved handles keep the interpreter
    numbering; distinct from the fs_next counter (base
    1000000). */
-static uint64_t sa_nh_next SA_UNUSED = 100000;
+static uint64_t sa_nh_next SA_UNUSED = 100000;|};
+        {|
 static SA_UNUSED uint64_t sa_nh_alloc(void) {
   return __atomic_fetch_add(&sa_nh_next, 1, __ATOMIC_RELAXED);
 }
-|};
+|} ];
   if multipart_present then
     emit_family_pieces multipart_decl
     [ {|/* E-class multipart whole-family core helpers (muse 60634, first
@@ -39072,16 +39133,20 @@ static SA_UNUSED void * sa_cx_libc_realloc(void *ptr, uint64_t size) {
   if (fs_present || proc_present || net_present
       || http_server_present || http_client_present
       || term_present || parse_iso_present)
-     && not io_time_present then emit {|
+     && not io_time_present then
+    emit_family_pieces ~cut:fs_nh_std_cut
+      std_last_error_decl
+      [ {|
 /* std last-error state shared with the io+time block:
    emitted here when that block is absent so fs/proc/net
    programs still carry it (addr arms write it) */
-static int64_t sa_cx_std_last_error SA_UNUSED;
+static int64_t sa_cx_std_last_error SA_UNUSED;|};
+        {|
 static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
   sa_cx_std_last_error = code;
   return code;
 }
-|};
+|} ];
   if fs_present || proc_present || net_present
      || http_server_present || http_client_present
      || term_present then
