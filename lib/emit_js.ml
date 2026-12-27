@@ -31863,7 +31863,9 @@ let l7_rename =
 let l7_renamed = ref false
 
 (* Refcount-decrement idiom helper (js102 audit,
-   A/B default off; SA_JS_REFDEC=1 enables): the
+   default on since 2026-12-28 per muse DM98039
+   three-negative rule after harness 24/24
+   default/refdec; SA_JS_REFDEC=0 disables): the
    sequence [x=$$(a);x=$Q(x);$7(a,x);] (load the
    offset-16568 refcount field, subtract one via
    [$Q], store it back via [$7], keep the new
@@ -31880,8 +31882,8 @@ let l7_renamed = ref false
    Please BEAR review. *)
 let refdec =
   match Sys.getenv_opt "SA_JS_REFDEC" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
