@@ -7229,6 +7229,97 @@ L_ENTRY:
      ^ "+du.largest[0].path+':'+du.largest[0].size+','"
      ^ "+one.bytes+','+miss+','+cap)")
     "9,3,2,1,5,2,6,proj/a.txt:5,4,ENOENT,true";
+  (* Cluster 63: lion 100297 glob/du review points. *)
+  check_glue "glob63 brace class case illegal"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob63a',"
+     ^ "webFsFiles:{'proj/A.txt':'1','proj/a.txt':'2',"
+     ^ "'proj/b1.txt':'3','proj/c2.txt':'4',"
+     ^ "'proj/{x}.txt':'5','proj/,.txt':'6'}});"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const err=(p,o)=>{try{api.fsGlob(p,o);"
+     ^ "return 'none'}catch(e){return e.code}};"
+     ^ "console.log(g('proj/{a,{b1,c2}}.txt')+','"
+     ^ "+g('proj/{a,a}.txt')+','+g('proj/{a}.txt')"
+     ^ "+','+g('proj/A.txt')+','+g('proj/[a].txt')"
+     ^ "+','+g('proj/[!a]?.txt')+','"
+     ^ "+(g('proj/[!a]?.txt')"
+     ^ "===g('proj/[^a]?.txt'))+','"
+     ^ "+g('proj/[{]x[}].txt')+','"
+     ^ "+g('proj/{[{,],a}.txt')+','"
+     ^ "+err('proj/[z-a].txt')+','"
+     ^ "+err('proj/[ab.txt')+','+err('proj/a}b')"
+     ^ "+','+err('{a,b')+','"
+     ^ "+err(Array(9).fill('{a,b}').join(''))+','"
+     ^ "+api.fsGlob(Array(9).fill('{a,b}')"
+     ^ ".join(''),{maxExpansions:512}).length)")
+    ("proj/a.txt|proj/b1.txt|proj/c2.txt,"
+     ^ "proj/a.txt,proj/a.txt,proj/A.txt,proj/a.txt,"
+     ^ "proj/b1.txt|proj/c2.txt,true,"
+     ^ "proj/{x}.txt,proj/,.txt|proj/a.txt,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,0");
+  check_glue "glob63 starstar dot only cwd"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob63b',"
+     ^ "webFsFiles:{'a/b.txt':'1','a/x/b.txt':'2',"
+     ^ "'a/.h/b.txt':'3','a/.top.txt':'4',"
+     ^ "'a/x/y.txt':'5'}});"
+     ^ "api.fsMkdir('a');"
+     ^ "api.fsSymlink('x','a/linkdir');"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const err=(p,o)=>{try{api.fsGlob(p,o);"
+     ^ "return 'none'}catch(e){return e.code}};"
+     ^ "console.log(g('a/**/b.txt')+','"
+     ^ "+g('a/**/b.txt',{dot:true})+','"
+     ^ "+g('a/**/.top.txt')+','+g('a/**')+','"
+     ^ "+g('*.txt',{cwd:'a/x'})+','"
+     ^ "+err('**',{onlyFiles:true,onlyDirs:true})"
+     ^ "+','+err('*',{cwd:'nope'})+','"
+     ^ "+err('*',{cwd:'a/b.txt'})+','"
+     ^ "+err('*',{cwd:'a/linkdir'}))")
+    ("a/b.txt|a/x/b.txt,"
+     ^ "a/.h/b.txt|a/b.txt|a/x/b.txt,a/.top.txt,"
+     ^ "a|a/b.txt|a/linkdir|a/x|a/x/b.txt|a/x/y.txt,"
+     ^ "a/x/b.txt|a/x/y.txt,EINVAL,ENOENT,ENOTDIR,"
+     ^ "ENOTDIR");
+  check_glue "du63 logical largest root cap"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'du63',"
+     ^ "webFsFiles:{'proj/a.bin':'0123456789',"
+     ^ "'proj/z.bin':'0123456789'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsLink('proj/a.bin','proj/m-hard');"
+     ^ "api.fsSymlink('a.bin','proj/link');"
+     ^ "const du=api.fsDu('proj');"
+     ^ "const root=api.fsDu('');"
+     ^ "api.fsWriteFile('deep/x.txt','xx',"
+     ^ "{createParents:true});"
+     ^ "const deep=api.fsDu('deep');"
+     ^ "api.fsWriteFile('proj/sparse','');"
+     ^ "api.fsTruncate('proj/sparse',100);"
+     ^ "const sparse=api.fsDu('proj/sparse');"
+     ^ "let partial='unset',cap=false;"
+     ^ "try{partial=api.fsDu('proj',"
+     ^ "{maxEntries:1})}catch(e){cap=e.message"
+     ^ ".includes('maxEntries')}"
+     ^ "console.log(du.bytes+','+du.files+','"
+     ^ "+du.dirs+','+du.entries+','"
+     ^ "+du.largest.map(e=>e.path+':'+e.size)"
+     ^ ".join('|')+','+root.dirs+','+deep.dirs"
+     ^ "+','+deep.bytes+','+sparse.bytes+','"
+     ^ "+sparse.dirs+','+sparse.largest[0].path"
+     ^ "+':'+sparse.largest[0].size+','+partial"
+     ^ "+','+cap)")
+    ("20,3,1,5,proj/a.bin:10|proj/z.bin:10,1,1,2,"
+     ^ "100,0,proj/sparse:100,unset,true");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";

@@ -9211,22 +9211,66 @@ function saDefaultHost(ctx) {
   // implicit dirs are candidates, symlinks match as
   // links (never followed into), hardlink inodes
   // count once in fsDu.
-  const fsGlobExpand = (pat) => {
-    const open = pat.indexOf("{");
-    if (open < 0) return [pat];
+  // Cluster 63 (lion 100297): brace nesting is
+  // supported but expansion is capped (default
+  // 256 leaves, {maxExpansions}) so {a,b} repeated
+  // cannot explode combinatorially; braces/commas
+  // inside [...] are literal.  Unbalanced braces
+  // and unterminated/invalid classes (incl. a
+  // reversed range) refuse EINVAL:1.  Class
+  // negation is [!...] or [^...]; matching is
+  // exact case-sensitive, backslash is literal
+  // (no escape form).
+  const fsGlobClassEnd = (s, i) => {
+    let j = i + 1;
+    if (s[j] === "!" || s[j] === "^") j++;
+    if (s[j] === "]") j++;
+    while (j < s.length && s[j] !== "]") j++;
+    return j < s.length ? j : -1;
+  };
+  const fsGlobExpand = (pat, budget) => {
+    let open = -1;
+    for (let i = 0; i < pat.length; i++) {
+      if (pat[i] === "[") {
+        const j = fsGlobClassEnd(pat, i);
+        if (j < 0) break;
+        i = j;
+      } else if (pat[i] === "{") { open = i; break; }
+      else if (pat[i] === "}")
+        throw fsDirErr("EINVAL", 1,
+          "fsGlob unbalanced brace in pattern: "
+          + pat);
+    }
+    if (open < 0) {
+      if (++budget.n > budget.cap)
+        throw fsDirErr("EINVAL", 1,
+          "fsGlob brace expansion over "
+          + "maxExpansions " + budget.cap
+          + " in pattern: " + budget.pat);
+      return [pat];
+    }
     let depth = 0, close = -1;
     for (let i = open; i < pat.length; i++) {
-      if (pat[i] === "{") depth++;
+      if (pat[i] === "[") {
+        const j = fsGlobClassEnd(pat, i);
+        if (j < 0) break;
+        i = j;
+      } else if (pat[i] === "{") depth++;
       else if (pat[i] === "}" && --depth === 0) {
         close = i; break; }
     }
     if (close < 0)
-      throw new Error("sa-wasm: fsGlob unbalanced "
-        + "brace in pattern: " + pat);
+      throw fsDirErr("EINVAL", 1,
+        "fsGlob unbalanced brace in pattern: "
+        + pat);
     const inner = pat.slice(open + 1, close);
     const alts = [];
     let d = 0, start = 0;
     for (let i = 0; i <= inner.length; i++) {
+      if (i < inner.length && inner[i] === "[") {
+        const j = fsGlobClassEnd(inner, i);
+        if (j >= 0) { i = j; continue; }
+      }
       if (i === inner.length
           || (inner[i] === "," && d === 0)) {
         alts.push(inner.slice(start, i));
@@ -9238,7 +9282,7 @@ function saDefaultHost(ctx) {
     for (const a of alts)
       for (const rest of fsGlobExpand(
           pat.slice(0, open) + a
-          + pat.slice(close + 1)))
+          + pat.slice(close + 1), budget))
         out.push(rest);
     return out;
   };
@@ -9249,32 +9293,46 @@ function saDefaultHost(ctx) {
       if (c === "*") re += "[^/]*";
       else if (c === "?") re += "[^/]";
       else if (c === "[") {
-        let j = i + 1;
-        if (seg[j] === "!" || seg[j] === "^") j++;
-        if (seg[j] === "]") j++;
-        while (j < seg.length && seg[j] !== "]") j++;
-        if (j >= seg.length) re += "\\[";
-        else {
-          let cls = seg.slice(i + 1, j);
-          if (cls.startsWith("!"))
-            cls = "^" + cls.slice(1);
-          re += "[" + cls.replace(/\\/g, "\\\\")
-            + "]";
-          i = j;
-        }
+        const j = fsGlobClassEnd(seg, i);
+        if (j < 0)
+          throw fsDirErr("EINVAL", 1,
+            "fsGlob unterminated character class "
+            + "in pattern segment: " + seg);
+        let cls = seg.slice(i + 1, j);
+        if (cls.startsWith("!"))
+          cls = "^" + cls.slice(1);
+        re += "[" + cls.replace(/\\/g, "\\\\")
+          + "]";
+        i = j;
       } else
         re += c.replace(/[.+^${}()|\\]/g, "\\$&");
     }
-    return new RegExp(re + "$");
+    try { return new RegExp(re + "$"); }
+    catch (e) {
+      throw fsDirErr("EINVAL", 1,
+        "fsGlob invalid character class in "
+        + "pattern segment: " + seg);
+    }
   };
   // fsGlob(pattern, {cwd, dot, onlyFiles, onlyDirs,
-  // maxMatches}): `*`/`?`/`[...]` within a segment,
-  // `**` as a whole segment spans zero or more
-  // segments, `{a,b}` alternation.  Dot-names match
-  // only a dot-led segment or {dot:true}.  `..`
-  // segments refuse EINVAL; a leading `/` is
-  // root-relative.  Over maxMatches (default
-  // 10000) refuses loud, never truncates.
+  // maxMatches, maxExpansions}): `*`/`?`/`[...]`
+  // within a segment, `**` as a whole segment
+  // spans zero or more segments (a/**/b matches
+  // a/b; trailing a/** also matches a itself),
+  // `{a,b}` alternation (nested, empty alternative
+  // allowed, {a} is a).  Dot-names match only a
+  // dot-led segment or {dot:true}; `**` never
+  // crosses a dot segment without dot:true, but
+  // an explicit dot-led segment after it matches.
+  // `..` segments refuse EINVAL; a leading `/` is
+  // root-relative.  onlyFiles+onlyDirs together
+  // refuse EINVAL; cwd must be an existing real
+  // or implicit directory (missing ENOENT:3,
+  // file/symlink ENOTDIR:6, never followed).
+  // Results sort by path (code-unit order) and
+  // duplicate expansions ({a,a}) dedup to one
+  // entry.  Over maxMatches (default 10000)
+  // refuses loud, never truncates.
   ctx.fsGlob = (pattern, options = {}) => {
     if (typeof pattern !== "string" || !pattern)
       throw new Error("sa-wasm: fsGlob pattern must "
@@ -9287,10 +9345,23 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: fsGlob maxMatches "
         + "must be a non-negative integer, got "
         + cap);
+    const xcap = options.maxExpansions ?? 256;
+    if (!(xcap === Infinity
+        || (Number.isInteger(xcap) && xcap >= 0)))
+      throw new Error("sa-wasm: fsGlob "
+        + "maxExpansions must be a non-negative "
+        + "integer, got " + xcap);
+    if (options.onlyFiles === true
+        && options.onlyDirs === true)
+      throw fsDirErr("EINVAL", 1,
+        "fsGlob onlyFiles and onlyDirs are "
+        + "mutually exclusive");
     let pat = pattern.normalize("NFC");
     if (pat.startsWith("/")) pat = pat.slice(1);
     if (pat.startsWith("./")) pat = pat.slice(2);
-    const pats = fsGlobExpand(pat).map((q) => {
+    const expanded = fsGlobExpand(pat,
+      { n: 0, cap: xcap, pat: pattern });
+    const pats = expanded.map((q) => {
       const segs = q.split("/").filter((x) => x);
       if (segs.some((x) => x === ".."))
         throw fsDirErr("EINVAL", 1,
@@ -9299,7 +9370,7 @@ function saDefaultHost(ctx) {
       return segs.map((x) => x === "**"
         ? "**" : fsGlobSegRe(x));
     });
-    const dotSeg = fsGlobExpand(pat).map((q) =>
+    const dotSeg = expanded.map((q) =>
       q.split("/").filter((x) => x)
         .map((x) => x.startsWith(".")));
     const byPath = new Map();
@@ -9315,6 +9386,16 @@ function saDefaultHost(ctx) {
             lastModified: null, mode: null,
             uid: null, gid: null, implicit: true });
       }
+    }
+    if (cwd) {
+      const ce = byPath.get(cwd);
+      if (!ce)
+        throw fsDirErr("ENOENT", 3,
+          "fsGlob cwd no such path: " + cwd);
+      if (!ce.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsGlob cwd is not a directory: "
+          + cwd);
     }
     const matchSegs = (res, dots, names) => {
       if (!res.length) return !names.length;
@@ -9367,7 +9448,8 @@ function saDefaultHost(ctx) {
         inode: e.inode ?? null,
         implicit: !!e.implicit });
     }
-    out.sort((a, b) => a.path < b.path ? -1 : 1);
+    out.sort((a, b) => a.path < b.path ? -1
+      : a.path > b.path ? 1 : 0);
     if (out.length > cap)
       throw new Error("sa-wasm: fsGlob " + pattern
         + " has " + out.length
@@ -9376,10 +9458,22 @@ function saDefaultHost(ctx) {
     return out;
   };
   // fsDu(path = "", {maxEntries}): subtree size
-  // accounting.  File bytes count once per hardlink
-  // inode; symlink stored bytes report separately
-  // (symlinkBytes) and never follow.  A file path
-  // accounts itself; missing is ENOENT:3.
+  // accounting.  Bytes are logical file lengths
+  // (the simulated layer stores real bytes, so a
+  // zero-extended file counts its full length;
+  // there is no sparse/allocation accounting).
+  // File bytes count once per hardlink inode;
+  // symlink stored bytes report separately
+  // (symlinkBytes) and never follow.  largest is
+  // size-descending, path-ascending on ties, a
+  // hardlink inode enters once under its
+  // lexicographically first path, symlinks/dirs
+  // never enter.  Over maxEntries refuses loud
+  // with no partial result.  The named root
+  // counts in dirs when it is a directory
+  // (explicit or implicit); the virtual root ""
+  // itself does not.  A file path accounts
+  // itself; missing is ENOENT:3.
   ctx.fsDu = (path = "", options = {}) => {
     const norm = fsNormArg("fsDu", path, true);
     const cap = options.maxEntries ?? 10000;
@@ -9418,6 +9512,8 @@ function saDefaultHost(ctx) {
         }
       }
     }
+    entries.sort((a, b) => a.path < b.path ? -1
+      : a.path > b.path ? 1 : 0);
     if (entries.length > cap)
       throw new Error("sa-wasm: fsDu "
         + (norm || ".") + " has " + entries.length
