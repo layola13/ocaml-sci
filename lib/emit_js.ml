@@ -36287,8 +36287,10 @@ let dispatch_dead_temp ~body ~enclosing ~contains
             end
       end
 
-(* const-arg specialized helpers (js78 audit, A/B default
-   off; SA_JS_CONST_ARG=1 enables): the i64 helpers
+(* const-arg specialized helpers (js78 audit, default on
+   since 2026-12-27 per muse DM98039 three口径-negative
+   rule after harness 24/24 default/constarg;
+   SA_JS_CONST_ARG=0 disables): the i64 helpers
    [$b]/[$g]/[$c] are called with literal second argument
    1 / 8 / 10 at 1,059 / 412 / 406 sites on the js77
    connect 2,953,739 B.  Rewriting [$b(x,1)] -> [$Y1(x)],
@@ -36308,8 +36310,8 @@ let dispatch_dead_temp ~body ~enclosing ~contains
    store-pair, on final body text. *)
 let const_arg =
   match Sys.getenv_opt "SA_JS_CONST_ARG" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let const_arg_body body =
   if not const_arg then body
