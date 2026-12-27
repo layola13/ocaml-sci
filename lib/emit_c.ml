@@ -6086,11 +6086,17 @@ let http_client_decl : family_decl =
    literals like the need_*/present/shared/http
    declarations; the pieces and their span
    registration are segment92's, unchanged.  Shadow
-   first ([fs_cut] false at the emit sites):
-   alignment/ref-group counters count the families,
-   verdict/refs stay classifier-derived and span
-   still counts piece-group until the dual is
-   all-zero.  No standalone piece group remains, so
+   first ([fs_cut] false), cut after the dual came
+   back all-zero (corpus aligned 62457 -> 64134,
+   name/verdict/straddle/declared-missing/overlap
+   and ref group/closure-missing/decl counters all
+   zero, ref_fallback 0, ref_closure_extra_entry
+   251 -> 1031 from the task variant/unnamed union,
+   260 per task instance, bytes identical): quad
+   entries now read verdict and reference list from
+   the declarations under the segment83/84 guards,
+   span counts as family span.  No standalone piece
+   group remains, so
    the [emit_pieces] registrar is removed again
    (piece-group analysis path kept for synthetic
    guards/future splits). *)
@@ -12003,7 +12009,7 @@ static SA_UNUSED uint64_t sa_cx_time_format_utc_handle(int64_t ms,
     || List.exists (fun s -> List.mem s.fname der_externs) externs
   in
   if der_present then
-    emit_family_pieces ~cut:false der_decl
+    emit_family_pieces der_decl
     [ {|/* B-class DER family core helpers (muse 60335, order 1): the nine
    DER parse/convert externs mirrored from lib/interp.ml byte for
    byte (single-byte tags, definite lengths up to two long-form
@@ -33242,7 +33248,7 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
 }
 |};
   if io_time_present then
-    emit_family_pieces ~cut:false io_time_decl
+    emit_family_pieces io_time_decl
     [ {|
 /* F-class io+time_rest whole-family core helpers (muse 61117
    order 6): the 15 sa_io_* and 10 sa_time_* rest names plus
@@ -33963,7 +33969,7 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
 }
 |};
   if task_present then
-    emit_family_pieces ~cut:false task_decl
+    emit_family_pieces task_decl
     [ {|/* F-class task/thread/sync/chan/coop whole-family core
    helpers (muse 61117 order 8): all 51 names mirrored from
    lib/interp.ml.  Residual17 (muse 81895): the pthread
@@ -41858,7 +41864,7 @@ static SA_UNUSED int32_t sa_cx_netx_shutdown(void) {
 }
 |} ];
   if proc_present then
-    emit_family_pieces ~cut:false proc_decl
+    emit_family_pieces proc_decl
     [ {|#if defined(_WIN32)
 |};
     {|#include <process.h>

@@ -230743,13 +230743,18 @@ L_ENTRY:
      && List.sort String.compare
           (List.filter_map
              (fun f ->
-                if f.Emit_c.fs_cut then None
-                else Some f.Emit_c.fs_decl.Emit_c.fam_name)
+                if
+                  List.mem f.Emit_c.fs_decl.Emit_c.fam_name
+                    [ "der_present"; "io_time_present";
+                      "proc_present"; "task_present" ]
+                  && f.Emit_c.fs_cut
+                then Some f.Emit_c.fs_decl.Emit_c.fam_name
+                else None)
              families)
         = [ "der_present"; "io_time_present";
             "proc_present"; "task_present" ]
-     && a.Emit_c.bla_span_piece_covered = 371
-     && a.Emit_c.bla_span_piece_from_source = 371
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_span_piece_from_source = 0
      && a.Emit_c.bla_span_covered
         = a.Emit_c.bla_family.Emit_c.fr_aligned
      && a.Emit_c.bla_span_exact
@@ -230757,7 +230762,7 @@ L_ENTRY:
      && a.Emit_c.bla_span_from_source
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_family
-        = a.Emit_c.bla_family.Emit_c.fr_aligned - 371
+        = a.Emit_c.bla_family.Emit_c.fr_aligned
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_mismatch = 0
      && a.Emit_c.bla_span_missing = 0
@@ -230771,7 +230776,12 @@ L_ENTRY:
        Emit_c.emit_c_full_blocks_pieces m
      in
      let quad93 =
-       List.filter (fun f -> not f.Emit_c.fs_cut) families
+       List.filter
+         (fun f ->
+            List.mem f.Emit_c.fs_decl.Emit_c.fam_name
+              [ "der_present"; "io_time_present";
+                "proc_present"; "task_present" ])
+         families
      in
      piece_groups = []
      && List.sort compare
@@ -230867,9 +230877,9 @@ L_ENTRY:
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
-          "\"span_piece_covered\":371"
+          "\"span_piece_covered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"span_piece_from_source\":371"
+          "\"span_piece_from_source\":0"
      && Util.contains dr.Emit_c.dr_json
           "\"span_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -230939,10 +230949,10 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"span_piece_covered\":371"
+       Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"span_from_source\":"
        && Util.contains line
-            "\"span_piece_from_source\":371"
+            "\"span_piece_from_source\":0"
        && Util.contains line "\"span_mismatch\":0"
        && Util.contains line "\"span_fallback\":0"
      in
