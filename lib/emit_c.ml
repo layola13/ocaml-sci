@@ -8585,7 +8585,18 @@ let emit_c_full_blocks_pieces (m : module_)
     if synth = [] then m else { m with sigs = m.sigs @ synth }
   in
   let buf = Buffer.create 8192 in
+  (* segment109 (101151): dynamic family collector
+     hook -- while a collector is open, [emit] records
+     each line's buffer offset and text; the bytes
+     emitted are unchanged *)
+  let dyn_collect : (int * string) list ref option ref =
+    ref None
+  in
   let emit s =
+    (match !dyn_collect with
+     | Some lines ->
+         lines := (Buffer.length buf, s) :: !lines
+     | None -> ());
     Buffer.add_string buf s;
     Buffer.add_char buf '\n'
   in
@@ -8677,6 +8688,97 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_stop = stop; fs_pieces = spans;
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
+  in
+  (* Segment109 (101151): conditional extern
+     prototype/pp dynamic registration.  The head
+     conditional region (per-name POSIX prototype
+     self-declarations under [#if !defined(_WIN32)],
+     the math/mem include blocks plus the portability
+     [#if] line, and the atomic/rdtsc [#error] pp
+     blocks) emits a program-dependent subset of
+     lines, so no static family text or declaration
+     fits it: a static declaration would report
+     declared-missing names in programs without the
+     trigger and group-extra unnamed references in
+     programs without clock_gettime/nanosleep.  The
+     collector instead records the lines actually
+     emitted in a bracketed region (one chunk per
+     line, a comment line merging into the following
+     chunk as the classifier chunks it) and the
+     declaration is built at close time from the
+     same trigger conditions that emitted the lines
+     (droppable [_getpid] only when declared,
+     unnamed [sa_cx_timespec] only when
+     clock_gettime/nanosleep is declared).  Each
+     region follows a preprocessor chunk, so the
+     first chunk starts exactly at the region start
+     (the segment107 exact_first situation,
+     [fs_ws_prefix] 0); a pp chunk span includes its
+     trailing newline, a decl/func/type chunk span
+     ends at its [;]/[}].  Shadow first
+     ([cond_dyn_cut] false), cut after the dual
+     came back all-zero.  Internal registration
+     only: the emit_c interface and build-c wiring
+     are unchanged. *)
+  let cond_dyn_cut = false in
+  let dyn_begin () =
+    match !dyn_collect with
+    | Some _ ->
+        failwith "emit_c: dyn family collector nested"
+    | None -> dyn_collect := Some (ref [])
+  in
+  let dyn_close ~name ~droppable ~refs ~unnamed_refs () =
+    let lines =
+      match !dyn_collect with
+      | Some lines ->
+          dyn_collect := None;
+          List.rev !lines
+      | None ->
+          failwith "emit_c: dyn family collector not open"
+    in
+    match lines with
+    | [] -> ()
+    | (start, _) :: _ ->
+        let is_comment s =
+          let len = String.length s in
+          len >= 4 && String.sub s 0 2 = "/*"
+          && String.sub s (len - 2) 2 = "*/"
+        in
+        let rec go chunk_start acc = function
+          | [] -> List.rev acc
+          | (off, s) :: rest ->
+              if is_comment s && rest <> [] then
+                go chunk_start acc rest
+              else
+                let is_pp =
+                  String.length s > 0 && s.[0] = '#'
+                in
+                let core_stop =
+                  off + String.length s
+                  + (if is_pp then 1 else 0)
+                in
+                go core_stop
+                  ({ fp_start = chunk_start;
+                     fp_stop =
+                       (if rest = [] then Buffer.length buf
+                        else core_stop);
+                     fp_core_stop = core_stop }
+                   :: acc)
+                  rest
+        in
+        families83 :=
+          { fs_decl =
+              { fam_name = name;
+                fam_droppable_names = droppable;
+                fam_root_names = [];
+                fam_unnamed_root = true;
+                fam_refs = refs;
+                fam_unnamed_refs = unnamed_refs };
+            fs_start = start;
+            fs_stop = Buffer.length buf;
+            fs_pieces = go start [] lines;
+            fs_ws_prefix = 0; fs_cut = cond_dyn_cut }
+          :: !families83
   in
   (* segment106 (100886): [emit_pieces] registrar
      removed again -- the bcrypt/unicode/aes
@@ -8915,7 +9017,7 @@ let emit_c_full_blocks_pieces (m : module_)
      chunk's <sys/socket.h> only when an sa_net_* name
      is declared, and the self-declaration beside it is
      compatible. *)
-  if
+  let cond_extern_present =
     List.exists
       (fun s ->
          s.fname = "fileno" || s.fname = "fdopen"
@@ -8972,7 +9074,9 @@ let emit_c_full_blocks_pieces (m : module_)
          || s.fname = "setuid"
          || s.fname = "truncate")
       externs
-  then begin
+  in
+  dyn_begin ();
+  if cond_extern_present then begin
     emit "#if !defined(_WIN32)";
     if List.exists (fun s -> s.fname = "__errno_location") externs then
       emit "extern int *__errno_location(void);";
@@ -9902,6 +10006,28 @@ let emit_c_full_blocks_pieces (m : module_)
     end;
     emit "#endif"
   end;
+  dyn_close ~name:"cond_extern"
+    ~droppable:
+      (if
+         List.exists (fun s -> s.fname = "_getpid") externs
+       then [ "_getpid" ]
+       else [])
+    ~refs:
+      (if
+         List.exists (fun s -> s.fname = "_getpid") externs
+       then [ ("_getpid", [ "_getpid" ]) ]
+       else [])
+    ~unnamed_refs:
+      (if
+         List.exists
+           (fun s ->
+              s.fname = "clock_gettime"
+              || s.fname = "nanosleep")
+           externs
+       then [ "sa_cx_timespec" ]
+       else [])
+    ();
+  dyn_begin ();
   let math_present =
     List.exists
       (fun s ->
@@ -10014,6 +10140,8 @@ let emit_c_full_blocks_pieces (m : module_)
        non-GNU TU must reach one of those before reading the
        const through a bare libc pointer. *)
   emit "#if defined(__GNUC__) || defined(__clang__)";
+  dyn_close ~name:"cond_math_mem_gnuc" ~droppable:[]
+    ~refs:[] ~unnamed_refs:[] ();
   emit_family_pieces ~exact_last:true ~exact_first:true
     head_port_decl
     [ {|#define SA_UNUSED __attribute__((unused))
@@ -10078,6 +10206,7 @@ let emit_c_full_blocks_pieces (m : module_)
       (fun inst -> match inst.body with Rdtsc _ -> true | _ -> false)
       m.insts
   in
+  dyn_begin ();
   if uses_atomic then begin
     emit "#if !defined(__GNUC__) && !defined(__clang__)";
     emit
@@ -10091,6 +10220,8 @@ let emit_c_full_blocks_pieces (m : module_)
       "#error \"emit_c: rdtsc uses __builtin_ia32_rdtsc (x86 GNU/Clang only)\"";
     emit "#endif"
   end;
+  dyn_close ~name:"cond_atomic_rdtsc" ~droppable:[]
+    ~refs:[] ~unnamed_refs:[] ();
   (* Residual22 P1b B-lite (muse 82713): panic stderr
      aligns the interpreter shape "PANIC: code=<n> <msg>".
      Internal panics take the canonical interp msg for
