@@ -31571,6 +31571,18 @@ let l3_alias =
 
 let l3_renamed = ref false
 
+(* Store-run helper success flag (see [store_pair_body]
+   below): the prepended helper definitions reference
+   the strip-generated [$B]/[$N] aliases and the
+   renamed [$I], so [prune_runtime] must not let those
+   body tokens disable the aliases, and must seed
+   reachability with [__i64] (renamed [$I]) and [$S0]
+   (its typeof/Number sites make the strip emit the
+   [$B]/[$N] definitions).  The body pass aborts if
+   [$B]/[$N]/[$I] already occur in the body, so the
+   only such tokens are the helper definitions'. *)
+let store_pair_active = ref false
+
 (* Exact-shape [function $L<k>(ptr){return EXPR;}] ->
    [const $L<k>=ptr=>EXPR;] on stripped runtime text
    (see [rt_larrow] above); any guard hit returns the
@@ -35318,6 +35330,355 @@ let l3_alias_body body =
     end
   end
 
+(* store-run helpers (js76 audit, A/B default off;
+   SA_JS_STORE_PAIR=1 enables): adjacent fixed-offset
+   stores to the same pointer register in canonical
+   struct-init order, e.g. [$S0(p,a);$S2(p,b);] (10,028
+   sites on the js75 connect 3,147,678 B) and longer
+   runs [$S0;$S2;$S5;$S1;$S6;$S4;$S8;$S9] (offsets
+   0,8,16,24,32,40,48,56), collapse to one helper call
+   [$M(p,a,b,...);] whose prepended definition writes
+   each field directly through [__dv] with the pointer
+   untagged once.  Six patterns (8/6/4/3/2-store
+   prefixes of the canonical order plus [$S6;$S1],
+   offsets 32,24; names $M/$C/$G/$O/$R/$P from the
+   unused $<letter> pool, assignment picked by text
+   sim) measure on the js75 connect raw -151,544 B /
+   gzip9 -27,641 B / brotli11 -4,919 B incl. helper
+   definitions, three口径-negative.  Only plain
+   identifier pointer and identifier/integer-literal
+   value arguments (census: every site), so moving the
+   value reads before the first store is unobservable:
+   registers/constants, no getters, and the stores
+   write memory, not the locals.  Store order and
+   partial-write-on-throw behaviour are preserved
+   inside the helper.  A pattern is emitted only at
+   >=30 sites (definition fee; below-threshold
+   patterns are disabled and the scan recounts so
+   shorter sub-patterns can still fire).  Same guards
+   as const1: strings/comments skipped verbatim,
+   dynamic surface/template/regex shape aborts, and
+   any helper name already present in body or runtime
+   aborts to the unchanged body.  Runs outermost,
+   after l3-alias, on final body text. *)
+let store_pair =
+  match Sys.getenv_opt "SA_JS_STORE_PAIR" with
+  | Some "1" -> true
+  | _ -> false
+
+let store_pair_body body =
+  store_pair_active := false;
+  if not (store_pair && rt_tbig && rt_number && rt_i64) then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let patterns =
+      [ ("$M", [ 0; 2; 5; 1; 6; 4; 8; 9 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56 ]);
+        ("$C", [ 0; 2; 5; 1; 6; 4 ],
+         [ 0; 8; 16; 24; 32; 40 ]);
+        ("$G", [ 0; 2; 5; 1 ], [ 0; 8; 16; 24 ]);
+        ("$O", [ 0; 2; 5 ], [ 0; 8; 16 ]);
+        ("$R", [ 0; 2 ], [ 0; 8 ]);
+        ("$P", [ 6; 1 ], [ 32; 24 ]) ]
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           ([ "eval("; "new Function"; "globalThis[";
+              "$B"; "$N"; "$I" ]
+            @ List.map (fun (name, _, _) -> name) patterns)
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      (* Parse one [$S<idx>(ptr,arg);] store at [pos]:
+         (idx, ptr, arg, start, end) with ident ptr and
+         ident/integer arg only. *)
+      let parse_store pos =
+        if
+          pos + 3 < n && body.[pos] = '$'
+          && body.[pos + 1] = 'S' && is_digit body.[pos + 2]
+        then begin
+          let j = ref (pos + 2) in
+          while !j < n && is_digit body.[!j] do
+            incr j
+          done;
+          let idx =
+            int_of_string (String.sub body (pos + 2) (!j - pos - 2))
+          in
+          if !j < n && body.[!j] = '(' then begin
+            incr j;
+            let p0 = !j in
+            if
+              !j < n && is_ident body.[!j]
+              && not (is_digit body.[!j])
+            then begin
+              while !j < n && is_ident body.[!j] do
+                incr j
+              done;
+              let ptr = String.sub body p0 (!j - p0) in
+              if !j < n && body.[!j] = ',' then begin
+                incr j;
+                let a0 = !j in
+                if !j < n && body.[!j] = '-' then incr j;
+                if !j < n && is_ident body.[!j] then begin
+                  (* arg: ident, or -?digits *)
+                  let ok =
+                    if is_digit body.[!j] then begin
+                      while !j < n && is_digit body.[!j] do
+                        incr j
+                      done;
+                      true
+                    end
+                    else if body.[a0] = '-' then false
+                    else begin
+                      while !j < n && is_ident body.[!j] do
+                        incr j
+                      done;
+                      true
+                    end
+                  in
+                  if
+                    ok && !j + 1 < n && body.[!j] = ')'
+                    && body.[!j + 1] = ';'
+                  then
+                    Some
+                      ( idx, ptr,
+                        String.sub body a0 (!j - a0),
+                        pos, !j + 2 )
+                  else None
+                end
+                else None
+              end
+              else None
+            end
+            else None
+          end
+          else None
+        end
+        else None
+      in
+      let enabled = Array.make (List.length patterns) true in
+      let counts = Array.make (List.length patterns) 0 in
+      let scan () =
+        Array.fill counts 0 (Array.length counts) 0;
+        let abort = ref false in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          let first =
+            if
+              c = '$' && not (is_ident !prev_sig)
+              && !prev_sig <> '.'
+            then parse_store !i
+            else None
+          in
+          match first with
+          | Some ((_, ptr0, _, _, _) as s0) ->
+              (* collect the maximal same-ptr store run,
+                 whitespace-only gaps *)
+              let run = ref [ s0 ] in
+              let (_, _, _, _, e0) = s0 in
+              let pos = ref e0 in
+              let more = ref true in
+              while !more do
+                let k = ref !pos in
+                while
+                  !k < n
+                  && (body.[!k] = ' ' || body.[!k] = '\n'
+                      || body.[!k] = '\t')
+                do
+                  incr k
+                done;
+                match parse_store !k with
+                | Some ((_, ptr, _, _, e) as st)
+                  when ptr = ptr0 ->
+                    run := st :: !run;
+                    pos := e
+                | _ -> more := false
+              done;
+              let run = Array.of_list (List.rev !run) in
+              let nr = Array.length run in
+              let r = ref 0 in
+              while !r < nr do
+                let (_, ptr, _, start, _) = run.(!r) in
+                if !r > 0 then begin
+                  let (_, _, _, _, pe) = run.(!r - 1) in
+                  Buffer.add_substring out body pe (start - pe)
+                end;
+                (* longest enabled pattern matching here *)
+                let best = ref None in
+                List.iteri
+                  (fun pi (name, seq, _) ->
+                    if enabled.(pi) && !best = None then begin
+                      let ls = List.length seq in
+                      if !r + ls <= nr then begin
+                        let rec matches k = function
+                          | [] -> true
+                          | idx :: rest ->
+                              let (ri, _, _, _, _) =
+                                run.(!r + k)
+                              in
+                              ri = idx && matches (k + 1) rest
+                        in
+                        if matches 0 seq then
+                          best := Some (pi, name, ls)
+                      end
+                    end)
+                  patterns;
+                match !best with
+                | Some (pi, name, ls) ->
+                    counts.(pi) <- counts.(pi) + 1;
+                    Buffer.add_string out name;
+                    Buffer.add_char out '(';
+                    Buffer.add_string out ptr;
+                    for k = 0 to ls - 1 do
+                      let (_, _, arg, _, _) = run.(!r + k) in
+                      Buffer.add_char out ',';
+                      Buffer.add_string out arg
+                    done;
+                    Buffer.add_string out ");";
+                    r := !r + ls
+                | None ->
+                    let (_, _, _, start, e) = run.(!r) in
+                    Buffer.add_substring out body start (e - start);
+                    incr r
+              done;
+              i := !pos;
+              prev_sig := ';'
+          | None ->
+              if c = '"' || c = '\'' then begin
+                let start = !i in
+                incr i;
+                let closed = ref false in
+                while (not !closed) && !i < n do
+                  let d = body.[!i] in
+                  incr i;
+                  if d = '\\' && !i < n then incr i
+                  else if d = c then closed := true
+                  else if d = '\n' then abort := true
+                done;
+                if not !closed then abort := true;
+                Buffer.add_substring out body start
+                  (!i - start);
+                prev_sig := c
+              end
+              else if
+                c = '/' && !i + 1 < n
+                && (body.[!i + 1] = '/'
+                    || body.[!i + 1] = '*')
+              then begin
+                let start = !i in
+                if body.[!i + 1] = '/' then begin
+                  while !i < n && body.[!i] <> '\n' do
+                    incr i
+                  done
+                end
+                else begin
+                  i := !i + 2;
+                  let closed = ref false in
+                  while (not !closed) && !i + 1 < n do
+                    if
+                      body.[!i] = '*'
+                      && body.[!i + 1] = '/'
+                    then begin
+                      i := !i + 2;
+                      closed := true
+                    end
+                    else incr i
+                  done;
+                  if not !closed then abort := true
+                end;
+                Buffer.add_substring out body start
+                  (!i - start)
+              end
+              else if c = '/' then begin
+                if
+                  not
+                    (is_ident !prev_sig || !prev_sig = ')'
+                     || !prev_sig = ']')
+                then abort := true;
+                Buffer.add_char out c;
+                prev_sig := c;
+                incr i
+              end
+              else begin
+                Buffer.add_char out c;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+        done;
+        (!abort, Buffer.contents out)
+      in
+      (* disable below-threshold patterns and recount so
+         shorter sub-patterns can still fire *)
+      let rec settle () =
+        let abort, out = scan () in
+        if abort then None
+        else begin
+          let changed = ref false in
+          Array.iteri
+            (fun pi cnt ->
+              if enabled.(pi) && cnt < 30 then begin
+                enabled.(pi) <- false;
+                changed := true
+              end)
+            counts;
+          if !changed then settle () else Some out
+        end
+      in
+      match settle () with
+      | None -> body
+      | Some out ->
+          let defs = Buffer.create 1024 in
+          List.iteri
+            (fun pi (name, seq, offsets) ->
+              if enabled.(pi) && counts.(pi) >= 30 then begin
+                let params =
+                  List.mapi
+                    (fun k _ ->
+                      String.make 1 (Char.chr (Char.code 'a' + k)))
+                    seq
+                in
+                Buffer.add_string defs
+                  (Printf.sprintf "function %s(p,%s){p=$B(p)?$N(p):p;"
+                     name (String.concat "," params));
+                List.iteri
+                  (fun k off ->
+                    if k > 0 then Buffer.add_char defs ';';
+                    Buffer.add_string defs
+                      (Printf.sprintf
+                         "__dv.setBigInt64(%s,$I(%s),!0)"
+                         (if off = 0 then "p"
+                          else Printf.sprintf "p+%d" off)
+                         (List.nth params k)))
+                  offsets;
+                Buffer.add_char defs '}'
+              end)
+            patterns;
+          if Buffer.length defs = 0 then body
+          else begin
+            store_pair_active := true;
+            Buffer.contents defs ^ out
+          end
+    end
+  end
+
 (* Dispatch-CFG liveness for a dead temp [x] assigned at
    [pos] and used up to [span_end] (js54, shared by
    cmp-inline js55 and temp-inline): safe iff [x] is not
@@ -36888,8 +37249,19 @@ let prune_runtime ?(seed_text = "") body =
   let body_tokens =
     (* [$L3]->[$H] rename (js74): body sites now say [$H],
        so seed reachability with the runtime decl name. *)
-    if !l3_renamed then "$L3" :: scan_tokens body
-    else scan_tokens body
+    let toks =
+      if !l3_renamed then "$L3" :: scan_tokens body
+      else scan_tokens body
+    in
+    (* Store-run helpers (js76): [$B]/[$N]/[$I] body
+       tokens are only the helper definitions' (the pass
+       aborts otherwise); they must not disable the
+       strip aliases they reference. *)
+    if !store_pair_active then
+      List.filter
+        (fun t -> t <> "$B" && t <> "$N" && t <> "$I")
+        toks
+    else toks
   in
   (* Memoized (js70): [allow_alias] is consulted per alias
      site in the runtime strip (Number 278 / typeof 291
@@ -37053,6 +37425,10 @@ let prune_runtime ?(seed_text = "") body =
       starts;
     List.iter (fun t -> Queue.add t queue) (scan_tokens body);
     if !l3_renamed then Queue.add "$L3" queue;
+    if !store_pair_active then begin
+      Queue.add "__i64" queue;
+      Queue.add "$S0" queue
+    end;
     List.iter (fun t -> Queue.add t queue) (scan_tokens seed_text);
     while not (Queue.is_empty queue) do
       let t = Queue.pop queue in
@@ -44097,7 +44473,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    l3_alias_body
+    store_pair_body
+      (l3_alias_body
       (exn_dedupe_body
       (const1_body
       (exn_throw_body
@@ -44109,7 +44486,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
