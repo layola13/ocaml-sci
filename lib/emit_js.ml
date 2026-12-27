@@ -35330,8 +35330,10 @@ let l3_alias_body body =
     end
   end
 
-(* store-run helpers (js76 audit, A/B default off;
-   SA_JS_STORE_PAIR=1 enables): adjacent fixed-offset
+(* store-run helpers (js76 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 default/pair;
+   SA_JS_STORE_PAIR=0 disables): adjacent fixed-offset
    stores to the same pointer register in canonical
    struct-init order, e.g. [$S0(p,a);$S2(p,b);] (10,028
    sites on the js75 connect 3,147,678 B) and longer
@@ -35343,9 +35345,12 @@ let l3_alias_body body =
    prefixes of the canonical order plus [$S6;$S1],
    offsets 32,24; names $M/$C/$G/$O/$R/$P from the
    unused $<letter> pool, assignment picked by text
-   sim) measure on the js75 connect raw -151,544 B /
-   gzip9 -27,641 B / brotli11 -4,919 B incl. helper
-   definitions, three口径-negative.  Only plain
+   sim) measure on the js75 connect 3,147,678 ->
+   2,996,134 B, raw -151,544 B / gzip9 -27,661 B /
+   brotli11 -4,867 B incl. helper definitions,
+   three口径-negative; samples 15/24 down, 9 same,
+   0 up; run median 1696 -> 1686 ms neutral, parse
+   256 -> 247 ms (alternating order, n=11).  Only plain
    identifier pointer and identifier/integer-literal
    value arguments (census: every site), so moving the
    value reads before the first store is unobservable:
@@ -35363,8 +35368,8 @@ let l3_alias_body body =
    after l3-alias, on final body text. *)
 let store_pair =
   match Sys.getenv_opt "SA_JS_STORE_PAIR" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let store_pair_body body =
   store_pair_active := false;
