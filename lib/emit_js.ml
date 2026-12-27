@@ -40076,9 +40076,11 @@ let ac_rename_body body =
     end
   end
 
-(* fn-sort + y3-rename + s0-alias (js90 audit, A/B
-   default off; SA_JS_FN_SORT=1 / SA_JS_Y3_RENAME=1 /
-   SA_JS_S0_ALIAS=1 enable): the js86-89 brotli wall
+(* fn-sort + y3-rename + s0-alias (js90 audit,
+   default on since 2026-12-27 per muse DM98039
+   three口径-negative rule after harness 24/24
+   default/combo; SA_JS_FN_SORT=0 /
+   SA_JS_Y3_RENAME=0 / SA_JS_S0_ALIAS=0 disable): the js86-89 brotli wall
    rejected every rename/helper bundle (1-char renames
    $L0/$S0/$R/$S4/$Y3->$C/$F brotli +75..+937, ch10
    const-helper bundle +1,518, y3s12 case-body helper
@@ -40117,18 +40119,18 @@ let ac_rename_body body =
 
 let fn_sort =
   match Sys.getenv_opt "SA_JS_FN_SORT" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let y3_rename =
   match Sys.getenv_opt "SA_JS_Y3_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let s0_alias =
   match Sys.getenv_opt "SA_JS_S0_ALIAS" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let js90_contains sub s =
   let ls = String.length sub and m = String.length s in
