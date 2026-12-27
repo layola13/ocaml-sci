@@ -231831,6 +231831,267 @@ L_ENTRY:
        && Util.contains line "\"span_fallback\":0"
      in
      with_report = without && reported);
+  (* blocklist99 (100259): the crypto/env piece groups
+     move to full per-family registration (crypto 63
+     names/280 edges/1 unnamed, env 46/211/5; 109
+     names/491 edges; no variant/multi-name/paste or
+     plain unit-name edges, overlap vs the seventeen
+     registered families 0); shadow first via
+     fs_cut=false, cut after the dual came back
+     all-zero; ecdsa/ed/od1/mem piece groups remain *)
+  check "blocklist99 pair_family_covers_pair"
+    (let m = shrink76_load blocklist97_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort String.compare
+          (List.filter_map
+             (fun f ->
+                if
+                  List.mem f.Emit_c.fs_decl.Emit_c.fam_name
+                    [ "crypto_present"; "env_present" ]
+                  && f.Emit_c.fs_cut
+                then Some f.Emit_c.fs_decl.Emit_c.fam_name
+                else None)
+             families)
+        = [ "crypto_present"; "env_present" ]
+     && fam.Emit_c.fr_aligned = fam.Emit_c.fr_entries
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist99 pair_decl_complete"
+    (let pair = [ Emit_c.crypto_decl; Emit_c.env_decl ] in
+     let all =
+       pair
+       @ [ Emit_c.der_decl; Emit_c.io_time_decl;
+           Emit_c.task_decl; Emit_c.proc_decl;
+           Emit_c.shared_json_decl; Emit_c.http_server_decl;
+           Emit_c.http_client_decl; Emit_c.shared_decl;
+           Emit_c.core_decl; Emit_c.probe_decl;
+           Emit_c.string_decl; Emit_c.need_registry_decl;
+           Emit_c.need_frame_decl; Emit_c.need_stage_decl;
+           Emit_c.need_out_decl; Emit_c.need_checked_decl;
+           Emit_c.need_fast_decl ]
+     in
+     List.map
+       (fun d -> List.length d.Emit_c.fam_droppable_names)
+       pair
+     = [ 63; 46 ]
+     && List.map
+          (fun d ->
+             List.fold_left
+               (fun acc (_, rr) -> acc + List.length rr)
+               0 d.Emit_c.fam_refs)
+          pair
+        = [ 280; 211 ]
+     && List.map
+          (fun d -> List.length d.Emit_c.fam_unnamed_refs)
+          pair
+        = [ 1; 5 ]
+     && List.for_all
+          (fun d ->
+             d.Emit_c.fam_root_names = []
+             && d.Emit_c.fam_unnamed_root
+             && List.length d.Emit_c.fam_refs
+                = List.length d.Emit_c.fam_droppable_names
+             && List.for_all
+                  (fun nm ->
+                     List.mem_assoc nm d.Emit_c.fam_refs)
+                  d.Emit_c.fam_droppable_names)
+          pair
+     && Emit_c.crypto_decl.Emit_c.fam_unnamed_refs
+        = [ "sa_cx_cr_hash_ent" ]
+     && (match
+           List.assoc_opt "sa_cx_cr_hash"
+             Emit_c.crypto_decl.Emit_c.fam_refs
+         with
+         | Some rr ->
+             List.mem "sa_cx_cr_digest" rr
+             && List.mem "sa_cx_stage" rr
+         | None -> false)
+     && List.mem "sa_cx_env_buf"
+          Emit_c.env_decl.Emit_c.fam_unnamed_refs
+     && (let names =
+           List.concat_map
+             (fun d -> d.Emit_c.fam_droppable_names)
+             all
+         in
+         List.length names = 1049
+         && List.length (List.sort_uniq String.compare names)
+            = 1049));
+  check "blocklist99 pair_synthetic_shadow_uncut"
+    (let text =
+       "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "crypto_present";
+               fam_droppable_names = [ "sa_foo" ];
+               fam_root_names = []; fam_unnamed_root = true;
+               fam_refs =
+                 [ ("sa_foo",
+                    [ "SA_UNUSED"; "sa_bar"; "sa_foo" ]) ];
+               fam_unnamed_refs = [] };
+           fs_start = 0; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 0; fp_stop = len;
+                 fp_core_stop = len - 1 } ];
+           fs_ws_prefix = 0; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 0
+     && shadow.Emit_c.bla_fine_derived = 1
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist99 pair_verdict_eq_text"
+    (let m = shrink76_load blocklist97_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_closure_extra_entry\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist99 pair_accounting"
+    (let m = shrink76_load blocklist97_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist99 escapes_independent_pair"
+    (let m = shrink76_load blocklist97_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist99 report_pair_fields_byte_eq"
+    (let m = shrink76_load blocklist97_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist99_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":"
+       && Util.contains line "\"ref_from_family\":"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* overflow96 (99881): fptosi out-of-range/NaN mirrors
      interpreter Int64.of_float / ASM cvttsd2si (INT64_MIN),
      never the bare UB cast; slot wrap/div/shift guards hold *)
