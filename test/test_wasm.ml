@@ -305,7 +305,7 @@ let () =
   check_run "float load/store/arith"
     ("@f(a: f64) -> f64:\nL_ENTRY:\n    p = alloc 8\n"
      ^ "    store p+0, a as f64\n    v = load p+0 as f64\n"
-     ^ "    w = add v, v\n    return w\n")
+     ^ "    w = fadd v, v\n    return w\n")
     "console.log(e.f(1.25))" "2.5";
   check_run "atomic load/store/rmw/cmpxchg/fence"
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 16\n"
@@ -6743,8 +6743,58 @@ L_ENTRY:
      ^ "+','+e.e()+','+e.f(1.5)+','+e.g(1069547520n)"
      ^ "+','+e.h(1.5))")
     ("4607182418800017408,1069547520,"
-     ^ "4609434218613702656,7,4619567317775286272,"
+     ^ "4609434218613702656,3.5e-323,7,"
      ^ "1069547520,1069547520,1069547520");
+  (* Float fix (BEAR unfreeze knife): register reinterpret
+     across slot widths + Imm@F64 is the bit pattern
+     (interp to_float = float_of_bits), not the numeric
+     value.  Probes: F64 slot read at i64 (integer binop
+     and return, incl. stale i64 slot shadowed by a later
+     f64 definition), F64 slot read at i32 (low bits),
+     i64 slot read at f64, Imm@F64 store/load bit-exact
+     for 1.0 bits, a NaN payload and -0.0. *)
+  check_run "floatfix register reinterpret imm bits"
+    ("@a(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    d = fadd x, x\n    r = add d, 1\n    return r\n"
+     ^ "@b(x: f64) -> i32:\nL_ENTRY:\n"
+     ^ "    d = fadd x, x\n    return d\n"
+     ^ "@c(bits: i64) -> f64:\nL_ENTRY:\n    return bits\n"
+     ^ "@d() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, 4607182418800017408 as f64\n"
+     ^ "    v = load p+0 as f64\n"
+     ^ "    b = bitcast v as u64\n    !p\n    return b\n"
+     ^ "@e() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, 9221120237041090561 as f64\n"
+     ^ "    v = load p+0 as f64\n"
+     ^ "    b = bitcast v as u64\n    !p\n    return b\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, -9223372036854775808 as f64\n"
+     ^ "    v = load p+0 as f64\n"
+     ^ "    b = bitcast v as u64\n    !p\n    return b\n"
+     ^ "@g(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    d = add 40, 2\n    d = fadd x, x\n    return d\n"
+     ^ "@h() -> f64:\nL_ENTRY:\n"
+     ^ "    d = fadd 1.5, 1.5\n    d = add 40, 2\n"
+     ^ "    return d\n"
+     ^ "@i(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    d = fadd x, x\n    d = neg d\n    return d\n"
+     ^ "@k(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    d = fadd x, x\n    d = add d, 1\n    return d\n"
+     ^ "@j(bits: i64) -> i64:\nL_ENTRY:\n"
+     ^ "    t = fptosi bits\n    return t\n")
+    ("const dv=new DataView(new ArrayBuffer(8));"
+     ^ "dv.setFloat64(0,e.c(4607182418800017408n));"
+     ^ "const cb=dv.getBigInt64(0);"
+     ^ "dv.setFloat64(0,e.h());const hb=dv.getBigInt64(0);"
+     ^ "console.log(e.a(1)+','+e.b(1.1)+','+cb+','+e.d()"
+     ^ "+','+e.e()+','+e.f()+','+e.g(1)+','+hb"
+     ^ "+','+e.i(1)+','+e.j(4611686018427387904n)"
+     ^ "+','+e.k(1))")
+    ("4611686018427387905,-1717986918,"
+     ^ "4607182418800017408,4607182418800017408,"
+     ^ "9221120237041090561,-9223372036854775808,"
+     ^ "4611686018427387904,42,-4611686018427387904,2,"
+     ^ "4611686018427387905");
   check_glue "fd58 capability host devnull ungranted loud"
     ("@const NP = utf8:\"/dev/null\\0\"\n"
      ^ "@extern fd_open(*path: ptr) -> i32\n"

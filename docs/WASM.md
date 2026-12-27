@@ -981,8 +981,8 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   不隐藏；`{preserveOwner:false}` 关 owner 应用。
   根路径导出名与 inode 本体条目两真洞同簇修。
   float 四形（komodo）：bitcast imm→f32 低 32 位、
-  Imm@F64 为数值（return/store 7 as f64 = 7.0，
-  bitcast 才走位模式）、窄 store 浮点/整数位模式
+  Imm@F64（cluster 58 当时误作数值 7.0，float 修复
+  刀订正为位模式，见下）、窄 store 浮点/整数位模式
   互转（f32/f64 store 收整数位模式、窄整数 store
   收浮点低位）。fd 面（BEAR 裁定②）：fd_open/
   fd_read/fd_close 按 capability import（cap_fs，
@@ -1143,6 +1143,23 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   缺失 ENOENT:3、目录 EISDIR:6、symlink 成环
   ELOOP:40、含 NUL 二进制 EINVAL:1，不猜 diff。
   授权/OPFS 路径走 overlay，flush 语义不变。
+- **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
+  寄存器跨槽宽读一律位模式 reinterpret（interp
+  统一表示：VFloat 按整数读为 bits、VInt 按浮点读
+  为 float_of_bits），读当前（末次定义）槽不读被
+  影子的旧同宽槽：f64 槽→i64 `i64.reinterpret_f64`、
+  f64 槽→i32 低 32 位、i64 槽→f64
+  `f64.reinterpret_i64`、i32 槽→f64（f32 prim 走
+  f32 位模式 promote，其余按 prim 符号/零扩展后
+  reinterpret）。整数 op（含 neg/not/trunc/zext/
+  sext、整数比较、br 条件判零）作用于 f64 槽操作
+  数时走 bits（`d = fadd x, x; r = add d, 1` 不再
+  width mix，ocaml_round 形）；fptosi/fptrunc 的
+  整数槽操作数先 reinterpret 为浮点、sitofp/uitofp
+  的 f64 槽操作数先 reinterpret 为整数。Imm@F64
+  为位模式（store/return 7 as f64 = bits 7 的
+  denormal，非 7.0），NaN payload 与 -0.0 位级直通；
+  cluster 58 的数值口径与 test 期望已订正。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
