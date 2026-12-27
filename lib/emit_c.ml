@@ -61046,17 +61046,7 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false,
-                          (* segment105 shadow: the
-                             bcrypt/unicode/aes groups
-                             count span coverage/
-                             exactness but do not cut
-                             until their dual is
-                             zero-diff *)
-                          not
-                            (List.mem g.pg_name
-                               [ "bcrypt"; "unicode";
-                                 "aes" ]) )
+                          g.pg_ws_prefix, false, true )
                   | None ->
                       (* misaligned entry inside an uncut
                          family keeps its piece span, as
@@ -61187,7 +61177,12 @@ let blocklist_analyze_families ~extra_roots
               the segment101 rsa/core2/fe groups cut
               after their shadow dual (corpus
               span_exact = span_covered 65310 incl.
-              piece 199, zero diff; shapes occ 0).
+              piece 199, zero diff; shapes occ 0);
+              the segment105 bcrypt/unicode/aes
+              groups cut after their shadow dual
+              (corpus span_exact = span_covered
+              65348 incl. piece 38, zero diff;
+              shapes occ 0).
               Entries with no home keep the classifier
               span. *)
            let (unit_lo, unit_hi) =
