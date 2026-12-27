@@ -8954,6 +8954,12 @@ let emit_c_full_blocks_pieces (m : module_)
      Separate from [extern_core_cut] so the segment116
      sa_global batch stays cut during shadow *)
   let extern_core_fs_env_cut = true in
+  (* segment118 (101989): extern core-link third
+     batch (sa_http_client arms) cut flag; shadow
+     first, cut after the dual came back all-zero.
+     Separate from the earlier batch flags so the
+     segment116/117 batches stay cut during shadow *)
+  let extern_core_http_client_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13038,7 +13044,12 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      metadata_free / read_buffer three / path_op
      twelve / two_path four (61 names; the fs
      file/read/write/dir/watch arms stay for a
-     later batch).  The reference row is declared
+     later batch).  segment118 (101989): third
+     batch -- the sa_http_client whole contiguous
+     block (53 arms: new/free/req/async/resp/
+     websocket/sse, single-helper value, no
+     prelude, no status arm).  The reference row
+     is declared
      per arm from the same conditions that emit
      the body (never scanned from the emitted
      text): the SA_CORE_LINK macro and the defined
@@ -13057,10 +13068,13 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      outside the batches or below the arm's arity
      guard (emit_core declines there and the
      weak-stub path registers instead).  Probe:
-     exact on all 84 segment116 corpus entries
-     and all 61 segment117 corpus entries
+     exact on all 84 segment116 corpus entries,
+     all 61 segment117 corpus entries
      (33 names, refs 278, bytes 9482, fallible 6,
-     sa_fr 6).  Returns the row with the batch's
+     sa_fr 6) and all 46 segment118 corpus
+     entries (40 names, refs 316, bytes 11345,
+     fallible 0, sa_fr 0).  Returns the row with
+     the batch's
      cut flag.  Later batches extend this table
      arm by arm on the same channel. *)
   let core_batch_refs (s : func_sig) =
@@ -13265,6 +13279,114 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
       | "sa_fs_copy_file" when n >= 4 ->
           Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+      (* segment118 (101989): sa_http_client whole
+         block, 53 arms *)
+      | "sa_http_client_new" when n >= 2 ->
+          Some ([ "sa_cx_hc_new" ], false, extern_core_http_client_cut)
+      | "sa_http_client_new_v2" when n >= 4 ->
+          Some ([ "sa_cx_hc_new_v2" ], false, extern_core_http_client_cut)
+      | "sa_http_client_new_with_profile" when n >= 4 ->
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+      | "sa_http_client_new_with_proxy" when n >= 4 ->
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+      | "sa_http_client_new_with_profile_proxy" when n >= 6 ->
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+      | "sa_http_client_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_client_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_new" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_new" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_new_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_new" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_new_joined" when n >= 8 ->
+          Some ([ "sa_cx_hc_req_new_joined" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_add_header" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_add_header" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_add_header_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_add_header" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_add_openai_auth" when n >= 3 ->
+          Some ([ "sa_cx_hc_req_add_openai_auth" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_set_body" when n >= 3 ->
+          Some ([ "sa_cx_hc_req_set_body" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_set_body_v2" when n >= 3 ->
+          Some ([ "sa_cx_hc_req_set_body" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_set_timeout_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_set_timeout" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_set_max_response_bytes_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_set_max" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_send" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_send" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_send_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_send" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_send_async" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_send_async" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_send_async_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_send_async" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_req_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_poll" when n >= 2 ->
+          Some ([ "sa_cx_hc_async_poll" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_poll_v2" when n >= 3 ->
+          Some ([ "sa_cx_hc_async_poll" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_take_response" when n >= 2 ->
+          Some ([ "sa_cx_hc_async_take" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_take_response_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_async_take" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_cancel_v2" when n >= 1 ->
+          Some ([ "sa_cx_hc_async_cancel" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_async_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hc_async_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_status" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_status" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_body_len" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_body_len" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_body_ptr" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_body_ptr" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_body_slice" when n >= 3 ->
+          Some ([ "sa_cx_hc_resp_body_slice" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_body_reader" when n >= 2 ->
+          Some ([ "sa_cx_hc_resp_body_reader" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_read_chunk" when n >= 4 ->
+          Some ([ "sa_cx_hc_resp_read_chunk" ], false, extern_core_http_client_cut)
+      | "sa_http_client_body_reader_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_body_reader_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_get_header" when n >= 5 ->
+          Some ([ "sa_cx_hc_resp_get_header" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_header_count" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_header_count" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_header_at" when n >= 6 ->
+          Some ([ "sa_cx_hc_resp_header_at" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_websocket_connect" when n >= 4 ->
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+      | "sa_http_client_websocket_connect_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+      | "sa_http_client_websocket_connect_unix_v2" when n >= 7 ->
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_websocket_connect_v2" when n >= 3 ->
+          Some ([ "sa_cx_hc_req_ws_connect" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_websocket_connect_unix_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_ws_connect" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_post" when n >= 7 ->
+          Some ([ "sa_cx_hc_sse_post" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_read" when n >= 4 ->
+          Some ([ "sa_cx_hc_sse_read" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_poll" when n >= 2 ->
+          Some ([ "sa_cx_hc_sse_poll" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_status" when n >= 1 ->
+          Some ([ "sa_cx_hc_sse_status" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_sse_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_turn" when n >= 11 ->
+          Some ([ "sa_cx_hc_sse_turn" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_turn_ex" when n >= 15 ->
+          Some ([ "sa_cx_hc_sse_turn" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_turn_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_sse_turn_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_turn_free_all" when n >= 0 ->
+          Some ([ "sa_cx_hc_sse_turn_free" ], false, extern_core_http_client_cut)
       | _ -> None
     in
     match arm with
@@ -59410,8 +59532,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
          && (match core_batch_refs s with
              | Some (refs, batch_cut) ->
                  (* segment116 (101786) / segment117
-                    (101888): core-link batches (sa_global,
-                    then sa_fs + sa_env) register as their own
+                    (101888) / segment118 (101989):
+                    core-link batches (sa_global, then
+                    sa_fs + sa_env, then sa_http_client)
+                    register as their own
                     extern_core dynamic family on the
                     segment115 root_names channel; root
                     name and reference row declared per
