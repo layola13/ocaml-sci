@@ -7904,6 +7904,114 @@ let js_decl : family_decl =
       ];
     fam_unnamed_refs = ["sa_cx_js_cb"; "sa_cx_js_ee"; "sa_cx_js_listener"; "sa_cx_js_q"; "sa_cx_js_td"] }
 
+(* Segment106 (100886): the bcrypt/unicode/aes
+   piece groups of segment105 -- bcrypt
+   (23635B/15 pieces), unicode (235554B/15)
+   and aes (9978B/8) -- move to full
+   per-family registration, muse ruling
+   bcrypt/unicode/aes per-family registration
+   after segment105 (probe: bcrypt 14
+   droppable names/60 reference edges/1
+   unnamed union edge, unicode 14/52/1, aes
+   8/29/0; 36 names/141 edges total, est. 38
+   corpus entries at occ 1/1/1, all named
+   entries droppable, no root names, unnamed
+   entries root, no variant/multi-name/paste
+   surprise, pp 0, no plain unit-name or
+   non-sa_/SA_ edges, no name overlap with
+   the thirty-five registered families (1842
+   names) or each other, closure-extra
+   estimate 0).  The declarations are
+   authored next to the emission literals
+   like the need_*/present/shared/http/task/
+   crypto/env/ed/ecdsa/od1/mem/core2/rsa/fe/
+   multipart/regex/json/toml/yaml/cookie/
+   term/compress/js declarations; the pieces
+   and their span registration are
+   segment105's, unchanged.  Shadow first
+   ([fs_cut] false at the emit sites):
+   alignment/ref-group counters count the
+   families, verdict/refs stay
+   classifier-derived and span still counts
+   piece-group until the dual is all-zero.
+   These were the last standalone piece groups,
+   so the [emit_pieces] registrar is removed
+   again (segment93/100/102 precedent); the
+   piece-group analysis surface stays for the
+   synthetic guards. *)
+let bcrypt_decl : family_decl =
+  { fam_name = "bcrypt_present";
+    fam_droppable_names =
+      [ "sa_cx_bcrypt_pi"; "sa_cx_bcrypt_f"; "sa_cx_bcrypt_encrypt";
+        "sa_cx_bcrypt_stream_word"; "sa_cx_bcrypt_expand_salt"; "sa_cx_bcrypt_expand_zero";
+        "sa_cx_bcrypt_alpha"; "sa_cx_bcrypt_encode"; "sa_cx_bcrypt_b64val";
+        "sa_cx_bcrypt_decode"; "sa_cx_bcrypt_ciphertext"; "sa_cx_bcrypt_format";
+        "sa_cx_bcrypt_hash"; "sa_cx_bcrypt_verify" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_bcrypt_pi", ["SA_UNUSED"; "sa_cx_bcrypt_pi"]);
+        ("sa_cx_bcrypt_f", ["SA_UNUSED"; "sa_cx_bcrypt_f"; "sa_cx_bcrypt_state"]);
+        ("sa_cx_bcrypt_encrypt", ["SA_UNUSED"; "sa_cx_bcrypt_encrypt"; "sa_cx_bcrypt_f"; "sa_cx_bcrypt_state"]);
+        ("sa_cx_bcrypt_stream_word", ["SA_UNUSED"; "sa_cx_bcrypt_stream_word"]);
+        ("sa_cx_bcrypt_expand_salt", ["SA_UNUSED"; "sa_cx_bcrypt_encrypt"; "sa_cx_bcrypt_expand_salt"; "sa_cx_bcrypt_state"; "sa_cx_bcrypt_stream_word"]);
+        ("sa_cx_bcrypt_expand_zero", ["SA_UNUSED"; "sa_cx_bcrypt_encrypt"; "sa_cx_bcrypt_expand_zero"; "sa_cx_bcrypt_state"; "sa_cx_bcrypt_stream_word"]);
+        ("sa_cx_bcrypt_alpha", ["SA_UNUSED"; "sa_cx_bcrypt_alpha"]);
+        ("sa_cx_bcrypt_encode", ["SA_UNUSED"; "sa_cx_bcrypt_alpha"; "sa_cx_bcrypt_encode"]);
+        ("sa_cx_bcrypt_b64val", ["SA_UNUSED"; "sa_cx_bcrypt_alpha"; "sa_cx_bcrypt_b64val"]);
+        ("sa_cx_bcrypt_decode", ["SA_UNUSED"; "sa_cx_bcrypt_b64val"; "sa_cx_bcrypt_decode"]);
+        ("sa_cx_bcrypt_ciphertext", ["SA_UNUSED"; "sa_cx_bcrypt_ciphertext"; "sa_cx_bcrypt_encrypt"; "sa_cx_bcrypt_expand_salt"; "sa_cx_bcrypt_expand_zero"; "sa_cx_bcrypt_pi"; "sa_cx_bcrypt_state"]);
+        ("sa_cx_bcrypt_format", ["SA_UNUSED"; "sa_cx_bcrypt_encode"; "sa_cx_bcrypt_format"]);
+        ("sa_cx_bcrypt_hash", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bcrypt_ciphertext"; "sa_cx_bcrypt_format"; "sa_cx_bcrypt_hash"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"; "sa_panic"]);
+        ("sa_cx_bcrypt_verify", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bcrypt_ciphertext"; "sa_cx_bcrypt_decode"; "sa_cx_bcrypt_format"; "sa_cx_bcrypt_verify"; "sa_cx_slot32"; "sa_cx_stage"; "sa_panic"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_bcrypt_state"] }
+let unicode_decl : family_decl =
+  { fam_name = "unicode_present";
+    fam_droppable_names =
+      [ "sa_cx_uni_canon_entries"; "sa_cx_uni_canon_pool"; "sa_cx_uni_compat_entries";
+        "sa_cx_uni_compat_pool"; "sa_cx_uni_ccc_entries"; "sa_cx_uni_compose_entries";
+        "sa_cx_uni_bsearch"; "sa_cx_uni_ccc"; "sa_cx_uni_push";
+        "sa_cx_uni_decompose"; "sa_cx_uni_compose_pair"; "sa_cx_uni_encode_len";
+        "sa_cx_uni_encode"; "sa_cx_unicode_normalize" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_uni_canon_entries", ["SA_UNUSED"; "sa_cx_uni_canon_entries"]);
+        ("sa_cx_uni_canon_pool", ["SA_UNUSED"; "sa_cx_uni_canon_pool"]);
+        ("sa_cx_uni_compat_entries", ["SA_UNUSED"; "sa_cx_uni_compat_entries"]);
+        ("sa_cx_uni_compat_pool", ["SA_UNUSED"; "sa_cx_uni_compat_pool"]);
+        ("sa_cx_uni_ccc_entries", ["SA_UNUSED"; "sa_cx_uni_ccc_entries"]);
+        ("sa_cx_uni_compose_entries", ["SA_UNUSED"; "sa_cx_uni_compose_entries"]);
+        ("sa_cx_uni_bsearch", ["SA_UNUSED"; "sa_cx_uni_bsearch"]);
+        ("sa_cx_uni_ccc", ["SA_UNUSED"; "sa_cx_uni_bsearch"; "sa_cx_uni_ccc"; "sa_cx_uni_ccc_entries"]);
+        ("sa_cx_uni_push", ["SA_UNUSED"; "sa_cx_uni_push"; "sa_cx_uni_vec"; "sa_panic_msg"]);
+        ("sa_cx_uni_decompose", ["SA_UNUSED"; "sa_cx_uni_bsearch"; "sa_cx_uni_canon_entries"; "sa_cx_uni_canon_pool"; "sa_cx_uni_compat_entries"; "sa_cx_uni_compat_pool"; "sa_cx_uni_decompose"; "sa_cx_uni_push"; "sa_cx_uni_vec"]);
+        ("sa_cx_uni_compose_pair", ["SA_UNUSED"; "sa_cx_uni_bsearch"; "sa_cx_uni_compose_entries"; "sa_cx_uni_compose_pair"]);
+        ("sa_cx_uni_encode_len", ["SA_UNUSED"; "sa_cx_uni_encode_len"]);
+        ("sa_cx_uni_encode", ["SA_UNUSED"; "sa_cx_uni_encode"]);
+        ("sa_cx_unicode_normalize", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_stage"; "sa_cx_uni_ccc"; "sa_cx_uni_compose_pair"; "sa_cx_uni_decompose"; "sa_cx_uni_encode"; "sa_cx_uni_encode_len"; "sa_cx_uni_vec"; "sa_cx_unicode_normalize"; "sa_panic"; "sa_panic_msg"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_uni_vec"] }
+let aes_decl : family_decl =
+  { fam_name = "aes_present";
+    fam_droppable_names =
+      [ "sa_cx_aes_sbox"; "sa_cx_aes_xtime"; "sa_cx_aes_expand";
+        "sa_cx_aes_block"; "sa_cx_ghash_mul"; "sa_cx_ghash";
+        "sa_cx_aes_gcm_crypt"; "sa_cx_aes_gcm" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_aes_sbox", ["SA_UNUSED"; "sa_cx_aes_sbox"]);
+        ("sa_cx_aes_xtime", ["SA_UNUSED"; "sa_cx_aes_xtime"]);
+        ("sa_cx_aes_expand", ["SA_UNUSED"; "sa_cx_aes_expand"; "sa_cx_aes_sbox"; "sa_cx_aes_xtime"]);
+        ("sa_cx_aes_block", ["SA_UNUSED"; "sa_cx_aes_block"; "sa_cx_aes_sbox"; "sa_cx_aes_xtime"]);
+        ("sa_cx_ghash_mul", ["SA_UNUSED"; "sa_cx_ghash_mul"]);
+        ("sa_cx_ghash", ["SA_UNUSED"; "sa_cx_ghash"; "sa_cx_ghash_mul"]);
+        ("sa_cx_aes_gcm_crypt", ["SA_UNUSED"; "sa_cx_aes_block"; "sa_cx_aes_expand"; "sa_cx_aes_gcm_crypt"; "sa_cx_ghash"]);
+        ("sa_cx_aes_gcm", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_aes_gcm"; "sa_cx_aes_gcm_crypt"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"]);
+      ];
+    fam_unnamed_refs = [] }
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -8005,24 +8113,13 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
-  let emit_pieces (name : string)
-      (pieces : string list) =
-    let (start, stop, spans, prefix) =
-      emit_pieces_record pieces
-    in
-    piece_groups86 :=
-      { pg_name = name; pg_start = start;
-        pg_stop = stop; pg_pieces = spans;
-        pg_ws_prefix = prefix }
-      :: !piece_groups86
-  in
-  (* segment102 (100498): [emit_pieces] registrar
-     removed -- the rsa/core2/fe groups were
-     the last standalone piece groups and rose
-     to families.  Segment105 (100775) reinstates
-     it for the bcrypt/unicode/aes medium
-     literals, the same registrar shape as
-     segments86-101. *)
+  (* segment106 (100886): [emit_pieces] registrar
+     removed again -- the bcrypt/unicode/aes
+     groups were the last standalone piece
+     groups and rose to families;
+     [piece_groups86] stays empty and the
+     piece-group analysis surface remains for
+     the synthetic guards *)
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -14573,7 +14670,8 @@ static SA_UNUSED int32_t sa_cx_rsa_pkcs1_sign(
   let bcrypt_present =
     List.exists (fun s -> List.mem s.fname bcrypt_externs) externs
   in
-  if bcrypt_present then emit_pieces "bcrypt"
+  if bcrypt_present then
+    emit_family_pieces ~cut:false bcrypt_decl
     [ {|/* B-class bcrypt core helpers (muse 60335, order 6): the two
    sa_bcrypt_* names mirrored from lib/bcrypt.ml via
    lib/interp.ml byte for byte (EksBlowfish over the pi-digit
@@ -15051,7 +15149,8 @@ static SA_UNUSED int32_t sa_cx_bcrypt_verify(void *pw, int64_t pw_len,
   let unicode_present =
     List.exists (fun s -> List.mem s.fname unicode_externs) externs
   in
-  if unicode_present then emit_pieces "unicode"
+  if unicode_present then
+    emit_family_pieces ~cut:false unicode_decl
     [ {|/* B-class unicode_normalize core helpers (muse 60335, order 7):
    sa_unicode_normalize mirrored from lib/interp.ml over the
    Unicode 15.0 tables in lib/unicode_data.ml (decomposition
@@ -21831,7 +21930,8 @@ static SA_UNUSED int32_t sa_cx_rx_free_split(uint64_t h) {
   let aes_present =
     List.exists (fun s -> List.mem s.fname aes_externs) externs
   in
-  if aes_present then emit_pieces "aes"
+  if aes_present then
+    emit_family_pieces ~cut:false aes_decl
     [ {|/* B-class AES-GCM core helpers (muse 60335, order 2):
    sa_aes_gcm_encrypt/decrypt mirrored from lib/interp.ml
    (AES-128/256, 12-byte nonce, out = ct||tag16, out_len written
