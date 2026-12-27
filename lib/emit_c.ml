@@ -4787,7 +4787,11 @@ type family_span = {
    families at segment93; segment98 (100171) adds
    the ecdsa/ed/od1/mem medium literals -- ecdsa
    18554B/28 pieces, ed 15762B/29, od1 23409B/35,
-   mem 10384B/26)
+   mem 10384B/26; those four rose to families at
+   segment100 and left no standalone group;
+   segment101 (100404) adds the rsa/core2/fe medium
+   literals -- rsa 10548B/13 pieces, core2
+   47179B/61, fe (ed||ecdsa field core) 2803B/10)
    without extending the
    segment83 family registration to them: a piece
    group declares no defined names, verdict class or
@@ -6858,12 +6862,23 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
+  let emit_pieces (name : string)
+      (pieces : string list) =
+    let (start, stop, spans, prefix) =
+      emit_pieces_record pieces
+    in
+    piece_groups86 :=
+      { pg_name = name; pg_start = start;
+        pg_stop = stop; pg_pieces = spans;
+        pg_ws_prefix = prefix }
+      :: !piece_groups86
+  in
   (* segment100 (100339): [emit_pieces] registrar
-     removed again -- the ecdsa/ed/od1/mem groups
-     were the last standalone piece groups and rose
-     to families; [piece_groups86] stays empty and
-     the piece-group analysis surface remains for
-     the synthetic guards *)
+     removed -- the ecdsa/ed/od1/mem groups were
+     the last standalone piece groups and rose to
+     families.  Segment101 (100404) reinstates it
+     for the rsa/core2/fe medium literals, the
+     same registrar shape as segments86-98. *)
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -11091,16 +11106,23 @@ static SA_UNUSED int64_t sa_cx_signal_pending(void) {
   let core2_present =
     List.exists (fun s -> List.mem s.fname core2_externs) externs
   in
-  if core2_present then emit {|/* A-class core helpers (muse 60270): pure-small externs mirrored
+  if core2_present then emit_pieces "core2"
+    [ {|/* A-class core helpers (muse 60270): pure-small externs mirrored
    from lib/interp.ml semantics byte for byte (out clearing,
    failure codes, cap and argument order). */
 #if defined(__has_include)
-# if __has_include(<net/if.h>)
-#  include <net/if.h>
-#  define SA_CX_HAVE_IF_NAMETOINDEX 1
-# endif
-#endif
-static SA_UNUSED int sa_cx_parse_ipv4(const unsigned char *s, int64_t n,
+|};
+    {|# if __has_include(<net/if.h>)
+|};
+    {|#  include <net/if.h>
+|};
+    {|#  define SA_CX_HAVE_IF_NAMETOINDEX 1
+|};
+    {|# endif
+|};
+    {|#endif
+|};
+    {|static SA_UNUSED int sa_cx_parse_ipv4(const unsigned char *s, int64_t n,
                                       unsigned char out[4]) {
   int part = 0, digits = 0, v = 0;
   for (int64_t i = 0; i <= n; i++) {
@@ -11115,7 +11137,8 @@ static SA_UNUSED int sa_cx_parse_ipv4(const unsigned char *s, int64_t n,
     } else return 0;
   }
   return part == 4;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_parse_port(const unsigned char *s, int64_t n,
                                       int *out) {
   if (n == 0) return 0;
@@ -11128,7 +11151,8 @@ static SA_UNUSED int sa_cx_parse_port(const unsigned char *s, int64_t n,
   if (v > 65535) return 0;
   *out = v;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_hex_group(const unsigned char *s, int64_t n,
                                      int *out) {
   if (n == 0 || n > 4) return 0;
@@ -11144,8 +11168,10 @@ static SA_UNUSED int sa_cx_hex_group(const unsigned char *s, int64_t n,
   }
   *out = v;
   return 1;
-}
-typedef struct { const unsigned char *p; int64_t n; } sa_cx_slice;
+}|};
+    {|
+typedef struct { const unsigned char *p; int64_t n; } sa_cx_slice;|};
+    {|
 static SA_UNUSED int sa_cx_split(const unsigned char *s, int64_t lo,
                                  int64_t hi, sa_cx_slice *parts, int max) {
   int cnt = 0;
@@ -11160,7 +11186,8 @@ static SA_UNUSED int sa_cx_split(const unsigned char *s, int64_t lo,
     }
   }
   return cnt;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_expand_side(const sa_cx_slice *parts, int cnt,
                                        int allow_v4, int *groups) {
   int g = 0, hex_cnt = cnt, tail[2], tail_cnt = 0;
@@ -11183,7 +11210,8 @@ static SA_UNUSED int sa_cx_expand_side(const sa_cx_slice *parts, int cnt,
   }
   for (int i = 0; i < tail_cnt; i++) groups[g++] = tail[i];
   return g;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_parse_ipv6(const unsigned char *s, int64_t n,
                                       unsigned char out[16]) {
   int64_t dbl = -1;
@@ -11225,7 +11253,8 @@ static SA_UNUSED int sa_cx_parse_ipv6(const unsigned char *s, int64_t n,
     out[2 * i + 1] = (unsigned char)(groups[i] >> 8);
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_parse_scope(const unsigned char *s, int64_t n,
                                        uint32_t *out) {
   if (n == 0) return 0;
@@ -11255,7 +11284,8 @@ static SA_UNUSED int sa_cx_parse_scope(const unsigned char *s, int64_t n,
   if (idx > 0) { *out = (uint32_t)idx; return 1; }
 #endif
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_parse_ipv6_scoped(const unsigned char *s,
                                              int64_t n,
                                              unsigned char out[16],
@@ -11270,7 +11300,8 @@ static SA_UNUSED int sa_cx_parse_ipv6_scoped(const unsigned char *s,
   int ok_ip = sa_cx_parse_ipv6(s, pct, out);
   int ok_scope = sa_cx_parse_scope(s + pct + 1, n - pct - 1, scope);
   return ok_ip && ok_scope;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_format_ipv6(const unsigned char *b, char *out) {
   int segs[8];
   for (int i = 0; i < 8; i++) segs[i] = b[2 * i] | (b[2 * i + 1] << 8);
@@ -11305,7 +11336,8 @@ static SA_UNUSED int sa_cx_format_ipv6(const unsigned char *b, char *out) {
   }
   out[m] = 0;
   return m;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_format_out(const char *text, int len,
                                           void *out, int64_t cap64,
                                           void *out_len) {
@@ -11317,7 +11349,8 @@ static SA_UNUSED int32_t sa_cx_format_out(const char *text, int len,
   sa_cx_out_copy(out, text, len);
   sa_cx_slot64(out_len, (uint64_t)len);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_net_ipv4_parse(void *text, int64_t tlen,
                                               void *out) {
   if (!out) return 0;
@@ -11329,7 +11362,8 @@ static SA_UNUSED int32_t sa_cx_net_ipv4_parse(void *text, int64_t tlen,
                         tlen < 0 ? 0 : tlen, b)) return 0;
   sa_cx_out_copy(out, b, 4);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_net_ipv6_parse(void *text, int64_t tlen,
                                               void *out) {
   if (!out) return 0;
@@ -11342,7 +11376,8 @@ static SA_UNUSED int32_t sa_cx_net_ipv6_parse(void *text, int64_t tlen,
                                tlen < 0 ? 0 : tlen, b, &scope)) return 0;
   sa_cx_out_copy(out, b, 16);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_net_sock_v4_parse(void *text, int64_t tlen,
                                                  void *out) {
   if (!out) return 0;
@@ -11367,7 +11402,8 @@ static SA_UNUSED int32_t sa_cx_net_sock_v4_parse(void *text, int64_t tlen,
   o[7] = 0;
   sa_cx_out_end(out, 8, o);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_net_sock_v6_parse(void *text, int64_t tlen,
                                                  void *out) {
   if (!out) return 0;
@@ -11398,7 +11434,8 @@ static SA_UNUSED int32_t sa_cx_net_sock_v6_parse(void *text, int64_t tlen,
   for (int i = 28; i < 32; i++) o[i] = 0;
   sa_cx_out_end(out, 32, o);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_net_ipv4_format(void *addr, void *out,
                                                int64_t cap, void *out_len) {
   if (!out_len) return 0;
@@ -11409,7 +11446,8 @@ static SA_UNUSED int32_t sa_cx_net_ipv4_format(void *addr, void *out,
   int len = snprintf(text, sizeof text, "%u.%u.%u.%u",
                      a[0], a[1], a[2], a[3]);
   return sa_cx_format_out(text, len, out, cap, out_len);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_net_ipv6_format(void *addr, void *out,
                                                int64_t cap, void *out_len) {
   if (!out_len) return 0;
@@ -11418,7 +11456,8 @@ static SA_UNUSED int32_t sa_cx_net_ipv6_format(void *addr, void *out,
   char text[64];
   int len = sa_cx_format_ipv6((const unsigned char *)addr, text);
   return sa_cx_format_out(text, len, out, cap, out_len);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_net_sock_v4_format(void *addr, void *out,
                                                   int64_t cap,
                                                   void *out_len) {
@@ -11431,7 +11470,8 @@ static SA_UNUSED int32_t sa_cx_net_sock_v4_format(void *addr, void *out,
   int len = snprintf(text, sizeof text, "%u.%u.%u.%u:%d",
                      a[0], a[1], a[2], a[3], port);
   return sa_cx_format_out(text, len, out, cap, out_len);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_net_sock_v6_format(void *addr, void *out,
                                                   int64_t cap,
                                                   void *out_len) {
@@ -11450,7 +11490,8 @@ static SA_UNUSED int32_t sa_cx_net_sock_v6_format(void *addr, void *out,
   else
     len = snprintf(text, sizeof text, "[%s]:%d", ip, port);
   return sa_cx_format_out(text, len, out, cap, out_len);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_base64url_encode(void *data, int64_t dlen,
                                                 void *out, uint64_t cap,
                                                 void *out_len) {
@@ -11498,7 +11539,8 @@ static SA_UNUSED int32_t sa_cx_base64url_encode(void *data, int64_t dlen,
   sa_cx_out_end(out, (int64_t)need, o);
   free(snap);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_b64url_val(unsigned char ch) {
   if (ch >= 'A' && ch <= 'Z') return ch - 'A';
   if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
@@ -11506,7 +11548,8 @@ static SA_UNUSED int sa_cx_b64url_val(unsigned char ch) {
   if (ch == '-') return 62;
   if (ch == '_') return 63;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
                                                 void *out, uint64_t cap,
                                                 void *out_len) {
@@ -11554,7 +11597,8 @@ static SA_UNUSED int32_t sa_cx_base64url_decode(void *data, int64_t dlen0,
   sa_cx_out_end(out, (int64_t)need, o);
   free(snap);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_b64dec(void *in, int64_t len, void *out) {
   if (len <= 0 || len > SA_CX_DATA_MAX || !in) return 0;
   in = sa_cx_stage(in, len);
@@ -11599,7 +11643,8 @@ static SA_UNUSED uint64_t sa_cx_b64dec(void *in, int64_t len, void *out) {
   if (out && m) sa_cx_out_copy(out, tmp, (int64_t)m);
   free(tmp);
   return m;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_hexdec(void *in, int64_t len, void *out) {
   if (len > SA_CX_DATA_MAX || (len > 0 && (!in || !out))) return 0;
   if (len <= 0) return 0;
@@ -11624,7 +11669,8 @@ static SA_UNUSED uint64_t sa_cx_hexdec(void *in, int64_t len, void *out) {
   if (m) sa_cx_out_copy(out, tmp, (int64_t)m);
   free(tmp);
   return m;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_mfind_u8(void *hay, int64_t hlen,
                                          void *ndl, int64_t nlen) {
   if (hlen > SA_CX_DATA_MAX || nlen > SA_CX_DATA_MAX ||
@@ -11642,7 +11688,8 @@ static SA_UNUSED uint64_t sa_cx_mfind_u8(void *hay, int64_t hlen,
   for (int64_t i = 0; i + nlen <= hay_len; i++)
     if (memcmp(h + i, nd, (size_t)nlen) == 0) return (uint64_t)i;
   return (uint64_t)hay_len;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_mfind_u32(void *hay, int64_t cnt,
                                           uint32_t needle) {
   if (cnt <= 0) return (uint64_t)cnt;
@@ -11656,7 +11703,8 @@ static SA_UNUSED uint64_t sa_cx_mfind_u32(void *hay, int64_t cnt,
     if (w == needle) return (uint64_t)i;
   }
   return (uint64_t)cnt;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_esc_html(void *in, int64_t len,
                                          void *out) {
   /* Mirror lib/interp.ml sa_esc_html: len <= 0 or a null in/out
@@ -11689,7 +11737,8 @@ static SA_UNUSED uint64_t sa_cx_esc_html(void *in, int64_t len,
   sa_cx_out_copy(out, tmp, (int64_t)m);
   free(tmp);
   return m;
-}
+}|};
+    {|
 static SA_UNUSED double sa_cx_parse_float(void *in,
                                           uint64_t len_slot) {
   /* Mirror lib/interp.ml sa_parse_float: len is Int64.to_int of
@@ -11733,7 +11782,8 @@ static SA_UNUSED double sa_cx_parse_float(void *in,
   int ok = end != buf && end == buf + m;
   free(buf);
   return ok ? v : 0.0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_ws_frame_parse(void *data, int64_t dlen,
                                               void *fin, void *opcode,
                                               void *masked, void *pstart,
@@ -11787,7 +11837,8 @@ static SA_UNUSED int32_t sa_cx_ws_frame_parse(void *data, int64_t dlen,
   sa_cx_slot64(consumed, (uint64_t)(start + payload_len));
   if (mask) memcpy(mask, mask_bytes, 4);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_ws_unmask(void *payload, int64_t plen,
                                          void *mask) {
   if (!mask) return 1;
@@ -11799,7 +11850,8 @@ static SA_UNUSED int32_t sa_cx_ws_unmask(void *payload, int64_t plen,
   memcpy(mk, sa_cx_stage(mask, 4), 4);
   for (int64_t i = 0; i < plen; i++) p[i] ^= mk[i & 3];
   return 0;
-}
+}|};
+    {|
 /* ws1 (90878): accept_key/frame_build true implementations
    (were weak stubs) plus i63 guards on parse/unmask,
    mirroring interp: olen store first (null loud), cap/plen
@@ -11810,20 +11862,24 @@ static SA_UNUSED int32_t sa_cx_ws_unmask(void *payload, int64_t plen,
 static SA_UNUSED void sa_cx_ws_loud(const char *msg) {
   fprintf(stderr, "error[Runtime]: %s\n", msg);
   exit(1);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_ws_i63(int64_t v) {
   int64_t r = (int64_t)((uint64_t)v << 1);
   return r >> 1;
-}
+}|};
+    {|
 typedef struct {
   uint32_t h[5];
   uint64_t len;
   unsigned char buf[64];
   size_t n;
-} sa_cx_ws_sha1_ctx;
+} sa_cx_ws_sha1_ctx;|};
+    {|
 static SA_UNUSED uint32_t sa_cx_ws_rol(uint32_t x, int b) {
   return (x << b) | (x >> (32 - b));
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ws_sha1_block(sa_cx_ws_sha1_ctx *c,
                                           const unsigned char *p) {
   uint32_t w[80];
@@ -11843,7 +11899,8 @@ static SA_UNUSED void sa_cx_ws_sha1_block(sa_cx_ws_sha1_ctx *c,
     f = e; e = d; d = sa_cx_ws_rol(b,30); b = a; a = t;
   }
   c->h[0]+=a; c->h[1]+=b; c->h[2]+=d; c->h[3]+=e; c->h[4]+=f;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ws_sha1_update(sa_cx_ws_sha1_ctx *c,
                                            const unsigned char *p,
                                            size_t len) {
@@ -11855,7 +11912,8 @@ static SA_UNUSED void sa_cx_ws_sha1_update(sa_cx_ws_sha1_ctx *c,
     c->n += take; p += take; len -= take;
     if (c->n == 64) { sa_cx_ws_sha1_block(c, c->buf); c->n = 0; }
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ws_sha1_final(sa_cx_ws_sha1_ctx *c,
                                           unsigned char out[20]) {
   uint64_t bits = c->len * 8;
@@ -11876,7 +11934,8 @@ static SA_UNUSED void sa_cx_ws_sha1_final(sa_cx_ws_sha1_ctx *c,
     out[4*i+2] = (unsigned char)(c->h[i] >> 8);
     out[4*i+3] = (unsigned char)c->h[i];
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_ws_accept_key(void *key, int64_t klen,
                                              void *out, int64_t cap,
                                              void *olen) {
@@ -11914,7 +11973,8 @@ static SA_UNUSED int32_t sa_cx_ws_accept_key(void *key, int64_t klen,
   if (out) sa_cx_out_copy(out, accept, 28);
   sa_cx_slot64(olen, 28);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_ws_frame_build(int64_t opcode, int64_t fin,
                                               void *payload, int64_t plen,
                                               void *mask, int masked_variant,
@@ -11964,7 +12024,8 @@ static SA_UNUSED int32_t sa_cx_ws_frame_build(int64_t opcode, int64_t fin,
   free(frame);
   sa_cx_slot64(olen, (uint64_t)total);
   return 0;
-}
+}|};
+    {|
 
 static SA_UNUSED int sa_cx_url_copy_out(const unsigned char *src,
                                         int64_t len, void *out,
@@ -11977,7 +12038,8 @@ static SA_UNUSED int sa_cx_url_copy_out(const unsigned char *src,
   }
   if (out_len) sa_cx_slot64(out_len, (uint64_t)len);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_url_parse_port(const unsigned char *s, int64_t n,
                                           int *out) {
   int64_t i = n > 0 && s[0] == '+' ? 1 : 0;
@@ -11993,7 +12055,8 @@ static SA_UNUSED int sa_cx_url_parse_port(const unsigned char *s, int64_t n,
   if (digits == 0) return 0;
   *out = v;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_url_parse(void *url, int64_t ulen,
                                          void *scheme_out,
                                          uint64_t scheme_cap,
@@ -12111,20 +12174,24 @@ static SA_UNUSED int32_t sa_cx_url_parse(void *url, int64_t ulen,
   if (port_out) sa_cx_slot32(port_out, (uint32_t)port);
   free(url_snap);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_div_floor(int64_t a, int64_t b) {
   int64_t q = a / b, r = a % b;
   if (r != 0 && ((r < 0) != (b < 0))) q--;
   return q;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_mod_floor(int64_t a, int64_t b) {
   int64_t r = a % b;
   if (r != 0 && ((r < 0) != (b < 0))) r += b;
   return r;
-}
+}|};
+    {|
 typedef struct {
   int64_t y, mo, d, h, mi, s, ms, days;
-} sa_cx_civil;
+} sa_cx_civil;|};
+    {|
 static SA_UNUSED sa_cx_civil sa_cx_civil_parts(int64_t ms) {
   int64_t days = sa_cx_div_floor(ms, 86400000);
   int64_t day_ms = sa_cx_mod_floor(ms, 86400000);
@@ -12155,7 +12222,8 @@ static SA_UNUSED sa_cx_civil sa_cx_civil_parts(int64_t ms) {
   c.ms = sa_cx_mod_floor(day_ms, 1000);
   c.days = days;
   return c;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_days_from_civil(int64_t y_in, int64_t m_in,
                                                int64_t d) {
   int64_t y = m_in <= 2 ? y_in - 1 : y_in;
@@ -12166,7 +12234,8 @@ static SA_UNUSED int64_t sa_cx_days_from_civil(int64_t y_in, int64_t m_in,
   int64_t doe = yoe * 365 + sa_cx_div_floor(yoe, 4)
               - sa_cx_div_floor(yoe, 100) + doy;
   return era * 146097 + doe - 719468;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_time_get(int64_t ms, int field) {
   sa_cx_civil c = sa_cx_civil_parts(ms);
   switch (field) {
@@ -12179,7 +12248,8 @@ static SA_UNUSED int64_t sa_cx_time_get(int64_t ms, int field) {
     case 6: return c.ms;
     default: return sa_cx_mod_floor(c.days + 4, 7);
   }
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_time_set_field(int64_t ms, int64_t field,
                                               int64_t value) {
   sa_cx_civil c = sa_cx_civil_parts(ms);
@@ -12213,7 +12283,8 @@ static SA_UNUSED int64_t sa_cx_time_set_field(int64_t ms, int64_t field,
   int64_t total_days = days + sa_cx_div_floor(tod, 86400000);
   int64_t tod_norm = tod - sa_cx_div_floor(tod, 86400000) * 86400000;
   return total_days * 86400 * 1000 + tod_norm;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_pad_num(char *out, int64_t v, int width) {
   char tmp[32];
   int n = snprintf(tmp, sizeof tmp, "%lld", (long long)v);
@@ -12228,7 +12299,8 @@ static SA_UNUSED int sa_cx_pad_num(char *out, int64_t v, int width) {
   m += digits;
   out[m] = 0;
   return m;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_time_iso_handle(int64_t ms) {
   sa_cx_civil c = sa_cx_civil_parts(ms);
   char text[128];
@@ -12249,7 +12321,8 @@ static SA_UNUSED uint64_t sa_cx_time_iso_handle(int64_t ms) {
   text[m++] = 'Z';
   text[m] = 0;
   return sa_fmt_new(text, (uint64_t)m);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_iso_take(const unsigned char *s, int64_t n,
                                     int64_t *pos, int k, int64_t *out) {
   if (*pos + k > n) return 0;
@@ -12262,7 +12335,8 @@ static SA_UNUSED int sa_cx_iso_take(const unsigned char *s, int64_t n,
   *pos += k;
   *out = v;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_parse_iso_ms(const unsigned char *s, int64_t n,
                                         int64_t *out) {
   int64_t pos = 0, year, month, day;
@@ -12345,7 +12419,8 @@ static SA_UNUSED int sa_cx_parse_iso_ms(const unsigned char *s, int64_t n,
                    * 1000) + milli;
   *out = total - offset_min * 60000;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_time_parse_iso(void *text, int64_t tlen,
                                               void *out) {
   /* ti1 (91272): len i63-normalised like the interpreter
@@ -12363,7 +12438,8 @@ static SA_UNUSED int32_t sa_cx_time_parse_iso(void *text, int64_t tlen,
   }
   sa_cx_slot64(out, 0);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_time_format_utc_handle(int64_t ms,
                                                        int64_t fmt_id) {
   static const char *weekdays[7] =
@@ -12416,7 +12492,7 @@ static SA_UNUSED uint64_t sa_cx_time_format_utc_handle(int64_t ms,
   }
   return sa_fmt_new(text, (uint64_t)m);
 }
-|};
+|} ];
   let rsa_present =
     List.exists (fun s -> List.mem s.fname rsa_externs) externs
     || List.exists (fun s -> List.mem s.fname crypto_externs) externs
@@ -13062,7 +13138,8 @@ static SA_UNUSED int32_t sa_cx_der_x509_public_key(
                              kids[1].content + 1, kids[1].clen - 1);
 }
 |} ];
-  if rsa_present then emit {|/* B-class RSA PKCS1 core helpers (muse 60335, order 5):
+  if rsa_present then emit_pieces "rsa"
+    [ {|/* B-class RSA PKCS1 core helpers (muse 60335, order 5):
    sa_rsa_pkcs1_verify/sign mirrored from lib/interp.ml byte for
    byte (SPKI/PKCS#1 public and PKCS#8/PKCS#1 private DER via the
    sa_cx_der_* block, EMSA-PKCS1-v1_5 with SHA-256/384/512
@@ -13097,13 +13174,16 @@ static SA_UNUSED int sa_cx_der_rsa_private(const unsigned char *der,
   if (cnt < 4) return 0;
   return sa_cx_der_int_mag(&kids[1], out_n, out_nlen)
          && sa_cx_der_int_mag(&kids[3], out_d, out_dlen);
-}
+}|};
+    {|
 /* bn_* mirror: 30-bit limbs, little endian; k <= 512 gives at
    most ((512*8+29)/30+1) = 138 limbs. */
 #define SA_CX_BN_LIMBS 138
-static SA_UNUSED int sa_cx_bn_limbs(int64_t nbytes) {
+|};
+    {|static SA_UNUSED int sa_cx_bn_limbs(int64_t nbytes) {
   return (int)((nbytes * 8 + 29) / 30 + 1);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bn_of_bytes(const unsigned char *bytes,
                                         int64_t n, uint32_t *limbs,
                                         int l) {
@@ -13118,7 +13198,8 @@ static SA_UNUSED void sa_cx_bn_of_bytes(const unsigned char *bytes,
     limbs[limb] |= (byte << off) & 0x3fffffffU;
     if (off > 22) limbs[limb + 1] |= byte >> (30 - off);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bn_to_bytes(const uint32_t *limbs, int l,
                                         unsigned char *out, int64_t k) {
   int64_t i;
@@ -13131,7 +13212,8 @@ static SA_UNUSED void sa_cx_bn_to_bytes(const uint32_t *limbs, int l,
                     ? limbs[limb + 1] << (30 - off) : 0;
     out[k - 1 - i] = (unsigned char)((lo | hi) & 0xffU);
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_bn_cmp(const uint32_t *a, int la,
                                   const uint32_t *b, int lb) {
   int i = (la > lb ? la : lb) - 1;
@@ -13141,7 +13223,8 @@ static SA_UNUSED int sa_cx_bn_cmp(const uint32_t *a, int la,
     if (av != bv) return av < bv ? -1 : 1;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bn_sub_inplace(uint32_t *a, int la,
                                            const uint32_t *b, int lb) {
   int64_t borrow = 0;
@@ -13152,7 +13235,8 @@ static SA_UNUSED void sa_cx_bn_sub_inplace(uint32_t *a, int la,
     if (v < 0) { a[i] = (uint32_t)(v + 0x40000000LL); borrow = 1; }
     else { a[i] = (uint32_t)v; borrow = 0; }
   }
-}
+}|};
+    {|
 /* (a * b) mod n, all same limb length l as n (a, b < n):
    schoolbook product then bitwise long division, as interp. */
 static SA_UNUSED void sa_cx_bn_mulmod(const uint32_t *a,
@@ -13198,7 +13282,8 @@ static SA_UNUSED void sa_cx_bn_mulmod(const uint32_t *a,
       sa_cx_bn_sub_inplace(rem, l + 1, n, l);
   }
   for (i = 0; i < l; i++) out[i] = rem[i];
-}
+}|};
+    {|
 /* base^exp mod n; exp big-endian bytes, base < n.  The result
    starts at 1 and squaring only starts after the first set
    exponent bit, so exp 0 (or empty) yields 1, as interp. */
@@ -13229,7 +13314,8 @@ static SA_UNUSED void sa_cx_bn_modexp(const uint32_t *base,
     }
   }
   for (j = 0; j < l; j++) out[j] = result[j];
-}
+}|};
+    {|
 static SA_UNUSED const unsigned char *sa_cx_rsa_prefix(int64_t hash_alg,
                                                        int64_t *want_dlen) {
   static const unsigned char p256[] = {
@@ -13245,7 +13331,8 @@ static SA_UNUSED const unsigned char *sa_cx_rsa_prefix(int64_t hash_alg,
   if (hash_alg == 1) { *want_dlen = 48; return p384; }
   if (hash_alg == 2) { *want_dlen = 64; return p512; }
   return (const unsigned char *)0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_rsa_emsa(unsigned char *em, int64_t k,
                                      const unsigned char *prefix,
                                      const unsigned char *digest,
@@ -13258,7 +13345,8 @@ static SA_UNUSED void sa_cx_rsa_emsa(unsigned char *em, int64_t k,
   em[k - t_len - 1] = 0;
   memcpy(em + (k - t_len), prefix, 19);
   memcpy(em + (k - dlen), digest, (size_t)dlen);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_rsa_pkcs1_verify(
     void *key, int64_t klen, int64_t hash_alg, void *digest,
     int64_t dlen, void *sig, int64_t slen, void *out_valid) {
@@ -13298,7 +13386,8 @@ static SA_UNUSED int32_t sa_cx_rsa_pkcs1_verify(
   if (memcmp(em, expect, (size_t)k) == 0)
     sa_cx_slot32(out_valid, 1);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_rsa_pkcs1_sign(
     void *key, int64_t klen, int64_t hash_alg, void *digest,
     int64_t dlen, void *out, int64_t cap, void *out_len) {
@@ -13334,7 +13423,7 @@ static SA_UNUSED int32_t sa_cx_rsa_pkcs1_sign(
   sa_cx_out_copy(out, sig_bytes, k);
   return 0;
 }
-|};
+|} ];
   let bcrypt_present =
     List.exists (fun s -> List.mem s.fname bcrypt_externs) externs
   in
@@ -20650,24 +20739,29 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
   let ecdsa_present =
     List.exists (fun s -> List.mem s.fname ecdsa_externs) externs
   in
-  if ed_present || ecdsa_present then emit {|/* Generic-modulus 8x32-limb field core (sa_cx_fe_*, the
+  if ed_present || ecdsa_present then emit_pieces "fe"
+    [ {|/* Generic-modulus 8x32-limb field core (sa_cx_fe_*, the
    interpreter's p256_*_m double-and-add shape), shared by the
    Ed25519 and ECDSA P-256 core helpers. */
-typedef uint32_t sa_cx_fe[8];
+typedef uint32_t sa_cx_fe[8];|};
+    {|
 static SA_UNUSED int sa_cx_fe_cmp(const sa_cx_fe a, const sa_cx_fe b) {
   for (int i = 7; i >= 0; i--) {
     if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_fe_is_zero(const sa_cx_fe a) {
   uint32_t v = 0;
   for (int i = 0; i < 8; i++) v |= a[i];
   return v == 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_fe_copy(sa_cx_fe r, const sa_cx_fe a) {
   for (int i = 0; i < 8; i++) r[i] = a[i];
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_fe_add_raw(sa_cx_fe r, const sa_cx_fe a,
                                            const sa_cx_fe b) {
   uint64_t carry = 0;
@@ -20677,7 +20771,8 @@ static SA_UNUSED uint32_t sa_cx_fe_add_raw(sa_cx_fe r, const sa_cx_fe a,
     carry = v >> 32;
   }
   return (uint32_t)carry;
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_fe_sub_raw(sa_cx_fe r, const sa_cx_fe a,
                                            const sa_cx_fe b) {
   uint64_t borrow = 0;
@@ -20687,21 +20782,24 @@ static SA_UNUSED uint32_t sa_cx_fe_sub_raw(sa_cx_fe r, const sa_cx_fe a,
     borrow = (v >> 63) & 1u;
   }
   return (uint32_t)borrow;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_fe_addmod(sa_cx_fe r, const sa_cx_fe m,
                                       const sa_cx_fe a, const sa_cx_fe b) {
   sa_cx_fe t;
   uint32_t carry = sa_cx_fe_add_raw(t, a, b);
   if (carry || sa_cx_fe_cmp(t, m) >= 0) sa_cx_fe_sub_raw(r, t, m);
   else sa_cx_fe_copy(r, t);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_fe_submod(sa_cx_fe r, const sa_cx_fe m,
                                       const sa_cx_fe a, const sa_cx_fe b) {
   sa_cx_fe t;
   uint32_t borrow = sa_cx_fe_sub_raw(t, a, b);
   if (borrow) sa_cx_fe_add_raw(r, t, m);
   else sa_cx_fe_copy(r, t);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_fe_mulmod(sa_cx_fe r, const sa_cx_fe m,
                                       const sa_cx_fe a, const sa_cx_fe b) {
   sa_cx_fe aa, bb, result = { 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -20713,7 +20811,8 @@ static SA_UNUSED void sa_cx_fe_mulmod(sa_cx_fe r, const sa_cx_fe m,
       sa_cx_fe_addmod(result, m, result, aa);
   }
   sa_cx_fe_copy(r, result);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_fe_powmod(sa_cx_fe r, const sa_cx_fe m,
                                       const sa_cx_fe base,
                                       const sa_cx_fe exp) {
@@ -20727,7 +20826,7 @@ static SA_UNUSED void sa_cx_fe_powmod(sa_cx_fe r, const sa_cx_fe m,
   }
   sa_cx_fe_copy(r, result);
 }
-|};
+|} ];
   if ed_present then
     emit_family_pieces ed_decl
     [ {|/* B-class Ed25519 core helpers (muse 60335, order 3):
@@ -58981,7 +59080,15 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false, true )
+                          g.pg_ws_prefix, false,
+                          (* segment101 shadow: the
+                             rsa/core2/fe groups count
+                             span coverage/exactness but
+                             do not cut until their dual
+                             is zero-diff *)
+                          not
+                            (List.mem g.pg_name
+                               [ "rsa"; "core2"; "fe" ]) )
                   | None ->
                       (* misaligned entry inside an uncut
                          family keeps its piece span, as
