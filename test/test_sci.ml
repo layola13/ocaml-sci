@@ -231673,7 +231673,8 @@ L_ENTRY:
         = [ "crypto_present"; "env_present" ]
      && a.Emit_c.bla_span_piece_covered = 0
      && a.Emit_c.bla_span_piece_from_source = 0
-     && a.Emit_c.bla_span_covered = 408
+     && a.Emit_c.bla_span_covered = 409
+        (* segment117: sa_env_argc extern_core *)
      && a.Emit_c.bla_span_exact
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_source
@@ -232380,6 +232381,466 @@ L_ENTRY:
             "\"span_piece_from_source\":0"
        && Util.contains line "\"span_mismatch\":0"
        && Util.contains line "\"span_fallback\":0"
+     in
+     with_report = without && reported);
+  (* blocklist117 (101888): extern core-link root
+     second batch -- 61 of the 497 uncovered
+     core-link entries (87 cases/303 names, refs
+     2884, bytes 94601, fallible/sa_fr 6): sa_env
+     23 arms whole plus sa_fs metadata-status 4 /
+     metadata-field 37 / metadata_free /
+     read_buffer 3 / path_op 12 / two_path 4
+     (84 names, corpus 61 entries/33 names, refs
+     278, bytes 9482), each body registers as its
+     own extern_core dynamic family on the
+     segment115 root_names channel, root name and
+     reference row declared per arm from the
+     emission conditions (SA_CORE_LINK + self +
+     helper(s) + sa_p<i> per declared parameter +
+     sa_fallible iff fallible-or-status + sa_fr
+     iff status prelude), never scanned from the
+     emitted text; below the arm arity guard the
+     weak-stub path registers instead.  Shadow
+     first via extern_core_fs_env_cut=false (the
+     segment116 global batch stays cut), cut after
+     the dual (shapes + corpus) came back
+     all-zero, corpus est 61 exact *)
+  let blocklist117_src =
+    {|@extern sa_env_home_dir() -> i32
+@extern sa_env_get(&name: ptr, name_len: u64) -> i32
+@extern sa_fs_metadata(&path: ptr, path_len: u64) -> i32!
+@extern sa_fs_metadata_json(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_read_buffer_len(handle: u64) -> i32
+@extern sa_fs_symlink(&a: ptr, a_len: u64, &b: ptr, b_len: u64) -> i32
+@extern sa_env_set_var(&name: ptr, name_len: u64) -> i32
+@extern sa_thr_tls_get() -> u64
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_thr_tls_get()
+    !a
+    return 0
+|}
+  in
+  check "blocklist117 extern_core_family_covers"
+    (let m = shrink76_load blocklist117_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [ ( [ "sa_env_get" ], [], false,
+              [ ( "sa_env_get",
+                  [ "SA_CORE_LINK"; "sa_cx_env_get";
+                    "sa_env_get"; "sa_p0"; "sa_p1" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_env_home_dir" ], [], false,
+              [ ( "sa_env_home_dir",
+                  [ "SA_CORE_LINK"; "sa_cx_env_home_dir";
+                    "sa_env_home_dir" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_fs_metadata" ], [], false,
+              [ ( "sa_fs_metadata",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_meta_fallible"; "sa_fallible";
+                    "sa_fr"; "sa_fs_metadata"; "sa_p0";
+                    "sa_p1" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_fs_metadata_json" ], [], false,
+              [ ( "sa_fs_metadata_json",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_meta_fallible"; "sa_fallible";
+                    "sa_fr"; "sa_fs_metadata_json";
+                    "sa_p0"; "sa_p1" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_fs_read_buffer_len" ], [], false,
+              [ ( "sa_fs_read_buffer_len",
+                  [ "SA_CORE_LINK"; "sa_cx_fs_i63";
+                    "sa_fmt_len"; "sa_fs_read_buffer_len";
+                    "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_fs_symlink" ], [], false,
+              [ ( "sa_fs_symlink",
+                  [ "SA_CORE_LINK"; "sa_cx_fs_two_path";
+                    "sa_fs_symlink"; "sa_p0"; "sa_p1";
+                    "sa_p2"; "sa_p3" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 898
+     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_named_aligned = 526
+     && fam.Emit_c.fr_unnamed_aligned = 372
+     && fam.Emit_c.fr_families = 26
+     && fam.Emit_c.fr_declared_names = 505
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 898
+     && a.Emit_c.bla_span_exact = 898
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 899
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist117 extern_core_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_thr_tls_get() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_thr_tls_get()\n    !a\n"
+           ^ "    return 0\n")
+        = []
+     && roots
+          ("@extern sa_env_set_var(&name: ptr, name_len: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots blocklist117_src
+        = [ "sa_env_get"; "sa_env_home_dir";
+            "sa_fs_metadata"; "sa_fs_metadata_json";
+            "sa_fs_read_buffer_len"; "sa_fs_symlink" ]
+     && (let batch =
+           [ ("sa_env_argc", 0, false);
+            ("sa_env_args_json", 0, false);
+            ("sa_env_buffer_data", 1, false);
+            ("sa_env_buffer_free", 1, false);
+            ("sa_env_buffer_len", 1, false);
+            ("sa_env_current_dir", 0, false);
+            ("sa_env_current_exe", 0, false);
+            ("sa_env_get", 2, false);
+            ("sa_env_has", 2, false);
+            ("sa_env_home_dir", 0, false);
+            ("sa_env_join_paths_json", 2, false);
+            ("sa_env_remove_var", 2, false);
+            ("sa_env_set_current_dir", 2, false);
+            ("sa_env_set_var", 4, false);
+            ("sa_env_split_paths_json", 2, false);
+            ("sa_env_temp_dir", 0, false);
+            ("sa_env_vars_json", 0, false);
+            ("sa_env_xdg_cache_home_dir", 0, false);
+            ("sa_env_xdg_config_dirs", 0, false);
+            ("sa_env_xdg_config_home_dir", 0, false);
+            ("sa_env_xdg_data_dirs", 0, false);
+            ("sa_env_xdg_data_home_dir", 0, false);
+            ("sa_env_xdg_state_home_dir", 0, false);
+            ("sa_fs_chroot", 2, false);
+            ("sa_fs_copy_file", 4, false);
+            ("sa_fs_create_dir", 2, false);
+            ("sa_fs_create_dir_mode", 3, false);
+            ("sa_fs_hard_link", 4, false);
+            ("sa_fs_make_dir", 2, false);
+            ("sa_fs_make_dir_mode", 3, false);
+            ("sa_fs_metadata", 2, true);
+            ("sa_fs_metadata_accessed_ms", 1, false);
+            ("sa_fs_metadata_blksize", 1, false);
+            ("sa_fs_metadata_blocks", 1, false);
+            ("sa_fs_metadata_changed_ms", 1, false);
+            ("sa_fs_metadata_created_ms", 1, false);
+            ("sa_fs_metadata_dev", 1, false);
+            ("sa_fs_metadata_free", 1, false);
+            ("sa_fs_metadata_gid", 1, false);
+            ("sa_fs_metadata_ino", 1, false);
+            ("sa_fs_metadata_is_block_device", 1, false);
+            ("sa_fs_metadata_is_char_device", 1, false);
+            ("sa_fs_metadata_is_directory", 1, false);
+            ("sa_fs_metadata_is_fifo", 1, false);
+            ("sa_fs_metadata_is_file", 1, false);
+            ("sa_fs_metadata_is_socket", 1, false);
+            ("sa_fs_metadata_is_symlink", 1, false);
+            ("sa_fs_metadata_json", 2, false);
+            ("sa_fs_metadata_len", 1, false);
+            ("sa_fs_metadata_mode", 1, false);
+            ("sa_fs_metadata_modified_ms", 1, false);
+            ("sa_fs_metadata_nlink", 1, false);
+            ("sa_fs_metadata_rdev", 1, false);
+            ("sa_fs_metadata_st_atime", 1, false);
+            ("sa_fs_metadata_st_atime_nsec", 1, false);
+            ("sa_fs_metadata_st_blksize", 1, false);
+            ("sa_fs_metadata_st_blocks", 1, false);
+            ("sa_fs_metadata_st_ctime", 1, false);
+            ("sa_fs_metadata_st_ctime_nsec", 1, false);
+            ("sa_fs_metadata_st_dev", 1, false);
+            ("sa_fs_metadata_st_gid", 1, false);
+            ("sa_fs_metadata_st_ino", 1, false);
+            ("sa_fs_metadata_st_mode", 1, false);
+            ("sa_fs_metadata_st_mtime", 1, false);
+            ("sa_fs_metadata_st_mtime_nsec", 1, false);
+            ("sa_fs_metadata_st_nlink", 1, false);
+            ("sa_fs_metadata_st_rdev", 1, false);
+            ("sa_fs_metadata_st_size", 1, false);
+            ("sa_fs_metadata_st_uid", 1, false);
+            ("sa_fs_metadata_uid", 1, false);
+            ("sa_fs_mkdir_p", 2, false);
+            ("sa_fs_mkfifo", 3, false);
+            ("sa_fs_read_buffer_data", 1, false);
+            ("sa_fs_read_buffer_free", 1, false);
+            ("sa_fs_read_buffer_len", 1, false);
+            ("sa_fs_read_dir_entries", 3, false);
+            ("sa_fs_read_dir_json", 3, false);
+            ("sa_fs_remove_dir", 2, false);
+            ("sa_fs_remove_dir_all", 2, false);
+            ("sa_fs_remove_file", 2, false);
+            ("sa_fs_remove_path", 2, false);
+            ("sa_fs_rename", 4, false);
+            ("sa_fs_set_permissions", 3, false);
+            ("sa_fs_symlink", 4, false) ]
+         in
+         let params g =
+           String.concat ", "
+             (List.init g (fun i ->
+                  if i mod 2 = 0
+                  then Printf.sprintf "&a%d: ptr" i
+                  else Printf.sprintf "a%d: u64" i))
+         in
+         let src =
+           String.concat ""
+             (List.map
+                (fun (nm, g, fallible) ->
+                   Printf.sprintf "@extern %s(%s) -> i32%s\n"
+                     nm (params g)
+                     (if fallible then "!" else ""))
+                batch)
+           ^ "@extern sa_thr_tls_get() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_thr_tls_get()\n    !a\n"
+           ^ "    return 0\n"
+         in
+         let m = shrink76_load src in
+         let (text, blocks, families, piece_groups) =
+           Emit_c.emit_c_full_blocks_pieces m
+         in
+         let a =
+           Emit_c.blocklist_analyze_families ~extra_roots:[]
+             ~piece_groups text blocks families
+         in
+         let fam = a.Emit_c.bla_family in
+         roots src
+         = List.sort compare
+             (List.map (fun (nm, _, _) -> nm) batch)
+         && fam.Emit_c.fr_aligned = 975
+         && fam.Emit_c.fr_uncovered = 1
+         && fam.Emit_c.fr_named_aligned = 603
+         && fam.Emit_c.fr_unnamed_aligned = 372
+         && fam.Emit_c.fr_families = 103
+         && fam.Emit_c.fr_declared_names = 582
+         && a.Emit_c.bla_ref_group_missing = 0
+         && a.Emit_c.bla_ref_group_extra = 0
+         && a.Emit_c.bla_ref_closure_missing = 0
+         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_fallback = 0
+         && a.Emit_c.bla_span_covered = 975
+         && a.Emit_c.bla_span_exact = 975
+         && a.Emit_c.bla_span_piece_covered = 0
+         && a.Emit_c.bla_fine_anchored = 976
+         && a.Emit_c.bla_fine_derived = 0));
+  check "blocklist117 extern_core_synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_fs_metadata(void * sa_p0, uint64_t sa_p1) {\n"
+       ^ "  struct sa_fallible sa_fr = sa_cx_fs_meta_fallible((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 0, 0);\n"
+       ^ "  return (struct sa_fallible){ sa_fr.status, (uint64_t)(uintptr_t)(sa_fr.value) };\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_fs_metadata";
+         bnames = [ "sa_fs_metadata" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names = [ "sa_fs_metadata" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_fs_metadata",
+                     [ "SA_CORE_LINK";
+                       "sa_cx_fs_meta_fallible";
+                       "sa_fallible"; "sa_fr";
+                       "sa_fs_metadata"; "sa_p0";
+                       "sa_p1" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist117 extern_core_verdict_eq_text"
+    (let m = shrink76_load blocklist117_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist117 extern_core_accounting"
+    (let m = shrink76_load blocklist117_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist117 escapes_independent_extern_core"
+    (let m = shrink76_load blocklist117_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist117 report_extern_core_fields_byte_eq"
+    (let m = shrink76_load blocklist117_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist117_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":898"
+       && Util.contains line "\"fam_uncovered\":1"
+       && Util.contains line "\"ref_from_family\":898"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
   (* blocklist116 (101786): extern core-link root
