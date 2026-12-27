@@ -31750,8 +31750,10 @@ let s9_rename =
 
 let s9_renamed = ref false
 
-(* [$B0]->[$0] rename (js98 audit, A/B default off;
-   SA_JS_B0_RENAME=1 enables): [$B0] is the js78
+(* [$B0]->[$0] rename (js98 audit, default on since
+   2026-12-28 per muse DM98039 three-negative rule
+   after harness 24/24 default/b0;
+   SA_JS_B0_RENAME=0 disables): [$B0] is the js78
    const-helper [const $B0=x=>$L(x,-8);] with 1,586
    sites on the js97 connect 2,729,484 B; [$0] is
    free in code (pool-string occurrences are held
@@ -31765,8 +31767,8 @@ let s9_renamed = ref false
    Please BEAR review. *) 
 let b0_rename =
   match Sys.getenv_opt "SA_JS_B0_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let b0_renamed = ref false
 
