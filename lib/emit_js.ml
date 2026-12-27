@@ -31599,8 +31599,10 @@ let l1_alias =
 
 let l1_renamed = ref false
 
-(* [$Y4] -> [$6] rename switch (js93 audit, A/B
-   default off; SA_JS_Y4_RENAME=1 enables, see
+(* [$Y4] -> [$6] rename switch (js93 audit, default
+   on since 2026-12-27 per muse DM98039
+   three-negative rule after harness 24/24
+   default/y4; SA_JS_Y4_RENAME=0 disables, see
    [y4_rename_body] below): [$Y4] is the abh
    const-helper [const $Y4=x=>ab($H(x),0,0);] def
    plus 2,146 body call sites on the js92 connect
@@ -31613,8 +31615,8 @@ let l1_renamed = ref false
    [$Y4], so no strip/prune coupling. *)
 let y4_rename =
   match Sys.getenv_opt "SA_JS_Y4_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Store-run helper success flag (see [store_pair_body]
    below): the prepended helper definitions reference
@@ -35684,8 +35686,9 @@ let l1_alias_body body =
     end
   end
 
-(* $Y4 rename (js93 audit, A/B default off;
-   SA_JS_Y4_RENAME=1 enables): abh const-helper
+(* $Y4 rename (js93 audit, default on since
+   2026-12-27 per muse DM98039;
+   SA_JS_Y4_RENAME=0 disables): abh const-helper
    [$Y4] def + call sites renamed to free [$6].
    Guards same as l1: strings/comments verbatim,
    dynamic surface/template/regex abort, standalone
