@@ -232382,6 +232382,307 @@ L_ENTRY:
        && Util.contains line "\"span_fallback\":0"
      in
      with_report = without && reported);
+  (* blocklist112 (101471): thr/fd/sig small emit
+     -- 270 of the 1292 uncovered entries (the
+     thr_present literal in 5 corpus cases x 56
+     chunks; segment108 recount thr/fd/sig 140 +
+     after-head_core pp/decl 130 + other 10, the
+     carried 156+113+11 having partly been taken
+     by the guard/cond segments).  The literal is
+     one conditional emit under the nine
+     sa_thr_*/sa_fd_write/sa_last_errno/
+     sa_signal_pending externs, split at its two
+     other comment chunks (plain emits,
+     unregistered) into two static families: the
+     pp/prototype preamble (19 unnamed chunks)
+     and the definitions (35 chunks, 16 droppable
+     names).  Shadow first via
+     thr_fd_sig_cut=false, cut after the dual
+     (shapes + corpus) came back all-zero, corpus
+     est 270 exact *)
+  let blocklist112_src =
+    {|@extern sa_thr_tls_get() -> u64
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_thr_tls_get()
+    !a
+    return 0
+|}
+  in
+  check "blocklist112 thr_fd_sig_family_covers"
+    (let m = shrink76_load blocklist112_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                if
+                  List.mem f.Emit_c.fs_decl.Emit_c.fam_name
+                    [ "thr_fd_sig_pp"; "thr_fd_sig" ]
+                  && f.Emit_c.fs_cut
+                then
+                  Some
+                    ( f.Emit_c.fs_decl.Emit_c.fam_name,
+                      List.length f.Emit_c.fs_pieces )
+                else None)
+             families)
+        = [ ("thr_fd_sig", 35); ("thr_fd_sig_pp", 19) ]
+     && fam.Emit_c.fr_aligned = 279
+     && fam.Emit_c.fr_uncovered = 4
+     && fam.Emit_c.fr_named_aligned = 177
+     && fam.Emit_c.fr_unnamed_aligned = 102
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 279
+     && a.Emit_c.bla_span_exact = 279
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 280
+     && a.Emit_c.bla_fine_derived = 3
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist112 thr_fd_sig_decl_conditional"
+    (let fams src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.filter_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if
+                 List.mem d.Emit_c.fam_name
+                   [ "thr_fd_sig_pp"; "thr_fd_sig" ]
+               then
+                 Some
+                   ( d.Emit_c.fam_name,
+                     d.Emit_c.fam_droppable_names,
+                     d.Emit_c.fam_refs,
+                     d.Emit_c.fam_unnamed_refs,
+                     List.length f.Emit_c.fs_pieces )
+               else None)
+            families)
+     in
+     let pp_decl =
+       ("thr_fd_sig_pp", [], [], [ "sa_cx_timespec" ], 19)
+     in
+     let thr_decl =
+       ( "thr_fd_sig",
+         [ "sa_cx_thr_tls"; "sa_cx_thr_tls_get";
+           "sa_cx_thr_tls_set"; "sa_cx_futex";
+           "sa_cx_thr_null_mutex"; "sa_cx_thr_null_cond";
+           "sa_cx_thr_mutex_lock"; "sa_cx_thr_mutex_unlock";
+           "sa_cx_thr_cond_wait"; "sa_cx_thr_cond_broadcast";
+           "sa_cx_fd_write"; "sa_cx_last_errno";
+           "sa_cx_sig_mask"; "sa_cx_sig_installed";
+           "sa_cx_sig_handler"; "sa_cx_signal_pending" ],
+         [ ("sa_cx_thr_tls", ["SA_UNUSED"; "sa_cx_thr_tls"]);
+           ("sa_cx_thr_tls_get", ["SA_UNUSED"; "sa_cx_thr_tls"; "sa_cx_thr_tls_get"]);
+           ("sa_cx_thr_tls_set", ["SA_UNUSED"; "sa_cx_thr_tls"; "sa_cx_thr_tls_set"]);
+           ("sa_cx_futex", ["SA_CX_FUTEX_NR"; "SA_CX_THR_TS"; "SA_UNUSED"; "sa_cx_futex"]);
+           ("sa_cx_thr_null_mutex", ["SA_UNUSED"; "sa_cx_thr_null_mutex"]);
+           ("sa_cx_thr_null_cond", ["SA_UNUSED"; "sa_cx_thr_null_cond"]);
+           ("sa_cx_thr_mutex_lock", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_mutex_lock"; "sa_cx_thr_null_mutex"]);
+           ("sa_cx_thr_mutex_unlock", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_mutex_unlock"; "sa_cx_thr_null_mutex"]);
+           ("sa_cx_thr_cond_wait", ["SA_CX_THR_CLOCK_MONO"; "SA_CX_THR_TS"; "SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_cond_wait"; "sa_cx_thr_mutex_lock"; "sa_cx_thr_mutex_unlock"; "sa_cx_thr_null_cond"]);
+           ("sa_cx_thr_cond_broadcast", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_cond_broadcast"; "sa_cx_thr_null_cond"]);
+           ("sa_cx_fd_write", ["SA_UNUSED"; "sa_cx_fd_write"]);
+           ("sa_cx_last_errno", ["SA_UNUSED"; "sa_cx_last_errno"]);
+           ("sa_cx_sig_mask", ["SA_UNUSED"; "sa_cx_sig_mask"]);
+           ("sa_cx_sig_installed", ["SA_UNUSED"; "sa_cx_sig_installed"]);
+           ("sa_cx_sig_handler", ["SA_UNUSED"; "sa_cx_sig_handler"; "sa_cx_sig_mask"]);
+           ("sa_cx_signal_pending", ["SA_UNUSED"; "sa_cx_sig_handler"; "sa_cx_sig_installed"; "sa_cx_sig_mask"; "sa_cx_signal_pending"]) ],
+         [], 35 )
+     in
+     fams blocklist112_src = [ thr_decl; pp_decl ]
+     && fams "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+        = []
+     && fams
+          ("@extern sa_fs_file_close(h: u64) -> i64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_fs_file_close(0)\n    !a\n"
+           ^ "    return 0\n")
+        = []
+     && fams
+          ("@extern sa_signal_pending() -> i64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_signal_pending()\n    !a\n"
+           ^ "    return 0\n")
+        = [ thr_decl; pp_decl ]);
+  check "blocklist112 thr_synthetic_shadow_uncut"
+    (let text =
+       "static uint64_t sa_cx_thr_tls SA_UNUSED;\n"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_decl;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "thr_fd_sig";
+               fam_droppable_names = [ "sa_cx_thr_tls" ];
+               fam_root_names = [];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_cx_thr_tls",
+                     [ "SA_UNUSED"; "sa_cx_thr_tls" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 0; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 0; fp_stop = len;
+                 fp_core_stop = len - 1 } ];
+           fs_ws_prefix = 0; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 0
+     && shadow.Emit_c.bla_fine_derived = 1
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist112 thr_fd_sig_verdict_eq_text"
+    (let m = shrink76_load blocklist112_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist112 thr_fd_sig_accounting"
+    (let m = shrink76_load blocklist112_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist112 escapes_independent_thr_fd_sig"
+    (let m = shrink76_load blocklist112_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist112 report_thr_fd_sig_fields_byte_eq"
+    (let m = shrink76_load blocklist112_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist112_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":279"
+       && Util.contains line "\"fam_uncovered\":4"
+       && Util.contains line "\"ref_from_family\":279"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* blocklist111 (101380): fs/nh/std shared-helper
      pairs -- 278 of the 1570 uncovered entries
      (sa_fs_next/sa_fs_alloc 67+67, sa_nh_next/
