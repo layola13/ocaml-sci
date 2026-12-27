@@ -39310,6 +39310,144 @@ let const_helper8_body body =
   end
 
 
+
+(* pc-rename (js87 audit, A/B default off;
+   SA_JS_PC_RENAME=1 enables): the two one-character
+   identifiers [$] and [_] are unused as code identifiers
+   in the body (only inside string/regex literals, which
+   this pass skips/aborts on), while the dispatch pc
+   [$p] (22,249 sites) and the exn-check helper [$E]
+   (15,254 sites) are the two most frequent two-character
+   names on the js86 connect 2,845,132 B.  Renaming
+   [$E]->[$] and [$p]->[_] text-sims raw -37,503 /
+   gzip9 -1,924 / brotli11 -428, three口径-negative
+   (js46-era [$p] single-char rename alone was brotli
+   +1,120; the pair with [$E] is brotli-negative now).
+   [$p] is a per-function dispatch local and [$E] a
+   body-level helper definition plus calls; neither is
+   referenced from the runtime text.  Guards: strings/
+   comments skipped verbatim, template/dynamic surface/
+   regex shape aborts, a standalone [$] or [_] code
+   identifier aborts (collision), property names after
+   [.] are not renamed.  Runs outermost, after
+   const-helper8, on final body text. *)
+
+let pc_rename =
+  match Sys.getenv_opt "SA_JS_PC_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let pc_rename_body body =
+  if not pc_rename then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          c = '$' && !i + 1 < n
+          && (body.[!i + 1] = 'E' || body.[!i + 1] = 'p')
+          && (!i + 2 >= n || not (is_ident body.[!i + 2]))
+          && (!i = 0
+              || not
+                   (is_ident body.[!i - 1]
+                    || body.[!i - 1] = '.'))
+        then begin
+          Buffer.add_char out
+            (if body.[!i + 1] = 'E' then '$' else '_');
+          prev_sig := body.[!i + 1];
+          i := !i + 2
+        end
+        else if
+          (c = '$' || c = '_')
+          && (!i + 1 >= n || not (is_ident body.[!i + 1]))
+          && (!i = 0
+              || not
+                   (is_ident body.[!i - 1]
+                    || body.[!i - 1] = '.'))
+        then abort := true
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort then body else Buffer.contents out
+    end
+  end
+
 (* cmp-inline (js53 audit, default on since 2026-12-27
    per muse DM98039 three口径-negative rule after harness
    24/24 both modes; SA_JS_CMP_INLINE=0 disables): micro-cuts exhausted, the
@@ -47765,7 +47903,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    const_helper8_body
+    pc_rename_body
+      (const_helper8_body
       (const_helper7_body
       (const_helper6_body
       (const_helper5_body
@@ -47788,7 +47927,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
