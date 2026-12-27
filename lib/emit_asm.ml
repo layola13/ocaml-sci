@@ -3151,16 +3151,24 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
                  | _ -> false))
        | _ -> false)
     in
+    (* Exn shape widened 2026-12-27 (komodo whole-stack A/B:
+       7/257,762 fused): the real frontend shape is
+       flag=load bounce+24 / br flag -> L_XR, L_XO / L_XO:
+       (OK falls through, exn label elsewhere, shared), not
+       EXN-next with a jmp/return tail.  Accept either label
+       falling through; emit_cond_jump picks je-OK/ne-XR
+       accordingly.  Census on 2026-12-26 frontend units:
+       3,466/3,476 exn sites are OK-next. *)
     let exn_fused =
-      ctx.exn_check && !i + 3 < hi &&
+      ctx.exn_check && !i + 2 < hi &&
       (match (insts.(!i).body, insts.(!i + 1).body,
-              insts.(!i + 2).body, insts.(!i + 3).body) with
+              insts.(!i + 2).body) with
        | (Load { dst = flag; base; offset = 24L; ty = I64;
                  is_take = false },
           Br { cond; then_label = lex; else_label = lok },
-          Label lex2,
-          (Jmp _ | Return _))
-         when cond = flag && lex = lex2 && lex <> lok
+          Label lnext)
+         when cond = flag && (lnext = lex || lnext = lok)
+              && lex <> lok
               && base <> flag
               && not (Hashtbl.mem ctx.fallible_regs base)
               && (match Hashtbl.find_opt reg_info flag with
@@ -3221,14 +3229,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
           Op { dst = b2; op = Op_sub; a = Reg b3;
                b = Some (Imm 1L | Imm_u 1L); _ },
           Store { base = base2; offset = 16568L; value = Reg b4;
-                  ty = Some I64; _ },
+                  ty = (None | Some I64); _ },
           Op { dst = z; op = Op_sle; a = Reg b5;
                b = Some (Imm 0L | Imm_u 0L); _ },
           Br { cond; then_label = lt; else_label = lok },
-          Label lt2)
+          Label lnext)
          when b = b2 && b = b3 && b = b4 && b = b5
               && base = base2 && base <> b && base <> z && b <> z
-              && cond = z && lt = lt2 && lt <> lok
+              && cond = z && (lnext = lt || lnext = lok) && lt <> lok
               && not (Hashtbl.mem ctx.fallible_regs base)
               && (match Hashtbl.find_opt reg_info b with
                   | Some info ->
@@ -3247,6 +3255,47 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outli
            i := !i + 5;
            true
        | _ -> false)
+      ||
+      (* Tick shape widened 2026-12-27 (komodo whole-stack A/B:
+         0/27,987 fused): the real frontend shape has no sle;
+         it branches on the decremented value itself,
+         t=load bounce+16568 / t=sub t,1 / store bounce+16568,t
+         (no type annotation) / br t -> L_TICKOK, L_TICK /
+         L_TICK: call @ocaml_thr_tick.  Census on 2026-12-26
+         frontend units: 419/419 tick sites are this shape.
+         dec-mem ZF is exactly result=0, so je-TICK/ne-OK
+         preserves the br-on-value semantics bit for bit
+         (negative budget stays nonzero, as in the source). *)
+      (ctx.tick_dec_mem && !i + 4 < hi &&
+       (match (insts.(!i).body, insts.(!i + 1).body,
+               insts.(!i + 2).body, insts.(!i + 3).body,
+               insts.(!i + 4).body) with
+        | (Load { dst = b; base; offset = 16568L; ty = I64;
+                  is_take = false },
+           Op { dst = b2; op = Op_sub; a = Reg b3;
+                b = Some (Imm 1L | Imm_u 1L); _ },
+           Store { base = base2; offset = 16568L; value = Reg b4;
+                   ty = (None | Some I64); _ },
+           Br { cond; then_label = l1; else_label = l2 },
+           Label lnext)
+          when b = b2 && b = b3 && b = b4 && cond = b
+               && base = base2 && base <> b
+               && (lnext = l1 || lnext = l2) && l1 <> l2
+               && not (Hashtbl.mem ctx.fallible_regs base)
+               && (match Hashtbl.find_opt reg_info b with
+                   | Some info ->
+                       info.defs = 2 && info.uses = 2
+                       && info.br_uses = 1
+                   | None -> false) ->
+            branch_merge_pins ctx;
+            load_op ctx "rax" (Reg base);
+            emit ctx "    dec qword ptr [rax + 16568]";
+            (* br b -> l1,l2 means nonzero->l1, zero->l2 *)
+            emit_cond_jump "e" l2 l1 (!i + 4);
+            ctx.rax_cache <- None;
+            i := !i + 4;
+            true
+        | _ -> false))
     in
     let fused =
       word_copy_fused || exn_fused || bool_tag_fused || tick_fused ||

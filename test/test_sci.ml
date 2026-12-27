@@ -22713,6 +22713,56 @@ let test_exn_check () =
      Unix.putenv "SA_NO_INLINE" "0";
      report "exn-check asm" false (Printexc.to_string e))
 
+(* Real frontend shapes (komodo whole-stack A/B 2026-12-27:
+   exn fused 7/257,762, tick 0/27,987): exn is OK-next
+   (br flag -> L_XR, L_XO / L_XO: ...), tick branches on the
+   decremented value with no sle and no type annotations.
+   Negative tick budget must NOT tick under br-on-value
+   semantics (nonzero), unlike the old sle shape. *)
+let test_exn_tick_real_shape () =
+  let src =
+    prog
+      ("@const T_MSG = utf8:\"T\\n\"\n"
+       ^ "@ocaml_thr_tick() -> void:\nL_ENTRY:\n    call @sa_print_bytes(&T_MSG, 2)\n    return\n"
+       ^ "@tick_real(bounce: i64) -> i64:\nL_ENTRY:\n    t1 = load bounce+16568\n    t1 = sub t1, 1\n    store bounce+16568, t1\n    br t1 -> L_TICKOK_1, L_TICK_1\nL_TICK_1:\n    call @ocaml_thr_tick()\nL_TICKOK_1:\n    return 0\n"
+       ^ "@check_real(bounce: i64) -> i64:\nL_ENTRY:\n    t2 = load bounce+24\n    br t2 -> L_XR, L_XO_1\nL_XO_1:\n    return 0\nL_XR:\n    return 1\n"
+       ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    bounce = alloc 16640\n    store bounce+16568, 2 as i64\n    r = call @tick_real(bounce)\n    r = call @tick_real(bounce)\n    r = call @tick_real(bounce)\n    r = call @tick_real(bounce)\n    left = load bounce+16568 as i64\n    store bounce+24, 0 as i64\n    a = call @check_real(bounce)\n    store bounce+24, 7 as i64\n    b = call @check_real(bounce)\n    ok1 = eq left, -2\n    ok2 = eq a, 0\n    ok3 = eq b, 1\n    ok = and ok1, ok2\n    ok = and ok, ok3\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n")
+  in
+  expect_run "exn/tick real-shape interp" src 0 "T\nok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "exn/tick real-shape asm text"
+       (Util.contains asm "dec qword ptr [rax + 16568]"
+        && Util.contains asm "cmp qword ptr [rax + 24], 0")
+       "real-shape exn/tick not fused";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_realshape_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "rs.s" in
+     let opath = Filename.concat dir "rs.o" in
+     let bpath = Filename.concat dir "rs" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "exn/tick real-shape asm" (code = 0 && out = "T\nok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "exn/tick real-shape asm" false (Printexc.to_string e))
+
 let test_bool_tag () =
   let src =
     prog
@@ -38928,6 +38978,7 @@ let () =
   test_tick_dec_mem ();
   test_word_copy ();
   test_exn_check ();
+  test_exn_tick_real_shape ();
   test_bool_tag ();
   test_alloc_free_slim ();
   test_wide_compare ();
