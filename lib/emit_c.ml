@@ -8940,6 +8940,10 @@ let emit_c_full_blocks_pieces (m : module_)
   (* segment114 (101628): header cut flag; shadow
      first, cut after the dual came back all-zero *)
   let header_cut = true in
+  (* segment115 (101699): extern weak-stub root cut
+     flag; shadow first, cut after the dual came
+     back all-zero *)
+  let extern_weak_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -8948,7 +8952,8 @@ let emit_c_full_blocks_pieces (m : module_)
   in
   let dyn_close ~name ~droppable ~refs ~unnamed_refs
       ?(cut = cond_dyn_cut) ?(ws_prefix = 0)
-      ?(unnamed_root = true) ?(group_braces = false) () =
+      ?(unnamed_root = true) ?(group_braces = false)
+      ?(root_names = []) () =
     let lines =
       match !dyn_collect with
       | Some lines ->
@@ -9016,7 +9021,7 @@ let emit_c_full_blocks_pieces (m : module_)
           { fs_decl =
               { fam_name = name;
                 fam_droppable_names = droppable;
-                fam_root_names = [];
+                fam_root_names = root_names;
                 fam_unnamed_root = unnamed_root;
                 fam_refs = refs;
                 fam_unnamed_refs = unnamed_refs };
@@ -12992,6 +12997,27 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
                 ^ (if named then Printf.sprintf " sa_p%d" i else ""))
              ps)
         ^ (if s.is_variadic then ", ..." else "")
+  in
+  (* segment115 (101699): weak-stub reference table,
+     declared from the same signature conditions that
+     emit the body (never scanned from the emitted
+     text): the SA_WEAK link macro, the defined name
+     itself, one [sa_p<i>] per declared parameter
+     (header declarator plus the [(void)sa_p<i>;]
+     lines), and [sa_fallible] exactly when the
+     return is fallible (header and sentinel return);
+     [c_type] carries no sa_*/SA_* name, and the
+     fprintf/exit lines name no sa_*/SA_* identifier
+     outside the stripped string literal.  Probe:
+     exact on all 68 corpus weak stubs. *)
+  let weak_stub_refs (s : func_sig) =
+    List.sort_uniq String.compare
+      ([ "SA_WEAK"; sanitize s.fname ]
+       @ List.mapi
+           (fun i _ -> Printf.sprintf "sa_p%d" i)
+           s.params
+       @ (if s.return_fallible then [ "sa_fallible" ]
+          else []))
   in
   let emit_weak_stub ~fatal (s : func_sig) =
     (* parameters are named (and voided) because omitting parameter
@@ -59081,17 +59107,80 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           || List.mem_assoc s.fname math_direct_externs)
          && emit_core s
        then ()
-       else
+       else begin
          (* hybrid: core/math names reaching here are arity
             fallbacks (emit_core declined) and exit like the
             interpreter missing-argument trap, even inside a
             ruled prefix; other names exit unless ruled-family *)
+         (* segment115 (101699): each weak stub registers
+            as its own dynamic family -- the first
+            root_names user of the collector.  Root
+            names and the reference row are declared per
+            program from the signature (see
+            [weak_stub_refs]); the body chunk carries
+            the preceding whitespace run ([ws_prefix]
+            measured at the emission point, 1 on all 68
+            corpus stubs), [group_braces] merges the
+            multi-line
+            body into one piece.  Core-link bodies stay
+            unregistered this segment: their per-arm
+            reference declaration in [emit_core] is a
+            multi-batch cut on this same channel.
+            Shadow first ([extern_weak_cut] false), cut
+            after the dual came back all-zero.  Internal
+            registration only: the emit_c interface and
+            build-c wiring are unchanged. *)
+         let weak_ws_prefix =
+           (* the stub chunk carries the whitespace run
+              before it (one newline after a definition,
+              two after a blank-line family tail), except
+              a preceding preprocessor chunk owns its
+              trailing newline (segment107 shape) *)
+           let start = Buffer.length buf in
+           let is_ws c =
+             c = ' ' || c = '\t' || c = '\n' || c = '\r'
+           in
+           let rec back i =
+             if i > 0 && is_ws (Buffer.nth buf (i - 1))
+             then back (i - 1)
+             else i
+           in
+           let run_start = back start in
+           if run_start = 0 then start
+           else begin
+             let rec line_start i =
+               if i > 0 && Buffer.nth buf (i - 1) <> '\n'
+               then line_start (i - 1)
+               else i
+             in
+             let ls = line_start run_start in
+             if ls < run_start && Buffer.nth buf ls = '#'
+             then begin
+               let rec first_nl i =
+                 if i < start && Buffer.nth buf i <> '\n'
+                 then first_nl (i + 1)
+                 else i
+               in
+               let nl = first_nl run_start in
+               if nl < start then start - (nl + 1) else 0
+             end
+             else start - run_start
+           end
+         in
+         dyn_begin ();
          emit_weak_stub
            ~fatal:
              (List.mem s.fname core_externs
               || List.mem_assoc s.fname math_direct_externs
               || not (ruled_stub_name s.fname))
-           s
+           s;
+         dyn_close ~name:"extern_weak" ~droppable:[]
+           ~root_names:[ sanitize s.fname ]
+           ~refs:[ (sanitize s.fname, weak_stub_refs s) ]
+           ~unnamed_refs:[] ~cut:extern_weak_cut
+           ~ws_prefix:weak_ws_prefix ~unnamed_root:false
+           ~group_braces:true ()
+       end
        end;
        close_seg79 Bk_func true (sanitize s.fname)
          [ sanitize s.fname ] false true)
