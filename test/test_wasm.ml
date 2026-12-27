@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 82000
+     && String.length e2e_glue < 92000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -7050,6 +7050,111 @@ L_ENTRY:
      ^ "+tno+','+buf.size+','+rb.bytes[0]+','"
      ^ "+rb.bytes[1])")
     "751,7,8,true,true,true,true,ENOENT,2,65,66";
+  (* Cluster 61: fsExists / fsAccess / fsUtimes /
+     fsCp recursive copy faces. *)
+  check_glue "cp61 exists access utimes"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cp61a',"
+     ^ "webFsFiles:{'proj/a.txt':{text:'alpha',"
+     ^ "mode:0o644}}});"
+     ^ "api.fsWriteFile('proj/run.sh','#!/bin/sh',"
+     ^ "{mode:0o751,uid:7,gid:8,"
+     ^ "lastModified:1000000000000});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsSymlink('ghost.txt','dangle');"
+     ^ "api.fsSymlink('loop2','loop1');"
+     ^ "api.fsSymlink('loop1','loop2');"
+     ^ "const ac=api.fsAccess('proj/run.sh','rwx');"
+     ^ "let deny='';try{api.fsAccess('proj/a.txt',"
+     ^ "'x')}catch(e){deny=e.code+':'+e.errno}"
+     ^ "let miss='';try{api.fsAccess('nope','r')}"
+     ^ "catch(e){miss=e.code}"
+     ^ "const ut=api.fsUtimes('proj/run.sh',"
+     ^ "1234567890000);"
+     ^ "const st=api.fsStat('proj/run.sh');"
+     ^ "const ul=api.fsUtimes('proj/link',"
+     ^ "1111111111000,{follow:false});"
+     ^ "const lst=api.fsLstat('proj/link');"
+     ^ "let dir='';try{api.fsUtimes('proj',1)}"
+     ^ "catch(e){dir=e.code}"
+     ^ "console.log(api.fsExists('proj/a.txt')+','"
+     ^ "+api.fsExists('proj')+','"
+     ^ "+api.fsExists('nope')+','"
+     ^ "+api.fsExists('dangle')+','"
+     ^ "+api.fsExists('dangle',{follow:false})+','"
+     ^ "+api.fsExists('loop1')+','"
+     ^ "+ac.readable+','+ac.executable+','+deny+','"
+     ^ "+miss+','+ut.lastModified+','"
+     ^ "+st.lastModified+','+st.mode.toString(8)+','"
+     ^ "+st.uid+','+ul.symlink+','"
+     ^ "+lst.lastModified+','+dir)")
+    ("true,true,false,false,true,false,true,true,"
+     ^ "EACCES:4,ENOENT,1234567890000,1234567890000,"
+     ^ "751,7,true,1111111111000,EISDIR");
+  check_glue "cp61 recursive copy symlink metadata"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cp61b',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha',"
+     ^ "'proj/sub/b.txt':'beta'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsMkdir('proj/empty');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsWriteFile('proj/run.sh','x',"
+     ^ "{mode:0o751,lastModified:1234567890000});"
+     ^ "const cp=api.fsCp('proj','copy');"
+     ^ "const lst=api.fsLstat('copy/link');"
+     ^ "const st=api.fsStat('copy/run.sh');"
+     ^ "let ex='';try{api.fsCp('proj','copy')}"
+     ^ "catch(e){ex=e.code}"
+     ^ "const mg=api.fsCp('proj','copy',"
+     ^ "{overwrite:true});"
+     ^ "let inside='';try{api.fsCp('proj',"
+     ^ "'proj/inner')}catch(e){inside=e.code}"
+     ^ "const dr=api.fsCp('proj','deref',"
+     ^ "{deref:true});"
+     ^ "const dl=api.fsLstat('deref/link');"
+     ^ "console.log(cp.copied.join('|')+','"
+     ^ "+lst.symlink+','+lst.target+','"
+     ^ "+st.mode.toString(8)+','+st.lastModified+','"
+     ^ "+ex+','+mg.copied.length+','+inside+','"
+     ^ "+dl.symlink+','"
+     ^ "+api.fsReadFile('deref/link',"
+     ^ "{encoding:'utf8'}).text+','"
+     ^ "+api.fsExists('copy/empty'))")
+    ("copy|copy/a.txt|copy/empty|copy/link|"
+     ^ "copy/run.sh|copy/sub|copy/sub/b.txt,true,"
+     ^ "a.txt,751,1234567890000,EEXIST,7,EINVAL,"
+     ^ "false,alpha,true");
+  check_glue "cp61 cp refusals partial copied"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cp61c',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('ghost.txt','proj/dangle');"
+     ^ "let part='';try{api.fsCp('proj','copy',"
+     ^ "{deref:true})}catch(e){part=e.code+':'"
+     ^ "+e.copied.join('|')}"
+     ^ "let same='';try{api.fsCp('proj','proj')}"
+     ^ "catch(e){same=e.code}"
+     ^ "let no='';try{api.fsCp('nope','x')}"
+     ^ "catch(e){no=e.code}"
+     ^ "api.fsWriteFile('file.txt','f');"
+     ^ "let kind='';try{api.fsCp('proj','file.txt',"
+     ^ "{overwrite:true})}catch(e){kind=e.code}"
+     ^ "const one=api.fsCp('file.txt','one.txt');"
+     ^ "console.log(part+','+same+','+no+','+kind"
+     ^ "+','+one.copied.join('|')+','"
+     ^ "+api.fsReadFile('one.txt',"
+     ^ "{encoding:'utf8'}).text)")
+    ("ENOENT:copy|copy/a.txt,EINVAL,ENOENT,"
+     ^ "ENOTDIR,one.txt,f");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -7109,7 +7214,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 72000)
+     && String.length g_fs < 82000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
