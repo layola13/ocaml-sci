@@ -6054,6 +6054,289 @@ let http_client_decl : family_decl =
         ("sa_cx_hc_sse_turn_free", ["SA_UNUSED"; "sa_cx_hc_sse_turn_free"]);
       ];
     fam_unnamed_refs = ["sa_cx_hc_call"; "sa_cx_hc_client"; "sa_cx_hc_hdr"; "sa_cx_hc_op"; "sa_cx_hc_reader"; "sa_cx_hc_req"; "sa_cx_hc_resp"; "sa_cx_hc_result"; "sa_cx_hc_sse"; "sa_cx_hc_turn"; "sa_cx_hc_ws"] }
+(* Segment93 (99506): the task/der/io_time/proc piece
+   groups of segment92 -- der (23556B/38 pieces),
+   io_time (11619B/74), task (32612B/185) and proc
+   (21496B/74) -- move to full per-family
+   registration, muse ruling four-group per-family
+   registration after segment92 (probe: der 36
+   droppable names/178 reference edges/2 unnamed
+   union edges, io_time 17/82/1, task 81/453/13,
+   proc 24/135/1; 158 names/848 edges total, est.
+   1677 corpus entries at occ 12/5/3/4, all named
+   entries droppable, no root names, unnamed
+   entries root, no name overlap with the thirteen
+   registered families (782 names) or each other;
+   plain unit-name edges: proc sa_cx_proc_id_field
+   -> _getpid and task unnamed union _getpid, both
+   declared).  Task paste macros probed first
+   (segment92 disclosure): the 22 SA_CX_TK_WRAP1/2/3
+   invocation pieces each define the synthesized
+   pair sa_cx_tk_<name> + sa_cx_tk_<name>_impl and
+   are droppable like a static function (segment77
+   rule), so both synthesized names are declared
+   droppable with the invocation references
+   (synthesized pair, macro name, argument types)
+   unioned into both rows; the _impl name also has
+   its explicit definition piece and the wrapper
+   name a prototype piece, 49 variant names in all
+   (sa_cx_tk_tls x3) take the reference union, the
+   expected closure-extra direction.  The
+   declarations are authored next to the emission
+   literals like the need_*/present/shared/http
+   declarations; the pieces and their span
+   registration are segment92's, unchanged.  Shadow
+   first ([fs_cut] false at the emit sites):
+   alignment/ref-group counters count the families,
+   verdict/refs stay classifier-derived and span
+   still counts piece-group until the dual is
+   all-zero.  No standalone piece group remains, so
+   the [emit_pieces] registrar is removed again
+   (piece-group analysis path kept for synthetic
+   guards/future splits). *)
+let der_decl : family_decl =
+  { fam_name = "der_present";
+    fam_droppable_names =
+      [ "sa_cx_der_read"; "sa_cx_der_top"; "sa_cx_der_children";
+        "sa_cx_der_oid_is"; "sa_cx_der_int_mag"; "sa_cx_der_rsa_public";
+        "sa_cx_der_b64url_val"; "sa_cx_der_b64url_decode"; "sa_cx_der_b64url_enc_len";
+        "sa_cx_der_b64url_encode"; "sa_cx_der_write_out"; "sa_cx_der_cert_parts";
+        "sa_cx_p256_const"; "sa_cx_p256_cmp"; "sa_cx_p256_add_raw";
+        "sa_cx_p256_sub_raw"; "sa_cx_p256_p"; "sa_cx_p256_addmod";
+        "sa_cx_p256_submod"; "sa_cx_p256_mulmod"; "sa_cx_p256_powmod";
+        "sa_cx_p256_of_be"; "sa_cx_p256_to_be"; "sa_cx_p256_rhs";
+        "sa_cx_p256_point_xy"; "sa_cx_der_ecdsa_from_spki"; "sa_cx_der_ed_from_spki";
+        "sa_cx_der_ed_seed_pkcs8"; "sa_cx_der_len_size"; "sa_cx_der_put_len";
+        "sa_cx_der_int_content_len"; "sa_cx_der_rsa_jwk_to_spki"; "sa_cx_der_rsa_spki_to_jwk";
+        "sa_cx_der_x509_field"; "sa_cx_der_x509_subject_cn"; "sa_cx_der_x509_public_key" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_der_read", ["SA_UNUSED"; "sa_cx_der_elem"; "sa_cx_der_read"]);
+        ("sa_cx_der_top", ["SA_UNUSED"; "sa_cx_der_elem"; "sa_cx_der_read"; "sa_cx_der_top"]);
+        ("sa_cx_der_children", ["SA_UNUSED"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_read"]);
+        ("sa_cx_der_oid_is", ["SA_UNUSED"; "sa_cx_der_elem"; "sa_cx_der_oid_is"]);
+        ("sa_cx_der_int_mag", ["SA_UNUSED"; "sa_cx_der_elem"; "sa_cx_der_int_mag"]);
+        ("sa_cx_der_rsa_public", ["SA_UNUSED"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_int_mag"; "sa_cx_der_oid_is"; "sa_cx_der_rsa_public"; "sa_cx_der_top"]);
+        ("sa_cx_der_b64url_val", ["SA_UNUSED"; "sa_cx_der_b64url_val"]);
+        ("sa_cx_der_b64url_decode", ["SA_UNUSED"; "sa_cx_der_b64url_decode"; "sa_cx_der_b64url_val"]);
+        ("sa_cx_der_b64url_enc_len", ["SA_UNUSED"; "sa_cx_der_b64url_enc_len"]);
+        ("sa_cx_der_b64url_encode", ["SA_UNUSED"; "sa_cx_der_b64url_encode"]);
+        ("sa_cx_der_write_out", ["SA_UNUSED"; "sa_cx_der_write_out"; "sa_cx_out_copy"; "sa_cx_slot64"]);
+        ("sa_cx_der_cert_parts", ["SA_UNUSED"; "sa_cx_der_cert_parts"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_top"]);
+        ("sa_cx_p256_const", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_const"]);
+        ("sa_cx_p256_cmp", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_cmp"]);
+        ("sa_cx_p256_add_raw", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_add_raw"]);
+        ("sa_cx_p256_sub_raw", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_sub_raw"]);
+        ("sa_cx_p256_p", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_const"; "sa_cx_p256_p"]);
+        ("sa_cx_p256_addmod", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_add_raw"; "sa_cx_p256_addmod"; "sa_cx_p256_cmp"; "sa_cx_p256_p"; "sa_cx_p256_sub_raw"]);
+        ("sa_cx_p256_submod", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_add_raw"; "sa_cx_p256_p"; "sa_cx_p256_sub_raw"; "sa_cx_p256_submod"]);
+        ("sa_cx_p256_mulmod", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_addmod"; "sa_cx_p256_mulmod"]);
+        ("sa_cx_p256_powmod", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_mulmod"; "sa_cx_p256_powmod"]);
+        ("sa_cx_p256_of_be", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_of_be"]);
+        ("sa_cx_p256_to_be", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_to_be"]);
+        ("sa_cx_p256_rhs", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_addmod"; "sa_cx_p256_const"; "sa_cx_p256_mulmod"; "sa_cx_p256_rhs"; "sa_cx_p256_submod"]);
+        ("sa_cx_p256_point_xy", ["SA_UNUSED"; "sa_cx_p256"; "sa_cx_p256_cmp"; "sa_cx_p256_mulmod"; "sa_cx_p256_of_be"; "sa_cx_p256_p"; "sa_cx_p256_point_xy"; "sa_cx_p256_powmod"; "sa_cx_p256_rhs"; "sa_cx_p256_submod"; "sa_cx_p256_to_be"]);
+        ("sa_cx_der_ecdsa_from_spki", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_der_children"; "sa_cx_der_ecdsa_from_spki"; "sa_cx_der_elem"; "sa_cx_der_oid_is"; "sa_cx_der_top"; "sa_cx_out_copy"; "sa_cx_p256_point_xy"; "sa_cx_stage"]);
+        ("sa_cx_der_ed_from_spki", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_der_children"; "sa_cx_der_ed_from_spki"; "sa_cx_der_elem"; "sa_cx_der_oid_is"; "sa_cx_der_top"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_der_ed_seed_pkcs8", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_der_children"; "sa_cx_der_ed_seed_pkcs8"; "sa_cx_der_elem"; "sa_cx_der_oid_is"; "sa_cx_der_top"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_der_len_size", ["SA_UNUSED"; "sa_cx_der_len_size"]);
+        ("sa_cx_der_put_len", ["SA_UNUSED"; "sa_cx_der_put_len"]);
+        ("sa_cx_der_int_content_len", ["SA_UNUSED"; "sa_cx_der_int_content_len"]);
+        ("sa_cx_der_rsa_jwk_to_spki", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_der_b64url_decode"; "sa_cx_der_int_content_len"; "sa_cx_der_len_size"; "sa_cx_der_put_len"; "sa_cx_der_rsa_jwk_to_spki"; "sa_cx_der_write_out"]);
+        ("sa_cx_der_rsa_spki_to_jwk", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_der_b64url_enc_len"; "sa_cx_der_b64url_encode"; "sa_cx_der_rsa_public"; "sa_cx_der_rsa_spki_to_jwk"; "sa_cx_der_write_out"; "sa_cx_stage"]);
+        ("sa_cx_der_x509_field", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_der_cert_parts"; "sa_cx_der_elem"; "sa_cx_der_write_out"; "sa_cx_der_x509_field"]);
+        ("sa_cx_der_x509_subject_cn", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_der_cert_parts"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_oid_is"; "sa_cx_der_read"; "sa_cx_der_write_out"; "sa_cx_der_x509_subject_cn"; "sa_cx_slot64"]);
+        ("sa_cx_der_x509_public_key", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_der_cert_parts"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_oid_is"; "sa_cx_der_write_out"; "sa_cx_der_x509_public_key"; "sa_cx_slot32"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_der_elem"; "sa_cx_p256"] }
+let io_time_decl : family_decl =
+  { fam_name = "io_time_present";
+    fam_droppable_names =
+      [ "sa_cx_io_loud"; "sa_cx_std_last_error"; "sa_cx_finish_std";
+        "sa_cx_io_i63"; "sa_cx_io_write_fd"; "sa_cx_io_write";
+        "sa_cx_io_read"; "sa_cx_io_read_exact"; "sa_cx_io_read_line";
+        "sa_cx_io_writev_all"; "sa_cx_io_writev_pairs"; "sa_cx_time_now_ns";
+        "sa_cx_time_sleep_ns"; "sa_cx_time_sleep_ms"; "sa_cx_time_div_floor";
+        "sa_cx_time_utc_now"; "sa_cx_time_buffer_free" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_io_loud", ["SA_UNUSED"; "sa_cx_io_loud"]);
+        ("sa_cx_std_last_error", ["SA_UNUSED"; "sa_cx_std_last_error"]);
+        ("sa_cx_finish_std", ["SA_UNUSED"; "sa_cx_finish_std"; "sa_cx_std_last_error"]);
+        ("sa_cx_io_i63", ["SA_UNUSED"; "sa_cx_io_i63"]);
+        ("sa_cx_io_write_fd", ["SA_CX_IO_WRITE"; "SA_UNUSED"; "sa_cx_io_write_fd"]);
+        ("sa_cx_io_write", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_io_i63"; "sa_cx_io_loud"; "sa_cx_io_write"; "sa_cx_io_write_fd"; "sa_cx_slot64"; "sa_cx_stage"; "sa_panic"]);
+        ("sa_cx_io_read", ["SA_CX_DATA_MAX"; "SA_CX_IO_READ"; "SA_UNUSED"; "sa_cx_io_i63"; "sa_cx_io_loud"; "sa_cx_io_read"; "sa_cx_out_ok"; "sa_cx_slot64"]);
+        ("sa_cx_io_read_exact", ["SA_CX_DATA_MAX"; "SA_CX_IO_READ"; "SA_UNUSED"; "sa_cx_io_i63"; "sa_cx_io_read_exact"; "sa_cx_out_ok"]);
+        ("sa_cx_io_read_line", ["SA_CX_IO_READ"; "SA_UNUSED"; "sa_cx_io_i63"; "sa_cx_io_loud"; "sa_cx_io_read_line"; "sa_cx_slot64"; "sa_fmt_new"]);
+        ("sa_cx_io_writev_all", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_io_i63"; "sa_cx_io_write_fd"; "sa_cx_io_writev_all"; "sa_cx_stage"; "sa_panic"]);
+        ("sa_cx_io_writev_pairs", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_io_i63"; "sa_cx_io_write_fd"; "sa_cx_io_writev_pairs"; "sa_cx_stage"]);
+        ("sa_cx_time_now_ns", ["SA_CX_CLOCK_CPU"; "SA_CX_CLOCK_MONO"; "SA_CX_CLOCK_REAL"; "SA_CX_HAVE_CLOCK"; "SA_CX_TS"; "SA_UNUSED"; "sa_cx_time_now_ns"]);
+        ("sa_cx_time_sleep_ns", ["SA_CX_HAVE_CLOCK"; "SA_CX_TS"; "SA_UNUSED"; "sa_cx_time_sleep_ns"]);
+        ("sa_cx_time_sleep_ms", ["SA_UNUSED"; "sa_cx_finish_std"; "sa_cx_time_sleep_ms"; "sa_cx_time_sleep_ns"]);
+        ("sa_cx_time_div_floor", ["SA_UNUSED"; "sa_cx_time_div_floor"]);
+        ("sa_cx_time_utc_now", ["SA_UNUSED"; "sa_cx_finish_std"; "sa_cx_time_div_floor"; "sa_cx_time_now_ns"; "sa_cx_time_utc_now"]);
+        ("sa_cx_time_buffer_free", ["SA_UNUSED"; "sa_cx_finish_std"; "sa_cx_time_buffer_free"; "sa_fmt_free"; "sa_fmt_valid"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_timespec"] }
+let task_decl : family_decl =
+  { fam_name = "task_present";
+    fam_droppable_names =
+      [ "sa_cx_tk_i63"; "sa_cx_tk_sleep_ns"; "sa_cx_tk_dones";
+        "sa_cx_tk_done_has_impl"; "sa_cx_tk_done_add_impl"; "sa_cx_tk_done_del_impl";
+        "sa_cx_tk_threads"; "sa_cx_tk_thread_find"; "sa_cx_tk_thread_unlink";
+        "sa_cx_tk_chans"; "sa_cx_tk_chan_find_impl"; "sa_cx_tk_chan_push_impl";
+        "sa_cx_tk_mutexes"; "sa_cx_tk_waitgroups"; "sa_cx_tk_rwlocks";
+        "sa_cx_tk_onces"; "sa_cx_tk_sync_find_impl"; "sa_cx_tk_sync_del_impl";
+        "sa_cx_tk_tls"; "sa_cx_tk_done_has"; "sa_cx_tk_done_add";
+        "sa_cx_tk_done_del"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_push";
+        "sa_cx_tk_sync_find"; "sa_cx_tk_sync_del"; "sa_cx_tk_detach";
+        "sa_cx_tk_monitor"; "sa_cx_tk_chan_make"; "sa_cx_tk_chan_send";
+        "sa_cx_tk_chan_recv"; "sa_cx_tk_chan_len"; "sa_cx_tk_chan_cap";
+        "sa_cx_tk_chan_destroy"; "sa_cx_tk_chan_close"; "sa_cx_tk_chan_select";
+        "sa_cx_tk_sync_new"; "sa_cx_tk_mutex_lock"; "sa_cx_tk_mutex_try_lock";
+        "sa_cx_tk_wg_add"; "sa_cx_tk_wg_done"; "sa_cx_tk_rwlock";
+        "sa_cx_tk_sync_destroy"; "sa_cx_tk_local_slot"; "sa_cx_tk_loud_store";
+        "sa_cx_tk_spawn"; "sa_cx_tk_detach_impl"; "sa_cx_tk_monitor_impl";
+        "sa_cx_tk_net_wait"; "sa_cx_tk_sleep_ms"; "sa_cx_tk_chan_make_impl";
+        "sa_cx_tk_chan_send_impl"; "sa_cx_tk_chan_recv_impl"; "sa_cx_tk_chan_len_impl";
+        "sa_cx_tk_chan_cap_impl"; "sa_cx_tk_chan_destroy_impl"; "sa_cx_tk_chan_close_impl";
+        "sa_cx_tk_sync_new_impl"; "sa_cx_tk_mutex_lock_impl"; "sa_cx_tk_mutex_try_lock_impl";
+        "sa_cx_tk_wg_add_impl"; "sa_cx_tk_wg_done_impl"; "sa_cx_tk_rwlock_impl";
+        "sa_cx_tk_once_do"; "sa_cx_tk_sync_destroy_impl"; "sa_cx_tk_coop_take_result";
+        "sa_cx_tk_run_entry"; "sa_cx_tk_local_supported"; "sa_cx_tk_local_slot_impl";
+        "sa_cx_tk_zero_slot"; "sa_cx_tk_pthread_t"; "sa_cx_tk_trampoline";
+        "sa_cx_tk_current_id"; "sa_cx_tk_pthread_spawn"; "sa_cx_tk_pthread_detached";
+        "sa_cx_tk_join_claim"; "sa_cx_tk_join_finish"; "sa_cx_tk_pthread_join";
+        "sa_cx_tk_raw_join"; "sa_cx_tk_pthread_drop"; "sa_cx_tk_chan_select_impl" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_tk_i63", ["SA_UNUSED"; "sa_cx_tk_i63"]);
+        ("sa_cx_tk_sleep_ns", ["SA_CX_HAVE_CLOCK"; "SA_CX_TS"; "SA_UNUSED"; "sa_cx_tk_sleep_ns"]);
+        ("sa_cx_tk_dones", ["SA_UNUSED"; "sa_cx_tk_done"; "sa_cx_tk_dones"]);
+        ("sa_cx_tk_done_has_impl", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_done"; "sa_cx_tk_done_has"; "sa_cx_tk_done_has_impl"; "sa_cx_tk_dones"]);
+        ("sa_cx_tk_done_add_impl", ["SA_UNUSED"; "sa_cx_tk_done"; "sa_cx_tk_done_add_impl"; "sa_cx_tk_dones"]);
+        ("sa_cx_tk_done_del_impl", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_done"; "sa_cx_tk_done_del"; "sa_cx_tk_done_del_impl"; "sa_cx_tk_dones"]);
+        ("sa_cx_tk_threads", ["SA_UNUSED"; "sa_cx_tk_thread"; "sa_cx_tk_threads"]);
+        ("sa_cx_tk_thread_find", ["SA_UNUSED"; "sa_cx_tk_thread"; "sa_cx_tk_thread_find"; "sa_cx_tk_threads"]);
+        ("sa_cx_tk_thread_unlink", ["SA_UNUSED"; "sa_cx_tk_thread"; "sa_cx_tk_thread_unlink"; "sa_cx_tk_threads"]);
+        ("sa_cx_tk_chans", ["SA_UNUSED"; "sa_cx_tk_chan"; "sa_cx_tk_chans"]);
+        ("sa_cx_tk_chan_find_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_chan"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_find_impl"; "sa_cx_tk_chans"]);
+        ("sa_cx_tk_chan_push_impl", ["SA_UNUSED"; "sa_cx_tk_chan"; "sa_cx_tk_chan_push_impl"; "sa_cx_tk_msg"]);
+        ("sa_cx_tk_mutexes", ["SA_UNUSED"; "sa_cx_tk_mutexes"; "sa_cx_tk_sync"]);
+        ("sa_cx_tk_waitgroups", ["SA_UNUSED"; "sa_cx_tk_sync"; "sa_cx_tk_waitgroups"]);
+        ("sa_cx_tk_rwlocks", ["SA_UNUSED"; "sa_cx_tk_rwlocks"; "sa_cx_tk_sync"]);
+        ("sa_cx_tk_onces", ["SA_UNUSED"; "sa_cx_tk_onces"; "sa_cx_tk_sync"]);
+        ("sa_cx_tk_sync_find_impl", ["SA_CX_TK_WRAP3"; "SA_UNUSED"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"; "sa_cx_tk_sync_find_impl"]);
+        ("sa_cx_tk_sync_del_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_sync"; "sa_cx_tk_sync_del"; "sa_cx_tk_sync_del_impl"]);
+        ("sa_cx_tk_tls", ["SA_UNUSED"; "sa_cx_tk_tl"; "sa_cx_tk_tls"]);
+        ("sa_cx_tk_done_has", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_done_has"; "sa_cx_tk_done_has_impl"]);
+        ("sa_cx_tk_done_add", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_done_add"; "sa_cx_tk_done_add_impl"]);
+        ("sa_cx_tk_done_del", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_done_del"; "sa_cx_tk_done_del_impl"]);
+        ("sa_cx_tk_chan_find", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_chan"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_find_impl"]);
+        ("sa_cx_tk_chan_push", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_chan"; "sa_cx_tk_chan_push"; "sa_cx_tk_chan_push_impl"]);
+        ("sa_cx_tk_sync_find", ["SA_CX_TK_WRAP3"; "SA_UNUSED"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"; "sa_cx_tk_sync_find_impl"]);
+        ("sa_cx_tk_sync_del", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_sync"; "sa_cx_tk_sync_del"; "sa_cx_tk_sync_del_impl"]);
+        ("sa_cx_tk_detach", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_detach"; "sa_cx_tk_detach_impl"]);
+        ("sa_cx_tk_monitor", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_monitor"; "sa_cx_tk_monitor_impl"]);
+        ("sa_cx_tk_chan_make", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_chan_make"; "sa_cx_tk_chan_make_impl"]);
+        ("sa_cx_tk_chan_send", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_chan_send"; "sa_cx_tk_chan_send_impl"]);
+        ("sa_cx_tk_chan_recv", ["SA_CX_TK_WRAP3"; "SA_UNUSED"; "sa_cx_tk_chan_recv"; "sa_cx_tk_chan_recv_impl"]);
+        ("sa_cx_tk_chan_len", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_chan_len"; "sa_cx_tk_chan_len_impl"]);
+        ("sa_cx_tk_chan_cap", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_chan_cap"; "sa_cx_tk_chan_cap_impl"]);
+        ("sa_cx_tk_chan_destroy", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_chan_destroy"; "sa_cx_tk_chan_destroy_impl"]);
+        ("sa_cx_tk_chan_close", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_chan_close"; "sa_cx_tk_chan_close_impl"]);
+        ("sa_cx_tk_chan_select", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_slot64"; "sa_cx_tk_chan"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_push"; "sa_cx_tk_chan_select"; "sa_cx_tk_i63"; "sa_cx_tk_msg"]);
+        ("sa_cx_tk_sync_new", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_sync"; "sa_cx_tk_sync_new"; "sa_cx_tk_sync_new_impl"]);
+        ("sa_cx_tk_mutex_lock", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_mutex_lock"; "sa_cx_tk_mutex_lock_impl"]);
+        ("sa_cx_tk_mutex_try_lock", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_mutex_try_lock"; "sa_cx_tk_mutex_try_lock_impl"]);
+        ("sa_cx_tk_wg_add", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_wg_add"; "sa_cx_tk_wg_add_impl"]);
+        ("sa_cx_tk_wg_done", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_wg_done"; "sa_cx_tk_wg_done_impl"]);
+        ("sa_cx_tk_rwlock", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_rwlock"; "sa_cx_tk_rwlock_impl"]);
+        ("sa_cx_tk_sync_destroy", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_sync_destroy"; "sa_cx_tk_sync_destroy_impl"]);
+        ("sa_cx_tk_local_slot", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_local_slot"; "sa_cx_tk_local_slot_impl"]);
+        ("sa_cx_tk_loud_store", ["SA_UNUSED"; "sa_cx_tk_loud_store"]);
+        ("sa_cx_tk_spawn", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tk_done_add"; "sa_cx_tk_entry"; "sa_cx_tk_loud_store"; "sa_cx_tk_spawn"; "sa_nh_alloc"]);
+        ("sa_cx_tk_detach_impl", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_detach"; "sa_cx_tk_detach_impl"; "sa_cx_tk_done_del"; "sa_cx_tk_i63"]);
+        ("sa_cx_tk_monitor_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tk_chan"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_push"; "sa_cx_tk_done_has"; "sa_cx_tk_i63"; "sa_cx_tk_loud_store"; "sa_cx_tk_monitor"; "sa_cx_tk_monitor_impl"; "sa_nh_alloc"]);
+        ("sa_cx_tk_net_wait", ["SA_UNUSED"; "sa_cx_slot32"; "sa_cx_tk_i63"; "sa_cx_tk_loud_store"; "sa_cx_tk_net_wait"]);
+        ("sa_cx_tk_sleep_ms", ["SA_UNUSED"; "sa_cx_tk_sleep_ms"; "sa_cx_tk_sleep_ns"]);
+        ("sa_cx_tk_chan_make_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_slot64"; "sa_cx_tk_chan"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_make"; "sa_cx_tk_chan_make_impl"; "sa_cx_tk_i63"; "sa_cx_tk_msg"; "sa_nh_alloc"]);
+        ("sa_cx_tk_chan_send_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_tk_chan"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_push"; "sa_cx_tk_chan_send"; "sa_cx_tk_chan_send_impl"; "sa_cx_tk_i63"; "sa_panic"]);
+        ("sa_cx_tk_chan_recv_impl", ["SA_CX_TK_WRAP3"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_slot64"; "sa_cx_tk_chan"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_recv"; "sa_cx_tk_chan_recv_impl"; "sa_cx_tk_i63"; "sa_cx_tk_msg"]);
+        ("sa_cx_tk_chan_len_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_slot64"; "sa_cx_tk_chan"; "sa_cx_tk_chan_find"; "sa_cx_tk_chan_len"; "sa_cx_tk_chan_len_impl"; "sa_cx_tk_i63"]);
+        ("sa_cx_tk_chan_cap_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_slot64"; "sa_cx_tk_chan"; "sa_cx_tk_chan_cap"; "sa_cx_tk_chan_cap_impl"; "sa_cx_tk_chan_find"; "sa_cx_tk_i63"]);
+        ("sa_cx_tk_chan_destroy_impl", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_chan"; "sa_cx_tk_chan_destroy"; "sa_cx_tk_chan_destroy_impl"; "sa_cx_tk_chans"; "sa_cx_tk_i63"; "sa_cx_tk_msg"]);
+        ("sa_cx_tk_chan_close_impl", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_chan"; "sa_cx_tk_chan_close"; "sa_cx_tk_chan_close_impl"; "sa_cx_tk_chan_find"; "sa_cx_tk_i63"]);
+        ("sa_cx_tk_sync_new_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_slot64"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"; "sa_cx_tk_sync_new"; "sa_cx_tk_sync_new_impl"; "sa_nh_alloc"]);
+        ("sa_cx_tk_mutex_lock_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_i63"; "sa_cx_tk_mutex_lock"; "sa_cx_tk_mutex_lock_impl"; "sa_cx_tk_mutexes"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"]);
+        ("sa_cx_tk_mutex_try_lock_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_slot32"; "sa_cx_tk_i63"; "sa_cx_tk_mutex_try_lock"; "sa_cx_tk_mutex_try_lock_impl"; "sa_cx_tk_mutexes"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"]);
+        ("sa_cx_tk_wg_add_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_i63"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"; "sa_cx_tk_waitgroups"; "sa_cx_tk_wg_add"; "sa_cx_tk_wg_add_impl"]);
+        ("sa_cx_tk_wg_done_impl", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_i63"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"; "sa_cx_tk_waitgroups"; "sa_cx_tk_wg_done"; "sa_cx_tk_wg_done_impl"]);
+        ("sa_cx_tk_rwlock_impl", ["SA_CX_TK_WRAP2"; "SA_UNUSED"; "sa_cx_tk_i63"; "sa_cx_tk_rwlock"; "sa_cx_tk_rwlock_impl"; "sa_cx_tk_rwlocks"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"]);
+        ("sa_cx_tk_once_do", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_entry"; "sa_cx_tk_i63"; "sa_cx_tk_once_do"; "sa_cx_tk_onces"; "sa_cx_tk_sync"; "sa_cx_tk_sync_find"]);
+        ("sa_cx_tk_sync_destroy_impl", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_i63"; "sa_cx_tk_mutexes"; "sa_cx_tk_onces"; "sa_cx_tk_rwlocks"; "sa_cx_tk_sync_del"; "sa_cx_tk_sync_destroy"; "sa_cx_tk_sync_destroy_impl"; "sa_cx_tk_sync_find"; "sa_cx_tk_waitgroups"]);
+        ("sa_cx_tk_coop_take_result", ["SA_UNUSED"; "sa_cx_slot32"; "sa_cx_tk_coop_take_result"]);
+        ("sa_cx_tk_run_entry", ["SA_UNUSED"; "sa_cx_tk_entry"; "sa_cx_tk_run_entry"]);
+        ("sa_cx_tk_local_supported", ["SA_UNUSED"; "sa_cx_slot32"; "sa_cx_tk_local_supported"]);
+        ("sa_cx_tk_local_slot_impl", ["SA_CX_TK_WRAP1"; "SA_UNUSED"; "sa_cx_tk_local_slot"; "sa_cx_tk_local_slot_impl"; "sa_cx_tk_tl"; "sa_cx_tk_tls"]);
+        ("sa_cx_tk_zero_slot", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tk_loud_store"; "sa_cx_tk_zero_slot"]);
+        ("sa_cx_tk_pthread_t", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tk_loud_store"; "sa_cx_tk_pthread_t"]);
+        ("sa_cx_tk_trampoline", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_entry"; "sa_cx_tk_thread"; "sa_cx_tk_thread_unlink"; "sa_cx_tk_trampoline"]);
+        ("sa_cx_tk_current_id", ["SA_CX_TK_PID"; "SA_UNUSED"; "sa_cx_tk_current_id"]);
+        ("sa_cx_tk_pthread_spawn", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_entry"; "sa_cx_tk_pthread_spawn"; "sa_cx_tk_thread"; "sa_cx_tk_thread_unlink"; "sa_cx_tk_threads"; "sa_cx_tk_trampoline"; "sa_nh_alloc"]);
+        ("sa_cx_tk_pthread_detached", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_entry"; "sa_cx_tk_pthread_detached"; "sa_cx_tk_thread"; "sa_cx_tk_thread_unlink"; "sa_cx_tk_threads"; "sa_cx_tk_trampoline"]);
+        ("sa_cx_tk_join_claim", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_i63"; "sa_cx_tk_join_claim"; "sa_cx_tk_sleep_ns"; "sa_cx_tk_thread"; "sa_cx_tk_thread_find"]);
+        ("sa_cx_tk_join_finish", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_i63"; "sa_cx_tk_join_finish"; "sa_cx_tk_thread"; "sa_cx_tk_thread_find"]);
+        ("sa_cx_tk_pthread_join", ["SA_UNUSED"; "sa_cx_tk_join_claim"; "sa_cx_tk_join_finish"; "sa_cx_tk_pthread_join"]);
+        ("sa_cx_tk_raw_join", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_slot32"; "sa_cx_tk_i63"; "sa_cx_tk_join_claim"; "sa_cx_tk_join_finish"; "sa_cx_tk_loud_store"; "sa_cx_tk_raw_join"; "sa_cx_tk_thread"; "sa_cx_tk_thread_find"; "sa_cx_tk_thread_unlink"]);
+        ("sa_cx_tk_pthread_drop", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_i63"; "sa_cx_tk_pthread_drop"; "sa_cx_tk_sleep_ns"; "sa_cx_tk_thread"; "sa_cx_tk_thread_find"; "sa_cx_tk_thread_unlink"]);
+        ("sa_cx_tk_chan_select_impl", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_tk_chan_select_impl"]);
+      ];
+    fam_unnamed_refs = ["SA_UNUSED"; "_getpid"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_timespec"; "sa_cx_tk_"; "sa_cx_tk_chan"; "sa_cx_tk_done"; "sa_cx_tk_entry"; "sa_cx_tk_msg"; "sa_cx_tk_sync"; "sa_cx_tk_thread"; "sa_cx_tk_tl"] }
+let proc_decl : family_decl =
+  { fam_name = "proc_present";
+    fam_droppable_names =
+      [ "sa_cx_proc_exit_code"; "sa_cx_proc_status_field"; "sa_cx_proc_id_field";
+        "sa_cx_proc_raw_of_status"; "sa_cx_proc_do_wait"; "sa_cx_proc_try_wait";
+        "sa_cx_proc_wait_common"; "sa_cx_proc_try_wait_common"; "sa_cx_proc_of_pidfd";
+        "sa_cx_proc_wait"; "sa_cx_proc_try_wait_arm"; "sa_cx_proc_child_id";
+        "sa_cx_proc_signal"; "sa_cx_proc_pidfd"; "sa_cx_proc_read_pipe";
+        "sa_cx_proc_close"; "sa_cx_proc_child_fail"; "sa_cx_proc_spawn_common";
+        "sa_cx_proc_parse_argv"; "sa_cx_proc_str"; "sa_cx_proc_free_argv";
+        "sa_cx_proc_capture_fd"; "sa_cx_proc_arm"; "sa_cx_proc_abort" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_proc_exit_code", ["SA_UNUSED"; "sa_cx_proc_exit_code"]);
+        ("sa_cx_proc_status_field", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_proc_exit_code"; "sa_cx_proc_status_field"]);
+        ("sa_cx_proc_id_field", ["SA_UNUSED"; "_getpid"; "sa_cx_proc_id_field"]);
+        ("sa_cx_proc_raw_of_status", ["SA_UNUSED"; "sa_cx_proc_raw_of_status"]);
+        ("sa_cx_proc_do_wait", ["SA_UNUSED"; "sa_cx_proc_do_wait"; "sa_cx_proc_ent"; "sa_cx_proc_raw_of_status"]);
+        ("sa_cx_proc_try_wait", ["SA_UNUSED"; "sa_cx_proc_ent"; "sa_cx_proc_raw_of_status"; "sa_cx_proc_try_wait"]);
+        ("sa_cx_proc_wait_common", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_proc_do_wait"; "sa_cx_proc_ent"; "sa_cx_proc_exit_code"; "sa_cx_proc_wait_common"; "sa_cx_slot32"]);
+        ("sa_cx_proc_try_wait_common", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_proc_ent"; "sa_cx_proc_exit_code"; "sa_cx_proc_try_wait"; "sa_cx_proc_try_wait_common"; "sa_cx_slot32"]);
+        ("sa_cx_proc_of_pidfd", ["SA_UNUSED"; "sa_cx_pidfd_ent"; "sa_cx_pidfd_find"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_proc_of_pidfd"]);
+        ("sa_cx_proc_wait", ["SA_UNUSED"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_proc_of_pidfd"; "sa_cx_proc_wait"; "sa_cx_proc_wait_common"]);
+        ("sa_cx_proc_try_wait_arm", ["SA_UNUSED"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_proc_of_pidfd"; "sa_cx_proc_try_wait_arm"; "sa_cx_proc_try_wait_common"]);
+        ("sa_cx_proc_child_id", ["SA_UNUSED"; "sa_cx_fs_loud_store"; "sa_cx_proc_child_id"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_slot32"]);
+        ("sa_cx_proc_signal", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_proc_do_wait"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_proc_of_pidfd"; "sa_cx_proc_signal"; "sa_cx_sigtab"]);
+        ("sa_cx_proc_pidfd", ["SA_UNUSED"; "sa_cx_fs_loud_store"; "sa_cx_pidfd_add"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_proc_pidfd"; "sa_cx_slot64"]);
+        ("sa_cx_proc_read_pipe", ["SA_UNUSED"; "sa_cx_fs_read_into"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_proc_read_pipe"; "sa_cx_slot64"]);
+        ("sa_cx_proc_close", ["SA_CX_FS_CLOSE"; "SA_UNUSED"; "sa_cx_pidfd_ent"; "sa_cx_pidfd_find"; "sa_cx_pidfd_remove"; "sa_cx_proc_close"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_proc_remove"]);
+        ("sa_cx_proc_child_fail", ["SA_UNUSED"; "sa_cx_proc_child_fail"]);
+        ("sa_cx_proc_spawn_common", ["SA_UNUSED"; "sa_cx_fs_err"; "sa_cx_pidfd_add"; "sa_cx_proc_child_fail"; "sa_cx_proc_ent"; "sa_cx_proc_find"; "sa_cx_proc_opts"; "sa_cx_proc_spawn_common"; "sa_cx_procs"; "sa_cx_procs_n"; "sa_fs_alloc"]);
+        ("sa_cx_proc_parse_argv", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_proc_parse_argv"]);
+        ("sa_cx_proc_str", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_proc_str"; "sa_cx_stage"]);
+        ("sa_cx_proc_free_argv", ["SA_UNUSED"; "sa_cx_proc_free_argv"]);
+        ("sa_cx_proc_capture_fd", ["SA_CX_FS_READ"; "SA_UNUSED"; "sa_cx_proc_capture_fd"; "sa_fmt_new"]);
+        ("sa_cx_proc_arm", ["SA_UNUSED"; "sa_cx_fs_add"; "sa_cx_fs_err"; "sa_cx_fs_i63"; "sa_cx_fs_loud_store"; "sa_cx_proc_arm"; "sa_cx_proc_capture_fd"; "sa_cx_proc_do_wait"; "sa_cx_proc_ent"; "sa_cx_proc_exit_code"; "sa_cx_proc_find"; "sa_cx_proc_free_argv"; "sa_cx_proc_opts"; "sa_cx_proc_parse_argv"; "sa_cx_proc_remove"; "sa_cx_proc_spawn_common"; "sa_cx_proc_str"; "sa_cx_slot32"; "sa_cx_slot64"]);
+        ("sa_cx_proc_abort", ["SA_UNUSED"; "sa_cx_proc_abort"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_proc_opts"] }
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -6155,19 +6438,9 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
-  (* segment92 (99421): [emit_pieces] registrar back
-     for the task/der/io_time/proc piece groups;
-     segment91 had removed it when the http combo
-     groups rose to families *)
-  let emit_pieces (name : string) (pieces : string list) =
-    let (start, stop, spans, prefix) =
-      emit_pieces_record pieces
-    in
-    piece_groups86 :=
-      { pg_name = name; pg_start = start; pg_stop = stop;
-        pg_pieces = spans; pg_ws_prefix = prefix }
-      :: !piece_groups86
-  in
+  (* segment93 (99506): [emit_pieces] registrar removed
+     again -- the task/der/io_time/proc groups rose to
+     families, leaving no standalone piece group *)
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -11729,7 +12002,8 @@ static SA_UNUSED uint64_t sa_cx_time_format_utc_handle(int64_t ms,
     rsa_present
     || List.exists (fun s -> List.mem s.fname der_externs) externs
   in
-  if der_present then emit_pieces "der"
+  if der_present then
+    emit_family_pieces ~cut:false der_decl
     [ {|/* B-class DER family core helpers (muse 60335, order 1): the nine
    DER parse/convert externs mirrored from lib/interp.ml byte for
    byte (single-byte tags, definite lengths up to two long-form
@@ -32967,7 +33241,8 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
   return 0;
 }
 |};
-  if io_time_present then emit_pieces "io_time"
+  if io_time_present then
+    emit_family_pieces ~cut:false io_time_decl
     [ {|
 /* F-class io+time_rest whole-family core helpers (muse 61117
    order 6): the 15 sa_io_* and 10 sa_time_* rest names plus
@@ -33687,7 +33962,8 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
   return 0;
 }
 |};
-  if task_present then emit_pieces "task"
+  if task_present then
+    emit_family_pieces ~cut:false task_decl
     [ {|/* F-class task/thread/sync/chan/coop whole-family core
    helpers (muse 61117 order 8): all 51 names mirrored from
    lib/interp.ml.  Residual17 (muse 81895): the pthread
@@ -41581,7 +41857,8 @@ static SA_UNUSED int32_t sa_cx_netx_shutdown(void) {
   return 0;
 }
 |} ];
-  if proc_present then emit_pieces "proc"
+  if proc_present then
+    emit_family_pieces ~cut:false proc_decl
     [ {|#if defined(_WIN32)
 |};
     {|#include <process.h>
