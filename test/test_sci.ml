@@ -232382,6 +232382,305 @@ L_ENTRY:
        && Util.contains line "\"span_fallback\":0"
      in
      with_report = without && reported);
+  (* blocklist116 (101786): extern core-link root
+     first batch -- 84 of the 581 uncovered
+     core-link entries (101 cases/309 names, refs
+     3458, bytes 115811, fallible 6): the
+     sa_global family, 6 contiguous emit_core arms
+     (single-helper value, no prelude), each body
+     registers as its own extern_core dynamic
+     family on the segment115 root_names channel,
+     root name and reference row declared per arm
+     from the emission conditions (SA_CORE_LINK +
+     self + sa_p<i> per declared parameter + the
+     one helper + sa_fallible iff fallible, no
+     sa_fr), never scanned from the emitted text;
+     below the arm arity guard the weak-stub path
+     registers instead.  Shadow first via
+     extern_core_cut=false, cut after the dual
+     (shapes + corpus) came back all-zero, corpus
+     est 84 exact *)
+  let blocklist116_src =
+    {|@extern sa_global_u64_get(&name: ptr, name_len: u64, &out: ptr) -> i32
+@extern sa_global_bytes_get(&name: ptr, name_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32
+@extern sa_global_u64_set(&name: ptr, name_len: u64, value: u64) -> i32!
+@extern sa_global_u64_add(&name: ptr, name_len: u64) -> i32
+@extern sa_thr_tls_get() -> u64
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_thr_tls_get()
+    !a
+    return 0
+|}
+  in
+  check "blocklist116 extern_core_family_covers"
+    (let m = shrink76_load blocklist116_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [ ( [ "sa_global_bytes_get" ], [], false,
+              [ ( "sa_global_bytes_get",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_st_global_bytes_get";
+                    "sa_global_bytes_get"; "sa_p0"; "sa_p1";
+                    "sa_p2"; "sa_p3"; "sa_p4" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_global_u64_get" ], [], false,
+              [ ( "sa_global_u64_get",
+                  [ "SA_CORE_LINK"; "sa_cx_st_global_u64_get";
+                    "sa_global_u64_get"; "sa_p0"; "sa_p1";
+                    "sa_p2" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_global_u64_set" ], [], false,
+              [ ( "sa_global_u64_set",
+                  [ "SA_CORE_LINK"; "sa_cx_st_global_u64_set";
+                    "sa_fallible"; "sa_global_u64_set";
+                    "sa_p0"; "sa_p1"; "sa_p2" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 402
+     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_named_aligned = 286
+     && fam.Emit_c.fr_unnamed_aligned = 116
+     && fam.Emit_c.fr_families = 23
+     && fam.Emit_c.fr_declared_names = 268
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 402
+     && a.Emit_c.bla_span_exact = 402
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 403
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist116 extern_core_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_thr_tls_get() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_thr_tls_get()\n    !a\n"
+           ^ "    return 0\n")
+        = []
+     && roots
+          ("@extern sa_global_u64_add(&name: ptr, name_len: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots blocklist116_src
+        = [ "sa_global_bytes_get"; "sa_global_u64_get";
+            "sa_global_u64_set" ]);
+  check "blocklist116 extern_core_synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_global_u64_get(void * sa_p0, uint64_t sa_p1, void * sa_p2) {\n"
+       ^ "  return (uint64_t)(sa_cx_st_global_u64_get((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_global_u64_get";
+         bnames = [ "sa_global_u64_get" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names = [ "sa_global_u64_get" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_global_u64_get",
+                     [ "SA_CORE_LINK";
+                       "sa_cx_st_global_u64_get";
+                       "sa_global_u64_get"; "sa_p0"; "sa_p1";
+                       "sa_p2" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist116 extern_core_verdict_eq_text"
+    (let m = shrink76_load blocklist116_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist116 extern_core_accounting"
+    (let m = shrink76_load blocklist116_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist116 escapes_independent_extern_core"
+    (let m = shrink76_load blocklist116_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist116 report_extern_core_fields_byte_eq"
+    (let m = shrink76_load blocklist116_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist116_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":402"
+       && Util.contains line "\"fam_uncovered\":1"
+       && Util.contains line "\"ref_from_family\":402"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* blocklist115 (101699): extern weak root family --
      68 of the 649 uncovered extern-root entries
      (core-link 581 + weak 68, anchored all true):
