@@ -1081,6 +1081,27 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   symlink/目录不入榜；超 maxEntries 响亮拒无
   部分结果；命名根为目录（真/隐式）时计入
   dirs，虚拟根 `""` 本身不计。
+- **lion 三点确认闭合（cluster 64，lion
+  100356）**：① `maxExpansions` 按展开叶计数、
+  去重在计数之后——恰等于上限放行、上限+1
+  EINVAL:1，`{a,a}` 重复即使去重后只剩一个
+  pattern 也先撞上限（`maxExpansions:0` 连无
+  花括号 pattern 也拒）。② `**` 只作整段时
+  跨段；段内 `a**`/`**a` 只是两个段内 `*`，
+  不跨 `/`。字符类边缘：首位 `]` 为字面成员
+  （`[]a]`/`[!]a]`，此前首位 `]` 实际不匹配，
+  本节修）、首/尾 `-` 为字面、POSIX 类
+  `[:alpha:]`/`[:digit:]`/`[:alnum:]`/
+  `[:upper:]`/`[:lower:]`/`[:xdigit:]`/
+  `[:space:]`/`[:blank:]`/`[:cntrl:]`/
+  `[:print:]`/`[:graph:]`/`[:punct:]`
+  （ASCII 集）已支持，未知 POSIX 名 EINVAL:1。
+  ③ `api.fsDu` largest 只含普通文件（硬链接
+  inode 一条），symlink 本体字节不入榜、只计
+  `symlinkBytes`；`maxEntries` 计子树内全部
+  入账条目（文件/symlink/真+隐式目录/命名根
+  本身），虚拟根 `""` 不计，无过滤选项故子树
+  内无排除项、子树外条目不计。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
