@@ -8948,6 +8948,12 @@ let emit_c_full_blocks_pieces (m : module_)
      flag (first batch: sa_global arms); shadow
      first, cut after the dual came back all-zero *)
   let extern_core_cut = true in
+  (* segment117 (101888): extern core-link second
+     batch (sa_fs + sa_env arms) cut flag; shadow
+     first, cut after the dual came back all-zero.
+     Separate from [extern_core_cut] so the segment116
+     sa_global batch stays cut during shadow *)
+  let extern_core_fs_env_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13025,55 +13031,256 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
   in
   (* segment116 (101786): first core-link batch --
      the sa_global family (6 contiguous emit_core
-     arms, single-helper value, no prelude).  The
-     reference row is declared per arm from the
-     same conditions that emit the body (never
-     scanned from the emitted text): the
-     SA_CORE_LINK macro and the defined name in
-     the header, one [sa_p<i>] per declared
+     arms, single-helper value, no prelude).
+     segment117 (101888): second batch -- sa_env
+     whole block (23 arms) plus sa_fs metadata
+     status four / metadata field 37 /
+     metadata_free / read_buffer three / path_op
+     twelve / two_path four (61 names; the fs
+     file/read/write/dir/watch arms stay for a
+     later batch).  The reference row is declared
+     per arm from the same conditions that emit
+     the body (never scanned from the emitted
+     text): the SA_CORE_LINK macro and the defined
+     name in the header, one [sa_p<i>] per declared
      parameter (header declarators; the arm reads
-     the first [guard] of them), the one helper
-     the value calls, and [sa_fallible] exactly
-     when the return is fallible (header and
-     return; these names are not in the sa_fr
-     status list, so no [sa_fr] ref); [slot_type]
-     and the return casts carry no sa_*/SA_* name.
-     [None] outside the batch or below the arm's
-     arity guard (emit_core declines there and
-     the weak-stub path registers instead).
-     Probe: exact on all 84 corpus entries
-     (6 names x 14 cases, refs 574, bytes 21210,
-     fallible 0).  Later batches extend this
-     table arm by arm on the same channel. *)
+     the first [guard] of them), the helper(s) the
+     prelude/value calls (two for
+     sa_fs_read_buffer_len/free), [sa_fallible]
+     exactly when the return is fallible (header
+     and return) or the arm is a status arm, and
+     [sa_fr] exactly for the four fs metadata/
+     read_dir status arms whose prelude declares
+     [struct sa_fallible sa_fr] (the status list
+     in emit_core); [slot_type] and the return
+     casts carry no sa_*/SA_* name.  [None]
+     outside the batches or below the arm's arity
+     guard (emit_core declines there and the
+     weak-stub path registers instead).  Probe:
+     exact on all 84 segment116 corpus entries
+     and all 61 segment117 corpus entries
+     (33 names, refs 278, bytes 9482, fallible 6,
+     sa_fr 6).  Returns the row with the batch's
+     cut flag.  Later batches extend this table
+     arm by arm on the same channel. *)
   let core_batch_refs (s : func_sig) =
     let n = List.length s.params in
-    let helper =
+    let arm =
       match s.fname with
       | "sa_global_u64_add" when n >= 4 ->
-          Some "sa_cx_st_global_u64_add"
+          Some
+            ( [ "sa_cx_st_global_u64_add" ], false,
+              extern_core_cut )
       | "sa_global_u64_set" when n >= 3 ->
-          Some "sa_cx_st_global_u64_set"
+          Some
+            ( [ "sa_cx_st_global_u64_set" ], false,
+              extern_core_cut )
       | "sa_global_u64_set_once" when n >= 4 ->
-          Some "sa_cx_st_global_u64_set_once"
+          Some
+            ( [ "sa_cx_st_global_u64_set_once" ], false,
+              extern_core_cut )
       | "sa_global_u64_get" when n >= 3 ->
-          Some "sa_cx_st_global_u64_get"
+          Some
+            ( [ "sa_cx_st_global_u64_get" ], false,
+              extern_core_cut )
       | "sa_global_bytes_set" when n >= 4 ->
-          Some "sa_cx_st_global_bytes_set"
+          Some
+            ( [ "sa_cx_st_global_bytes_set" ], false,
+              extern_core_cut )
       | "sa_global_bytes_get" when n >= 5 ->
-          Some "sa_cx_st_global_bytes_get"
+          Some
+            ( [ "sa_cx_st_global_bytes_get" ], false,
+              extern_core_cut )
+      (* segment117 (101888): sa_env whole block *)
+      | "sa_env_get" when n >= 2 ->
+          Some ([ "sa_cx_env_get" ], false, extern_core_fs_env_cut)
+      | "sa_env_has" when n >= 2 ->
+          Some ([ "sa_cx_env_has" ], false, extern_core_fs_env_cut)
+      | "sa_env_set_var" when n >= 4 ->
+          Some ([ "sa_cx_env_set_var" ], false, extern_core_fs_env_cut)
+      | "sa_env_remove_var" when n >= 2 ->
+          Some ([ "sa_cx_env_set_var" ], false, extern_core_fs_env_cut)
+      | "sa_env_vars_json" when n >= 0 ->
+          Some ([ "sa_cx_env_vars_json" ], false, extern_core_fs_env_cut)
+      | "sa_env_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_env_buffer_data" ], false, extern_core_fs_env_cut)
+      | "sa_env_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_env_buffer_len" ], false, extern_core_fs_env_cut)
+      | "sa_env_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_env_buffer_free" ], false, extern_core_fs_env_cut)
+      | "sa_env_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_home_dir" ], false, extern_core_fs_env_cut)
+      | "sa_env_temp_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_temp_dir" ], false, extern_core_fs_env_cut)
+      | "sa_env_current_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_current_dir" ], false, extern_core_fs_env_cut)
+      | "sa_env_set_current_dir" when n >= 2 ->
+          Some ([ "sa_cx_env_set_current_dir" ], false, extern_core_fs_env_cut)
+      | "sa_env_current_exe" when n >= 0 ->
+          Some ([ "sa_cx_env_current_exe" ], false, extern_core_fs_env_cut)
+      | "sa_env_argc" when n >= 0 ->
+          Some ([ "sa_cx_env_argc" ], false, extern_core_fs_env_cut)
+      | "sa_env_args_json" when n >= 0 ->
+          Some ([ "sa_cx_env_args_json" ], false, extern_core_fs_env_cut)
+      | "sa_env_split_paths_json" when n >= 2 ->
+          Some ([ "sa_cx_env_split_paths" ], false, extern_core_fs_env_cut)
+      | "sa_env_join_paths_json" when n >= 2 ->
+          Some ([ "sa_cx_env_join_paths" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_data_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_config_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_state_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_cache_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_data_dirs" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_dirs" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_config_dirs" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_dirs" ], false, extern_core_fs_env_cut)
+      (* segment117: sa_fs metadata status four
+         (sa_fr prelude) *)
+      | "sa_fs_metadata" when n >= 2 ->
+          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+      | "sa_fs_metadata_json" when n >= 2 ->
+          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+      | "sa_fs_read_dir_json" when n >= 3 ->
+          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+      | "sa_fs_read_dir_entries" when n >= 3 ->
+          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+      (* segment117: sa_fs metadata field 37 *)
+      | "sa_fs_metadata_is_file" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_directory" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_symlink" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_block_device" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_char_device" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_fifo" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_socket" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_len" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_size" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_mode" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_mode" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_uid" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_uid" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_gid" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_gid" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_ino" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_ino" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_dev" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_dev" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_nlink" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_nlink" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_rdev" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_rdev" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_blksize" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_blksize" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_blocks" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_blocks" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_modified_ms" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_created_ms" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_accessed_ms" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_changed_ms" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_atime" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_atime_nsec" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_mtime" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_mtime_nsec" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_ctime" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_ctime_nsec" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      (* segment117: sa_fs metadata_free/read_buffer *)
+      | "sa_fs_metadata_free" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_free" ], false, extern_core_fs_env_cut)
+      | "sa_fs_read_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_fs_buffer_data" ], false, extern_core_fs_env_cut)
+      | "sa_fs_read_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_fs_i63"; "sa_fmt_len" ], false, extern_core_fs_env_cut)
+      | "sa_fs_read_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_fs_i63"; "sa_fmt_free" ], false, extern_core_fs_env_cut)
+      (* segment117: sa_fs path_op 12 / two_path 4 *)
+      | "sa_fs_remove_file" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_remove_dir" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_create_dir" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_create_dir_mode" when n >= 3 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_set_permissions" when n >= 3 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_mkfifo" when n >= 3 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_chroot" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_make_dir" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_mkdir_p" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_make_dir_mode" when n >= 3 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_remove_path" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_remove_dir_all" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_rename" when n >= 4 ->
+          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+      | "sa_fs_hard_link" when n >= 4 ->
+          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+      | "sa_fs_symlink" when n >= 4 ->
+          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+      | "sa_fs_copy_file" when n >= 4 ->
+          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
       | _ -> None
     in
-    match helper with
+    match arm with
     | None -> None
-    | Some helper ->
+    | Some (helpers, status, cut) ->
         Some
-          (List.sort_uniq String.compare
-             ([ "SA_CORE_LINK"; sanitize s.fname; helper ]
-              @ List.mapi
-                  (fun i _ -> Printf.sprintf "sa_p%d" i)
-                  s.params
-              @ (if s.return_fallible then [ "sa_fallible" ]
-                 else [])))
+          ( List.sort_uniq String.compare
+              ([ "SA_CORE_LINK"; sanitize s.fname ] @ helpers
+               @ List.mapi
+                   (fun i _ -> Printf.sprintf "sa_p%d" i)
+                   s.params
+               @ (if s.return_fallible || status then
+                    [ "sa_fallible" ]
+                  else [])
+               @ (if status then [ "sa_fr" ] else [])),
+            cut )
   in
   (* segment116 (101786): whitespace run before the
      next extern body chunk (one newline after a
@@ -59201,9 +59408,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
          (List.mem s.fname core_externs
           || List.mem_assoc s.fname math_direct_externs)
          && (match core_batch_refs s with
-             | Some refs ->
-                 (* segment116 (101786): first core-link
-                    batch (sa_global) registers as its own
+             | Some (refs, batch_cut) ->
+                 (* segment116 (101786) / segment117
+                    (101888): core-link batches (sa_global,
+                    then sa_fs + sa_env) register as their own
                     extern_core dynamic family on the
                     segment115 root_names channel; root
                     name and reference row declared per
@@ -59216,7 +59424,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                     [Some] row means emit_core emits;
                     the empty-collector close on decline
                     is defensive only.  Shadow first
-                    ([extern_core_cut] false), cut after
+                    (batch cut flag false), cut after
                     the dual came back all-zero.
                     Internal registration only: the
                     emit_c interface and build-c wiring
@@ -59227,7 +59435,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                  dyn_close ~name:"extern_core" ~droppable:[]
                    ~root_names:[ sanitize s.fname ]
                    ~refs:[ (sanitize s.fname, refs) ]
-                   ~unnamed_refs:[] ~cut:extern_core_cut
+                   ~unnamed_refs:[] ~cut:batch_cut
                    ~ws_prefix:core_ws_prefix
                    ~unnamed_root:false ~group_braces:true ();
                  emitted
