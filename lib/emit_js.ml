@@ -38954,8 +38954,11 @@ let const_helper7_body body =
   end
 
 
-(* const-helper8 (js86 audit, A/B default off;
-   SA_JS_CONST_HELPER8=1 enables): thirty-one remaining
+(* const-helper8 (js86 audit; default on since
+   2026-12-27 js87: after pc-rename its marginal turned
+   three口径-negative raw -1,722 / gzip9 -191 /
+   brotli11 -165 on connect, muse DM98039;
+   SA_JS_CONST_HELPER8=0 disables): thirty-one remaining
    const-arg call shapes on the js85 connect 2,845,132 B
    rewrite to prepended arrow helpers (names from the
    free $<letter><digit> pool, coordinate name search):
@@ -38984,8 +38987,8 @@ let const_helper7_body body =
 
 let const_helper8 =
   match Sys.getenv_opt "SA_JS_CONST_HELPER8" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let const_helper8_body body =
   if not const_helper8 then body
@@ -39311,8 +39314,10 @@ let const_helper8_body body =
 
 
 
-(* pc-rename (js87 audit, A/B default off;
-   SA_JS_PC_RENAME=1 enables): the two one-character
+(* pc-rename (js87 audit, default on since 2026-12-27
+   per muse DM98039 three口径-negative rule after
+   harness 24/24 default/pc; SA_JS_PC_RENAME=0
+   disables): the two one-character
    identifiers [$] and [_] are unused as code identifiers
    in the body (only inside string/regex literals, which
    this pass skips/aborts on), while the dispatch pc
@@ -39334,8 +39339,8 @@ let const_helper8_body body =
 
 let pc_rename =
   match Sys.getenv_opt "SA_JS_PC_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let pc_rename_body body =
   if not pc_rename then body
