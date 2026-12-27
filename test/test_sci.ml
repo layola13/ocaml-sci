@@ -231395,9 +231395,15 @@ L_ENTRY:
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     List.sort String.compare
-       (List.map (fun g -> g.Emit_c.pg_name) piece_groups)
-     = [ "ecdsa"; "ed"; "mem"; "od1" ]
+     piece_groups = []
+     && List.sort String.compare
+          (List.filter_map
+             (fun f ->
+                if f.Emit_c.fs_cut then None
+                else Some f.Emit_c.fs_decl.Emit_c.fam_name)
+             families)
+        = [ "ecdsa_present"; "ed_present";
+            "mem_present"; "od1_present" ]
      && a.Emit_c.bla_span_piece_covered = 118
      && a.Emit_c.bla_span_piece_from_source = 118
      && a.Emit_c.bla_span_covered = 415
@@ -231406,7 +231412,7 @@ L_ENTRY:
      && a.Emit_c.bla_span_from_source
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_family
-        = a.Emit_c.bla_family.Emit_c.fr_aligned
+        = a.Emit_c.bla_family.Emit_c.fr_aligned - 118
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_mismatch = 0
      && a.Emit_c.bla_span_missing = 0
@@ -231416,24 +231422,29 @@ L_ENTRY:
         = a.Emit_c.bla_span_from_source);
   check "blocklist98 pieces_partition_group_spans"
     (let m = shrink76_load blocklist98_src in
-     let (_, _, _, piece_groups) =
+     let (_, _, families, piece_groups) =
        Emit_c.emit_c_full_blocks_pieces m
      in
-     List.sort compare
-       (List.map
-          (fun g ->
-             (g.Emit_c.pg_name, List.length g.Emit_c.pg_pieces))
-          piece_groups)
-     = [ ("ecdsa", 28); ("ed", 29); ("mem", 26);
-           ("od1", 35) ]
+     let quad100 =
+       List.filter (fun f -> not f.Emit_c.fs_cut) families
+     in
+     piece_groups = []
+     && List.sort compare
+          (List.map
+             (fun f ->
+                ( f.Emit_c.fs_decl.Emit_c.fam_name,
+                  List.length f.Emit_c.fs_pieces ))
+             quad100)
+        = [ ("ecdsa_present", 28); ("ed_present", 29);
+            ("mem_present", 26); ("od1_present", 35) ]
      && List.for_all
-          (fun g ->
-             let pieces = g.Emit_c.pg_pieces in
+          (fun f ->
+             let pieces = f.Emit_c.fs_pieces in
              pieces <> []
              && (List.hd pieces).Emit_c.fp_start
-                = g.Emit_c.pg_start
+                = f.Emit_c.fs_start
              && (List.hd (List.rev pieces)).Emit_c.fp_stop
-                = g.Emit_c.pg_stop - 1
+                = f.Emit_c.fs_stop - 1
              && List.for_all
                   (fun p ->
                      p.Emit_c.fp_start < p.Emit_c.fp_stop
@@ -231449,7 +231460,7 @@ L_ENTRY:
                    | _ -> true
                  in
                   adjacent pieces))
-          piece_groups);
+          quad100);
   check "blocklist98 piece_span_synthetic_guard_fallback"
     (let text =
        "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
@@ -231530,7 +231541,6 @@ L_ENTRY:
      List.length a.Emit_c.bla_fine_entries
      - a.Emit_c.bla_span_covered
      = a.Emit_c.bla_family.Emit_c.fr_uncovered
-       - a.Emit_c.bla_span_piece_covered
      && a.Emit_c.bla_span_exact
         + a.Emit_c.bla_span_ws_diff
         + a.Emit_c.bla_span_mismatch
