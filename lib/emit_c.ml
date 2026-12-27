@@ -7813,14 +7813,19 @@ let term_decl : family_decl =
    shared/http/task/crypto/env/ed/ecdsa/od1/
    mem/core2/rsa/fe/multipart/regex/json/
    toml/yaml/cookie/term declarations.  Shadow
-   first ([fs_cut] false at the emit sites):
-   alignment and ref-group counters count the
-   families, verdict/refs stay
-   classifier-derived and span still counts
-   piece-group until the dual is all-zero on
-   the pin program that triggers both (corpus/
-   shapes occ 0 makes those duals vacuous for
-   the two; the pin dual is the real gate). *)
+   first ([fs_cut] false), cut after the dual
+   came back all-zero (pin program triggering
+   both: aligned 162 -> 208, uncovered
+   114 -> 68, name/verdict/straddle/
+   declared-missing/overlap and ref group/
+   closure-missing/decl counters all zero,
+   ref_fallback 0, ref_closure_extra_entry
+   0 in shadow and cut alike, bytes
+   identical; corpus/shapes occ 0 duals
+   unchanged): two-family entries now read
+   verdict and reference list from the
+   declarations under the segment83/84
+   guards, span counts as family span. *)
 let compress_decl : family_decl =
   { fam_name = "compress_present";
     fam_droppable_names =
@@ -30319,7 +30324,7 @@ static SA_UNUSED int32_t sa_cx_yaml_stringify(int which, uint64_t h,
 }
 |} ];
   if compress_present then
-    emit_family_pieces ~cut:false compress_decl
+    emit_family_pieces compress_decl
     [ {|/* F-class compress whole-family core helpers (inventory order 1):
    all 6 sa_std_compress_* names mirrored from lib/interp.ml
    stored-block gzip/zlib/deflate (fmt 1/2/3, fmt 4 returns 8,
@@ -36131,7 +36136,7 @@ static SA_UNUSED int32_t sa_cx_time_buffer_free(uint64_t h) {
 }
 |} ];
   if js_present then
-    emit_family_pieces ~cut:false js_decl
+    emit_family_pieces js_decl
     [ {|/* F-class js/deno/ee/misc whole-family core helpers (muse
    61117 order 7): the 15 remaining names of the inventory
    family (sa_std_last_error landed with io+time_rest),
