@@ -31862,6 +31862,27 @@ let l7_rename =
 
 let l7_renamed = ref false
 
+(* Refcount-decrement idiom helper (js102 audit,
+   A/B default off; SA_JS_REFDEC=1 enables): the
+   sequence [x=$$(a);x=$Q(x);$7(a,x);] (load the
+   offset-16568 refcount field, subtract one via
+   [$Q], store it back via [$7], keep the new
+   value in [x]) occurs 1,726 times on the js101
+   connect.  Collapsing it to [x=<mu>(a);] with
+   [const <mu>=a=>{let x=$$(a);x=$Q(x);$7(a,x);
+   return x};] inserted after [const C=$S0;] sims
+   raw -28,120 / gzip9 -4,516 / brotli11 -710.
+   Evaluation order and throw points are identical
+   (load, subtract, store; [a] is a plain ident
+   read once instead of twice, and [x<>a] is
+   required so the store pointer is not the
+   decremented value).  See [refdec_body] below.
+   Please BEAR review. *)
+let refdec =
+  match Sys.getenv_opt "SA_JS_REFDEC" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
    ([catch]/[try{]/[$A] as const data), which would
@@ -37242,6 +37263,237 @@ let l8_rename_body body =
 let l7_rename_body body =
   digit_rename_body ~enabled:l7_rename ~flag:l7_renamed
     ~old:"$L7" ~new_name:"$$" body
+
+(* Refcount-decrement helper pass (js102 audit; switch
+   above [strip_runtime_text]): runs outermost, after
+   the l7/l8 renames, so the idiom is spelled with
+   [$$]/[$7].  Scanner copies string/comment literals
+   verbatim; dynamic surface / template / regex
+   aborts unchanged; a standalone code occurrence of
+   the helper name (U+00B5, bytes C2 B5) aborts;
+   fewer than 30 sites or a missing [const C=$S0;]
+   anchor leaves the body unchanged.  The helper
+   definition is inserted right after that anchor,
+   before every use (uses live in program function
+   bodies, which run after top-level init), and its
+   references keep [$$]/[$Q]/[$7] alive through
+   runtime pruning.  Please BEAR review. *)
+let refdec_body body =
+  if not refdec then body
+  else begin
+    let n = String.length body in
+    let mu = "\xc2\xb5" in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    let standalone_mu s =
+      let m = String.length s in
+      let i = ref 0 and found = ref false in
+      while (not !found) && !i < m do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < m do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < m then incr i
+            else if d = c then closed := true
+          done
+        end
+        else if
+          c = '/' && !i + 1 < m
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          if s.[!i + 1] = '/' then begin
+            while !i < m && s.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < m do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done
+          end
+        end
+        else begin
+          if
+            !i + 2 <= m
+            && String.sub s !i 2 = mu
+            && (!i + 2 >= m
+                || (not (is_ident s.[!i + 2]))
+                   && s.[!i + 2] < '\x80')
+            && (!i = 0
+                || (not (is_ident s.[!i - 1]))
+                   && s.[!i - 1] < '\x80')
+          then found := true
+          else incr i
+        end
+      done;
+      !found
+    in
+    if
+      contains "`" body
+      || standalone_mu runtime
+      || standalone_mu body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      let read_ident pos =
+        let j = ref pos in
+        while !j < n && is_ident body.[!j] do
+          incr j
+        done;
+        (String.sub body pos (!j - pos), !j)
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          is_ident c
+          && not (c >= '0' && c <= '9')
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          let x, j = read_ident !i in
+          let matched = ref false in
+          if starts_with_at j "=$$(" then begin
+            let a, k = read_ident (j + 4) in
+            if a <> "" && a <> x then begin
+              (* Statements may still be newline-separated
+                 at this stage (join_body compacts later). *)
+              let skip_nl pos =
+                if pos < n && body.[pos] = '\n' then pos + 1
+                else pos
+              in
+              let p1 = k in
+              if starts_with_at p1 ");" then begin
+                let p2 = skip_nl (p1 + 2) in
+                let mid = x ^ "=$Q(" ^ x ^ ");" in
+                if starts_with_at p2 mid then begin
+                  let p3 = skip_nl (p2 + String.length mid) in
+                  let tail = "$7(" ^ a ^ "," ^ x ^ ");" in
+                  if starts_with_at p3 tail then begin
+                    Buffer.add_string out
+                      (x ^ "=" ^ mu ^ "(" ^ a ^ ");");
+                    i := skip_nl (p3 + String.length tail);
+                    prev_sig := ';';
+                    incr sites;
+                    matched := true
+                  end
+                end
+              end
+            end
+          end;
+          if not !matched then begin
+            Buffer.add_string out x;
+            i := j;
+            prev_sig := x.[String.length x - 1]
+          end
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else begin
+        let text = Buffer.contents out in
+        let anchor = "const C=$S0;" in
+        let la = String.length anchor in
+        let m = String.length text in
+        let rec find pos =
+          if pos + la > m then None
+          else if String.sub text pos la = anchor then
+            Some (pos + la)
+          else find (pos + 1)
+        in
+        match find 0 with
+        | None -> body
+        | Some pos ->
+            String.sub text 0 pos
+            ^ "const " ^ mu
+            ^ "=a=>{let x=$$(a);x=$Q(x);$7(a,x);return x};"
+            ^ String.sub text pos (m - pos)
+      end
+    end
+  end
 
 (* store-run helpers (js76 audit, default on since
    2026-12-27 per muse DM98039 three口径-negative rule
@@ -51103,7 +51355,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    l8_rename_body
+    refdec_body
+      (l8_rename_body
       (fn_sort2_body
       (l7_rename_body
       (c5_rename_body
@@ -51149,7 +51402,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
