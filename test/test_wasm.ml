@@ -6000,6 +6000,150 @@ const mkZip49=async(list)=>{
      ^ "+Object.keys(wf).filter(k=>k.startsWith('z2/')"
      ^ "||k.startsWith('z3/')).length)")
     "z/d.txt|z/s.txt,hello deflate hello deflate,true|true|true|true|true|true,0";
+  (* Cluster 51: streaming inflate count-as-you-read
+     (komodo 99372 declared-small / actual-huge peak),
+     ZIP export {compress:true}, import cap validation. *)
+  let zip51_js = {|
+const mkZip51=async(list)=>{
+ const enc=new TextEncoder();const chunks=[];
+ const central=[];let offset=0;
+ for(const e of list){
+  const name=enc.encode(e.name);
+  const raw=typeof e.data==='string'
+    ?enc.encode(e.data):(e.data||new Uint8Array(0));
+  let comp=raw;const method=e.method||0;
+  if(method===8){const st=new Blob([raw]).stream()
+    .pipeThrough(new CompressionStream('deflate-raw'));
+   comp=new Uint8Array(await new Response(st)
+    .arrayBuffer());}
+  const declared=e.declared!==undefined
+    ?e.declared:raw.length;
+  const crc=e.crc!==undefined?e.crc:crc49(raw);
+  const local=new DataView(new ArrayBuffer(30));
+  local.setUint32(0,0x04034b50,true);
+  local.setUint16(4,20,true);
+  local.setUint16(6,0x0800,true);
+  local.setUint16(8,method,true);
+  local.setUint32(14,crc,true);
+  local.setUint32(18,comp.length,true);
+  local.setUint32(22,declared,true);
+  local.setUint16(26,name.length,true);
+  chunks.push(new Uint8Array(local.buffer),name,comp);
+  const cen=new DataView(new ArrayBuffer(46));
+  cen.setUint32(0,0x02014b50,true);
+  cen.setUint16(4,0x0314,true);
+  cen.setUint16(6,20,true);
+  cen.setUint16(8,0x0800,true);
+  cen.setUint16(10,method,true);
+  cen.setUint32(16,crc,true);
+  cen.setUint32(20,comp.length,true);
+  cen.setUint32(24,declared,true);
+  cen.setUint16(28,name.length,true);
+  cen.setUint32(38,((e.mode||0o100644)<<16),true);
+  cen.setUint32(42,offset,true);
+  central.push(new Uint8Array(cen.buffer),name);
+  offset+=30+name.length+comp.length;}
+ let cs=0;for(const c of central)cs+=c.length;
+ const end=new DataView(new ArrayBuffer(22));
+ end.setUint32(0,0x06054b50,true);
+ end.setUint16(8,list.length,true);
+ end.setUint16(10,list.length,true);
+ end.setUint32(12,cs,true);
+ end.setUint32(16,offset,true);
+ const out=new Uint8Array(offset+cs+22);let at=0;
+ for(const c of chunks.concat(central)){
+  out.set(c,at);at+=c.length;}
+ out.set(new Uint8Array(end.buffer),at);
+ return out;};
+|} in
+  check_glue "zip51 streaming abort declared-small huge"
+    xt44_src
+    (shim_js ^ imp45_js ^ zip49_js ^ zip51_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip51a'});"
+     ^ "const huge=new Uint8Array(4194304);"
+     ^ "const lie=await mkZip51([{name:'bomb.bin',"
+     ^ "data:huge,method:8,declared:10}]);"
+     ^ "let err='';try{await api.fsImportZip(lie,"
+     ^ "{into:'z'})}catch(e){err=e.message}"
+     ^ "const m=err.match(/streaming abort at (\\d+)"
+     ^ " bytes seen/);"
+     ^ "const seen=m?Number(m[1]):-1;"
+     ^ "const storedLie=await mkZip51([{name:'s.bin',"
+     ^ "data:'0123456789abcdef',declared:4}]);"
+     ^ "let err2='';try{await api.fsImportZip(storedLie,"
+     ^ "{into:'z'})}catch(e){err2=e.message}"
+     ^ "const okZip=await mkZip51([{name:'ok.txt',"
+     ^ "data:'streaming crc ok streaming crc ok',"
+     ^ "method:8}]);"
+     ^ "const r=await api.fsImportZip(okZip,{into:'z'});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(err.includes('past declared 10')"
+     ^ "+','+(seen>10&&seen<1048576)+','"
+     ^ "+err2.includes('past declared 4')+','"
+     ^ "+r.imported.join('|')+','"
+     ^ "+new TextDecoder().decode(wf['z/ok.txt'])+','"
+     ^ "+Object.keys(wf).filter(k=>k.includes('bomb')"
+     ^ "||k.includes('s.bin')).length)")
+    "true,true,true,z/ok.txt,streaming crc ok streaming crc ok,0";
+  check_glue "zip51 export compress roundtrip download"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip51b'});"
+     ^ "const big='abcdefgh'.repeat(16384);"
+     ^ "await api.fsImportFiles([mkEntryDir('proj',["
+     ^ "mkEntryFile('proj/big.txt',big),"
+     ^ "mkEntryFile('proj/tiny.txt','x')])],{into:'in'});"
+     ^ "const stored=await api.fsExportZip('in/proj');"
+     ^ "const z=await api.fsExportZip('in/proj',"
+     ^ "{compress:true});"
+     ^ "const r=await api.fsImportZip(z.bytes,"
+     ^ "{into:'restored'});"
+     ^ "let clicked='';"
+     ^ "const dl=await api.fsDownloadZip('in/proj',{"
+     ^ "compress:true,"
+     ^ "document:{createElement:()=>({click(){"
+     ^ "clicked=this.download},remove(){}}),"
+     ^ "body:{appendChild(){}}},"
+     ^ "URL:{createObjectURL:()=>'blob:x',"
+     ^ "revokeObjectURL(){}},"
+     ^ "setTimeout:(cb)=>({})});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "const back=new TextDecoder().decode("
+     ^ "wf['restored/proj/big.txt']);"
+     ^ "console.log(stored.compressedFiles+','"
+     ^ "+z.compressedFiles+','+(z.size*4<stored.size)"
+     ^ "+','+r.imported.join('|')+','+(back===big)"
+     ^ "+','+dl.name+','+clicked+','"
+     ^ "+dl.compressedFiles)")
+    "0,1,true,restored/proj/big.txt|restored/proj/tiny.txt,true,proj.zip,proj.zip,1";
+  check_glue "zip51 import caps validated crc stream"
+    xt44_src
+    (shim_js ^ imp45_js ^ zip49_js ^ zip51_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip51c'});"
+     ^ "const good=await mkZip51([{name:'a.txt',"
+     ^ "data:'hello',method:8}]);"
+     ^ "const errs=[];"
+     ^ "const attempt=async(z,o)=>{try{await api"
+     ^ ".fsImportZip(z,o);errs.push('no')}"
+     ^ "catch(e){errs.push(e.message)}};"
+     ^ "await attempt(good,{maxFileBytes:NaN});"
+     ^ "await attempt(good,{maxTotalBytes:-1});"
+     ^ "await attempt(good,{maxFiles:1.5});"
+     ^ "await attempt(await mkZip51([{name:'b.txt',"
+     ^ "data:'hello deflate hello',method:8,crc:999}]),"
+     ^ "{into:'z'});"
+     ^ "const trunc=good.slice();"
+     ^ "trunc[40]^=0xff;"
+     ^ "await attempt(trunc,{into:'z'});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(errs.map(e=>e.includes("
+     ^ "'non-negative integer')||e.includes('CRC-32')"
+     ^ "||e.includes('nothing imported')).join('|')"
+     ^ "+','+Object.keys(wf).length)")
+    "true|true|true|true|true,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;

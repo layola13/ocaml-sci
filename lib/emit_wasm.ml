@@ -8048,17 +8048,26 @@ function saDefaultHost(ctx) {
   // as one .zip, import a .zip back through the same
   // fsImportFiles whole-batch preflight (caps, folded
   // duplicates, existing/external conflicts, resume).
-  // Export writes stored (uncompressed) entries with
-  // CRC-32 and UTF-8 names; import reads stored and
-  // deflate entries (DecompressionStream deflate-raw),
-  // verifies size + CRC of every entry BEFORE anything
-  // is imported, and refuses zip-slip (absolute / ".."
-  // / drive-letter), symlink and other non-regular
-  // entries, encrypted and multi-disk archives, and
-  // zip64 (loud, not truncated).  No per-file mtime is
-  // stored in the FS, so entries carry a fixed DOS
-  // date (1980-01-01) unless {date} is given; export
-  // does not invent timestamps.  Import peak memory is
+  // Export writes stored entries with CRC-32 and
+  // UTF-8 names ({compress:true} deflates via
+  // CompressionStream and returns a Promise, stored
+  // kept when deflate is not smaller); import reads
+  // stored and deflate entries (DecompressionStream
+  // deflate-raw), verifies size + CRC of every entry
+  // BEFORE anything is imported, and refuses zip-slip
+  // (absolute / ".." / drive-letter), symlink and
+  // other non-regular entries, encrypted and
+  // multi-disk archives, and zip64 (loud, not
+  // truncated).  Deflate entries inflate streaming,
+  // counting as they read: the stream is cancelled
+  // the moment actual bytes pass the declared size
+  // (itself cap-checked pre-decompress), so a
+  // declared-small / actual-huge entry never
+  // materializes past declared + one engine chunk
+  // (komodo 99372).  No per-file mtime is stored in
+  // the FS, so entries carry a fixed DOS date
+  // (1980-01-01) unless {date} is given; export does
+  // not invent timestamps.  Import peak memory is
   // the archive plus the capped uncompressed total
   // (whole-archive verify before write is the trade).
   const zipKit = (() => {
@@ -8069,12 +8078,14 @@ function saDefaultHost(ctx) {
         c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
       table[n] = c >>> 0;
     }
-    const crc32 = (bytes) => {
-      let c = 0xffffffff;
+    const crc32Update = (c, bytes) => {
       for (let i = 0; i < bytes.length; i++)
         c = table[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-      return (c ^ 0xffffffff) >>> 0;
+      return c;
     };
+    const crc32 = (bytes) =>
+      (crc32Update(0xffffffff, bytes)
+        ^ 0xffffffff) >>> 0;
     const dosDateTime = (date) => {
       if (!date) return { time: 0, date: 0x21 };
       const d = date instanceof Date ? date
@@ -8100,31 +8111,35 @@ function saDefaultHost(ctx) {
         const nameBytes = enc.encode(e.name);
         const crc = e.dir ? 0 : crc32(e.bytes);
         const size = e.dir ? 0 : e.bytes.length;
+        const method = e.dir ? 0 : (e.method || 0);
+        const comp = e.dir ? null : (e.comp || null);
+        const compSize = comp ? comp.length : size;
         const local = new DataView(new ArrayBuffer(30));
         local.setUint32(0, 0x04034b50, true);
         local.setUint16(4, 20, true);
         local.setUint16(6, 0x0800, true);
-        local.setUint16(8, 0, true);
+        local.setUint16(8, method, true);
         local.setUint16(10, dt.time, true);
         local.setUint16(12, dt.date, true);
         local.setUint32(14, crc, true);
-        local.setUint32(18, size, true);
+        local.setUint32(18, compSize, true);
         local.setUint32(22, size, true);
         local.setUint16(26, nameBytes.length, true);
         local.setUint16(28, 0, true);
         chunks.push(new Uint8Array(local.buffer),
           nameBytes);
-        if (!e.dir && size) chunks.push(e.bytes);
+        if (!e.dir && compSize)
+          chunks.push(comp || e.bytes);
         const cen = new DataView(new ArrayBuffer(46));
         cen.setUint32(0, 0x02014b50, true);
         cen.setUint16(4, 0x0314, true);
         cen.setUint16(6, 20, true);
         cen.setUint16(8, 0x0800, true);
-        cen.setUint16(10, 0, true);
+        cen.setUint16(10, method, true);
         cen.setUint16(12, dt.time, true);
         cen.setUint16(14, dt.date, true);
         cen.setUint32(16, crc, true);
-        cen.setUint32(20, size, true);
+        cen.setUint32(20, compSize, true);
         cen.setUint32(24, size, true);
         cen.setUint16(28, nameBytes.length, true);
         cen.setUint32(38,
@@ -8133,7 +8148,7 @@ function saDefaultHost(ctx) {
         cen.setUint32(42, offset, true);
         central.push(new Uint8Array(cen.buffer),
           nameBytes);
-        offset += 30 + nameBytes.length + size;
+        offset += 30 + nameBytes.length + compSize;
       }
       let centralSize = 0;
       for (const c of central) centralSize += c.length;
@@ -8255,8 +8270,25 @@ function saDefaultHost(ctx) {
           + "(corrupt archive)");
       return entries;
     };
-    const inflateEntry = async (e) => {
-      if (e.method === 0) return e.comp.slice();
+    // Streaming inflate with count-as-you-read
+    // (cluster 51, komodo 99372): limit is the
+    // declared size (cap-checked before decompress),
+    // so actual output past it is a lying header --
+    // cancel the reader at the first chunk that
+    // crosses, never materializing the huge actual.
+    // Peak retained is limit + one engine chunk.
+    // CRC is folded in per chunk (no second pass).
+    const inflateEntry = async (e, limit) => {
+      if (e.method === 0) {
+        if (e.comp.length > limit)
+          throw new Error("sa-wasm: fsImportZip entry "
+            + e.name + " stored data is "
+            + e.comp.length + " bytes, past declared "
+            + e.size + " (cap " + limit
+            + "); nothing imported");
+        const data = e.comp.slice();
+        return { data, crc: crc32(data) };
+      }
       if (typeof DecompressionStream === "undefined")
         throw new Error("sa-wasm: fsImportZip deflate "
           + "entry " + e.name + " needs "
@@ -8265,8 +8297,36 @@ function saDefaultHost(ctx) {
       const stream = new Blob([e.comp]).stream()
         .pipeThrough(
           new DecompressionStream("deflate-raw"));
-      return new Uint8Array(
-        await new Response(stream).arrayBuffer());
+      const reader = stream.getReader();
+      const chunks = [];
+      let seen = 0;
+      let crcState = 0xffffffff;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        seen += value.length;
+        if (seen > limit) {
+          try { await reader.cancel(); } catch (_) {}
+          throw new Error("sa-wasm: fsImportZip entry "
+            + e.name + " decompressed past declared "
+            + e.size + " bytes (streaming abort at "
+            + seen + " bytes seen, cap " + limit
+            + "); nothing imported");
+        }
+        crcState = crc32Update(crcState, value);
+        chunks.push(value);
+      }
+      let data;
+      if (chunks.length === 1) data = chunks[0];
+      else {
+        data = new Uint8Array(seen);
+        let at = 0;
+        for (const c of chunks) {
+          data.set(c, at); at += c.length;
+        }
+      }
+      return { data,
+        crc: (crcState ^ 0xffffffff) >>> 0 };
     };
     return { crc32, writeZip, parseZip, inflateEntry };
   })();
@@ -8386,27 +8446,61 @@ function saDefaultHost(ctx) {
         throw new Error("sa-wasm: fsExportZip name "
           + d + " contains backslash/control "
           + "characters; rename before zipping");
-    const bytes = zipKit.writeZip(entries,
-      options.date);
-    const name = options.name
-      || (root ? root.split("/").pop() + ".zip"
-               : "sa-fs.zip");
-    const out = { path: root, name,
-      type: "application/zip", size: bytes.length,
-      bytes, files: files.map((f) => f.name),
-      directories: Array.from(dirs).sort(),
-      totalBytes };
-    if (typeof Blob !== "undefined")
-      out.blob = new Blob([bytes.slice()],
-        { type: "application/zip" });
-    return out;
+    const finish = (compressedFiles) => {
+      const bytes = zipKit.writeZip(entries,
+        options.date);
+      const name = options.name
+        || (root ? root.split("/").pop() + ".zip"
+                 : "sa-fs.zip");
+      const out = { path: root, name,
+        type: "application/zip", size: bytes.length,
+        bytes, files: files.map((f) => f.name),
+        directories: Array.from(dirs).sort(),
+        totalBytes, compressedFiles };
+      if (typeof Blob !== "undefined")
+        out.blob = new Blob([bytes.slice()],
+          { type: "application/zip" });
+      return out;
+    };
+    if (!options.compress) return finish(0);
+    // {compress:true} (cluster 51): deflate each file
+    // via CompressionStream, keep stored when deflate
+    // is not smaller; returns a Promise (await works
+    // for both shapes).  Unavailable stream is loud.
+    return (async () => {
+      if (typeof CompressionStream === "undefined")
+        throw new Error("sa-wasm: fsExportZip "
+          + "{compress:true} needs CompressionStream "
+          + "(unavailable here)");
+      let compressedFiles = 0;
+      for (const e of entries) {
+        if (e.dir || !e.bytes.length) continue;
+        const stream = new Blob([e.bytes]).stream()
+          .pipeThrough(
+            new CompressionStream("deflate-raw"));
+        const comp = new Uint8Array(
+          await new Response(stream).arrayBuffer());
+        if (comp.length < e.bytes.length) {
+          e.method = 8; e.comp = comp;
+          compressedFiles++;
+        }
+      }
+      return finish(compressedFiles);
+    })();
   };
   ctx.fsDownloadZip = (path = "", options = {}) => {
+    const done = (exp) => {
+      const dlName = downloadBlob(exp.blob, exp.name,
+        options, "fsDownloadZip", "fsExportZip");
+      return { path: exp.path, name: dlName,
+        size: exp.size, files: exp.files.length,
+        compressedFiles: exp.compressedFiles };
+    };
     const exp = ctx.fsExportZip(path, options);
-    const dlName = downloadBlob(exp.blob, exp.name,
-      options, "fsDownloadZip", "fsExportZip");
-    return { path: exp.path, name: dlName,
-      size: exp.size, files: exp.files.length };
+    // {compress:true} export is a Promise; download
+    // then is too (sync shape otherwise unchanged).
+    return exp && typeof exp.then === "function"
+      ? exp.then(done) : done(exp);
   };
   ctx.fsImportZip = async (input, options = {}) => {
     if (!webMode())
@@ -8427,11 +8521,20 @@ function saDefaultHost(ctx) {
         + "File/Blob, ArrayBuffer, Uint8Array, or "
         + "{bytes}");
     const entries = zipKit.parseZip(bytes);
-    const maxFiles = options.maxFiles ?? 1000;
-    const maxFileBytes = options.maxFileBytes
-      ?? 33554432;
-    const maxTotalBytes = options.maxTotalBytes
-      ?? 67108864;
+    const capOf = (name, dflt) => {
+      const v = options[name] ?? dflt;
+      if (!(v === Infinity
+          || (Number.isInteger(v) && v >= 0)))
+        throw new Error("sa-wasm: fsImportZip " + name
+          + " must be a non-negative integer, got " + v
+          + "; nothing imported");
+      return v;
+    };
+    const maxFiles = capOf("maxFiles", 1000);
+    const maxFileBytes = capOf("maxFileBytes",
+      33554432);
+    const maxTotalBytes = capOf("maxTotalBytes",
+      67108864);
     // Caps on central-directory sizes before any
     // decompression; fsImportFiles rechecks actuals.
     let declared = 0;
@@ -8478,22 +8581,25 @@ function saDefaultHost(ctx) {
             readEntries: (ok) => ok([]) }) });
         continue;
       }
-      let data;
-      try { data = await zipKit.inflateEntry(e); }
-      catch (err) {
+      let inflated;
+      try {
+        inflated = await zipKit.inflateEntry(e,
+          Math.min(e.size, maxFileBytes));
+      } catch (err) {
         if (String(err && err.message)
-            .includes("DecompressionStream")) throw err;
+            .includes("nothing imported")) throw err;
         throw new Error("sa-wasm: fsImportZip entry "
           + e.name + " failed to decompress: "
           + (err && err.message ? err.message : err)
           + "; nothing imported");
       }
+      const data = inflated.data;
       if (data.length !== e.size)
         throw new Error("sa-wasm: fsImportZip entry "
           + e.name + " decompressed to "
           + data.length + " bytes, central directory "
           + "says " + e.size + "; nothing imported");
-      if (zipKit.crc32(data) !== e.crc)
+      if (inflated.crc !== e.crc)
         throw new Error("sa-wasm: fsImportZip entry "
           + e.name + " CRC-32 mismatch (corrupt "
           + "archive); nothing imported");
