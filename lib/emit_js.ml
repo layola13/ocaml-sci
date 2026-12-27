@@ -31885,6 +31885,57 @@ let refdec =
   | Some "0" -> false
   | _ -> true
 
+(* Assign-inline (js103 audit, A/B default off;
+   SA_JS_ASSIGN_INLINE=1 enables): [x=H(a);] followed
+   by a call statement [[y=|return]H2(...,x,...);]
+   whose arguments are plain idents/integer literals
+   with [x] occurring exactly once merges to
+   [[y=|return]H2(...,x=H(a),...);], saving the
+   statement separator and the repeated [x] read
+   (32,984 iterated sites on the js102 connect
+   2,695,153 B; text sim raw -80,876 / gzip9
+   -30,382 / brotli11 -5,129).  Evaluation order:
+   the callee [H2] and any arguments before [x] are
+   read before the assignment in the merged form but
+   after it in the original; plain ident reads are
+   unobservable and [H(a)] cannot assign caller
+   locals, so the only observable difference would
+   be a preceding read of [x] itself -- excluded by
+   the exactly-once rule -- or [H2] being [x] --
+   excluded explicitly.  Arguments after [x] read
+   the same values in both forms.  Throw points:
+   [H(a)] throws before [x] is assigned in both;
+   [H2] throws after [x] is assigned in both, and
+   [y] is assigned only on return in both.  The
+   first statement must start at a [;{}] boundary
+   (or a [case]/[default] colon), so a braceless
+   [if]/[else]/[while]/[do] body or a ternary branch
+   is never merged into the following statement.
+   See [assign_inline_body] below.  Please BEAR
+   review. *)
+let assign_inline =
+  match Sys.getenv_opt "SA_JS_ASSIGN_INLINE" with
+  | Some "1" -> true
+  | _ -> false
+
+(* [$S8]->[$4] rename (js103 audit, A/B default off;
+   SA_JS_S8_RENAME=1 enables): [$S8] is the
+   fixed-offset-48 store helper with 1,764 sites on
+   the js102 connect; [$4] is free in code (one
+   pool-string occurrence, held aside by placeholder
+   during body passes).  Text sim alone raw -1,764 /
+   gzip9 -27 / brotli11 -65 three-negative, marginal
+   stacked on assign-inline brotli11 -393.  Same
+   digit_rename guards; strip word rename gated
+   [s8_renamed], prune seed [$S8].  Please BEAR
+   review. *)
+let s8_rename =
+  match Sys.getenv_opt "SA_JS_S8_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let s8_renamed = ref false
+
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
    ([catch]/[try{]/[$A] as const data), which would
@@ -32412,6 +32463,7 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$C5" && !c5_renamed then Some "$_"
         else if word = "$L8" && !l8_renamed then Some "$3"
         else if word = "$L7" && !l7_renamed then Some "$$"
+        else if word = "$S8" && !s8_renamed then Some "$4"
         else if
           word = "atob" && raw_pool && next_sig = '('
           && next_sig2 = 'b' && !j + 3 <= n
@@ -37266,6 +37318,10 @@ let l7_rename_body body =
   digit_rename_body ~enabled:l7_rename ~flag:l7_renamed
     ~old:"$L7" ~new_name:"$$" body
 
+let s8_rename_body body =
+  digit_rename_body ~enabled:s8_rename ~flag:s8_renamed
+    ~old:"$S8" ~new_name:"$4" body
+
 (* Refcount-decrement helper pass (js102 audit; switch
    above [strip_runtime_text]): runs outermost, after
    the l7/l8 renames, so the idiom is spelled with
@@ -37494,6 +37550,265 @@ let refdec_body body =
             ^ "=a=>{let x=$$(a);x=$Q(x);$7(a,x);return x};"
             ^ String.sub text pos (m - pos)
       end
+    end
+  end
+
+(* Assign-inline pass (js103 audit; switch above
+   [strip_runtime_text]): runs outermost, after
+   refdec, iterated to a fixpoint (each merge can
+   expose the next statement pair).  Scanner copies
+   string/comment literals verbatim; dynamic
+   surface / template / regex shape aborts
+   unchanged; fewer than 30 sites leaves the body
+   unchanged.  See the switch comment for the
+   evaluation-order argument.  Please BEAR
+   review. *)
+let assign_inline_body body =
+  if not assign_inline then body
+  else begin
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let keywords =
+        [ "return"; "if"; "else"; "while"; "for"; "do";
+          "switch"; "case"; "default"; "break"; "continue";
+          "let"; "const"; "var"; "function"; "new"; "typeof";
+          "void"; "delete"; "in"; "of"; "instanceof"; "throw";
+          "try"; "catch"; "finally"; "class"; "this" ]
+      in
+      (* One scan: returns (text, sites, abort). *)
+      let scan body =
+        let n = String.length body in
+        let abort = ref false in
+        let sites = ref 0 in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        let starts_with_at pos sub =
+          let ls = String.length sub in
+          pos + ls <= n && String.sub body pos ls = sub
+        in
+        let read_ident pos =
+          let j = ref pos in
+          while !j < n && is_ident body.[!j] do
+            incr j
+          done;
+          (String.sub body pos (!j - pos), !j)
+        in
+        let skip_nl pos =
+          if pos < n && body.[pos] = '\n' then pos + 1
+          else pos
+        in
+        (* A colon boundary is only a statement boundary
+           for [case N:] / [default:], not a ternary or
+           label colon: check the text before position
+           [pos] (the ident start) backwards. *)
+        let case_colon pos =
+          let j = ref (pos - 2) in
+          while !j >= 0 && is_digit body.[!j] do
+            decr j
+          done;
+          (!j >= 3 && String.sub body (!j - 3) 4 = "case")
+          || (pos >= 8
+              && String.sub body (pos - 8) 7 = "default")
+        in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          if c = '"' || c = '\'' then begin
+            let start = !i in
+            incr i;
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = body.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = c then closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            Buffer.add_substring out body start (!i - start);
+            prev_sig := c
+          end
+          else if
+            c = '/' && !i + 1 < n
+            && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+          then begin
+            let start = !i in
+            if body.[!i + 1] = '/' then begin
+              while !i < n && body.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < n do
+                if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then abort := true
+            end;
+            Buffer.add_substring out body start (!i - start)
+          end
+          else if c = '/' then begin
+            if
+              not
+                (is_ident !prev_sig || !prev_sig = ')'
+                 || !prev_sig = ']')
+            then abort := true;
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+          else if
+            is_ident c
+            && not (is_digit c)
+            && not (is_ident !prev_sig)
+            && !prev_sig <> '.'
+            && (!prev_sig = ';' || !prev_sig = '{'
+                || !prev_sig = '}' || !prev_sig = '\000'
+                || (!prev_sig = ':' && case_colon !i))
+          then begin
+            let x, j = read_ident !i in
+            let matched = ref false in
+            if
+              (not (List.mem x keywords))
+              && j < n && body.[j] = '='
+              && not (starts_with_at j "==")
+              && not (starts_with_at j "=>")
+            then begin
+              let h, k = read_ident (j + 1) in
+              if
+                h <> "" && not (List.mem h keywords)
+                && k < n && body.[k] = '('
+              then begin
+                let a, k2 = read_ident (k + 1) in
+                if
+                  a <> "" && not (is_digit a.[0])
+                  && starts_with_at k2 ");"
+                then begin
+                  let p = skip_nl (k2 + 2) in
+                  (* Statement 2 prefix: [y=], [return ], or
+                     empty (bare call). *)
+                  let pre, p =
+                    if starts_with_at p "return " then
+                      ("return ", p + 7)
+                    else begin
+                      let y, q = read_ident p in
+                      if
+                        y <> "" && not (is_digit y.[0])
+                        && not (List.mem y keywords)
+                        && q < n && body.[q] = '='
+                        && not (starts_with_at q "==")
+                        && not (starts_with_at q "=>")
+                      then (y ^ "=", q + 1)
+                      else ("", p)
+                    end
+                  in
+                  let h2, q = read_ident p in
+                  if
+                    h2 <> "" && h2 <> x
+                    && not (List.mem h2 keywords)
+                    && q < n && body.[q] = '('
+                  then begin
+                    (* Argument list: plain idents / integer
+                       literals separated by commas, closed
+                       by [);]. *)
+                    let args = ref [] in
+                    let ok = ref true in
+                    let pos = ref (q + 1) in
+                    if starts_with_at !pos ");" then
+                      ok := false
+                    else begin
+                      let more = ref true in
+                      while !ok && !more do
+                        let arg, q2 = read_ident !pos in
+                        if arg = "" then ok := false
+                        else begin
+                          args := arg :: !args;
+                          if q2 < n && body.[q2] = ',' then
+                            pos := q2 + 1
+                          else if starts_with_at q2 ");" then begin
+                            pos := q2 + 2;
+                            more := false
+                          end
+                          else ok := false
+                        end
+                      done
+                    end;
+                    let args = List.rev !args in
+                    let count_x =
+                      List.length
+                        (List.filter (fun arg -> arg = x) args)
+                    in
+                    if !ok && count_x = 1 then begin
+                      let merged_args =
+                        List.map
+                          (fun arg ->
+                            if arg = x then
+                              x ^ "=" ^ h ^ "(" ^ a ^ ")"
+                            else arg)
+                          args
+                      in
+                      Buffer.add_string out
+                        (pre ^ h2 ^ "("
+                         ^ String.concat "," merged_args
+                         ^ ");");
+                      i := !pos;
+                      prev_sig := ';';
+                      incr sites;
+                      matched := true
+                    end
+                  end
+                end
+              end
+            end;
+            if not !matched then begin
+              Buffer.add_string out x;
+              i := j;
+              prev_sig := x.[String.length x - 1]
+            end
+          end
+          else begin
+            Buffer.add_char out c;
+            if c <> ' ' && c <> '\n' && c <> '\t' then
+              prev_sig := c;
+            incr i
+          end
+        done;
+        (Buffer.contents out, !sites, !abort)
+      in
+      let rec iterate body total rounds =
+        if rounds >= 8 then (body, total, false)
+        else begin
+          let text, sites, abort = scan body in
+          if abort then (body, total, true)
+          else if sites = 0 then (body, total, false)
+          else iterate text (total + sites) (rounds + 1)
+        end
+      in
+      let text, total, abort = iterate body 0 0 in
+      if abort || total < 30 then body else text
     end
   end
 
@@ -44058,7 +44373,10 @@ let prune_runtime ?(seed_text = "") body =
       let toks =
         if !l8_renamed then "$L8" :: toks else toks
       in
-      if !l7_renamed then "$L7" :: toks else toks
+      let toks =
+        if !l7_renamed then "$L7" :: toks else toks
+      in
+      if !s8_renamed then "$S8" :: toks else toks
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -44244,6 +44562,7 @@ let prune_runtime ?(seed_text = "") body =
     if !c5_renamed then Queue.add "$C5" queue;
     if !l8_renamed then Queue.add "$L8" queue;
     if !l7_renamed then Queue.add "$L7" queue;
+    if !s8_renamed then Queue.add "$S8" queue;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -51357,7 +51676,9 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    refdec_body
+    assign_inline_body
+      (refdec_body
+      (s8_rename_body
       (l8_rename_body
       (fn_sort2_body
       (l7_rename_body
@@ -51404,7 +51725,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
