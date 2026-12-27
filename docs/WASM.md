@@ -59,7 +59,7 @@ Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无�
   `remove_file/rename/make_dir/create_dir/mkdir_p/remove_dir/remove_dir_all/
   remove_path/copy_file`、`sa_fs_metadata/metadata_json/len/is_file/
   is_directory/free`。错误码同 interp fs_err_code（ENOENT 3、EACCES 4、
-  EINVAL 1、EBADF 2、其余 6）。watch/chown/symlink/link 面未填，缺面响亮。
+  EINVAL 1、EBADF 2、其余 6）。watch 已填（cluster 54/55）；chown/link 面未填，缺面响亮；symlink 模拟层已填（cluster 55），授权面响亮拒。
 - 键前缀隔离：`sa-fs:<fsRoot>|<规范化路径>`（`{fsPrefix}` 可覆写），
   值 `f:`+base64 文件 / `d:` 目录标记；`..` 越根拒绝（4），`/dev/null` 空文件。
   同源同 fsRoot 跨实例/跨会话持久；不同 fsRoot 互不可见。
@@ -872,6 +872,39 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ⑥sa_print_bytes 字节累积一次解码（跨 print
   切分的 UTF-8 多字节不损坏）。最新头全量差分
   重跑读数见证据 cluster54（summary 钉头）。
+- **watch 三点 + symlink（cluster 55）**：lion 99556
+  三点亲核皆真缺口并修：①rename 改单事件
+  `{type:"rename",path,oldPath}` 两侧落地后发，
+  回调不再见瞬态双见（旧 set+remove 对退役）；
+  ②watch path 过滤 NFC+lowercase 折叠（同 import
+  重复键），未存在路径可先订、异拼写 create 可见，
+  `ev.path` 保留存储拼写，rename 任一侧命中即发；
+  ③opt-in `{coalesceMs}` 按路径合并突发（create+
+  delete 抵消、delete+create 读 modify、create+
+  modify/chmod 保持 create，`coalesced`/`pending`
+  计数，`flush()` 同步排空，unsubscribe 丢弃
+  pending），缺省 0 同步契约不变；`errors` 累计
+  按订阅隔离。自选净项 symlink（模拟层）：
+  `api.fsSymlink(target,path,{overwrite?,mode?,
+  lastModified?})`/`fsReadlink`/`fsLstat`
+  （`fsStat(path,{follow:false})` 同），值形
+  `l2:<mtime>:<mode>:<b64 target>`；目标相对且
+  限根内（绝对/盘符/逃逸响亮拒），悬空/成环
+  follow 读作不存在、lstat 可见，程序写穿透到
+  目标，中间组件 link 解析，rename/delete 作用
+  于 link 本身，import overwrite 替换 link 不穿透
+  （防静默写目标）。ZIP 导出盖 symlink 条目
+  （0o120777），导入 symlink 条目落 link（逃逸
+  目标整包拒，resume 同目标 skip）。授权/OPFS
+  根下建 link 响亮拒（FSA/OPFS 无 symlink 创建，
+  不以目标字节冒充文件 flush；全根 OPFS load 后
+  模拟 link 面不可用，披露）。实测 wasm 2610B、
+  主 glue 38025→46858B（e2e 形）、chunk
+  113933→117446B；test_wasm **263/263**
+  （260 不退化 +3）；Chrome 159 真 OPFS/File
+  BROWSER_OK main=42 link=a.txt linkBytes=alpha
+  zipLink=a.txt cev=create:c.txt pend=1 coal=2
+  aBack=echo hi lsProjKeys=0。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
@@ -1008,7 +1041,7 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 | cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | 默认 host JS 句柄表（cluster 14） |
 
 真 host 残余（默认 host 不做、须调用方供给）：真 OS 信号投递、真动态加载、
-真 sqlite、http server 真 socket accept、sa_fs chown/symlink/link 面（watch 已 cluster 54 落地模拟+overlay 层）。
+真 sqlite、http server 真 socket accept、sa_fs chown/link 面（watch cluster 54/55、symlink 模拟层 cluster 55 已落地）。
 websocket/SSE 在 1936 语料中无 demo（计数为 0），cluster 25 已给异步句柄表形。
 
 ## 性能读数（cluster 15，Node v24.22.1，stage 0 vs 4）
