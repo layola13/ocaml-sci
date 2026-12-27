@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 100000
+     && String.length e2e_glue < 102000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -7320,6 +7320,79 @@ L_ENTRY:
      ^ "+','+cap)")
     ("20,3,1,5,proj/a.bin:10|proj/z.bin:10,1,1,2,"
      ^ "100,0,proj/sparse:100,unset,true");
+  (* Cluster 64: lion 100356 three confirmations. *)
+  check_glue "glob64 expansions leaf cap dedup"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob64a',"
+     ^ "webFsFiles:{'aaaaaaaa':'1','abababab':'2',"
+     ^ "'aaaaaaaaa':'3','ababababa':'4'}});"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const err=(p,o)=>{try{api.fsGlob(p,o);"
+     ^ "return 'none'}catch(e){return e.code}};"
+     ^ "const ab8=Array(8).fill('{a,b}').join('');"
+     ^ "const aa8=Array(8).fill('{a,a}').join('');"
+     ^ "const aa9=Array(9).fill('{a,a}').join('');"
+     ^ "console.log(api.fsGlob(ab8).length+','"
+     ^ "+g(aa8)+','+err(aa9)+','"
+     ^ "+err(ab8+'{a,b}')+','"
+     ^ "+api.fsGlob(ab8+'{a,b}',"
+     ^ "{maxExpansions:512}).length+','"
+     ^ "+g('aaaaaaaa',{maxExpansions:1})+','"
+     ^ "+err('aaaaaaaa',{maxExpansions:0}))")
+    "2,aaaaaaaa,EINVAL,EINVAL,2,aaaaaaaa,EINVAL";
+  check_glue "glob64 segment starstar class posix"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob64b',"
+     ^ "webFsFiles:{'p/ab':'1','p/a/b':'2','p/ba':'3',"
+     ^ "'p/].txt':'4','p/a.txt':'5','p/-.txt':'6',"
+     ^ "'p/5.txt':'7','p/x.txt':'8','p/ .txt':'9'}});"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const err=(p,o)=>{try{api.fsGlob(p,o);"
+     ^ "return 'none'}catch(e){return e.code}};"
+     ^ "console.log(g('p/a**')+','+g('p/**a')+','"
+     ^ "+g('p/[]a].txt')+','+g('p/[!]a].txt')+','"
+     ^ "+g('p/[a-].txt')+','+g('p/[-a].txt')+','"
+     ^ "+g('p/[[:digit:]].txt')+','"
+     ^ "+g('p/[[:alpha:]].txt')+','"
+     ^ "+g('p/[![:digit:]].txt')+','"
+     ^ "+g('p/[[:space:]].txt')+','"
+     ^ "+g('p/{[[:digit:]],x}.txt')+','"
+     ^ "+err('p/[[:bogus:]].txt'))")
+    ("p/a|p/a.txt|p/ab,p/a|p/ba,p/].txt|p/a.txt,"
+     ^ "p/ .txt|p/-.txt|p/5.txt|p/x.txt,"
+     ^ "p/-.txt|p/a.txt,p/-.txt|p/a.txt,p/5.txt,"
+     ^ "p/a.txt|p/x.txt,"
+     ^ "p/ .txt|p/-.txt|p/].txt|p/a.txt|p/x.txt,"
+     ^ "p/ .txt,p/5.txt|p/x.txt,EINVAL");
+  check_glue "du64 largest files maxEntries count"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'du64',"
+     ^ "webFsFiles:{'proj/a.bin':'0123456789',"
+     ^ "'proj/sub/b.bin':'0123'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsLink('proj/a.bin','proj/m-hard');"
+     ^ "api.fsSymlink('012345678901234567890123456789',"
+     ^ "'proj/link');"
+     ^ "const du=api.fsDu('proj');"
+     ^ "const cap=(p,n)=>{try{return api.fsDu(p,"
+     ^ "{maxEntries:n}).entries}catch(e){"
+     ^ "return e.message.includes('maxEntries')}};"
+     ^ "console.log(du.entries+','+du.symlinkBytes+','"
+     ^ "+du.largest.map(e=>e.path+':'+e.size)"
+     ^ ".join('|')+','+cap('proj',6)+','+cap('proj',5)"
+     ^ "+','+cap('',6)+','+api.fsDu('').dirs+','"
+     ^ "+cap('proj/sub',2)+','+cap('proj/sub',1)+','"
+     ^ "+cap('proj/a.bin',1))")
+    ("6,30,proj/a.bin:10|proj/sub/b.bin:4,6,true,"
+     ^ "6,2,2,true,1");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -7379,7 +7452,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 90000)
+     && String.length g_fs < 92000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

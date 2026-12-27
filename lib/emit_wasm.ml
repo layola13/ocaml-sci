@@ -9221,13 +9221,40 @@ function saDefaultHost(ctx) {
   // negation is [!...] or [^...]; matching is
   // exact case-sensitive, backslash is literal
   // (no escape form).
+  // Cluster 64 (lion 100356 three confirmations):
+  // maxExpansions counts expansion LEAVES before
+  // any dedup -- exactly cap leaves pass, cap+1
+  // refuses, and {a,a} repeated hits the cap even
+  // though the deduped result is one pattern.
+  // `**` spans segments only as a whole segment;
+  // inside a segment (a**, **a) it is just two
+  // `*` wildcards and never crosses `/`.  Class
+  // edges: a leading `]` is a literal member
+  // ([]a], [!]a]), a leading/trailing `-` is
+  // literal, and POSIX classes [:alpha:] etc.
+  // inside [...] are supported (ASCII sets);
+  // an unknown POSIX name refuses EINVAL:1.
   const fsGlobClassEnd = (s, i) => {
     let j = i + 1;
     if (s[j] === "!" || s[j] === "^") j++;
     if (s[j] === "]") j++;
-    while (j < s.length && s[j] !== "]") j++;
+    while (j < s.length && s[j] !== "]") {
+      if (s[j] === "[" && s[j + 1] === ":") {
+        const k = s.indexOf(":]", j + 2);
+        if (k >= 0) { j = k + 2; continue; }
+      }
+      j++;
+    }
     return j < s.length ? j : -1;
   };
+  const fsGlobPosix = {
+    alpha: "A-Za-z", digit: "0-9",
+    alnum: "A-Za-z0-9", upper: "A-Z",
+    lower: "a-z", xdigit: "A-Fa-f0-9",
+    space: " \\t\\n\\v\\f\\r", blank: " \\t",
+    cntrl: "\\x00-\\x1f\\x7f",
+    print: "\\x20-\\x7e", graph: "\\x21-\\x7e",
+    punct: "!-/:-@\\[-`{-~" };
   const fsGlobExpand = (pat, budget) => {
     let open = -1;
     for (let i = 0; i < pat.length; i++) {
@@ -9299,10 +9326,32 @@ function saDefaultHost(ctx) {
             "fsGlob unterminated character class "
             + "in pattern segment: " + seg);
         let cls = seg.slice(i + 1, j);
-        if (cls.startsWith("!"))
-          cls = "^" + cls.slice(1);
-        re += "[" + cls.replace(/\\/g, "\\\\")
-          + "]";
+        let neg = "";
+        if (cls.startsWith("!")
+            || cls.startsWith("^")) {
+          neg = "^"; cls = cls.slice(1);
+        }
+        let body = "";
+        for (let k = 0; k < cls.length; k++) {
+          if (cls[k] === "[" && cls[k + 1] === ":") {
+            const e = cls.indexOf(":]", k + 2);
+            if (e >= 0) {
+              const name = cls.slice(k + 2, e);
+              if (!(name in fsGlobPosix))
+                throw fsDirErr("EINVAL", 1,
+                  "fsGlob unknown POSIX class [:"
+                  + name + ":] in pattern segment: "
+                  + seg);
+              body += fsGlobPosix[name];
+              k = e + 1;
+              continue;
+            }
+          }
+          body += (cls[k] === "]"
+              || cls[k] === "\\")
+            ? "\\" + cls[k] : cls[k];
+        }
+        re += "[" + neg + body + "]";
         i = j;
       } else
         re += c.replace(/[.+^${}()|\\]/g, "\\$&");
@@ -9333,6 +9382,15 @@ function saDefaultHost(ctx) {
   // duplicate expansions ({a,a}) dedup to one
   // entry.  Over maxMatches (default 10000)
   // refuses loud, never truncates.
+  // maxExpansions (default 256) counts leaves
+  // before dedup: exactly cap passes, cap+1
+  // refuses EINVAL even if all leaves dedup to
+  // one.  `**` inside a segment (a**, **a) is
+  // two segment-local `*`, never crossing `/`.
+  // Classes: leading `]` literal member,
+  // leading/trailing `-` literal, POSIX
+  // [:alpha:]/[:digit:]/... supported (ASCII),
+  // unknown POSIX name EINVAL:1.
   ctx.fsGlob = (pattern, options = {}) => {
     if (typeof pattern !== "string" || !pattern)
       throw new Error("sa-wasm: fsGlob pattern must "
@@ -9474,6 +9532,17 @@ function saDefaultHost(ctx) {
   // (explicit or implicit); the virtual root ""
   // itself does not.  A file path accounts
   // itself; missing is ENOENT:3.
+  // largest holds regular files only (one entry
+  // per hardlink inode): symlink stored bytes
+  // never enter it, they report only in
+  // symlinkBytes.  maxEntries counts every
+  // accounted entry in the subtree -- files,
+  // symlinks, explicit and implicit dirs, and
+  // the named root itself; the virtual root ""
+  // is not an entry and is not counted.  There
+  // is no filter option, so nothing inside the
+  // subtree is excluded from the count, and
+  // entries outside the subtree never count.
   ctx.fsDu = (path = "", options = {}) => {
     const norm = fsNormArg("fsDu", path, true);
     const cap = options.maxEntries ?? 10000;
