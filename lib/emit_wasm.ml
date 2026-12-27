@@ -6505,6 +6505,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReloadExternal"; "fsInstallCrossTab";
         "fsImportFiles"; "fsExportFile";
         "fsDownloadFile"; "fsInstallDropImport";
+        "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
      else [])
     @ (if need_http then ["httpSendAsync"; "prefetchHttp"] else [])
@@ -6561,6 +6562,9 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsExportFile" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
+                || starts "    fsExportZip" line
+                || starts "    fsDownloadZip" line
+                || starts "    fsImportZip" line
                 || starts "    fsClear" line) && not need_auth)
         && not (starts "    websocketSent()" line && not need_ws)
         && not (starts "    httpServerResponses()" line
@@ -6592,8 +6596,9 @@ let glue_filter_default_host (extern_names : string list)
      "authExternalScan"; "fsCheckExternal";
      "fsReloadExternal"; "fsInstallCrossTab";
      "fsImportFiles"; "exportMime"; "fsExportFile";
-     "fsDownloadFile"; "dropSeenEvents";
-     "fsInstallDropImport"] in
+     "downloadBlob"; "fsDownloadFile"; "dropSeenEvents";
+     "fsInstallDropImport"; "zipKit";
+     "fsExportZip"; "fsDownloadZip"; "fsImportZip"] in
   let lines, auth_chunk =
     if not need_auth then (lines, None)
     else begin
@@ -6639,7 +6644,9 @@ let glue_filter_default_host (extern_names : string list)
          "        \"fsInstallAutoFlush\", \"fsCheckExternal\",";
          "        \"fsReloadExternal\", \"fsInstallCrossTab\",";
          "        \"fsImportFiles\", \"fsExportFile\",";
-         "        \"fsDownloadFile\", \"fsInstallDropImport\"];";
+         "        \"fsDownloadFile\", \"fsInstallDropImport\",";
+         "        \"fsExportZip\", \"fsDownloadZip\",";
+         "        \"fsImportZip\"];";
          "      const prev = {};";
          "      for (const n of faces) prev[n] = ctx[n];";
          "      try {";
@@ -6670,7 +6677,8 @@ let glue_filter_default_host (extern_names : string list)
              "fsCheckExternal"; "fsReloadExternal";
              "fsInstallCrossTab"; "fsImportFiles";
              "fsExportFile"; "fsDownloadFile";
-             "fsInstallDropImport"] in
+             "fsInstallDropImport"; "fsExportZip";
+             "fsDownloadZip"; "fsImportZip"] in
       let chunk_lines = ref [] in
       let stub_done = ref false in
       let rec extract in_host cur_auth acc = function
@@ -7452,7 +7460,7 @@ function saDefaultHost(ctx) {
     // target inside them still refuses whole-batch in
     // the preflight below, nothing imported.
     const fallbackFiles = [];
-    const mergedDirectories = [];
+    let mergedDirectories = [];
     const rootSeen = new Map();
     const noteRoot = (entry) => {
       if (!entry.isDirectory) return;
@@ -7467,8 +7475,10 @@ function saDefaultHost(ctx) {
     };
     if (items) {
       list = [];
+      let sawFileItem = false;
       for (const it of items) {
         if (!it || it.kind !== "file") continue;
+        sawFileItem = true;
         let e = null;
         if (typeof it.webkitGetAsEntry === "function") {
           try { e = it.webkitGetAsEntry(); }
@@ -7489,6 +7499,12 @@ function saDefaultHost(ctx) {
             + "file item yields neither entry nor "
             + "File; nothing imported");
       }
+      // Cluster 49 (lion 99311 B): an empty items list
+      // (or one with no file kind) must not silently
+      // swallow dt.files -- fall back to it.
+      if (!sawFileItem && files.files
+          && files.files.length)
+        list = Array.from(files.files);
     } else if (files && (files.isFile || files.isDirectory)) {
       list = [];
       noteRoot(files);
@@ -7524,6 +7540,85 @@ function saDefaultHost(ctx) {
     // target, stored under the NFC spelling.
     const into = intoRaw.normalize("NFC");
     const fold = (p) => p.normalize("NFC").toLowerCase();
+    // Cluster 49 (lion 99311 C): folded directory
+    // spellings canonicalize -- existing spelling wins,
+    // else first-seen in the batch -- so proj/ and Proj/
+    // truly merge instead of coexisting as two dirs in
+    // the case-sensitive vfs (and colliding on a
+    // case-insensitive authorized flush).  Batch-internal
+    // file-vs-directory and parent-is-batch-file
+    // conflicts refuse whole-batch in preflight, like
+    // pre-existing ones already did.
+    const existing = new Map();
+    if (storage) {
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (!k || !k.startsWith(fsPrefix)) continue;
+        const pth = k.slice(fsPrefix.length);
+        if (authOverlay.has(pth)) continue;
+        const v = String(storage.getItem(k) || "");
+        existing.set(fold(pth),
+          { path: pth, dir: v.startsWith("d:") });
+      }
+    }
+    for (const [pth, ov] of authOverlay) {
+      if (ov.deleted) { existing.delete(fold(pth)); continue; }
+      existing.set(fold(pth), { path: pth, dir: ov.dir });
+    }
+    const dirCanon = new Map();
+    const canonDir = (dirPath) => {
+      if (!dirPath) return "";
+      let built = "";
+      for (const seg of dirPath.split("/")) {
+        const cand = built ? built + "/" + seg : seg;
+        const known = dirCanon.get(fold(cand));
+        if (known) built = known;
+        else { built = cand; dirCanon.set(fold(cand), cand); }
+      }
+      return built;
+    };
+    for (const e of existing.values()) {
+      const parts = e.path.split("/");
+      const upto = e.dir ? parts.length : parts.length - 1;
+      for (let i = 1; i <= upto; i++) {
+        const prefix = parts.slice(0, i).join("/");
+        if (!dirCanon.has(fold(prefix)))
+          dirCanon.set(fold(prefix), prefix);
+      }
+    }
+    const batchDirFolds = new Set();
+    const directories = [];
+    mergedDirectories = [];
+    const seenEntryDirs = new Set();
+    for (const d of entryDirs) {
+      const dSlash = String(d).replace(/\\/g, "/");
+      if (dSlash.startsWith("/")
+          || dSlash.split("/").includes(".."))
+        throw new Error("sa-wasm: fsImportFiles "
+          + "directory path escapes root: " + d
+          + "; nothing imported");
+      const dn0 = normPath((into ? into + "/" : "")
+        + dSlash);
+      if (!dn0) continue;
+      const dnRaw = dn0.normalize("NFC");
+      const ex = existing.get(fold(dnRaw));
+      if (ex && !ex.dir)
+        throw new Error("sa-wasm: fsImportFiles "
+          + "directory " + dnRaw + " is a file; "
+          + "nothing imported");
+      const dn = canonDir(dnRaw);
+      if (seenEntryDirs.has(fold(dn))
+          && !mergedDirectories.includes(dn))
+        mergedDirectories.push(dn);
+      seenEntryDirs.add(fold(dn));
+      const dparts = dn.split("/");
+      for (let i = 1; i <= dparts.length; i++)
+        batchDirFolds.add(
+          fold(dparts.slice(0, i).join("/")));
+      if (!directories.includes(dn))
+        directories.push(dn);
+    }
+    directories.sort();
     const batch = [];
     const seen = new Map();
     let total = 0;
@@ -7546,12 +7641,37 @@ function saDefaultHost(ctx) {
           + "escapes root / is not a relative file "
           + "path: " + rel
           + "; nothing imported");
+      // Cluster 49 (lion 99311 D): depth cap applies
+      // to every relative path (fallback/FileList/zip
+      // included), not only entry fullPaths; into is
+      // not counted, matching the entry rule.
+      if (relSlash.split("/").filter((x) => x
+          && x !== ".").length > maxDepth)
+        throw new Error("sa-wasm: fsImportFiles path "
+          + rel + " deeper than maxDepth " + maxDepth
+          + "; nothing imported");
       const norm0 = normPath((into ? into + "/" : "")
         + relSlash);
       if (!norm0)
         throw new Error("sa-wasm: fsImportFiles path "
           + "escapes root: " + rel + "; nothing imported");
-      const norm = norm0.normalize("NFC");
+      const normRaw = norm0.normalize("NFC");
+      const rawParts = normRaw.split("/");
+      const parentCanon = canonDir(
+        rawParts.slice(0, -1).join("/"));
+      let norm = parentCanon
+        ? parentCanon + "/" + rawParts[rawParts.length - 1]
+        : rawParts[rawParts.length - 1];
+      if (batchDirFolds.has(fold(norm)))
+        throw new Error("sa-wasm: fsImportFiles target "
+          + norm + " is a directory in this batch; "
+          + "nothing imported");
+      const exTarget = existing.get(fold(norm));
+      if (exTarget && exTarget.dir)
+        throw new Error("sa-wasm: fsImportFiles target "
+          + norm + " is a directory; nothing imported");
+      if (exTarget && !exTarget.dir)
+        norm = exTarget.path;
       const size = f.size;
       if (size !== undefined && size !== null
           && !(typeof size === "number"
@@ -7588,11 +7708,17 @@ function saDefaultHost(ctx) {
       const parts = norm.split("/");
       for (let i = 1; i < parts.length; i++) {
         const parent = parts.slice(0, i).join("/");
-        const pcur = vfsGet(parent);
-        if (pcur && !pcur.dir)
+        if (seen.has(fold(parent)))
+          throw new Error("sa-wasm: fsImportFiles parent "
+            + parent + " of " + norm
+            + " is a file in this batch; "
+            + "nothing imported");
+        const pex = existing.get(fold(parent));
+        if (pex && !pex.dir)
           throw new Error("sa-wasm: fsImportFiles parent "
             + parent + " of " + norm + " is a file; "
             + "nothing imported");
+        batchDirFolds.add(fold(parent));
       }
       batch.push({ file: f, norm, existed: !!cur,
         curBytes: cur && !cur.dir ? cur.bytes : null });
@@ -7662,40 +7788,9 @@ function saDefaultHost(ctx) {
     // visible).  Retry converges with {resume:true}:
     // already-imported identical targets are skipped
     // (reported in skipped), differing ones refuse.
-    // Cluster 47: preserved (possibly empty) dropped
-    // directories preflight like file targets -- a file
-    // sitting where a directory must go refuses the
-    // batch before anything is written.
-    const directories = [];
-    for (const d of entryDirs) {
-      const dSlash = String(d).replace(/\\/g, "/");
-      if (dSlash.startsWith("/")
-          || dSlash.split("/").includes(".."))
-        throw new Error("sa-wasm: fsImportFiles "
-          + "directory path escapes root: " + d
-          + "; nothing imported");
-      const dn0 = normPath((into ? into + "/" : "")
-        + dSlash);
-      if (!dn0) continue;
-      const dn = dn0.normalize("NFC");
-      const dcur = vfsGet(dn);
-      if (dcur && !dcur.dir)
-        throw new Error("sa-wasm: fsImportFiles "
-          + "directory " + dn + " is a file; "
-          + "nothing imported");
-      const dparts = dn.split("/");
-      for (let i = 1; i < dparts.length; i++) {
-        const parent = dparts.slice(0, i).join("/");
-        const pcur = vfsGet(parent);
-        if (pcur && !pcur.dir)
-          throw new Error("sa-wasm: fsImportFiles "
-            + "parent " + parent + " of directory "
-            + dn + " is a file; nothing imported");
-      }
-      if (!directories.includes(dn))
-        directories.push(dn);
-    }
-    directories.sort();
+    // Cluster 47/49: preserved directories were
+    // canonicalized and preflighted before the batch
+    // loop above (directories, sorted).
     const imported = [];
     const overwritten = [];
     const skipped = [];
@@ -7827,31 +7922,32 @@ function saDefaultHost(ctx) {
       out.blob = new Blob([bytes.slice()], { type });
     return out;
   };
-  ctx.fsDownloadFile = (path, options = {}) => {
-    const exp = ctx.fsExportFile(path, options);
+  const downloadBlob = (blob, name, options,
+      face, bytesFace) => {
     const doc = options.document
       || (typeof document !== "undefined"
         ? document : null);
     const urlApi = options.URL
       || (typeof URL !== "undefined" ? URL : null);
     if (!doc || !doc.createElement || !urlApi
-        || !urlApi.createObjectURL || !exp.blob)
-      throw new Error("sa-wasm: fsDownloadFile needs a "
+        || !urlApi.createObjectURL || !blob)
+      throw new Error("sa-wasm: " + face + " needs a "
         + "browser document + URL.createObjectURL "
-        + "(use fsExportFile for bytes/Blob elsewhere)");
+        + "(use " + bytesFace
+        + " for bytes/Blob elsewhere)");
     // Cluster 46 (lion 99121 #6): the download name is a
     // bare filename -- path separators and shell/hostile
     // characters are stripped, never passed through;
     // the object URL is revoked on a delay (immediate
     // revoke can cancel the download in some browsers),
     // and the anchor is removed even if click throws.
-    const rawName = String(exp.name).replace(/\\/g, "/");
+    const rawName = String(name).replace(/\\/g, "/");
     let dlName = rawName.split("/").pop()
       .replace(/[\u0000-\u001f\u007f\/:*?"<>|]/g, "_")
       .trim();
     if (!dlName || dlName === "." || dlName === "..")
       dlName = "download";
-    const url = urlApi.createObjectURL(exp.blob);
+    const url = urlApi.createObjectURL(blob);
     let anchor = null;
     try {
       anchor = doc.createElement("a");
@@ -7876,6 +7972,12 @@ function saDefaultHost(ctx) {
         } else urlApi.revokeObjectURL(url);
       }
     }
+    return dlName;
+  };
+  ctx.fsDownloadFile = (path, options = {}) => {
+    const exp = ctx.fsExportFile(path, options);
+    const dlName = downloadBlob(exp.blob, exp.name,
+      options, "fsDownloadFile", "fsExportFile");
     return { path: exp.path, name: dlName,
       size: exp.size };
   };
@@ -7940,6 +8042,474 @@ function saDefaultHost(ctx) {
           target.removeEventListener("drop", onDrop);
         }
       } };
+  };
+  // ZIP export/import (cluster 49): whole-directory
+  // carry in/out for the web face -- download a folder
+  // as one .zip, import a .zip back through the same
+  // fsImportFiles whole-batch preflight (caps, folded
+  // duplicates, existing/external conflicts, resume).
+  // Export writes stored (uncompressed) entries with
+  // CRC-32 and UTF-8 names; import reads stored and
+  // deflate entries (DecompressionStream deflate-raw),
+  // verifies size + CRC of every entry BEFORE anything
+  // is imported, and refuses zip-slip (absolute / ".."
+  // / drive-letter), symlink and other non-regular
+  // entries, encrypted and multi-disk archives, and
+  // zip64 (loud, not truncated).  No per-file mtime is
+  // stored in the FS, so entries carry a fixed DOS
+  // date (1980-01-01) unless {date} is given; export
+  // does not invent timestamps.  Import peak memory is
+  // the archive plus the capped uncompressed total
+  // (whole-archive verify before write is the trade).
+  const zipKit = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++)
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+    const crc32 = (bytes) => {
+      let c = 0xffffffff;
+      for (let i = 0; i < bytes.length; i++)
+        c = table[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const dosDateTime = (date) => {
+      if (!date) return { time: 0, date: 0x21 };
+      const d = date instanceof Date ? date
+        : new Date(date);
+      if (isNaN(d.getTime()) || d.getFullYear() < 1980)
+        throw new Error("sa-wasm: fsExportZip date "
+          + "must be a valid date >= 1980");
+      return {
+        time: (d.getHours() << 11)
+          | (d.getMinutes() << 5)
+          | (d.getSeconds() >> 1),
+        date: ((d.getFullYear() - 1980) << 9)
+          | ((d.getMonth() + 1) << 5) | d.getDate() };
+    };
+    const writeZip = (entries, date) => {
+      // entries: [{name, dir, bytes}]
+      const enc = new TextEncoder();
+      const dt = dosDateTime(date);
+      const chunks = [];
+      const central = [];
+      let offset = 0;
+      for (const e of entries) {
+        const nameBytes = enc.encode(e.name);
+        const crc = e.dir ? 0 : crc32(e.bytes);
+        const size = e.dir ? 0 : e.bytes.length;
+        const local = new DataView(new ArrayBuffer(30));
+        local.setUint32(0, 0x04034b50, true);
+        local.setUint16(4, 20, true);
+        local.setUint16(6, 0x0800, true);
+        local.setUint16(8, 0, true);
+        local.setUint16(10, dt.time, true);
+        local.setUint16(12, dt.date, true);
+        local.setUint32(14, crc, true);
+        local.setUint32(18, size, true);
+        local.setUint32(22, size, true);
+        local.setUint16(26, nameBytes.length, true);
+        local.setUint16(28, 0, true);
+        chunks.push(new Uint8Array(local.buffer),
+          nameBytes);
+        if (!e.dir && size) chunks.push(e.bytes);
+        const cen = new DataView(new ArrayBuffer(46));
+        cen.setUint32(0, 0x02014b50, true);
+        cen.setUint16(4, 0x0314, true);
+        cen.setUint16(6, 20, true);
+        cen.setUint16(8, 0x0800, true);
+        cen.setUint16(10, 0, true);
+        cen.setUint16(12, dt.time, true);
+        cen.setUint16(14, dt.date, true);
+        cen.setUint32(16, crc, true);
+        cen.setUint32(20, size, true);
+        cen.setUint32(24, size, true);
+        cen.setUint16(28, nameBytes.length, true);
+        cen.setUint32(38,
+          ((e.dir ? 0o40775 : 0o100644) << 16)
+          | (e.dir ? 0x10 : 0), true);
+        cen.setUint32(42, offset, true);
+        central.push(new Uint8Array(cen.buffer),
+          nameBytes);
+        offset += 30 + nameBytes.length + size;
+      }
+      let centralSize = 0;
+      for (const c of central) centralSize += c.length;
+      const end = new DataView(new ArrayBuffer(22));
+      end.setUint32(0, 0x06054b50, true);
+      end.setUint16(8, entries.length, true);
+      end.setUint16(10, entries.length, true);
+      end.setUint32(12, centralSize, true);
+      end.setUint32(16, offset, true);
+      const out = new Uint8Array(
+        offset + centralSize + 22);
+      let at = 0;
+      for (const c of chunks.concat(central)) {
+        out.set(c, at); at += c.length;
+      }
+      out.set(new Uint8Array(end.buffer), at);
+      return out;
+    };
+    const parseZip = (bytes) => {
+      const bad = (msg) => {
+        throw new Error("sa-wasm: fsImportZip " + msg
+          + "; nothing imported");
+      };
+      if (bytes.length < 22) bad("archive too small");
+      const view = new DataView(bytes.buffer,
+        bytes.byteOffset, bytes.byteLength);
+      let eocd = -1;
+      const scanFrom = Math.max(0,
+        bytes.length - 22 - 65536);
+      for (let i = bytes.length - 22; i >= scanFrom;
+           i--) {
+        if (view.getUint32(i, true) === 0x06054b50
+            && i + 22 + view.getUint16(i + 20, true)
+               === bytes.length) { eocd = i; break; }
+      }
+      if (eocd < 0)
+        bad("no end-of-central-directory record "
+          + "(not a zip, or trailing garbage)");
+      if (view.getUint16(eocd + 4, true) !== 0
+          || view.getUint16(eocd + 6, true) !== 0)
+        bad("multi-disk archives are not supported");
+      const count = view.getUint16(eocd + 10, true);
+      const centralSize = view.getUint32(eocd + 12,
+        true);
+      const centralOff = view.getUint32(eocd + 16,
+        true);
+      if (count === 0xffff
+          || centralSize === 0xffffffff
+          || centralOff === 0xffffffff)
+        bad("zip64 archives are not supported");
+      if (centralOff + centralSize !== eocd)
+        bad("central directory does not end at the "
+          + "end record (corrupt archive)");
+      const dec = new TextDecoder("utf-8");
+      const entries = [];
+      let at = centralOff;
+      for (let n = 0; n < count; n++) {
+        if (at + 46 > eocd
+            || view.getUint32(at, true) !== 0x02014b50)
+          bad("corrupt central directory at entry "
+            + n);
+        const flags = view.getUint16(at + 8, true);
+        const method = view.getUint16(at + 10, true);
+        const crc = view.getUint32(at + 16, true);
+        const compSize = view.getUint32(at + 20, true);
+        const size = view.getUint32(at + 24, true);
+        const nameLen = view.getUint16(at + 28, true);
+        const extraLen = view.getUint16(at + 30, true);
+        const commentLen = view.getUint16(at + 32,
+          true);
+        const extAttrs = view.getUint32(at + 38, true);
+        const localOff = view.getUint32(at + 42, true);
+        if (compSize === 0xffffffff
+            || size === 0xffffffff
+            || localOff === 0xffffffff)
+          bad("zip64 archives are not supported");
+        if (flags & 1)
+          bad("encrypted entries are not supported");
+        if (method !== 0 && method !== 8)
+          bad("compression method " + method
+            + " is not supported (stored/deflate only)");
+        const nameBytes = bytes.subarray(at + 46,
+          at + 46 + nameLen);
+        if (nameBytes.length !== nameLen)
+          bad("truncated entry name");
+        const name = dec.decode(nameBytes);
+        const unixMode = extAttrs >>> 16;
+        const fileType = unixMode & 0o170000;
+        const isDir = name.endsWith("/");
+        if (fileType === 0o120000)
+          bad("symlink entry " + name
+            + " refused (zip-slip)");
+        if (fileType !== 0 && fileType !== 0o100000
+            && fileType !== 0o040000)
+          bad("non-regular entry " + name
+            + " (unix type " + fileType.toString(8)
+            + ") refused");
+        if (localOff + 30 > centralOff
+            || view.getUint32(localOff, true)
+               !== 0x04034b50)
+          bad("corrupt local header for " + name);
+        const lNameLen = view.getUint16(localOff + 26,
+          true);
+        const lExtraLen = view.getUint16(localOff + 28,
+          true);
+        const dataOff = localOff + 30 + lNameLen
+          + lExtraLen;
+        if (dataOff + compSize > centralOff)
+          bad("entry data overruns the archive at "
+            + name);
+        entries.push({ name, dir: isDir, method, crc,
+          size, compSize,
+          comp: bytes.subarray(dataOff,
+            dataOff + compSize) });
+        at += 46 + nameLen + extraLen + commentLen;
+      }
+      if (at !== eocd)
+        bad("central directory size mismatch "
+          + "(corrupt archive)");
+      return entries;
+    };
+    const inflateEntry = async (e) => {
+      if (e.method === 0) return e.comp.slice();
+      if (typeof DecompressionStream === "undefined")
+        throw new Error("sa-wasm: fsImportZip deflate "
+          + "entry " + e.name + " needs "
+          + "DecompressionStream (unavailable here); "
+          + "nothing imported");
+      const stream = new Blob([e.comp]).stream()
+        .pipeThrough(
+          new DecompressionStream("deflate-raw"));
+      return new Uint8Array(
+        await new Response(stream).arrayBuffer());
+    };
+    return { crc32, writeZip, parseZip, inflateEntry };
+  })();
+  ctx.fsExportZip = (path = "", options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsExportZip() needs "
+        + "web mode (browser localStorage or "
+        + "{webHost:true})");
+    const capOf = (name, dflt) => {
+      const v = options[name] ?? dflt;
+      if (!(v === Infinity
+          || (Number.isInteger(v) && v >= 0)))
+        throw new Error("sa-wasm: fsExportZip " + name
+          + " must be a non-negative integer, got " + v);
+      return v;
+    };
+    const maxFiles = capOf("maxFiles", 1000);
+    const maxTotalBytes = capOf("maxTotalBytes",
+      67108864);
+    const root0 = normPath(path ?? "");
+    if (root0 === null)
+      throw new Error("sa-wasm: fsExportZip path "
+        + "escapes root: " + path);
+    const root = root0.normalize("NFC");
+    const rootEntry = root === "" ? { dir: true }
+      : vfsGet(root);
+    if (!rootEntry)
+      throw new Error("sa-wasm: fsExportZip no such "
+        + "path: " + root);
+    // Enumerate simulated + overlay (overlay wins,
+    // tombstones hide), same view as vfsList.
+    const live = new Map();
+    if (storage) {
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (!k || !k.startsWith(fsPrefix)) continue;
+        const p = k.slice(fsPrefix.length);
+        if (authOverlay.has(p)) continue;
+        const v = String(storage.getItem(k) || "");
+        live.set(p, v.startsWith("d:"));
+      }
+    }
+    for (const [p, ov] of authOverlay) {
+      if (ov.deleted) { live.delete(p); continue; }
+      live.set(p, ov.dir);
+    }
+    const inScope = (p) => root === "" || p === root
+      || p.startsWith(root + "/");
+    const includeRoot = options.includeRoot !== false
+      && root !== "";
+    const entryName = (p) => {
+      if (!rootEntry.dir) return p.split("/").pop();
+      if (includeRoot) {
+        const parent = root.includes("/")
+          ? root.slice(0, root.lastIndexOf("/") + 1)
+          : "";
+        return p.slice(parent.length);
+      }
+      return p === root ? "" : p.slice(root.length + 1);
+    };
+    const dirs = new Set();
+    const files = [];
+    let totalBytes = 0;
+    const noteDirs = (name) => {
+      const parts = name.split("/");
+      for (let i = 1; i < parts.length; i++)
+        dirs.add(parts.slice(0, i).join("/"));
+    };
+    if (!rootEntry.dir) {
+      const got = vfsGet(root);
+      files.push({ name: entryName(root),
+        bytes: got.bytes });
+      totalBytes = got.bytes.length;
+    } else {
+      for (const [p, isDir] of live) {
+        if (!inScope(p)) continue;
+        const name = entryName(p);
+        if (!name) continue;
+        if (isDir) { dirs.add(name); noteDirs(name); }
+        else {
+          const got = vfsGet(p);
+          if (!got || got.dir) continue;
+          files.push({ name, bytes: got.bytes });
+          totalBytes += got.bytes.length;
+          noteDirs(name);
+        }
+      }
+      if (includeRoot) dirs.add(entryName(root));
+    }
+    if (files.length > maxFiles)
+      throw new Error("sa-wasm: fsExportZip "
+        + files.length + " files over maxFiles "
+        + maxFiles);
+    if (totalBytes > maxTotalBytes)
+      throw new Error("sa-wasm: fsExportZip "
+        + totalBytes + " bytes over maxTotalBytes "
+        + maxTotalBytes);
+    if (files.length + dirs.size > 65535
+        || totalBytes > 0xffffffff)
+      throw new Error("sa-wasm: fsExportZip archive "
+        + "needs zip64 (over 65535 entries or 4GiB); "
+        + "not supported");
+    const entries = [];
+    for (const d of Array.from(dirs).sort())
+      entries.push({ name: d + "/", dir: true });
+    files.sort((a, b) => a.name < b.name ? -1 : 1);
+    for (const f of files) {
+      if (/[\\\u0000-\u001f\u007f]/.test(f.name))
+        throw new Error("sa-wasm: fsExportZip name "
+          + f.name + " contains backslash/control "
+          + "characters; rename before zipping");
+      entries.push({ name: f.name, dir: false,
+        bytes: f.bytes });
+    }
+    for (const d of dirs)
+      if (/[\\\u0000-\u001f\u007f]/.test(d))
+        throw new Error("sa-wasm: fsExportZip name "
+          + d + " contains backslash/control "
+          + "characters; rename before zipping");
+    const bytes = zipKit.writeZip(entries,
+      options.date);
+    const name = options.name
+      || (root ? root.split("/").pop() + ".zip"
+               : "sa-fs.zip");
+    const out = { path: root, name,
+      type: "application/zip", size: bytes.length,
+      bytes, files: files.map((f) => f.name),
+      directories: Array.from(dirs).sort(),
+      totalBytes };
+    if (typeof Blob !== "undefined")
+      out.blob = new Blob([bytes.slice()],
+        { type: "application/zip" });
+    return out;
+  };
+  ctx.fsDownloadZip = (path = "", options = {}) => {
+    const exp = ctx.fsExportZip(path, options);
+    const dlName = downloadBlob(exp.blob, exp.name,
+      options, "fsDownloadZip", "fsExportZip");
+    return { path: exp.path, name: dlName,
+      size: exp.size, files: exp.files.length };
+  };
+  ctx.fsImportZip = async (input, options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsImportZip() needs "
+        + "web mode (browser localStorage or "
+        + "{webHost:true})");
+    let bytes;
+    if (input instanceof Uint8Array) bytes = input;
+    else if (input instanceof ArrayBuffer)
+      bytes = new Uint8Array(input);
+    else if (input && typeof input.arrayBuffer
+        === "function")
+      bytes = new Uint8Array(await input.arrayBuffer());
+    else if (input && input.bytes instanceof Uint8Array)
+      bytes = input.bytes;
+    else
+      throw new Error("sa-wasm: fsImportZip needs a "
+        + "File/Blob, ArrayBuffer, Uint8Array, or "
+        + "{bytes}");
+    const entries = zipKit.parseZip(bytes);
+    const maxFiles = options.maxFiles ?? 1000;
+    const maxFileBytes = options.maxFileBytes
+      ?? 33554432;
+    const maxTotalBytes = options.maxTotalBytes
+      ?? 67108864;
+    // Caps on central-directory sizes before any
+    // decompression; fsImportFiles rechecks actuals.
+    let declared = 0;
+    let fileCount = 0;
+    for (const e of entries) {
+      const slash = e.name.replace(/\\/g, "/");
+      if (slash.startsWith("/")
+          || slash.split("/").includes("..")
+          || /^[a-zA-Z]:/.test(slash))
+        throw new Error("sa-wasm: fsImportZip entry "
+          + e.name + " escapes the root (zip-slip); "
+          + "nothing imported");
+      if (e.dir) continue;
+      fileCount++;
+      if (e.size > maxFileBytes)
+        throw new Error("sa-wasm: fsImportZip entry "
+          + e.name + " is " + e.size
+          + " bytes, over maxFileBytes "
+          + maxFileBytes + "; nothing imported");
+      declared += e.size;
+      if (declared > maxTotalBytes)
+        throw new Error("sa-wasm: fsImportZip "
+          + "uncompressed total over maxTotalBytes "
+          + maxTotalBytes + "; nothing imported");
+    }
+    if (fileCount > maxFiles)
+      throw new Error("sa-wasm: fsImportZip "
+        + fileCount + " files over maxFiles "
+        + maxFiles + "; nothing imported");
+    // Decompress + CRC-verify everything before the
+    // import preflight, so a corrupt entry refuses
+    // the whole archive with nothing imported.
+    const fakeEntries = [];
+    for (const e of entries) {
+      const slash = e.name.replace(/\\/g, "/");
+      if (e.dir) {
+        const dirName = slash.replace(/\/+$/, "");
+        if (!dirName) continue;
+        fakeEntries.push({ isFile: false,
+          isDirectory: true,
+          name: dirName.split("/").pop(),
+          fullPath: "/" + dirName,
+          createReader: () => ({
+            readEntries: (ok) => ok([]) }) });
+        continue;
+      }
+      let data;
+      try { data = await zipKit.inflateEntry(e); }
+      catch (err) {
+        if (String(err && err.message)
+            .includes("DecompressionStream")) throw err;
+        throw new Error("sa-wasm: fsImportZip entry "
+          + e.name + " failed to decompress: "
+          + (err && err.message ? err.message : err)
+          + "; nothing imported");
+      }
+      if (data.length !== e.size)
+        throw new Error("sa-wasm: fsImportZip entry "
+          + e.name + " decompressed to "
+          + data.length + " bytes, central directory "
+          + "says " + e.size + "; nothing imported");
+      if (zipKit.crc32(data) !== e.crc)
+        throw new Error("sa-wasm: fsImportZip entry "
+          + e.name + " CRC-32 mismatch (corrupt "
+          + "archive); nothing imported");
+      fakeEntries.push({ isFile: true,
+        isDirectory: false,
+        name: slash.split("/").pop(),
+        fullPath: "/" + slash,
+        file: (ok) => ok({
+          name: slash.split("/").pop(),
+          size: data.length,
+          arrayBuffer: async () =>
+            data.slice().buffer }) });
+    }
+    const res = await ctx.fsImportFiles(fakeEntries,
+      options);
+    return { ...res, zipEntries: entries.length };
   };
   // authorized fs (cluster 26, hardened cluster 27):
   // real-use face.  Testing and the default face are the
@@ -11757,6 +12327,9 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsExportFile(path, options) { if (!ctx.fsExportFile) throw new Error("sa-wasm: fsExportFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExportFile(path, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
     fsInstallDropImport(target, options) { if (!ctx.fsInstallDropImport) throw new Error("sa-wasm: fsInstallDropImport needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsInstallDropImport(target, options); },
+    fsExportZip(path, options) { if (!ctx.fsExportZip) throw new Error("sa-wasm: fsExportZip needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExportZip(path, options); },
+    fsDownloadZip(path, options) { if (!ctx.fsDownloadZip) throw new Error("sa-wasm: fsDownloadZip needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadZip(path, options); },
+    fsImportZip(input, options) { if (!ctx.fsImportZip) throw new Error("sa-wasm: fsImportZip needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsImportZip(input, options); },
     websocketSent() { return ctx.websocketSent || []; },
     exitCode() { return ctx.exitCode ?? null; },
     memoryPages() {

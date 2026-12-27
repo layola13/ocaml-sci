@@ -3661,7 +3661,7 @@ L_NO:
        lazy chunk takes the picker/IDB/flush segments out of
        the main glue (stub + dynamic import only) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 30000
+     && String.length e2e_glue < 32000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -5810,7 +5810,196 @@ L_ENTRY:
      ^ "+r.directories.join('|')+','"
      ^ "+err.includes('duplicate target')+','"
      ^ "+('in2/dup/x.txt' in wf))")
-    "in/proj/a.txt|in/proj/b.txt,proj,in/proj|in/proj/empty,true,false";
+    "in/proj/a.txt|in/proj/b.txt,in/proj,in/proj|in/proj/empty,true,false";
+  (* Cluster 49 (lion 99311 B/C/D): folded directory
+     spellings canonicalize (existing wins, else
+     first-seen) so proj/Proj truly merge; batch-internal
+     file-vs-directory and parent-is-batch-file refuse
+     whole-batch; empty/non-file items fall back to
+     dt.files; depth cap covers fallback paths. *)
+  check_glue "imp49 folded dirs canonical merge"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp49a'});"
+     ^ "const r=await api.fsImportFiles(["
+     ^ "mkEntryDir('proj',[mkEntryFile('proj/a.txt','alpha')]),"
+     ^ "mkEntryDir('Proj',[mkEntryFile('Proj/b.txt','beta'),"
+     ^ "mkEntryDir('Proj/empty',[])])],{into:'in'});"
+     ^ "await api.fsImportFiles([mkEntryDir('Data',"
+     ^ "[mkEntryFile('Data/x.txt','x')])],{into:'in'});"
+     ^ "const r2=await api.fsImportFiles([mkEntryDir('data',"
+     ^ "[mkEntryFile('data/y.txt','y')])],{into:'in'});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(r.imported.join('|')+','"
+     ^ "+r.directories.join('|')+','"
+     ^ "+r.mergedDirectories.join('|')+','"
+     ^ "+r2.imported.join('|')+','"
+     ^ "+('in/Proj/b.txt' in wf)+','"
+     ^ "+('in/data/y.txt' in wf))")
+    "in/proj/a.txt|in/proj/b.txt,in/proj|in/proj/empty,in/proj,in/Data/y.txt,false,false";
+  check_glue "imp49 batch file-vs-dir refuses empty items"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'imp49b'});"
+     ^ "const errs=[];"
+     ^ "const attempt=async(f,o)=>{try{await api"
+     ^ ".fsImportFiles(f,o);errs.push('no')}"
+     ^ "catch(e){errs.push(e.message)}};"
+     ^ "await attempt([mkEntryFile('proj','f'),"
+     ^ "mkEntryDir('proj',[mkEntryFile('proj/x.txt','x')])],"
+     ^ "{into:'a'});"
+     ^ "await attempt([mkUp('a','1'),"
+     ^ "mkUp('b.txt','2','a/b.txt')],{into:'b'});"
+     ^ "await attempt([mkUp('c.txt','3','x/y/c.txt')],"
+     ^ "{into:'c',maxDepth:2});"
+     ^ "await attempt({types:['Files'],files:[],items:["
+     ^ "{kind:'file',webkitGetAsEntry:()=>null,"
+     ^ "getAsFile:()=>mkUp('deep.txt','d','x/y/deep.txt')}]},"
+     ^ "{into:'d',maxDepth:2});"
+     ^ "const r1=await api.fsImportFiles({types:['Files'],"
+     ^ "items:[],files:[mkUp('loose.txt','loose')]},"
+     ^ "{into:'e'});"
+     ^ "const r2=await api.fsImportFiles({types:['Files'],"
+     ^ "items:[{kind:'string',getAsString:()=>{}}],"
+     ^ "files:[mkUp('loose2.txt','loose2')]},"
+     ^ "{into:'e'});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(errs.map(e=>e.includes('directory in this batch')"
+     ^ "||e.includes('file in this batch')"
+     ^ "||e.includes('maxDepth')).join('|')+','"
+     ^ "+r1.imported.join('|')+','+r2.imported.join('|')+','"
+     ^ "+Object.keys(wf).filter(k=>k.startsWith('a/')"
+     ^ "||k.startsWith('b/')||k.startsWith('c/')"
+     ^ "||k.startsWith('d/')).length)")
+    "true|true|true|true,e/loose.txt,e/loose2.txt,0";
+  (* Cluster 49: ZIP whole-directory export/import.
+     Stored write with CRC + UTF-8 names; stored/deflate
+     read, size+CRC verified before import, zip-slip /
+     symlink / corrupt refuse whole-archive; import
+     reuses fsImportFiles preflight. *)
+  let zip49_js = {|
+const crc49=(bytes)=>{let c=0xffffffff;
+ for(let i=0;i<bytes.length;i++){c^=bytes[i];
+  for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;}
+ return (c^0xffffffff)>>>0;};
+const mkZip49=async(list)=>{
+ const enc=new TextEncoder();const chunks=[];
+ const central=[];let offset=0;
+ for(const e of list){
+  const name=enc.encode(e.name);
+  const raw=typeof e.data==='string'
+    ?enc.encode(e.data):(e.data||new Uint8Array(0));
+  let comp=raw;const method=e.method||0;
+  if(method===8){const st=new Blob([raw]).stream()
+    .pipeThrough(new CompressionStream('deflate-raw'));
+   comp=new Uint8Array(await new Response(st)
+    .arrayBuffer());}
+  const crc=e.crc!==undefined?e.crc:crc49(raw);
+  const local=new DataView(new ArrayBuffer(30));
+  local.setUint32(0,0x04034b50,true);
+  local.setUint16(4,20,true);
+  local.setUint16(6,0x0800,true);
+  local.setUint16(8,method,true);
+  local.setUint32(14,crc,true);
+  local.setUint32(18,comp.length,true);
+  local.setUint32(22,raw.length,true);
+  local.setUint16(26,name.length,true);
+  chunks.push(new Uint8Array(local.buffer),name,comp);
+  const cen=new DataView(new ArrayBuffer(46));
+  cen.setUint32(0,0x02014b50,true);
+  cen.setUint16(4,0x0314,true);
+  cen.setUint16(6,20,true);
+  cen.setUint16(8,0x0800,true);
+  cen.setUint16(10,method,true);
+  cen.setUint32(16,crc,true);
+  cen.setUint32(20,comp.length,true);
+  cen.setUint32(24,raw.length,true);
+  cen.setUint16(28,name.length,true);
+  cen.setUint32(38,((e.mode||0o100644)<<16),true);
+  cen.setUint32(42,offset,true);
+  central.push(new Uint8Array(cen.buffer),name);
+  offset+=30+name.length+comp.length;}
+ let cs=0;for(const c of central)cs+=c.length;
+ const end=new DataView(new ArrayBuffer(22));
+ end.setUint32(0,0x06054b50,true);
+ end.setUint16(8,list.length,true);
+ end.setUint16(10,list.length,true);
+ end.setUint32(12,cs,true);
+ end.setUint32(16,offset,true);
+ const out=new Uint8Array(offset+cs+22);let at=0;
+ for(const c of chunks.concat(central)){
+  out.set(c,at);at+=c.length;}
+ out.set(new Uint8Array(end.buffer),at);
+ return out;};
+|} in
+  check_glue "zip49 export import roundtrip download"
+    xt44_src
+    (shim_js ^ imp45_js ^ entry47_js ^ zip49_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip49a'});"
+     ^ "await api.fsImportFiles([mkEntryDir('proj',["
+     ^ "mkEntryFile('proj/a.txt','alpha'),"
+     ^ "mkEntryDir('proj/sub',"
+     ^ "[mkEntryFile('proj/sub/b.txt','beta')]),"
+     ^ "mkEntryDir('proj/empty',[])])],{into:'in'});"
+     ^ "const z=await api.fsExportZip('in/proj');"
+     ^ "const z2=await api.fsExportZip('in/proj',"
+     ^ "{includeRoot:false});"
+     ^ "const r=await api.fsImportZip(z.bytes,"
+     ^ "{into:'restored'});"
+     ^ "let dlName='';let clicked='';"
+     ^ "const dl=await api.fsDownloadZip('in/proj',{"
+     ^ "document:{createElement:()=>({click(){"
+     ^ "clicked=this.download},remove(){}}),"
+     ^ "body:{appendChild(){}}},"
+     ^ "URL:{createObjectURL:()=>'blob:x',"
+     ^ "revokeObjectURL(){}},"
+     ^ "setTimeout:(cb)=>({})});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(z.name+','+z.type+','"
+     ^ "+z.files.join('|')+','"
+     ^ "+z.directories.join('|')+','+z.totalBytes+','"
+     ^ "+z2.files.join('|')+','"
+     ^ "+r.imported.join('|')+','+r.zipEntries+','"
+     ^ "+new TextDecoder().decode("
+     ^ "wf['restored/proj/sub/b.txt'])+','"
+     ^ "+dl.name+','+clicked+','+dl.files)")
+    "proj.zip,application/zip,proj/a.txt|proj/sub/b.txt,proj|proj/empty|proj/sub,9,a.txt|sub/b.txt,restored/proj/a.txt|restored/proj/sub/b.txt,5,beta,proj.zip,proj.zip,2";
+  check_glue "zip49 deflate slip symlink corrupt refuse"
+    xt44_src
+    (shim_js ^ imp45_js ^ zip49_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip49b'});"
+     ^ "const def=await mkZip49([{name:'d.txt',"
+     ^ "data:'hello deflate hello deflate',method:8},"
+     ^ "{name:'s.txt',data:'stored'}]);"
+     ^ "const r=await api.fsImportZip(def,{into:'z'});"
+     ^ "const errs=[];"
+     ^ "const attempt=async(z,o)=>{try{await api"
+     ^ ".fsImportZip(z,o);errs.push('no')}"
+     ^ "catch(e){errs.push(e.message)}};"
+     ^ "await attempt(await mkZip49([{name:'../evil.txt',"
+     ^ "data:'x'}]),{into:'z2'});"
+     ^ "await attempt(await mkZip49([{name:'/abs.txt',"
+     ^ "data:'x'}]),{into:'z2'});"
+     ^ "await attempt(await mkZip49([{name:'link',"
+     ^ "data:'target',mode:0o120777}]),{into:'z2'});"
+     ^ "await attempt(await mkZip49([{name:'bad.txt',"
+     ^ "data:'data',crc:12345}]),{into:'z2'});"
+     ^ "await attempt(new Uint8Array([1,2,3]),{});"
+     ^ "await attempt(def,{into:'z3',maxTotalBytes:4});"
+     ^ "const wf=api.webFsFiles();"
+     ^ "console.log(r.imported.join('|')+','"
+     ^ "+new TextDecoder().decode(wf['z/d.txt'])+','"
+     ^ "+errs.map(e=>e.includes('zip-slip')"
+     ^ "||e.includes('symlink')||e.includes('CRC-32')"
+     ^ "||e.includes('too small')"
+     ^ "||e.includes('maxTotalBytes')).join('|')+','"
+     ^ "+Object.keys(wf).filter(k=>k.startsWith('z2/')"
+     ^ "||k.startsWith('z3/')).length)")
+    "z/d.txt|z/s.txt,hello deflate hello deflate,true|true|true|true|true|true,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
