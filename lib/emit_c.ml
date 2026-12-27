@@ -7929,12 +7929,17 @@ let js_decl : family_decl =
    term/compress/js declarations; the pieces
    and their span registration are
    segment105's, unchanged.  Shadow first
-   ([fs_cut] false at the emit sites):
-   alignment/ref-group counters count the
-   families, verdict/refs stay
-   classifier-derived and span still counts
-   piece-group until the dual is all-zero.
-   These were the last standalone piece groups,
+   ([fs_cut] false), cut after the dual came
+   back all-zero (corpus aligned 65310 ->
+   65348, name/verdict/straddle/declared-
+   missing/overlap and ref group/closure-
+   missing/decl counters all zero,
+   ref_fallback 0, ref_closure_extra_entry
+   unchanged 1031, bytes identical): trio
+   entries now read verdict and reference list
+   from the declarations under the
+   segment83/84 guards, span counts as family
+   span.  These were the last standalone piece groups,
    so the [emit_pieces] registrar is removed
    again (segment93/100/102 precedent); the
    piece-group analysis surface stays for the
@@ -14671,7 +14676,7 @@ static SA_UNUSED int32_t sa_cx_rsa_pkcs1_sign(
     List.exists (fun s -> List.mem s.fname bcrypt_externs) externs
   in
   if bcrypt_present then
-    emit_family_pieces ~cut:false bcrypt_decl
+    emit_family_pieces bcrypt_decl
     [ {|/* B-class bcrypt core helpers (muse 60335, order 6): the two
    sa_bcrypt_* names mirrored from lib/bcrypt.ml via
    lib/interp.ml byte for byte (EksBlowfish over the pi-digit
@@ -15150,7 +15155,7 @@ static SA_UNUSED int32_t sa_cx_bcrypt_verify(void *pw, int64_t pw_len,
     List.exists (fun s -> List.mem s.fname unicode_externs) externs
   in
   if unicode_present then
-    emit_family_pieces ~cut:false unicode_decl
+    emit_family_pieces unicode_decl
     [ {|/* B-class unicode_normalize core helpers (muse 60335, order 7):
    sa_unicode_normalize mirrored from lib/interp.ml over the
    Unicode 15.0 tables in lib/unicode_data.ml (decomposition
@@ -21931,7 +21936,7 @@ static SA_UNUSED int32_t sa_cx_rx_free_split(uint64_t h) {
     List.exists (fun s -> List.mem s.fname aes_externs) externs
   in
   if aes_present then
-    emit_family_pieces ~cut:false aes_decl
+    emit_family_pieces aes_decl
     [ {|/* B-class AES-GCM core helpers (muse 60335, order 2):
    sa_aes_gcm_encrypt/decrypt mirrored from lib/interp.ml
    (AES-128/256, 12-byte nonce, out = ct||tag16, out_len written
