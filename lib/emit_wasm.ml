@@ -6630,7 +6630,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReaddir"; "fsMkdir"; "fsCopyFile"; "fsRename";
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
-        "fsCp";
+        "fsCp"; "fsGlob"; "fsDu";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6709,6 +6709,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsAccess" line
                 || starts "    fsUtimes" line
                 || starts "    fsCp" line
+                || starts "    fsGlob" line
+                || starts "    fsDu" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -9200,6 +9202,257 @@ function saDefaultHost(ctx) {
       throw err;
     }
     return { path: d, from: s, copied };
+  };
+  // Glob/du faces (cluster 62): the JS surface could
+  // list one directory (fsReaddir) but a web file
+  // manager still had no pattern search across the
+  // tree and no subtree size accounting for quota
+  // display.  Same simulated + overlay layers;
+  // implicit dirs are candidates, symlinks match as
+  // links (never followed into), hardlink inodes
+  // count once in fsDu.
+  const fsGlobExpand = (pat) => {
+    const open = pat.indexOf("{");
+    if (open < 0) return [pat];
+    let depth = 0, close = -1;
+    for (let i = open; i < pat.length; i++) {
+      if (pat[i] === "{") depth++;
+      else if (pat[i] === "}" && --depth === 0) {
+        close = i; break; }
+    }
+    if (close < 0)
+      throw new Error("sa-wasm: fsGlob unbalanced "
+        + "brace in pattern: " + pat);
+    const inner = pat.slice(open + 1, close);
+    const alts = [];
+    let d = 0, start = 0;
+    for (let i = 0; i <= inner.length; i++) {
+      if (i === inner.length
+          || (inner[i] === "," && d === 0)) {
+        alts.push(inner.slice(start, i));
+        start = i + 1;
+      } else if (inner[i] === "{") d++;
+      else if (inner[i] === "}") d--;
+    }
+    const out = [];
+    for (const a of alts)
+      for (const rest of fsGlobExpand(
+          pat.slice(0, open) + a
+          + pat.slice(close + 1)))
+        out.push(rest);
+    return out;
+  };
+  const fsGlobSegRe = (seg) => {
+    let re = "^";
+    for (let i = 0; i < seg.length; i++) {
+      const c = seg[i];
+      if (c === "*") re += "[^/]*";
+      else if (c === "?") re += "[^/]";
+      else if (c === "[") {
+        let j = i + 1;
+        if (seg[j] === "!" || seg[j] === "^") j++;
+        if (seg[j] === "]") j++;
+        while (j < seg.length && seg[j] !== "]") j++;
+        if (j >= seg.length) re += "\\[";
+        else {
+          let cls = seg.slice(i + 1, j);
+          if (cls.startsWith("!"))
+            cls = "^" + cls.slice(1);
+          re += "[" + cls.replace(/\\/g, "\\\\")
+            + "]";
+          i = j;
+        }
+      } else
+        re += c.replace(/[.+^${}()|\\]/g, "\\$&");
+    }
+    return new RegExp(re + "$");
+  };
+  // fsGlob(pattern, {cwd, dot, onlyFiles, onlyDirs,
+  // maxMatches}): `*`/`?`/`[...]` within a segment,
+  // `**` as a whole segment spans zero or more
+  // segments, `{a,b}` alternation.  Dot-names match
+  // only a dot-led segment or {dot:true}.  `..`
+  // segments refuse EINVAL; a leading `/` is
+  // root-relative.  Over maxMatches (default
+  // 10000) refuses loud, never truncates.
+  ctx.fsGlob = (pattern, options = {}) => {
+    if (typeof pattern !== "string" || !pattern)
+      throw new Error("sa-wasm: fsGlob pattern must "
+        + "be a non-empty string, got " + pattern);
+    const cwd = options.cwd === undefined
+      ? "" : fsNormArg("fsGlob", options.cwd, true);
+    const cap = options.maxMatches ?? 10000;
+    if (!(cap === Infinity
+        || (Number.isInteger(cap) && cap >= 0)))
+      throw new Error("sa-wasm: fsGlob maxMatches "
+        + "must be a non-negative integer, got "
+        + cap);
+    let pat = pattern.normalize("NFC");
+    if (pat.startsWith("/")) pat = pat.slice(1);
+    if (pat.startsWith("./")) pat = pat.slice(2);
+    const pats = fsGlobExpand(pat).map((q) => {
+      const segs = q.split("/").filter((x) => x);
+      if (segs.some((x) => x === ".."))
+        throw fsDirErr("EINVAL", 1,
+          "fsGlob pattern escapes root: "
+          + pattern);
+      return segs.map((x) => x === "**"
+        ? "**" : fsGlobSegRe(x));
+    });
+    const dotSeg = fsGlobExpand(pat).map((q) =>
+      q.split("/").filter((x) => x)
+        .map((x) => x.startsWith(".")));
+    const byPath = new Map();
+    for (const e of vfsList()) {
+      byPath.set(e.path, e);
+      const parts = e.path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const ip = parts.slice(0, i).join("/");
+        if (!byPath.has(ip))
+          byPath.set(ip, { path: ip, dir: true,
+            symlink: false, hardlink: false,
+            inode: null, target: null, size: 0,
+            lastModified: null, mode: null,
+            uid: null, gid: null, implicit: true });
+      }
+    }
+    const matchSegs = (res, dots, names) => {
+      if (!res.length) return !names.length;
+      if (res[0] === "**") {
+        for (let k = 0; k <= names.length; k++) {
+          if (k > 0 && options.dot !== true
+              && names[k - 1].startsWith("."))
+            break;
+          if (matchSegs(res.slice(1),
+              dots.slice(1), names.slice(k)))
+            return true;
+        }
+        return false;
+      }
+      if (!names.length) return false;
+      if (options.dot !== true
+          && names[0].startsWith(".")
+          && !dots[0])
+        return false;
+      return res[0].test(names[0])
+        && matchSegs(res.slice(1), dots.slice(1),
+          names.slice(1));
+    };
+    const prefix = cwd ? cwd + "/" : "";
+    const out = [];
+    for (const e of byPath.values()) {
+      if (prefix && !e.path.startsWith(prefix))
+        continue;
+      const rel = e.path.slice(prefix.length);
+      if (!rel) continue;
+      const names = rel.split("/");
+      let hit = false;
+      for (let i = 0; i < pats.length; i++)
+        if (matchSegs(pats[i], dotSeg[i], names)) {
+          hit = true; break; }
+      if (!hit) continue;
+      if (options.onlyFiles === true && e.dir)
+        continue;
+      if (options.onlyDirs === true && !e.dir)
+        continue;
+      out.push({ name: names[names.length - 1],
+        path: e.path, dir: !!e.dir,
+        symlink: !!e.symlink,
+        target: e.target ?? null,
+        size: e.size ?? 0,
+        lastModified: e.lastModified ?? null,
+        mode: e.mode ?? null,
+        uid: e.uid ?? null, gid: e.gid ?? null,
+        hardlink: !!e.hardlink,
+        inode: e.inode ?? null,
+        implicit: !!e.implicit });
+    }
+    out.sort((a, b) => a.path < b.path ? -1 : 1);
+    if (out.length > cap)
+      throw new Error("sa-wasm: fsGlob " + pattern
+        + " has " + out.length
+        + " matches over maxMatches " + cap
+        + "; raise the cap or narrow the pattern");
+    return out;
+  };
+  // fsDu(path = "", {maxEntries}): subtree size
+  // accounting.  File bytes count once per hardlink
+  // inode; symlink stored bytes report separately
+  // (symlinkBytes) and never follow.  A file path
+  // accounts itself; missing is ENOENT:3.
+  ctx.fsDu = (path = "", options = {}) => {
+    const norm = fsNormArg("fsDu", path, true);
+    const cap = options.maxEntries ?? 10000;
+    if (!(cap === Infinity
+        || (Number.isInteger(cap) && cap >= 0)))
+      throw new Error("sa-wasm: fsDu maxEntries "
+        + "must be a non-negative integer, got "
+        + cap);
+    const raw = norm ? vfsGetRaw(norm) : null;
+    const kids = vfsList().filter((e) => !norm
+      || e.path === norm
+      || e.path.startsWith(norm + "/"));
+    if (norm && !raw && !kids.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsDu no such path: " + norm);
+    const entries = kids.slice();
+    if (norm && raw && !entries.some(
+        (e) => e.path === norm))
+      entries.unshift({ path: norm, dir: !!raw.dir,
+        symlink: !!raw.symlink,
+        hardlink: !!raw.hardlink,
+        inode: raw.inode ?? null,
+        size: raw.dir ? 0 : raw.bytes.length });
+    const have = new Set(entries.map((e) => e.path));
+    for (const e of [...entries]) {
+      const parts = e.path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const ip = parts.slice(0, i).join("/");
+        if (norm && ip !== norm
+            && !ip.startsWith(norm + "/")) continue;
+        if (!have.has(ip)) {
+          have.add(ip);
+          entries.push({ path: ip, dir: true,
+            symlink: false, hardlink: false,
+            inode: null, size: 0 });
+        }
+      }
+    }
+    if (entries.length > cap)
+      throw new Error("sa-wasm: fsDu "
+        + (norm || ".") + " has " + entries.length
+        + " entries over maxEntries " + cap
+        + "; raise the cap or narrow the path");
+    let bytes = 0, symlinkBytes = 0, files = 0,
+      dirs = 0, symlinks = 0, hardlinks = 0;
+    const seenInode = new Set();
+    const largest = [];
+    for (const e of entries) {
+      if (e.symlink) {
+        symlinks++;
+        symlinkBytes += e.size ?? 0;
+      } else if (e.dir) dirs++;
+      else {
+        files++;
+        if (e.hardlink) {
+          hardlinks++;
+          if (e.inode !== null
+              && seenInode.has(e.inode))
+            continue;
+          if (e.inode !== null)
+            seenInode.add(e.inode);
+        }
+        bytes += e.size ?? 0;
+        largest.push({ path: e.path,
+          size: e.size ?? 0 });
+      }
+    }
+    largest.sort((a, b) => b.size - a.size
+      || (a.path < b.path ? -1 : 1));
+    return { path: norm, bytes, symlinkBytes,
+      files, dirs, symlinks, hardlinks,
+      entries: entries.length,
+      largest: largest.slice(0, 5) };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -14912,6 +15165,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsAccess(path, mode) { if (!ctx.fsAccess) throw new Error("sa-wasm: fsAccess needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAccess(path, mode); },
     fsUtimes(path, lastModified, options) { if (!ctx.fsUtimes) throw new Error("sa-wasm: fsUtimes needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsUtimes(path, lastModified, options); },
     fsCp(src, dst, options) { if (!ctx.fsCp) throw new Error("sa-wasm: fsCp needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCp(src, dst, options); },
+    fsGlob(pattern, options) { if (!ctx.fsGlob) throw new Error("sa-wasm: fsGlob needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGlob(pattern, options); },
+    fsDu(path, options) { if (!ctx.fsDu) throw new Error("sa-wasm: fsDu needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDu(path, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
