@@ -35371,6 +35371,29 @@ let store_pair =
   | Some "0" -> false
   | _ -> true
 
+(* Store-run extension patterns (js77 audit, A/B default
+   off; SA_JS_STORE_PAIR_EXT=1 enables): the store runs
+   js76 left behind -- [$S131/$S132/$S133] (offsets
+   8376/8384/8392) prefixes into [$S2;$S5;$S0], the
+   canonical prefixes of length 5/7 and canonical +
+   sequential [$S10..] runs up to 24 stores, and
+   sequential 8-store blocks [$S10..17]..[$S58..65].
+   Text sim on the js76 connect 2,996,134 B: raw
+   -42,137 / gzip9 -10,055 / brotli11 -4,047 incl.
+   definitions (names [$D]/[$D0..$D25] picked by sim;
+   [$D] occurs in connect only inside a string literal,
+   so the ext tier guards helper names with a lexical
+   whole-word scan skipping strings/comments/templates/
+   regexes instead of substring search).  Long patterns
+   amortise their definition at >=10 sites (len>=4),
+   short ones keep >=30.  Same semantics as js76:
+   ident ptr + ident/int value args only, store order
+   and partial-write-on-throw preserved in the helper. *)
+let store_pair_ext =
+  match Sys.getenv_opt "SA_JS_STORE_PAIR_EXT" with
+  | Some "1" -> true
+  | _ -> false
+
 let store_pair_body body =
   store_pair_active := false;
   if not (store_pair && rt_tbig && rt_number && rt_i64) then body
@@ -35393,14 +35416,222 @@ let store_pair_body body =
         ("$O", [ 0; 2; 5 ], [ 0; 8; 16 ]);
         ("$R", [ 0; 2 ], [ 0; 8 ]);
         ("$P", [ 6; 1 ], [ 32; 24 ]) ]
+      @ (if store_pair_ext then
+           [
+        ("$D", [ 131; 132; 133; 2; 5; 0 ],
+         [ 8376; 8384; 8392; 8; 16; 0 ]);
+        ("$D0", [ 131; 132; 2; 5; 0 ],
+         [ 8376; 8384; 8; 16; 0 ]);
+        ("$D1", [ 131; 2; 5; 0 ],
+         [ 8376; 8; 16; 0 ]);
+        ("$D2", [ 131; 132; 133 ],
+         [ 8376; 8384; 8392 ]);
+        ("$D3", [ 2; 5; 0 ],
+         [ 8; 16; 0 ]);
+        ("$D4", [ 10; 11; 12; 13; 14; 15; 16; 17 ],
+         [ 64; 72; 80; 88; 96; 104; 112; 120 ]);
+        ("$D5", [ 18; 19; 20; 21; 22; 23; 24; 25 ],
+         [ 128; 136; 144; 152; 160; 168; 176; 184 ]);
+        ("$D6", [ 26; 27; 28; 29; 30; 31; 32; 33 ],
+         [ 192; 200; 208; 216; 224; 232; 240; 248 ]);
+        ("$D7", [ 34; 35; 36; 37; 38; 39; 40; 41 ],
+         [ 256; 264; 272; 280; 288; 296; 304; 312 ]);
+        ("$D8", [ 42; 43; 44; 45; 46; 47; 48; 49 ],
+         [ 320; 328; 336; 344; 352; 360; 368; 376 ]);
+        ("$D9", [ 50; 51; 52; 53; 54; 55; 56; 57 ],
+         [ 384; 392; 400; 408; 416; 424; 432; 440 ]);
+        ("$D10", [ 58; 59; 60; 61; 62; 63; 64; 65 ],
+         [ 448; 456; 464; 472; 480; 488; 496; 504 ]);
+        ("$D11", [ 10; 11; 12; 13; 14; 15 ],
+         [ 64; 72; 80; 88; 96; 104 ]);
+        ("$D12", [ 18; 19; 20; 21; 22; 23 ],
+         [ 128; 136; 144; 152; 160; 168 ]);
+        ("$D13", [ 10; 11; 12; 13 ],
+         [ 64; 72; 80; 88 ]);
+        ("$D14", [ 10; 11 ],
+         [ 64; 72 ]);
+        ("$D15", [ 0; 2; 5; 1; 6; 4; 8; 9; 10; 11; 12; 13; 14; 15; 16; 17 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64; 72; 80; 88; 96; 104; 112; 120 ]);
+        ("$D16", [ 0; 2; 5; 1; 6 ],
+         [ 0; 8; 16; 24; 32 ]);
+        ("$D17", [ 0; 2; 5; 1; 6; 4; 8 ],
+         [ 0; 8; 16; 24; 32; 40; 48 ]);
+        ("$D18", [ 0; 2; 5; 1; 6; 4; 8; 9; 10 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64 ]);
+        ("$D19", [ 0; 2; 5; 1; 6; 4; 8; 9; 10; 11 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64; 72 ]);
+        ("$D20", [ 0; 2; 5; 1; 6; 4; 8; 9; 10; 11; 12 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64; 72; 80 ]);
+        ("$D21", [ 0; 2; 5; 1; 6; 4; 8; 9; 10; 11; 12; 13 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64; 72; 80; 88 ]);
+        ("$D22", [ 0; 2; 5; 1; 6; 4; 8; 9; 10; 11; 12; 13; 14 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64; 72; 80; 88; 96 ]);
+        ("$D23", [ 0; 2; 5; 1; 6; 4; 8; 9; 10; 11; 12; 13; 14; 15 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64; 72; 80; 88; 96; 104 ]);
+        ("$D24", [ 0; 2; 5; 1; 6; 4; 8; 9; 10; 11; 12; 13; 14; 15; 16 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64; 72; 80; 88; 96; 104; 112 ]);
+        ("$D25", [ 0; 2; 5; 1; 6; 4; 8; 9; 10; 11; 12; 13; 14; 15; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25 ],
+         [ 0; 8; 16; 24; 32; 40; 48; 56; 64; 72; 80; 88; 96; 104; 112; 120; 128; 136; 144; 152; 160; 168; 176; 184 ]) ]
+         else [])
+    in
+    (* Lexical whole-word name scan for the ext tier:
+       [$D] may occur inside string literals (connect
+       const data), which is not a use.  Skips strings,
+       comments, template literals (with [${}] nesting)
+       and regex literals ([/] in non-division position);
+       any unterminated construct counts as used. *)
+    let dollar_tokens text =
+      let m = String.length text in
+      let toks = Hashtbl.create 256 in
+      let is_id c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let i = ref 0 in
+      let prev = ref '\000' in
+      let bad = ref false in
+      let skip_string q =
+        incr i;
+        let closed = ref false in
+        while (not !closed) && !i < m do
+          let d = text.[!i] in
+          incr i;
+          if d = '\\' && !i < m then incr i
+          else if d = q then closed := true
+          else if d = '\n' && q <> '`' then bad := true
+        done;
+        if not !closed then bad := true
+      in
+      let rec scan_code depth =
+        while (not !bad) && !i < m do
+          let c = text.[!i] in
+          if depth > 0 && c = '}' then begin
+            incr i;
+            prev := c;
+            if depth = 1 then raise Exit
+          end
+          else if c = '"' || c = '\'' then begin
+            skip_string c;
+            prev := c
+          end
+          else if c = '`' then begin
+            incr i;
+            let closed = ref false in
+            while (not !closed) && (not !bad) && !i < m do
+              let d = text.[!i] in
+              if d = '\\' then i := !i + 2
+              else if d = '`' then begin
+                incr i;
+                closed := true
+              end
+              else if
+                d = '$' && !i + 1 < m && text.[!i + 1] = '{'
+              then begin
+                i := !i + 2;
+                prev := '{';
+                (try scan_code 1 with Exit -> ())
+              end
+              else incr i
+            done;
+            if not !closed then bad := true;
+            prev := '`'
+          end
+          else if
+            c = '/' && !i + 1 < m
+            && (text.[!i + 1] = '/' || text.[!i + 1] = '*')
+          then begin
+            if text.[!i + 1] = '/' then begin
+              while !i < m && text.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < m do
+                if text.[!i] = '*' && text.[!i + 1] = '/'
+                then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then bad := true
+            end
+          end
+          else if
+            c = '/'
+            && not
+                 (is_id !prev || !prev = ')' || !prev = ']'
+                 || !prev = '}')
+          then begin
+            (* regex literal: skip to closing [/],
+               honouring escapes and character classes *)
+            incr i;
+            let closed = ref false in
+            let in_class = ref false in
+            while (not !closed) && !i < m do
+              let d = text.[!i] in
+              incr i;
+              if d = '\\' && !i < m then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then bad := true
+            done;
+            if not !closed then bad := true;
+            prev := '/'
+          end
+          else begin
+            if
+              c = '$'
+              && (!i = 0 || not (is_id text.[!i - 1]))
+            then begin
+              let j = ref (!i + 1) in
+              while !j < m && is_id text.[!j] do
+                incr j
+              done;
+              if !j > !i + 1 then
+                Hashtbl.replace toks
+                  (String.sub text !i (!j - !i)) ()
+            end;
+            if c <> ' ' && c <> '\n' && c <> '\t' then
+              prev := c;
+            incr i
+          end
+        done
+      in
+      (try scan_code 0 with Exit -> ());
+      if !bad then Hashtbl.replace toks "\000bad" ();
+      toks
+    in
+    let ext_name_used =
+      if store_pair_ext then begin
+        let rt = dollar_tokens runtime in
+        let bt = dollar_tokens body in
+        fun name ->
+          Hashtbl.mem rt name || Hashtbl.mem bt name
+          || Hashtbl.mem rt "\000bad"
+          || Hashtbl.mem bt "\000bad"
+      end
+      else fun _ -> false
     in
     if
       contains "`" body
       || List.exists
            (fun sub -> contains sub runtime || contains sub body)
-           ([ "eval("; "new Function"; "globalThis[";
-              "$B"; "$N"; "$I" ]
-            @ List.map (fun (name, _, _) -> name) patterns)
+           [ "eval("; "new Function"; "globalThis[";
+             "$B"; "$N"; "$I" ]
+      || (if store_pair_ext then
+            List.exists
+              (fun (name, _, _) -> ext_name_used name)
+              patterns
+          else
+            List.exists
+              (fun (name, _, _) ->
+                contains name runtime || contains name body)
+              patterns)
     then body
     else begin
       let is_ident c =
@@ -35475,6 +35706,20 @@ let store_pair_body body =
         end
         else None
       in
+      let patterns_arr = Array.of_list patterns in
+      let pattern_order =
+        List.stable_sort
+          (fun a b ->
+            let (_, seq_b, _) = patterns_arr.(b) in
+            let (_, seq_a, _) = patterns_arr.(a) in
+            compare (List.length seq_b) (List.length seq_a))
+          (List.init (Array.length patterns_arr) (fun i -> i))
+      in
+      let threshold pi =
+        let (_, seq, _) = patterns_arr.(pi) in
+        if store_pair_ext && List.length seq >= 4 then 10
+        else 30
+      in
       let enabled = Array.make (List.length patterns) true in
       let counts = Array.make (List.length patterns) 0 in
       let scan () =
@@ -35525,10 +35770,13 @@ let store_pair_body body =
                   let (_, _, _, _, pe) = run.(!r - 1) in
                   Buffer.add_substring out body pe (start - pe)
                 end;
-                (* longest enabled pattern matching here *)
+                (* longest enabled pattern matching here;
+                   [pattern_order] is length-descending,
+                   stable, so js76 patterns win ties *)
                 let best = ref None in
-                List.iteri
-                  (fun pi (name, seq, _) ->
+                List.iter
+                  (fun pi ->
+                    let (name, seq, _) = patterns_arr.(pi) in
                     if enabled.(pi) && !best = None then begin
                       let ls = List.length seq in
                       if !r + ls <= nr then begin
@@ -35544,7 +35792,7 @@ let store_pair_body body =
                           best := Some (pi, name, ls)
                       end
                     end)
-                  patterns;
+                  pattern_order;
                 match !best with
                 | Some (pi, name, ls) ->
                     counts.(pi) <- counts.(pi) + 1;
@@ -35639,7 +35887,7 @@ let store_pair_body body =
           let changed = ref false in
           Array.iteri
             (fun pi cnt ->
-              if enabled.(pi) && cnt < 30 then begin
+              if enabled.(pi) && cnt < threshold pi then begin
                 enabled.(pi) <- false;
                 changed := true
               end)
@@ -35653,11 +35901,21 @@ let store_pair_body body =
           let defs = Buffer.create 1024 in
           List.iteri
             (fun pi (name, seq, offsets) ->
-              if enabled.(pi) && counts.(pi) >= 30 then begin
+              if
+                enabled.(pi) && counts.(pi) >= threshold pi
+              then begin
+                (* parameter letters skip [p] (the pointer
+                   parameter) so 16/24-store helpers do not
+                   shadow it; len<=8 keeps a..h as js76 *)
                 let params =
                   List.mapi
                     (fun k _ ->
-                      String.make 1 (Char.chr (Char.code 'a' + k)))
+                      let code = Char.code 'a' + k in
+                      String.make 1
+                        (Char.chr
+                           (if code >= Char.code 'p' then
+                              code + 1
+                            else code)))
                     seq
                 in
                 Buffer.add_string defs
