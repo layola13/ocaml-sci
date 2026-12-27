@@ -31414,10 +31414,13 @@ let rt_false =
   | Some "0" -> false
   | _ -> true
 
+(* rt-undef marginal turned three-negative on the
+   js97 default (-80/-7/-18, harness 24/24), default
+   on since 2026-12-28; SA_JS_RT_UNDEF=0 disables. *)
 let rt_undef =
   match Sys.getenv_opt "SA_JS_RT_UNDEF" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Runtime global aliasing (js64 audit, [rt_number]
    default on since 2026-12-27 per muse DM98039
@@ -31699,9 +31702,12 @@ let s4_rename =
 let s4_renamed = ref false
 
 (* Pool raw-control + [$L2]->[$5] / [$S7]->[$7] /
-   [$S9]->[$8] switches (js97 audit, A/B default
-   off; SA_JS_POOL_RAW2=1 / SA_JS_L2_RENAME=1 /
-   SA_JS_S7_RENAME=1 / SA_JS_S9_RENAME=1 enable):
+   [$S9]->[$8] switches (js97 audit, default on
+   since 2026-12-28 per muse DM98039 stacked
+   three-negative rule after harness 24/24
+   default/combo; SA_JS_POOL_RAW2=0 /
+   SA_JS_L2_RENAME=0 / SA_JS_S7_RENAME=0 /
+   SA_JS_S9_RENAME=0 disable):
    on the js96 connect 2,763,767 B the raw pool
    still spells ASCII control bytes as escapes
    ([\x10] 7,593 sites, [\x02] 1,710); emitting
@@ -31720,27 +31726,27 @@ let s4_renamed = ref false
    parsing) and the stacked-flip口径. *)
 let pool_raw2 =
   match Sys.getenv_opt "SA_JS_POOL_RAW2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let l2_rename =
   match Sys.getenv_opt "SA_JS_L2_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let l2_renamed = ref false
 
 let s7_rename =
   match Sys.getenv_opt "SA_JS_S7_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let s7_renamed = ref false
 
 let s9_rename =
   match Sys.getenv_opt "SA_JS_S9_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let s9_renamed = ref false
 
