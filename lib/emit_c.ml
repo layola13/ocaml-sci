@@ -6562,11 +6562,16 @@ let env_decl : family_decl =
    literals like the need_*/present/shared/http/
    task/crypto/env declarations; the pieces and
    their span registration are segment98's,
-   unchanged.  Shadow first ([fs_cut] false at the
-   emit sites): alignment/ref-group counters count
-   the families, verdict/refs stay
-   classifier-derived and span still counts
-   piece-group until the dual is all-zero.  These
+   unchanged.  Shadow first ([fs_cut] false), cut
+   after the dual came back all-zero (corpus
+   aligned 64646 -> 65111, name/verdict/straddle/
+   declared-missing/overlap and ref group/closure-
+   missing/decl counters all zero, ref_fallback 0,
+   ref_closure_extra_entry unchanged 1031, bytes
+   identical): quad entries now read verdict and
+   reference list from the declarations under the
+   segment83/84 guards, span counts as family
+   span.  These
    were the last standalone piece groups, so the
    [emit_pieces] registrar is removed again
    (segment93 precedent); the piece-group analysis
@@ -20724,7 +20729,7 @@ static SA_UNUSED void sa_cx_fe_powmod(sa_cx_fe r, const sa_cx_fe m,
 }
 |};
   if ed_present then
-    emit_family_pieces ~cut:false ed_decl
+    emit_family_pieces ed_decl
     [ {|/* B-class Ed25519 core helpers (muse 60335, order 3):
    sa_ed25519_public_key/sign/verify mirrored from lib/interp.ml
    over a generic-modulus 8x32-limb field core (sa_cx_fe_*,
@@ -21151,7 +21156,7 @@ static SA_UNUSED int32_t sa_cx_ed_verify(void *pk, void *msg, int64_t mlen,
 }
 |} ];
   if ecdsa_present then
-    emit_family_pieces ~cut:false ecdsa_decl
+    emit_family_pieces ecdsa_decl
     [ {|/* B-class ECDSA P-256 core helpers (muse 60335, order 4):
    sa_ecdsa_p256_sign/verify/verify_prehashed mirrored from
    lib/interp.ml over the generic-modulus 8x32-limb field core
@@ -21664,7 +21669,7 @@ static SA_UNUSED int32_t sa_cx_ecdsa_verify_prehashed(void *pk,
 }
 |} ];
   if od1_present then
-    emit_family_pieces ~cut:false od1_decl
+    emit_family_pieces od1_decl
     [ {|/* od1 (96235): tls server ctx 10-name guard mirror of
    lib/interp.ml + lib/tls_server.ml create_gen.  Handles from
    the shared fs_next counter, full uint64 compare (bit63/
@@ -35785,7 +35790,7 @@ SA_CX_TK_WRAP1(int32_t, sync_destroy, int64_t, h)|};
 SA_CX_TK_WRAP1(void *, local_slot, int64_t, key)
 |} ];
   if mem_present then
-    emit_family_pieces ~cut:false mem_decl
+    emit_family_pieces mem_decl
     [ {|/* F-class mem/dl/signal whole-family core
    helpers (muse 61117 order 9, last of the pure order):
    the sa_mem_* four mirrored from lib/interp.ml.
