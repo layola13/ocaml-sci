@@ -31635,6 +31635,16 @@ let fn_arrow =
   | Some "1" -> true
   | _ -> false
 
+(* Chain duplicate-body dedup switch (js95 audit,
+   A/B default off; SA_JS_FN_DEDUP=1 enables):
+   identical arrow units in the program [let F..]
+   chain become aliases of the first occurrence.
+   See [fn_dedup_body] below. *)
+let fn_dedup =
+  match Sys.getenv_opt "SA_JS_FN_DEDUP" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Store-run helper success flag (see [store_pair_body]
    below): the prepended helper definitions reference
    the strip-generated [$B]/[$N] aliases and the
@@ -35980,6 +35990,330 @@ let fn_arrow_body body =
       done;
       if !abort || !sites < 30 then body
       else Buffer.contents out
+    end
+  end
+
+(* Chain duplicate-body dedup (js95 audit, A/B
+   default off; SA_JS_FN_DEDUP=1 enables): the
+   js94 brotli wall rejected renames (brotli
+   +287..+911), name swaps ($p<->$L0 -4,478/-211/
+   +507), table dedup (-7,153/-219/+680), locals
+   frequency rename (raw -27,389 but gzip +32,408)
+   and sort variants.  The program [let F..] chain
+   (js90-sorted) contains exact duplicate arrow
+   units: 45 on connect, e.g. two units with
+   byte-identical [(params)=>{...}] text.  A later
+   duplicate becomes an alias [Fxx=Fyy] of the
+   first occurrence (earlier in the same [let]
+   chain, so already initialized): text sim
+   raw -6,252 / gzip9 -300 / brotli11 +90 alone,
+   and stacked with rt-false (js63 opt-in,
+   [false]->[!1] 6 runtime sites, alone
+   -18/-6/+107) -6,270 / -305 / -5 three-negative.
+   Semantics: identical params/body text, so calls
+   behave identically; the alias shares the function
+   object, so [.name] reads the first name and
+   identity between the two chain names (or table
+   entries referencing both) becomes equal -- SA
+   function identity is index-based and generated
+   code never reads [.name] (guard aborts if it
+   occurs); please BEAR review this identity
+   argument.  Guards: dynamic surface/template/
+   regex shape abort (same scanner family as
+   fn-sort), chain must parse as unique-name
+   [NAME=(params)=>{...}] units split at top-level
+   commas before [__fns = [], else unchanged.
+   Runs outermost, after fn-arrow. *)
+let fn_dedup_body body =
+  if not fn_dedup then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    if
+      contains "`" body || contains ".name" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let find_from sub start =
+        let ls = String.length sub in
+        let rec go i =
+          if i + ls > n then None
+          else if String.sub body i ls = sub then Some i
+          else go (i + 1)
+        in
+        go start
+      in
+      match find_from "__fns = [" 0 with
+      | None -> body
+      | Some tend -> begin
+          (* Candidate chain starts: every [let F]
+             before the table; try last first. *)
+          let starts = ref [] in
+          let i = ref 0 in
+          while !i + 5 <= tend do
+            if String.sub body !i 5 = "let F" then
+              starts := !i :: !starts;
+            incr i
+          done;
+          let try_chain start =
+            let chain =
+              String.sub body start (tend - start)
+            in
+            let m = String.length chain in
+            (* Split at top-level commas. *)
+            let abort = ref false in
+            let splits = ref [] in
+            let depth = ref 0 in
+            let i = ref 0 in
+            let prev_sig = ref '\000' in
+            while (not !abort) && !i < m do
+              let c = chain.[!i] in
+              if c = '"' || c = '\'' then begin
+                incr i;
+                let closed = ref false in
+                while (not !closed) && !i < m do
+                  let d = chain.[!i] in
+                  incr i;
+                  if d = '\\' && !i < m then incr i
+                  else if d = c then closed := true
+                  else if d = '\n' then abort := true
+                done;
+                if not !closed then abort := true;
+                prev_sig := c
+              end
+              else if
+                c = '/' && !i + 1 < m
+                && (chain.[!i + 1] = '/'
+                    || chain.[!i + 1] = '*')
+              then begin
+                if chain.[!i + 1] = '/' then begin
+                  while !i < m && chain.[!i] <> '\n' do
+                    incr i
+                  done
+                end
+                else begin
+                  i := !i + 2;
+                  let closed = ref false in
+                  while (not !closed) && !i + 1 < m do
+                    if
+                      chain.[!i] = '*'
+                      && chain.[!i + 1] = '/'
+                    then begin
+                      i := !i + 2;
+                      closed := true
+                    end
+                    else incr i
+                  done;
+                  if not !closed then abort := true
+                end
+              end
+              else if c = '/' then begin
+                if
+                  not
+                    (is_ident !prev_sig
+                     || !prev_sig = ')'
+                     || !prev_sig = ']')
+                then abort := true;
+                prev_sig := c;
+                incr i
+              end
+              else begin
+                if c = '{' || c = '(' || c = '[' then
+                  incr depth
+                else if c = '}' || c = ')' || c = ']' then
+                  decr depth;
+                if !depth < 0 then abort := true;
+                if c = ',' && !depth = 0 then
+                  splits := !i :: !splits;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+            done;
+            if !abort || !depth <> 0 then None
+            else begin
+              let bounds =
+                let pts =
+                  0 :: List.rev_map (fun p -> p + 1) !splits
+                in
+                List.combine pts
+                  (List.map (fun p -> p) (List.rev !splits)
+                   @ [ m ])
+              in
+              let units =
+                List.map
+                  (fun (a, b) -> String.sub chain a (b - a))
+                  bounds
+              in
+              (* Validate units; collect (prefix, name,
+                 rhs, trailing). *)
+              let seen_names = Hashtbl.create 1024 in
+              let valid = ref (List.length units >= 2) in
+              let pure_count = ref 0 in
+              let parsed =
+                List.mapi
+                  (fun idx unit ->
+                    let prefix, rest =
+                      if idx = 0 then
+                        if
+                          String.length unit > 4
+                          && String.sub unit 0 4 = "let "
+                        then
+                          ( "let ",
+                            String.sub unit 4
+                              (String.length unit - 4) )
+                        else begin
+                          valid := false;
+                          ("", unit)
+                        end
+                      else ("", unit)
+                    in
+                    let ls = String.length rest in
+                    let j = ref 0 in
+                    while !j < ls && is_ident rest.[!j] do
+                      incr j
+                    done;
+                    let name = String.sub rest 0 !j in
+                    if
+                      !j = 0 || Hashtbl.mem seen_names name
+                    then valid := false;
+                    Hashtbl.replace seen_names name ();
+                    (* trailing ws/semicolons after final } *)
+                    let k = ref (ls - 1) in
+                    while
+                      !k >= 0
+                      && (rest.[!k] = ' '
+                          || rest.[!k] = '\n'
+                          || rest.[!k] = '\t'
+                          || rest.[!k] = ';')
+                    do
+                      decr k
+                    done;
+                    let trailing =
+                      if !k + 1 < ls then
+                        String.sub rest (!k + 1)
+                          (ls - !k - 1)
+                      else ""
+                    in
+                    let core =
+                      String.sub rest 0 (!k + 1)
+                    in
+                    let rhs =
+                      if
+                        !j < String.length core
+                        && core.[!j] = '='
+                      then
+                        String.sub core (!j + 1)
+                          (String.length core - !j - 1)
+                      else begin
+                        valid := false;
+                        ""
+                      end
+                    in
+                    (* Pure when the rhs is one arrow
+                       whose brace depth first returns
+                       to zero at its final [}]; units
+                       carrying trailing top-level
+                       declarations (barriers between
+                       chain segments) stay verbatim and
+                       never enter the dedup table. *)
+                    let pure =
+                      String.length rhs >= 8
+                      && rhs.[0] = '('
+                      && contains ")=>{" rhs
+                      && core.[String.length core - 1] = '}'
+                      &&
+                      (let depth = ref 0 in
+                       let i = ref 0 in
+                       let lr = String.length rhs in
+                       let early = ref false in
+                       while !i < lr do
+                         let c = rhs.[!i] in
+                         if c = '"' || c = '\'' then begin
+                           incr i;
+                           let closed = ref false in
+                           while (not !closed) && !i < lr do
+                             let d = rhs.[!i] in
+                             incr i;
+                             if d = '\\' && !i < lr then
+                               incr i
+                             else if d = c then
+                               closed := true
+                           done
+                         end
+                         else begin
+                           if c = '{' then incr depth
+                           else if c = '}' then begin
+                             decr depth;
+                             if !depth = 0 && !i < lr - 1
+                             then early := true
+                           end;
+                           incr i
+                         end
+                       done;
+                       not !early && !depth = 0)
+                    in
+                    if pure then incr pure_count;
+                    (prefix, name, rhs, trailing, pure, unit))
+                  units
+              in
+              if not !valid || !pure_count < 2 then None
+              else begin
+                let first = Hashtbl.create 1024 in
+                let replaced = ref 0 in
+                let out_units =
+                  List.map
+                    (fun (prefix, name, rhs, trailing, pure,
+                          unit) ->
+                      if not pure then unit
+                      else
+                        match Hashtbl.find_opt first rhs with
+                        | Some first_name
+                          when String.length rhs
+                               > String.length first_name ->
+                            incr replaced;
+                            prefix ^ name ^ "=" ^ first_name
+                            ^ trailing
+                        | _ ->
+                            if not (Hashtbl.mem first rhs)
+                            then
+                              Hashtbl.replace first rhs name;
+                            prefix ^ name ^ "=" ^ rhs
+                            ^ trailing)
+                    parsed
+                in
+                if !replaced = 0 then None
+                else
+                  Some
+                    (String.sub body 0 start
+                     ^ String.concat "," out_units
+                     ^ String.sub body tend (n - tend))
+              end
+            end
+          in
+          let rec go = function
+            | [] -> body
+            | start :: rest -> begin
+                match try_chain start with
+                | Some out -> out
+                | None -> go rest
+              end
+          in
+          go (List.rev !starts)
+        end
     end
   end
 
@@ -49736,7 +50070,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    fn_arrow_body
+    fn_dedup_body
+      (fn_arrow_body
       (y4_rename_body
       (l1_alias_body
       (l4_alias_body
@@ -49770,7 +50105,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
