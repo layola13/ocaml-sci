@@ -8906,7 +8906,7 @@ let emit_c_full_blocks_pieces (m : module_)
   let thr_fd_sig_cut = true in
   (* segment113 (101543): other cut flag; shadow
      first, cut after the dual came back all-zero *)
-  let thr_other_cut = false in
+  let thr_other_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
