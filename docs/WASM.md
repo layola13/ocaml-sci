@@ -1045,6 +1045,22 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   overwrite 且目录合并、文件/目录种类冲突响亮拒；
   中途失败抛错带 `e.copied` 明示已落地部分）。
   授权/OPFS 路径走 overlay，flush 语义不变。
+- **JS 模式查找/子树计量面（cluster 62）**：
+  `api.fsGlob(pattern,{cwd?,dot?,onlyFiles?,
+  onlyDirs?,maxMatches?})`（段内 `*`/`?`/`[...]`
+  字符类、整段 `**` 跨零或多段、`{a,b}` 交替；
+  dot 名只被 dot 开头段或 `{dot:true}` 匹配；
+  `..` 段 EINVAL 形拒、首 `/` 为根相对；隐式
+  目录是候选、symlink 作 link 匹配不跟随；
+  超 maxMatches 缺省 10000 响亮拒不截断）、
+  `api.fsDu(path="",{maxEntries?})`（子树字节
+  计量：硬链接 inode 只计一次，symlink 存储
+  字节单列 `symlinkBytes` 不跟随，隐式目录计
+  dirs，回 files/dirs/symlinks/hardlinks/
+  entries 与 largest 前五；文件路径计自身，
+  缺失 ENOENT:3）。授权/OPFS 路径走 overlay，
+  flush 语义不变。glue 上限 e2e<100000（97512）、
+  fs-only<90000（87335）。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
