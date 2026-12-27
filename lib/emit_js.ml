@@ -31972,8 +31972,10 @@ let assign_inline2 =
   | Some "0" -> false
   | _ -> true
 
-(* Assign-inline round 3 (js105 audit, A/B default
-   off; SA_JS_ASSIGN_INLINE3=1 enables): js104
+(* Assign-inline round 3 (js105 audit, default on
+   since 2026-12-28 per muse DM98039 three-negative
+   rule after harness 24/24 default/inline3;
+   SA_JS_ASSIGN_INLINE3=0 disables): js104
    leaves [x=H(complex-args);[y=|return]H2(plain
    ...,x,plain...);] (958 sites on the js104
    connect 2,593,989 B: first-call arguments are
@@ -31996,8 +31998,8 @@ let assign_inline2 =
    value in both forms.  Please BEAR review. *)
 let assign_inline3 =
   match Sys.getenv_opt "SA_JS_ASSIGN_INLINE3" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* [$e1]->[$4] rename (js104 audit, A/B default
    off; SA_JS_E1_RENAME=1 enables): [$e1] is the
