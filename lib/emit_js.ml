@@ -31619,12 +31619,16 @@ let y4_rename =
   | _ -> true
 
 (* Anonymous-function arrow switch (js94 audit,
-   A/B default off at checkpoint; SA_JS_FN_ARROW=1
-   enables): table-anon [function(params){...}]
-   entries (js47) become [(params)=>{...}], saving
-   6 B per site.  js48 sim brotli11 +235 B; on the
-   js93 connect 2,772,348 B text sim raw -8,508 /
-   gzip9 -240 / brotli11 -403 three-negative.
+   opt-in; SA_JS_FN_ARROW=1 enables): table-anon
+   [function(params){...}] entries (js47) become
+   [(params)=>{...}], saving 6 B per site.  On the
+   js93 connect 2,772,348 B measured raw -8,484 /
+   gzip9 -238 / brotli11 0, and stacked with
+   rt-false -8,502 / -243 / -338 three-negative,
+   but parse median +42 ms (~15%) and run +90 ms
+   (~5%, alternating n=15/21, fnonly vs off0) --
+   perf-regressing, so per the js70/js81 precedent
+   it stays opt-in despite the volume win.
    See [fn_arrow_body] below. *)
 let fn_arrow =
   match Sys.getenv_opt "SA_JS_FN_ARROW" with
@@ -35835,9 +35839,10 @@ let y4_rename_body body =
     end
   end
 
-(* Anonymous-function arrow (js94 audit, A/B
-   default off at checkpoint; SA_JS_FN_ARROW=1
-   enables): [function(params){] preceded by [,],
+(* Anonymous-function arrow (js94 audit, opt-in;
+   SA_JS_FN_ARROW=1 enables, perf-regressing parse
+   +15% so not default): [function(params){]
+   preceded by [,],
    [=], [[] or [:] (table entries and assignments,
    never declarations or IIFE parens) becomes
    [(params)=>{].  Semantics: name inference and
