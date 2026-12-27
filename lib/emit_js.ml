@@ -31698,6 +31698,52 @@ let s4_rename =
 
 let s4_renamed = ref false
 
+(* Pool raw-control + [$L2]->[$5] / [$S7]->[$7] /
+   [$S9]->[$8] switches (js97 audit, A/B default
+   off; SA_JS_POOL_RAW2=1 / SA_JS_L2_RENAME=1 /
+   SA_JS_S7_RENAME=1 / SA_JS_S9_RENAME=1 enable):
+   on the js96 connect 2,763,767 B the raw pool
+   still spells ASCII control bytes as escapes
+   ([\x10] 7,593 sites, [\x02] 1,710); emitting
+   bytes <32 (except NUL/LF/CR) and DEL as raw
+   source bytes inside the pool string is
+   code-unit-identical (not line terminators;
+   bytes >=128 keep [\xNN], raw would be invalid
+   UTF-8).  Text sim pool-only raw -29,111 /
+   gzip9 -461 / brotli11 +331; the three renames
+   alone -5,098 / -423 / +91; stacked sim
+   -34,209 / -903 / -225 three-negative (sim
+   renames also hit pool data, so sim node run
+   is invalid; implementation renames code only,
+   pool held aside by placeholder).  Please BEAR
+   review raw control bytes in source (browser
+   parsing) and the stacked-flip口径. *)
+let pool_raw2 =
+  match Sys.getenv_opt "SA_JS_POOL_RAW2" with
+  | Some "1" -> true
+  | _ -> false
+
+let l2_rename =
+  match Sys.getenv_opt "SA_JS_L2_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let l2_renamed = ref false
+
+let s7_rename =
+  match Sys.getenv_opt "SA_JS_S7_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let s7_renamed = ref false
+
+let s9_rename =
+  match Sys.getenv_opt "SA_JS_S9_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let s9_renamed = ref false
+
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
    ([catch]/[try{]/[$A] as const data), which would
@@ -31814,6 +31860,15 @@ let larrow_runtime_text s =
         defs := (!i, !i + 11) :: !defs;
         i := !i + 11
       end
+      else if
+        (* [$L2]->[$5] rename (js97): same arrow form. *)
+        !l2_renamed && !i + 11 <= n
+        && String.sub s !i 11 = "function $5"
+        && (!i + 11 >= n || not (is_ident s.[!i + 11]))
+      then begin
+        defs := (!i, !i + 11) :: !defs;
+        i := !i + 11
+      end
       else incr i
     done;
     match List.rev !defs with
@@ -31834,6 +31889,8 @@ let larrow_runtime_text s =
                 || (!l1_renamed && s.[!i + 1] = 'p'
                     && s.[!i + 2] = '(')
                 || (!l0_renamed && s.[!i + 1] = '9'
+                    && s.[!i + 2] = '(')
+                || (!l2_renamed && s.[!i + 1] = '5'
                     && s.[!i + 2] = '('))
             && not (!i >= 9 && String.sub s (!i - 9) 9 = "function ")
           then begin
@@ -32184,6 +32241,9 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$L1" && !l1_renamed then Some "$p"
         else if word = "$L0" && !l0_renamed then Some "$9"
         else if word = "$S4" && !s4_renamed then Some "$1"
+        else if word = "$L2" && !l2_renamed then Some "$5"
+        else if word = "$S7" && !s7_renamed then Some "$7"
+        else if word = "$S9" && !s9_renamed then Some "$8"
         else if
           word = "atob" && raw_pool && next_sig = '('
           && next_sig2 = 'b' && !j + 3 <= n
@@ -36533,6 +36593,18 @@ let l0_rename_body body =
 let s4_rename_body body =
   digit_rename_body ~enabled:s4_rename ~flag:s4_renamed
     ~old:"$S4" ~new_name:"$1" body
+
+let l2_rename_body body =
+  digit_rename_body ~enabled:l2_rename ~flag:l2_renamed
+    ~old:"$L2" ~new_name:"$5" body
+
+let s7_rename_body body =
+  digit_rename_body ~enabled:s7_rename ~flag:s7_renamed
+    ~old:"$S7" ~new_name:"$7" body
+
+let s9_rename_body body =
+  digit_rename_body ~enabled:s9_rename ~flag:s9_renamed
+    ~old:"$S9" ~new_name:"$8" body
 
 (* store-run helpers (js76 audit, default on since
    2026-12-27 per muse DM98039 three口径-negative rule
@@ -43071,7 +43143,16 @@ let prune_runtime ?(seed_text = "") body =
       let toks =
         if !l0_renamed then "$L0" :: toks else toks
       in
-      if !s4_renamed then "$S4" :: toks else toks
+      let toks =
+        if !s4_renamed then "$S4" :: toks else toks
+      in
+      let toks =
+        if !l2_renamed then "$L2" :: toks else toks
+      in
+      let toks =
+        if !s7_renamed then "$S7" :: toks else toks
+      in
+      if !s9_renamed then "$S9" :: toks else toks
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -43249,6 +43330,9 @@ let prune_runtime ?(seed_text = "") body =
     if !l1_renamed then Queue.add "$L1" queue;
     if !l0_renamed then Queue.add "$L0" queue;
     if !s4_renamed then Queue.add "$S4" queue;
+    if !l2_renamed then Queue.add "$L2" queue;
+    if !s7_renamed then Queue.add "$S7" queue;
+    if !s9_renamed then Queue.add "$S9" queue;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -49997,6 +50081,10 @@ let raw_pool_js parts =
   let hex = "0123456789abcdef" in
   let add_byte next c =
     match c with
+    | _ when pool_raw2 && c > 0 && c < 32 && c <> 10
+             && c <> 13 ->
+        Buffer.add_char b (Char.chr c)
+    | 127 when pool_raw2 -> Buffer.add_char b (Char.chr c)
     | 0 when next < 48 || next > 57 -> Buffer.add_string b "\\0"
     | 8 -> Buffer.add_string b "\\b"
     | 9 -> Buffer.add_string b "\\t"
@@ -50358,7 +50446,10 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    s4_rename_body
+    s9_rename_body
+      (s7_rename_body
+      (l2_rename_body
+      (s4_rename_body
       (l0_rename_body
       (fn_dedup_body
       (fn_arrow_body
@@ -50395,7 +50486,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
