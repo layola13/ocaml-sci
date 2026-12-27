@@ -1403,9 +1403,14 @@ let classify_assignment ctx ln lhs rhs =
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"? source must be a register" ();
     append_inst ctx ln (Try_op { dst; src }) ln.text
   end
-  else if first_word = "assume_cap" then begin
+  else if first_word = "assume_cap"
+          && List.length (Util.split_ws rhs) > 1 then begin
     (* root cap grant metadata: bind the token register to the
-       same literal 0 a renounced cap passes *)
+       same literal 0 a renounced cap passes.  A bare
+       [x = assume_cap] stays a plain register assign: the
+       keyword is only reserved in metadata position, so
+       existing programs naming a register [assume_cap] do
+       not regress (corpus byte-eq, muse 99621). *)
     (match Util.split_ws rhs with
      | [ "assume_cap"; kind; "from"; src ]
        when List.mem kind [ "cap_fs"; "cap_net" ]
@@ -2039,9 +2044,18 @@ let rec classify_line ctx ln =
     let label = String.sub t 0 (String.length t - 1) in
     append_inst ctx ln (Label label) ln.text
   end
-  else if starts_word t "handle" then begin
+  else if starts_word t "handle"
+          && (match Util.split_ws t with
+              | _ :: second :: _ -> Util.starts_with second "fails="
+              | _ -> false) then begin
     (* fails discharge metadata; intercepted here because the
-       [fails=] would otherwise read as an assignment *)
+       [fails=] would otherwise read as an assignment.  Only
+       the metadata shape [handle fails=...] is intercepted:
+       [handle = load ...] is an ordinary assignment to a
+       register named [handle] (corpus cee37e521d) and must
+       not regress; malformed metadata still traps below,
+       and other [handle ...] lines reject in classify_direct
+       as before. *)
     if not (handle_line_ok t) then
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:(Printf.sprintf "malformed handle contract line '%s'" t) ()

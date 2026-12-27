@@ -231351,6 +231351,15 @@ L_ENTRY:
           ^ cap94_wrap [])
      with
      | Ok _ -> true
+     | Error _ -> false);
+  check "cap94 keyword_register_compat"
+    (match
+       verify_str
+         (cap94_wrap
+            [ "handle = 5"; "assume_cap = 7"; "x = assume_cap";
+              "!x"; "!assume_cap"; "!handle" ])
+     with
+     | Ok _ -> true
      | Error _ -> false)
 
 let () =
