@@ -6589,6 +6589,31 @@ let head_core_decl : family_decl =
         ("sa_cx_gunlock", ["SA_CX_GLOCK_FUTEX_NR"; "SA_INLINE"; "SA_UNUSED"; "sa_cx_glock_depth"; "sa_cx_glock_w"; "sa_cx_gunlock"]);
       ];
     fam_unnamed_refs = ["sa_fallible"] }
+(* Segment110 (101269): the always-emitted argc/argv
+   globals and the builtin extern definitions.  The
+   globals emit as one line holding two decl chunks
+   (the second chunk owns the separating space), so
+   they register as a two-piece family whose pieces
+   concatenate to the former line byte for byte; the
+   builtin definitions emit a program-dependent
+   subset (externs order, multi-line bodies for
+   sys_write_file/sys_read_file), so they register
+   through the segment109 dynamic collector with a
+   declaration built from the same externs list.
+   Shadow first, cut after the dual came back
+   all-zero.  Internal registration only: the
+   emit_c interface and build-c wiring are
+   unchanged. *)
+let argc_argv_decl : family_decl =
+  { fam_name = "argc_argv_always";
+    fam_droppable_names = [ "sa_argc_g"; "sa_argv_g" ];
+    fam_root_names = []; fam_unnamed_root = false;
+    fam_refs =
+      [
+        ("sa_argc_g", [ "SA_UNUSED"; "sa_argc_g" ]);
+        ("sa_argv_g", [ "SA_UNUSED"; "sa_argv_g" ]);
+      ];
+    fam_unnamed_refs = [] }
 (* Segment108 (101061): guard chunk families.  Each
    r22_guard_chunks entry rises to a family in the
    segment83/84/85 shape: authored declaration
@@ -8721,13 +8746,18 @@ let emit_c_full_blocks_pieces (m : module_)
      only: the emit_c interface and build-c wiring
      are unchanged. *)
   let cond_dyn_cut = true in
+  (* segment110 (101269): argc/argv + builtin cut
+     flag, shadow first ([false] at checkpoint) *)
+  let argc_builtin_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
         failwith "emit_c: dyn family collector nested"
     | None -> dyn_collect := Some (ref [])
   in
-  let dyn_close ~name ~droppable ~refs ~unnamed_refs () =
+  let dyn_close ~name ~droppable ~refs ~unnamed_refs
+      ?(cut = cond_dyn_cut) ?(ws_prefix = 0)
+      ?(unnamed_root = true) ?(group_braces = false) () =
     let lines =
       match !dyn_collect with
       | Some lines ->
@@ -8744,40 +8774,65 @@ let emit_c_full_blocks_pieces (m : module_)
           len >= 4 && String.sub s 0 2 = "/*"
           && String.sub s (len - 2) 2 = "*/"
         in
-        let rec go chunk_start acc = function
+        (* segment110: [group_braces] merges the
+           lines of one multi-line definition into
+           one chunk (builtin sys_write_file/
+           sys_read_file bodies); brace counting is
+           exact for those bodies (no braces inside
+           string literals).  The cond regions keep
+           the one-line-one-chunk shape. *)
+        let brace_delta s =
+          let d = ref 0 in
+          String.iter
+            (fun c ->
+               if c = '{' then incr d
+               else if c = '}' then decr d)
+            s;
+          !d
+        in
+        let rec go chunk_start balance acc = function
           | [] -> List.rev acc
           | (off, s) :: rest ->
-              if is_comment s && rest <> [] then
-                go chunk_start acc rest
+              if is_comment s && rest <> [] && balance = 0
+              then go chunk_start balance acc rest
               else
-                let is_pp =
-                  String.length s > 0 && s.[0] = '#'
+                let balance =
+                  if group_braces then
+                    balance + brace_delta s
+                  else 0
                 in
-                let core_stop =
-                  off + String.length s
-                  + (if is_pp then 1 else 0)
-                in
-                go core_stop
-                  ({ fp_start = chunk_start;
-                     fp_stop =
-                       (if rest = [] then Buffer.length buf
-                        else core_stop);
-                     fp_core_stop = core_stop }
-                   :: acc)
-                  rest
+                if group_braces && balance > 0 then
+                  go chunk_start balance acc rest
+                else
+                  let is_pp =
+                    String.length s > 0 && s.[0] = '#'
+                  in
+                  let core_stop =
+                    off + String.length s
+                    + (if is_pp then 1 else 0)
+                  in
+                  go core_stop 0
+                    ({ fp_start = chunk_start;
+                       fp_stop =
+                         (if rest = [] then
+                            Buffer.length buf
+                          else core_stop);
+                       fp_core_stop = core_stop }
+                     :: acc)
+                    rest
         in
         families83 :=
           { fs_decl =
               { fam_name = name;
                 fam_droppable_names = droppable;
                 fam_root_names = [];
-                fam_unnamed_root = true;
+                fam_unnamed_root = unnamed_root;
                 fam_refs = refs;
                 fam_unnamed_refs = unnamed_refs };
             fs_start = start;
             fs_stop = Buffer.length buf;
-            fs_pieces = go start [] lines;
-            fs_ws_prefix = 0; fs_cut = cond_dyn_cut }
+            fs_pieces = go start 0 [] lines;
+            fs_ws_prefix = ws_prefix; fs_cut = cut }
           :: !families83
   in
   (* segment106 (100886): [emit_pieces] registrar
@@ -12588,7 +12643,18 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
              guard_prev_pp := exact_last
          | None -> ())
     r22_guard_chunks;
-  emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
+  (* segment110 (101269): argc/argv globals as a
+     two-piece family (pieces concatenate to the
+     former single line; the second chunk owns the
+     separating space).  After a pp-ended guard
+     chunk the first chunk starts exactly at the
+     line (exact_first, segment107 shape); otherwise
+     the preceding newline belongs to it. *)
+  emit_family_pieces ~cut:argc_builtin_cut
+    ~exact_first:!guard_prev_pp argc_argv_decl
+    [ "static SA_UNUSED int sa_argc_g;";
+      " static SA_UNUSED char **sa_argv_g;" ];
+  dyn_begin ();
   List.iter
     (fun (s : func_sig) ->
        if List.mem s.fname builtin_externs then
@@ -12647,6 +12713,54 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
              emit "}"
          | _ -> ())
     externs;
+  (* segment110: builtin extern definitions as a
+     dynamic family; the declaration is built from
+     the same externs list that emitted the bodies
+     (droppable names and reference table per
+     present builtin), so a program without a
+     builtin declares nothing for it.  The region
+     follows the argc/argv line, whose trailing
+     newline belongs to the first builtin chunk
+     ([ws_prefix] 1). *)
+  dyn_close ~name:"builtin_externs"
+    ~droppable:
+      (List.filter_map
+         (fun (s : func_sig) ->
+            if List.mem s.fname builtin_externs then
+              Some s.fname
+            else None)
+         externs)
+    ~refs:
+      (List.filter_map
+         (fun (s : func_sig) ->
+            match s.fname with
+            | "sa_print_bytes" | "sys_print" ->
+                Some
+                  ( s.fname,
+                    [ "SA_CX_DATA_MAX"; "sa_cx_stage";
+                      "sa_panic"; s.fname ] )
+            | "sys_exit" | "sa_sys_exit" ->
+                Some (s.fname, [ s.fname ])
+            | "sys_argc" ->
+                Some ("sys_argc", [ "sa_argc_g"; "sys_argc" ])
+            | "sys_argv" ->
+                Some
+                  ( "sys_argv",
+                    [ "sa_argc_g"; "sa_argv_g"; "sys_argv" ] )
+            | "sys_write_file" ->
+                Some
+                  ( "sys_write_file",
+                    [ "SA_CX_DATA_MAX"; "sa_cx_stage";
+                      "sys_write_file" ] )
+            | "sys_read_file" ->
+                Some
+                  ( "sys_read_file",
+                    [ "SA_CX_DATA_MAX"; "sa_cx_slot64";
+                      "sa_cx_stage"; "sys_read_file" ] )
+            | _ -> None)
+         externs)
+    ~unnamed_refs:[] ~cut:argc_builtin_cut ~ws_prefix:1
+    ~unnamed_root:false ~group_braces:true ();
   (* Extern runtime linking: core externs get SA_CORE_LINK
      definitions with
      interpreter semantics, libc externs resolve against libc, and
