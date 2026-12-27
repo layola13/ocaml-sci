@@ -31586,14 +31586,16 @@ let l4_alias =
 let l4_renamed = ref false
 
 (* [$L1] -> [$p] rename switch + body-pass success flag
-   (js92 audit, A/B default off; SA_JS_L1_ALIAS=1
-   enables, see [l1_alias_body] below): same shape as
+   (js92 audit, default on since 2026-12-27 per muse
+   DM98039 three-negative rule after harness 24/24
+   default/l1; SA_JS_L1_ALIAS=0 disables, see
+   [l1_alias_body] below): same shape as
    [$L4]->[$E] (js91); [$p] was freed by pc-rename
    (js87 dispatch local [$p]->[_]). *)
 let l1_alias =
   match Sys.getenv_opt "SA_JS_L1_ALIAS" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let l1_renamed = ref false
 
@@ -35521,8 +35523,9 @@ let l4_alias_body body =
     end
   end
 
-(* $L1 alias (js92 audit, A/B default off;
-   SA_JS_L1_ALIAS=1 enables): fixed-offset load helper
+(* $L1 alias (js92 audit, default on since 2026-12-27
+   per muse DM98039; SA_JS_L1_ALIAS=0 disables):
+   fixed-offset load helper
    [$L1] (offset 8) at 2,180 sites on the js91 connect
    2,776,675 B renamed to [$p] (freed by pc-rename
    js87; [$L0]->[$p] brotli +387, [$S4]->[$p] +604,
