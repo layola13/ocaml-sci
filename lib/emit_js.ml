@@ -31655,6 +31655,18 @@ let fn_dedup =
   | Some "0" -> false
   | _ -> true
 
+(* Chain global sort switch (js101 audit, A/B
+   default off; SA_JS_FN_SORT2=1 enables): pure
+   arrow units of the program [let F..] chain sort
+   globally by (whole-unit normalized text
+   [ident->I, digit-run->N], unit length), dedup
+   alias units move after all pure units.
+   See [fn_sort2_body] below. *)
+let fn_sort2 =
+  match Sys.getenv_opt "SA_JS_FN_SORT2" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Raw const-pool + [$L0]->[$9] / [$S4]->[$1] rename
    switches (js96 audit, default on since
    2026-12-28 per muse DM98039 stacked
@@ -36571,6 +36583,423 @@ let fn_dedup_body body =
                     (String.sub body 0 start
                      ^ String.concat "," out_units
                      ^ String.sub body tend (n - tend))
+              end
+            end
+          in
+          let rec go = function
+            | [] -> body
+            | start :: rest -> begin
+                match try_chain start with
+                | Some out -> out
+                | None -> go rest
+              end
+          in
+          go (List.rev !starts)
+        end
+    end
+  end
+
+(* Chain global sort (js101 audit, A/B default off;
+   SA_JS_FN_SORT2=1 enables): js100 left [$L8]->[$3]
+   opt-in (stacked brotli +280) and every further
+   rename on the js100 connect 2,724,070 B is
+   brotli-positive ($S1/$S5/$S6/$S2/$S8/$S10/$K0/
+   $S11/ptr/$Y1/$e1 ->[$3]/[µ] +111..+1,396,
+   semi-brace +245, dv-alias +137/+330, fn-arrow
+   and l0-jump perf-rejected).  Auditing definition
+   order again: the js90 fn-sort keys on the
+   normalized body only and sorts within pure runs,
+   and js95 dedup aliases stay in place as barriers.
+   Sorting all pure arrow units globally by
+   (whole-unit normalized text [ident->I,
+   digit-run->N], unit length) into the pure slots
+   (14 barrier units carrying trailing top-level
+   function/[let] declarations stay in place) with
+   the 45 dedup alias units moved to a trailing
+   [let] statement measures raw +5 / gzip9 +5 /
+   brotli11 -378 on connect; stacked with
+   [$L8]->[$3] (802 sites) raw -797 / gzip9 -78 /
+   brotli11 -502 three-negative.
+   Semantics: pure arrow initializers have no side
+   effects and bodies run only after module top
+   level completes, so pure-unit order is
+   unobservable (js90 argument); alias units
+   [Fxx=Fyy] read their target, so they must stay
+   after it -- moving all aliases after all pure
+   units preserves that.  Guards: dynamic
+   surface/template/regex shape abort (same scanner
+   family as fn-dedup); the chain before
+   [__fns = [] must parse as unique-name units that
+   are each either a pure arrow or an alias of a
+   pure unit in the same chain, else unchanged
+   (barrier units abort the pass).  Runs outermost,
+   after the digit renames except [$L8]->[$3],
+   which runs after this pass so the measured
+   stacking order is preserved.  Please BEAR
+   review. *)
+let fn_sort2_body body =
+  if not fn_sort2 then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let find_from sub start =
+        let ls = String.length sub in
+        let rec go i =
+          if i + ls > n then None
+          else if String.sub body i ls = sub then Some i
+          else go (i + 1)
+        in
+        go start
+      in
+      match find_from "__fns = [" 0 with
+      | None -> body
+      | Some tend -> begin
+          let starts = ref [] in
+          let i = ref 0 in
+          while !i + 5 <= tend do
+            if String.sub body !i 5 = "let F" then
+              starts := !i :: !starts;
+            incr i
+          done;
+          let try_chain start =
+            let chain = String.sub body start (tend - start) in
+            let m = String.length chain in
+            let abort = ref false in
+            let splits = ref [] in
+            let depth = ref 0 in
+            let i = ref 0 in
+            let prev_sig = ref '\000' in
+            while (not !abort) && !i < m do
+              let c = chain.[!i] in
+              if c = '"' || c = '\'' then begin
+                incr i;
+                let closed = ref false in
+                while (not !closed) && !i < m do
+                  let d = chain.[!i] in
+                  incr i;
+                  if d = '\\' && !i < m then incr i
+                  else if d = c then closed := true
+                  else if d = '\n' then abort := true
+                done;
+                if not !closed then abort := true;
+                prev_sig := c
+              end
+              else if
+                c = '/' && !i + 1 < m
+                && (chain.[!i + 1] = '/'
+                    || chain.[!i + 1] = '*')
+              then begin
+                if chain.[!i + 1] = '/' then begin
+                  while !i < m && chain.[!i] <> '\n' do
+                    incr i
+                  done
+                end
+                else begin
+                  i := !i + 2;
+                  let closed = ref false in
+                  while (not !closed) && !i + 1 < m do
+                    if
+                      chain.[!i] = '*'
+                      && chain.[!i + 1] = '/'
+                    then begin
+                      i := !i + 2;
+                      closed := true
+                    end
+                    else incr i
+                  done;
+                  if not !closed then abort := true
+                end
+              end
+              else if c = '/' then begin
+                if
+                  not
+                    (is_ident !prev_sig
+                     || !prev_sig = ')' || !prev_sig = ']')
+                then abort := true;
+                prev_sig := c;
+                incr i
+              end
+              else begin
+                if c = '{' || c = '(' || c = '[' then
+                  incr depth
+                else if c = '}' || c = ')' || c = ']' then
+                  decr depth;
+                if !depth < 0 then abort := true;
+                if c = ',' && !depth = 0 then
+                  splits := !i :: !splits;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+            done;
+            if !abort || !depth <> 0 then None
+            else begin
+              let bounds =
+                let pts =
+                  0 :: List.rev_map (fun p -> p + 1) !splits
+                in
+                List.combine pts
+                  (List.map (fun p -> p) (List.rev !splits)
+                   @ [ m ])
+              in
+              let units =
+                List.map
+                  (fun (a, b) -> String.sub chain a (b - a))
+                  bounds
+              in
+              let seen_names = Hashtbl.create 1024 in
+              let valid = ref (List.length units >= 2) in
+              let last_trailing = ref "" in
+              let parsed =
+                List.mapi
+                  (fun idx unit ->
+                    let rest =
+                      if idx = 0 then
+                        if
+                          String.length unit > 4
+                          && String.sub unit 0 4 = "let "
+                        then
+                          String.sub unit 4
+                            (String.length unit - 4)
+                        else begin
+                          valid := false;
+                          unit
+                        end
+                      else unit
+                    in
+                    let ls = String.length rest in
+                    let j = ref 0 in
+                    while !j < ls && is_ident rest.[!j] do
+                      incr j
+                    done;
+                    let name = String.sub rest 0 !j in
+                    if
+                      !j = 0 || name.[0] <> 'F'
+                      || Hashtbl.mem seen_names name
+                    then valid := false;
+                    Hashtbl.replace seen_names name ();
+                    let k = ref (ls - 1) in
+                    while
+                      !k >= 0
+                      && (rest.[!k] = ' '
+                          || rest.[!k] = '\n'
+                          || rest.[!k] = '\t'
+                          || rest.[!k] = ';')
+                    do
+                      decr k
+                    done;
+                    let trailing =
+                      if !k + 1 < ls then
+                        String.sub rest (!k + 1)
+                          (ls - !k - 1)
+                      else ""
+                    in
+                    if idx = List.length units - 1 then
+                      last_trailing := trailing
+                    else if trailing <> "" then
+                      valid := false;
+                    let core = String.sub rest 0 (!k + 1) in
+                    let rhs =
+                      if
+                        !j < String.length core
+                        && core.[!j] = '='
+                      then
+                        String.sub core (!j + 1)
+                          (String.length core - !j - 1)
+                      else begin
+                        valid := false;
+                        ""
+                      end
+                    in
+                    let pure =
+                      String.length rhs >= 8
+                      && rhs.[0] = '('
+                      && contains ")=>{" rhs
+                      && core.[String.length core - 1] = '}'
+                      &&
+                      (let depth = ref 0 in
+                       let i = ref 0 in
+                       let lr = String.length rhs in
+                       let early = ref false in
+                       while !i < lr do
+                         let c = rhs.[!i] in
+                         if c = '"' || c = '\'' then begin
+                           incr i;
+                           let closed = ref false in
+                           while (not !closed) && !i < lr do
+                             let d = rhs.[!i] in
+                             incr i;
+                             if d = '\\' && !i < lr then
+                               incr i
+                             else if d = c then
+                               closed := true
+                           done
+                         end
+                         else begin
+                           if c = '{' then incr depth
+                           else if c = '}' then begin
+                             decr depth;
+                             if !depth = 0 && !i < lr - 1
+                             then early := true
+                           end;
+                           incr i
+                         end
+                       done;
+                       not !early && !depth = 0)
+                    in
+                    let alias =
+                      (not pure)
+                      && String.length rhs > 0
+                      && rhs.[0] = 'F'
+                      &&
+                      (let ok = ref true in
+                       String.iter
+                         (fun c ->
+                           if not (is_ident c) then
+                             ok := false)
+                         rhs;
+                       !ok)
+                    in
+                    let barrier =
+                      (not pure) && (not alias)
+                      && String.length rhs >= 8
+                      && rhs.[0] = '('
+                      && contains ")=>{" rhs
+                    in
+                    if not (pure || alias || barrier) then
+                      valid := false;
+                    (name, rhs, core, pure, alias))
+                  units
+              in
+              let pure_names = Hashtbl.create 1024 in
+              List.iter
+                (fun (name, _, _, pure, _) ->
+                  if pure then
+                    Hashtbl.replace pure_names name ())
+                parsed;
+              List.iter
+                (fun (_, rhs, _, _, alias) ->
+                  if
+                    alias
+                    && not (Hashtbl.mem pure_names rhs)
+                  then valid := false)
+                parsed;
+              let pure_units =
+                List.filter
+                  (fun (_, _, _, pure, _) -> pure)
+                  parsed
+              in
+              if not !valid || List.length pure_units < 2
+              then None
+              else begin
+                let norm core =
+                  let buf =
+                    Buffer.create (String.length core)
+                  in
+                  let i = ref 0 in
+                  let ls = String.length core in
+                  while !i < ls do
+                    let c = core.[!i] in
+                    if
+                      (c >= 'a' && c <= 'z')
+                      || (c >= 'A' && c <= 'Z')
+                      || c = '_' || c = '$'
+                    then begin
+                      while
+                        !i < ls && is_ident core.[!i]
+                      do
+                        incr i
+                      done;
+                      Buffer.add_char buf 'I'
+                    end
+                    else if c >= '0' && c <= '9' then begin
+                      while
+                        !i < ls
+                        && core.[!i] >= '0'
+                        && core.[!i] <= '9'
+                      do
+                        incr i
+                      done;
+                      Buffer.add_char buf 'N'
+                    end
+                    else begin
+                      Buffer.add_char buf c;
+                      incr i
+                    end
+                  done;
+                  Buffer.contents buf
+                in
+                let sorted_pure =
+                  List.stable_sort
+                    (fun (na, la, _) (nb, lb, _) ->
+                      let c = String.compare na nb in
+                      if c <> 0 then c else compare la lb)
+                    (List.map
+                       (fun (_, _, core, _, _) ->
+                         (norm core, String.length core, core))
+                       pure_units)
+                in
+                let alias_units =
+                  List.filter_map
+                    (fun (_, _, core, _, alias) ->
+                      if alias then Some core else None)
+                    parsed
+                in
+                (* Barrier units (arrow plus trailing
+                   top-level function/[let] declarations)
+                   stay in place; sorted pure units fill
+                   the pure slots in order; alias units
+                   move to a trailing [let] statement so
+                   every alias still reads an initialized
+                   target. *)
+                let sorted_cores =
+                  ref
+                    (List.map
+                       (fun (_, _, core) -> core)
+                       sorted_pure)
+                in
+                let out_units =
+                  List.filter_map
+                    (fun (_, _, core, pure, alias) ->
+                      if alias then None
+                      else if pure then begin
+                        match !sorted_cores with
+                        | x :: rest ->
+                            sorted_cores := rest;
+                            Some x
+                        | [] -> Some core
+                      end
+                      else Some core)
+                    parsed
+                in
+                Some
+                  (String.sub body 0 start
+                   ^ "let "
+                   ^ String.concat "," out_units
+                   ^ (if alias_units = [] then ""
+                      else
+                        ";let "
+                        ^ String.concat "," alias_units)
+                   ^ !last_trailing
+                   ^ String.sub body tend (n - tend))
               end
             end
           in
@@ -50669,8 +51098,9 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    l7_rename_body
-      (l8_rename_body
+    l8_rename_body
+      (fn_sort2_body
+      (l7_rename_body
       (c5_rename_body
       (e3_rename_body
       (b0_rename_body
@@ -50714,7 +51144,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
