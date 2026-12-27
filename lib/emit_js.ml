@@ -37275,8 +37275,10 @@ let l0_jump_body body =
     end
   end
 
-(* const-helper3 (js81 audit, A/B default off;
-   SA_JS_CONST_HELPER3=1 enables): eight remaining
+(* const-helper3 (js81 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative
+   rule after harness 24/24 default/ch3;
+   SA_JS_CONST_HELPER3=0 disables): eight remaining
    const-arg call shapes on the js80 connect
    2,891,998 B rewrite to prepended arrow helpers
    (names from the free $<letter><digit> pool;
@@ -37304,8 +37306,8 @@ let l0_jump_body body =
    outermost, after l0-jump, on final body text. *)
 let const_helper3 =
   match Sys.getenv_opt "SA_JS_CONST_HELPER3" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let const_helper3_body body =
   if not const_helper3 then body
