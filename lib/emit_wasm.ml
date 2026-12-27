@@ -6630,7 +6630,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReaddir"; "fsMkdir"; "fsCopyFile"; "fsRename";
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
-        "fsCp"; "fsGlob"; "fsDu";
+        "fsCp"; "fsGlob"; "fsDu"; "fsGrep";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6711,6 +6711,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsCp" line
                 || starts "    fsGlob" line
                 || starts "    fsDu" line
+                || starts "    fsGrep" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -9618,6 +9619,171 @@ function saDefaultHost(ctx) {
       files, dirs, symlinks, hardlinks,
       entries: entries.length,
       largest: largest.slice(0, 5) };
+  };
+  // fsGrep(pattern, {path, regex, ignoreCase,
+  // context, followSymlinks, maxMatches, maxFiles,
+  // maxFileBytes}): in-project text search over the
+  // simulated + overlay layers (cluster 65).  The
+  // pattern is a literal string unless {regex:true}
+  // or a RegExp is passed; matching is per line
+  // (split on \n, trailing \r stripped), every
+  // occurrence is an entry {path, line, column,
+  // text, match} with 1-based line and 1-based
+  // code-unit column, sorted by path then line
+  // then column.  {context:n} adds contextBefore /
+  // contextAfter line arrays.  path names a file
+  // (searched itself), a directory subtree, or ""
+  // for the whole root; missing is ENOENT:3.
+  // Symlinks are not followed by default (counted
+  // skippedLinks); {followSymlinks:true} resolves
+  // them, dangling/loop links still only count.
+  // Hardlink paths each search (distinct paths).
+  // Files with a NUL byte count skippedBinary and
+  // are not searched; files over maxFileBytes
+  // (default 1MiB) count skippedLarge.  Over
+  // maxMatches (default 1000) or maxFiles
+  // (default 10000 candidate files) refuses loud
+  // with no partial result, never truncates.
+  // Invalid regex / empty pattern is EINVAL:1.
+  ctx.fsGrep = (pattern, options = {}) => {
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw new Error("sa-wasm: fsGrep " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxMatches = capN("maxMatches",
+      options.maxMatches, 1000);
+    const maxFiles = capN("maxFiles",
+      options.maxFiles, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 1048576);
+    const context = capN("context",
+      options.context, 0);
+    let re = null, lit = null;
+    if (pattern instanceof RegExp
+        || options.regex === true) {
+      const src = pattern instanceof RegExp
+        ? pattern.source : pattern;
+      if (typeof src !== "string" || !src)
+        throw fsDirErr("EINVAL", 1,
+          "fsGrep pattern must be a non-empty "
+          + "string or RegExp");
+      let flags = "g";
+      if (options.ignoreCase === true
+          || (pattern instanceof RegExp
+              && pattern.ignoreCase))
+        flags += "i";
+      try { re = new RegExp(src, flags); }
+      catch (e) {
+        throw fsDirErr("EINVAL", 1,
+          "fsGrep invalid regex " + src + ": "
+          + e.message);
+      }
+    } else {
+      if (typeof pattern !== "string" || !pattern)
+        throw fsDirErr("EINVAL", 1,
+          "fsGrep pattern must be a non-empty "
+          + "string or RegExp");
+      lit = options.ignoreCase === true
+        ? pattern.toLowerCase() : pattern;
+    }
+    const norm = fsNormArg("fsGrep",
+      options.path ?? "", true);
+    const raw = norm ? vfsGetRaw(norm) : null;
+    const under = vfsList().filter((e) => !norm
+      || e.path === norm
+      || e.path.startsWith(norm + "/"));
+    if (norm && !raw && !under.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsGrep no such path: " + norm);
+    const cands = under.filter((e) => !e.dir);
+    if (cands.length > maxFiles)
+      throw new Error("sa-wasm: fsGrep "
+        + (norm || ".") + " has " + cands.length
+        + " candidate files over maxFiles "
+        + maxFiles + "; raise the cap or narrow "
+        + "the path");
+    const matches = [];
+    let filesScanned = 0, skippedBinary = 0,
+      skippedLarge = 0, skippedLinks = 0;
+    const matchedFiles = new Set();
+    for (const e of cands) {
+      let bytes = null;
+      if (e.symlink) {
+        if (options.followSymlinks !== true) {
+          skippedLinks++; continue;
+        }
+        const got = vfsGet(e.path);
+        if (!got || got.dir) {
+          skippedLinks++; continue;
+        }
+        bytes = got.bytes;
+      } else {
+        const got = vfsGetRaw(e.path);
+        if (!got || got.dir) continue;
+        bytes = got.bytes;
+      }
+      if (bytes.length > maxFileBytes) {
+        skippedLarge++; continue;
+      }
+      if (bytes.includes(0)) {
+        skippedBinary++; continue;
+      }
+      filesScanned++;
+      const lines = new TextDecoder()
+        .decode(bytes).split("\n")
+        .map((l) => l.endsWith("\r")
+          ? l.slice(0, -1) : l);
+      for (let li = 0; li < lines.length; li++) {
+        const text = lines[li];
+        const hits = [];
+        if (re) {
+          re.lastIndex = 0;
+          let m;
+          while ((m = re.exec(text)) !== null) {
+            hits.push({ col: m.index,
+              match: m[0] });
+            if (!m[0].length) re.lastIndex++;
+            if (re.lastIndex > text.length) break;
+          }
+        } else {
+          const hay = options.ignoreCase === true
+            ? text.toLowerCase() : text;
+          let at = hay.indexOf(lit);
+          while (at >= 0) {
+            hits.push({ col: at,
+              match: text.slice(at,
+                at + lit.length) });
+            at = hay.indexOf(lit, at + lit.length);
+          }
+        }
+        for (const h of hits) {
+          const entry = { path: e.path,
+            line: li + 1, column: h.col + 1,
+            text, match: h.match };
+          if (context > 0) {
+            entry.contextBefore = lines.slice(
+              Math.max(0, li - context), li);
+            entry.contextAfter = lines.slice(
+              li + 1, li + 1 + context);
+          }
+          matches.push(entry);
+          matchedFiles.add(e.path);
+          if (matches.length > maxMatches)
+            throw new Error("sa-wasm: fsGrep "
+              + "matches over maxMatches "
+              + maxMatches + "; raise the cap or "
+              + "narrow the pattern");
+        }
+      }
+    }
+    return { matches, filesScanned,
+      filesMatched: matchedFiles.size,
+      skippedBinary, skippedLarge, skippedLinks };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -15332,6 +15498,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsCp(src, dst, options) { if (!ctx.fsCp) throw new Error("sa-wasm: fsCp needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCp(src, dst, options); },
     fsGlob(pattern, options) { if (!ctx.fsGlob) throw new Error("sa-wasm: fsGlob needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGlob(pattern, options); },
     fsDu(path, options) { if (!ctx.fsDu) throw new Error("sa-wasm: fsDu needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDu(path, options); },
+    fsGrep(pattern, options) { if (!ctx.fsGrep) throw new Error("sa-wasm: fsGrep needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGrep(pattern, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
