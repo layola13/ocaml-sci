@@ -4791,7 +4791,13 @@ type family_span = {
    segment100 and left no standalone group;
    segment101 (100404) adds the rsa/core2/fe medium
    literals -- rsa 10548B/13 pieces, core2
-   47179B/61, fe (ed||ecdsa field core) 2803B/10)
+   47179B/61, fe (ed||ecdsa field core) 2803B/10;
+   those three rose to families at segment102 and
+   left no standalone group; segment105 (100775)
+   adds the bcrypt/unicode/aes medium literals --
+   bcrypt 23635B/15 pieces, unicode 235554B/15,
+   aes 9978B/8, the last single-literal emit sites
+   >=2000B)
    without extending the
    segment83 family registration to them: a piece
    group declares no defined names, verdict class or
@@ -7999,12 +8005,24 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
+  let emit_pieces (name : string)
+      (pieces : string list) =
+    let (start, stop, spans, prefix) =
+      emit_pieces_record pieces
+    in
+    piece_groups86 :=
+      { pg_name = name; pg_start = start;
+        pg_stop = stop; pg_pieces = spans;
+        pg_ws_prefix = prefix }
+      :: !piece_groups86
+  in
   (* segment102 (100498): [emit_pieces] registrar
-     removed again -- the rsa/core2/fe groups
-     were the last standalone piece groups and
-     rose to families; [piece_groups86] stays
-     empty and the piece-group analysis surface
-     remains for the synthetic guards *)
+     removed -- the rsa/core2/fe groups were
+     the last standalone piece groups and rose
+     to families.  Segment105 (100775) reinstates
+     it for the bcrypt/unicode/aes medium
+     literals, the same registrar shape as
+     segments86-101. *)
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -14555,7 +14573,8 @@ static SA_UNUSED int32_t sa_cx_rsa_pkcs1_sign(
   let bcrypt_present =
     List.exists (fun s -> List.mem s.fname bcrypt_externs) externs
   in
-  if bcrypt_present then emit {|/* B-class bcrypt core helpers (muse 60335, order 6): the two
+  if bcrypt_present then emit_pieces "bcrypt"
+    [ {|/* B-class bcrypt core helpers (muse 60335, order 6): the two
    sa_bcrypt_* names mirrored from lib/bcrypt.ml via
    lib/interp.ml byte for byte (EksBlowfish over the pi-digit
    P-array/S-boxes, bcrypt base64, $2a$/$2b$/$2y$ identical,
@@ -14741,17 +14760,20 @@ static SA_UNUSED const uint32_t sa_cx_bcrypt_pi[1042] = {
   0x85cbfe4eu, 0x8ae88dd8u, 0x7aaaf9b0u, 0x4cf9aa7eu, 0x1948c25cu, 0x02fb8a8cu,
   0x01c36ae4u, 0xd6ebe1f9u, 0x90d4f869u, 0xa65cdea0u, 0x3f09252du, 0xc208e69fu,
   0xb74e6132u, 0xce77e25bu, 0x578fdfe3u, 0x3ac372e6u,
-};
+};|};
+    {|
 typedef struct {
   uint32_t p[18];
   uint32_t s[1024];
-} sa_cx_bcrypt_state;
+} sa_cx_bcrypt_state;|};
+    {|
 static SA_UNUSED uint32_t sa_cx_bcrypt_f(const sa_cx_bcrypt_state *st,
                                          uint32_t x) {
   return ((st->s[(x >> 24) & 0xFF] + st->s[256 + ((x >> 16) & 0xFF)]) ^
           st->s[512 + ((x >> 8) & 0xFF)]) +
          st->s[768 + (x & 0xFF)];
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bcrypt_encrypt(sa_cx_bcrypt_state *st,
                                            uint32_t blk[2]) {
   uint32_t l = blk[0], r = blk[1];
@@ -14773,7 +14795,8 @@ static SA_UNUSED void sa_cx_bcrypt_encrypt(sa_cx_bcrypt_state *st,
   l ^= st->p[17];
   blk[0] = l;
   blk[1] = r;
-}
+}|};
+    {|
 /* Cyclic big-endian word stream over data[0..len); with
    sign_extend, bytes >= 0x80 sign-extend into the word (the
    $2x$ bug).  len is never 0 here (key carries its NUL
@@ -14790,7 +14813,8 @@ static SA_UNUSED uint32_t sa_cx_bcrypt_stream_word(
     w = (w << 8) | b;
   }
   return w;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bcrypt_expand_salt(
     sa_cx_bcrypt_state *st, const unsigned char *key, int64_t klen,
     const unsigned char *salt, int sign_extend) {
@@ -14814,7 +14838,8 @@ static SA_UNUSED void sa_cx_bcrypt_expand_salt(
     st->s[2 * i] = blk[0];
     st->s[2 * i + 1] = blk[1];
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bcrypt_expand_zero(
     sa_cx_bcrypt_state *st, const unsigned char *key, int64_t klen,
     int sign_extend) {
@@ -14834,9 +14859,11 @@ static SA_UNUSED void sa_cx_bcrypt_expand_zero(
     st->s[2 * i] = blk[0];
     st->s[2 * i + 1] = blk[1];
   }
-}
+}|};
+    {|
 static SA_UNUSED const char sa_cx_bcrypt_alpha[] =
-    "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";|};
+    {|
 /* bcrypt's non-standard base64: LSB-first packing.  Writes
    exactly the encoded length (22 for 16 bytes, 31 for 23). */
 static SA_UNUSED void sa_cx_bcrypt_encode(const unsigned char *data,
@@ -14861,11 +14888,13 @@ static SA_UNUSED void sa_cx_bcrypt_encode(const unsigned char *data,
       }
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_bcrypt_b64val(char c) {
   const char *p = strchr(sa_cx_bcrypt_alpha, c);
   return p ? (int)(p - sa_cx_bcrypt_alpha) : -1;
-}
+}|};
+    {|
 /* Decode exactly len bytes; 0 when a character is outside the
    alphabet (the interpreter's decode_base64 raises Not_found
    the same way, reading only the characters it needs). */
@@ -14892,7 +14921,8 @@ static SA_UNUSED int sa_cx_bcrypt_decode(const char *text, int len,
     }
   }
   return 1;
-}
+}|};
+    {|
 /* 23-byte ciphertext for pw[0..pw_len) under 16-byte salt.
    Key material is the password up to its first NUL plus the
    terminator, built in a scratch copy so out may alias pw. */
@@ -14935,7 +14965,8 @@ static SA_UNUSED void sa_cx_bcrypt_ciphertext(
             (unsigned char)(cdata[i] >> (24 - 8 * j));
   free(key);
   free(st);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bcrypt_format(char minor, int cost,
                                           const unsigned char *salt,
                                           const unsigned char *ct,
@@ -14949,7 +14980,8 @@ static SA_UNUSED void sa_cx_bcrypt_format(char minor, int cost,
   out[6] = '$';
   sa_cx_bcrypt_encode(salt, 16, out + 7);
   sa_cx_bcrypt_encode(ct, 23, out + 29);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_bcrypt_hash(void *pw, int64_t pw_len,
                                            int64_t cost, void *out,
                                            int64_t cap,
@@ -14979,7 +15011,8 @@ static SA_UNUSED int32_t sa_cx_bcrypt_hash(void *pw, int64_t pw_len,
   if (!out) return 1;
   sa_cx_out_copy(out, text, 60);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_bcrypt_verify(void *pw, int64_t pw_len,
                                              void *hash,
                                              int64_t hash_len,
@@ -15014,11 +15047,12 @@ static SA_UNUSED int32_t sa_cx_bcrypt_verify(void *pw, int64_t pw_len,
   sa_cx_slot32(out_match, diff == 0 ? 1 : 0);
   return 0;
 }
-|};
+|} ];
   let unicode_present =
     List.exists (fun s -> List.mem s.fname unicode_externs) externs
   in
-  if unicode_present then emit {|/* B-class unicode_normalize core helpers (muse 60335, order 7):
+  if unicode_present then emit_pieces "unicode"
+    [ {|/* B-class unicode_normalize core helpers (muse 60335, order 7):
    sa_unicode_normalize mirrored from lib/interp.ml over the
    Unicode 15.0 tables in lib/unicode_data.ml (decomposition
    fully expanded, Hangul algorithmic, canonical ordering,
@@ -15477,7 +15511,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_canon_entries[6183] = {
   195093, 3397, 1, 195094, 3398, 1, 195095, 3399, 1, 195096, 3400, 1,
   195097, 3401, 1, 195098, 3402, 1, 195099, 3403, 1, 195100, 3404, 1,
   195101, 3405, 1,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_canon_pool[3406] = {
   65, 768, 65, 769, 65, 770, 65, 771, 65, 776, 65, 778, 67, 807, 69, 768,
   69, 769, 69, 770, 69, 776, 73, 768, 73, 769, 73, 770, 73, 776, 78, 771,
@@ -15751,7 +15786,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_canon_pool[3406] = {
   169398, 39138, 19251, 39209, 39335, 39362, 39422, 19406, 170800, 39698,
   40000, 40189, 19662, 19693, 40295, 172238, 19704, 172293, 172558, 172689,
   40635, 19798, 40697, 40702, 40709, 40719, 40726, 40763, 173568,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_compat_entries[17571] = {
   160, 0, 1, 168, 1, 2, 170, 3, 1, 175, 4, 2, 178, 6, 1, 179, 7, 1, 180, 8,
   2, 181, 10, 1, 184, 11, 2, 185, 13, 1, 186, 14, 1, 188, 15, 3, 189, 18, 3,
@@ -17067,7 +17103,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_compat_entries[17571] = {
   195092, 9102, 1, 195093, 9103, 1, 195094, 9104, 1, 195095, 9105, 1,
   195096, 9106, 1, 195097, 9107, 1, 195098, 9108, 1, 195099, 9109, 1,
   195100, 9110, 1, 195101, 9111, 1,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_compat_pool[9112] = {
   32, 32, 776, 97, 32, 772, 50, 51, 32, 769, 956, 32, 807, 49, 111, 49,
   8260, 52, 49, 8260, 50, 51, 8260, 52, 65, 768, 65, 769, 65, 770, 65, 771,
@@ -17769,7 +17806,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_compat_pool[9112] = {
   38953, 169398, 39138, 19251, 39209, 39335, 39362, 39422, 19406, 170800,
   39698, 40000, 40189, 19662, 19693, 40295, 172238, 19704, 172293, 172558,
   172689, 40635, 19798, 40697, 40702, 40709, 40719, 40726, 40763, 173568,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_ccc_entries[1844] = {
   768, 230, 769, 230, 770, 230, 771, 230, 772, 230, 773, 230, 774, 230, 775,
   230, 776, 230, 777, 230, 778, 230, 779, 230, 780, 230, 781, 230, 782, 230,
@@ -17912,7 +17950,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_ccc_entries[1844] = {
   220, 124143, 230, 125136, 220, 125137, 220, 125138, 220, 125139, 220,
   125140, 220, 125141, 220, 125142, 220, 125252, 230, 125253, 230, 125254,
   230, 125255, 230, 125256, 230, 125257, 230, 125258, 7,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_compose_entries[2823] = {
   60, 824, 8814, 61, 824, 8800, 62, 824, 8815, 65, 768, 192, 65, 769, 193,
   65, 770, 194, 65, 771, 195, 65, 772, 256, 65, 774, 258, 65, 775, 550, 65,
@@ -18124,7 +18163,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_compose_entries[2823] = {
   69938, 69927, 69935, 70471, 70462, 70475, 70471, 70487, 70476, 70841,
   70832, 70844, 70841, 70842, 70843, 70841, 70845, 70846, 71096, 71087,
   71098, 71097, 71087, 71099, 71989, 71984, 71992,
-};
+};|};
+    {|
 
 static SA_UNUSED int64_t sa_cx_uni_bsearch(const uint32_t *entries,
     int64_t stride, uint32_t key0, int64_t key1, int64_t count) {
@@ -18142,13 +18182,16 @@ static SA_UNUSED int64_t sa_cx_uni_bsearch(const uint32_t *entries,
     if (cmp < 0) lo = mid + 1; else hi = mid - 1;
   }
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_uni_ccc(uint32_t cp) {
   int64_t i = sa_cx_uni_bsearch(sa_cx_uni_ccc_entries, 2, cp, -1,
       (int64_t)(sizeof sa_cx_uni_ccc_entries / sizeof(uint32_t)));
   return i < 0 ? 0 : (int64_t)sa_cx_uni_ccc_entries[i * 2 + 1];
-}
-typedef struct { uint32_t *v; int64_t n; int64_t cap; } sa_cx_uni_vec;
+}|};
+    {|
+typedef struct { uint32_t *v; int64_t n; int64_t cap; } sa_cx_uni_vec;|};
+    {|
 static SA_UNUSED void sa_cx_uni_push(sa_cx_uni_vec *vec, uint32_t cp) {
   if (vec->n >= vec->cap) {
     int64_t ncap = vec->cap > 0 ? vec->cap * 2 : 64;
@@ -18157,7 +18200,8 @@ static SA_UNUSED void sa_cx_uni_push(sa_cx_uni_vec *vec, uint32_t cp) {
     vec->v = nv; vec->cap = ncap;
   }
   vec->v[vec->n++] = cp;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_uni_decompose(int64_t form, uint32_t cp,
     sa_cx_uni_vec *acc) {
   if (cp >= 0xAC00 && cp <= 0xD7A3) {
@@ -18182,7 +18226,8 @@ static SA_UNUSED void sa_cx_uni_decompose(int64_t form, uint32_t cp,
       for (k = 0; k < len; k++) sa_cx_uni_push(acc, pool[off + k]);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_uni_compose_pair(uint32_t a, uint32_t b) {
   int64_t i;
   if (a >= 0x1100 && a <= 0x1112 && b >= 0x1161 && b <= 0x1175)
@@ -18193,10 +18238,12 @@ static SA_UNUSED int64_t sa_cx_uni_compose_pair(uint32_t a, uint32_t b) {
   i = sa_cx_uni_bsearch(sa_cx_uni_compose_entries, 3, a, (int64_t)b,
       (int64_t)(sizeof sa_cx_uni_compose_entries / sizeof(uint32_t)));
   return i < 0 ? -1 : (int64_t)sa_cx_uni_compose_entries[i * 3 + 2];
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_uni_encode_len(uint32_t cp) {
   return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_uni_encode(unsigned char *dst, uint32_t cp) {
   if (cp < 0x80) dst[0] = (unsigned char)cp;
   else if (cp < 0x800) {
@@ -18212,7 +18259,8 @@ static SA_UNUSED void sa_cx_uni_encode(unsigned char *dst, uint32_t cp) {
     dst[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
     dst[3] = (unsigned char)(0x80 | (cp & 0x3F));
   }
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
     int64_t len, int64_t form, void *out, int64_t cap) {
   const unsigned char *s = (const unsigned char *)text;
@@ -18314,7 +18362,7 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   free(result);
   return needed;
 }
-|};
+|} ];
   let probe_present =
     List.exists (fun s -> List.mem s.fname probe_externs) externs
   in
@@ -21783,7 +21831,8 @@ static SA_UNUSED int32_t sa_cx_rx_free_split(uint64_t h) {
   let aes_present =
     List.exists (fun s -> List.mem s.fname aes_externs) externs
   in
-  if aes_present then emit {|/* B-class AES-GCM core helpers (muse 60335, order 2):
+  if aes_present then emit_pieces "aes"
+    [ {|/* B-class AES-GCM core helpers (muse 60335, order 2):
    sa_aes_gcm_encrypt/decrypt mirrored from lib/interp.ml
    (AES-128/256, 12-byte nonce, out = ct||tag16, out_len written
    before the cap/out/key-length checks, cap short returns 9,
@@ -21808,12 +21857,14 @@ static SA_UNUSED const unsigned char sa_cx_aes_sbox[256] = {
   0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
   0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
   0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16
-};
+};|};
+    {|
 static SA_UNUSED unsigned char sa_cx_aes_xtime(unsigned char x) {
   unsigned int v = (unsigned int)x << 1;
   if (v & 0x100) v ^= 0x11b;
   return (unsigned char)(v & 0xff);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_aes_expand(const unsigned char *key,
                                       int64_t klen, unsigned char *w) {
   int nk = (int)(klen / 4);
@@ -21837,7 +21888,8 @@ static SA_UNUSED int sa_cx_aes_expand(const unsigned char *key,
       w[4 * i + j] = (unsigned char)(w[4 * (i - nk) + j] ^ t[j]);
   }
   return nr;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_aes_block(const unsigned char *w, int nr,
                                       const unsigned char *in,
                                       unsigned char *out) {
@@ -21867,7 +21919,8 @@ static SA_UNUSED void sa_cx_aes_block(const unsigned char *w, int nr,
       s[i] = (unsigned char)(s[i] ^ w[16 * round + i]);
   }
   memcpy(out, s, 16);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ghash_mul(const unsigned char *x,
                                       const unsigned char *h,
                                       unsigned char *z) {
@@ -21883,7 +21936,8 @@ static SA_UNUSED void sa_cx_ghash_mul(const unsigned char *x,
     v[0] = (unsigned char)(v[0] >> 1);
     if (lsb) v[0] = (unsigned char)(v[0] ^ 0xe1);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ghash(const unsigned char *h,
                                   const unsigned char *aad, int64_t alen,
                                   const unsigned char *ct, int64_t clen,
@@ -21912,7 +21966,8 @@ static SA_UNUSED void sa_cx_ghash(const unsigned char *h,
                  ^ (unsigned char)(cbits >> (8 * (7 - i))));
   }
   sa_cx_ghash_mul(x, h, out);
-}
+}|};
+    {|
 /* body is the plaintext (encrypt) or ciphertext without tag
    (decrypt); writes the transformed body to out and the tag to
    tag, mirroring aes_gcm_crypt in lib/interp.ml */
@@ -21953,7 +22008,8 @@ static SA_UNUSED void sa_cx_aes_gcm_crypt(const unsigned char *key,
   sa_cx_ghash(h, aad, alen, encrypt ? out : data, dlen, s);
   sa_cx_aes_block(w, nr, j0, ej0);
   for (int i = 0; i < 16; i++) tag[i] = (unsigned char)(s[i] ^ ej0[i]);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
                                        void *nonce, void *aad,
                                        int64_t alen, void *data,
@@ -22001,7 +22057,7 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
   free(tmp);
   return 0;
 }
-|};
+|} ];
   let ed_present =
     List.exists (fun s -> List.mem s.fname ed_externs) externs
   in
@@ -60990,7 +61046,17 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false, true )
+                          g.pg_ws_prefix, false,
+                          (* segment105 shadow: the
+                             bcrypt/unicode/aes groups
+                             count span coverage/
+                             exactness but do not cut
+                             until their dual is
+                             zero-diff *)
+                          not
+                            (List.mem g.pg_name
+                               [ "bcrypt"; "unicode";
+                                 "aes" ]) )
                   | None ->
                       (* misaligned entry inside an uncut
                          family keeps its piece span, as
