@@ -39318,8 +39318,14 @@ static SA_UNUSED long sa_cx_fs_stat_nsec(
     {|
 static SA_UNUSED double sa_cx_fs_floor_d(double x) {
   /* floor without libm (math.h is only emitted for the
-     sa_math names) */
-  int64_t i = (int64_t)x;
+     sa_math names); outside int64 range (and NaN/inf)
+     floor is the identity, and the bare cast would be
+     UB (overflow96, muse 99881) */
+  int64_t i;
+  if (!(x >= -9223372036854775808.0 &&
+        x < 9223372036854775808.0))
+    return x;
+  i = (int64_t)x;
   return (double)i > x ? (double)(i - 1) : (double)i;
 }|};
     {|
@@ -55503,7 +55509,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                     (String.concat "/"
                        (List.map prim_type_name lhs_tys))))
       | Op_sext -> Printf.sprintf "sa_sext(%s, %d)" ea bits
-      | Op_fptosi -> Printf.sprintf "((uint64_t)(int64_t)%s)" fa
+      | Op_fptosi ->
+          (* overflow96 (muse 99881): the bare (int64_t) cast is
+             UB out of range / NaN and diverges at -O2 (NaN -> 0).
+             Interpreter Int64.of_float and ASM cvttsd2si both
+             give INT64_MIN there; guard inline to mirror them.
+             fa is the pure sa_f64(reg) form, safe to repeat. *)
+          Printf.sprintf
+            "((uint64_t)(%s >= -9223372036854775808.0 && %s < \
+             9223372036854775808.0 ? (int64_t)%s : \
+             (-9223372036854775807LL - 1)))"
+            fa fa fa
       | Op_sitofp -> Printf.sprintf "sa_bits((double)%s)" sa
       | Op_uitofp -> Printf.sprintf "sa_bits((double)%s)" ea
       | Op_fptrunc ->

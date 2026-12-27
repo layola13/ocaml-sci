@@ -231361,7 +231361,55 @@ L_ENTRY:
               "!x"; "!handle"; "!hslot" ])
      with
      | Ok _ -> true
-     | Error _ -> false)
+     | Error _ -> false);
+  (* overflow96 (99881): fptosi out-of-range/NaN mirrors
+     interpreter Int64.of_float / ASM cvttsd2si (INT64_MIN),
+     never the bare UB cast; slot wrap/div/shift guards hold *)
+  let ov96_fptosi =
+    "@conv(x: f64) -> i64:\nL_E:\n    r = fptosi x\n    return r\n\
+     @main() -> i32:\nL_E:\n\
+     \    a = call @conv(1.0e30)\n\
+     \    b = call @conv(-nan)\n\
+     \    c = call @conv(42.9)\n\
+     \    s1 = eq a, -9223372036854775808\n\
+     \    s2 = eq b, -9223372036854775808\n\
+     \    s3 = eq c, 42\n\
+     \    t1 = add s1, s2\n\
+     \    tot = add t1, s3\n\
+     \    !a\n    !b\n    !c\n    !s1\n    !s2\n    !s3\n    !t1\n\
+     \    ok = eq tot, 3\n    !tot\n\
+     \    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    return 0\n\
+     L_N:\n    !ok\n    return 1\n"
+  in
+  check "overflow96 fptosi_guard_emit"
+    (let c = cap94_emit ov96_fptosi true true in
+     Util.contains c
+       ">= -9223372036854775808.0 && sa_f64(x) < \
+        9223372036854775808.0 ? (int64_t)sa_f64(x)"
+     && not (Util.contains c "((uint64_t)(int64_t)sa_f64(x))"));
+  check "overflow96 fptosi_run_int64min"
+    (run_str ov96_fptosi = (0, ""));
+  check "overflow96 slot_wrap_run"
+    (run_str
+       ("@main() -> i32:\nL_E:\n\
+         \    q = sdiv -9223372036854775808, -1\n\
+         \    a = add 9223372036854775807, 1\n\
+         \    s = shl 1, 64\n\
+         \    t = ashr -16, 65\n\
+         \    s1 = eq q, -9223372036854775808\n\
+         \    s2 = eq a, -9223372036854775808\n\
+         \    s3 = eq s, 1\n\
+         \    s4 = eq t, -8\n\
+         \    t1 = add s1, s2\n\
+         \    t2 = add s3, s4\n\
+         \    tot = add t1, t2\n\
+         \    !q\n    !a\n    !s\n    !t\n\
+         \    !s1\n    !s2\n    !s3\n    !s4\n    !t1\n    !t2\n\
+         \    ok = eq tot, 4\n    !tot\n\
+         \    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    return 0\n\
+         L_N:\n    !ok\n    return 1\n")
+     = (0, ""))
+
 
 let () =
   test_emit_c ();
