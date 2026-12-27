@@ -4780,7 +4780,11 @@ type family_span = {
    task/der/io_time/proc medium literals --
    task 32612B/185 pieces, der 23556B/38,
    io_time 11619B/74, proc 21496B/74 -- after the
-   http combo rose to families at segment91)
+   http combo rose to families at segment91;
+   segment97 (100056) adds the crypto/env medium
+   literals -- crypto 50909B/64 pieces, env
+   23473B/64 -- after the task combo rose to
+   families at segment93)
    without extending the
    segment83 family registration to them: a piece
    group declares no defined names, verdict class or
@@ -6444,9 +6448,19 @@ let emit_c_full_blocks_pieces (m : module_)
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
-  (* segment93 (99506): [emit_pieces] registrar removed
-     again -- the task/der/io_time/proc groups rose to
-     families, leaving no standalone piece group *)
+  (* segment97 (100056): [emit_pieces] registrar back
+     for the crypto/env piece groups; segment93 had
+     removed it when the task/der/io_time/proc groups
+     rose to families *)
+  let emit_pieces (name : string) (pieces : string list) =
+    let (start, stop, spans, prefix) =
+      emit_pieces_record pieces
+    in
+    piece_groups86 :=
+      { pg_name = name; pg_start = start; pg_stop = stop;
+        pg_pieces = spans; pg_ws_prefix = prefix }
+      :: !piece_groups86
+  in
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -29997,7 +30011,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_store_response(uint64_t h,
                             (int64_t)time(0), &scratch);
 }
 |};
-  if crypto_present then emit {|/* F-class crypto_rest whole-family core helpers (muse 61117
+  if crypto_present then emit_pieces "crypto"
+    [ {|/* F-class crypto_rest whole-family core helpers (muse 61117
    order 3): all 23 names mirrored from lib/interp.ml --
    md5/sha1/sha256/sha384/sha512 one-shot digests, hmac
    sha1/256/512 plus lowercase-hex forms, pbkdf2-hmac-sha256,
@@ -30019,13 +30034,16 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_store_response(uint64_t h,
    checks it.  No dependency beyond libc. */
 static SA_UNUSED uint32_t sa_cx_cr_rotr32(uint32_t x, int n) {
   return (x >> n) | (x << (32 - n));
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_cr_rotl32(uint32_t x, int n) {
   return (x << n) | (x >> (32 - n));
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cr_rotr64(uint64_t x, int n) {
   return (x >> n) | (x << (64 - n));
-}
+}|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_cr_sha256_k[64] = {
   0x428a2f98U,0x71374491U,0xb5c0fbcfU,0xe9b5dba5U,0x3956c25bU,0x59f111f1U,
   0x923f82a4U,0xab1c5ed5U,0xd807aa98U,0x12835b01U,0x243185beU,0x550c7dc3U,
@@ -30037,7 +30055,8 @@ static SA_UNUSED const uint32_t sa_cx_cr_sha256_k[64] = {
   0xc24b8b70U,0xc76c51a3U,0xd192e819U,0xd6990624U,0xf40e3585U,0x106aa070U,
   0x19a4c116U,0x1e376c08U,0x2748774cU,0x34b0bcb5U,0x391c0cb3U,0x4ed8aa4aU,
   0x5b9cca4fU,0x682e6ff3U,0x748f82eeU,0x78a5636fU,0x84c87814U,0x8cc70208U,
-  0x90befffaU,0xa4506cebU,0xbef9a3f7U,0xc67178f2U };
+  0x90befffaU,0xa4506cebU,0xbef9a3f7U,0xc67178f2U };|};
+    {|
 static SA_UNUSED void sa_cx_cr_sha256(const unsigned char *data,
                                       int64_t len, unsigned char *out) {
   uint32_t h[8] = { 0x6a09e667U,0xbb67ae85U,0x3c6ef372U,0xa54ff53aU,
@@ -30082,7 +30101,8 @@ static SA_UNUSED void sa_cx_cr_sha256(const unsigned char *data,
   for (i = 0; i < 8; i++)
     for (t = 0; t < 4; t++)
       out[i*4+t] = (unsigned char)(h[i] >> (8 * (3 - t)));
-}
+}|};
+    {|
 static SA_UNUSED const uint64_t sa_cx_cr_sha512_k[80] = {
   0x428a2f98d728ae22ULL,0x7137449123ef65cdULL,0xb5c0fbcfec4d3b2fULL,
   0xe9b5dba58189dbbcULL,0x3956c25bf348b538ULL,0x59f111f1b605d019ULL,
@@ -30110,7 +30130,8 @@ static SA_UNUSED const uint64_t sa_cx_cr_sha512_k[80] = {
   0x0a637dc5a2c898a6ULL,0x113f9804bef90daeULL,0x1b710b35131c471bULL,
   0x28db77f523047d84ULL,0x32caab7b40c72493ULL,0x3c9ebe0a15c9bebcULL,
   0x431d67c49c100d4cULL,0x4cc5d4becb3e42b6ULL,0x597f299cfc657e2aULL,
-  0x5fcb6fab3ad6faecULL,0x6c44198c4a475817ULL };
+  0x5fcb6fab3ad6faecULL,0x6c44198c4a475817ULL };|};
+    {|
 static SA_UNUSED void sa_cx_cr_sha512_gen(const uint64_t *h0, int words,
                                           const unsigned char *data,
                                           int64_t len, unsigned char *out) {
@@ -30158,7 +30179,8 @@ static SA_UNUSED void sa_cx_cr_sha512_gen(const uint64_t *h0, int words,
   for (i = 0; i < words; i++)
     for (t = 0; t < 8; t++)
       out[i*8+t] = (unsigned char)(h[i] >> (8 * (7 - t)));
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_sha512(const unsigned char *data,
                                       int64_t len, unsigned char *out) {
   static const uint64_t h0[8] = {
@@ -30166,7 +30188,8 @@ static SA_UNUSED void sa_cx_cr_sha512(const unsigned char *data,
     0xa54ff53a5f1d36f1ULL,0x510e527fade682d1ULL,0x9b05688c2b3e6c1fULL,
     0x1f83d9abfb41bd6bULL,0x5be0cd19137e2179ULL };
   sa_cx_cr_sha512_gen(h0, 8, data, len, out);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_sha384(const unsigned char *data,
                                       int64_t len, unsigned char *out) {
   static const uint64_t h0[8] = {
@@ -30174,7 +30197,8 @@ static SA_UNUSED void sa_cx_cr_sha384(const unsigned char *data,
     0x152fecd8f70e5939ULL,0x67332667ffc00b31ULL,0x8eb44a8768581511ULL,
     0xdb0c2e0d64f98fa7ULL,0x47b5481dbefa4fa4ULL };
   sa_cx_cr_sha512_gen(h0, 6, data, len, out);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_sha1(const unsigned char *data,
                                     int64_t len, unsigned char *out) {
   uint32_t h[5] = { 0x67452301U,0xefcdab89U,0x98badcfeU,0x10325476U,
@@ -30212,7 +30236,8 @@ static SA_UNUSED void sa_cx_cr_sha1(const unsigned char *data,
   for (i = 0; i < 5; i++)
     for (t = 0; t < 4; t++)
       out[i*4+t] = (unsigned char)(h[i] >> (8 * (3 - t)));
-}
+}|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_cr_md5_k[64] = {
   0xd76aa478U,0xe8c7b756U,0x242070dbU,0xc1bdceeeU,0xf57c0fafU,0x4787c62aU,
   0xa8304613U,0xfd469501U,0x698098d8U,0x8b44f7afU,0xffff5bb1U,0x895cd7beU,
@@ -30224,7 +30249,8 @@ static SA_UNUSED const uint32_t sa_cx_cr_md5_k[64] = {
   0xd4ef3085U,0x04881d05U,0xd9d4d039U,0xe6db99e5U,0x1fa27cf8U,0xc4ac5665U,
   0xf4292244U,0x432aff97U,0xab9423a7U,0xfc93a039U,0x655b59c3U,0x8f0ccc92U,
   0xffeff47dU,0x85845dd1U,0x6fa87e4fU,0xfe2ce6e0U,0xa3014314U,0x4e0811a1U,
-  0xf7537e82U,0xbd3af235U,0x2ad7d2bbU,0xeb86d391U };
+  0xf7537e82U,0xbd3af235U,0x2ad7d2bbU,0xeb86d391U };|};
+    {|
 static SA_UNUSED void sa_cx_cr_md5(const unsigned char *data,
                                    int64_t len, unsigned char *out) {
   static const int s_shifts[64] = {
@@ -30269,13 +30295,15 @@ static SA_UNUSED void sa_cx_cr_md5(const unsigned char *data,
       for (j = 0; j < 4; j++)
         out[i*4+j] = (unsigned char)(hs[i] >> (8 * j));
   }
-}
+}|};
+    {|
 /* digest selector: 0 md5/16, 1 sha1/20, 2 sha256/32, 3 sha384/48,
    4 sha512/64 */
 static SA_UNUSED int64_t sa_cx_cr_digest_len(int alg) {
   static const int lens[5] = { 16, 20, 32, 48, 64 };
   return lens[alg];
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_digest(int alg, const unsigned char *data,
                                       int64_t len, unsigned char *out) {
   if (len < 0) len = 0;
@@ -30286,7 +30314,8 @@ static SA_UNUSED void sa_cx_cr_digest(int alg, const unsigned char *data,
     case 3: sa_cx_cr_sha384(data, len, out); break;
     default: sa_cx_cr_sha512(data, len, out); break;
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_hash(int alg, void *data, int64_t dlen,
                                        void *out) {
   unsigned char dig[64];
@@ -30296,7 +30325,8 @@ static SA_UNUSED int32_t sa_cx_cr_hash(int alg, void *data, int64_t dlen,
   sa_cx_cr_digest(alg, (const unsigned char *)data, dlen, dig);
   sa_cx_out_copy(out, dig, sa_cx_cr_digest_len(alg));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_hmac(int alg, int64_t block,
                                     const unsigned char *key, int64_t klen,
                                     const unsigned char *msg, int64_t mlen,
@@ -30319,7 +30349,8 @@ static SA_UNUSED void sa_cx_cr_hmac(int alg, int64_t block,
   memcpy(buf + block, out, (size_t)sa_cx_cr_digest_len(alg));
   sa_cx_cr_digest(alg, buf, block + sa_cx_cr_digest_len(alg), out);
   free(buf);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_hmac_entry(int alg, int64_t block,
                                              void *key, int64_t klen,
                                              void *msg, int64_t mlen,
@@ -30334,7 +30365,8 @@ static SA_UNUSED int32_t sa_cx_cr_hmac_entry(int alg, int64_t block,
                 (const unsigned char *)msg, mlen, dig);
   sa_cx_out_copy(out, dig, sa_cx_cr_digest_len(alg));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_hmac_hex(int alg, void *key, int64_t klen,
                                            void *msg, int64_t mlen,
                                            void *out, int64_t cap,
@@ -30361,7 +30393,8 @@ static SA_UNUSED int32_t sa_cx_cr_hmac_hex(int alg, void *key, int64_t klen,
     sa_cx_out_copy(out, hex, need);
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_pbkdf2(void *pw, int64_t pwlen,
                                          void *salt, int64_t slen,
                                          int64_t iterations, void *out,
@@ -30415,7 +30448,8 @@ static SA_UNUSED int32_t sa_cx_cr_pbkdf2(void *pw, int64_t pwlen,
   free(pw_snap);
   free(salt_snap);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_hkdf(void *salt, int64_t slen,
                                        void *ikm, int64_t ilen,
                                        void *info, int64_t flen,
@@ -30469,7 +30503,8 @@ static SA_UNUSED int32_t sa_cx_cr_hkdf(void *salt, int64_t slen,
   }
   free(info_snap);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_random(void *out, int64_t len) {
   FILE *f;
   size_t got;
@@ -30485,7 +30520,8 @@ static SA_UNUSED int32_t sa_cx_cr_random(void *out, int64_t len) {
   }
   fclose(f);
   return got == (size_t)len ? 0 : 6;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_timing_equal(void *a, int64_t alen,
                                                void *b, int64_t blen,
                                                void *out) {
@@ -30504,7 +30540,8 @@ static SA_UNUSED int32_t sa_cx_cr_timing_equal(void *a, int64_t alen,
                        ^ ((const unsigned char *)b)[i]);
   if (diff == 0) sa_cx_slot32(out, 1);
   return 0;
-}
+}|};
+    {|
 /* pem_decode mirror: first begin/end marker pair for the label,
    body lines trimmed, empty and colon-bearing lines skipped,
    strict base64 (groups of 4, '=' only as group tail). */
@@ -30515,7 +30552,8 @@ static SA_UNUSED int sa_cx_cr_b64_val(unsigned char c) {
   if (c == '+') return 62;
   if (c == '/') return 63;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_cr_find_sub(const unsigned char *hay,
                                            int64_t n,
                                            const unsigned char *needle,
@@ -30524,7 +30562,8 @@ static SA_UNUSED int64_t sa_cx_cr_find_sub(const unsigned char *hay,
   for (i = start; i + m <= n; i++)
     if (memcmp(hay + i, needle, (size_t)m) == 0) return i;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_pem_decode(void *pem, int64_t pem_len,
                                              void *label, int64_t label_len,
                                              void *out, int64_t cap,
@@ -30616,7 +30655,8 @@ static SA_UNUSED int32_t sa_cx_cr_pem_decode(void *pem, int64_t pem_len,
   if (dlen > 0) sa_cx_out_copy(out, dec, dlen);
   free(dec);
   return 0;
-}
+}|};
+    {|
 /* x509_validity mirror over the sa_cx_der_* block */
 static SA_UNUSED int64_t sa_cx_cr_days_from_civil(int64_t y0, int64_t m,
                                                   int64_t d) {
@@ -30627,7 +30667,8 @@ static SA_UNUSED int64_t sa_cx_cr_days_from_civil(int64_t y0, int64_t m,
   int64_t doy = (153 * mp + 2) / 5 + d - 1;
   int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
   return era * 146097 + doe - 719468;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_cr_parse_uint(const unsigned char *b, int64_t n,
                                          int64_t *out) {
   int64_t v = 0, i;
@@ -30638,7 +30679,8 @@ static SA_UNUSED int sa_cx_cr_parse_uint(const unsigned char *b, int64_t n,
   }
   *out = v;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_cr_parse_time(const sa_cx_der_elem *e,
                                          int64_t *out) {
   const unsigned char *b = e->content;
@@ -30665,7 +30707,8 @@ static SA_UNUSED int sa_cx_cr_parse_time(const sa_cx_der_elem *e,
   *out = sa_cx_cr_days_from_civil(year, mo, dy) * 86400
        + hh * 3600 + mi * 60 + ss;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_x509_validity(void *cert, int64_t clen,
                                                 void *out_nb, void *out_na) {
   sa_cx_der_elem outer, okids[1], kids[8], vkids[2];
@@ -30686,7 +30729,8 @@ static SA_UNUSED int32_t sa_cx_cr_x509_validity(void *cert, int64_t clen,
   sa_cx_slot64(out_nb, nb);
   sa_cx_slot64(out_na, na);
   return 0;
-}
+}|};
+    {|
 /* ecdsa signature DER<->raw mirror */
 static SA_UNUSED int sa_cx_cr_ecdsa_der_int(const sa_cx_der_elem *e,
                                             unsigned char *out32) {
@@ -30704,7 +30748,8 @@ static SA_UNUSED int sa_cx_cr_ecdsa_der_int(const sa_cx_der_elem *e,
   memset(out32, 0, 32);
   memcpy(out32 + 32 - mag_len, mag, (size_t)mag_len);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_ecdsa_der_to_raw(void *der, int64_t dlen,
                                                    void *out) {
   sa_cx_der_elem outer, kids[2];
@@ -30720,7 +30765,8 @@ static SA_UNUSED int32_t sa_cx_cr_ecdsa_der_to_raw(void *der, int64_t dlen,
       || !sa_cx_cr_ecdsa_der_int(&kids[1], raw + 32)) return 1;
   sa_cx_out_copy(out, raw, 64);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_ecdsa_raw_to_der(void *raw, void *out,
                                                    int64_t cap,
                                                    void *out_len) {
@@ -30745,7 +30791,8 @@ static SA_UNUSED int32_t sa_cx_cr_ecdsa_raw_to_der(void *raw, void *out,
   der[0] = 0x30;
   der[1] = (unsigned char)dlen;
   return sa_cx_der_write_out(out, cap, out_len, der, dlen + 2);
-}
+}|};
+    {|
 /* rsa OAEP-SHA256 decrypt mirror over sa_cx_bn_* modexp */
 static SA_UNUSED void sa_cx_cr_mgf1(const unsigned char *seed,
                                     int64_t seed_len, unsigned char *out,
@@ -30768,7 +30815,8 @@ static SA_UNUSED void sa_cx_cr_mgf1(const unsigned char *seed,
     done += take;
     counter++;
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_rsa_oaep_decrypt(
     void *key, int64_t klen, void *label, int64_t llen, void *ct,
     int64_t clen, void *out, int64_t cap, void *out_len) {
@@ -30815,7 +30863,8 @@ static SA_UNUSED int32_t sa_cx_cr_rsa_oaep_decrypt(
   if (k - 33 - sep - 1 > 0)
     sa_cx_out_copy(out, db + sep + 1, k - 33 - sep - 1);
   return 0;
-}
+}|};
+    {|
 /* rsa keygen mirror: 30-bit-limb arithmetic beyond the modexp
    core (add/sub/mul/divmod/gcd/small ops), Miller-Rabin with
    the interpreter's bases, DER encode of SPKI + PKCS#8.  Limb
@@ -30834,21 +30883,25 @@ static SA_UNUSED int sa_cx_cr_bn_bitlen(const uint32_t *a, int l) {
     }
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_cr_bn_is_zero(const uint32_t *a, int l) {
   int i;
   for (i = 0; i < l; i++) if (a[i]) return 0;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_zero(uint32_t *a, int l) {
   int i;
   for (i = 0; i < l; i++) a[i] = 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_copy(uint32_t *dst, const uint32_t *src,
                                        int l) {
   int i;
   for (i = 0; i < l; i++) dst[i] = src[i];
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_add(const uint32_t *a, int la,
                                       const uint32_t *b, int lb,
                                       uint32_t *out, int *lout) {
@@ -30861,14 +30914,16 @@ static SA_UNUSED void sa_cx_cr_bn_add(const uint32_t *a, int la,
     carry = v >> 30;
   }
   *lout = l;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_sub(const uint32_t *a, int la,
                                       const uint32_t *b, int lb,
                                       uint32_t *out) {
   int i;
   for (i = 0; i < la; i++) out[i] = a[i];
   sa_cx_bn_sub_inplace(out, la, b, lb);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_mul(const uint32_t *a, int la,
                                       const uint32_t *b, int lb,
                                       uint32_t *out, int *lout) {
@@ -30894,7 +30949,8 @@ static SA_UNUSED void sa_cx_cr_bn_mul(const uint32_t *a, int la,
     }
   }
   *lout = la + lb;
-}
+}|};
+    {|
 /* bitwise long division, quotient/remainder resized to dividend
    length, as interp bn_divmod */
 static SA_UNUSED void sa_cx_cr_bn_divmod(const uint32_t *a, int la,
@@ -30921,14 +30977,16 @@ static SA_UNUSED void sa_cx_cr_bn_divmod(const uint32_t *a, int la,
     }
   }
   for (i = 0; i < la; i++) rem[i] = r[i];
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_mod(const uint32_t *a, int la,
                                       const uint32_t *b, int lb,
                                       uint32_t *out, int *lout) {
   uint32_t quot[SA_CX_BN_LIMBS];
   sa_cx_cr_bn_divmod(a, la, b, lb, quot, out);
   *lout = la;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_gcd(const uint32_t *a0, int la0,
                                       const uint32_t *b0, int lb0,
                                       uint32_t *out, int *lout) {
@@ -30945,7 +31003,8 @@ static SA_UNUSED void sa_cx_cr_bn_gcd(const uint32_t *a0, int la0,
   }
   sa_cx_cr_bn_copy(out, a, la);
   *lout = la;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_cr_bn_mod_small(const uint32_t *a, int la,
                                                int64_t m) {
   int64_t rem = 0;
@@ -30953,7 +31012,8 @@ static SA_UNUSED int64_t sa_cx_cr_bn_mod_small(const uint32_t *a, int la,
   for (i = la - 1; i >= 0; i--)
     rem = (rem * 0x40000000LL + (int64_t)a[i]) % m;
   return rem;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_div_small(const uint32_t *a, int la,
                                             int64_t m, uint32_t *out) {
   int64_t rem = 0;
@@ -30963,7 +31023,8 @@ static SA_UNUSED void sa_cx_cr_bn_div_small(const uint32_t *a, int la,
     out[i] = (uint32_t)(cur / m);
     rem = cur % m;
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_cr_bn_mul_small(const uint32_t *a, int la,
                                             int64_t m, uint32_t *out,
                                             int *lout) {
@@ -30976,7 +31037,8 @@ static SA_UNUSED void sa_cx_cr_bn_mul_small(const uint32_t *a, int la,
   }
   out[la] = (uint32_t)carry;
   *lout = la + 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_cr_bn_probable_prime(const uint32_t *n, int l) {
   static const int small_primes[53] = {
     3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97,
@@ -31020,7 +31082,8 @@ static SA_UNUSED int sa_cx_cr_bn_probable_prime(const uint32_t *n, int l) {
     if (!passed) return 0;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_cr_random_fill(unsigned char *buf, int64_t n) {
   FILE *f = fopen("/dev/urandom", "rb");
   size_t got;
@@ -31028,7 +31091,8 @@ static SA_UNUSED int sa_cx_cr_random_fill(unsigned char *buf, int64_t n) {
   got = fread(buf, 1, (size_t)n, f);
   fclose(f);
   return got == (size_t)n;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_cr_gen_prime(int half_bits, uint32_t *out,
                                         int *lout) {
   int nbytes = (half_bits + 7) / 8;
@@ -31045,12 +31109,14 @@ static SA_UNUSED int sa_cx_cr_gen_prime(int half_bits, uint32_t *out,
       return 1;
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_cr_der_len_size(int64_t n) {
   if (n < 128) return 1;
   if (n < 256) return 2;
   return 3;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_cr_der_put_len(unsigned char *out, int64_t n) {
   if (n < 128) { out[0] = (unsigned char)n; return 1; }
   if (n < 256) {
@@ -31058,7 +31124,8 @@ static SA_UNUSED int64_t sa_cx_cr_der_put_len(unsigned char *out, int64_t n) {
   }
   out[0] = 0x82; out[1] = (unsigned char)(n >> 8);
   out[2] = (unsigned char)n; return 3;
-}
+}|};
+    {|
 /* DER INTEGER tlv of a bignum magnitude, returns total length */
 static SA_UNUSED int64_t sa_cx_cr_der_int_tlv(const uint32_t *v, int l,
                                               unsigned char *out) {
@@ -31074,7 +31141,8 @@ static SA_UNUSED int64_t sa_cx_cr_der_int_tlv(const uint32_t *v, int l,
   if (mag[i] & 0x80) out[pos++] = 0;
   memcpy(out + pos, mag + i, (size_t)(k - i));
   return pos + (k - i);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_cr_der_wrap(unsigned char tag,
                                            const unsigned char *body,
                                            int64_t blen, unsigned char *out) {
@@ -31083,7 +31151,8 @@ static SA_UNUSED int64_t sa_cx_cr_der_wrap(unsigned char tag,
   pos = 1 + sa_cx_cr_der_put_len(out + 1, blen);
   memcpy(out + pos, body, (size_t)blen);
   return pos + blen;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cr_rsa_keygen(int64_t bits, void *pub_out,
                                              int64_t pub_cap, void *pub_len,
                                              void *priv_out, int64_t priv_cap,
@@ -31194,7 +31263,8 @@ static SA_UNUSED int32_t sa_cx_cr_rsa_keygen(int64_t bits, void *pub_out,
     sa_cx_out_copy(priv_out, pkcs8, priv_len_v);
     return 0;
   }
-}
+}|};
+    {|
 /* hash handle trio + buf_length over a string table on the
    shared next_handle counter; entries append-only, never freed
    (the interpreter handles table has no removal for these) */
@@ -31202,15 +31272,19 @@ typedef struct {
   uint64_t h;
   char *data;
   int64_t len;
-} sa_cx_cr_hash_ent;
-static sa_cx_cr_hash_ent *sa_cx_cr_hashes SA_UNUSED;
-static uint64_t sa_cx_cr_hashes_n SA_UNUSED;
+} sa_cx_cr_hash_ent;|};
+    {|
+static sa_cx_cr_hash_ent *sa_cx_cr_hashes SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_cr_hashes_n SA_UNUSED;|};
+    {|
 static SA_UNUSED const sa_cx_cr_hash_ent *sa_cx_cr_hash_find(uint64_t h) {
   uint64_t i;
   for (i = 0; i < sa_cx_cr_hashes_n; i++)
     if (sa_cx_cr_hashes[i].h == h) return &sa_cx_cr_hashes[i];
   return (const sa_cx_cr_hash_ent *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cr_hash_new_ent(const char *data,
                                                 int64_t len) {
   uint64_t h = sa_nh_alloc();
@@ -31224,10 +31298,12 @@ static SA_UNUSED uint64_t sa_cx_cr_hash_new_ent(const char *data,
   e->data = (char *)malloc((size_t)(len > 0 ? len : 1));
   if (len > 0) memcpy(e->data, data, (size_t)len);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cr_hash_new(void) {
   return sa_cx_cr_hash_new_ent("", 0);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cr_hash_update(uint64_t h, void *data,
                                                int64_t len) {
   const sa_cx_cr_hash_ent *cur = sa_cx_cr_hash_find(h);
@@ -31242,18 +31318,20 @@ static SA_UNUSED uint64_t sa_cx_cr_hash_update(uint64_t h, void *data,
   nh = sa_cx_cr_hash_new_ent(buf, cur_len + len);
   free(buf);
   return nh;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cr_hash_digest(uint64_t h) {
   char zeros[32];
   (void)h;
   memset(zeros, 0, sizeof zeros);
   return sa_cx_cr_hash_new_ent(zeros, 32);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cr_buf_length(uint64_t h) {
   const sa_cx_cr_hash_ent *e = sa_cx_cr_hash_find(h);
   return e ? (uint64_t)e->len : 0;
 }
-|};
+|} ];
   if string_present then emit_family_pieces string_decl
     [ {|/* F-class string-group whole-family core helpers (muse 61117
    order 4): the 73 remaining string/str/bytes_buffer/growvec/
@@ -32497,7 +32575,8 @@ static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
   return (int64_t)((uint64_t)a * (uint64_t)b);
 }
 |} ];
-  if env_present then emit {|/* F-class env/os whole-family core helpers (muse 61117 order 5):
+  if env_present then emit_pieces "env"
+    [ {|/* F-class env/os whole-family core helpers (muse 61117 order 5):
    all 32 env/os names mirrored from lib/interp.ml.  The
    interpreter env_overrides table layers over the real environ:
    set_var/remove_var write only the override table (never
@@ -32517,31 +32596,45 @@ static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
    shape where the interpreter raises Runtime_error (safer
    side, registered).  No dependency beyond libc. */
 #if defined(_WIN32)
-#include <direct.h>
-#define SA_CX_ENV_GETCWD _getcwd
-#define SA_CX_ENV_CHDIR _chdir
-#else
-/* POSIX prototypes declared directly: under -std=c99 the
+|};
+    {|#include <direct.h>
+|};
+    {|#define SA_CX_ENV_GETCWD _getcwd
+|};
+    {|#define SA_CX_ENV_CHDIR _chdir
+|};
+    {|#else
+|};
+    {|/* POSIX prototypes declared directly: under -std=c99 the
    feature-test macros hide them in <unistd.h>, and a feature
    macro here would come after the generated header includes.
    Redeclaration beside a visible libc prototype is identical. */
-extern char *getcwd(char *, size_t);
-extern int chdir(const char *);
-extern long readlink(const char *, char *, size_t);
-extern char *getlogin(void);
+extern char *getcwd(char *, size_t);|};
+    {|
+extern int chdir(const char *);|};
+    {|
+extern long readlink(const char *, char *, size_t);|};
+    {|
+extern char *getlogin(void);|};
+    {|
 #define SA_CX_ENV_GETCWD getcwd
-#define SA_CX_ENV_CHDIR chdir
-#endif
-typedef struct {
+|};
+    {|#define SA_CX_ENV_CHDIR chdir
+|};
+    {|#endif
+|};
+    {|typedef struct {
   const unsigned char *p;
   int64_t n;
   int bad;
-} sa_cx_env_slice;
+} sa_cx_env_slice;|};
+    {|
 static SA_UNUSED int64_t sa_cx_env_i63(int64_t v) {
   int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
   if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
   return r;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_env_slice sa_cx_env_in(void *p, int64_t len) {
   sa_cx_env_slice s;
   len = sa_cx_env_i63(len);
@@ -32549,13 +32642,15 @@ static SA_UNUSED sa_cx_env_slice sa_cx_env_in(void *p, int64_t len) {
   s.p = (const unsigned char *)(s.bad ? p : sa_cx_stage(p, len));
   s.n = len > 0 ? len : 0;
   return s;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_env_dup(const unsigned char *p, int64_t n) {
   char *s = (char *)malloc((size_t)(n > 0 ? n : 1) + 1);
   if (n > 0) memcpy(s, p, (size_t)n);
   s[n > 0 ? n : 0] = 0;
   return s;
-}
+}|};
+    {|
 /* override table: key bytes (no NUL/'=' by construction), value
    bytes or removed flag; insertion order kept for vars_json
    extras (the interpreter folds a Hashtbl, order unspecified) */
@@ -32565,9 +32660,12 @@ typedef struct {
   char *val;
   int64_t vlen;
   int removed;
-} sa_cx_env_ent;
-static sa_cx_env_ent *sa_cx_env_ov SA_UNUSED;
-static uint64_t sa_cx_env_ov_n SA_UNUSED;
+} sa_cx_env_ent;|};
+    {|
+static sa_cx_env_ent *sa_cx_env_ov SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_env_ov_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_env_ent *sa_cx_env_ov_find(const unsigned char *k,
                                                    int64_t klen) {
   for (uint64_t i = 0; i < sa_cx_env_ov_n; i++)
@@ -32575,13 +32673,15 @@ static SA_UNUSED sa_cx_env_ent *sa_cx_env_ov_find(const unsigned char *k,
         (klen == 0 || memcmp(sa_cx_env_ov[i].key, k, (size_t)klen) == 0))
       return &sa_cx_env_ov[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_env_key_bad(sa_cx_env_slice k) {
   if (k.bad || k.n == 0) return 1;
   for (int64_t i = 0; i < k.n; i++)
     if (k.p[i] == 0 || k.p[i] == '=') return 1;
   return 0;
-}
+}|};
+    {|
 /* lookup: 1 found (val/vlen set), 0 absent.  Key is a C string
    without NUL/'='; real environ consulted via getenv. */
 static SA_UNUSED int sa_cx_env_lookup(const char *key, const char **val,
@@ -32602,7 +32702,8 @@ static SA_UNUSED int sa_cx_env_lookup(const char *key, const char **val,
     *vlen = (int64_t)strlen(v);
     return 1;
   }
-}
+}|};
+    {|
 /* descriptor shape (komodo 68020; residual4 path-shaped
    follow): sa_env_get / sa_env_current_exe /
    sa_env_current_dir and the path-shaped getters
@@ -32621,8 +32722,10 @@ static SA_UNUSED int sa_cx_env_lookup(const char *key, const char **val,
    free = no-op) beside the fmt handles the JSON-shaped
    env getters (args/vars/join/split_paths_json) still
    return. */
-static void **sa_cx_descs SA_UNUSED;
-static uint64_t sa_cx_descs_n SA_UNUSED;
+static void **sa_cx_descs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_descs_n SA_UNUSED;|};
+    {|
 static SA_UNUSED uint64_t sa_cx_desc_new(const char *data, uint64_t len) {
   char *d;
   if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101);
@@ -32636,12 +32739,14 @@ static SA_UNUSED uint64_t sa_cx_desc_new(const char *data, uint64_t len) {
   sa_cx_descs[sa_cx_descs_n++] = d;
   sa_reg_add(d, len + 16);
   return (uint64_t)(uintptr_t)d;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_desc_is(uint64_t h) {
   for (uint64_t i = 0; i < sa_cx_descs_n; i++)
     if ((uint64_t)(uintptr_t)sa_cx_descs[i] == h) return 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_env_buffer_data(uint64_t h) {
   if (sa_cx_desc_is(h)) {
     char *d = (char *)(uintptr_t)h;
@@ -32651,7 +32756,8 @@ static SA_UNUSED void *sa_cx_env_buffer_data(uint64_t h) {
     return (void *)(d + 16);
   }
   return sa_fmt_data(h);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_buffer_len(uint64_t h) {
   if (sa_cx_desc_is(h)) {
     uint64_t len;
@@ -32659,11 +32765,13 @@ static SA_UNUSED uint64_t sa_cx_env_buffer_len(uint64_t h) {
     return len;
   }
   return sa_fmt_len(h);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_env_buffer_free(uint64_t h) {
   if (sa_cx_desc_is(h)) return 0;
   return sa_fmt_free(h);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_get(void *k, int64_t klen) {
   sa_cx_env_slice ks = sa_cx_env_in(k, klen);
   char *key;
@@ -32676,7 +32784,8 @@ static SA_UNUSED uint64_t sa_cx_env_get(void *k, int64_t klen) {
   h = sa_cx_desc_new(val, (uint64_t)vlen);
   free(key);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_env_has(void *k, int64_t klen) {
   sa_cx_env_slice ks = sa_cx_env_in(k, klen);
   char *key;
@@ -32688,7 +32797,8 @@ static SA_UNUSED int32_t sa_cx_env_has(void *k, int64_t klen) {
   found = sa_cx_env_lookup(key, &val, &vlen);
   free(key);
   return found ? 0 : 3;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_env_set_var(void *k, int64_t klen, void *v,
                                            int64_t vlen, int remove_) {
   sa_cx_env_slice ks = sa_cx_env_in(k, klen);
@@ -32717,13 +32827,15 @@ static SA_UNUSED int32_t sa_cx_env_set_var(void *k, int64_t klen, void *v,
     e->removed = 0;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_home_dir(void) {
   const char *val;
   int64_t vlen;
   if (!sa_cx_env_lookup("HOME", &val, &vlen)) return 0;
   return sa_cx_desc_new(val, (uint64_t)vlen);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_temp_dir(void) {
   static const char *keys[3] = { "TMPDIR", "TMP", "TEMP" };
   for (int i = 0; i < 3; i++) {
@@ -32733,7 +32845,8 @@ static SA_UNUSED uint64_t sa_cx_env_temp_dir(void) {
       return sa_cx_desc_new(val, (uint64_t)vlen);
   }
   return sa_cx_desc_new("/tmp", 4);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_xdg_home(const char *key,
                                              const char *subdir) {
   const char *val;
@@ -32756,7 +32869,8 @@ static SA_UNUSED uint64_t sa_cx_env_xdg_home(const char *key,
     free(joined);
     return h;
   }
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_xdg_dirs(const char *key,
                                              const char *dflt) {
   const char *val;
@@ -32764,7 +32878,8 @@ static SA_UNUSED uint64_t sa_cx_env_xdg_dirs(const char *key,
   if (sa_cx_env_lookup(key, &val, &vlen) && vlen > 0)
     return sa_cx_desc_new(val, (uint64_t)vlen);
   return sa_cx_desc_new(dflt, (uint64_t)strlen(dflt));
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_current_dir(void) {
 #ifdef SA_CX_ENV_GETCWD
   size_t cap = 256;
@@ -32781,7 +32896,8 @@ static SA_UNUSED uint64_t sa_cx_env_current_dir(void) {
   }
 #endif
   return sa_cx_desc_new("", 0);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_env_set_current_dir(void *p, int64_t plen) {
   sa_cx_env_slice ps = sa_cx_env_in(p, plen);
   char *path;
@@ -32797,7 +32913,8 @@ static SA_UNUSED int32_t sa_cx_env_set_current_dir(void *p, int64_t plen) {
 #endif
   free(path);
   return rc;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_current_exe(void) {
 #if defined(__linux__) || defined(__has_include)
   char buf[4096];
@@ -32808,13 +32925,15 @@ static SA_UNUSED uint64_t sa_cx_env_current_exe(void) {
   if (n > 0) return sa_cx_desc_new(buf, (uint64_t)n);
 #endif
   return sa_cx_desc_new("", 0);
-}
+}|};
+    {|
 /* growable byte buffer for JSON building */
 typedef struct {
   char *p;
   uint64_t n;
   uint64_t cap;
-} sa_cx_env_buf;
+} sa_cx_env_buf;|};
+    {|
 static SA_UNUSED void sa_cx_env_buf_put(sa_cx_env_buf *b, const char *s,
                                         uint64_t n) {
   if (b->n + n > b->cap) {
@@ -32823,10 +32942,12 @@ static SA_UNUSED void sa_cx_env_buf_put(sa_cx_env_buf *b, const char *s,
   }
   if (n) memcpy(b->p + b->n, s, (size_t)n);
   b->n += n;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_env_buf_puts(sa_cx_env_buf *b, const char *s) {
   sa_cx_env_buf_put(b, s, (uint64_t)strlen(s));
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_env_json_escape(sa_cx_env_buf *b,
                                             const unsigned char *s,
                                             int64_t n) {
@@ -32847,8 +32968,10 @@ static SA_UNUSED void sa_cx_env_json_escape(sa_cx_env_buf *b,
     }
   }
   sa_cx_env_buf_puts(b, "\"");
-}
-extern char **environ;
+}|};
+    {|
+extern char **environ;|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_vars_json(void) {
   sa_cx_env_buf b = { 0, 0, 0 };
   int first = 1;
@@ -32904,7 +33027,8 @@ static SA_UNUSED uint64_t sa_cx_env_vars_json(void) {
     free(b.p);
     return h;
   }
-}
+}|};
+    {|
 /* /proc/self/cmdline split on NUL, empty parts dropped */
 static SA_UNUSED char *sa_cx_env_cmdline(uint64_t *out_n) {
   FILE *f = fopen("/proc/self/cmdline", "rb");
@@ -32918,7 +33042,8 @@ static SA_UNUSED char *sa_cx_env_cmdline(uint64_t *out_n) {
   }
   *out_n = b.n;
   return b.p;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_env_argc(void) {
   uint64_t n;
   char *raw = sa_cx_env_cmdline(&n);
@@ -32932,7 +33057,8 @@ static SA_UNUSED int64_t sa_cx_env_argc(void) {
   }
   free(raw);
   return count;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_args_json(void) {
   uint64_t n;
   char *raw = sa_cx_env_cmdline(&n);
@@ -32958,7 +33084,8 @@ static SA_UNUSED uint64_t sa_cx_env_args_json(void) {
     free(b.p);
     return h;
   }
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_split_paths(void *p, int64_t plen) {
   sa_cx_env_slice ps = sa_cx_env_in(p, plen);
   sa_cx_env_buf b = { 0, 0, 0 };
@@ -32988,7 +33115,8 @@ static SA_UNUSED uint64_t sa_cx_env_split_paths(void *p, int64_t plen) {
     free(b.p);
     return h;
   }
-}
+}|};
+    {|
 /* parse_json_string_array mirror: trailing garbage after ]
    unchecked, trailing comma accepted, \u surrogate pairs,
    lone surrogates UTF-8 encoded as-is, hex via the OCaml
@@ -32997,13 +33125,15 @@ typedef struct {
   const unsigned char *s;
   int64_t n;
   int64_t i;
-} sa_cx_env_jp;
+} sa_cx_env_jp;|};
+    {|
 static SA_UNUSED void sa_cx_env_jp_ws(sa_cx_env_jp *j) {
   while (j->i < j->n &&
          (j->s[j->i] == ' ' || j->s[j->i] == '\t' ||
           j->s[j->i] == '\n' || j->s[j->i] == '\r'))
     j->i++;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_env_hex4(const unsigned char *s, int *out) {
   /* OCaml int_of_string ("0x" ^ hex4): hex digits with single
      underscores between digits; value fits int */
@@ -33025,7 +33155,8 @@ static SA_UNUSED int sa_cx_env_hex4(const unsigned char *s, int *out) {
   if (digits == 0) return 0;
   *out = v;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_env_buf_utf8(sa_cx_env_buf *b, int cp) {
   char tmp[4];
   int n;
@@ -33049,7 +33180,8 @@ static SA_UNUSED void sa_cx_env_buf_utf8(sa_cx_env_buf *b, int cp) {
     n = 4;
   }
   sa_cx_env_buf_put(b, tmp, (uint64_t)n);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_env_jp_string(sa_cx_env_jp *j, sa_cx_env_buf *out) {
   if (j->i >= j->n || j->s[j->i] != '"') return 0;
   j->i++;
@@ -33098,7 +33230,8 @@ static SA_UNUSED int sa_cx_env_jp_string(sa_cx_env_jp *j, sa_cx_env_buf *out) {
       j->i++;
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_env_join_paths(void *p, int64_t plen) {
   sa_cx_env_slice ps = sa_cx_env_in(p, plen);
   sa_cx_env_jp j;
@@ -33152,12 +33285,14 @@ static SA_UNUSED uint64_t sa_cx_env_join_paths(void *p, int64_t plen) {
     free(out.p);
     return h;
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_npm_isabs(void *p, int64_t len) {
   sa_cx_env_slice ps = sa_cx_env_in(p, len);
   if (ps.n <= 0 || ps.bad) return 0;
   return ps.p[0] == '/' ? 1 : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_npm_iseq(void *a, int64_t alen, void *b,
                                         int64_t blen) {
   int64_t an = sa_cx_env_i63(alen);
@@ -33166,7 +33301,8 @@ static SA_UNUSED int32_t sa_cx_npm_iseq(void *a, int64_t alen, void *b,
   if (an <= 0) return 1;
   if (!a || !b) return 0;
   return memcmp(a, b, (size_t)an) == 0 ? 1 : 0;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_npm_totalmem(void) {
   int64_t total_kb = 1048576;
   FILE *f = fopen("/proc/meminfo", "r");
@@ -33190,7 +33326,8 @@ static SA_UNUSED int64_t sa_cx_npm_totalmem(void) {
     fclose(f);
   }
   return total_kb * 1024;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_npm_parallelism(void) {
   int64_t ncpu = 0;
   FILE *f = fopen("/proc/cpuinfo", "r");
@@ -33201,14 +33338,18 @@ static SA_UNUSED int64_t sa_cx_npm_parallelism(void) {
     fclose(f);
   }
   return ncpu > 0 ? ncpu : 1;
-}
+}|};
+    {|
 typedef struct {
   uint64_t h;
   char *name;
   int64_t nlen;
-} sa_cx_env_user_ent;
-static sa_cx_env_user_ent *sa_cx_env_users SA_UNUSED;
-static uint64_t sa_cx_env_users_n SA_UNUSED;
+} sa_cx_env_user_ent;|};
+    {|
+static sa_cx_env_user_ent *sa_cx_env_users SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_env_users_n SA_UNUSED;|};
+    {|
 static SA_UNUSED uint64_t sa_cx_os_user_info(void) {
   const char *uname = "user";
 #ifndef _WIN32
@@ -33228,7 +33369,8 @@ static SA_UNUSED uint64_t sa_cx_os_user_info(void) {
     sa_cx_env_users_n++;
     return h;
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
                                            void *out_len) {
   const char *uname = "user";
@@ -33246,7 +33388,7 @@ static SA_UNUSED int32_t sa_cx_ui_username(uint64_t h, void *buf, int64_t cap,
   if (buf && len > 0) sa_cx_out_copy(buf, uname, len);
   return 0;
 }
-|};
+|} ];
   if io_time_present then
     emit_family_pieces io_time_decl
     [ {|
@@ -58312,7 +58454,15 @@ let blocklist_analyze_families ~extra_roots
                   | Some g ->
                       Some
                         ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false, true )
+                          g.pg_ws_prefix, false,
+                          (* segment97 shadow: the
+                             crypto/env groups count span
+                             coverage/exactness but do not
+                             cut until their dual is
+                             zero-diff *)
+                          not
+                            (List.mem g.pg_name
+                               [ "crypto"; "env" ]) )
                   | None ->
                       (* misaligned entry inside an uncut
                          family keeps its piece span, as
