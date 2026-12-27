@@ -8947,7 +8947,7 @@ let emit_c_full_blocks_pieces (m : module_)
   (* segment116 (101786): extern core-link root cut
      flag (first batch: sa_global arms); shadow
      first, cut after the dual came back all-zero *)
-  let extern_core_cut = false in
+  let extern_core_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
