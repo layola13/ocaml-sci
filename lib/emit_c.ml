@@ -4778,7 +4778,7 @@ type family_span = {
    rose to a family at segment89 and left no
    standalone group; segment92 (99421) adds the
    task/der/io_time/proc medium literals --
-   task 32612B/164 pieces, der 23556B/38,
+   task 32612B/185 pieces, der 23556B/38,
    io_time 11619B/74, proc 21496B/74 -- after the
    http combo rose to families at segment91)
    without extending the
@@ -34794,13 +34794,16 @@ static SA_UNUSED int32_t sa_cx_tk_pthread_drop(int64_t h) {
     ret r; sa_cx_glock(); r = sa_cx_tk_##name##_impl(a1, a2, a3);       \
     sa_cx_gunlock(); return r; }
 |};
-    {|SA_CX_TK_WRAP1(int, done_has, int64_t, h)
+    {|SA_CX_TK_WRAP1(int, done_has, int64_t, h)|};
+    {|
 static SA_UNUSED void sa_cx_tk_done_add(int64_t h) {
   sa_cx_glock(); sa_cx_tk_done_add_impl(h); sa_cx_gunlock();
 }|};
     {|
-SA_CX_TK_WRAP1(int, done_del, int64_t, h)
-SA_CX_TK_WRAP2(sa_cx_tk_chan *, chan_find, int64_t, h, int, create)
+SA_CX_TK_WRAP1(int, done_del, int64_t, h)|};
+    {|
+SA_CX_TK_WRAP2(sa_cx_tk_chan *, chan_find, int64_t, h, int, create)|};
+    {|
 static SA_UNUSED void sa_cx_tk_chan_push(sa_cx_tk_chan *c,
                                          uint64_t v,
                                          uint64_t second) {
@@ -34809,18 +34812,29 @@ static SA_UNUSED void sa_cx_tk_chan_push(sa_cx_tk_chan *c,
 }|};
     {|
 SA_CX_TK_WRAP3(sa_cx_tk_sync *, sync_find, sa_cx_tk_sync **, tab,
-               int64_t, h, int, create)
-SA_CX_TK_WRAP2(int, sync_del, sa_cx_tk_sync **, tab, int64_t, h)
-SA_CX_TK_WRAP1(int32_t, detach, int64_t, h)
-SA_CX_TK_WRAP2(int32_t, monitor, int64_t, h, void *, out)
-SA_CX_TK_WRAP2(int32_t, chan_make, int64_t, cap, void *, out)
-SA_CX_TK_WRAP2(int32_t, chan_send, int64_t, h, const void *, value)
+               int64_t, h, int, create)|};
+    {|
+SA_CX_TK_WRAP2(int, sync_del, sa_cx_tk_sync **, tab, int64_t, h)|};
+    {|
+SA_CX_TK_WRAP1(int32_t, detach, int64_t, h)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, monitor, int64_t, h, void *, out)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, chan_make, int64_t, cap, void *, out)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, chan_send, int64_t, h, const void *, value)|};
+    {|
 SA_CX_TK_WRAP3(int32_t, chan_recv, int64_t, h, void *, out_value,
-               void *, out_closed)
-SA_CX_TK_WRAP2(int32_t, chan_len, int64_t, h, void *, out)
-SA_CX_TK_WRAP2(int32_t, chan_cap, int64_t, h, void *, out)
-SA_CX_TK_WRAP1(int32_t, chan_destroy, int64_t, h)
-SA_CX_TK_WRAP1(int32_t, chan_close, int64_t, h)
+               void *, out_closed)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, chan_len, int64_t, h, void *, out)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, chan_cap, int64_t, h, void *, out)|};
+    {|
+SA_CX_TK_WRAP1(int32_t, chan_destroy, int64_t, h)|};
+    {|
+SA_CX_TK_WRAP1(int32_t, chan_close, int64_t, h)|};
+    {|
 static SA_UNUSED int64_t sa_cx_tk_chan_select_impl(
     const void *cases, const void *ops, void *slots,
     int64_t count, int64_t has_default, void *out_index,
@@ -34835,13 +34849,20 @@ static SA_UNUSED int64_t sa_cx_tk_chan_select_impl(
 }|};
     {|
 SA_CX_TK_WRAP2(int32_t, sync_new, sa_cx_tk_sync **, tab,
-               void *, out)
-SA_CX_TK_WRAP2(int32_t, mutex_lock, int64_t, h, int, locked)
-SA_CX_TK_WRAP2(int32_t, mutex_try_lock, int64_t, h, void *, out)
-SA_CX_TK_WRAP2(int32_t, wg_add, int64_t, h, int64_t, delta)
-SA_CX_TK_WRAP1(int32_t, wg_done, int64_t, h)
-SA_CX_TK_WRAP2(int32_t, rwlock, int64_t, h, int, op)
-SA_CX_TK_WRAP1(int32_t, sync_destroy, int64_t, h)
+               void *, out)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, mutex_lock, int64_t, h, int, locked)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, mutex_try_lock, int64_t, h, void *, out)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, wg_add, int64_t, h, int64_t, delta)|};
+    {|
+SA_CX_TK_WRAP1(int32_t, wg_done, int64_t, h)|};
+    {|
+SA_CX_TK_WRAP2(int32_t, rwlock, int64_t, h, int, op)|};
+    {|
+SA_CX_TK_WRAP1(int32_t, sync_destroy, int64_t, h)|};
+    {|
 SA_CX_TK_WRAP1(void *, local_slot, int64_t, key)
 |} ];
   if mem_present then emit {|/* F-class mem/dl/signal whole-family core
