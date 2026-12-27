@@ -36156,12 +36156,20 @@ let temp_e =
    before EXPR, so FN must never be an assignment
    target anywhere in the body (precomputed set) and
    EXPR must contain no bare assignment.  The temp
-   must still be dead under [dispatch_dead_temp].
-   A/B default off; SA_JS_TEMP_F=1 enables. *)
+   must still be dead under [dispatch_dead_temp]
+   (whose use/kill scan was fixed in js75 to count
+   RHS reads of a write [x=..x..] as uses; the f
+   tier first measured 21/24 harness on
+   tiny/hello/project).  Default on since 2026-12-27
+   per muse DM98039 three口径-negative rule after
+   harness 24/24 default/f (connect 3,214,770 ->
+   3,147,678 B, raw -67,092 / gzip9 -31,753 /
+   brotli11 -3,763; samples 17/24 down, 7 same);
+   SA_JS_TEMP_F=0 disables. *)
 let temp_f =
   match Sys.getenv_opt "SA_JS_TEMP_F" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 
 let temp_inline_body body =
