@@ -37031,6 +37031,245 @@ let const_helper2_body body =
     end
   end
 
+(* l0-jump throw helper (js81 audit, A/B default off;
+   SA_JS_L0_JUMP=1 enables): the null-check dispatch
+   jump shape [if(!$L0(x)){$p=N;break}] (2,990 sites on
+   the js80 connect 2,891,998 B) -> [$n7(x,N);] where
+   the prepended helper
+   [function $n7(x,n){if(!$L0(x))throw[$Z8,n]}] throws a
+   branded pair and the js71 catch helper is extended
+   in place to
+   [function $A(e){if(e===$X)return 0;
+    if(e&&e[0]===$Z8)return e[1];throw e}]
+   so the dispatch catch sets [$p=N] and the loop
+   re-enters case N, exactly the original break.
+   [$Z8] is a private sentinel object, never exported,
+   so no host throw can carry it; every other thrown
+   value rethrows unchanged.  Names from the free
+   $<letter><digit> pool: first combo $Z9/$Z8 measured
+   brotli11 +342 at the real defs position (prepend
+   text sim had said -355), coordinate name search on
+   the real text moved the helper to $n7: raw
+   -41,776 B / gzip9 -2,802 B / brotli11 -423 B,
+   three口径-negative.  Safety: the pass aborts unless
+   exn-throw and exn-catch are both on and the exact
+   js71 [$A] definition occurs once in body (the exn
+   pass already aborted on any inner [try{]/[catch]/
+   [while(]/non-dispatch [for(]/[switch(], so a site
+   sits directly in a dispatch switch and the throw
+   unwinds only to its own catch, like [$E]); strings/
+   comments skipped verbatim, dynamic surface/template/
+   regex shape aborts, [$n7]/[$Z8] already present in
+   body or runtime aborts, plain identifier argument
+   and decimal case number only, >=30 sites required.
+   Runs outermost, after const-helper2, on final body
+   text.  Rejected in same audit: $m(8)/$m(16) and
+   F6(9)/F6(11) const helpers (gzip/brotli positive). *)
+let l0_jump =
+  match Sys.getenv_opt "SA_JS_L0_JUMP" with
+  | Some "1" -> true
+  | _ -> false
+
+let l0_jump_body body =
+  if not l0_jump then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    let a_old =
+      "function $A(e){if(e!==$X)throw e;return 0}"
+    in
+    let a_new =
+      "function $A(e){if(e===$X)return 0;\
+       if(e&&e[0]===$Z8)return e[1];throw e}"
+    in
+    (* exact [$A] definition must occur exactly once *)
+    let a_count =
+      let la = String.length a_old in
+      let cnt = ref 0 in
+      let i = ref 0 in
+      while !i + la <= n do
+        if String.sub body !i la = a_old then begin
+          incr cnt;
+          i := !i + la
+        end
+        else incr i
+      done;
+      !cnt
+    in
+    if
+      (not exn_throw) || (not exn_catch) || a_count <> 1
+      || contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[";
+             "$n7"; "$Z8" ]
+    then body
+    else begin
+      let sites = ref 0 in
+      let scan rewrite =
+        let abort = ref false in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          let site =
+            if
+              c = 'i' && !i + 8 < n
+              && String.sub body !i 8 = "if(!$L0("
+              && (not (is_ident !prev_sig))
+              && !prev_sig <> '.'
+            then begin
+              let j = ref (!i + 8) in
+              if
+                !j < n && is_ident body.[!j]
+                && not
+                     (body.[!j] >= '0'
+                      && body.[!j] <= '9')
+              then begin
+                while !j < n && is_ident body.[!j] do
+                  incr j
+                done;
+                if
+                  !j + 6 < n
+                  && String.sub body !j 6 = ")){$p="
+                then begin
+                  let k = ref (!j + 6) in
+                  while
+                    !k < n && body.[!k] >= '0'
+                    && body.[!k] <= '9'
+                  do
+                    incr k
+                  done;
+                  if
+                    !k > !j + 6 && !k + 7 <= n
+                    && String.sub body !k 7 = ";break}"
+                  then Some (!j, !k)
+                  else None
+                end
+                else None
+              end
+              else None
+            end
+            else None
+          in
+          match site with
+          | Some (j, k) ->
+              if rewrite then begin
+                Buffer.add_string out "$n7(";
+                Buffer.add_substring out body (!i + 8)
+                  (j - (!i + 8));
+                Buffer.add_char out ',';
+                Buffer.add_substring out body (j + 6)
+                  (k - (j + 6));
+                Buffer.add_string out ");"
+              end
+              else incr sites;
+              i := k + 7;
+              prev_sig := ';'
+          | None ->
+              if c = '"' || c = '\'' then begin
+                let start = !i in
+                incr i;
+                let closed = ref false in
+                while (not !closed) && !i < n do
+                  let d = body.[!i] in
+                  incr i;
+                  if d = '\\' && !i < n then incr i
+                  else if d = c then closed := true
+                  else if d = '\n' then abort := true
+                done;
+                if not !closed then abort := true;
+                Buffer.add_substring out body start
+                  (!i - start);
+                prev_sig := c
+              end
+              else if
+                c = '/' && !i + 1 < n
+                && (body.[!i + 1] = '/'
+                    || body.[!i + 1] = '*')
+              then begin
+                let start = !i in
+                if body.[!i + 1] = '/' then begin
+                  while !i < n && body.[!i] <> '\n' do
+                    incr i
+                  done
+                end
+                else begin
+                  i := !i + 2;
+                  let closed = ref false in
+                  while (not !closed) && !i + 1 < n do
+                    if
+                      body.[!i] = '*'
+                      && body.[!i + 1] = '/'
+                    then begin
+                      i := !i + 2;
+                      closed := true
+                    end
+                    else incr i
+                  done;
+                  if not !closed then abort := true
+                end;
+                Buffer.add_substring out body start
+                  (!i - start)
+              end
+              else if c = '/' then begin
+                if
+                  not
+                    (is_ident !prev_sig || !prev_sig = ')'
+                     || !prev_sig = ']')
+                then abort := true;
+                Buffer.add_char out c;
+                prev_sig := c;
+                incr i
+              end
+              else begin
+                Buffer.add_char out c;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+        done;
+        (!abort, Buffer.contents out)
+      in
+      let abort1, _ = scan false in
+      if abort1 || !sites < 30 then body
+      else begin
+        let abort2, out = scan true in
+        if abort2 then body
+        else begin
+          (* patch the [$A] definition in the rewritten
+             text; it cannot be inside a site span *)
+          let m = String.length out in
+          let la = String.length a_old in
+          let pos = ref (-1) in
+          let i = ref 0 in
+          while !pos < 0 && !i + la <= m do
+            if String.sub out !i la = a_old then pos := !i
+            else incr i
+          done;
+          if !pos < 0 then body
+          else
+            "const $Z8={};\
+             function $n7(x,n){if(!$L0(x))throw[$Z8,n]}"
+            ^ String.sub out 0 !pos ^ a_new
+            ^ String.sub out (!pos + la) (m - !pos - la)
+        end
+      end
+    end
+  end
+
 (* cmp-inline (js53 audit, default on since 2026-12-27
    per muse DM98039 three口径-negative rule after harness
    24/24 both modes; SA_JS_CMP_INLINE=0 disables): micro-cuts exhausted, the
@@ -45486,7 +45725,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    const_helper2_body
+    l0_jump_body
+      (const_helper2_body
       (abh_body
       (const_arg_body
       (store_pair_body
@@ -45502,7 +45742,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
