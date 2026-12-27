@@ -5749,11 +5749,16 @@ let shared_decl : family_decl =
    literals like the need_*/present/shared
    declarations; the pieces and their span
    registration are segment90's, unchanged.  Shadow
-   first ([fs_cut] false at the emit sites):
-   alignment/ref-group counters count the families,
-   verdict/refs stay classifier-derived and span
-   still counts piece-group until the dual is
-   all-zero.  No standalone piece group remains, so
+   first ([fs_cut] false), cut after the dual came
+   back all-zero (corpus aligned 60269 -> 62457,
+   name/verdict/straddle/declared-missing/overlap
+   and ref group/closure-missing/decl counters all
+   zero, ref_fallback 0, ref_closure_extra_entry
+   96 -> 251 from the sa_cx_jparse_value variant
+   union, bytes identical): trio entries now read
+   verdict and reference list from the declarations
+   under the segment83/84 guards, span counts as
+   family span.  No standalone piece group remains, so
    the [emit_pieces] registrar is removed again
    (piece-group analysis path kept for synthetic
    guards/future splits). *)
@@ -16389,7 +16394,7 @@ static uint64_t sa_fs_next SA_UNUSED = 1000000;
 static SA_UNUSED uint64_t sa_fs_alloc(void) { return sa_fs_next++; }
 |};
   if probe_present || json_present || http_client_present then
-    emit_family_pieces ~cut:false shared_json_decl
+    emit_family_pieces shared_json_decl
     [ {|/* Shared JSON document parser: a faithful mirror of the
    interpreter json_parse_document (kind tags 0 null/1 bool/2 i64/
    3 f64/5 string/6 array/7 object, duplicate keys replace in
@@ -42004,7 +42009,7 @@ static SA_UNUSED int32_t sa_cx_proc_abort(void) {
 }
 |};
   if http_server_present then
-    emit_family_pieces ~cut:false http_server_decl
+    emit_family_pieces http_server_decl
     [ {|/* http_server whole-family core helpers (IO backbone):
    the 54 sa_http_server_* names mirrored from
    lib/interp.ml.  Server/req/resp/websocket handles come
@@ -43703,7 +43708,7 @@ static SA_UNUSED int32_t sa_cx_hs_ws_free(int64_t h, int v2) {
 }
 |} ];
   if http_client_present then
-    emit_family_pieces ~cut:false http_client_decl
+    emit_family_pieces http_client_decl
     [ {|/* http_client whole-family core helpers (IO backbone last
    segment): the 62 sa_http_client_* / sa_http_websocket_* /
    sa_http_fetch_bytes names mirrored from lib/interp.ml.
