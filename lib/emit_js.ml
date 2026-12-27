@@ -31599,6 +31599,23 @@ let l1_alias =
 
 let l1_renamed = ref false
 
+(* [$Y4] -> [$6] rename switch (js93 audit, A/B
+   default off; SA_JS_Y4_RENAME=1 enables, see
+   [y4_rename_body] below): [$Y4] is the abh
+   const-helper [const $Y4=x=>ab($H(x),0,0);] def
+   plus 2,146 body call sites on the js92 connect
+   2,774,495 B; [$6] is a free [$<digit>] name
+   (1-char and [$<letter>] pools exhausted).
+   Text sim raw -2,147 / gzip9 -239 / brotli11 -18
+   three-negative; [$L0]/[$S4]/[$S1]/[$S5]/[$S6]
+   -> [$6] brotli +206..+862, [$Y4]->[$9] brotli
+   +302.  Body-only: runtime never references
+   [$Y4], so no strip/prune coupling. *)
+let y4_rename =
+  match Sys.getenv_opt "SA_JS_Y4_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Store-run helper success flag (see [store_pair_body]
    below): the prepended helper definitions reference
    the strip-generated [$B]/[$N] aliases and the
@@ -35662,6 +35679,141 @@ let l1_alias_body body =
       if !abort || !sites < 30 then body
       else begin
         l1_renamed := true;
+        Buffer.contents out
+      end
+    end
+  end
+
+(* $Y4 rename (js93 audit, A/B default off;
+   SA_JS_Y4_RENAME=1 enables): abh const-helper
+   [$Y4] def + call sites renamed to free [$6].
+   Guards same as l1: strings/comments verbatim,
+   dynamic surface/template/regex abort, standalone
+   [$6] in body or runtime aborts unchanged, <30
+   sites unchanged.  Runs outermost, after l1, so
+   abh/const-helper pattern passes still see [$Y4]
+   text.  Switch lives above [strip_runtime_text].
+   Please BEAR review guard shape. *)
+let y4_rename_body body =
+  if not y4_rename then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    (* Standalone [$E] guard (not substring: [$E3] etc.
+       are unrelated names and must not abort). *)
+    let standalone_6 s =
+      let m = String.length s in
+      let is_id c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let rec go i =
+        i + 1 < m
+        && ((s.[i] = '$' && s.[i + 1] = '6'
+             && (i + 2 >= m || not (is_id s.[i + 2]))
+             && (i = 0 || not (is_id s.[i - 1])))
+            || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || standalone_6 runtime || standalone_6 body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if
+          c = '$' && !i + 2 < n && body.[!i + 1] = 'Y'
+          && body.[!i + 2] = '4'
+          && (!i + 3 >= n || not (is_ident body.[!i + 3]))
+          && ((not (is_ident !prev_sig))
+              || (!i >= 6
+                  && String.sub body (!i - 6) 6 = "const "))
+          && !prev_sig <> '.'
+        then begin
+          incr sites;
+          Buffer.add_string out "$6";
+          i := !i + 3;
+          prev_sig := '6'
+        end
+        else if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else begin
         Buffer.contents out
       end
     end
@@ -49420,7 +49572,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    l1_alias_body
+    y4_rename_body
+      (l1_alias_body
       (l4_alias_body
       (fn_sort_body
       (y3_rename_body
@@ -49452,7 +49605,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
