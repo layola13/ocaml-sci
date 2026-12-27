@@ -6630,7 +6630,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReaddir"; "fsMkdir"; "fsCopyFile"; "fsRename";
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
-        "fsCp"; "fsGlob"; "fsDu"; "fsGrep";
+        "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6712,6 +6712,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsGlob" line
                 || starts "    fsDu" line
                 || starts "    fsGrep" line
+                || starts "    fsDiff" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -9784,6 +9785,193 @@ function saDefaultHost(ctx) {
     return { matches, filesScanned,
       filesMatched: matchedFiles.size,
       skippedBinary, skippedLarge, skippedLinks };
+  };
+  // fsDiff(left, right, {context, ignoreCase,
+  // ignoreWhitespace, maxLines, leftLabel,
+  // rightLabel}): line diff for the web editor /
+  // review loop (cluster 66).  Each side is a path
+  // string (simulated + overlay layers, symlink
+  // followed) or {text} for a literal buffer (an
+  // unsaved editor pane against the stored file).
+  // Lines split on \n, trailing \r stripped; a
+  // final newline does not add a phantom line, and
+  // leftEndsWithNewline / rightEndsWithNewline say
+  // so explicitly.  LCS dynamic programming with
+  // {maxLines} (default 5000 per side) and a cell
+  // cap refusing loud instead of hanging the page.
+  // Returns {equal, left, right, added, removed,
+  // unchanged, hunks, unified}: hunks carry
+  // {leftStart, leftLines, rightStart, rightLines,
+  // lines:[{type, text, leftLine, rightLine}]}
+  // with type " "/"-"/"+" and 1-based line numbers
+  // (null on the absent side), {context} (default
+  // 3) unchanged lines around each change, changes
+  // closer than 2*context merged into one hunk;
+  // unified is the same hunks as unified-diff text
+  // (--- left / +++ right / @@ headers), "" when
+  // equal.  Missing path ENOENT:3, directory
+  // EISDIR:6, symlink loop ELOOP:40, NUL byte
+  // (binary) EINVAL:1 -- never a guessed diff.
+  ctx.fsDiff = (left, right, options = {}) => {
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw new Error("sa-wasm: fsDiff " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const context = capN("context",
+      options.context, 3);
+    const maxLines = capN("maxLines",
+      options.maxLines, 5000);
+    const side = (v, labelOpt, dfltLabel) => {
+      if (v && typeof v === "object"
+          && typeof v.text === "string")
+        return { label: labelOpt ?? dfltLabel,
+          text: v.text };
+      if (typeof v !== "string")
+        throw fsDirErr("EINVAL", 1,
+          "fsDiff side must be a path string or "
+          + "{text}");
+      const norm = fsNormArg("fsDiff", v, false);
+      const r = vfsResolve(norm);
+      if (r.loop) throw eloopError(norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsDiff no such path: " + norm);
+      if (r.got.dir)
+        throw fsDirErr("EISDIR", 6,
+          "fsDiff is a directory: " + norm);
+      if (r.got.bytes.includes(0))
+        throw fsDirErr("EINVAL", 1,
+          "fsDiff binary file (NUL byte): " + norm);
+      return { label: labelOpt ?? norm,
+        text: new TextDecoder().decode(r.got.bytes) };
+    };
+    const L = side(left, options.leftLabel, "(left)");
+    const R = side(right, options.rightLabel,
+      "(right)");
+    const split = (t) => {
+      if (t === "") return { lines: [], nl: false };
+      const nl = t.endsWith("\n");
+      const ls = (nl ? t.slice(0, -1) : t).split("\n")
+        .map((l) => l.endsWith("\r")
+          ? l.slice(0, -1) : l);
+      return { lines: ls, nl };
+    };
+    const a = split(L.text), b = split(R.text);
+    for (const [s, nm] of [[a, L.label], [b, R.label]])
+      if (s.lines.length > maxLines)
+        throw new Error("sa-wasm: fsDiff " + nm
+          + " has " + s.lines.length
+          + " lines over maxLines " + maxLines
+          + "; raise the cap or narrow the file");
+    if ((a.lines.length + 1) * (b.lines.length + 1)
+        > 16000000)
+      throw new Error("sa-wasm: fsDiff "
+        + a.lines.length + "x" + b.lines.length
+        + " lines over the LCS cell cap; raise "
+        + "maxLines does not lift this, split the "
+        + "file");
+    const key = (l) => {
+      let k = options.ignoreWhitespace === true
+        ? l.replace(/\s+/g, " ").trim() : l;
+      if (options.ignoreCase === true)
+        k = k.toLowerCase();
+      return k;
+    };
+    const ka = a.lines.map(key), kb = b.lines.map(key);
+    const n = ka.length, m = kb.length;
+    const dp = new Array(n + 1);
+    for (let i = 0; i <= n; i++)
+      dp[i] = new Uint32Array(m + 1);
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        dp[i][j] = ka[i] === kb[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const ops = [];
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (ka[i] === kb[j]) {
+        ops.push({ type: " ", text: a.lines[i],
+          leftLine: i + 1, rightLine: j + 1 });
+        i++; j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        ops.push({ type: "-", text: a.lines[i],
+          leftLine: i + 1, rightLine: null });
+        i++;
+      } else {
+        ops.push({ type: "+", text: b.lines[j],
+          leftLine: null, rightLine: j + 1 });
+        j++;
+      }
+    }
+    while (i < n) {
+      ops.push({ type: "-", text: a.lines[i],
+        leftLine: i + 1, rightLine: null }); i++;
+    }
+    while (j < m) {
+      ops.push({ type: "+", text: b.lines[j],
+        leftLine: null, rightLine: j + 1 }); j++;
+    }
+    let added = 0, removed = 0, unchanged = 0;
+    for (const o of ops) {
+      if (o.type === "+") added++;
+      else if (o.type === "-") removed++;
+      else unchanged++;
+    }
+    const hunks = [];
+    const changed = ops.map((o, ix) =>
+      o.type !== " " ? ix : -1).filter((x) => x >= 0);
+    if (changed.length) {
+      let start = Math.max(0, changed[0] - context);
+      let prev = changed[0];
+      const emit = (endIx) => {
+        const ls = ops.slice(start, endIx + 1);
+        const lefts = ls.filter((o) =>
+          o.leftLine !== null);
+        const rights = ls.filter((o) =>
+          o.rightLine !== null);
+        hunks.push({
+          leftStart: lefts.length
+            ? lefts[0].leftLine : 0,
+          leftLines: lefts.length,
+          rightStart: rights.length
+            ? rights[0].rightLine : 0,
+          rightLines: rights.length,
+          lines: ls });
+      };
+      for (let c = 1; c < changed.length; c++) {
+        if (changed[c] - prev - 1 > 2 * context) {
+          emit(Math.min(ops.length - 1,
+            prev + context));
+          start = Math.max(0, changed[c] - context);
+        }
+        prev = changed[c];
+      }
+      emit(Math.min(ops.length - 1, prev + context));
+    }
+    let unified = "";
+    if (hunks.length) {
+      const out = ["--- " + L.label, "+++ " + R.label];
+      for (const h of hunks) {
+        out.push("@@ -" + h.leftStart + ","
+          + h.leftLines + " +" + h.rightStart + ","
+          + h.rightLines + " @@");
+        for (const o of h.lines)
+          out.push(o.type + o.text);
+      }
+      unified = out.join("\n") + "\n";
+    }
+    return { equal: added === 0 && removed === 0,
+      left: L.label, right: R.label,
+      leftLines: n, rightLines: m,
+      leftEndsWithNewline: a.nl,
+      rightEndsWithNewline: b.nl,
+      added, removed, unchanged, hunks, unified };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -15499,6 +15687,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsGlob(pattern, options) { if (!ctx.fsGlob) throw new Error("sa-wasm: fsGlob needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGlob(pattern, options); },
     fsDu(path, options) { if (!ctx.fsDu) throw new Error("sa-wasm: fsDu needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDu(path, options); },
     fsGrep(pattern, options) { if (!ctx.fsGrep) throw new Error("sa-wasm: fsGrep needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGrep(pattern, options); },
+    fsDiff(left, right, options) { if (!ctx.fsDiff) throw new Error("sa-wasm: fsDiff needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDiff(left, right, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
