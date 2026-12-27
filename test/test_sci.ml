@@ -231395,7 +231395,8 @@ L_ENTRY:
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     piece_groups = []
+     List.map (fun g -> g.Emit_c.pg_name) piece_groups
+        = [ "fe" ] (* segment101 piece group *)
      && List.sort String.compare
           (List.filter_map
              (fun f ->
@@ -231409,9 +231410,9 @@ L_ENTRY:
              families)
         = [ "ecdsa_present"; "ed_present";
             "mem_present"; "od1_present" ]
-     && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_span_piece_from_source = 0
-     && a.Emit_c.bla_span_covered = 415
+     && a.Emit_c.bla_span_piece_covered = 10
+     && a.Emit_c.bla_span_piece_from_source = 10
+     && a.Emit_c.bla_span_covered = 425
      && a.Emit_c.bla_span_exact
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_source
@@ -231438,7 +231439,8 @@ L_ENTRY:
                 "mem_present"; "od1_present" ])
          families
      in
-     piece_groups = []
+     List.map (fun g -> g.Emit_c.pg_name) piece_groups
+        = [ "fe" ] (* segment101 piece group *)
      && List.sort compare
           (List.map
              (fun f ->
@@ -231532,9 +231534,9 @@ L_ENTRY:
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
-          "\"span_piece_covered\":0"
+          "\"span_piece_covered\":10"
      && Util.contains dr.Emit_c.dr_json
-          "\"span_piece_from_source\":0"
+          "\"span_piece_from_source\":10"
      && Util.contains dr.Emit_c.dr_json
           "\"span_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -231551,6 +231553,7 @@ L_ENTRY:
      List.length a.Emit_c.bla_fine_entries
      - a.Emit_c.bla_span_covered
      = a.Emit_c.bla_family.Emit_c.fr_uncovered
+       - a.Emit_c.bla_span_piece_covered
      && a.Emit_c.bla_span_exact
         + a.Emit_c.bla_span_ws_diff
         + a.Emit_c.bla_span_mismatch
@@ -231604,10 +231607,10 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"span_piece_covered\":0"
+       Util.contains line "\"span_piece_covered\":10"
        && Util.contains line "\"span_from_source\":"
        && Util.contains line
-            "\"span_piece_from_source\":0"
+            "\"span_piece_from_source\":10"
        && Util.contains line "\"span_mismatch\":0"
        && Util.contains line "\"span_fallback\":0"
      in
@@ -231638,7 +231641,8 @@ L_ENTRY:
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          ~piece_groups text blocks families
      in
-     piece_groups = []
+     List.map (fun g -> g.Emit_c.pg_name) piece_groups
+        = [ "rsa" ] (* segment101 piece group *)
      && List.sort String.compare
           (List.filter_map
              (fun f ->
@@ -231650,9 +231654,9 @@ L_ENTRY:
                 else None)
              families)
         = [ "crypto_present"; "env_present" ]
-     && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_span_piece_from_source = 0
-     && a.Emit_c.bla_span_covered = 328
+     && a.Emit_c.bla_span_piece_covered = 13
+     && a.Emit_c.bla_span_piece_from_source = 13
+     && a.Emit_c.bla_span_covered = 341
      && a.Emit_c.bla_span_exact
         = a.Emit_c.bla_span_covered
      && a.Emit_c.bla_span_from_source
@@ -231678,7 +231682,8 @@ L_ENTRY:
               [ "crypto_present"; "env_present" ])
          families
      in
-     piece_groups = []
+     List.map (fun g -> g.Emit_c.pg_name) piece_groups
+        = [ "rsa" ] (* segment101 piece group *)
      && List.sort compare
           (List.map
              (fun f ->
@@ -231771,9 +231776,9 @@ L_ENTRY:
      && dr.Emit_c.dr_text_only = 0
      && dr.Emit_c.dr_list_only = 0
      && Util.contains dr.Emit_c.dr_json
-          "\"span_piece_covered\":0"
+          "\"span_piece_covered\":13"
      && Util.contains dr.Emit_c.dr_json
-          "\"span_piece_from_source\":0"
+          "\"span_piece_from_source\":13"
      && Util.contains dr.Emit_c.dr_json
           "\"span_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -231790,6 +231795,7 @@ L_ENTRY:
      List.length a.Emit_c.bla_fine_entries
      - a.Emit_c.bla_span_covered
      = a.Emit_c.bla_family.Emit_c.fr_uncovered
+       - a.Emit_c.bla_span_piece_covered
      && a.Emit_c.bla_span_exact
         + a.Emit_c.bla_span_ws_diff
         + a.Emit_c.bla_span_mismatch
@@ -231843,10 +231849,10 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"span_piece_covered\":0"
+       Util.contains line "\"span_piece_covered\":13"
        && Util.contains line "\"span_from_source\":"
        && Util.contains line
-            "\"span_piece_from_source\":0"
+            "\"span_piece_from_source\":13"
        && Util.contains line "\"span_mismatch\":0"
        && Util.contains line "\"span_fallback\":0"
      in
@@ -231869,7 +231875,8 @@ L_ENTRY:
          ~piece_groups text blocks families
      in
      let fam = a.Emit_c.bla_family in
-     piece_groups = []
+     List.map (fun g -> g.Emit_c.pg_name) piece_groups
+        = [ "rsa" ] (* segment101 piece group *)
      && List.sort String.compare
           (List.filter_map
              (fun f ->
@@ -231900,7 +231907,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_span_piece_covered = 13
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
   check "blocklist99 pair_decl_complete"
@@ -232038,7 +232045,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"ref_fallback\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"span_piece_covered\":0");
+          "\"span_piece_covered\":13");
   check "blocklist99 pair_accounting"
     (let m = shrink76_load blocklist97_src in
      let (text, blocks, families, piece_groups) =
@@ -232054,6 +232061,7 @@ L_ENTRY:
      && List.length a.Emit_c.bla_fine_entries
         - a.Emit_c.bla_span_covered
         = a.Emit_c.bla_family.Emit_c.fr_uncovered
+          - a.Emit_c.bla_span_piece_covered
      && a.Emit_c.bla_fine_anchored
         + a.Emit_c.bla_fine_derived
         = List.length a.Emit_c.bla_fine_entries
@@ -232107,9 +232115,236 @@ L_ENTRY:
        close_in ic;
        Util.contains line "\"fam_aligned\":"
        && Util.contains line "\"ref_from_family\":"
-       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"span_piece_covered\":13"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
+  (* blocklist101 (100404): the rsa/core2/fe medium
+     literals -- rsa (10548B, 13 pieces), core2 (47179B, 61)
+     and fe (2803B, 10, ed||ecdsa field core) -- join the
+     standalone piece groups (registrar reinstated after
+     segment100 cleared the last groups); span source-side
+     under the exact-match guard, names/verdict/references
+     still classifier-derived (no family registration) *)
+  let blocklist101_src =
+    {|@extern sa_rsa_pkcs1_verify() -> u64
+@extern sa_parse_float() -> u64
+@extern sa_ed25519_sign() -> u64
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_rsa_pkcs1_verify()
+    b = call @sa_parse_float()
+    c = call @sa_ed25519_sign()
+    !a
+    !b
+    !c
+    return 0
+|}
+  in
+  check "blocklist101 piece_span_covers_rsa_core2_fe"
+    (let m = shrink76_load blocklist101_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.sort String.compare
+       (List.map (fun g -> g.Emit_c.pg_name) piece_groups)
+     = [ "core2"; "fe"; "rsa" ]
+     && a.Emit_c.bla_span_piece_covered = 84
+     && a.Emit_c.bla_span_piece_from_source = 84
+     && a.Emit_c.bla_span_covered = 313
+     && a.Emit_c.bla_span_exact
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_from_source
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_from_family
+        = a.Emit_c.bla_family.Emit_c.fr_aligned
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_mismatch = 0
+     && a.Emit_c.bla_span_missing = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_examples = []
+     && List.length a.Emit_c.bla_span_map
+        = a.Emit_c.bla_span_from_source);
+  check "blocklist101 pieces_partition_group_spans"
+    (let m = shrink76_load blocklist101_src in
+     let (_, _, _, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     List.sort compare
+       (List.map
+          (fun g ->
+             (g.Emit_c.pg_name, List.length g.Emit_c.pg_pieces))
+          piece_groups)
+     = [ ("core2", 61); ("fe", 10); ("rsa", 13) ]
+     && List.for_all
+          (fun g ->
+             let pieces = g.Emit_c.pg_pieces in
+             pieces <> []
+             && (List.hd pieces).Emit_c.fp_start
+                = g.Emit_c.pg_start
+             && (List.hd (List.rev pieces)).Emit_c.fp_stop
+                = g.Emit_c.pg_stop - 1
+             && List.for_all
+                  (fun p ->
+                     p.Emit_c.fp_start < p.Emit_c.fp_stop
+                     && p.Emit_c.fp_core_stop
+                        <= p.Emit_c.fp_stop
+                     && p.Emit_c.fp_start
+                        < p.Emit_c.fp_core_stop)
+                  pieces
+             && (let rec adjacent = function
+                   | a :: (b :: _ as rest) ->
+                       a.Emit_c.fp_stop = b.Emit_c.fp_start
+                       && adjacent rest
+                   | _ -> true
+                 in
+                  adjacent pieces))
+          piece_groups);
+  check "blocklist101 piece_span_synthetic_guard_fallback"
+    (let text =
+       "static SA_UNUSED void sa_foo(void) { sa_bar(); }\n"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "runtime_prelude"; bnames = [];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 0; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze pieces =
+       let group =
+         { Emit_c.pg_name = "synth101"; pg_start = 0;
+           pg_stop = len; pg_pieces = pieces;
+           pg_ws_prefix = 0 }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups:[ group ] text [ coarse_blk ] []
+     in
+     let missing = analyze [] in
+     let exact =
+       analyze
+         [ { Emit_c.fp_start = 0; fp_stop = len;
+             fp_core_stop = len - 1 } ]
+     in
+     let ws_diff =
+       analyze
+         [ { Emit_c.fp_start = 0; fp_stop = len;
+             fp_core_stop = len } ]
+     in
+     missing.Emit_c.bla_span_missing = 1
+     && missing.Emit_c.bla_span_fallback = 1
+     && missing.Emit_c.bla_span_piece_covered = 0
+     && missing.Emit_c.bla_span_from_source = 0
+     && exact.Emit_c.bla_span_exact = 1
+     && exact.Emit_c.bla_span_piece_covered = 1
+     && exact.Emit_c.bla_span_piece_from_source = 1
+     && exact.Emit_c.bla_span_from_source = 1
+     && exact.Emit_c.bla_span_from_family = 0
+     && exact.Emit_c.bla_span_fallback = 0
+     && ws_diff.Emit_c.bla_span_ws_diff = 1
+     && ws_diff.Emit_c.bla_span_fallback = 1
+     && ws_diff.Emit_c.bla_span_piece_from_source = 0);
+  check "blocklist101 piece_span_verdict_eq_text"
+    (let m = shrink76_load blocklist101_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":84"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_from_source\":84"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_fallback\":0");
+  check "blocklist101 piece_span_accounting"
+    (let m = shrink76_load blocklist101_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_span_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+       - a.Emit_c.bla_span_piece_covered
+     && a.Emit_c.bla_span_exact
+        + a.Emit_c.bla_span_ws_diff
+        + a.Emit_c.bla_span_mismatch
+        = a.Emit_c.bla_span_covered
+     && a.Emit_c.bla_span_from_source
+        + a.Emit_c.bla_span_fallback
+        = a.Emit_c.bla_span_covered
+          + a.Emit_c.bla_span_missing
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source);
+  check "blocklist101 escapes_independent_piece"
+    (let m = shrink76_load blocklist101_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_piece =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_piece = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist101 report_piece_fields_byte_eq"
+    (let m = shrink76_load blocklist101_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist101_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"span_piece_covered\":84"
+       && Util.contains line "\"span_from_source\":"
+       && Util.contains line
+            "\"span_piece_from_source\":84"
+       && Util.contains line "\"span_mismatch\":0"
+       && Util.contains line "\"span_fallback\":0"
      in
      with_report = without && reported);
   (* blocklist100 (100339): the ecdsa/ed/od1/mem piece
@@ -232130,7 +232365,8 @@ L_ENTRY:
          ~piece_groups text blocks families
      in
      let fam = a.Emit_c.bla_family in
-     piece_groups = []
+     List.map (fun g -> g.Emit_c.pg_name) piece_groups
+        = [ "fe" ] (* segment101 piece group *)
      && List.sort String.compare
           (List.filter_map
              (fun f ->
@@ -232163,7 +232399,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_span_piece_covered = 10
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
   check "blocklist100 quad_decl_complete"
@@ -232303,7 +232539,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"ref_fallback\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"span_piece_covered\":0");
+          "\"span_piece_covered\":10");
   check "blocklist100 quad_accounting"
     (let m = shrink76_load blocklist98_src in
      let (text, blocks, families, piece_groups) =
@@ -232319,6 +232555,7 @@ L_ENTRY:
      && List.length a.Emit_c.bla_fine_entries
         - a.Emit_c.bla_span_covered
         = a.Emit_c.bla_family.Emit_c.fr_uncovered
+          - a.Emit_c.bla_span_piece_covered
      && a.Emit_c.bla_fine_anchored
         + a.Emit_c.bla_fine_derived
         = List.length a.Emit_c.bla_fine_entries
@@ -232372,7 +232609,7 @@ L_ENTRY:
        close_in ic;
        Util.contains line "\"fam_aligned\":"
        && Util.contains line "\"ref_from_family\":"
-       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"span_piece_covered\":10"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
      in
