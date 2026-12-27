@@ -6350,6 +6350,193 @@ let proc_decl : family_decl =
         ("sa_cx_proc_abort", ["SA_UNUSED"; "sa_cx_proc_abort"]);
       ];
     fam_unnamed_refs = ["sa_cx_proc_opts"] }
+(* Segment99 (100259): the crypto/env piece groups of
+   segment97 -- crypto (50909B/64 pieces) and env
+   (23473B/64) -- move to full per-family
+   registration, muse ruling crypto/env per-family
+   registration after segment98 (probe: crypto 63
+   droppable names/280 reference edges/1 unnamed
+   union edge, env 46/211/5; 109 names/491 edges
+   total, est. 512 corpus entries at occ 4/4, all
+   named entries droppable, no root names, unnamed
+   entries root, no variant/multi-name/paste/pp
+   surprise (env pp 8 ordinary chunks), no plain
+   unit-name or non-sa_/SA_ edges, no name overlap
+   with the seventeen registered families (940
+   names) or each other, closure-extra estimate 0).
+   The declarations are authored next to the
+   emission literals like the need_*/present/shared/
+   http/task declarations; the pieces and their span
+   registration are segment97's, unchanged.  Shadow
+   first ([fs_cut] false at the emit sites):
+   alignment/ref-group counters count the families,
+   verdict/refs stay classifier-derived and span
+   still counts piece-group until the dual is
+   all-zero.  The ecdsa/ed/od1/mem piece groups of
+   segment98 remain standalone, so the [emit_pieces]
+   registrar stays. *)
+let crypto_decl : family_decl =
+  { fam_name = "crypto_present";
+    fam_droppable_names =
+      [ "sa_cx_cr_rotr32"; "sa_cx_cr_rotl32"; "sa_cx_cr_rotr64";
+        "sa_cx_cr_sha256_k"; "sa_cx_cr_sha256"; "sa_cx_cr_sha512_k";
+        "sa_cx_cr_sha512_gen"; "sa_cx_cr_sha512"; "sa_cx_cr_sha384";
+        "sa_cx_cr_sha1"; "sa_cx_cr_md5_k"; "sa_cx_cr_md5";
+        "sa_cx_cr_digest_len"; "sa_cx_cr_digest"; "sa_cx_cr_hash";
+        "sa_cx_cr_hmac"; "sa_cx_cr_hmac_entry"; "sa_cx_cr_hmac_hex";
+        "sa_cx_cr_pbkdf2"; "sa_cx_cr_hkdf"; "sa_cx_cr_random";
+        "sa_cx_cr_timing_equal"; "sa_cx_cr_b64_val"; "sa_cx_cr_find_sub";
+        "sa_cx_cr_pem_decode"; "sa_cx_cr_days_from_civil"; "sa_cx_cr_parse_uint";
+        "sa_cx_cr_parse_time"; "sa_cx_cr_x509_validity"; "sa_cx_cr_ecdsa_der_int";
+        "sa_cx_cr_ecdsa_der_to_raw"; "sa_cx_cr_ecdsa_raw_to_der"; "sa_cx_cr_mgf1";
+        "sa_cx_cr_rsa_oaep_decrypt"; "sa_cx_cr_bn_bitlen"; "sa_cx_cr_bn_is_zero";
+        "sa_cx_cr_bn_zero"; "sa_cx_cr_bn_copy"; "sa_cx_cr_bn_add";
+        "sa_cx_cr_bn_sub"; "sa_cx_cr_bn_mul"; "sa_cx_cr_bn_divmod";
+        "sa_cx_cr_bn_mod"; "sa_cx_cr_bn_gcd"; "sa_cx_cr_bn_mod_small";
+        "sa_cx_cr_bn_div_small"; "sa_cx_cr_bn_mul_small"; "sa_cx_cr_bn_probable_prime";
+        "sa_cx_cr_random_fill"; "sa_cx_cr_gen_prime"; "sa_cx_cr_der_len_size";
+        "sa_cx_cr_der_put_len"; "sa_cx_cr_der_int_tlv"; "sa_cx_cr_der_wrap";
+        "sa_cx_cr_rsa_keygen"; "sa_cx_cr_hashes"; "sa_cx_cr_hashes_n";
+        "sa_cx_cr_hash_find"; "sa_cx_cr_hash_new_ent"; "sa_cx_cr_hash_new";
+        "sa_cx_cr_hash_update"; "sa_cx_cr_hash_digest"; "sa_cx_cr_buf_length" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_cr_rotr32", ["SA_UNUSED"; "sa_cx_cr_rotr32"]);
+        ("sa_cx_cr_rotl32", ["SA_UNUSED"; "sa_cx_cr_rotl32"]);
+        ("sa_cx_cr_rotr64", ["SA_UNUSED"; "sa_cx_cr_rotr64"]);
+        ("sa_cx_cr_sha256_k", ["SA_UNUSED"; "sa_cx_cr_sha256_k"]);
+        ("sa_cx_cr_sha256", ["SA_UNUSED"; "sa_cx_cr_rotr32"; "sa_cx_cr_sha256"; "sa_cx_cr_sha256_k"]);
+        ("sa_cx_cr_sha512_k", ["SA_UNUSED"; "sa_cx_cr_sha512_k"]);
+        ("sa_cx_cr_sha512_gen", ["SA_UNUSED"; "sa_cx_cr_rotr64"; "sa_cx_cr_sha512_gen"; "sa_cx_cr_sha512_k"]);
+        ("sa_cx_cr_sha512", ["SA_UNUSED"; "sa_cx_cr_sha512"; "sa_cx_cr_sha512_gen"]);
+        ("sa_cx_cr_sha384", ["SA_UNUSED"; "sa_cx_cr_sha384"; "sa_cx_cr_sha512_gen"]);
+        ("sa_cx_cr_sha1", ["SA_UNUSED"; "sa_cx_cr_rotl32"; "sa_cx_cr_sha1"]);
+        ("sa_cx_cr_md5_k", ["SA_UNUSED"; "sa_cx_cr_md5_k"]);
+        ("sa_cx_cr_md5", ["SA_UNUSED"; "sa_cx_cr_md5"; "sa_cx_cr_md5_k"; "sa_cx_cr_rotl32"]);
+        ("sa_cx_cr_digest_len", ["SA_UNUSED"; "sa_cx_cr_digest_len"]);
+        ("sa_cx_cr_digest", ["SA_UNUSED"; "sa_cx_cr_digest"; "sa_cx_cr_md5"; "sa_cx_cr_sha1"; "sa_cx_cr_sha256"; "sa_cx_cr_sha384"; "sa_cx_cr_sha512"]);
+        ("sa_cx_cr_hash", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_digest"; "sa_cx_cr_digest_len"; "sa_cx_cr_hash"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_cr_hmac", ["SA_UNUSED"; "sa_cx_cr_digest"; "sa_cx_cr_digest_len"; "sa_cx_cr_hmac"]);
+        ("sa_cx_cr_hmac_entry", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_digest_len"; "sa_cx_cr_hmac"; "sa_cx_cr_hmac_entry"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_cr_hmac_hex", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_hmac"; "sa_cx_cr_hmac_hex"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_cr_pbkdf2", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_cr_hmac"; "sa_cx_cr_pbkdf2"; "sa_cx_out_copy"; "sa_cx_overlap"; "sa_cx_stage"]);
+        ("sa_cx_cr_hkdf", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_cr_hkdf"; "sa_cx_cr_hmac"; "sa_cx_out_copy"; "sa_cx_overlap"; "sa_cx_stage"]);
+        ("sa_cx_cr_random", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_random"; "sa_cx_out_begin"; "sa_cx_out_end"]);
+        ("sa_cx_cr_timing_equal", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_timing_equal"; "sa_cx_slot32"; "sa_cx_stage"]);
+        ("sa_cx_cr_b64_val", ["SA_UNUSED"; "sa_cx_cr_b64_val"]);
+        ("sa_cx_cr_find_sub", ["SA_UNUSED"; "sa_cx_cr_find_sub"]);
+        ("sa_cx_cr_pem_decode", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_b64_val"; "sa_cx_cr_find_sub"; "sa_cx_cr_pem_decode"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_cr_days_from_civil", ["SA_UNUSED"; "sa_cx_cr_days_from_civil"]);
+        ("sa_cx_cr_parse_uint", ["SA_UNUSED"; "sa_cx_cr_parse_uint"]);
+        ("sa_cx_cr_parse_time", ["SA_UNUSED"; "sa_cx_cr_days_from_civil"; "sa_cx_cr_parse_time"; "sa_cx_cr_parse_uint"; "sa_cx_der_elem"]);
+        ("sa_cx_cr_x509_validity", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_parse_time"; "sa_cx_cr_x509_validity"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_top"; "sa_cx_slot64"]);
+        ("sa_cx_cr_ecdsa_der_int", ["SA_UNUSED"; "sa_cx_cr_ecdsa_der_int"; "sa_cx_der_elem"]);
+        ("sa_cx_cr_ecdsa_der_to_raw", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_ecdsa_der_int"; "sa_cx_cr_ecdsa_der_to_raw"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_top"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_cr_ecdsa_raw_to_der", ["SA_UNUSED"; "sa_cx_cr_ecdsa_raw_to_der"; "sa_cx_der_write_out"]);
+        ("sa_cx_cr_mgf1", ["SA_UNUSED"; "sa_cx_cr_mgf1"; "sa_cx_cr_sha256"]);
+        ("sa_cx_cr_rsa_oaep_decrypt", ["SA_CX_BN_LIMBS"; "SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bn_cmp"; "sa_cx_bn_limbs"; "sa_cx_bn_modexp"; "sa_cx_bn_of_bytes"; "sa_cx_bn_to_bytes"; "sa_cx_cr_mgf1"; "sa_cx_cr_rsa_oaep_decrypt"; "sa_cx_cr_sha256"; "sa_cx_der_rsa_private"; "sa_cx_out_copy"; "sa_cx_slot64"]);
+        ("sa_cx_cr_bn_bitlen", ["SA_UNUSED"; "sa_cx_cr_bn_bitlen"]);
+        ("sa_cx_cr_bn_is_zero", ["SA_UNUSED"; "sa_cx_cr_bn_is_zero"]);
+        ("sa_cx_cr_bn_zero", ["SA_UNUSED"; "sa_cx_cr_bn_zero"]);
+        ("sa_cx_cr_bn_copy", ["SA_UNUSED"; "sa_cx_cr_bn_copy"]);
+        ("sa_cx_cr_bn_add", ["SA_UNUSED"; "sa_cx_cr_bn_add"]);
+        ("sa_cx_cr_bn_sub", ["SA_UNUSED"; "sa_cx_bn_sub_inplace"; "sa_cx_cr_bn_sub"]);
+        ("sa_cx_cr_bn_mul", ["SA_UNUSED"; "sa_cx_cr_bn_mul"]);
+        ("sa_cx_cr_bn_divmod", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_bn_cmp"; "sa_cx_bn_sub_inplace"; "sa_cx_cr_bn_bitlen"; "sa_cx_cr_bn_copy"; "sa_cx_cr_bn_divmod"; "sa_cx_cr_bn_zero"]);
+        ("sa_cx_cr_bn_mod", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_cr_bn_divmod"; "sa_cx_cr_bn_mod"]);
+        ("sa_cx_cr_bn_gcd", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_cr_bn_copy"; "sa_cx_cr_bn_gcd"; "sa_cx_cr_bn_is_zero"; "sa_cx_cr_bn_mod"]);
+        ("sa_cx_cr_bn_mod_small", ["SA_UNUSED"; "sa_cx_cr_bn_mod_small"]);
+        ("sa_cx_cr_bn_div_small", ["SA_UNUSED"; "sa_cx_cr_bn_div_small"]);
+        ("sa_cx_cr_bn_mul_small", ["SA_UNUSED"; "sa_cx_cr_bn_mul_small"]);
+        ("sa_cx_cr_bn_probable_prime", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_bn_cmp"; "sa_cx_bn_modexp"; "sa_cx_bn_mulmod"; "sa_cx_bn_to_bytes"; "sa_cx_cr_bn_bitlen"; "sa_cx_cr_bn_copy"; "sa_cx_cr_bn_mod_small"; "sa_cx_cr_bn_probable_prime"; "sa_cx_cr_bn_sub"; "sa_cx_cr_bn_zero"]);
+        ("sa_cx_cr_random_fill", ["SA_UNUSED"; "sa_cx_cr_random_fill"]);
+        ("sa_cx_cr_gen_prime", ["SA_UNUSED"; "sa_cx_bn_of_bytes"; "sa_cx_cr_bn_probable_prime"; "sa_cx_cr_gen_prime"; "sa_cx_cr_random_fill"]);
+        ("sa_cx_cr_der_len_size", ["SA_UNUSED"; "sa_cx_cr_der_len_size"]);
+        ("sa_cx_cr_der_put_len", ["SA_UNUSED"; "sa_cx_cr_der_put_len"]);
+        ("sa_cx_cr_der_int_tlv", ["SA_UNUSED"; "sa_cx_bn_to_bytes"; "sa_cx_cr_bn_bitlen"; "sa_cx_cr_der_int_tlv"; "sa_cx_cr_der_put_len"]);
+        ("sa_cx_cr_der_wrap", ["SA_UNUSED"; "sa_cx_cr_der_put_len"; "sa_cx_cr_der_wrap"]);
+        ("sa_cx_cr_rsa_keygen", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_bn_cmp"; "sa_cx_bn_modexp"; "sa_cx_bn_to_bytes"; "sa_cx_cr_bn_add"; "sa_cx_cr_bn_bitlen"; "sa_cx_cr_bn_copy"; "sa_cx_cr_bn_div_small"; "sa_cx_cr_bn_divmod"; "sa_cx_cr_bn_gcd"; "sa_cx_cr_bn_mod"; "sa_cx_cr_bn_mod_small"; "sa_cx_cr_bn_mul"; "sa_cx_cr_bn_mul_small"; "sa_cx_cr_bn_sub"; "sa_cx_cr_bn_zero"; "sa_cx_cr_der_int_tlv"; "sa_cx_cr_der_wrap"; "sa_cx_cr_gen_prime"; "sa_cx_cr_rsa_keygen"; "sa_cx_out_copy"; "sa_cx_slot64"]);
+        ("sa_cx_cr_hashes", ["SA_UNUSED"; "sa_cx_cr_hash_ent"; "sa_cx_cr_hashes"]);
+        ("sa_cx_cr_hashes_n", ["SA_UNUSED"; "sa_cx_cr_hashes_n"]);
+        ("sa_cx_cr_hash_find", ["SA_UNUSED"; "sa_cx_cr_hash_ent"; "sa_cx_cr_hash_find"; "sa_cx_cr_hashes"; "sa_cx_cr_hashes_n"]);
+        ("sa_cx_cr_hash_new_ent", ["SA_UNUSED"; "sa_cx_cr_hash_ent"; "sa_cx_cr_hash_new_ent"; "sa_cx_cr_hashes"; "sa_cx_cr_hashes_n"; "sa_nh_alloc"]);
+        ("sa_cx_cr_hash_new", ["SA_UNUSED"; "sa_cx_cr_hash_new"; "sa_cx_cr_hash_new_ent"]);
+        ("sa_cx_cr_hash_update", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_cr_hash_ent"; "sa_cx_cr_hash_find"; "sa_cx_cr_hash_new_ent"; "sa_cx_cr_hash_update"; "sa_panic"]);
+        ("sa_cx_cr_hash_digest", ["SA_UNUSED"; "sa_cx_cr_hash_digest"; "sa_cx_cr_hash_new_ent"]);
+        ("sa_cx_cr_buf_length", ["SA_UNUSED"; "sa_cx_cr_buf_length"; "sa_cx_cr_hash_ent"; "sa_cx_cr_hash_find"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_cr_hash_ent"] }
+let env_decl : family_decl =
+  { fam_name = "env_present";
+    fam_droppable_names =
+      [ "sa_cx_env_i63"; "sa_cx_env_in"; "sa_cx_env_dup";
+        "sa_cx_env_ov"; "sa_cx_env_ov_n"; "sa_cx_env_ov_find";
+        "sa_cx_env_key_bad"; "sa_cx_env_lookup"; "sa_cx_descs";
+        "sa_cx_descs_n"; "sa_cx_desc_new"; "sa_cx_desc_is";
+        "sa_cx_env_buffer_data"; "sa_cx_env_buffer_len"; "sa_cx_env_buffer_free";
+        "sa_cx_env_get"; "sa_cx_env_has"; "sa_cx_env_set_var";
+        "sa_cx_env_home_dir"; "sa_cx_env_temp_dir"; "sa_cx_env_xdg_home";
+        "sa_cx_env_xdg_dirs"; "sa_cx_env_current_dir"; "sa_cx_env_set_current_dir";
+        "sa_cx_env_current_exe"; "sa_cx_env_buf_put"; "sa_cx_env_buf_puts";
+        "sa_cx_env_json_escape"; "sa_cx_env_vars_json"; "sa_cx_env_cmdline";
+        "sa_cx_env_argc"; "sa_cx_env_args_json"; "sa_cx_env_split_paths";
+        "sa_cx_env_jp_ws"; "sa_cx_env_hex4"; "sa_cx_env_buf_utf8";
+        "sa_cx_env_jp_string"; "sa_cx_env_join_paths"; "sa_cx_npm_isabs";
+        "sa_cx_npm_iseq"; "sa_cx_npm_totalmem"; "sa_cx_npm_parallelism";
+        "sa_cx_env_users"; "sa_cx_env_users_n"; "sa_cx_os_user_info";
+        "sa_cx_ui_username" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_env_i63", ["SA_UNUSED"; "sa_cx_env_i63"]);
+        ("sa_cx_env_in", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_env_i63"; "sa_cx_env_in"; "sa_cx_env_slice"; "sa_cx_stage"]);
+        ("sa_cx_env_dup", ["SA_UNUSED"; "sa_cx_env_dup"]);
+        ("sa_cx_env_ov", ["SA_UNUSED"; "sa_cx_env_ent"; "sa_cx_env_ov"]);
+        ("sa_cx_env_ov_n", ["SA_UNUSED"; "sa_cx_env_ov_n"]);
+        ("sa_cx_env_ov_find", ["SA_UNUSED"; "sa_cx_env_ent"; "sa_cx_env_ov"; "sa_cx_env_ov_find"; "sa_cx_env_ov_n"]);
+        ("sa_cx_env_key_bad", ["SA_UNUSED"; "sa_cx_env_key_bad"; "sa_cx_env_slice"]);
+        ("sa_cx_env_lookup", ["SA_UNUSED"; "sa_cx_env_ent"; "sa_cx_env_lookup"; "sa_cx_env_ov_find"]);
+        ("sa_cx_descs", ["SA_UNUSED"; "sa_cx_descs"]);
+        ("sa_cx_descs_n", ["SA_UNUSED"; "sa_cx_descs_n"]);
+        ("sa_cx_desc_new", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_desc_new"; "sa_cx_descs"; "sa_cx_descs_n"; "sa_cx_stage"; "sa_panic"; "sa_reg_add"]);
+        ("sa_cx_desc_is", ["SA_UNUSED"; "sa_cx_desc_is"; "sa_cx_descs"; "sa_cx_descs_n"]);
+        ("sa_cx_env_buffer_data", ["SA_UNUSED"; "sa_cx_desc_is"; "sa_cx_env_buffer_data"; "sa_fmt_data"; "sa_reg_add"]);
+        ("sa_cx_env_buffer_len", ["SA_UNUSED"; "sa_cx_desc_is"; "sa_cx_env_buffer_len"; "sa_fmt_len"]);
+        ("sa_cx_env_buffer_free", ["SA_UNUSED"; "sa_cx_desc_is"; "sa_cx_env_buffer_free"; "sa_fmt_free"]);
+        ("sa_cx_env_get", ["SA_UNUSED"; "sa_cx_desc_new"; "sa_cx_env_dup"; "sa_cx_env_get"; "sa_cx_env_in"; "sa_cx_env_key_bad"; "sa_cx_env_lookup"; "sa_cx_env_slice"]);
+        ("sa_cx_env_has", ["SA_UNUSED"; "sa_cx_env_dup"; "sa_cx_env_has"; "sa_cx_env_in"; "sa_cx_env_key_bad"; "sa_cx_env_lookup"; "sa_cx_env_slice"]);
+        ("sa_cx_env_set_var", ["SA_UNUSED"; "sa_cx_env_dup"; "sa_cx_env_ent"; "sa_cx_env_in"; "sa_cx_env_key_bad"; "sa_cx_env_ov"; "sa_cx_env_ov_find"; "sa_cx_env_ov_n"; "sa_cx_env_set_var"; "sa_cx_env_slice"]);
+        ("sa_cx_env_home_dir", ["SA_UNUSED"; "sa_cx_desc_new"; "sa_cx_env_home_dir"; "sa_cx_env_lookup"]);
+        ("sa_cx_env_temp_dir", ["SA_UNUSED"; "sa_cx_desc_new"; "sa_cx_env_lookup"; "sa_cx_env_temp_dir"]);
+        ("sa_cx_env_xdg_home", ["SA_UNUSED"; "sa_cx_desc_new"; "sa_cx_env_lookup"; "sa_cx_env_xdg_home"]);
+        ("sa_cx_env_xdg_dirs", ["SA_UNUSED"; "sa_cx_desc_new"; "sa_cx_env_lookup"; "sa_cx_env_xdg_dirs"]);
+        ("sa_cx_env_current_dir", ["SA_CX_ENV_GETCWD"; "SA_UNUSED"; "sa_cx_desc_new"; "sa_cx_env_current_dir"]);
+        ("sa_cx_env_set_current_dir", ["SA_CX_ENV_CHDIR"; "SA_UNUSED"; "sa_cx_env_dup"; "sa_cx_env_in"; "sa_cx_env_set_current_dir"; "sa_cx_env_slice"]);
+        ("sa_cx_env_current_exe", ["SA_UNUSED"; "sa_cx_desc_new"; "sa_cx_env_current_exe"]);
+        ("sa_cx_env_buf_put", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_put"]);
+        ("sa_cx_env_buf_puts", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_put"; "sa_cx_env_buf_puts"]);
+        ("sa_cx_env_json_escape", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_put"; "sa_cx_env_buf_puts"; "sa_cx_env_json_escape"]);
+        ("sa_cx_env_vars_json", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_puts"; "sa_cx_env_ent"; "sa_cx_env_json_escape"; "sa_cx_env_ov"; "sa_cx_env_ov_find"; "sa_cx_env_ov_n"; "sa_cx_env_vars_json"; "sa_fmt_new"]);
+        ("sa_cx_env_cmdline", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_put"; "sa_cx_env_cmdline"]);
+        ("sa_cx_env_argc", ["SA_UNUSED"; "sa_cx_env_argc"; "sa_cx_env_cmdline"]);
+        ("sa_cx_env_args_json", ["SA_UNUSED"; "sa_cx_env_args_json"; "sa_cx_env_buf"; "sa_cx_env_buf_puts"; "sa_cx_env_cmdline"; "sa_cx_env_json_escape"; "sa_fmt_new"]);
+        ("sa_cx_env_split_paths", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_puts"; "sa_cx_env_in"; "sa_cx_env_json_escape"; "sa_cx_env_slice"; "sa_cx_env_split_paths"; "sa_fmt_new"]);
+        ("sa_cx_env_jp_ws", ["SA_UNUSED"; "sa_cx_env_jp"; "sa_cx_env_jp_ws"]);
+        ("sa_cx_env_hex4", ["SA_UNUSED"; "sa_cx_env_hex4"]);
+        ("sa_cx_env_buf_utf8", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_put"; "sa_cx_env_buf_utf8"]);
+        ("sa_cx_env_jp_string", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_put"; "sa_cx_env_buf_utf8"; "sa_cx_env_hex4"; "sa_cx_env_jp"; "sa_cx_env_jp_string"]);
+        ("sa_cx_env_join_paths", ["SA_UNUSED"; "sa_cx_env_buf"; "sa_cx_env_buf_put"; "sa_cx_env_buf_puts"; "sa_cx_env_in"; "sa_cx_env_join_paths"; "sa_cx_env_jp"; "sa_cx_env_jp_string"; "sa_cx_env_jp_ws"; "sa_cx_env_slice"; "sa_fmt_new"]);
+        ("sa_cx_npm_isabs", ["SA_UNUSED"; "sa_cx_env_in"; "sa_cx_env_slice"; "sa_cx_npm_isabs"]);
+        ("sa_cx_npm_iseq", ["SA_UNUSED"; "sa_cx_env_i63"; "sa_cx_npm_iseq"]);
+        ("sa_cx_npm_totalmem", ["SA_UNUSED"; "sa_cx_npm_totalmem"]);
+        ("sa_cx_npm_parallelism", ["SA_UNUSED"; "sa_cx_npm_parallelism"]);
+        ("sa_cx_env_users", ["SA_UNUSED"; "sa_cx_env_user_ent"; "sa_cx_env_users"]);
+        ("sa_cx_env_users_n", ["SA_UNUSED"; "sa_cx_env_users_n"]);
+        ("sa_cx_os_user_info", ["SA_UNUSED"; "sa_cx_env_dup"; "sa_cx_env_user_ent"; "sa_cx_env_users"; "sa_cx_env_users_n"; "sa_cx_os_user_info"; "sa_nh_alloc"]);
+        ("sa_cx_ui_username", ["SA_UNUSED"; "sa_cx_env_i63"; "sa_cx_env_users"; "sa_cx_env_users_n"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_ui_username"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_env_buf"; "sa_cx_env_ent"; "sa_cx_env_jp"; "sa_cx_env_slice"; "sa_cx_env_user_ent"] }
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -30106,7 +30293,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_store_response(uint64_t h,
                             (int64_t)time(0), &scratch);
 }
 |};
-  if crypto_present then emit_pieces "crypto"
+  if crypto_present then
+    emit_family_pieces ~cut:false crypto_decl
     [ {|/* F-class crypto_rest whole-family core helpers (muse 61117
    order 3): all 23 names mirrored from lib/interp.ml --
    md5/sha1/sha256/sha384/sha512 one-shot digests, hmac
@@ -32670,7 +32858,8 @@ static SA_UNUSED int64_t sa_cx_st_num_checked(int64_t a, int64_t b, int op) {
   return (int64_t)((uint64_t)a * (uint64_t)b);
 }
 |} ];
-  if env_present then emit_pieces "env"
+  if env_present then
+    emit_family_pieces ~cut:false env_decl
     [ {|/* F-class env/os whole-family core helpers (muse 61117 order 5):
    all 32 env/os names mirrored from lib/interp.ml.  The
    interpreter env_overrides table layers over the real environ:
