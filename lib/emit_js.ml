@@ -31652,6 +31652,58 @@ let fn_dedup =
   | Some "0" -> false
   | _ -> true
 
+(* Raw const-pool + [$L0]->[$9] / [$S4]->[$1] rename
+   switches (js96 audit, A/B default off;
+   SA_JS_RAW_POOL=1 / SA_JS_L0_RENAME=1 /
+   SA_JS_S4_RENAME=1 enable): the packed @const blob
+   is mostly printable text, so emitting it as a raw
+   double-quoted string (short escapes, [\xNN] for
+   other non-printables) instead of base64 costs raw
+   bytes (+9,981 on the js95 connect 2,766,078 B)
+   but wins big compressed (gzip9 -8,260 /
+   brotli11 -7,311, text patterns survive); the two
+   renames alone are brotli-positive ([$L0] 6,607
+   sites +481, [$S4] 4,898 sites +373) but raw/gzip
+   negative, so the stacked combo is three-negative
+   (sim raw -1,524 / gzip9 -8,818 / brotli11
+   -6,852).  [$K] reads the raw string directly
+   (strip replaces [atob(b)] with [b] gated on
+   [raw_pool]); each byte maps 1:1 to a code unit
+   via printable/escape spelling, so [charCodeAt]
+   values are unchanged.  Rename body passes run
+   outermost (see [digit_rename_body] below);
+   runtime def/internal sites rename in the strip
+   word branch gated on the success flags; prune
+   seeds the old names.  Please BEAR review the
+   raw-pool byte/code-unit argument and the
+   stacked-flip口径. *)
+let raw_pool =
+  match Sys.getenv_opt "SA_JS_RAW_POOL" with
+  | Some "1" -> true
+  | _ -> false
+
+let l0_rename =
+  match Sys.getenv_opt "SA_JS_L0_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let l0_renamed = ref false
+
+let s4_rename =
+  match Sys.getenv_opt "SA_JS_S4_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let s4_renamed = ref false
+
+(* Raw-pool spelling held aside while body passes run:
+   the raw text can contain guard trigger substrings
+   ([catch]/[try{]/[$A] as const data), which would
+   abort unrelated passes, so the body carries a
+   placeholder string and the spelling is substituted
+   after the pass pipeline. *)
+let raw_pool_text = ref None
+
 (* Store-run helper success flag (see [store_pair_body]
    below): the prepended helper definitions reference
    the strip-generated [$B]/[$N] aliases and the
@@ -31751,6 +31803,15 @@ let larrow_runtime_text s =
         defs := (!i, !i + 11) :: !defs;
         i := !i + 11
       end
+      else if
+        (* [$L0]->[$9] rename (js96): same arrow form. *)
+        !l0_renamed && !i + 11 <= n
+        && String.sub s !i 11 = "function $9"
+        && (!i + 11 >= n || not (is_ident s.[!i + 11]))
+      then begin
+        defs := (!i, !i + 11) :: !defs;
+        i := !i + 11
+      end
       else incr i
     done;
     match List.rev !defs with
@@ -31769,6 +31830,8 @@ let larrow_runtime_text s =
                 || (!l4_renamed && s.[!i + 1] = 'E'
                     && s.[!i + 2] = '(')
                 || (!l1_renamed && s.[!i + 1] = 'p'
+                    && s.[!i + 2] = '(')
+                || (!l0_renamed && s.[!i + 1] = '9'
                     && s.[!i + 2] = '('))
             && not (!i >= 9 && String.sub s (!i - 9) 9 = "function ")
           then begin
@@ -32117,6 +32180,13 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$L3" && !l3_renamed then Some "$H"
         else if word = "$L4" && !l4_renamed then Some "$E"
         else if word = "$L1" && !l1_renamed then Some "$p"
+        else if word = "$L0" && !l0_renamed then Some "$9"
+        else if word = "$S4" && !s4_renamed then Some "$1"
+        else if
+          word = "atob" && raw_pool && next_sig = '('
+          && next_sig2 = 'b' && !j + 3 <= n
+          && String.sub s !j 3 = "(b)"
+        then Some ""
         else if word = "__i64" && i64_rename_ok then Some "$I"
         else if word = "true" && rt_true then Some "!0"
         else if word = "false" && rt_false then Some "!1"
@@ -36324,6 +36394,143 @@ let fn_dedup_body body =
         end
     end
   end
+
+(* [$L0]->[$9] / [$S4]->[$1] renames (js96 audit,
+   stacked with raw const-pool; switches/flags live
+   above [strip_runtime_text]): same scanner/guards
+   as l4/l1 -- strings/comments verbatim, dynamic
+   surface/template/regex abort, standalone new name
+   in body or runtime aborts unchanged, <30 sites
+   unchanged.  Runs outermost, after fn-dedup, so
+   const-helper/store pattern passes still see the
+   old text. *)
+let digit_rename_body ~enabled ~flag ~old ~new_name body =
+  if not enabled then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    let standalone name s =
+      let m = String.length s and ln = String.length name in
+      let rec go i =
+        i + ln <= m
+        && ((String.sub s i ln = name
+             && (i + ln >= m || not (is_ident s.[i + ln]))
+             && (i = 0 || not (is_ident s.[i - 1])))
+            || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || standalone new_name runtime
+      || standalone new_name body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let lo = String.length old in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if
+          c = '$' && !i + lo <= n
+          && String.sub body !i lo = old
+          && (!i + lo >= n || not (is_ident body.[!i + lo]))
+          && (!i = 0 || not (is_ident body.[!i - 1]))
+          && (!i = 0 || body.[!i - 1] <> '.')
+        then begin
+          incr sites;
+          Buffer.add_string out new_name;
+          i := !i + lo;
+          prev_sig := new_name.[String.length new_name - 1]
+        end
+        else if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else begin
+        flag := true;
+        Buffer.contents out
+      end
+    end
+  end
+
+let l0_rename_body body =
+  digit_rename_body ~enabled:l0_rename ~flag:l0_renamed
+    ~old:"$L0" ~new_name:"$9" body
+
+let s4_rename_body body =
+  digit_rename_body ~enabled:s4_rename ~flag:s4_renamed
+    ~old:"$S4" ~new_name:"$1" body
 
 (* store-run helpers (js76 audit, default on since
    2026-12-27 per muse DM98039 three口径-negative rule
@@ -42854,7 +43061,13 @@ let prune_runtime ?(seed_text = "") body =
       let toks =
         if !l4_renamed then "$L4" :: toks else toks
       in
-      if !l1_renamed then "$L1" :: toks else toks
+      let toks =
+        if !l1_renamed then "$L1" :: toks else toks
+      in
+      let toks =
+        if !l0_renamed then "$L0" :: toks else toks
+      in
+      if !s4_renamed then "$S4" :: toks else toks
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -43030,6 +43243,8 @@ let prune_runtime ?(seed_text = "") body =
     if !l3_renamed then Queue.add "$L3" queue;
     if !l4_renamed then Queue.add "$L4" queue;
     if !l1_renamed then Queue.add "$L1" queue;
+    if !l0_renamed then Queue.add "$L0" queue;
+    if !s4_renamed then Queue.add "$S4" queue;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -49766,6 +49981,59 @@ let base64_js parts =
   done;
   Buffer.contents b
 
+(* Raw spelling of the packed @const blob (js96 audit,
+   see [raw_pool] above): printable bytes verbatim,
+   short escapes where JS has them, [\xNN] otherwise;
+   each byte is one code unit, so [$K]'s [charCodeAt]
+   reads back the exact byte.  [\0] only when the
+   next byte is not a digit (else it would merge
+   into an octal escape). *)
+let raw_pool_js parts =
+  let b = Buffer.create 8192 in
+  let hex = "0123456789abcdef" in
+  let add_byte next c =
+    match c with
+    | 0 when next < 48 || next > 57 -> Buffer.add_string b "\\0"
+    | 8 -> Buffer.add_string b "\\b"
+    | 9 -> Buffer.add_string b "\\t"
+    | 10 -> Buffer.add_string b "\\n"
+    | 11 -> Buffer.add_string b "\\v"
+    | 12 -> Buffer.add_string b "\\f"
+    | 13 -> Buffer.add_string b "\\r"
+    | 34 -> Buffer.add_string b "\\\""
+    | 92 -> Buffer.add_string b "\\\\"
+    | _ when c >= 32 && c < 127 -> Buffer.add_char b (Char.chr c)
+    | _ ->
+        Buffer.add_string b "\\x";
+        Buffer.add_char b hex.[c lsr 4];
+        Buffer.add_char b hex.[c land 15]
+  in
+  let rec go = function
+    | [] -> ()
+    | [ s ] ->
+        String.iteri
+          (fun i ch ->
+            let next =
+              if i + 1 < String.length s then Char.code s.[i + 1]
+              else -1
+            in
+            add_byte next (Char.code ch))
+          s
+    | s :: (s2 :: _ as rest) ->
+        String.iteri
+          (fun i ch ->
+            let next =
+              if i + 1 < String.length s then Char.code s.[i + 1]
+              else if String.length s2 > 0 then Char.code s2.[0]
+              else -1
+            in
+            add_byte next (Char.code ch))
+          s;
+        go rest
+  in
+  go parts;
+  Buffer.contents b
+
 (* Length encoding for [$K]: one char [len+35] (skipping the
    backslash code 92) for [len <= 90], else quote, decimal
    digits, semicolon.  The quote is escaped for the JS string
@@ -49859,7 +50127,15 @@ let emit_js ?(test_mode = false) m ~format =
          ("const ["
           ^ String.concat "," (List.map fst packed)
           ^ "]=$K(\""
-          ^ base64_js (List.map (fun (_, c) -> c.cbytes) packed)
+          ^ (if raw_pool then begin
+               raw_pool_text :=
+                 Some
+                   (raw_pool_js
+                      (List.map (fun (_, c) -> c.cbytes) packed));
+               "__SA_RAW_POOL_9f3__"
+             end
+             else
+               base64_js (List.map (fun (_, c) -> c.cbytes) packed))
           ^ "\",\""
           ^ String.concat ""
               (List.map
@@ -50078,7 +50354,9 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    fn_dedup_body
+    s4_rename_body
+      (l0_rename_body
+      (fn_dedup_body
       (fn_arrow_body
       (y4_rename_body
       (l1_alias_body
@@ -50113,7 +50391,25 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))
+  in
+  let body =
+    match !raw_pool_text with
+    | None -> body
+    | Some txt ->
+        raw_pool_text := None;
+        let ph = "__SA_RAW_POOL_9f3__" in
+        let lp = String.length ph and n = String.length body in
+        let rec find i =
+          if i + lp > n then None
+          else if String.sub body i lp = ph then Some i
+          else find (i + 1)
+        in
+        (match find 0 with
+         | None -> body
+         | Some i ->
+             String.sub body 0 i ^ txt
+             ^ String.sub body (i + lp) (n - i - lp))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
