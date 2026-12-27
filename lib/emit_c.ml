@@ -8360,7 +8360,7 @@ let emit_c_full_blocks_pieces (m : module_)
        emit "   */");
   close_seg79 Bk_pp true "header" [] false true;
   emit "#include <stdint.h>";
-  (* segment107 head_inc family (shadow): the
+  (* segment107 head_inc family: the
      <time.h>/<process.h> notes below stay with
      the family call *)
   (* time is a libc-direct name (inventory69) whose prototype
@@ -8372,8 +8372,8 @@ let emit_c_full_blocks_pieces (m : module_)
      task pid macros) need <process.h>; blocks that include it
      themselves are unaffected by the repeat (zigcc-targets
      windows 26例同因) *)
-  emit_family_pieces ~cut:false ~exact_last:true
-    ~exact_first:true head_inc_decl
+  emit_family_pieces ~exact_last:true ~exact_first:true
+    head_inc_decl
     [ {|#include <stddef.h>
 |};
     {|#include <stdlib.h>
@@ -9529,8 +9529,8 @@ let emit_c_full_blocks_pieces (m : module_)
        non-GNU TU must reach one of those before reading the
        const through a bare libc pointer. *)
   emit "#if defined(__GNUC__) || defined(__clang__)";
-  emit_family_pieces ~cut:false ~exact_last:true
-    ~exact_first:true head_port_decl
+  emit_family_pieces ~exact_last:true ~exact_first:true
+    head_port_decl
     [ {|#define SA_UNUSED __attribute__((unused))
 |};
     {|#define SA_WEAK __attribute__((weak))
@@ -9652,8 +9652,7 @@ let emit_c_full_blocks_pieces (m : module_)
      elsewhere; on Windows pthread spawn stays synchronous
      (Q6 registered fork) and the depth counter is a plain
      static.  Uncontended cost is one CAS pair. *)
-  emit_family_pieces ~cut:false ~exact_first:true
-    head_core_decl
+  emit_family_pieces ~exact_first:true head_core_decl
     [ {|struct sa_fallible { uint64_t status; uint64_t value; };|};
     {|
 static SA_UNUSED double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }|};
