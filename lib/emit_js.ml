@@ -36493,6 +36493,247 @@ let const_arg_body body =
     end
   end
 
+(* ab-$H const-pair helpers (js79 audit, A/B default off;
+   SA_JS_ABH=1 enables): [ab($H(x),2,0)] / [ab($H(x),0,0)]
+   / [ab($H(x),3,0)] at 4,566 / 2,146 / 994 sites on the
+   js78 connect 2,951,522 B rewrite to [$Y3(x)] / [$Y4(x)]
+   / [$C5(x)] with prepended arrow definitions (names from
+   the free $<letter><digit> pool, text-sim brotli11-best
+   combo tried).  Sim: raw -53,861 B / gzip9 -2,186 B /
+   brotli11 -592 B, three口径-negative.  [ab] is a hoisted
+   function declaration in body; the pass aborts unless
+   every word-[ab] occurrence is a call, its [function ab(]
+   declaration, or a table entry [,ab,] (no local shadow /
+   reassignment), and unless [$H] is never assigned in
+   body.  Only plain identifier arguments; a helper is
+   emitted only at >=30 sites.  Same guards as const-arg:
+   strings/comments skipped verbatim, dynamic
+   surface/template/regex shape aborts, and any of
+   $Y3/$Y4/$C5 already present in body or runtime aborts
+   to the unchanged body.  Runs outermost, after
+   const-arg, on final body text.  Rejected at js79:
+   if(x!=0)->if(x) marginal turned brotli11 +249 (js78
+   stacked +66), if(x==0)->if(!x) brotli11 +167,
+   !$L0(x) helper brotli11 +149, ab($H(x),3,247) fourth
+   helper brotli11 worse (-294 vs -592). *)
+let abh =
+  match Sys.getenv_opt "SA_JS_ABH" with
+  | Some "1" -> true
+  | _ -> false
+
+let abh_body body =
+  if not abh then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    (* [ab] binding stability: every word occurrence is a
+       call, the declaration, or a table entry. *)
+    let ab_stable =
+      let ok = ref true in
+      let i = ref 0 in
+      while !ok && !i + 1 < n do
+        if
+          body.[!i] = 'a' && body.[!i + 1] = 'b'
+          && (!i = 0 || not (is_ident body.[!i - 1]))
+          && (!i + 2 >= n || not (is_ident body.[!i + 2]))
+        then begin
+          let next =
+            if !i + 2 < n then body.[!i + 2] else '\000'
+          in
+          let prev =
+            if !i > 0 then body.[!i - 1] else '\000'
+          in
+          if
+            next = '('
+            || (prev = ',' && next = ',')
+            || (!i >= 9
+                && String.sub body (!i - 9) 9
+                   = "function ")
+          then i := !i + 2
+          else ok := false
+        end
+        else incr i
+      done;
+      !ok
+    in
+    if
+      (not ab_stable)
+      || contains "`" body
+      || contains "$H=" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[";
+             "$Y3"; "$Y4"; "$C5" ]
+    then body
+    else begin
+      let helpers =
+        [| ("2,0", "$Y3"); ("0,0", "$Y4"); ("3,0", "$C5") |]
+      in
+      let counts = Array.make 3 0 in
+      let scan rewrite =
+        let abort = ref false in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          let site =
+            if
+              c = 'a' && !i + 6 < n
+              && String.sub body !i 6 = "ab($H("
+              && (not (is_ident !prev_sig))
+              && !prev_sig <> '.'
+            then begin
+              let j = ref (!i + 6) in
+              if
+                !j < n && is_ident body.[!j]
+                && not
+                     (body.[!j] >= '0'
+                      && body.[!j] <= '9')
+              then begin
+                while !j < n && is_ident body.[!j] do
+                  incr j
+                done;
+                if
+                  !j + 6 < n && body.[!j] = ')'
+                  && body.[!j + 1] = ','
+                then begin
+                  let lit = String.sub body (!j + 2) 3 in
+                  let idx =
+                    match lit with
+                    | "2,0" -> Some 0
+                    | "0,0" -> Some 1
+                    | "3,0" -> Some 2
+                    | _ -> None
+                  in
+                  match idx with
+                  | Some idx
+                    when body.[!j + 5] = ')' ->
+                      Some (idx, !j)
+                  | _ -> None
+                end
+                else None
+              end
+              else None
+            end
+            else None
+          in
+          match site with
+          | Some (idx, j) ->
+              if rewrite then begin
+                if counts.(idx) >= 30 then begin
+                  let _, name = helpers.(idx) in
+                  Buffer.add_string out name;
+                  Buffer.add_char out '(';
+                  Buffer.add_substring out body (!i + 6)
+                    (j - (!i + 6));
+                  Buffer.add_char out ')'
+                end
+                else
+                  Buffer.add_substring out body !i
+                    (j + 6 - !i)
+              end
+              else counts.(idx) <- counts.(idx) + 1;
+              i := j + 6;
+              prev_sig := ')'
+          | None ->
+              if c = '"' || c = '\'' then begin
+                let start = !i in
+                incr i;
+                let closed = ref false in
+                while (not !closed) && !i < n do
+                  let d = body.[!i] in
+                  incr i;
+                  if d = '\\' && !i < n then incr i
+                  else if d = c then closed := true
+                  else if d = '\n' then abort := true
+                done;
+                if not !closed then abort := true;
+                Buffer.add_substring out body start
+                  (!i - start);
+                prev_sig := c
+              end
+              else if
+                c = '/' && !i + 1 < n
+                && (body.[!i + 1] = '/'
+                    || body.[!i + 1] = '*')
+              then begin
+                let start = !i in
+                if body.[!i + 1] = '/' then begin
+                  while !i < n && body.[!i] <> '\n' do
+                    incr i
+                  done
+                end
+                else begin
+                  i := !i + 2;
+                  let closed = ref false in
+                  while (not !closed) && !i + 1 < n do
+                    if
+                      body.[!i] = '*'
+                      && body.[!i + 1] = '/'
+                    then begin
+                      i := !i + 2;
+                      closed := true
+                    end
+                    else incr i
+                  done;
+                  if not !closed then abort := true
+                end;
+                Buffer.add_substring out body start
+                  (!i - start)
+              end
+              else if c = '/' then begin
+                if
+                  not
+                    (is_ident !prev_sig || !prev_sig = ')'
+                     || !prev_sig = ']')
+                then abort := true;
+                Buffer.add_char out c;
+                prev_sig := c;
+                incr i
+              end
+              else begin
+                Buffer.add_char out c;
+                if c <> ' ' && c <> '\n' && c <> '\t' then
+                  prev_sig := c;
+                incr i
+              end
+        done;
+        (!abort, Buffer.contents out)
+      in
+      let abort1, _ = scan false in
+      if abort1 then body
+      else begin
+        let abort2, out = scan true in
+        if abort2 then body
+        else begin
+          let defs = Buffer.create 128 in
+          Array.iteri
+            (fun idx (lit, name) ->
+              if counts.(idx) >= 30 then
+                Buffer.add_string defs
+                  (Printf.sprintf
+                     "const %s=x=>ab($H(x),%s);"
+                     name lit))
+            helpers;
+          if Buffer.length defs = 0 then body
+          else Buffer.contents defs ^ out
+        end
+      end
+    end
+  end
+
 (* cmp-inline (js53 audit, default on since 2026-12-27
    per muse DM98039 three口径-negative rule after harness
    24/24 both modes; SA_JS_CMP_INLINE=0 disables): micro-cuts exhausted, the
@@ -44948,7 +45189,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    const_arg_body
+    abh_body
+      (const_arg_body
       (store_pair_body
       (l3_alias_body
       (exn_dedupe_body
@@ -44962,7 +45204,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
