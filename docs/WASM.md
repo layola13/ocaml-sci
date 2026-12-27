@@ -725,6 +725,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   lsProjKeys=0。残余：ZIP 写出 stored 无压缩
   （读入支持 deflate）；导入不保留 mtime/权限；
   真拖放手势 headless 未证。
+- **全量差分 harness 入仓 + 最新头重跑（cluster
+  50）**：`tools/wasm_differential.py`（cluster
+  11/15/19 证据目录脚本泛化入仓）：sci 语料全部
+  @main 程序同二进制三跑——interp `sa run` 基准、
+  `build-wasm`、Node 经 glue 默认 host
+  （cap_fs/cap_net/cap_host 全授）运行，stdout/rc
+  逐字对照（fallible main 多值归一、302 seeded
+  队列、interp-timeout 口径工具头明写）。Cluster49
+  头 1db1dbc5 fresh interp 基准重跑（语料
+  sci-corpus c0dd0c13）：**1936 程序，1930
+  build-ok，1928 match / 2 DIFF / 6 build-fail**；
+  2 DIFF 仍为 181_file_descriptor_raii js+rosetta
+  两份（interp fd_read 桩返 3 vs 真 /dev/null
+  error 形，已知差形）；6 build-fail 全前端预期
+  拒绝 demo（205/207/226/227/243/502）。wasm
+  总量 1438351B。明细
+  `~/workspace/sa-wasm-evidence/diff-cluster49/`
+  （summary/full json + log）。1708/1708 为
+  cluster11 print-only comparable 旧读数，已被
+  本全量口径取代。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
