@@ -1000,6 +1000,21 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   try_table 只接内部 tag；正常 finish、深栈 exit、
   嵌套 create、join result 皆探针覆盖，panic
   穿透（默认 trap / try_table 形 sa_exn_tag 不被接）。
+- **JS 目录面（cluster 59）**：`api.fsReaddir(path,
+  {recursive?,maxEntries?})`（直子缺省、隐式父目录
+  合成标 `implicit`、条目带 stat 元数据、超
+  maxEntries 缺省 10000 响亮拒不截断）、
+  `api.fsMkdir(path,{recursive?,mode?,uid?,gid?})`
+  （已存在目录 ok、文件挡路 EEXIST 形、缺父
+  ENOENT 形）、`api.fsCopyFile(src,dst,{overwrite?})`
+  （字节+mode/mtime/owner 保真，symlink 跟随目标，
+  硬链接复制为新文件不共享身份）、
+  `api.fsRename(src,dst,{overwrite?})`（整子树移动，
+  symlink 作 link 移、硬链接保 inode、watch 每条目
+  一 rename 事件；目标在源子树内 EINVAL 形拒）。
+  授权/OPFS 路径走 overlay（flush dirty/tombstone
+  语义不变）；symlink 移入授权根响亮拒（模拟层
+  限定），硬链接移入授权根落副本不保身份。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
