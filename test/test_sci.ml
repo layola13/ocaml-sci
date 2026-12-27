@@ -22733,6 +22733,89 @@ let test_word_copy () =
      Unix.putenv "SA_NO_INLINE" "0";
      report "word-copy asm" false (Printexc.to_string e))
 
+let test_sdiv_wrap () =
+  (* SA wrap: INT64_MIN / -1 = INT64_MIN, INT64_MIN % -1 = 0;
+     bare idiv would #DE.  Operands come from memory so the
+     runtime guard (not const folding) is what runs in asm;
+     the last two checks fold at compile time. *)
+  let src =
+    prog
+      ("@ffi_wrapper main() -> i32:\nL_ENTRY:\n\
+        \    buf = alloc 64\n\
+        \    one = 1 as i64\n\
+        \    mn = shl one, 63\n\
+        \    store buf+0, mn as i64\n\
+        \    store buf+8, -1 as i64\n\
+        \    store buf+16, -7 as i64\n\
+        \    a = load buf+0 as i64\n\
+        \    d = load buf+8 as i64\n\
+        \    q = sdiv a, d\n\
+        \    r = srem a, d\n\
+        \    q2 = div a, d\n\
+        \    r2 = rem a, d\n\
+        \    b = load buf+16 as i64\n\
+        \    q3 = sdiv b, d\n\
+        \    r3 = srem b, d\n\
+        \    q4 = sdiv a, 2\n\
+        \    ok1 = eq q, mn\n\
+        \    ok2 = eq r, 0\n\
+        \    ok3 = eq q2, mn\n\
+        \    ok4 = eq r2, 0\n\
+        \    ok5 = eq q3, 7\n\
+        \    ok6 = eq r3, 0\n\
+        \    half = shl one, 62\n\
+        \    neghalf = neg half\n\
+        \    ok7 = eq q4, neghalf\n\
+        \    qc = sdiv -9223372036854775808, -1\n\
+        \    rc = srem -9223372036854775808, -1\n\
+        \    ok8 = eq qc, mn\n\
+        \    ok9 = eq rc, 0\n\
+        \    ok = and ok1, ok2\n\
+        \    ok = and ok, ok3\n\
+        \    ok = and ok, ok4\n\
+        \    ok = and ok, ok5\n\
+        \    ok = and ok, ok6\n\
+        \    ok = and ok, ok7\n\
+        \    ok = and ok, ok8\n\
+        \    ok = and ok, ok9\n\
+        \    !buf\n    !one\n    !mn\n    !a\n    !d\n    !q\n    !r\n    !q2\n    !r2\n    !b\n    !q3\n    !r3\n    !q4\n    !ok1\n    !ok2\n    !ok3\n    !ok4\n    !ok5\n    !ok6\n    !half\n    !neghalf\n    !ok7\n    !qc\n    !rc\n    !ok8\n    !ok9\n\
+        \    br ok -> L_Y, L_N\n\
+        L_Y:\n\
+        \    call @sa_print_bytes(&OK_MSG, 3)\n\
+        \    return 0\n\
+        L_N:\n\
+        \    return 1\n")
+  in
+  expect_run "sdiv-wrap interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "sdiv-wrap asm text"
+       (Util.contains asm "cmp rcx, -1" && Util.contains asm "sdiv_wrap")
+       "divisor -1 guard not emitted";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_sdiv_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "sdiv.s" in
+     let opath = Filename.concat dir "sdiv.o" in
+     let bpath = Filename.concat dir "sdiv" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "sdiv-wrap asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "sdiv-wrap asm" false (Printexc.to_string e))
+
 let test_exn_check () =
   let src =
     prog
@@ -22795,6 +22878,56 @@ let test_exn_check () =
      Unix.putenv "SA_EXN_CHECK" "";
      Unix.putenv "SA_NO_INLINE" "0";
      report "exn-check asm" false (Printexc.to_string e))
+
+(* Real frontend shapes (komodo whole-stack A/B 2026-12-27:
+   exn fused 7/257,762, tick 0/27,987): exn is OK-next
+   (br flag -> L_XR, L_XO / L_XO: ...), tick branches on the
+   decremented value with no sle and no type annotations.
+   Negative tick budget must NOT tick under br-on-value
+   semantics (nonzero), unlike the old sle shape. *)
+let test_exn_tick_real_shape () =
+  let src =
+    prog
+      ("@const T_MSG = utf8:\"T\\n\"\n"
+       ^ "@ocaml_thr_tick() -> void:\nL_ENTRY:\n    call @sa_print_bytes(&T_MSG, 2)\n    return\n"
+       ^ "@tick_real(bounce: i64) -> i64:\nL_ENTRY:\n    t1 = load bounce+16568\n    t1 = sub t1, 1\n    store bounce+16568, t1\n    br t1 -> L_TICKOK_1, L_TICK_1\nL_TICK_1:\n    call @ocaml_thr_tick()\nL_TICKOK_1:\n    return 0\n"
+       ^ "@check_real(bounce: i64) -> i64:\nL_ENTRY:\n    t2 = load bounce+24\n    br t2 -> L_XR, L_XO_1\nL_XO_1:\n    return 0\nL_XR:\n    return 1\n"
+       ^ "@ffi_wrapper main() -> i32:\nL_ENTRY:\n    bounce = alloc 16640\n    store bounce+16568, 2 as i64\n    r = call @tick_real(bounce)\n    r = call @tick_real(bounce)\n    r = call @tick_real(bounce)\n    r = call @tick_real(bounce)\n    left = load bounce+16568 as i64\n    store bounce+24, 0 as i64\n    a = call @check_real(bounce)\n    store bounce+24, 7 as i64\n    b = call @check_real(bounce)\n    ok1 = eq left, -2\n    ok2 = eq a, 0\n    ok3 = eq b, 1\n    ok = and ok1, ok2\n    ok = and ok, ok3\n    br ok -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n")
+  in
+  expect_run "exn/tick real-shape interp" src 0 "T\nok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_INLINE" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "exn/tick real-shape asm text"
+       (Util.contains asm "dec qword ptr [rax + 16568]"
+        && Util.contains asm "cmp qword ptr [rax + 24], 0")
+       "real-shape exn/tick not fused";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_realshape_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "rs.s" in
+     let opath = Filename.concat dir "rs.o" in
+     let bpath = Filename.concat dir "rs" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "exn/tick real-shape asm" (code = 0 && out = "T\nok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "exn/tick real-shape asm" false (Printexc.to_string e))
 
 let test_bool_tag () =
   let src =
@@ -39010,7 +39143,9 @@ let () =
   test_alloc_bump_inline ();
   test_tick_dec_mem ();
   test_word_copy ();
+  test_sdiv_wrap ();
   test_exn_check ();
+  test_exn_tick_real_shape ();
   test_bool_tag ();
   test_alloc_free_slim ();
   test_wide_compare ();
