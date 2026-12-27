@@ -6784,12 +6784,17 @@ let mem_decl : family_decl =
    crypto/env/ed/ecdsa/od1/mem declarations;
    the pieces and their span registration are
    segment101's, unchanged.  Shadow first
-   ([fs_cut] false at the emit sites):
-   alignment/ref-group counters count the
-   families, verdict/refs stay
-   classifier-derived and span still counts
-   piece-group until the dual is all-zero.
-   These were the last standalone piece groups,
+   ([fs_cut] false), cut after the dual came
+   back all-zero (corpus aligned 65111 ->
+   65310, name/verdict/straddle/declared-
+   missing/overlap and ref group/closure-
+   missing/decl counters all zero,
+   ref_fallback 0, ref_closure_extra_entry
+   unchanged 1031, bytes identical): trio
+   entries now read verdict and reference list
+   from the declarations under the
+   segment83/84 guards, span counts as family
+   span.  These were the last standalone piece groups,
    so the [emit_pieces] registrar is removed
    again (segment93/100 precedent); the
    piece-group analysis surface stays for the
@@ -11251,7 +11256,7 @@ static SA_UNUSED int64_t sa_cx_signal_pending(void) {
     List.exists (fun s -> List.mem s.fname core2_externs) externs
   in
   if core2_present then
-    emit_family_pieces ~cut:false core2_decl
+    emit_family_pieces core2_decl
     [ {|/* A-class core helpers (muse 60270): pure-small externs mirrored
    from lib/interp.ml semantics byte for byte (out clearing,
    failure codes, cap and argument order). */
@@ -13284,7 +13289,7 @@ static SA_UNUSED int32_t sa_cx_der_x509_public_key(
 }
 |} ];
   if rsa_present then
-    emit_family_pieces ~cut:false rsa_decl
+    emit_family_pieces rsa_decl
     [ {|/* B-class RSA PKCS1 core helpers (muse 60335, order 5):
    sa_rsa_pkcs1_verify/sign mirrored from lib/interp.ml byte for
    byte (SPKI/PKCS#1 public and PKCS#8/PKCS#1 private DER via the
@@ -20886,7 +20891,7 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
     List.exists (fun s -> List.mem s.fname ecdsa_externs) externs
   in
   if ed_present || ecdsa_present then
-    emit_family_pieces ~cut:false fe_decl
+    emit_family_pieces fe_decl
     [ {|/* Generic-modulus 8x32-limb field core (sa_cx_fe_*, the
    interpreter's p256_*_m double-and-add shape), shared by the
    Ed25519 and ECDSA P-256 core helpers. */
