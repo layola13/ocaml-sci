@@ -39453,6 +39453,304 @@ let pc_rename_body body =
     end
   end
 
+(* s0l0-rename (js88 audit, A/B default off;
+   SA_JS_S0L0_RENAME=1 enables): after pc-rename vacates
+   [$E] and the one-character [T] is unused as a code
+   identifier, the runtime helpers [$S0] (5,294 sites)
+   and [$L0] (6,658 sites) on the js87 connect
+   2,805,907 B rename in the body to [$E] and [T] with a
+   body-head alias [const $E=$S0,T=$L0;] (runtime
+   definitions stay; the alias tokens seed prune
+   reachability).  Text sim with alias fee raw -18,591 /
+   gzip9 -682 / brotli11 -17, three口径-negative;
+   [$S0]->[$E] alone -5,281/-85/-229, adding a third
+   rename (ac/$S4/$Y3/$R/$L4 -> [$p]) turns brotli
+   positive.  Guards: strings/comments skipped verbatim,
+   template/dynamic surface/regex shape aborts, a
+   standalone [$E] or [T] code identifier aborts (so
+   pc-rename off, where [$E] is the exn helper, makes
+   this pass a no-op), property names after [.] are not
+   renamed.  Runs outermost, after pc-rename. *)
+
+let s0l0_rename =
+  match Sys.getenv_opt "SA_JS_S0L0_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let s0l0_rename_body body =
+  if not s0l0_rename then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let renamed_s0 = ref false in
+      let renamed_l0 = ref false in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          c = '$' && !i + 2 < n
+          && (body.[!i + 1] = 'S' || body.[!i + 1] = 'L')
+          && body.[!i + 2] = '0'
+          && (!i + 3 >= n || not (is_ident body.[!i + 3]))
+          && (!i = 0
+              || not
+                   (is_ident body.[!i - 1]
+                    || body.[!i - 1] = '.'))
+        then begin
+          if body.[!i + 1] = 'S' then begin
+            Buffer.add_string out "$E";
+            renamed_s0 := true
+          end
+          else begin
+            Buffer.add_char out 'T';
+            renamed_l0 := true
+          end;
+          prev_sig := '0';
+          i := !i + 3
+        end
+        else if
+          ((c = '$' && !i + 1 < n && body.[!i + 1] = 'E'
+            && (!i + 2 >= n || not (is_ident body.[!i + 2])))
+           || (c = 'T'
+               && (!i + 1 >= n
+                   || not (is_ident body.[!i + 1]))))
+          && (!i = 0
+              || not
+                   (is_ident body.[!i - 1]
+                    || body.[!i - 1] = '.'))
+        then abort := true
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || (not !renamed_s0 && not !renamed_l0)
+      then body
+      else
+        (match (!renamed_s0, !renamed_l0) with
+         | true, true -> "const $E=$S0,T=$L0;"
+         | true, false -> "const $E=$S0;"
+         | false, true -> "const T=$L0;"
+         | false, false -> "")
+        ^ Buffer.contents out
+    end
+  end
+
+(* ac-rename (js88 audit, A/B default off;
+   SA_JS_AC_RENAME=1 enables): the one-character [T] is
+   unused as a code identifier while the program
+   function [ac] has 6,035 sites (6,034 calls, one
+   declaration, one table entry) on the js87 connect
+   2,805,907 B.  Alpha-renaming [ac]->[T] text-sims raw
+   -6,035 / gzip9 -245 / brotli11 -333,
+   three口径-negative.  (The sibling s0l0-rename above
+   simmed three-negative but measured brotli +227 with
+   the alias at body head, so it stays opt-in; it also
+   claims [T], so the two passes are mutually exclusive
+   via the [T] guard.)  Guards: strings/comments
+   skipped verbatim, template/dynamic surface/regex
+   shape aborts, a standalone [T] code identifier
+   aborts, and every [ac] occurrence must be a call,
+   declaration, or table entry (next char [(] [,] or
+   []]; property names after [.] abort).  Runs
+   outermost, after s0l0-rename. *)
+
+let ac_rename =
+  match Sys.getenv_opt "SA_JS_AC_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let ac_rename_body body =
+  if not ac_rename then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let renamed_s0 = ref false in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          c = 'a' && !i + 1 < n && body.[!i + 1] = 'c'
+          && (!i + 2 >= n || not (is_ident body.[!i + 2]))
+          && (!i = 0 || not (is_ident body.[!i - 1]))
+        then begin
+          if
+            !i > 0 && body.[!i - 1] = '.'
+            || !i + 2 >= n
+            || not
+                 (body.[!i + 2] = '('
+                  || body.[!i + 2] = ','
+                  || body.[!i + 2] = ']')
+          then abort := true
+          else begin
+            Buffer.add_char out 'T';
+            renamed_s0 := true;
+            prev_sig := 'c';
+            i := !i + 2
+          end
+        end
+        else if
+          c = 'T'
+          && (!i + 1 >= n || not (is_ident body.[!i + 1]))
+          && (!i = 0
+              || not
+                   (is_ident body.[!i - 1]
+                    || body.[!i - 1] = '.'))
+        then abort := true
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || not !renamed_s0 then body
+      else Buffer.contents out
+    end
+  end
+
 (* cmp-inline (js53 audit, default on since 2026-12-27
    per muse DM98039 three口径-negative rule after harness
    24/24 both modes; SA_JS_CMP_INLINE=0 disables): micro-cuts exhausted, the
@@ -47908,7 +48206,9 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    pc_rename_body
+    ac_rename_body
+      (s0l0_rename_body
+      (pc_rename_body
       (const_helper8_body
       (const_helper7_body
       (const_helper6_body
@@ -47932,7 +48232,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
