@@ -8806,7 +8806,7 @@ let emit_c_full_blocks_pieces (m : module_)
   (* segment111 (101380): fs/nh/std cut flag;
      shadow first, cut after the dual came back
      all-zero *)
-  let fs_nh_std_cut = false in
+  let fs_nh_std_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
