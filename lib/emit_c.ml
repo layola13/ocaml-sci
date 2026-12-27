@@ -8017,6 +8017,66 @@ let aes_decl : family_decl =
         ("sa_cx_aes_gcm", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_aes_gcm"; "sa_cx_aes_gcm_crypt"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"]);
       ];
     fam_unnamed_refs = [] }
+(* Segment107 (100963): uncovered-29258 composition
+   probe -- the always-emitted head scaffolding is
+   the largest safely cuttable group (60 entries per
+   program: head_inc 8 pp, head_port 24 pp,
+   head_core 28 incl. 12 droppable names; corpus
+   est 21780 of 29258 uncovered).  The three groups
+   are static text, byte-identical in every corpus
+   and shape program (probe), declared here like the
+   segment83-106 families.  head_inc starts at
+   <stddef.h> (the <stdint.h> line merges into the
+   header comment chunk) and head_port at the first
+   SA_UNUSED define (the __GNUC__ #if merges into a
+   preceding math comment chunk in 22 corpus cases);
+   both end in a pp line, so they use the exact_last
+   registrar variant below (pp chunk span includes
+   its trailing newline).  Shadow first
+   ([fs_cut] false), cut after the dual came back
+   all-zero. *)
+let head_inc_decl : family_decl =
+  { fam_name = "head_inc_always";
+    fam_droppable_names =
+      [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+      ];
+    fam_unnamed_refs = [] }
+let head_port_decl : family_decl =
+  { fam_name = "head_port_always";
+    fam_droppable_names =
+      [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+      ];
+    fam_unnamed_refs = [] }
+let head_core_decl : family_decl =
+  { fam_name = "head_core_always";
+    fam_droppable_names =
+      [ "sa_f64"; "sa_bits"; "sa_f32";
+        "sa_bits32"; "sa_sext"; "sa_panic_user";
+        "sa_panic_msg"; "sa_panic"; "sa_cx_glock_w";
+        "sa_cx_glock_depth"; "sa_cx_glock"; "sa_cx_gunlock" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_f64", ["SA_UNUSED"; "sa_f64"]);
+        ("sa_bits", ["SA_UNUSED"; "sa_bits"]);
+        ("sa_f32", ["SA_UNUSED"; "sa_f32"]);
+        ("sa_bits32", ["SA_UNUSED"; "sa_bits32"]);
+        ("sa_sext", ["SA_UNUSED"; "sa_sext"]);
+        ("sa_panic_user", ["SA_UNUSED"; "sa_panic_user"]);
+        ("sa_panic_msg", ["SA_UNUSED"; "sa_panic_msg"; "sa_panic_user"]);
+        ("sa_panic", ["SA_UNUSED"; "sa_panic"; "sa_panic_user"]);
+        ("sa_cx_glock_w", ["SA_UNUSED"; "sa_cx_glock_w"]);
+        ("sa_cx_glock_depth", ["SA_UNUSED"; "sa_cx_glock_depth"]);
+        ("sa_cx_glock", ["SA_CX_GLOCK_FUTEX_NR"; "SA_INLINE"; "SA_UNUSED"; "sa_cx_glock"; "sa_cx_glock_depth"; "sa_cx_glock_w"]);
+        ("sa_cx_gunlock", ["SA_CX_GLOCK_FUTEX_NR"; "SA_INLINE"; "SA_UNUSED"; "sa_cx_glock_depth"; "sa_cx_glock_w"; "sa_cx_gunlock"]);
+      ];
+    fam_unnamed_refs = ["sa_fallible"] }
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -8072,7 +8132,8 @@ let emit_c_full_blocks_pieces (m : module_)
      byte-identical to the former single literal.
      Segment86 shares the recording with standalone
      piece groups ([emit_pieces]). *)
-  let emit_pieces_record (pieces : string list) =
+  let emit_pieces_record ?(exact_last = false)
+      (pieces : string list) =
     let start = Buffer.length buf in
     let is_ws c =
       c = ' ' || c = '\t' || c = '\n' || c = '\r'
@@ -8099,19 +8160,33 @@ let emit_c_full_blocks_pieces (m : module_)
           go
             ({ fp_start = s; fp_stop = e;
                fp_core_stop =
-                 (if rest = [] then trail e else e) }
+                 (if rest = [] && not exact_last
+                  then trail e else e) }
              :: acc)
             rest
     in
     let spans = go [] pieces in
-    Buffer.add_char buf '\n';
+    (* segment107: a family ending in a preprocessor
+       line has its last chunk span including the
+       trailing newline; [exact_last] pieces already
+       carry it, so no extra newline is added and
+       the last core stop is the piece stop, keeping
+       span exactness instead of a ws-diff fallback *)
+    if not exact_last then Buffer.add_char buf '\n';
     (start, Buffer.length buf, spans, prefix)
   in
   let emit_family_pieces ?(cut = true)
+      ?(exact_last = false) ?(exact_first = false)
       (decl : family_decl) (pieces : string list) =
     let (start, stop, spans, prefix) =
-      emit_pieces_record pieces
+      emit_pieces_record ~exact_last pieces
     in
+    (* segment107: a family immediately after a
+       preprocessor chunk starts exactly at its first
+       chunk (the pp chunk already owns its trailing
+       newline), so the ws prefix is zero, not the
+       buffer whitespace run *)
+    let prefix = if exact_first then 0 else prefix in
     families83 :=
       { fs_decl = decl; fs_start = start;
         fs_stop = stop; fs_pieces = spans;
@@ -8285,22 +8360,36 @@ let emit_c_full_blocks_pieces (m : module_)
        emit "   */");
   close_seg79 Bk_pp true "header" [] false true;
   emit "#include <stdint.h>";
-  emit "#include <stddef.h>";
-  emit "#include <stdlib.h>";
-  emit "#include <string.h>";
-  emit "#include <stdio.h>";
+  (* segment107 head_inc family (shadow): the
+     <time.h>/<process.h> notes below stay with
+     the family call *)
   (* time is a libc-direct name (inventory69) whose prototype
      lives in <time.h>; without it a declared time() call is
      an implicit declaration (measured), unlike atoi/strtod/
      getenv (stdlib.h) and strchr/strncmp (string.h) above *)
-  emit "#include <time.h>";
+  (* <time.h> is a head_inc piece *)
   (* windows _getpid sites (net peer-cred, proc id, multipart/
      task pid macros) need <process.h>; blocks that include it
      themselves are unaffected by the repeat (zigcc-targets
      windows 26例同因) *)
-  emit "#if defined(_WIN32)";
-  emit "#include <process.h>";
-  emit "#endif";
+  emit_family_pieces ~cut:false ~exact_last:true
+    ~exact_first:true head_inc_decl
+    [ {|#include <stddef.h>
+|};
+    {|#include <stdlib.h>
+|};
+    {|#include <string.h>
+|};
+    {|#include <stdio.h>
+|};
+    {|#include <time.h>
+|};
+    {|#if defined(_WIN32)
+|};
+    {|#include <process.h>
+|};
+    {|#endif
+|} ];
   (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location,
      getcwd (inventory70), chdir (inventory71), readlink
      (inventory72), getlogin (inventory73), read
@@ -9440,30 +9529,56 @@ let emit_c_full_blocks_pieces (m : module_)
        non-GNU TU must reach one of those before reading the
        const through a bare libc pointer. *)
   emit "#if defined(__GNUC__) || defined(__clang__)";
-  emit "#define SA_UNUSED __attribute__((unused))";
-  emit "#define SA_WEAK __attribute__((weak))";
-  emit "#define SA_CORE_LINK __attribute__((weak))";
-  emit "#define SA_INLINE __attribute__((always_inline)) inline";
-  emit "#else";
-  emit "#define SA_UNUSED";
-  emit "#define SA_WEAK";
-  emit "#define SA_CORE_LINK static";
-  emit "#define SA_INLINE inline";
-  emit "#endif";
-  emit "#if defined(__has_include)";
-  emit "# if __has_include(<alloca.h>)";
-  emit "#  include <alloca.h>";
-  emit "#  define SA_ALLOCA alloca";
-  emit "# endif";
-  emit "#endif";
-  emit "#ifndef SA_ALLOCA";
-  emit "# if defined(_MSC_VER)";
-  emit "#  include <malloc.h>";
-  emit "#  define SA_ALLOCA _alloca";
-  emit "# else";
-  emit "#  define SA_ALLOCA __builtin_alloca";
-  emit "# endif";
-  emit "#endif";
+  emit_family_pieces ~cut:false ~exact_last:true
+    ~exact_first:true head_port_decl
+    [ {|#define SA_UNUSED __attribute__((unused))
+|};
+    {|#define SA_WEAK __attribute__((weak))
+|};
+    {|#define SA_CORE_LINK __attribute__((weak))
+|};
+    {|#define SA_INLINE __attribute__((always_inline)) inline
+|};
+    {|#else
+|};
+    {|#define SA_UNUSED
+|};
+    {|#define SA_WEAK
+|};
+    {|#define SA_CORE_LINK static
+|};
+    {|#define SA_INLINE inline
+|};
+    {|#endif
+|};
+    {|#if defined(__has_include)
+|};
+    {|# if __has_include(<alloca.h>)
+|};
+    {|#  include <alloca.h>
+|};
+    {|#  define SA_ALLOCA alloca
+|};
+    {|# endif
+|};
+    {|#endif
+|};
+    {|#ifndef SA_ALLOCA
+|};
+    {|# if defined(_MSC_VER)
+|};
+    {|#  include <malloc.h>
+|};
+    {|#  define SA_ALLOCA _alloca
+|};
+    {|# else
+|};
+    {|#  define SA_ALLOCA __builtin_alloca
+|};
+    {|# endif
+|};
+    {|#endif
+|} ];
   let uses_atomic =
     Array.exists
       (fun inst ->
@@ -9491,17 +9606,6 @@ let emit_c_full_blocks_pieces (m : module_)
       "#error \"emit_c: rdtsc uses __builtin_ia32_rdtsc (x86 GNU/Clang only)\"";
     emit "#endif"
   end;
-  emit "struct sa_fallible { uint64_t status; uint64_t value; };";
-  emit "static SA_UNUSED double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }";
-  emit "static SA_UNUSED uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }";
-  emit "static SA_UNUSED float sa_f32(uint64_t x) { uint32_t u = (uint32_t)x; float f; memcpy(&f, &u, 4); return f; }";
-  emit "static SA_UNUSED uint64_t sa_bits32(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }";
-  emit "static SA_UNUSED uint64_t sa_sext(uint64_t x, int bits) {";
-  emit "  if (bits >= 64) return x;";
-  emit "  uint64_t m = 1ULL << (bits - 1);";
-  emit "  x &= ((1ULL << bits) - 1ULL);";
-  emit "  return (x ^ m) - m;";
-  emit "}";
   (* Residual22 P1b B-lite (muse 82713): panic stderr
      aligns the interpreter shape "PANIC: code=<n> <msg>".
      Internal panics take the canonical interp msg for
@@ -9522,7 +9626,52 @@ let emit_c_full_blocks_pieces (m : module_)
      one trailing newline even if the text ends with
      one).  Unknown internal codes (fallible status)
      print "panic". *)
-  emit {|static SA_UNUSED void sa_panic_user(uint64_t code,
+  (* Data-arm over-read cap (muse 62170): the interpreter
+     bytes_of_ptr bounds-checks ptr+len against its 1 GiB
+     max_block_bytes and panics 101 past it (arms with a
+     catch-all return their sentinel instead).  Generated C
+     has no bounds table, so a huge positive length on a
+     small buffer over-reads in memcpy/malloc/parser loops.
+     Core entry funnels cap data lengths at the same 1 GiB:
+     sentinel-returning funnels fail with their existing
+     bad-input code, panic arms sa_panic(101).  Sub-cap
+     oversized lengths still over-read (the interpreter
+     zero-grows its block); that class needs an allocation
+     registry and stays registered.  The SA_CX_DATA_MAX
+     define is a head_core piece. *)
+  (* Residual17 (muse 81895 Q9): one recursive global lock
+     guards every emit_c runtime table (allocation registry,
+     shadow/derived/const, fmt/modstate, mem, task/chan/sync
+     and the pthread thread table) now that pthread_spawn
+     runs entries on real threads.  Recursion is a
+     thread-local depth counter, so helper call chains
+     (reg_add -> interval_add, mem_release -> reg_remove)
+     re-enter freely; the lock is never held across an entry
+     call, a pthread_join, a sleep or a cond_wait.  Futex
+     word on Linux (0/1/2 like the thr mutex), atomic spin
+     elsewhere; on Windows pthread spawn stays synchronous
+     (Q6 registered fork) and the depth counter is a plain
+     static.  Uncontended cost is one CAS pair. *)
+  emit_family_pieces ~cut:false ~exact_first:true
+    head_core_decl
+    [ {|struct sa_fallible { uint64_t status; uint64_t value; };|};
+    {|
+static SA_UNUSED double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }|};
+    {|
+static SA_UNUSED uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }|};
+    {|
+static SA_UNUSED float sa_f32(uint64_t x) { uint32_t u = (uint32_t)x; float f; memcpy(&f, &u, 4); return f; }|};
+    {|
+static SA_UNUSED uint64_t sa_bits32(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }|};
+    {|
+static SA_UNUSED uint64_t sa_sext(uint64_t x, int bits) {
+  if (bits >= 64) return x;
+  uint64_t m = 1ULL << (bits - 1);
+  x &= ((1ULL << bits) - 1ULL);
+  return (x ^ m) - m;
+}|};
+    {|
+static SA_UNUSED void sa_panic_user(uint64_t code,
                                          const char *msg,
                                          uint64_t len) {
   /* KF-ASM-01 B1 (muse 84911; PQ6 83211): code and
@@ -9544,11 +9693,13 @@ let emit_c_full_blocks_pieces (m : module_)
     fwrite(msg, 1, (size_t)n, stderr);
   fputc('\n', stderr);
   exit((int)(128 + (code & 127)));
-}
+}|};
+    {|
 static SA_UNUSED void sa_panic_msg(uint64_t code,
                                    const char *msg) {
   sa_panic_user(code, msg, strlen(msg));
-}
+}|};
+    {|
 static SA_UNUSED void sa_panic(uint64_t code) {
   const char *msg;
   switch (code) {
@@ -9568,51 +9719,44 @@ static SA_UNUSED void sa_panic(uint64_t code) {
   }
   sa_panic_user(code, msg, strlen(msg));
 }|};
-  (* Data-arm over-read cap (muse 62170): the interpreter
-     bytes_of_ptr bounds-checks ptr+len against its 1 GiB
-     max_block_bytes and panics 101 past it (arms with a
-     catch-all return their sentinel instead).  Generated C
-     has no bounds table, so a huge positive length on a
-     small buffer over-reads in memcpy/malloc/parser loops.
-     Core entry funnels cap data lengths at the same 1 GiB:
-     sentinel-returning funnels fail with their existing
-     bad-input code, panic arms sa_panic(101).  Sub-cap
-     oversized lengths still over-read (the interpreter
-     zero-grows its block); that class needs an allocation
-     registry and stays registered. *)
-  emit "#define SA_CX_DATA_MAX 1073741824LL";
-  (* Residual17 (muse 81895 Q9): one recursive global lock
-     guards every emit_c runtime table (allocation registry,
-     shadow/derived/const, fmt/modstate, mem, task/chan/sync
-     and the pthread thread table) now that pthread_spawn
-     runs entries on real threads.  Recursion is a
-     thread-local depth counter, so helper call chains
-     (reg_add -> interval_add, mem_release -> reg_remove)
-     re-enter freely; the lock is never held across an entry
-     call, a pthread_join, a sleep or a cond_wait.  Futex
-     word on Linux (0/1/2 like the thr mutex), atomic spin
-     elsewhere; on Windows pthread spawn stays synchronous
-     (Q6 registered fork) and the depth counter is a plain
-     static.  Uncontended cost is one CAS pair. *)
-  emit {|/* residual17 global table lock (recursive, futex/spin) */
+    {|
+#define SA_CX_DATA_MAX 1073741824LL
+|};
+    {|/* residual17 global table lock (recursive, futex/spin) */
 #if defined(__linux__) && !defined(_WIN32)
-long syscall(long, ...);
+|};
+    {|long syscall(long, ...);|};
+    {|
 #if defined(__x86_64__)
-#define SA_CX_GLOCK_FUTEX_NR 202
-#elif defined(__aarch64__)
-#define SA_CX_GLOCK_FUTEX_NR 98
-#endif
-#endif
-static uint32_t sa_cx_glock_w SA_UNUSED;
+|};
+    {|#define SA_CX_GLOCK_FUTEX_NR 202
+|};
+    {|#elif defined(__aarch64__)
+|};
+    {|#define SA_CX_GLOCK_FUTEX_NR 98
+|};
+    {|#endif
+|};
+    {|#endif
+|};
+    {|static uint32_t sa_cx_glock_w SA_UNUSED;|};
+    {|
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
     && !defined(_WIN32)
-static _Thread_local int sa_cx_glock_depth SA_UNUSED;
+|};
+    {|static _Thread_local int sa_cx_glock_depth SA_UNUSED;|};
+    {|
 #elif defined(__GNUC__) && !defined(_WIN32)
-static __thread int sa_cx_glock_depth SA_UNUSED;
+|};
+    {|static __thread int sa_cx_glock_depth SA_UNUSED;|};
+    {|
 #else
-static int sa_cx_glock_depth SA_UNUSED;
+|};
+    {|static int sa_cx_glock_depth SA_UNUSED;|};
+    {|
 #endif
-static SA_UNUSED SA_INLINE void sa_cx_glock(void) {
+|};
+    {|static SA_UNUSED SA_INLINE void sa_cx_glock(void) {
   uint32_t exp;
   if (sa_cx_glock_depth++ > 0) return;
   exp = 0;
@@ -9629,7 +9773,8 @@ static SA_UNUSED SA_INLINE void sa_cx_glock(void) {
             (void *)0, (void *)0, 0u);
 #endif
   }
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
   if (--sa_cx_glock_depth > 0) return;
   if (__atomic_exchange_n(&sa_cx_glock_w, 0u,
@@ -9640,7 +9785,7 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
 #endif
   }
 }
-|};
+|} ];
   (* Allocation registry cut 1: exact-base hash of live alloc
      blocks plus @const arrays (registered lazily by
      sa_reg_init, defined after the const tables).  Read
