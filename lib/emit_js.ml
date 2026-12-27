@@ -36736,8 +36736,10 @@ let abh_body body =
     end
   end
 
-(* const-helper2 (js80 audit, A/B default off;
-   SA_JS_CONST_HELPER2=1 enables): four remaining
+(* const-helper2 (js80 audit, default on since
+   2026-12-27 per muse DM98039 three口径-negative rule
+   after harness 24/24 default/ch2;
+   SA_JS_CONST_HELPER2=0 disables): four remaining
    const-arg call shapes on the js79 connect 2,897,661 B
    rewrite to prepended arrow helpers (names from the
    free $<letter><digit> pool, text-sim brotli11-best
@@ -36767,8 +36769,8 @@ let abh_body body =
    text. *)
 let const_helper2 =
   match Sys.getenv_opt "SA_JS_CONST_HELPER2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let const_helper2_body body =
   if not const_helper2 then body
