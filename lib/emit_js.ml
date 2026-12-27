@@ -31618,6 +31618,19 @@ let y4_rename =
   | Some "0" -> false
   | _ -> true
 
+(* Anonymous-function arrow switch (js94 audit,
+   A/B default off at checkpoint; SA_JS_FN_ARROW=1
+   enables): table-anon [function(params){...}]
+   entries (js47) become [(params)=>{...}], saving
+   6 B per site.  js48 sim brotli11 +235 B; on the
+   js93 connect 2,772,348 B text sim raw -8,508 /
+   gzip9 -240 / brotli11 -403 three-negative.
+   See [fn_arrow_body] below. *)
+let fn_arrow =
+  match Sys.getenv_opt "SA_JS_FN_ARROW" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Store-run helper success flag (see [store_pair_body]
    below): the prepended helper definitions reference
    the strip-generated [$B]/[$N] aliases and the
@@ -35819,6 +35832,149 @@ let y4_rename_body body =
       else begin
         Buffer.contents out
       end
+    end
+  end
+
+(* Anonymous-function arrow (js94 audit, A/B
+   default off at checkpoint; SA_JS_FN_ARROW=1
+   enables): [function(params){] preceded by [,],
+   [=], [[] or [:] (table entries and assignments,
+   never declarations or IIFE parens) becomes
+   [(params)=>{].  Semantics: name inference and
+   length preserved; arrow has no [this]/
+   [arguments]/[new.target]/[prototype], so any
+   [arguments], [.prototype] or [new.target] token
+   in the body aborts unchanged (generated dispatch
+   bodies use none; census 0 on connect), as do
+   dynamic surface, template literals and possible
+   regex literals (same scanner as y4).  Params must
+   be identifier/comma/space only.  <30 sites
+   unchanged.  Runs outermost, after y4.  Please
+   BEAR review guard shape. *)
+let fn_arrow_body body =
+  if not fn_arrow then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+      || List.exists
+           (fun sub -> contains sub body)
+           [ "arguments"; ".prototype"; "new.target" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if
+          c = 'f' && !i + 9 < n
+          && String.sub body !i 9 = "function("
+          && (!prev_sig = ',' || !prev_sig = '='
+              || !prev_sig = '[' || !prev_sig = ':')
+        then begin
+          (* validate params: ident/comma/space then ){ *)
+          let j = ref (!i + 9) in
+          while
+            !j < n
+            && (is_ident body.[!j] || body.[!j] = ','
+                || body.[!j] = ' ')
+          do
+            incr j
+          done;
+          if
+            !j + 1 < n && body.[!j] = ')'
+            && body.[!j + 1] = '{'
+          then begin
+            incr sites;
+            Buffer.add_char out '(';
+            Buffer.add_substring out body (!i + 9)
+              (!j - (!i + 9));
+            Buffer.add_string out ")=>{";
+            i := !j + 2;
+            prev_sig := '{'
+          end
+          else begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := c
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else Buffer.contents out
     end
   end
 
@@ -49575,7 +49731,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    y4_rename_body
+    fn_arrow_body
+      (y4_rename_body
       (l1_alias_body
       (l4_alias_body
       (fn_sort_body
@@ -49608,7 +49765,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))
   in
   "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
    \"use strict\";\n"
