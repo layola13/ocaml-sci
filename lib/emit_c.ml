@@ -6957,14 +6957,19 @@ let fe_decl : family_decl =
    like the need_*/present/shared/http/task/
    crypto/env/ed/ecdsa/od1/mem/core2/rsa/fe
    declarations.  Shadow first ([fs_cut]
-   false at the emit sites): alignment and
-   ref-group counters count the families,
-   verdict/refs stay classifier-derived and
-   span still counts piece-group until the
-   dual is all-zero on the pin program that
-   triggers all seven (corpus/shapes occ 0
-   makes those duals vacuous for the seven;
-   the pin dual is the real gate). *)
+   false), cut after the dual came back
+   all-zero (pin program triggering all
+   seven: aligned 719 -> 1445, uncovered
+   803 -> 77, name/verdict/straddle/
+   declared-missing/overlap and ref group/
+   closure-missing/decl counters all zero,
+   ref_fallback 0, ref_closure_extra_entry
+   8 -> 115 in shadow and cut alike, bytes
+   identical; corpus/shapes occ 0 duals
+   unchanged): seven-family entries now read
+   verdict and reference list from the
+   declarations under the segment83/84
+   guards, span counts as family span. *)
 let multipart_decl : family_decl =
   { fam_name = "multipart_present";
     fam_droppable_names =
@@ -19536,7 +19541,7 @@ static SA_UNUSED uint64_t sa_nh_alloc(void) {
 }
 |};
   if multipart_present then
-    emit_family_pieces ~cut:false multipart_decl
+    emit_family_pieces multipart_decl
     [ {|/* E-class multipart whole-family core helpers (muse 60634, first
    of multipart/regex/json/toml/yaml; ts not mirrored): all 18
    sa_std_multipart_* names mirrored from lib/interp.ml (boundary
@@ -20205,7 +20210,7 @@ static SA_UNUSED int32_t sa_cx_mp_buffer_free(uint64_t h) {
 }
 |} ];
   if regex_present then
-    emit_family_pieces ~cut:false regex_decl
+    emit_family_pieces regex_decl
     [ {|/* E-class regex whole-family core helpers (muse 60634, second
    of multipart/regex/json/toml/yaml; ts not mirrored): all 22
    sa_regex_* names mirrored from lib/interp.ml.  The engine is
@@ -23590,7 +23595,7 @@ static SA_UNUSED int32_t sa_cx_od1_verify(uint64_t h, void *out) {
 }
 |} ];
   if json_present then
-    emit_family_pieces ~cut:false json_decl
+    emit_family_pieces json_decl
     [ {|/* E-class json whole-family core helpers (muse 60634, third of
    multipart/regex/json/toml/yaml; ts not mirrored): all 64
    sa_json_* names mirrored from lib/interp.ml over the shared
@@ -25176,7 +25181,7 @@ static SA_UNUSED int32_t sa_cx_json_scanner_next(uint64_t h, void *tok) {
 }
 |} ];
   if toml_present then
-    emit_family_pieces ~cut:false toml_decl
+    emit_family_pieces toml_decl
     [ {|/* E-class toml whole-family core helpers (muse 60634, fourth
    of multipart/regex/json/toml/yaml; ts not mirrored): all 29
    sa_toml_* names mirrored from lib/interp.ml (TOML v1.0
@@ -27097,7 +27102,7 @@ static SA_UNUSED int32_t sa_cx_toml_stringify(uint64_t h, void *out_ptr,
 }
 |} ];
   if yaml_present then
-    emit_family_pieces ~cut:false yaml_decl
+    emit_family_pieces yaml_decl
     [ {|/* E-class yaml whole-family core helpers (muse 60634, fifth
    and last of multipart/regex/json/toml/yaml; ts not
    mirrored): all 31 sa_yaml_* names mirrored from
@@ -30451,7 +30456,7 @@ static SA_UNUSED int32_t sa_cx_comp_buffer_free(uint64_t h) {
 }
 |};
   if cookie_present then
-    emit_family_pieces ~cut:false cookie_decl
+    emit_family_pieces cookie_decl
     [ {|/* F-class cookie whole-family core helpers (muse 61117 order 2):
    all 43 sa_cookie_* names mirrored from lib/interp.ml (RFC 6265
    value layer + jar storage model).  Handles come from the
@@ -49623,7 +49628,7 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
   return 0;
 }
 |} ];  if term_present then
-    emit_family_pieces ~cut:false term_decl
+    emit_family_pieces term_decl
     [ {|/* tui/term/pty whole-family core helpers (last unruled mirror
    family; tls/ssh/quic/db protocol strong symbols and
    C/ts/keyring ruled not mirrored): all 32 names mirrored
