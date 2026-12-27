@@ -31773,8 +31773,10 @@ let b0_rename =
 let b0_renamed = ref false
 
 (* [$E3]->[$2] / [$C5]->[$_] renames (js99 audit,
-   A/B default off; SA_JS_E3_RENAME=1 /
-   SA_JS_C5_RENAME=1 enable): [$E3] is the js80
+   default on since 2026-12-28 per muse DM98039
+   three-negative rule after harness 24/24
+   default/combo; SA_JS_E3_RENAME=0 /
+   SA_JS_C5_RENAME=0 disable): [$E3] is the js80
    const-helper [const $E3=(x,y)=>$P(x,y,1);] with
    1,106 sites and [$C5] the abh const-helper
    [const $C5=x=>ab($H(x),3,0);] with 995 sites on
@@ -31789,15 +31791,15 @@ let b0_renamed = ref false
    Please BEAR review. *)
 let e3_rename =
   match Sys.getenv_opt "SA_JS_E3_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let e3_renamed = ref false
 
 let c5_rename =
   match Sys.getenv_opt "SA_JS_C5_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let c5_renamed = ref false
 
