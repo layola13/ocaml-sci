@@ -31885,16 +31885,22 @@ let refdec =
   | Some "0" -> false
   | _ -> true
 
-(* Assign-inline (js103 audit, A/B default off;
-   SA_JS_ASSIGN_INLINE=1 enables): [x=H(a);] followed
+(* Assign-inline (js103 audit, default on since
+   2026-12-28 per muse DM98039 three-negative rule
+   after harness 24/24 default/inline;
+   SA_JS_ASSIGN_INLINE=0 disables): [x=H(a);] followed
    by a call statement [[y=|return]H2(...,x,...);]
    whose arguments are plain idents/integer literals
    with [x] occurring exactly once merges to
    [[y=|return]H2(...,x=H(a),...);], saving the
    statement separator and the repeated [x] read
-   (32,984 iterated sites on the js102 connect
-   2,695,153 B; text sim raw -80,876 / gzip9
-   -30,382 / brotli11 -5,129).  Evaluation order:
+   (32,984 iterated sites in text sim on the js102
+   connect 2,695,153 B, sim raw -80,876 / gzip9
+   -30,382 / brotli11 -5,129; measured with the
+   boundary/keyword guards below raw -74,533 /
+   gzip9 -30,997 / brotli11 -6,563, connect
+   2,620,620 B, samples 17 down 7 same 0 up,
+   run/parse neutral over two alternating rounds).  Evaluation order:
    the callee [H2] and any arguments before [x] are
    read before the assignment in the merged form but
    after it in the original; plain ident reads are
@@ -31915,8 +31921,8 @@ let refdec =
    review. *)
 let assign_inline =
   match Sys.getenv_opt "SA_JS_ASSIGN_INLINE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* [$S8]->[$4] rename (js103 audit, A/B default off;
    SA_JS_S8_RENAME=1 enables): [$S8] is the
