@@ -6598,8 +6598,8 @@ let head_core_decl : family_decl =
    carries its trailing newline in the last piece,
    exact_last).  Selection stays the r22 dependency
    closure; only selected chunks emit, in list order.
-   Shadow first (fs_cut false at the emit site), cut
-   after the dual came back all-zero. *)
+   Shadow first, cut after the dual came back
+   all-zero. *)
 let guard_chunk_families
     : (string * bool * family_decl * string list) list =
   [
@@ -12435,10 +12435,11 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
 }
 |} ];
   (* segment108 (101061): guard chunks emit as families
-     (guard_chunk_families), shadow first: alignment,
-     reference-group and span-piece counters count them,
-     verdict/reference/anchored accounting keeps the
-     classifier semantics until the cut.  A chunk after
+     (guard_chunk_families); shadow dual all-zero
+     (corpus fam_aligned 87128->90723, uncovered
+     7478->3883, span/ref/fam diffs zero, bytes equal),
+     cut: verdict/reference/span read the declaration
+     under the per-entry exact guards.  A chunk after
      the pp-ended base chunk starts exactly at its first
      chunk (exact_first), as in segment107. *)
   let guard_prev_pp = ref false in
@@ -12451,7 +12452,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
              guard_chunk_families
          with
          | Some (_, exact_last, decl, pieces) ->
-             emit_family_pieces ~cut:false ~exact_last
+             emit_family_pieces ~exact_last
                ~exact_first:!guard_prev_pp decl pieces;
              guard_prev_pp := exact_last
          | None -> ())
