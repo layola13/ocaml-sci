@@ -920,8 +920,9 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   rename、modify/chmod+rename=rename）；定时器自
   首个 pending 事件起不重置，`{maxDelayMs}` 封顶
   交付延迟 `min(coalesceMs,maxDelayMs)`，连续写入
-  不饿死。③成环 follow 是 ELOOP（errno 40，同
-  interp；程序面 sa_fs_read/open 返 40，fsStat/
+  不饿死。③成环 follow 是 ELOOP（errno 40，原始
+  POSIX 值混入压缩表，出处见 cluster 57 条；
+  程序面 sa_fs_read/open 返 40，fsStat/
   fsExportFile/fsRealpath 抛 `code:"ELOOP"`），悬空
   仍 ENOENT（3）；绝对 symlink 目标缺省拒、
   `{absoluteTarget:"root-relative"}` 显式改写为
@@ -947,6 +948,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   names，imports 在前、defined 按 index，V8 栈
   `wasm-function[N]` 可映射回 SA 函数名，komodo
   99728 trace 需）；`SA_WASM_NAMES=0` 剥离省体积。
+- **errno 出处 + coalesce 两格（cluster 57）**：lion
+  99765 两确认。①fs errno 编号是 interp 压缩状态表
+  （`lib/interp.ml` `fs_err_code`：EINVAL 1、EBADF 2、
+  ENOENT 3、EACCES/EPERM 4、ENOMEM 5、EEXIST 及其余
+  6），**不是 POSIX**（ENOENT 2）**也不是 WASI**
+  （ENOENT 44），消费方勿用 POSIX/WASI 表解码。
+  ELOOP 40 是唯一混入的原始 POSIX 值（interp
+  `errno_of_unix_error` 表；interp 压缩面会把成环折
+  成 6，wasm 程序面/抛错面保 40 以区别悬空 ENOENT
+  3，此为与 interp 压缩面的明示分歧）。原始 errno
+  逃生口：程序内 `sa_last_errno()`（ENOENT 原始 2，
+  成功不清除）。JS 面 `api.fsErrno`（冻结表）+
+  `api.fsErrnoName(code)`（规范名，未知回 null；
+  4→EACCES、6→EIO 为规范名，EPERM/EEXIST 同值别名
+  在表内）；`fsExportFile` 缺失/目录抛错补
+  `code/errno` 形（ENOENT:3 / EISDIR:6），与
+  fsRealpath/fsRemove/eloop 一致。②coalesce 两格
+  wt57 显式覆盖：delete+create 同路径合并 modify、
+  create+delete 抵消无事件（pending 归零），
+  `coalesced` 两格各计 1。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

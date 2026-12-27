@@ -9061,12 +9061,20 @@ function saDefaultHost(ctx) {
     const norm = norm0.normalize("NFC");
     if (vfsResolve(norm).loop) throw eloopError(norm);
     const got = vfsGet(norm);
-    if (!got)
-      throw new Error("sa-wasm: fsExportFile no such "
-        + "file: " + norm);
-    if (got.dir)
-      throw new Error("sa-wasm: fsExportFile " + norm
-        + " is a directory");
+    if (!got) {
+      // Cluster 57: ENOENT-shaped like fsRealpath /
+      // fsRemove (compressed table, see fsErrno).
+      const e = new Error("sa-wasm: fsExportFile no "
+        + "such file (ENOENT): " + norm);
+      e.code = "ENOENT"; e.errno = 3;
+      throw e;
+    }
+    if (got.dir) {
+      const e = new Error("sa-wasm: fsExportFile "
+        + norm + " is a directory (EISDIR)");
+      e.code = "EISDIR"; e.errno = 6;
+      throw e;
+    }
     const name = options.name
       || norm.split("/").pop();
     const ext = name.includes(".")
@@ -13761,6 +13769,26 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
     arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
     hostError() { return ctx.lastError; },
+    // Cluster 57 (lion 99765 #1): fs errno numbering is
+    // the interp compressed sa_fs status table
+    // (lib/interp.ml fs_err_code: EINVAL 1, EBADF 2,
+    // ENOENT 3, EACCES/EPERM 4, ENOMEM 5, EEXIST and
+    // everything else 6) -- NOT POSIX (ENOENT 2) and
+    // NOT WASI (ENOENT 44).  ELOOP 40 is the one raw
+    // POSIX value mixed in (interp errno_of_unix_error
+    // table; interp's compressed face would fold a loop
+    // to 6, wasm keeps 40 so a loop is distinguishable
+    // from a dangling link).  Raw errno escape hatch:
+    // sa_last_errno() in-program.  Decode only with
+    // this table.
+    fsErrno: Object.freeze({ EINVAL: 1, EBADF: 2,
+      ENOENT: 3, EACCES: 4, EPERM: 4, ENOMEM: 5,
+      EEXIST: 6, EIO: 6, ELOOP: 40 }),
+    fsErrnoName(code) {
+      return ({ 1: "EINVAL", 2: "EBADF", 3: "ENOENT",
+        4: "EACCES", 5: "ENOMEM", 6: "EIO",
+        40: "ELOOP" })[code] ?? null;
+    },
     httpServerResponses() { return ctx.httpServerResponses || []; },
     // Web host (cluster 25); needs matching default-host faces.
     httpSendAsync(input) { if (!ctx.httpSendAsync) throw new Error("sa-wasm: httpSendAsync needs an sa_http_client_*/sa_http_fetch_bytes face"); return ctx.httpSendAsync(input); },
