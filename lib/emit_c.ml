@@ -8944,6 +8944,10 @@ let emit_c_full_blocks_pieces (m : module_)
      flag; shadow first, cut after the dual came
      back all-zero *)
   let extern_weak_cut = true in
+  (* segment116 (101786): extern core-link root cut
+     flag (first batch: sa_global arms); shadow
+     first, cut after the dual came back all-zero *)
+  let extern_core_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13018,6 +13022,97 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
            s.params
        @ (if s.return_fallible then [ "sa_fallible" ]
           else []))
+  in
+  (* segment116 (101786): first core-link batch --
+     the sa_global family (6 contiguous emit_core
+     arms, single-helper value, no prelude).  The
+     reference row is declared per arm from the
+     same conditions that emit the body (never
+     scanned from the emitted text): the
+     SA_CORE_LINK macro and the defined name in
+     the header, one [sa_p<i>] per declared
+     parameter (header declarators; the arm reads
+     the first [guard] of them), the one helper
+     the value calls, and [sa_fallible] exactly
+     when the return is fallible (header and
+     return; these names are not in the sa_fr
+     status list, so no [sa_fr] ref); [slot_type]
+     and the return casts carry no sa_*/SA_* name.
+     [None] outside the batch or below the arm's
+     arity guard (emit_core declines there and
+     the weak-stub path registers instead).
+     Probe: exact on all 84 corpus entries
+     (6 names x 14 cases, refs 574, bytes 21210,
+     fallible 0).  Later batches extend this
+     table arm by arm on the same channel. *)
+  let core_batch_refs (s : func_sig) =
+    let n = List.length s.params in
+    let helper =
+      match s.fname with
+      | "sa_global_u64_add" when n >= 4 ->
+          Some "sa_cx_st_global_u64_add"
+      | "sa_global_u64_set" when n >= 3 ->
+          Some "sa_cx_st_global_u64_set"
+      | "sa_global_u64_set_once" when n >= 4 ->
+          Some "sa_cx_st_global_u64_set_once"
+      | "sa_global_u64_get" when n >= 3 ->
+          Some "sa_cx_st_global_u64_get"
+      | "sa_global_bytes_set" when n >= 4 ->
+          Some "sa_cx_st_global_bytes_set"
+      | "sa_global_bytes_get" when n >= 5 ->
+          Some "sa_cx_st_global_bytes_get"
+      | _ -> None
+    in
+    match helper with
+    | None -> None
+    | Some helper ->
+        Some
+          (List.sort_uniq String.compare
+             ([ "SA_CORE_LINK"; sanitize s.fname; helper ]
+              @ List.mapi
+                  (fun i _ -> Printf.sprintf "sa_p%d" i)
+                  s.params
+              @ (if s.return_fallible then [ "sa_fallible" ]
+                 else [])))
+  in
+  (* segment116 (101786): whitespace run before the
+     next extern body chunk (one newline after a
+     definition, two after a blank-line family
+     tail), except a preceding preprocessor chunk
+     owns its trailing newline (segment107 shape);
+     shared by the weak-stub (segment115) and
+     core-link registrations *)
+  let preceding_ws_prefix () =
+    let start = Buffer.length buf in
+    let is_ws c =
+      c = ' ' || c = '\t' || c = '\n' || c = '\r'
+    in
+    let rec back i =
+      if i > 0 && is_ws (Buffer.nth buf (i - 1))
+      then back (i - 1)
+      else i
+    in
+    let run_start = back start in
+    if run_start = 0 then start
+    else begin
+      let rec line_start i =
+        if i > 0 && Buffer.nth buf (i - 1) <> '\n'
+        then line_start (i - 1)
+        else i
+      in
+      let ls = line_start run_start in
+      if ls < run_start && Buffer.nth buf ls = '#'
+      then begin
+        let rec first_nl i =
+          if i < start && Buffer.nth buf i <> '\n'
+          then first_nl (i + 1)
+          else i
+        in
+        let nl = first_nl run_start in
+        if nl < start then start - (nl + 1) else 0
+      end
+      else start - run_start
+    end
   in
   let emit_weak_stub ~fatal (s : func_sig) =
     (* parameters are named (and voided) because omitting parameter
@@ -59105,7 +59200,38 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        else if
          (List.mem s.fname core_externs
           || List.mem_assoc s.fname math_direct_externs)
-         && emit_core s
+         && (match core_batch_refs s with
+             | Some refs ->
+                 (* segment116 (101786): first core-link
+                    batch (sa_global) registers as its own
+                    extern_core dynamic family on the
+                    segment115 root_names channel; root
+                    name and reference row declared per
+                    arm (see [core_batch_refs]), body
+                    chunk carries the measured preceding
+                    whitespace run, [group_braces] merges
+                    the multi-line body into one piece.
+                    The arity guard in [core_batch_refs]
+                    mirrors the emit_core arm, so a
+                    [Some] row means emit_core emits;
+                    the empty-collector close on decline
+                    is defensive only.  Shadow first
+                    ([extern_core_cut] false), cut after
+                    the dual came back all-zero.
+                    Internal registration only: the
+                    emit_c interface and build-c wiring
+                    are unchanged. *)
+                 let core_ws_prefix = preceding_ws_prefix () in
+                 dyn_begin ();
+                 let emitted = emit_core s in
+                 dyn_close ~name:"extern_core" ~droppable:[]
+                   ~root_names:[ sanitize s.fname ]
+                   ~refs:[ (sanitize s.fname, refs) ]
+                   ~unnamed_refs:[] ~cut:extern_core_cut
+                   ~ws_prefix:core_ws_prefix
+                   ~unnamed_root:false ~group_braces:true ();
+                 emitted
+             | None -> emit_core s)
        then ()
        else begin
          (* hybrid: core/math names reaching here are arity
@@ -59122,51 +59248,14 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             measured at the emission point, 1 on all 68
             corpus stubs), [group_braces] merges the
             multi-line
-            body into one piece.  Core-link bodies stay
-            unregistered this segment: their per-arm
-            reference declaration in [emit_core] is a
-            multi-batch cut on this same channel.
+            body into one piece.  Core-link bodies
+            register in batches on this same channel
+            (segment116 first batch: sa_global).
             Shadow first ([extern_weak_cut] false), cut
             after the dual came back all-zero.  Internal
             registration only: the emit_c interface and
             build-c wiring are unchanged. *)
-         let weak_ws_prefix =
-           (* the stub chunk carries the whitespace run
-              before it (one newline after a definition,
-              two after a blank-line family tail), except
-              a preceding preprocessor chunk owns its
-              trailing newline (segment107 shape) *)
-           let start = Buffer.length buf in
-           let is_ws c =
-             c = ' ' || c = '\t' || c = '\n' || c = '\r'
-           in
-           let rec back i =
-             if i > 0 && is_ws (Buffer.nth buf (i - 1))
-             then back (i - 1)
-             else i
-           in
-           let run_start = back start in
-           if run_start = 0 then start
-           else begin
-             let rec line_start i =
-               if i > 0 && Buffer.nth buf (i - 1) <> '\n'
-               then line_start (i - 1)
-               else i
-             in
-             let ls = line_start run_start in
-             if ls < run_start && Buffer.nth buf ls = '#'
-             then begin
-               let rec first_nl i =
-                 if i < start && Buffer.nth buf i <> '\n'
-                 then first_nl (i + 1)
-                 else i
-               in
-               let nl = first_nl run_start in
-               if nl < start then start - (nl + 1) else 0
-             end
-             else start - run_start
-           end
-         in
+         let weak_ws_prefix = preceding_ws_prefix () in
          dyn_begin ();
          emit_weak_stub
            ~fatal:
