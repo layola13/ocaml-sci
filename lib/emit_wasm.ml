@@ -6654,7 +6654,7 @@ let glue_filter_default_host (extern_names : string list)
          "          normPath, authOverlay, authHandles, authBase,";
          "          authBaseDirs, authResurrected, authEmptyAdopted,";
          "          authRoots, underAuthRoot, storage, fsPrefix,";
-         "          vfsSet, vfsGet, isAuthPath });";
+         "          vfsSet, vfsGet, isAuthPath, validMtime });";
          "      } catch (e) {";
          "        for (const n of faces)";
          "          if (ctx[n] !== prev[n]) ctx[n] = prev[n];";
@@ -6723,7 +6723,8 @@ let glue_filter_default_host (extern_names : string list)
         ^ "    authHandles, authBase, authBaseDirs, authRoots,\n"
         ^ "    authResurrected, authEmptyAdopted,\n"
         ^ "    underAuthRoot,\n"
-        ^ "    storage, fsPrefix, vfsSet, vfsGet, isAuthPath } = env;\n"
+        ^ "    storage, fsPrefix, vfsSet, vfsGet, isAuthPath,\n"
+        ^ "    validMtime } = env;\n"
         ^ "  let authDirHandle = null;\n"
         ^ String.concat "\n" (List.rev !chunk_lines)
         ^ "\n  return ctx;\n}\n" in
@@ -7099,7 +7100,10 @@ function saDefaultHost(ctx) {
   // storage aligns with the synchronous extern faces; Node fs
   // is used instead whenever node:fs was imported (not web
   // mode).  Keys are prefix-isolated per fsRoot, values are
-  // "f:"+base64 (file) or "d:" (dir).  Quota overflow returns
+  // "f:"+base64 (file, cluster 25) or, when an mtime is
+  // known (cluster 52), "f:"+mtimeMs+":"+base64; "d:"
+  // (dir).  Old values parse with lastModified null.
+  // Quota overflow returns
   // error 6 with hostError() set and the old value untouched
   // (setItem is atomic); nothing is silently truncated.
   const storage = ctx.storage || null;
@@ -7118,6 +7122,23 @@ function saDefaultHost(ctx) {
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
+  };
+  const validMtime = (v) =>
+    (typeof v === "number" && Number.isFinite(v)
+      && v >= 0) ? Math.floor(v) : null;
+  const parseStored = (v) => {
+    if (v.startsWith("d:"))
+      return { dir: true, bytes: new Uint8Array(0),
+        lastModified: null };
+    if (!v.startsWith("f:")) return null;
+    const rest = v.slice(2);
+    const colon = rest.indexOf(":");
+    if (colon > 0 && /^\d+$/.test(rest.slice(0, colon)))
+      return { dir: false,
+        bytes: b64dec(rest.slice(colon + 1)),
+        lastModified: Number(rest.slice(0, colon)) };
+    return { dir: false, bytes: b64dec(rest),
+      lastModified: null };
   };
   // Lexical normalization confined to the virtual root: ".."
   // above the root is an escape (null), "" is the root dir.
@@ -7176,17 +7197,20 @@ function saDefaultHost(ctx) {
     if (norm === "") return { dir: true, bytes: new Uint8Array(0) };
     const ov = authOverlay.get(norm);
     if (ov) return ov.deleted ? null
-      : { dir: ov.dir, bytes: ov.bytes.slice() };
+      : { dir: ov.dir, bytes: ov.bytes.slice(),
+          lastModified: ov.lastModified ?? null };
     if (!storage) return undefined;
     const v = storage.getItem(fsPrefix + norm);
     if (v === null || v === undefined) return null;
-    if (v.startsWith("d:"))
-      return { dir: true, bytes: new Uint8Array(0) };
-    if (v.startsWith("f:"))
-      return { dir: false, bytes: b64dec(v.slice(2)) };
-    return null;
+    return parseStored(v);
   };
-  const vfsSet = (norm, bytes, isDir) => {
+  const vfsSet = (norm, bytes, isDir, mtime) => {
+    // Cluster 52: mtime undefined = a fresh write (now);
+    // an explicit number preserves it (import); null
+    // stores none.  Dirs carry none.
+    const lastModified = isDir ? null
+      : mtime === undefined ? Date.now()
+      : validMtime(mtime);
     if (isAuthPath(norm)) {
       const prev = authOverlay.get(norm);
       if (prev && prev.deleted
@@ -7194,7 +7218,8 @@ function saDefaultHost(ctx) {
               || authBaseDirs.has(norm)))
         authResurrected.add(norm);
       authOverlay.set(norm,
-        { dir: !!isDir, bytes: bytes.slice(), deleted: false });
+        { dir: !!isDir, bytes: bytes.slice(),
+          deleted: false, lastModified });
       if (storage) storage.removeItem(fsPrefix + norm);
       return 0;
     }
@@ -7204,7 +7229,9 @@ function saDefaultHost(ctx) {
       return 4;
     }
     const key = fsPrefix + norm;
-    const val = isDir ? "d:" : "f:" + b64enc(bytes);
+    const val = isDir ? "d:"
+      : lastModified === null ? "f:" + b64enc(bytes)
+      : "f:" + lastModified + ":" + b64enc(bytes);
     if (opts.fsQuotaBytes) {
       let total = key.length + val.length;
       for (let i = 0; i < storage.length; i++) {
@@ -7236,16 +7263,19 @@ function saDefaultHost(ctx) {
         if (!k || !k.startsWith(fsPrefix)) continue;
         const path = k.slice(fsPrefix.length);
         if (authOverlay.has(path)) continue;
-        const v = String(storage.getItem(k) || "");
-        out.push({ path,
-          dir: v.startsWith("d:"),
-          size: v.startsWith("f:") ? b64dec(v.slice(2)).length : 0 });
+        const parsed = parseStored(
+          String(storage.getItem(k) || ""));
+        if (!parsed) continue;
+        out.push({ path, dir: parsed.dir,
+          size: parsed.dir ? 0 : parsed.bytes.length,
+          lastModified: parsed.lastModified });
       }
     }
     for (const [path, ov] of authOverlay) {
       if (ov.deleted) continue;
       out.push({ path, dir: ov.dir,
-        size: ov.dir ? 0 : ov.bytes.length });
+        size: ov.dir ? 0 : ov.bytes.length,
+        lastModified: ov.lastModified ?? null });
     }
     return out.sort((a, b) => a.path < b.path ? -1 : 1);
   };
@@ -7420,6 +7450,7 @@ function saDefaultHost(ctx) {
         });
         out.push({ name: entry.name || f.name,
           webkitRelativePath: full, size: f.size,
+          lastModified: f.lastModified,
           arrayBuffer: () => f.arrayBuffer() });
         return;
       }
@@ -7794,6 +7825,8 @@ function saDefaultHost(ctx) {
     const imported = [];
     const overwritten = [];
     const skipped = [];
+    const mtimes = {};
+    const mtimeUpdated = [];
     const createdDirs = [];
     let readTotal = 0;
     const fail = (b, idx, msg) => {
@@ -7845,7 +7878,21 @@ function saDefaultHost(ctx) {
         const same = b.curBytes
           && b.curBytes.length === bytes.length
           && b.curBytes.every((v, i) => v === bytes[i]);
-        if (same) { skipped.push(b.norm); continue; }
+        if (same) {
+          skipped.push(b.norm);
+          // Cluster 52: identical bytes, newer source
+          // mtime -- converge metadata too on resume.
+          const want = options.preserveMtime === false
+            ? null : validMtime(b.file.lastModified);
+          const cur = vfsGet(b.norm);
+          if (want !== null && cur
+              && cur.lastModified !== want
+              && vfsSet(b.norm, bytes, false, want) === 0) {
+            mtimes[b.norm] = want;
+            mtimeUpdated.push(b.norm);
+          }
+          continue;
+        }
         fail(b, idx, "sa-wasm: fsImportFiles resume "
           + "target " + b.norm + " already exists with "
           + "different content (pass {overwrite:true} "
@@ -7859,16 +7906,21 @@ function saDefaultHost(ctx) {
           createdDirs.push(parent);
         }
       }
-      const rc = vfsSet(b.norm, bytes, false);
+      const keepMtime = options.preserveMtime === false
+        ? null : validMtime(b.file.lastModified);
+      const rc = vfsSet(b.norm, bytes, false,
+        keepMtime === null ? undefined : keepMtime);
       if (rc !== 0)
         fail(b, idx, "sa-wasm: fsImportFiles write "
           + "failed (code " + rc + ") at " + b.norm
           + ": " + (ctx.lastError || "quota")
           + "; target unchanged");
       imported.push(b.norm);
+      if (keepMtime !== null) mtimes[b.norm] = keepMtime;
       if (b.existed) overwritten.push(b.norm);
     }
     return { imported, overwritten, skipped,
+      mtimes, mtimeUpdated,
       directories, externalConflicts,
       fallbackFiles, mergedDirectories,
       totalBytes: readTotal };
@@ -7915,11 +7967,15 @@ function saDefaultHost(ctx) {
       || (guessed ? exportMime[ext]
                   : "application/octet-stream");
     const bytes = got.bytes.slice();
+    const lastModified = got.lastModified ?? null;
     const out = { path: norm, name, type,
-      typeGuessed: guessed,
+      typeGuessed: guessed, lastModified,
       size: bytes.length, bytes };
     if (typeof Blob !== "undefined")
       out.blob = new Blob([bytes.slice()], { type });
+    if (typeof File !== "undefined")
+      out.file = new File([bytes.slice()], name,
+        { type, lastModified: lastModified ?? undefined });
     return out;
   };
   const downloadBlob = (blob, name, options,
@@ -8064,10 +8120,13 @@ function saDefaultHost(ctx) {
   // (itself cap-checked pre-decompress), so a
   // declared-small / actual-huge entry never
   // materializes past declared + one engine chunk
-  // (komodo 99372).  No per-file mtime is stored in
-  // the FS, so entries carry a fixed DOS date
-  // (1980-01-01) unless {date} is given; export does
-  // not invent timestamps.  Import peak memory is
+  // (komodo 99372).  Per-file mtime is stored since
+  // cluster 52: export stamps each entry with its
+  // stored mtime (fixed 1980-01-01 when none, {date}
+  // overrides all); import reads the DOS date back
+  // into the imported mtime (2-second granularity,
+  // local time -- the DOS format's own limits).
+  // Import peak memory is
   // the archive plus the capped uncompressed total
   // (whole-archive verify before write is the trade).
   const zipKit = (() => {
@@ -8103,11 +8162,16 @@ function saDefaultHost(ctx) {
     const writeZip = (entries, date) => {
       // entries: [{name, dir, bytes}]
       const enc = new TextEncoder();
-      const dt = dosDateTime(date);
+      const dtAll = date ? dosDateTime(date) : null;
       const chunks = [];
       const central = [];
       let offset = 0;
       for (const e of entries) {
+        const dt = dtAll
+          || (e.lastModified ? dosDateTime(
+               Math.max(e.lastModified,
+                 Date.UTC(1980, 0, 1) + 86400000))
+             : dosDateTime(null));
         const nameBytes = enc.encode(e.name);
         const crc = e.dir ? 0 : crc32(e.bytes);
         const size = e.dir ? 0 : e.bytes.length;
@@ -8211,6 +8275,16 @@ function saDefaultHost(ctx) {
           bad("corrupt central directory at entry "
             + n);
         const flags = view.getUint16(at + 8, true);
+        const dosTime = view.getUint16(at + 12, true);
+        const dosDate = view.getUint16(at + 14, true);
+        const lastModified = dosDate === 0
+            || ((dosDate >> 5) & 0xf) < 1
+            || ((dosDate >> 5) & 0xf) > 12
+            || (dosDate & 0x1f) < 1 ? null
+          : new Date(1980 + (dosDate >> 9),
+              ((dosDate >> 5) & 0xf) - 1, dosDate & 0x1f,
+              dosTime >> 11, (dosTime >> 5) & 0x3f,
+              (dosTime & 0x1f) * 2).getTime();
         const method = view.getUint16(at + 10, true);
         const crc = view.getUint32(at + 16, true);
         const compSize = view.getUint32(at + 20, true);
@@ -8260,7 +8334,7 @@ function saDefaultHost(ctx) {
           bad("entry data overruns the archive at "
             + name);
         entries.push({ name, dir: isDir, method, crc,
-          size, compSize,
+          size, compSize, lastModified,
           comp: bytes.subarray(dataOff,
             dataOff + compSize) });
         at += 46 + nameLen + extraLen + commentLen;
@@ -8398,7 +8472,8 @@ function saDefaultHost(ctx) {
     if (!rootEntry.dir) {
       const got = vfsGet(root);
       files.push({ name: entryName(root),
-        bytes: got.bytes });
+        bytes: got.bytes,
+        lastModified: got.lastModified ?? null });
       totalBytes = got.bytes.length;
     } else {
       for (const [p, isDir] of live) {
@@ -8409,7 +8484,8 @@ function saDefaultHost(ctx) {
         else {
           const got = vfsGet(p);
           if (!got || got.dir) continue;
-          files.push({ name, bytes: got.bytes });
+          files.push({ name, bytes: got.bytes,
+            lastModified: got.lastModified ?? null });
           totalBytes += got.bytes.length;
           noteDirs(name);
         }
@@ -8439,7 +8515,7 @@ function saDefaultHost(ctx) {
           + f.name + " contains backslash/control "
           + "characters; rename before zipping");
       entries.push({ name: f.name, dir: false,
-        bytes: f.bytes });
+        bytes: f.bytes, lastModified: f.lastModified });
     }
     for (const d of dirs)
       if (/[\\\u0000-\u001f\u007f]/.test(d))
@@ -8610,6 +8686,7 @@ function saDefaultHost(ctx) {
         file: (ok) => ok({
           name: slash.split("/").pop(),
           size: data.length,
+          lastModified: e.lastModified,
           arrayBuffer: async () =>
             data.slice().buffer }) });
     }
@@ -8801,7 +8878,8 @@ function saDefaultHost(ctx) {
     authResurrected.delete(norm);
     authEmptyAdopted.delete(norm);
     authOverlay.set(norm,
-      { dir: false, bytes: bytes.slice(), deleted: false });
+      { dir: false, bytes: bytes.slice(), deleted: false,
+        lastModified: validMtime(f.lastModified) });
     authBase.set(norm, { size: f.size ?? bytes.length,
       lastModified: f.lastModified ?? null,
       bytes: bytes.slice() });
@@ -10030,7 +10108,8 @@ function saDefaultHost(ctx) {
       const f = await r.handle.getFile();
       const bytes = new Uint8Array(await f.arrayBuffer());
       authOverlay.set(r.path, { dir: false,
-        bytes: bytes.slice(), deleted: false });
+        bytes: bytes.slice(), deleted: false,
+        lastModified: validMtime(f.lastModified) });
       authBase.set(r.path, { size: f.size ?? bytes.length,
         lastModified: f.lastModified ?? null,
         bytes: bytes.slice() });
