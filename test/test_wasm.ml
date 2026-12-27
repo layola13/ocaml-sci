@@ -6622,6 +6622,48 @@ L_ENTRY:
      ^ "api.fsExportFile('b.txt').bytes)+','"
      ^ "+dirErr.includes('no such'))")
     ("1000,1000,100,2,beta,0,100,0,2,1,0,beta,true");
+  (* Cluster 57: lion 99765 two confirmations -- errno
+     numbering source (interp compressed table, ELOOP raw
+     mixed in) + coalesce delete+create / create+delete
+     cells explicit; net item api.fsErrno/fsErrnoName and
+     fsExportFile ENOENT/EISDIR-shaped throws. *)
+  check_glue "wt57 coalesce delete-create create-delete"
+    wt55_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'wt57a',"
+     ^ "webFsFiles:{'x.txt':'1'}});"
+     ^ "const ev=[];"
+     ^ "const w=api.fsWatch(e=>ev.push(e.type+':'+e.path),"
+     ^ "{coalesceMs:60000,storageEvents:false});"
+     ^ "api.fsRemove('x.txt');"
+     ^ "await api.fsImportFiles([mkUp('x.txt','2')],{});"
+     ^ "const pend1=w.pending;w.flush();"
+     ^ "await api.fsImportFiles([mkUp('tmp.txt','t')],{});"
+     ^ "api.fsRemove('tmp.txt');"
+     ^ "const pend2=w.pending;w.flush();"
+     ^ "console.log(ev.join('|')+','+pend1+','+pend2"
+     ^ "+','+w.coalesced)")
+    ("modify:x.txt,1,0,2");
+  check_glue "er57 errno table export shaped throws"
+    wt55_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'er57a',"
+     ^ "webFsFiles:{'d/a.txt':'1'}});"
+     ^ "await api.fsImportFiles("
+     ^ "[mkEntryDir('empty',[])],{});"
+     ^ "let miss='',dir='';"
+     ^ "try{api.fsExportFile('nope.txt')}"
+     ^ "catch(e){miss=e.code+':'+e.errno}"
+     ^ "try{api.fsExportFile('empty')}"
+     ^ "catch(e){dir=e.code+':'+e.errno}"
+     ^ "console.log(api.fsErrno.ENOENT+','"
+     ^ "+api.fsErrno.ELOOP+','+api.fsErrno.EINVAL+','"
+     ^ "+Object.isFrozen(api.fsErrno)+','"
+     ^ "+api.fsErrnoName(3)+','+api.fsErrnoName(40)+','"
+     ^ "+api.fsErrnoName(44)+','+miss+','+dir)")
+    ("3,40,1,true,ENOENT,ELOOP,null,ENOENT:3,EISDIR:6");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
