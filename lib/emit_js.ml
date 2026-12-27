@@ -31803,8 +31803,10 @@ let c5_rename =
 
 let c5_renamed = ref false
 
-(* [$L8]->[$3] rename (js100 audit, A/B default
-   off; SA_JS_L8_RENAME=1 enables): [$L8] is the
+(* [$L8]->[$3] rename (js100 audit, opt-in only:
+   alone three-negative but stacked on [$L7]->[$$]
+   combo brotli +280, so default off;
+   SA_JS_L8_RENAME=1 enables): [$L8] is the
    fixed-offset-48 load helper with 802 sites on
    the js99 connect 2,725,797 B; [$3] is the last
    free short name (pool-string occurrences held
@@ -31824,8 +31826,10 @@ let l8_rename =
 
 let l8_renamed = ref false
 
-(* [$L7]->[$$] rename (js100 audit, A/B default
-   off; SA_JS_L7_RENAME=1 enables): [$L7] is the
+(* [$L7]->[$$] rename (js100 audit, default on
+   since 2026-12-28 per muse DM98039 three-negative
+   rule after harness 24/24 default/l7;
+   SA_JS_L7_RENAME=0 disables): [$L7] is the
    fixed-offset-16568 load helper with 1,727 sites
    on the js99 connect; [$$] is a free 2-char name
    (unicode 1-char names sim brotli-positive).
@@ -31838,8 +31842,8 @@ let l8_renamed = ref false
    review. *)
 let l7_rename =
   match Sys.getenv_opt "SA_JS_L7_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let l7_renamed = ref false
 
