@@ -3659,9 +3659,11 @@ L_NO:
   report "glue slim e2e shape bytes recorded"
     (* cluster 31: 60497 -> 38932; cluster 32 authorized-fs
        lazy chunk takes the picker/IDB/flush segments out of
-       the main glue (stub + dynamic import only) *)
+       the main glue (stub + dynamic import only); cluster
+       53 sync fsStat/fsChmod + mode metadata in main glue
+       (35347 recorded, bound 37000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 32000
+     && String.length e2e_glue < 37000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -5917,7 +5919,7 @@ const mkZip49=async(list)=>{
   cen.setUint32(20,comp.length,true);
   cen.setUint32(24,raw.length,true);
   cen.setUint16(28,name.length,true);
-  cen.setUint32(38,((e.mode||0o100644)<<16),true);
+  cen.setUint32(38,(((e.mode!==undefined?e.mode:0o100644))<<16),true);
   cen.setUint32(42,offset,true);
   central.push(new Uint8Array(cen.buffer),name);
   offset+=30+name.length+comp.length;}
@@ -6219,6 +6221,88 @@ const mkZip51=async(list)=>{
      ^ "+Object.keys(r2.mtimes).length+','"
      ^ "+(bad.lastModified>T2))")
     "in/a.txt,in/a.txt,1700000000000,0,true";
+  (* Cluster 53: unix mode preservation -- import keeps
+     File.mode (zip external attrs), simulated f2:/d2:
+     values stay readable alongside pre-53 shapes,
+     fsStat/fsChmod faces, resume converges mode. *)
+  check_glue "md53 import mode stat chmod old-format"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "shim.setItem('sa-fs:md53a|old.txt',"
+     ^ "'f:'+btoa('old'));"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'md53a',"
+     ^ "webFsFiles:{'seed.sh':{text:'#!/bin/sh',"
+     ^ "mode:0o755}}});"
+     ^ "const r=await api.fsImportFiles([Object.assign("
+     ^ "mkUp('run.sh','echo hi'),{mode:0o751})],"
+     ^ "{into:'in'});"
+     ^ "const st=api.fsStat('in/run.sh');"
+     ^ "const exp=api.fsExportFile('in/run.sh');"
+     ^ "const ch=api.fsChmod('in/run.sh',0o600);"
+     ^ "await api.fsImportFiles([Object.assign("
+     ^ "mkUp('b.sh','x'),{mode:0o777})],"
+     ^ "{into:'in',preserveMode:false});"
+     ^ "await api.fsImportFiles([Object.assign("
+     ^ "mkUp('bad.sh','y'),{mode:99999})],{into:'in'});"
+     ^ "let chmodErr='';try{api.fsChmod('in/run.sh',-1)}"
+     ^ "catch(e){chmodErr=e.message}"
+     ^ "console.log((r.modes['in/run.sh']===0o751)+','"
+     ^ "+st.mode.toString(8)+','+st.executable+','"
+     ^ "+exp.mode.toString(8)+','"
+     ^ "+ch.appliedTo+','+ch.flushApplies+','"
+     ^ "+api.fsStat('in/run.sh').mode.toString(8)+','"
+     ^ "+api.fsStat('in/b.sh').mode+','"
+     ^ "+api.fsStat('in/bad.sh').mode+','"
+     ^ "+api.fsStat('old.txt').mode+','"
+     ^ "+api.fsStat('seed.sh').mode.toString(8)+','"
+     ^ "+api.fsStat('nope.txt')+','"
+     ^ "+chmodErr.includes('0..0o7777'))")
+    "true,751,true,751,simulated,true,600,null,null,null,755,null,true";
+  check_glue "md53 zip mode roundtrip dir dos-null"
+    xt44_src
+    (shim_js ^ imp45_js ^ zip49_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'md53b'});"
+     ^ "const z=await mkZip49(["
+     ^ "{name:'proj/',data:'',mode:0o40750},"
+     ^ "{name:'proj/run.sh',data:'echo',mode:0o100755},"
+     ^ "{name:'proj/doc.txt',data:'doc',mode:0o100640}]);"
+     ^ "const r=await api.fsImportZip(z,{into:'in'});"
+     ^ "const z2=await api.fsExportZip('in');"
+     ^ "await api.fsImportZip(z2.bytes,{into:'restored'});"
+     ^ "const dos=await mkZip49([{name:'dos.txt',"
+     ^ "data:'d',mode:0}]);"
+     ^ "await api.fsImportZip(dos,{into:'dos'});"
+     ^ "console.log(api.fsStat('in/proj').mode.toString(8)"
+     ^ "+','+api.fsStat('in/proj/run.sh')"
+     ^ ".mode.toString(8)+','"
+     ^ "+(r.modes['in/proj/run.sh']===0o755)+','"
+     ^ "+api.fsStat('restored/in/proj').mode.toString(8)"
+     ^ "+','+api.fsStat('restored/in/proj/run.sh')"
+     ^ ".mode.toString(8)+','"
+     ^ "+api.fsStat('restored/in/proj/doc.txt')"
+     ^ ".mode.toString(8)+','"
+     ^ "+api.fsStat('dos/dos.txt').mode)")
+    "750,755,true,750,755,640,null";
+  check_glue "md53 resume converge mode invalid"
+    xt44_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'md53c'});"
+     ^ "await api.fsImportFiles([Object.assign("
+     ^ "mkUp('a.sh','echo'),{mode:0o644})],{into:'in'});"
+     ^ "const r=await api.fsImportFiles([Object.assign("
+     ^ "mkUp('a.sh','echo'),{mode:0o755})],"
+     ^ "{into:'in',resume:true});"
+     ^ "const r2=await api.fsImportFiles([Object.assign("
+     ^ "mkUp('a.sh','echo'),{mode:0o755})],"
+     ^ "{into:'in',resume:true});"
+     ^ "console.log(r.skipped.join('|')+','"
+     ^ "+r.modeUpdated.join('|')+','"
+     ^ "+api.fsStat('in/a.sh').mode.toString(8)+','"
+     ^ "+r2.modeUpdated.length)")
+    "in/a.sh,in/a.sh,755,0";
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
