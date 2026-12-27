@@ -31750,6 +31750,26 @@ let s9_rename =
 
 let s9_renamed = ref false
 
+(* [$B0]->[$0] rename (js98 audit, A/B default off;
+   SA_JS_B0_RENAME=1 enables): [$B0] is the js78
+   const-helper [const $B0=x=>$L(x,-8);] with 1,586
+   sites on the js97 connect 2,729,484 B; [$0] is
+   free in code (pool-string occurrences are held
+   aside by placeholder during body passes, and the
+   standalone guard aborts on any code/runtime
+   occurrence).  Text sim raw -1,586 / gzip9 -200 /
+   brotli11 -209 three-negative; other renames
+   brotli-positive ($S1/$S5/$S6/$S2/$S8/$L7/$S10/
+   $K0/$S11 -> $0/$2/$3/$_ +29..+756), ptr->$3
+   marginal on top brotli +76, semi-brace +47.
+   Please BEAR review. *) 
+let b0_rename =
+  match Sys.getenv_opt "SA_JS_B0_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let b0_renamed = ref false
+
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
    ([catch]/[try{]/[$A] as const data), which would
@@ -32250,6 +32270,7 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$L2" && !l2_renamed then Some "$5"
         else if word = "$S7" && !s7_renamed then Some "$7"
         else if word = "$S9" && !s9_renamed then Some "$8"
+        else if word = "$B0" && !b0_renamed then Some "$0"
         else if
           word = "atob" && raw_pool && next_sig = '('
           && next_sig2 = 'b' && !j + 3 <= n
@@ -36499,10 +36520,68 @@ let digit_rename_body ~enabled ~flag ~old ~new_name body =
       in
       go 0
     in
+    (* Code-only standalone check for the body (js98):
+       occurrences inside string/comment literals do
+       not bind the new name -- the rename scanner
+       below copies literals verbatim and the dynamic
+       surface guard aborts eval/Function/globalThis
+       access -- so only code occurrences abort.
+       (Connect body carries [$0] inside const data;
+       the conservative whole-text check blocked the
+       [$B0]->[$0] rename.)  Runtime stays whole-text
+       conservative.  Please BEAR review. *)
+    let standalone_code name s =
+      let m = String.length s and ln = String.length name in
+      let i = ref 0 and found = ref false in
+      while (not !found) && !i < m do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < m do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < m then incr i
+            else if d = c then closed := true
+          done
+        end
+        else if
+          c = '/' && !i + 1 < m
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          if s.[!i + 1] = '/' then begin
+            while !i < m && s.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < m do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done
+          end
+        end
+        else begin
+          if
+            !i + ln <= m
+            && String.sub s !i ln = name
+            && (!i + ln >= m || not (is_ident s.[!i + ln]))
+            && (!i = 0 || not (is_ident s.[!i - 1]))
+          then found := true
+          else incr i
+        end
+      done;
+      !found
+    in
     if
       contains "`" body
       || standalone new_name runtime
-      || standalone new_name body
+      || standalone_code new_name body
       || List.exists
            (fun sub -> contains sub runtime || contains sub body)
            [ "eval("; "new Function"; "globalThis[" ]
@@ -36611,6 +36690,10 @@ let s7_rename_body body =
 let s9_rename_body body =
   digit_rename_body ~enabled:s9_rename ~flag:s9_renamed
     ~old:"$S9" ~new_name:"$8" body
+
+let b0_rename_body body =
+  digit_rename_body ~enabled:b0_rename ~flag:b0_renamed
+    ~old:"$B0" ~new_name:"$0" body
 
 (* store-run helpers (js76 audit, default on since
    2026-12-27 per muse DM98039 three口径-negative rule
@@ -43158,7 +43241,10 @@ let prune_runtime ?(seed_text = "") body =
       let toks =
         if !s7_renamed then "$S7" :: toks else toks
       in
-      if !s9_renamed then "$S9" :: toks else toks
+      let toks =
+        if !s9_renamed then "$S9" :: toks else toks
+      in
+      if !b0_renamed then "$B0" :: toks else toks
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -43339,6 +43425,7 @@ let prune_runtime ?(seed_text = "") body =
     if !l2_renamed then Queue.add "$L2" queue;
     if !s7_renamed then Queue.add "$S7" queue;
     if !s9_renamed then Queue.add "$S9" queue;
+    if !b0_renamed then Queue.add "$B0" queue;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -50452,7 +50539,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    s9_rename_body
+    b0_rename_body
+      (s9_rename_body
       (s7_rename_body
       (l2_rename_body
       (s4_rename_body
@@ -50492,7 +50580,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
