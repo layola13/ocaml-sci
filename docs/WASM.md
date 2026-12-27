@@ -1061,6 +1061,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   缺失 ENOENT:3）。授权/OPFS 路径走 overlay，
   flush 语义不变。glue 上限 e2e<100000（97512）、
   fs-only<90000（87335）。
+- **lion 审点补明（cluster 63，lion 100297）**：
+  `api.fsGlob` 花括号可嵌套、空交替允许、`{a}`
+  即 a，展开叶数上限 `maxExpansions` 缺省 256
+  防组合爆炸（超限 EINVAL:1）；`[...]` 内
+  花括号/逗号为字面，取反 `[!...]` 与 `[^...]`
+  均可，未闭合花括号/字符类、反向区间等非法
+  pattern 一律 EINVAL:1；匹配大小写敏感、反斜杠
+  为字面无转义形；`a/**/b` 含零段 `a/b`，尾随
+  `a/**` 含 a 本身，`**` 不跨 dot 段（除非
+  dot:true）但其后显式 dot 段可匹配；结果按
+  path 码元序排序、`{a,a}` 去重；onlyFiles 与
+  onlyDirs 同真 EINVAL:1；cwd 须为已存在真/隐式
+  目录，缺失 ENOENT:3、文件/symlink ENOTDIR:6
+  不跟随。`api.fsDu` 字节为逻辑长度（模拟层存
+  真字节，零扩展文件按全长计，无稀疏/分配
+  计量）；largest 按 size 降序、path 升序破平，
+  硬链接 inode 只以字典序首路径入榜一次，
+  symlink/目录不入榜；超 maxEntries 响亮拒无
+  部分结果；命名根为目录（真/隐式）时计入
+  dirs，虚拟根 `""` 本身不计。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
