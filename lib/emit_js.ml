@@ -32123,6 +32123,27 @@ let neg_eq =
   | Some "0" -> false
   | _ -> true
 
+(* Negated-equality with assignment (js112 audit,
+   A/B default off; SA_JS_NEG_EQ_ASSIGN=1 enables):
+   [if(!((x=E)!=N))]->[if((x=E)==N)] and the
+   [==]->[!=] twin, 497 sites on the js111
+   connect 2,518,837 B.  Text sim raw -1,491 /
+   gzip9 -240 / brotli11 -218 three-negative.
+   Equality negation is exact for every value
+   incl. NaN/objects; [E] is evaluated once and
+   assigned before the comparison in both forms,
+   so order/effects are unchanged.  [E] must be
+   paren-balanced with no [;{}], quote, backtick
+   or [=>]; [N] digits only.  Strings/comments
+   verbatim, dynamic surface/template/regex shape
+   aborts, <30 sites unchanged.  Outermost pass
+   (sim measured on the final default text).
+   Please BEAR review. *)
+let neg_eq_assign =
+  match Sys.getenv_opt "SA_JS_NEG_EQ_ASSIGN" with
+  | Some "1" -> true
+  | _ -> false
+
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
   | Some "0" -> false
@@ -38920,6 +38941,187 @@ let neg_eq_body body =
               prev_sig := ')';
               incr sites;
               matched := true
+            end
+          end;
+          if not !matched then begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else Buffer.contents out
+    end
+  end
+
+(* See switch comment above (js112). *)
+let neg_eq_assign_body body =
+  if not neg_eq_assign then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then i := n + 1
+          done;
+          if not !closed then abort := true
+          else begin
+            Buffer.add_substring out body start
+              (!i - start);
+            prev_sig := '"'
+          end
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/'
+              then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := '/'
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "if(!(("
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          (* [if(!((x=E)OP N)){]: scan ident, [=],
+             balanced [E], [)OP digits))\{] *)
+          let j = ref (!i + 6) in
+          let matched = ref false in
+          if !j < n && (is_ident body.[!j] && not (is_digit body.[!j]))
+          then begin
+            while !j < n && is_ident body.[!j] do
+              incr j
+            done;
+            if
+              !j + 1 < n && body.[!j] = '='
+              && body.[!j + 1] <> '='
+              && body.[!j + 1] <> '>'
+            then begin
+              incr j;
+              let depth = ref 1 in
+              let ok = ref true in
+              while !ok && !depth > 0 && !j < n do
+                let d = body.[!j] in
+                if d = '(' then begin
+                  incr depth;
+                  incr j
+                end
+                else if d = ')' then begin
+                  decr depth;
+                  if !depth > 0 then incr j
+                end
+                else if
+                  d = ';' || d = '{' || d = '}' || d = '"'
+                  || d = '\'' || d = '`'
+                  || starts_with_at !j "=>"
+                then ok := false
+                else incr j
+              done;
+              if !ok && !depth = 0 && !j < n then begin
+                let assign_end = !j in
+                let op =
+                  if starts_with_at (!j + 1) "!=" then "!="
+                  else if starts_with_at (!j + 1) "==" then "=="
+                  else ""
+                in
+                if op <> "" then begin
+                  let k = ref (!j + 3) in
+                  let dstart = !k in
+                  while !k < n && is_digit body.[!k] do
+                    incr k
+                  done;
+                  if
+                    !k > dstart
+                    && starts_with_at !k ")){"
+                  then begin
+                    Buffer.add_string out "if(";
+                    Buffer.add_substring out body (!i + 5)
+                      (assign_end - (!i + 5) + 1);
+                    Buffer.add_string out
+                      (if op = "!=" then "==" else "!=");
+                    Buffer.add_substring out body dstart
+                      (!k - dstart);
+                    Buffer.add_string out "){";
+                    i := !k + 3;
+                    prev_sig := '{';
+                    incr sites;
+                    matched := true
+                  end
+                end
+              end
             end
           end;
           if not !matched then begin
@@ -53464,7 +53666,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    ptr_rename_body
+    neg_eq_assign_body
+      (ptr_rename_body
       (s5_rename_body
       (semi_brace_body
       (neg_cmp_body
@@ -53522,7 +53725,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
