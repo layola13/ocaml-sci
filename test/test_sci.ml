@@ -232383,6 +232383,429 @@ L_ENTRY:
        && Util.contains line "\"span_fallback\":0"
      in
      with_report = without && reported);
+  (* blocklist121 (102341): extern core-link root
+     sixth batch -- 18 of the 308 uncovered
+     core-link entries (64 cases/160 names, refs
+     1837, bytes 57747, fallible/sa_fr 0):
+     sa_http remaining 9 + sa_fmt 9, 25 arms
+     recorded arm by arm from emit_core (http 9
+     fetch_bytes/websocket single-helper value,
+     fmt 16 whole group producers/buffer/_into
+     incl. fmt_text prelude locals sa_tmp/sa_tl
+     and float_p sa_f64 exactly when parameter 0
+     is not F64/F32; corpus 18 entries/17 names,
+     refs 130, bytes 4531), each body registers
+     as its own extern_core dynamic family on the
+     segment115 root_names channel, root name and
+     reference row declared per arm from the
+     emission conditions (SA_CORE_LINK + self +
+     helper(s)/locals + sa_p<i> per declared
+     parameter + sa_fallible iff
+     fallible-or-status + sa_fr iff status),
+     never scanned from the emitted text; below
+     the arm arity guard the weak-stub path
+     registers instead.  Shadow first via
+     extern_core_http_fmt_cut=false (the
+     segment116-120 batches stay cut), cut after
+     the dual (shapes + corpus) came back
+     all-zero, corpus est 18 exact *)
+  let blocklist121_src =
+    {|@extern sa_http_fetch_bytes(&a: ptr, b: u64, &c: ptr, d: u64, &e: ptr) -> i32
+@extern sa_http_websocket_read_v2(a: u64, b: u64, &c: ptr, &d: ptr, &e: ptr) -> i32
+@extern sa_http_websocket_free(a: u64) -> i32
+@extern sa_fmt_i64_into(a: u64, b: u64, &c: ptr, d: u64, &e: ptr) -> i32
+@extern sa_fmt_f64_shortest_into(a: f64, &b: ptr, c: u64, &d: ptr) -> i32
+@extern sa_fmt_bool_into(a: u64, &b: ptr, c: u64, &d: ptr) -> i32
+@extern sa_fmt_buffer_len(a: u64) -> i32
+@extern sa_fmt_bytes_into(&a: ptr, b: u64) -> i32
+@extern sa_netx_shutdown() -> u64
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_netx_shutdown()
+    !a
+    return 0
+|}
+  in
+  check "blocklist121 extern_core_family_covers"
+    (let m = shrink76_load blocklist121_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           Util.starts_with n "sa_http_"
+                             || Util.starts_with n "sa_fmt_")
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [             ( [ "sa_fmt_bool_into" ], [], false,
+              [ ( "sa_fmt_bool_into",
+                  [ "SA_CORE_LINK"; "sa_fmt_bool_into";
+                    "sa_fmt_into"; "sa_p0"; "sa_p1"; "sa_p2";
+                    "sa_p3" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_fmt_buffer_len" ], [], false,
+              [ ( "sa_fmt_buffer_len",
+                  [ "SA_CORE_LINK"; "sa_fmt_buffer_len";
+                    "sa_fmt_len"; "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_fmt_f64_shortest_into" ], [], false,
+              [ ( "sa_fmt_f64_shortest_into",
+                  [ "SA_CORE_LINK"; "sa_fmt_f64_shortest_into";
+                    "sa_fmt_into"; "sa_fmt_shortest"; "sa_p0";
+                    "sa_p1"; "sa_p2"; "sa_p3"; "sa_tl"; "sa_tmp" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_fmt_i64_into" ], [], false,
+              [ ( "sa_fmt_i64_into",
+                  [ "SA_CORE_LINK"; "sa_fmt_i64_into";
+                    "sa_fmt_into"; "sa_p0"; "sa_p1"; "sa_p2";
+                    "sa_p3"; "sa_p4"; "sa_tl"; "sa_tmp" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_http_fetch_bytes" ], [], false,
+              [ ( "sa_http_fetch_bytes",
+                  [ "SA_CORE_LINK"; "sa_cx_hc_fetch_bytes";
+                    "sa_http_fetch_bytes"; "sa_p0"; "sa_p1";
+                    "sa_p2"; "sa_p3"; "sa_p4" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_http_websocket_free" ], [], false,
+              [ ( "sa_http_websocket_free",
+                  [ "SA_CORE_LINK"; "sa_cx_hc_ws_free";
+                    "sa_http_websocket_free"; "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_http_websocket_read_v2" ], [], false,
+              [ ( "sa_http_websocket_read_v2",
+                  [ "SA_CORE_LINK"; "sa_cx_hc_ws_read";
+                    "sa_http_websocket_read_v2"; "sa_p0";
+                    "sa_p1"; "sa_p2"; "sa_p3"; "sa_p4" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 923
+     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_named_aligned = 593
+     && fam.Emit_c.fr_unnamed_aligned = 330
+     && fam.Emit_c.fr_families = 24
+     && fam.Emit_c.fr_declared_names = 573
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 8
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 923
+     && a.Emit_c.bla_span_exact = 923
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 924
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist121 extern_core_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n ->
+                          Util.starts_with n "sa_http_"
+                             || Util.starts_with n "sa_fmt_")
+                       d.Emit_c.fam_root_names
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_netx_shutdown() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_netx_shutdown()\n    !a\n"
+           ^ "    return 0\n")
+        = []
+     && roots
+          ("@extern sa_fmt_bytes_into(&a: ptr, b: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots blocklist121_src
+        = [ "sa_fmt_bool_into"; "sa_fmt_buffer_len";
+            "sa_fmt_f64_shortest_into";
+            "sa_fmt_i64_into"; "sa_http_fetch_bytes";
+            "sa_http_websocket_free";
+            "sa_http_websocket_read_v2" ]
+     && (let batch =
+           [ ("sa_fmt_bool", 1);
+            ("sa_fmt_bool_into", 4);
+            ("sa_fmt_buffer_data", 1);
+            ("sa_fmt_buffer_free", 1);
+            ("sa_fmt_buffer_len", 1);
+            ("sa_fmt_buffer_write_to", 2);
+            ("sa_fmt_bytes", 2);
+            ("sa_fmt_bytes_into", 5);
+            ("sa_fmt_f64", 1);
+            ("sa_fmt_f64_into", 5);
+            ("sa_fmt_f64_shortest", 1);
+            ("sa_fmt_f64_shortest_into", 4);
+            ("sa_fmt_i64", 1);
+            ("sa_fmt_i64_into", 5);
+            ("sa_fmt_u64", 1);
+            ("sa_fmt_u64_into", 5);
+            ("sa_http_fetch_bytes", 5);
+            ("sa_http_websocket_close_v2", 4);
+            ("sa_http_websocket_free", 1);
+            ("sa_http_websocket_free_v2", 1);
+            ("sa_http_websocket_poll_v2", 4);
+            ("sa_http_websocket_read", 5);
+            ("sa_http_websocket_read_v2", 5);
+            ("sa_http_websocket_write", 4);
+            ("sa_http_websocket_write_v2", 5) ]
+         in
+         let params g =
+           String.concat ", "
+             (List.init g (fun i ->
+                  if i mod 2 = 0
+                  then Printf.sprintf "&a%d: ptr" i
+                  else Printf.sprintf "a%d: u64" i))
+         in
+         let src =
+           String.concat ""
+             (List.map
+                (fun (nm, g) ->
+                   Printf.sprintf "@extern %s(%s) -> i32\n"
+                     nm (params g))
+                batch)
+           ^ "@extern sa_netx_shutdown() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_netx_shutdown()\n    !a\n"
+           ^ "    return 0\n"
+         in
+         let m = shrink76_load src in
+         let (text, blocks, families, piece_groups) =
+           Emit_c.emit_c_full_blocks_pieces m
+         in
+         let a =
+           Emit_c.blocklist_analyze_families ~extra_roots:[]
+             ~piece_groups text blocks families
+         in
+         let fam = a.Emit_c.bla_family in
+         roots src
+         = List.sort compare
+             (List.map (fun (nm, _) -> nm) batch)
+         && fam.Emit_c.fr_aligned = 1044
+         && fam.Emit_c.fr_uncovered = 1
+         && fam.Emit_c.fr_named_aligned = 708
+         && fam.Emit_c.fr_unnamed_aligned = 336
+         && fam.Emit_c.fr_families = 42
+         && fam.Emit_c.fr_declared_names = 688
+         && a.Emit_c.bla_ref_group_missing = 0
+         && a.Emit_c.bla_ref_group_extra = 0
+         && a.Emit_c.bla_ref_closure_missing = 0
+         && a.Emit_c.bla_ref_closure_extra_entry = 8
+         && a.Emit_c.bla_ref_fallback = 0
+         && a.Emit_c.bla_span_covered = 1044
+         && a.Emit_c.bla_span_exact = 1044
+         && a.Emit_c.bla_span_piece_covered = 0
+         && a.Emit_c.bla_fine_anchored = 1045
+         && a.Emit_c.bla_fine_derived = 0));
+  check "blocklist121 extern_core_synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_fmt_i64_into(uint64_t sa_p0, uint64_t sa_p1, void * sa_p2, uint64_t sa_p3, void * sa_p4) {\n"
+       ^ "  char sa_tmp[128]; int sa_tl;\n"
+       ^ "  if ((int64_t)sa_p1 == 16) sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%llx\", (unsigned long long)sa_p0); else sa_tl = snprintf(sa_tmp, sizeof sa_tmp, \"%lld\", (long long)sa_p0);\n"
+       ^ "  return (uint64_t)(uintptr_t)(sa_fmt_into(sa_tmp, (uint64_t)sa_tl, sa_p2, (int64_t)sa_p3, sa_p4));\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_fmt_i64_into";
+         bnames = [ "sa_fmt_i64_into" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_fmt_i64_into" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_fmt_i64_into",
+                     [ "SA_CORE_LINK";
+                       "sa_fmt_i64_into"; "sa_fmt_into";
+                       "sa_p0"; "sa_p1"; "sa_p2";
+                       "sa_p3"; "sa_p4"; "sa_tmp";
+                       "sa_tl" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist121 extern_core_verdict_eq_text"
+    (let m = shrink76_load blocklist121_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist121 extern_core_accounting"
+    (let m = shrink76_load blocklist121_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist121 escapes_independent_extern_core"
+    (let m = shrink76_load blocklist121_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist121 report_extern_core_fields_byte_eq"
+    (let m = shrink76_load blocklist121_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist121_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":923"
+       && Util.contains line "\"fam_uncovered\":1"
+       && Util.contains line "\"ref_from_family\":923"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* blocklist120 (102190): extern core-link root
      fifth batch -- 46 of the 354 uncovered
      core-link entries (65 cases/194 names, refs
