@@ -65620,23 +65620,87 @@ let shadow126_externalize (text : string) : string =
                      done;
                      !j < 0 || text.[!j] = '\n')))
       then begin
-        (* pp directive: verbatim, continuations kept;
-           the SA_INLINE/SA_CORE_LINK macro definitions
-           themselves must not be rewritten *)
+        (* pp directive: continuations kept.  A #define
+           body drops [static]/[inline]/SA_INLINE words
+           (macro-defined helpers such as SA_CX_TK_WRAP*
+           define static functions; SA_CORE_LINK's
+           non-GNU [static] fallback likewise), but the
+           macro name itself is kept; other directives
+           are verbatim. *)
         let j = ref i in
         let cont = ref true in
         while !cont && !j < n do
           while !j < n && text.[!j] <> '\n' do
-            Buffer.add_char b text.[!j];
             incr j
           done;
           if !j > i && text.[!j - 1] = '\\' && !j < n
-          then begin
-            Buffer.add_char b '\n';
-            incr j
-          end
+          then incr j
           else cont := false
         done;
+        let directive = String.sub text i (!j - i) in
+        let is_define =
+          let dn0 = String.length directive in
+          let k = ref 1 in
+          while !k < dn0
+                && (directive.[!k] = ' '
+                    || directive.[!k] = '\t')
+          do
+            incr k
+          done;
+          !k + 6 <= dn0
+          && String.sub directive !k 6 = "define"
+        in
+        if not is_define then Buffer.add_string b directive
+        else begin
+          let dn = String.length directive in
+          let seen_name = ref false in
+          let rec scan k =
+            if k < dn then
+              let ch = directive.[k] in
+              if shadow126_is_ident ch
+                 && (k = 0
+                     || not
+                          (shadow126_is_ident
+                             directive.[k - 1]))
+              then begin
+                let e = ref k in
+                while !e < dn
+                      && shadow126_is_ident directive.[!e]
+                do
+                  incr e
+                done;
+                let word =
+                  String.sub directive k (!e - k)
+                in
+                if word = "define" then begin
+                  Buffer.add_string b word;
+                  scan !e
+                end
+                else if not !seen_name then begin
+                  seen_name := true;
+                  Buffer.add_string b word;
+                  scan !e
+                end
+                else if word = "static" || word = "inline"
+                        || word = "SA_INLINE"
+                then begin
+                  let e2 = ref !e in
+                  if !e2 < dn && directive.[!e2] = ' '
+                  then incr e2;
+                  scan !e2
+                end
+                else begin
+                  Buffer.add_string b word;
+                  scan !e
+                end
+              end
+              else begin
+                Buffer.add_char b ch;
+                scan (k + 1)
+              end
+          in
+          scan 0
+        end;
         go !j
       end
       else if c = '"' || c = '\'' then begin
@@ -65850,6 +65914,42 @@ let shadow126_extract_header (runtime : string)
   let names = ref [] in
   let seen = Hashtbl.create 256 in
   let pp_stack = ref [] in
+  (* function-like macros whose body contains a brace
+     define functions (SA_CX_TK_WRAP family): their
+     invocations are definitions living in the runtime
+     TU, never header declarations; the explicit
+     prototypes emitted beside them carry the
+     declaration surface *)
+  let def_macros =
+    let acc = ref [] in
+    let i = ref 0 in
+    while !i < n do
+      if text.[!i] = '#'
+         && (!i = 0 || text.[!i - 1] = '\n')
+      then begin
+        let j = ref !i in
+        let cont = ref true in
+        while !cont && !j < n do
+          while !j < n && text.[!j] <> '\n' do
+            incr j
+          done;
+          if !j > !i && text.[!j - 1] = '\\' && !j < n
+          then incr j
+          else cont := false
+        done;
+        let directive = String.sub text !i (!j - !i) in
+        (match shadow126_words directive with
+         | "define" :: name :: _
+           when String.contains directive '{'
+                && String.contains directive '(' ->
+             acc := name :: !acc
+         | _ -> ());
+        i := !j
+      end
+      else incr i
+    done;
+    !acc
+  in
   let emit_decl decl =
     let decl = shadow126_trim decl in
     if decl <> "" then begin
@@ -65941,6 +66041,16 @@ let shadow126_extract_header (runtime : string)
         emit_decl decl;
         note_name decl
       end
+      else if shadow126_find_top '(' head_t >= 0
+              && (let p = shadow126_find_top '(' head_t in
+                  List.length
+                    (shadow126_words
+                       (String.sub head_t 0 p))
+                  = 1)
+      then
+        (* declaration-macro invocation: verbatim, the
+           macro definition itself is emitted above *)
+        emit_decl (head_t ^ ";")
       else if shadow126_find_top '(' head_t >= 0 then begin
         (* function definition head or prototype *)
         let decl =
@@ -66020,6 +66130,41 @@ let shadow126_extract_header (runtime : string)
               | [] -> ())
          | _ -> ());
         chunks !j
+      end
+      else if
+        (let e = ref i in
+         while !e < n && shadow126_is_ident text.[!e] do
+           incr e
+         done;
+         !e > i
+         && List.mem (String.sub text i (!e - i)) def_macros
+         && (let k = skip_ws !e in
+             k < n && text.[k] = '('))
+      then begin
+        (* definition-macro invocation: consume the
+           balanced invocation (and a trailing ';'),
+           emit nothing *)
+        let e = ref i in
+        while !e < n && shadow126_is_ident text.[!e] do
+          incr e
+        done;
+        let j = ref (skip_ws !e) in
+        let paren = ref 0 in
+        let done_ = ref false in
+        while !j < n && not !done_ do
+          let c = text.[!j] in
+          if c = '"' || c = '\'' then j := scan_lit !j
+          else begin
+            if c = '(' then incr paren
+            else if c = ')' then begin
+              decr paren;
+              if !paren = 0 then done_ := true
+            end;
+            incr j
+          end
+        done;
+        let k = skip_ws !j in
+        chunks (if k < n && text.[k] = ';' then k + 1 else !j)
       end
       else begin
         (* one top-level chunk: to ';' at depth 0, or
@@ -66121,27 +66266,76 @@ type shadow126_result = {
   s126_shards : (string list * string) list;
   s126_symbols : string list;
   s126_user_funcs : int;
+  s126_dropped_funcs : int;
 }
 
+(* [source] is the text to partition (the block-list
+   shrunk text on the default path, pre-constpool);
+   [blocks] spans are full-text coordinates and [map]
+   is the shrink kept-chunk map (out_start,
+   full_start, length) remapping them into [source].
+   [map = None] partitions the full text itself
+   (shrink off / block-list escape): dead code is
+   then sharded too and may carry references the
+   shrink verdict would have dropped, registered in
+   the segment RESULT.  On the default path dead
+   user functions are dropped with the shrink
+   verdict, exactly as the single TU drops them. *)
 let shadow126_partition ~funcs_cap ~bytes_cap
-    (text : string) (blocks : block_entry list)
+    ~(source : string) ~(blocks : block_entry list)
+    ~(map : (int * int * int) list option)
     : shadow126_result =
-  let user_blocks =
+  let text = source in
+  let all_user_blocks =
     List.sort
       (fun a b -> compare a.bstart b.bstart)
       (List.filter
          (fun b -> b.bkind = Bk_user_func)
          blocks)
   in
+  let remap (b : block_entry) : (int * int) option =
+    match map with
+    | None -> Some (b.bstart, b.bstop)
+    | Some segments ->
+        let lo = ref max_int in
+        let hi = ref min_int in
+        List.iter
+          (fun (out_start, full_start, len) ->
+             let seg_lo = full_start in
+             let seg_hi = full_start + len in
+             if seg_lo < b.bstop && seg_hi > b.bstart
+             then begin
+               let o_lo =
+                 out_start + max 0 (b.bstart - full_start)
+               in
+               let o_hi =
+                 out_start
+                 + min len (b.bstop - full_start)
+               in
+               if o_lo < !lo then lo := o_lo;
+               if o_hi > !hi then hi := o_hi
+             end)
+          segments;
+        if !hi > !lo then Some (!lo, !hi) else None
+  in
+  let user_spans =
+    List.filter_map
+      (fun b ->
+         match remap b with
+         | Some (lo, hi) -> Some (b, lo, hi)
+         | None -> None)
+      all_user_blocks
+  in
+  let user_blocks = List.map (fun (b, _, _) -> b) user_spans in
   let runtime_buf = Buffer.create (String.length text) in
   let pos = ref 0 in
   List.iter
-    (fun b ->
-       if b.bstart > !pos then
+    (fun (_, lo, hi) ->
+       if lo > !pos then
          Buffer.add_substring runtime_buf text !pos
-           (b.bstart - !pos);
-       pos := max !pos b.bstop)
-    user_blocks;
+           (lo - !pos);
+       pos := max !pos hi)
+    user_spans;
   if !pos < String.length text then
     Buffer.add_substring runtime_buf text !pos
       (String.length text - !pos);
@@ -66162,12 +66356,11 @@ let shadow126_partition ~funcs_cap ~bytes_cap
   in
   let funcs =
     List.map
-      (fun b ->
+      (fun (b, lo, hi) ->
          ( b.bnames,
            shadow126_externalize
-             (String.sub text b.bstart
-                (b.bstop - b.bstart)) ))
-      user_blocks
+             (String.sub text lo (hi - lo)) ))
+      user_spans
   in
   let shards = ref [] in
   let cur_names = ref [] in
@@ -66205,12 +66398,16 @@ let shadow126_partition ~funcs_cap ~bytes_cap
     s126_shards = List.rev !shards;
     s126_symbols =
       List.sort_uniq compare (user_names @ decl_names);
-    s126_user_funcs = List.length user_blocks }
+    s126_user_funcs = List.length user_blocks;
+    s126_dropped_funcs =
+      List.length all_user_blocks - List.length user_blocks }
 
 let shadow126_write ~dir ~funcs_cap ~bytes_cap
-    (text : string) (blocks : block_entry list) : unit =
+    ~(source : string) ~(blocks : block_entry list)
+    ~(map : (int * int * int) list option) : unit =
   let r =
-    shadow126_partition ~funcs_cap ~bytes_cap text blocks
+    shadow126_partition ~funcs_cap ~bytes_cap ~source
+      ~blocks ~map
   in
   (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
   let write name content =
@@ -66240,8 +66437,9 @@ let shadow126_write ~dir ~funcs_cap ~bytes_cap
   in
   write "sa_tu_manifest.json"
     (Printf.sprintf
-       "{\"segment\":126,\"relay\":102980,\"user_funcs\":%d,\"funcs_cap\":%d,\"bytes_cap\":%d,\"runtime_bytes\":%d,\"header_bytes\":%d,\"shards\":[%s],\"symbols\":[%s]}\n"
-       r.s126_user_funcs funcs_cap bytes_cap
+       "{\"segment\":126,\"relay\":102980,\"user_funcs\":%d,\"dropped_funcs\":%d,\"funcs_cap\":%d,\"bytes_cap\":%d,\"runtime_bytes\":%d,\"header_bytes\":%d,\"shards\":[%s],\"symbols\":[%s]}\n"
+       r.s126_user_funcs r.s126_dropped_funcs funcs_cap
+       bytes_cap
        (String.length r.s126_runtime)
        (String.length r.s126_header) shard_json
        symbols_json)
@@ -66400,10 +66598,15 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
               | _ -> default)
          | None -> default
        in
+       let (source, map) =
+         match map_fine with
+         | Some (map, _) when shrink -> (text, Some map)
+         | _ -> (full_text, None)
+       in
        shadow126_write ~dir
          ~funcs_cap:(cap "SA_EMIT_C_TU126_FUNCS" 64)
          ~bytes_cap:(cap "SA_EMIT_C_TU126_BYTES" 262144)
-         full_text blocks
+         ~source ~blocks ~map
    | _ -> ());
   result
 
