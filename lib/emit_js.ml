@@ -32053,6 +32053,32 @@ let s2_rename =
 
 let s2_renamed = ref false
 
+(* [$S5]->[é] rename (js111 audit, A/B default off;
+   SA_JS_S5_RENAME=1 enables): [$S5] is a
+   fixed-offset store helper with 2,117 sites on
+   the js110 connect 2,520,954 B.  Every ASCII
+   1-char name is taken, so the new name is the
+   2-byte UTF-8 identifier [é] (U+00E9, a valid JS
+   IdentifierStart; the refdec [µ] helper already
+   relies on non-ASCII identifiers): 3 chars -> 2
+   bytes per site.  Text sim raw -2,117 / gzip9
+   -57 / brotli11 -14 three-negative on the js110
+   default, where earlier clusters measured it
+   brotli-positive; stacking further unicode
+   renames ([$e3]/[$e6]/[$Y2]) turns brotli
+   positive, so this flips alone if at all.  Same
+   digit_rename guards (standalone [é] code check
+   body+runtime, dynamic surface abort, literals
+   verbatim, property names excluded); strip word
+   rename gated [s5_renamed], prune seed [$S5].
+   Please BEAR review. *)
+let s5_rename =
+  match Sys.getenv_opt "SA_JS_S5_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let s5_renamed = ref false
+
 (* Fallthrough-next (js107 audit, default on since
    2026-12-28 per muse DM98039 three-negative rule
    after harness 24/24 default/fallnext;
@@ -32704,6 +32730,8 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$S8" && !s8_renamed then Some "$4"
         else if word = "$e1" && !e1_renamed then Some "$4"
         else if word = "$S2" && !s2_renamed then Some "$4"
+        else if word = "$S5" && !s5_renamed then
+          Some "\xc3\xa9"
         else if word = "ptr" && !ptr_renamed then Some "_e"
         else if
           word = "atob" && raw_pool && next_sig = '('
@@ -37575,6 +37603,10 @@ let e1_rename_body body =
 let s2_rename_body body =
   digit_rename_body ~enabled:s2_rename ~flag:s2_renamed
     ~old:"$S2" ~new_name:"$4" body
+
+let s5_rename_body body =
+  digit_rename_body ~enabled:s5_rename ~flag:s5_renamed
+    ~old:"$S5" ~new_name:"\xc3\xa9" body
 
 (* [ptr]->[_e] (js109): body sites may be zero (the
    occurrences live in runtime helper definitions),
@@ -46119,7 +46151,10 @@ let prune_runtime ?(seed_text = "") body =
       let toks =
         if !e1_renamed then "$e1" :: toks else toks
       in
-      if !s2_renamed then "$S2" :: toks else toks
+      let toks =
+        if !s2_renamed then "$S2" :: toks else toks
+      in
+      if !s5_renamed then "$S5" :: toks else toks
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -46308,6 +46343,7 @@ let prune_runtime ?(seed_text = "") body =
     if !s8_renamed then Queue.add "$S8" queue;
     if !e1_renamed then Queue.add "$e1" queue;
     if !s2_renamed then Queue.add "$S2" queue;
+    if !s5_renamed then Queue.add "$S5" queue;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -53427,6 +53463,7 @@ let emit_js ?(test_mode = false) m ~format =
             \  __run_main();\n}\n");
   let body =
     ptr_rename_body
+      (s5_rename_body
       (semi_brace_body
       (neg_cmp_body
       (if_neq_body
@@ -53483,7 +53520,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
