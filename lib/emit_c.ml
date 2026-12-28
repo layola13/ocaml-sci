@@ -8993,7 +8993,7 @@ let emit_c_full_blocks_pieces (m : module_)
      Separate from the earlier batch flags so
      the segment116-122 batches stay cut
      during shadow *)
-  let extern_core_ecdsa_x509_ed25519_time_cut = false in
+  let extern_core_ecdsa_x509_ed25519_time_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
