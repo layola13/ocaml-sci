@@ -32298,6 +32298,32 @@ let copy_const_inline =
   | Some "0" -> false
   | _ -> true
 
+(* Assign-cond paren drop (js118 audit, A/B default
+   off; SA_JS_ASSIGN_COND_PAREN=1 enables):
+   [if(!((x=f(args))))]->[if(!(x=f(args)))] (30
+   sites, the js117 bang-assign candidate) and
+   [if((x=f(args)))]->[if(x=f(args))] (131 sites)
+   on the js117 connect 2,490,696 B; lhs/callee
+   plain idents, args ident/comma only, no nested
+   paren.  Dropping one redundant paren pair around
+   an assignment in condition position is identical
+   in evaluation order, effects and truthiness
+   ([!] still binds the assigned value in the bang
+   form; a bare assignment is a valid condition).
+   Text sim on the final default text: bang alone
+   raw -60 / gzip9 -43 / brotli11 -34, bang+cond
+   -322 / -97 / -672 three-negative.  The sibling
+   [if(!(x))]->[if(!x)] (7 sites) is excluded: its
+   stacked marginal collapses brotli to -9.
+   Strings/comments verbatim, dynamic surface/
+   template/regex shape aborts, <30 sites
+   unchanged.  Outermost pass (sim measured on the
+   final default text).  Please BEAR review. *)
+let assign_cond_paren =
+  match Sys.getenv_opt "SA_JS_ASSIGN_COND_PAREN" with
+  | Some "1" -> true
+  | _ -> false
+
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
   | Some "0" -> false
@@ -39905,6 +39931,216 @@ let copy_const_inline_body body =
       in
       let text, total, abort = iterate body 0 0 in
       if abort || total < 30 then body else text
+    end
+  end
+
+(* Assign-cond paren drop (js118 audit; switch
+   above): see switch comment for the argument.
+   Please BEAR review. *)
+let assign_cond_paren_body body =
+  if not assign_cond_paren then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let keywords =
+        [ "return"; "if"; "else"; "while"; "for"; "do";
+          "switch"; "case"; "default"; "break"; "continue";
+          "let"; "const"; "var"; "function"; "new"; "typeof";
+          "void"; "delete"; "in"; "of"; "instanceof"; "throw";
+          "try"; "catch"; "finally"; "class"; "this" ]
+      in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      (* Scan [IDENT=IDENT(args)] starting at [pos];
+         return end index just past the call [)] or
+         [-1].  Args ident/comma only, no nested
+         paren, no leading/trailing comma. *)
+      let scan_assign_call pos =
+        let j = ref pos in
+        let scan_ident () =
+          if
+            !j < n && is_ident body.[!j]
+            && not (is_digit body.[!j])
+          then begin
+            let start = !j in
+            while !j < n && is_ident body.[!j] do
+              incr j
+            done;
+            Some (String.sub body start (!j - start))
+          end
+          else None
+        in
+        match scan_ident () with
+        | None -> -1
+        | Some lhs ->
+            if List.mem lhs keywords then -1
+            else if
+              !j + 1 >= n || body.[!j] <> '='
+              || body.[!j + 1] = '=' || body.[!j + 1] = '>'
+            then -1
+            else begin
+              incr j;
+              match scan_ident () with
+              | None -> -1
+              | Some callee ->
+                  if List.mem callee keywords then -1
+                  else if !j >= n || body.[!j] <> '(' then -1
+                  else begin
+                    incr j;
+                    let astart = !j in
+                    while
+                      !j < n
+                      && (is_ident body.[!j] || body.[!j] = ',')
+                    do
+                      incr j
+                    done;
+                    if
+                      !j < n && body.[!j] = ')'
+                      && (!j = astart
+                          || (body.[astart] <> ','
+                              && body.[!j - 1] <> ','))
+                    then !j + 1
+                    else -1
+                  end
+            end
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then i := n + 1
+          done;
+          if not !closed then abort := true
+          else begin
+            Buffer.add_substring out body start
+              (!i - start);
+            prev_sig := '"'
+          end
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/'
+              then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := '/'
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "if(!(("
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          (* [if(!((x=f(args))))] -> [if(!(x=f(args)))] *)
+          let e = scan_assign_call (!i + 6) in
+          if e > 0 && starts_with_at e ")))"
+          then begin
+            Buffer.add_string out "if(!(";
+            Buffer.add_substring out body (!i + 6)
+              (e - (!i + 6));
+            Buffer.add_string out "))";
+            i := e + 3;
+            prev_sig := ')';
+            incr sites
+          end
+          else begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else if
+          starts_with_at !i "if(("
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          (* [if((x=f(args)))] -> [if(x=f(args))] *)
+          let e = scan_assign_call (!i + 4) in
+          if e > 0 && starts_with_at e "))"
+          then begin
+            Buffer.add_string out "if(";
+            Buffer.add_substring out body (!i + 4)
+              (e - (!i + 4));
+            Buffer.add_char out ')';
+            i := e + 2;
+            prev_sig := ')';
+            incr sites
+          end
+          else begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else Buffer.contents out
     end
   end
 
@@ -54783,7 +55019,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    copy_const_inline_body
+    assign_cond_paren_body
+    (copy_const_inline_body
     (bang_call_body
       (dunder_prefix_body
       (if_brace3_body
@@ -54847,7 +55084,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
