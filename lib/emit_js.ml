@@ -32081,8 +32081,10 @@ let s5_rename =
 
 let s5_renamed = ref false
 
-(* Helper rename round 3 (js123 audit, A/B default
-   off; SA_JS_HELPER_RENAME3=1 enables): eleven
+(* Helper rename round 3 (js123 audit, default on
+   since 2026-12-29 per muse DM98039 three-negative
+   rule after harness 24/24 hr3;
+   SA_JS_HELPER_RENAME3=0 disables): eleven
    body-defined const-helper names [$Y2/$R4/$l7/
    $n4/$g2/$f4/$g4/$f6/$g5/$g6/$p1] (1,511 sites
    on the js122 connect 2,476,468 B) rename to
@@ -32104,8 +32106,8 @@ let s5_renamed = ref false
    <30 sites unchanged).  Please BEAR review. *)
 let helper_rename3 =
   match Sys.getenv_opt "SA_JS_HELPER_RENAME3" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let helper_rename3_flag = ref false
 
