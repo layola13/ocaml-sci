@@ -2835,7 +2835,7 @@ let items_of m =
    analogue); main tid is 1, not the pid; chan capacity is
    recorded, not enforced (interp queue is unbounded). *)
 let thread_runtime_src =
-  let zeros = String.concat "" (List.init 96 (fun _ -> "\\x00")) in
+  let zeros = String.concat "" (List.init 192 (fun _ -> "\\x00")) in
   "@const SA_WASM_THR_STATE = hex:" ^ zeros ^ "\n"
   ^ "@const SA_WASM_CHAN_CLOSED_MSG = utf8:\"sa_task: send on closed channel\"\n"
   ^ {|
@@ -3785,48 +3785,129 @@ L_ENTRY:
 L_ENTRY:
     memcpy dst, src, n
     return dst
+@sa_wasm_mem_class(size: u64) -> i64:
+L_ENTRY:
+    c0 = ult size, 17
+    br c0 -> L_R0, L_C1
+L_R0:
+    return 0
+L_C1:
+    c1 = ult size, 33
+    br c1 -> L_R1, L_C2
+L_R1:
+    return 1
+L_C2:
+    c2 = ult size, 65
+    br c2 -> L_R2, L_C3
+L_R2:
+    return 2
+L_C3:
+    c3 = ult size, 129
+    br c3 -> L_R3, L_C4
+L_R3:
+    return 3
+L_C4:
+    c4 = ult size, 257
+    br c4 -> L_R4, L_C5
+L_R4:
+    return 4
+L_C5:
+    c5 = ult size, 513
+    br c5 -> L_R5, L_C6
+L_R5:
+    return 5
+L_C6:
+    c6 = ult size, 1025
+    br c6 -> L_R6, L_C7
+L_R6:
+    return 6
+L_C7:
+    c7 = ult size, 2049
+    br c7 -> L_R7, L_C8
+L_R7:
+    return 7
+L_C8:
+    c8 = ult size, 4097
+    br c8 -> L_R8, L_C9
+L_R8:
+    return 8
+L_C9:
+    c9 = ult size, 8193
+    br c9 -> L_R9, L_C10
+L_R9:
+    return 9
+L_C10:
+    c10 = ult size, 16385
+    br c10 -> L_R10, L_C11
+L_R10:
+    return 10
+L_C11:
+    c11 = ult size, 32769
+    br c11 -> L_R11, L_C12
+L_R11:
+    return 11
+L_C12:
+    c12 = ult size, 65537
+    br c12 -> L_R12, L_R13
+L_R12:
+    return 12
+L_R13:
+    return 13
+@sa_wasm_mem_push(p: ptr, size: u64) -> void:
+L_ENTRY:
+    idx = call @sa_wasm_mem_class(size)
+    st = &SA_WASM_THR_STATE
+    off = mul idx, 8
+    slot0 = add st, 80
+    slot = ptr_add slot0, off
+    head = load slot+0 as i64
+    store p+0, head as i64
+    store p+8, size as i64
+    store slot+0, p as i64
+    hdr = sub p, 8
+    one = add 0, 1
+    sign = shl one, 63
+    marked = or size, sign
+    store hdr+0, marked as i64
+    return
 @sa_wasm_mem_give(p: ptr) -> void:
 L_ENTRY:
     br_null p -> L_RET, L_HDR
 L_HDR:
     hdr = sub p, 8
     size = load hdr+0 as u64
+    dup = slt size, 0
+    br dup -> L_RET, L_SMALL
+L_SMALL:
     small = ult size, 16
-    br small -> L_RET, L_SCAN0
-L_SCAN0:
-    st = &SA_WASM_THR_STATE
-    node = load st+80 as i64
-    jmp L_LOOP
-L_LOOP:
-    br_null node -> L_PUSH, L_CHK
-L_CHK:
-    dup = eq node, p
-    br dup -> L_RET, L_NEXT
-L_NEXT:
-    node = load node+0 as i64
-    jmp L_LOOP
+    br small -> L_RET, L_PUSH
 L_PUSH:
-    head = load st+80 as i64
-    store p+0, head as i64
-    store p+8, size as i64
-    store st+80, p as i64
+    call @sa_wasm_mem_push(p, size)
     return
 L_RET:
     return
 @sa_wasm_mem_take(size: u64) -> ptr:
 L_ENTRY:
     tiny = ult size, 16
-    br tiny -> L_MIN, L_SCAN0
+    br tiny -> L_MIN, L_IDX
 L_MIN:
     size = add 0, 16
-    jmp L_SCAN0
-L_SCAN0:
+    jmp L_IDX
+L_IDX:
+    idx = call @sa_wasm_mem_class(size)
     st = &SA_WASM_THR_STATE
-    prev = add st, 80
+    jmp L_BUCKET
+L_BUCKET:
+    over = sgt idx, 13
+    br over -> L_NONE, L_SLOT
+L_SLOT:
+    off = mul idx, 8
+    slot0 = add st, 80
+    prev = ptr_add slot0, off
     node = load prev+0 as i64
     jmp L_LOOP
 L_LOOP:
-    br_null node -> L_NONE, L_CHK
+    br_null node -> L_NEXTB, L_CHK
 L_CHK:
     cap = load node+8 as i64
     fits = uge cap, size
@@ -3835,6 +3916,9 @@ L_NEXT:
     prev = add node, 0
     node = load node+0 as i64
     jmp L_LOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BUCKET
 L_TAKE:
     nxt = load node+0 as i64
     store prev+0, nxt as i64
@@ -3848,14 +3932,13 @@ L_SPLIT:
     robj = add rbase, 8
     rcap = sub rem, 8
     store rbase+0, rcap as i64
-    head = load st+80 as i64
-    store robj+0, head as i64
-    store robj+8, rcap as i64
-    store st+80, robj as i64
+    call @sa_wasm_mem_push(robj, rcap)
     hdr = sub node, 8
     store hdr+0, used as i64
     return node
 L_WHOLE:
+    hdr2 = sub node, 8
+    store hdr2+0, cap as i64
     return node
 L_NONE:
     return 0
@@ -5834,7 +5917,7 @@ let inject_thread_runtime (m : module_) : module_ =
         | _ -> None) called
   in
   (* alloc/release reuse needs the mem helpers even when no
-     runtime extern is called; then only the three mem
+     runtime extern is called; then only the mem
      helpers + state const are injected, not the whole
      thread runtime. *)
   let user_rewritten =

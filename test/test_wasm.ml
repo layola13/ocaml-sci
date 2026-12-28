@@ -297,7 +297,7 @@ let () =
      ^ "const r=e.f();const after=e.memory.buffer.byteLength;"
      ^ "const view=new DataView(e.memory.buffer);"
      ^ "console.log(before+','+after+','+r.toString()+','"
-     ^ "+view.getBigInt64(1128,true).toString())")
+     ^ "+view.getBigInt64(1224,true).toString())")
     "65536,262144,77,77";
   check_run "bigint untag large"
     ("@f(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n"
@@ -427,8 +427,8 @@ let () =
      ^ "    a = load p+0 as u8\n    b = load p+4 as u8\n"
      ^ "    q = alloc 8\n    d = sub q, p\n"
      ^ "    s = add a, b\n    t = add s, d\n    return t\n")
-    (* heap after MSG + 96B mem-helper state const *)
-    "console.log(e.f().toString())" "327";
+    (* heap after MSG + 192B mem-helper state const (size-class buckets) *)
+    "console.log(e.f().toString())" "423";
   check_run "large static const heap disjoint"
     (let big = String.make 5000 'A' in
      "@const BIG = utf8:\"" ^ big ^ "\"\n"
@@ -8434,6 +8434,59 @@ L_ENTRY:
     total = add oks, okd
     total = add total, okc
     ok = eq total, 3
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  (* runtime-mem slim 3: free-list size classes.  A small
+     request must take the exact-class bucket, not split a
+     large block that happens to head the list; the large
+     block then still serves a large request without
+     growing byteLength.  Double-free stays rejected in
+     the small buckets too. *)
+  check_glue "mem sizeclass exact bucket preserves large"
+    {|
+@main() -> i32:
+L_ENTRY:
+    big = alloc 1048576
+    store big+0, 7 as u64
+    small = alloc 4096
+    store small+0, 9 as u64
+    !small
+    !big
+    a = alloc 4096
+    samea = eq a, small
+    b = alloc 1048576
+    sameb = eq b, big
+    total = add samea, sameb
+    ok = eq total, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 1.0625";
+  check_glue "mem sizeclass doublefree small rejected"
+    {|
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 11 as u64
+    call @sa_mem_free(p)
+    call @sa_mem_free(p)
+    a = alloc 4096
+    samea = eq a, p
+    b = alloc 4096
+    diff = ne a, b
+    total = add samea, diff
+    ok = eq total, 2
     br ok -> L_YES, L_NO
 L_YES:
     return 42

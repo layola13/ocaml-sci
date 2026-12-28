@@ -1504,3 +1504,18 @@ stack alloc 仍 bump（stack-exit restore 回绕），arena alloc
 （allocBytes/makeClosure/descriptor）不取 free list；
 arenaRestore 回绕后 free-list 节点可能被 glue bump 覆盖
 重用（既有 arena 债）；mmap 新鲜区 memset 的 RSS 池子不变。
+
+运行内存第三压（2026-12-28，free list size class 分级）：
+单链 first-fit 改 14 桶（16B–64KiB 幂二分级 + >64KiB
+大块独立桶，桶头在状态 const 偏移 80 起，状态 96→192B）。
+take 从请求尺寸所属桶起向上找首个合身块（桶内 first-fit，
+split 余块按自身尺寸入对应桶），小请求不再切碎链头大块、
+大请求不再扫小块长链；split/coalesce 语义不变（本池
+仍无 coalesce，munmap 池独立不变）。double-free 拒绝改
+header 高位标记 O(1)（入列置位、take 清位），不再全链
+扫描，拒绝语义不变。合成同口径：5000 个 4096B 块入列后
+2000 次 1MiB alloc/free，Node 墙钟 2032.7→240.4ms，
+byteLength 20.625MiB 不变；64×1MiB churn 2.0625MiB、
+小对象 churn 0.0625MiB 均不回退。残余：桶内仍
+first-fit（同级碎片不合并）；glue bump 不取 free list；
+arenaRestore 陈旧节点债不变。
