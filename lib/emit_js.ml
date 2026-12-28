@@ -32139,8 +32139,10 @@ let helper_rename4 =
 
 let helper_rename4_flag = ref false
 
-(* Helper rename round 5 (js125 audit, A/B default
-   off; SA_JS_HELPER_RENAME5=1 enables): one more
+(* Helper rename round 5 (js125 audit, default on
+   since 2026-12-29 per muse DM98039 three-negative
+   rule after harness 24/24 hr5;
+   SA_JS_HELPER_RENAME5=0 disables): one more
    body-defined const-helper name [$n5] (145 sites
    on the js124 connect 2,468,850 B) renames to
    free 2-char [_o].  Name choice is
@@ -32164,8 +32166,8 @@ let helper_rename4_flag = ref false
    unchanged).  Please BEAR review. *)
 let helper_rename5 =
   match Sys.getenv_opt "SA_JS_HELPER_RENAME5" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let helper_rename5_flag = ref false
 
