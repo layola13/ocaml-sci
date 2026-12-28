@@ -32078,17 +32078,19 @@ let fallnext =
   | _ -> true
 
 (* Negated-equality + semi-brace (js108 audit,
-   A/B default off; =1 enables each): see
+   default on since 2026-12-28 per muse DM98039
+   three-negative rule after harness 24/24
+   default/combo; =0 disables each): see
    [neg_eq_body] / [semi_brace_body] below. *)
 let neg_eq =
   match Sys.getenv_opt "SA_JS_NEG_EQ" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
@@ -38608,8 +38610,8 @@ let fallnext_body body =
     end
   end
 
-(* Negated-equality (js108 audit, A/B default off;
-   SA_JS_NEG_EQ=1 enables): [if(!(A!=B))] ->
+(* Negated-equality (js108 audit, default on;
+   SA_JS_NEG_EQ=0 disables): [if(!(A!=B))] ->
    [if(A==B)] and [if(!(A==B))] -> [if(A!=B)],
    890 sites on the js107 connect 2,535,553 B
    (mostly fallnext negation output).  Equality
@@ -38790,8 +38792,8 @@ let neg_eq_body body =
     end
   end
 
-(* Semi-brace (js108 audit, A/B default off;
-   SA_JS_SEMI_BRACE2=1 enables): [;}] -> [}],
+(* Semi-brace (js108 audit, default on;
+   SA_JS_SEMI_BRACE2=0 disables): [;}] -> [}],
    6,773 sites on the js107 connect (fallnext
    wrapped REST blocks created most of them;
    earlier clusters measured the residual
