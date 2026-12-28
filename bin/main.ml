@@ -255,10 +255,19 @@ let do_build_c opts flags pos =
      shadow over a separate-units chunk directory;
      default behaviour unchanged, cap not raised.
      Segment131: SA_EMIT_C_STREAM131=1 selects the
-     runtime-unique-emission shadow instead. *)
-  let stream131 = Sys.getenv_opt "SA_EMIT_C_STREAM131" = Some "1" in
-  if stream131
-     || Sys.getenv_opt "SA_EMIT_C_STREAM130" = Some "1"
+     runtime-unique-emission shadow instead.
+     Segment132 (relay 103895): env parsing is the
+     Emit_c.stream_env_mode contract (unset/0 off,
+     1 on, anything else loud exit 2; stream131
+     wins when both are on). *)
+  let stream_mode =
+    try Emit_c.stream_env_mode ()
+    with Emit_c.Emit_error msg ->
+      Printf.eprintf "error: build-c: %s\n%!" msg;
+      exit 2
+  in
+  let stream131 = stream_mode = Emit_c.Stream131 in
+  if stream_mode <> Emit_c.Stream_off
   then begin
     let label = if stream131 then "stream131" else "stream130" in
     let out =

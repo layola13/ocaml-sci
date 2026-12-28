@@ -67461,6 +67461,54 @@ let emit_c (m : module_) : string =
   emit_c_opt ~shrink:(shrink_default_on ())
     ~constpool:(constpool_default_on ()) m
 
+(* Segment132 (relay 103895): env gate contract for
+   the streaming shadows, single source of truth.
+   SA_EMIT_C_STREAM130 / SA_EMIT_C_STREAM131 each
+   accept exactly: unset or "0" = off, "1" = on.
+   Any other value (empty, "true", "01", " 1", ...)
+   is rejected loudly with [Emit_error] naming the
+   variable and the legal set, instead of the old
+   silent fall-through to the default path (a shadow
+   validation run must never silently measure the
+   default).  Both variables are validated before
+   dispatch, so an illegal value is rejected even
+   when the other gate is on; when both are on,
+   stream131 wins (the segment130/131 precedence,
+   now contractual).  Unset/"0"/"1" behaviour is
+   byte-identical to before; streaming stays
+   shadow, the default does not switch. *)
+type stream_env_mode =
+  | Stream_off
+  | Stream130
+  | Stream131
+
+let stream_env_mode_of ~stream130 ~stream131
+    : stream_env_mode =
+  let parse name = function
+    | None | Some "0" -> false
+    | Some "1" -> true
+    | Some v ->
+        let shown =
+          if String.length v > 64
+          then String.sub v 0 64 ^ "..."
+          else v
+        in
+        emit_error
+          (Printf.sprintf
+             "%s='%s' is not a legal value (unset, 0 or 1)"
+             name shown)
+  in
+  let on130 = parse "SA_EMIT_C_STREAM130" stream130 in
+  let on131 = parse "SA_EMIT_C_STREAM131" stream131 in
+  if on131 then Stream131
+  else if on130 then Stream130
+  else Stream_off
+
+let stream_env_mode () : stream_env_mode =
+  stream_env_mode_of
+    ~stream130:(Sys.getenv_opt "SA_EMIT_C_STREAM130")
+    ~stream131:(Sys.getenv_opt "SA_EMIT_C_STREAM131")
+
 (* Segment130 (relay 103535): streaming read-in over a
    separate-units chunk directory, shadow only.  The
    64MiB source cap is NOT raised: it applies per chunk
@@ -67476,7 +67524,8 @@ let emit_c (m : module_) : string =
    runtime* first.  Returns the manifest JSON text
    (also written as stream130_manifest.json in
    [out_dir]).  Interface surface pending ruling:
-   env gate SA_EMIT_C_STREAM130 in bin, this entry
+   env gate SA_EMIT_C_STREAM130 (segment132
+   contract: [stream_env_mode] above), this entry
    point, the manifest fields, chunk ordering, and
    the per-chunk runtime/helper static surface
    (repeated per chunk in shadow; a default cut must
@@ -67662,7 +67711,8 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
 
 (* Segment131 (relay 103535): streaming runtime
    unique emission + inits/segments link order,
-   shadow only, env gate SA_EMIT_C_STREAM131 in bin.
+   shadow only, env gate SA_EMIT_C_STREAM131
+   (segment132 contract: [stream_env_mode] above).
    Segment130 emitted the full runtime/helper static
    surface in every chunk TU (static singleton split:
    registry/glock/shadow/TLS state per TU).  Here each

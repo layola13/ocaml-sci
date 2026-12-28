@@ -234199,6 +234199,59 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
      in
      Util.contains manifest "\"segment\":130"
      && Util.contains manifest "\"chunks\":1");
+  (* stream132 (103895): env131 contract.  Unset/"0"
+     off, "1" on, anything else loud Emit_error;
+     both validated before dispatch, stream131 wins
+     when both are on.  Pure parser, real env
+     untouched. *)
+  check "stream132 env131_default_off"
+    (Emit_c.stream_env_mode_of ~stream130:None
+       ~stream131:None = Emit_c.Stream_off
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:(Some "0") = Emit_c.Stream_off
+     && Emit_c.stream_env_mode_of
+          ~stream130:(Some "0") ~stream131:(Some "0")
+        = Emit_c.Stream_off);
+  check "stream132 env131_activates_and_precedence"
+    (Emit_c.stream_env_mode_of ~stream130:None
+       ~stream131:(Some "1") = Emit_c.Stream131
+     && Emit_c.stream_env_mode_of
+          ~stream130:(Some "1") ~stream131:(Some "1")
+        = Emit_c.Stream131
+     && Emit_c.stream_env_mode_of
+          ~stream130:(Some "1") ~stream131:(Some "0")
+        = Emit_c.Stream130
+     && Emit_c.stream_env_mode_of
+          ~stream130:(Some "0") ~stream131:(Some "1")
+        = Emit_c.Stream131
+     && Emit_c.stream_env_mode_of
+          ~stream130:(Some "1") ~stream131:None
+        = Emit_c.Stream130);
+  check "stream132 env131_illegal_loud"
+    (let loud130 v =
+       try
+         ignore
+           (Emit_c.stream_env_mode_of
+              ~stream130:(Some v)
+              ~stream131:(Some "1"));
+         false
+       with Emit_c.Emit_error msg ->
+         Util.contains msg "SA_EMIT_C_STREAM130"
+     in
+     let loud131 v =
+       try
+         ignore
+           (Emit_c.stream_env_mode_of ~stream130:None
+              ~stream131:(Some v));
+         false
+       with Emit_c.Emit_error msg ->
+         Util.contains msg "SA_EMIT_C_STREAM131"
+         && Util.contains msg "unset, 0 or 1"
+     in
+     List.for_all loud131
+       [ ""; "true"; "yes"; "on"; "01"; "2"; "-1";
+         " 1"; "1 " ]
+     && loud130 "garbage" && loud130 "");
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
