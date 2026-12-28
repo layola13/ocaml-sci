@@ -8966,6 +8966,12 @@ let emit_c_full_blocks_pieces (m : module_)
      Separate from the earlier batch flags so the
      segment116-118 batches stay cut during shadow *)
   let extern_core_http_server_cut = true in
+  (* segment120 (102190): extern core-link fifth
+     batch (sa_net + sa_thr arms) cut flag; shadow
+     first, cut after the dual comes back all-zero.
+     Separate from the earlier batch flags so the
+     segment116-119 batches stay cut during shadow *)
+  let extern_core_net_thr_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13059,7 +13065,13 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      contiguous block (54 arms: new/start/accept/
      req/resp/hist/free/serve/websocket,
      single-helper value, no prelude, no status
-     arm).  The reference row is declared
+     arm).  segment120 (102190): fifth batch --
+     the sa_net arms (63: parse/format/tcp/udp/
+     unix/addr, incl. the zero-helper flush arm
+     and eleven status-prelude arms) plus the
+     sa_thr arms (6: tls/mutex/cond, single-helper
+     value), scattered in emit_core and recorded
+     arm by arm.  The reference row is declared
      per arm from the same conditions that emit
      the body (never scanned from the emitted
      text): the SA_CORE_LINK macro and the defined
@@ -13070,10 +13082,11 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      sa_fs_read_buffer_len/free), [sa_fallible]
      exactly when the return is fallible (header
      and return) or the arm is a status arm, and
-     [sa_fr] exactly for the four fs metadata/
-     read_dir status arms whose prelude declares
-     [struct sa_fallible sa_fr] (the status list
-     in emit_core); [slot_type] and the return
+     [sa_fr] exactly for the status arms whose
+     prelude declares [struct sa_fallible sa_fr]
+     (the four fs metadata/read_dir arms and the
+     eleven sa_net arms; the status-return list
+     in emit_core names the same eleven); [slot_type] and the return
      casts carry no sa_*/SA_* name.  [None]
      outside the batches or below the arm's arity
      guard (emit_core declines there and the
@@ -13085,7 +13098,9 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      entries (40 names, refs 316, bytes 11345,
      fallible 0, sa_fr 0) and all 36 segment119
      corpus entries (36 names, refs 215, bytes
-     7818, fallible 0, sa_fr 0).  Returns the row
+     7818, fallible 0, sa_fr 0) and all 46 segment120
+     corpus entries (34 names, refs 238, bytes
+     8209, fallible 0, sa_fr 0).  Returns the row
      with the batch's
      cut flag.  Later batches extend this table
      arm by arm on the same channel. *)
@@ -13509,6 +13524,147 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_hs_ws_free" ], false, extern_core_http_server_cut)
       | "sa_http_server_websocket_free_v2" when n >= 1 ->
           Some ([ "sa_cx_hs_ws_free" ], false, extern_core_http_server_cut)
+      (* segment120 (102190): sa_net + sa_thr arms,
+         69 arms (net 63 incl. flush zero-helper and
+         eleven status arms, thr 6) *)
+      | "sa_thr_tls_get" when n >= 0 ->
+          Some ([ "sa_cx_thr_tls_get" ], false, extern_core_net_thr_cut)
+      | "sa_thr_tls_set" when n >= 1 ->
+          Some ([ "sa_cx_thr_tls_set" ], false, extern_core_net_thr_cut)
+      | "sa_thr_mutex_lock" when n >= 1 ->
+          Some ([ "sa_cx_thr_mutex_lock" ], false, extern_core_net_thr_cut)
+      | "sa_thr_mutex_unlock" when n >= 1 ->
+          Some ([ "sa_cx_thr_mutex_unlock" ], false, extern_core_net_thr_cut)
+      | "sa_thr_cond_wait" when n >= 3 ->
+          Some ([ "sa_cx_thr_cond_wait" ], false, extern_core_net_thr_cut)
+      | "sa_thr_cond_broadcast" when n >= 1 ->
+          Some ([ "sa_cx_thr_cond_broadcast" ], false, extern_core_net_thr_cut)
+      | "sa_net_ipv4_parse_ascii" when n >= 3 ->
+          Some ([ "sa_cx_net_ipv4_parse" ], false, extern_core_net_thr_cut)
+      | "sa_net_ipv6_parse_ascii" when n >= 3 ->
+          Some ([ "sa_cx_net_ipv6_parse" ], false, extern_core_net_thr_cut)
+      | "sa_net_socket_addr_v4_parse_ascii" when n >= 3 ->
+          Some ([ "sa_cx_net_sock_v4_parse" ], false, extern_core_net_thr_cut)
+      | "sa_net_socket_addr_v6_parse_ascii" when n >= 3 ->
+          Some ([ "sa_cx_net_sock_v6_parse" ], false, extern_core_net_thr_cut)
+      | "sa_net_ipv4_format_ascii" when n >= 4 ->
+          Some ([ "sa_cx_net_ipv4_format" ], false, extern_core_net_thr_cut)
+      | "sa_net_ipv6_format_ascii" when n >= 4 ->
+          Some ([ "sa_cx_net_ipv6_format" ], false, extern_core_net_thr_cut)
+      | "sa_net_socket_addr_v4_format_ascii" when n >= 4 ->
+          Some ([ "sa_cx_net_sock_v4_format" ], false, extern_core_net_thr_cut)
+      | "sa_net_socket_addr_v6_format_ascii" when n >= 4 ->
+          Some ([ "sa_cx_net_sock_v6_format" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_nonblocking" when n >= 2 ->
+          Some ([ "sa_cx_net_set_nonblocking" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_read_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_write_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_nodelay" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_ttl" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_read_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_write_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_peer_addr" when n >= 1 ->
+          Some ([ "sa_cx_net_peer_addr_plain" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_peek" when n >= 3 ->
+          Some ([ "sa_cx_net_stream_peek" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_write" when n >= 3 ->
+          Some ([ "sa_cx_net_stream_write" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_shutdown" when n >= 2 ->
+          Some ([ "sa_cx_net_shutdown" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_flush" when n >= 0 ->
+          Some ([], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_listener_bind" when n >= 3 ->
+          Some ([ "sa_cx_net_bind_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_connect" when n >= 3 ->
+          Some ([ "sa_cx_net_connect_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_listener_accept" when n >= 1 ->
+          Some ([ "sa_cx_net_accept_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_listener_local_addr" when n >= 1 ->
+          Some ([ "sa_cx_net_local_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_read" when n >= 3 ->
+          Some ([ "sa_cx_net_read_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_write_all" when n >= 3 ->
+          Some ([ "sa_cx_net_write_all_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_read_exact" when n >= 3 ->
+          Some ([ "sa_cx_net_read_exact_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_close" when n >= 1 ->
+          Some ([ "sa_cx_net_close_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_listener_close" when n >= 1 ->
+          Some ([ "sa_cx_net_close_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_udp_set_nonblocking" when n >= 2 ->
+          Some ([ "sa_cx_net_set_nonblocking" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_join_multicast_v4" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_leave_multicast_v4" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_join_multicast_v6" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_leave_multicast_v6" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_bind" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_bind_plain" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_connect" when n >= 4 ->
+          Some ([ "sa_cx_net_udp_connect" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_local_addr" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_local_plain" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_send" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_send" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_recv" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_recv" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_peek" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_recv" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_send_to" when n >= 6 ->
+          Some ([ "sa_cx_net_udp_send_to" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_recv_from" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_recv_from" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_peek_from" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_recv_from" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_read_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_write_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_broadcast" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_ttl" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_multicast_loop_v4" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_multicast_ttl_v4" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_close" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_close" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_kind" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_kind" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_is_unnamed" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_is_unnamed" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_path_ptr" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_path_ptr" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_path_len" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_path_len" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_abstract_ptr" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_abstract_ptr" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_abstract_len" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_abstract_len" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_free" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_free" ], true, extern_core_net_thr_cut)
+      | "sa_net_addr_host" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_host" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_host_len" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_host_len" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_port" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_port" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_family" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_family" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_scope_id" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_scope_id" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_free" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_free" ], true, extern_core_net_thr_cut)
       | _ -> None
     in
     match arm with
