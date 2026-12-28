@@ -1202,6 +1202,16 @@ let do_build_ll opts pos =
   0
 
 let do_build_wasm opts pos =
+  (* Compile-memory profile (komodo stage1 peak ~3GB on the
+     5.45M-line frontend SA): the default GC space_overhead
+     (120) keeps the major heap ~2.2x live data.  30 cuts
+     peak RSS ~23% on a 1.32M-line synthetic (697->534MiB)
+     for a few % wall.  An explicit OCAMLRUNPARAM wins. *)
+  (match Sys.getenv_opt "OCAMLRUNPARAM" with
+   | Some _ -> ()
+   | None ->
+       let c = Gc.get () in
+       Gc.set { c with Gc.space_overhead = 30 });
   let path = file_arg pos "build-wasm" in
   let (m, _gas) = load_and_verify path in
   let out =

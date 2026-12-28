@@ -1438,3 +1438,16 @@ payload 为 `v1 adt8 arr16 clo16 mem16384 heap1024 kind<<56`，
 return_call 尾调用已评估暂不落地：Node v24/Chrome 159 支持，
 但引擎支持面不齐（Safari/Firefox 未验）且 MoonBit 亦以
 contification 替代，模块级校验失败风险大于收益。
+
+编译内存 profile（komodo stage1 定位，2026-12-28）：5.45M 行
+前端 SA 编译峰值约 3GB。合成 ococ 形程序（分支/调用/字符串
+const）三档实测峰值随行数线性：44 万行 stage1 275MiB、
+132 万行 696MiB，外推 5.45M 行约 3.0GB 与 komodo 实测吻合。
+峰值大头是 parse+verify 的活数据（check 单独 132 万行
+545MiB），stage/structured/coalesce/name-section 杠杆对峰值
+几乎无影响（只影响耗时与体积）。`build-wasm` 默认把 GC
+`space_overhead` 设为 30（默认 120）：132 万行峰值
+697→534MiB（-23%），墙钟个位数百分比代价；显式
+`OCAMLRUNPARAM` 优先、不覆盖。外推 ococ stage1 峰值约
+3.0→2.3GB。更深压峰值需动 parse/verify 表示（字符串驻留、
+指令记录瘦身）或流式分段，属后续小节。
