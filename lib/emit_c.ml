@@ -9042,7 +9042,7 @@ let emit_c_full_blocks_pieces (m : module_)
      dual comes back all-zero.  Separate from the
      earlier batch flags so the segment116-124
      batches stay cut during shadow *)
-  let extern_core_tls_client_shaped_cut = false in
+  let extern_core_tls_client_shaped_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
