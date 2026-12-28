@@ -696,6 +696,7 @@ type interp = {
   globals_u64 : (string, int64) Hashtbl.t;
   modstate : (int64, int64) Hashtbl.t;
   thr_tls : int64 ref;
+  thr_sigmask : int64 ref;
   thr_mutexes : ((int * int64), bool) Hashtbl.t;
   globals_bytes : (string, string) Hashtbl.t;
   idmaps : (int, (int64, string) Hashtbl.t) Hashtbl.t;
@@ -824,6 +825,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       globals_u64 = Hashtbl.create 8;
       modstate = Hashtbl.create 8;
       thr_tls = ref 0L;
+      thr_sigmask = ref 0L;
       thr_mutexes = Hashtbl.create 8;
       globals_bytes = Hashtbl.create 8;
       idmaps = Hashtbl.create 4;
@@ -16843,6 +16845,79 @@ and call_builtin it name args =
       end
   | "sa_last_errno" -> VInt (Int64.of_int (errno_get it))
   | "sa_signal_pending" -> VInt 0L
+  (* thr spawn trio (segment124 emit_c, segment125
+     relay 102960 interp names to ruili): mask bit
+     signo-1 (POSIX kernel sigset word), how 0/1/2
+     block/unblock/setmask, old written only when
+     non-null, failure -errno; create out null is
+     EINVAL -22 with no thread run, stack 0 is the
+     8MiB default in emit_c and unmodelled here (no
+     real stack; an oversize stack can fail in C
+     and does not here, registered); join out is
+     the entry return code, out null writes nothing.
+     Synchronous model like pthread_spawn: the entry
+     runs inside create, with a fresh TLS slot and
+     the creator's signal mask inherited, both
+     restored for the creator afterwards so per-
+     thread state does not leak; the result waits
+     in thread_results for join.  An invalid or
+     repeated join answers -3 (ESRCH, measured on
+     the C side; a garbage handle is UB there and
+     -3 here). *)
+  | "sa_sigprocmask" ->
+      let how = Int64.to_int (to_int64 (need 0)) in
+      let set = to_int64 (need 1) in
+      if how < 0 || how > 2 then VInt (-22L)
+      else begin
+        let old = !(it.thr_sigmask) in
+        let unblockable =
+          Int64.logor (Int64.shift_left 1L 8)
+            (Int64.shift_left 1L 18)
+        in
+        let cur =
+          match how with
+          | 0 -> Int64.logor old set
+          | 1 -> Int64.logand old (Int64.lognot set)
+          | _ -> set
+        in
+        it.thr_sigmask :=
+          Int64.logand cur (Int64.lognot unblockable);
+        (match decode_ptr it (need 2) with
+         | Some _ -> mem_store it (need 2) U64 (VInt old)
+         | None -> ());
+        VInt 0L
+      end
+  | "sa_thr_create" ->
+      (match need 0, decode_ptr it (need 3) with
+       | VFn entry, Some _ ->
+           let saved_tls = !(it.thr_tls) in
+           let saved_mask = !(it.thr_sigmask) in
+           it.thr_tls := 0L;
+           let result =
+             try to_int64 (call_by_name it entry [ need 1 ])
+             with e ->
+               it.thr_tls := saved_tls;
+               it.thr_sigmask := saved_mask;
+               raise e
+           in
+           it.thr_tls := saved_tls;
+           it.thr_sigmask := saved_mask;
+           let h = !(it.next_handle) in
+           incr it.next_handle;
+           Hashtbl.replace it.thread_results h result;
+           mem_store it (need 3) U64 (VInt (Int64.of_int h));
+           VInt 0L
+       | _ -> VInt (-22L))
+  | "sa_thr_join" ->
+      let h = Int64.to_int (to_int64 (need 0)) in
+      (match Hashtbl.find_opt it.thread_results h with
+       | None -> VInt (-3L)
+       | Some result ->
+           Hashtbl.remove it.thread_results h;
+           (match decode_ptr it (need 1) with
+            | Some _ -> mem_store it (need 1) U64 (VInt result)
+            | None -> ());
+           VInt 0L)
   | "sa_deno_btoa" ->
       let len = Int64.to_int (to_int64 (need 1)) in
       fmt_new it (base64_encode (bytes_of_ptr it (need 0) len))
