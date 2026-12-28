@@ -32205,8 +32205,10 @@ let ifbreak_some =
   | Some "0" -> false
   | _ -> true
 
-(* Mu-af merge (js127 audit, A/B default off;
-   SA_JS_MU_AF=1 enables): [if((x=<mu>(a))<=0)H();]
+(* Mu-af merge (js127 audit, default on since
+   2026-12-29 per muse DM98039 three-negative rule
+   after harness 24/24 muaf; SA_JS_MU_AF=0
+   disables): [if((x=<mu>(a))<=0)H();]
    with a single plain-ident zero-arg callee [H]
    (1,584 sites, H=af, on the js126 connect
    2,457,422 B) rewrites to [x=_v(a);] with
@@ -32235,8 +32237,8 @@ let ifbreak_some =
    review the [H] binding/shadowing argument. *)
 let mu_af =
   match Sys.getenv_opt "SA_JS_MU_AF" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Fallthrough-next (js107 audit, default on since
    2026-12-28 per muse DM98039 three-negative rule
