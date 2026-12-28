@@ -32146,6 +32146,35 @@ let neg_eq_assign =
   | Some "0" -> false
   | _ -> true
 
+(* If-brace drop (js113 audit, A/B default off;
+   SA_JS_IF_BRACE=1 enables): [if(C){S}case+N:]
+   -> [if(C)S;case+N:] where [S] is a single
+   statement of <=20 chars with no [;{}], quote,
+   backtick or [/], not led by a block/lexical
+   keyword (if/for/while/do/try/switch/with/
+   else/let/const/var/function/class), 3,015
+   sites on the js112 connect 2,517,346 B.
+   Text sim raw -3,015 / gzip9 -471 /
+   brotli11 -38 three-negative (len<=22 turns
+   brotli +414, threshold is measured, not
+   principled).  Dropping braces around one
+   statement before a [case] label preserves
+   control flow exactly: no [else] can follow
+   (case label does), [S] has no lexical
+   declaration, cond/[S] evaluation order and
+   effects unchanged.  Cond paren depth <=2
+   (deeper conds measured brotli-positive in
+   aggregate: 4,675 sites raw -4,675/gzip -560/
+   brotli +255).  Strings/comments
+   verbatim, dynamic surface/template/regex
+   shape aborts, <30 sites unchanged.
+   Outermost pass (sim measured on the final
+   default text).  Please BEAR review. *)
+let if_brace =
+  match Sys.getenv_opt "SA_JS_IF_BRACE" with
+  | Some "1" -> true
+  | _ -> false
+
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
   | Some "0" -> false
@@ -39124,6 +39153,203 @@ let neg_eq_assign_body body =
                   end
                 end
               end
+            end
+          end;
+          if not !matched then begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else Buffer.contents out
+    end
+  end
+
+(* See switch comment above (js113). *)
+let if_brace_body body =
+  if not if_brace then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      let kw_led pos =
+        List.exists
+          (fun kw ->
+            starts_with_at pos kw
+            && (pos + String.length kw >= n
+                || not (is_ident body.[pos + String.length kw])))
+          [ "if"; "for"; "while"; "do"; "try"; "switch";
+            "with"; "else"; "let"; "const"; "var";
+            "function"; "class" ]
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then i := n + 1
+          done;
+          if not !closed then abort := true
+          else begin
+            Buffer.add_substring out body start
+              (!i - start);
+            prev_sig := '"'
+          end
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/'
+              then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := '/'
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "if("
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          (* scan balanced cond, [{], inner, [}]case+N: *)
+          let j = ref (!i + 3) in
+          let depth = ref 1 in
+          let ok = ref true in
+          while !ok && !depth > 0 && !j < n do
+            let d = body.[!j] in
+            if d = '(' then begin
+              incr depth;
+              if !depth > 2 then ok := false;
+              incr j
+            end
+            else if d = ')' then begin
+              decr depth;
+              if !depth > 0 then incr j
+            end
+            else if
+              d = ';' || d = '{' || d = '}' || d = '"'
+              || d = '\'' || d = '`' || d = '/'
+              || starts_with_at !j "=>"
+            then ok := false
+            else incr j
+          done;
+          let matched = ref false in
+          if
+            !ok && !depth = 0 && !j + 1 < n
+            && body.[!j + 1] = '{'
+          then begin
+            let cond_end = !j in
+            let istart = ref (!j + 2) in
+            while
+              !istart < n
+              && (body.[!istart] = ' ' || body.[!istart] = '\n'
+                  || body.[!istart] = '\t')
+            do
+              incr istart
+            done;
+            let istart = !istart in
+            let k = ref istart in
+            let iok = ref true in
+            while !iok && !k < n && body.[!k] <> '}' do
+              let d = body.[!k] in
+              if
+                d = ';' || d = '{' || d = '"' || d = '\''
+                || d = '`' || d = '/'
+              then iok := false
+              else incr k
+            done;
+            let iend = ref !k in
+            while
+              !iend > istart
+              && (body.[!iend - 1] = ' '
+                  || body.[!iend - 1] = '\n'
+                  || body.[!iend - 1] = '\t')
+            do
+              decr iend
+            done;
+            if
+              !iok && !k < n
+              && !iend - istart >= 1 && !iend - istart <= 20
+              && not (kw_led istart)
+              && starts_with_at (!k + 1) "case+"
+              && !k + 6 < n && is_digit body.[!k + 6]
+            then begin
+              Buffer.add_substring out body !i
+                (cond_end - !i + 1);
+              Buffer.add_substring out body istart
+                (!iend - istart);
+              Buffer.add_char out ';';
+              i := !k + 1;
+              prev_sig := ';';
+              incr sites;
+              matched := true
             end
           end;
           if not !matched then begin
@@ -53668,7 +53894,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    neg_eq_assign_body
+    if_brace_body
+      (neg_eq_assign_body
       (ptr_rename_body
       (s5_rename_body
       (semi_brace_body
@@ -53727,7 +53954,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
