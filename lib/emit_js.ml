@@ -32146,8 +32146,10 @@ let neg_eq_assign =
   | Some "0" -> false
   | _ -> true
 
-(* If-brace drop (js113 audit, A/B default off;
-   SA_JS_IF_BRACE=1 enables): [if(C){S}case+N:]
+(* If-brace drop (js113 audit, default on since
+   2026-12-28 per muse DM98039 three-negative
+   rule after harness 24/24 ifbrace;
+   SA_JS_IF_BRACE=0 disables): [if(C){S}case+N:]
    -> [if(C)S;case+N:] where [S] is a single
    statement of <=20 chars with no [;{}], quote,
    backtick or [/], not led by a block/lexical
@@ -32172,8 +32174,8 @@ let neg_eq_assign =
    default text).  Please BEAR review. *)
 let if_brace =
   match Sys.getenv_opt "SA_JS_IF_BRACE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
