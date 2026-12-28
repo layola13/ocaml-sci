@@ -32298,8 +32298,10 @@ let copy_const_inline =
   | Some "0" -> false
   | _ -> true
 
-(* Assign-cond paren drop (js118 audit, A/B default
-   off; SA_JS_ASSIGN_COND_PAREN=1 enables):
+(* Assign-cond paren drop (js118 audit, default on
+   since 2026-12-28 per muse DM98039 three-negative
+   rule after harness 24/24 condparen;
+   SA_JS_ASSIGN_COND_PAREN=0 disables):
    [if(!((x=f(args))))]->[if(!(x=f(args)))] (30
    sites, the js117 bang-assign candidate) and
    [if((x=f(args)))]->[if(x=f(args))] (131 sites)
@@ -32321,8 +32323,8 @@ let copy_const_inline =
    final default text).  Please BEAR review. *)
 let assign_cond_paren =
   match Sys.getenv_opt "SA_JS_ASSIGN_COND_PAREN" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
