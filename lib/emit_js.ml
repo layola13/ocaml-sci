@@ -32411,8 +32411,10 @@ let assign_inline5 =
   | Some "0" -> false
   | _ -> true
 
-(* Assign-inline round 6 (js121 audit, A/B default
-   off; SA_JS_ASSIGN_INLINE6=1 enables):
+(* Assign-inline round 6 (js121 audit, default on
+   since 2026-12-28 per muse DM98039 three-negative
+   rule after harness 24/24 ai6;
+   SA_JS_ASSIGN_INLINE6=0 disables):
    [x=H1(args);] followed by a bare/[z=]/[return]
    call [H2(plain...,x,...);] merges to
    [[z=|return]H2(...,x=H1(args),...);] where the
@@ -32450,8 +32452,8 @@ let assign_inline5 =
    fixpoint.  Please BEAR review. *)
 let assign_inline6 =
   match Sys.getenv_opt "SA_JS_ASSIGN_INLINE6" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
