@@ -48,7 +48,10 @@ let usage =
   \                                           x86-64 GNU assembler output\n\
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
-  \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
+  \  build-wasm <file.sa> [-o out.wasm] [--strip-names|--names]\n\
+  \        WebAssembly binary (name section kept by default\n\
+  \        for traces; --strip-names drops it for size,\n\
+  \        SA_WASM_NAMES=0|1 env, flag wins)\n\
   \  build-c <file.sa> [-o out.c]             deferred\n\
   \  test <file.sa> [--list] [--filter SUB]   run @test functions\n\
   \  layout --name N --fields a:u32,b:f64     struct layout as #def dict\n\
@@ -192,6 +195,9 @@ let split_options args =
     | "--emit-obj" :: rest -> flags := "emit-obj" :: !flags; go rest
     | "--runtime" :: rest -> flags := "runtime" :: !flags; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
+    | "--strip-names" :: rest ->
+        flags := "strip-names" :: !flags; go rest
+    | "--names" :: rest -> flags := "names" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
     | x :: rest -> pos := x :: !pos; go rest
   in
@@ -1203,7 +1209,7 @@ let do_build_ll opts pos =
      exit 1);
   0
 
-let do_build_wasm opts pos =
+let do_build_wasm opts flags pos =
   (* Compile-memory profile (komodo stage1 peak ~3GB on the
      5.45M-line frontend SA): the default GC space_overhead
      (120) keeps the major heap ~2.2x live data.  30 cuts
@@ -1250,6 +1256,19 @@ let do_build_wasm opts pos =
                   v;
                 exit 1)
      in
+     (* Name section: kept by default (trace mapping);
+        --strip-names drops it for size, --names forces
+        keeping; flag wins over SA_WASM_NAMES env, whose
+        unknown values the emitter rejects loudly. *)
+     (match (List.mem "strip-names" flags,
+             List.mem "names" flags) with
+      | true, true ->
+          Printf.eprintf
+            "error: build-wasm: --strip-names and --names conflict\n%!";
+          exit 1
+      | true, false -> Unix.putenv "SA_WASM_NAMES" "0"
+      | false, true -> Unix.putenv "SA_WASM_NAMES" "1"
+      | false, false -> ());
      let wasm, (glue, authfs_chunk) =
        Emit_wasm.emit_wasm_and_glue_files_stage_exn stage
          try_table_form m in
@@ -1438,7 +1457,7 @@ let run argv =
        | "build-asm" -> do_build_asm opts flags pos
        | "build-js" -> do_build_js opts pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
-       | "build-wasm" -> do_build_wasm opts pos
+       | "build-wasm" -> do_build_wasm opts flags pos
        | "build-c" -> do_build_c opts pos
        | "sab-disasm" | "sab" -> do_sab_disasm opts pos
        | "layout" -> do_layout opts pos

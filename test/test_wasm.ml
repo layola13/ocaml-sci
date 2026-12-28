@@ -2109,8 +2109,9 @@ L_ENTRY:
     return 42
 |} in
   report "glue slim no-extern drops default host"
-    (* 6015 at cluster 27: exitCode() api line added *)
-    (String.length g0 < 6400
+    (* 6015 at cluster 27; names/glue-stream source-form
+       helpers (Module/streaming entry) add ~1.8k *)
+    (String.length g0 < 8600
      && not (glue_has g0 "saDefaultHost")
      && not (glue_has g0 "saSha256")
      && glue_has g0 "defaultHostExterns = []")
@@ -8519,6 +8520,95 @@ L_NO:
 |}
     "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
     "42";
+  (* names/glue-stream: glue accepts a compiled Module,
+     a Response (instantiateStreaming), a ReadableStream
+     and a Blob without the caller retaining the whole
+     wasm Buffer; bytes entry stays compatible.  The
+     compiled module is exposed for instance reuse. *)
+  check_glue "glue module streaming source forms"
+    {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|}
+    ("const g=await import('./glue.mjs');"
+     ^ "const mod=await g.compileSaWasmModule(bytes);"
+     ^ "const a=await instantiateSaWasm(mod,{},[],{});"
+     ^ "const resp=new Response(bytes,{headers:"
+     ^ "{'Content-Type':'application/wasm'}});"
+     ^ "const b=await instantiateSaWasm(resp,{},[],{});"
+     ^ "const stream=new Response(bytes).body;"
+     ^ "const c=await instantiateSaWasm(stream,{},[],{});"
+     ^ "const blob=new Blob([bytes],"
+     ^ "{type:'application/wasm'});"
+     ^ "const d=await instantiateSaWasm(blob,{},[],{});"
+     ^ "const e=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "let bad='none';"
+     ^ "try{await instantiateSaWasm(42,{},[],{})}"
+     ^ "catch(err){bad=err.message.includes('source')?'loud':err.message}"
+     ^ "console.log([a,b,c,d,e].map(x=>"
+     ^ "x.instance.exports.main()).join(',')+','"
+     ^ "+(a.module===mod)+','"
+     ^ "+(b.module instanceof WebAssembly.Module)+','+bad)")
+    "42,42,42,42,42,true,true,loud";
+  check_glue "glue module reuse two instances"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 8
+    v = load p+0 as u64
+    n = add v, 1
+    store p+0, n as u64
+    r = add n, 41
+    return r
+|}
+    ("const mod=await WebAssembly.compile(bytes);"
+     ^ "const a=await instantiateSaWasm(mod,{},[],{});"
+     ^ "const b=await instantiateSaWasm(mod,{},[],{});"
+     ^ "new Uint8Array(a.instance.exports.memory.buffer)[2048]=7;"
+     ^ "console.log(a.instance.exports.main()+','"
+     ^ "+new Uint8Array(a.instance.exports.memory.buffer)[2048]+','"
+     ^ "+new Uint8Array(b.instance.exports.memory.buffer)[2048]+','"
+     ^ "+b.instance.exports.main())")
+    "42,7,0,42";
+  (* name section strip: default keeps names for traces,
+     SA_WASM_NAMES=0 strips, stripped module still
+     instantiates and runs identically, unknown env
+     value fails loudly instead of silently keeping. *)
+  let names_src = {|
+@helper() -> i32:
+L_ENTRY:
+    return 42
+@main() -> i32:
+L_ENTRY:
+    r = call @helper()
+    return r
+|} in
+  Unix.putenv "SA_WASM_NAMES" "1";
+  let named_ns =
+    Emit_wasm.emit_wasm (Flattener.parse_string names_src) in
+  Unix.putenv "SA_WASM_NAMES" "0";
+  let stripped_ns =
+    Emit_wasm.emit_wasm (Flattener.parse_string names_src) in
+  Unix.putenv "SA_WASM_NAMES" "bogus";
+  let bogus_ns =
+    try
+      ignore (Emit_wasm.emit_wasm
+                (Flattener.parse_string names_src));
+      "emitted"
+    with Emit_wasm.Emit_error _ -> "loud" in
+  Unix.putenv "SA_WASM_NAMES" "1";
+  let ns_status, ns_out =
+    run_node stripped_ns "console.log(e.main())" in
+  report "names strip runs identical invalid loud"
+    (contains named_ns "helper"
+     && not (contains stripped_ns "helper")
+     && String.length named_ns > String.length stripped_ns
+     && ns_status = Unix.WEXITED 0 && ns_out = "42"
+     && bogus_ns = "loud")
+    (Printf.sprintf "named=%d stripped=%d out=%S bogus=%s"
+       (String.length named_ns)
+       (String.length stripped_ns) ns_out bogus_ns);
   (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
      form -- depth 1 there targets a 0-operand construct,
      so instantiation itself CompileErrors in

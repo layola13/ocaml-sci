@@ -17476,7 +17476,53 @@ function saDefaultHost(ctx) {
     sa_http_server_free: freeFrom(httpServers),
   };
 }
-export async function instantiateSaWasm(bytes, host = {}, grants = [],
+// Source: bytes (legacy), WebAssembly.Module (no
+// Buffer retained, reuse for many instances),
+// Response/Promise<Response> (streaming), ReadableStream,
+// Blob, or string/URL (fetch+streaming); else loud.
+async function saWasmResolveSource(source) {
+  let src = source;
+  while (src && typeof src.then === "function") src = await src;
+  if (typeof src === "string" || src instanceof URL) {
+    if (typeof fetch !== "function")
+      throw new Error("sa-wasm: wasm source URL needs fetch");
+    src = await fetch(src);
+  }
+  return src;
+}
+function saWasmStreamingResponse(src) {
+  const ct = { headers: { "Content-Type": "application/wasm" } };
+  if (typeof Response !== "undefined" && src instanceof Response)
+    return src;
+  if (typeof ReadableStream !== "undefined"
+      && src instanceof ReadableStream)
+    return new Response(src, ct);
+  if (typeof Blob !== "undefined" && src instanceof Blob
+      && src.stream)
+    return new Response(src.stream(), ct);
+  return null;
+}
+function saWasmIsBytes(src) {
+  return src instanceof ArrayBuffer || ArrayBuffer.isView(src);
+}
+function saWasmBadSource() {
+  return new Error("sa-wasm: unsupported wasm source " +
+    "(want bytes, WebAssembly.Module, Response, " +
+    "ReadableStream, Blob, or URL)");
+}
+export async function compileSaWasmModule(source) {
+  const src = await saWasmResolveSource(source);
+  if (src instanceof WebAssembly.Module) return src;
+  const resp = saWasmStreamingResponse(src);
+  if (resp) {
+    if (!WebAssembly.compileStreaming)
+      throw new Error("sa-wasm: wasm source streaming unavailable");
+    return WebAssembly.compileStreaming(resp);
+  }
+  if (saWasmIsBytes(src)) return WebAssembly.compile(src);
+  throw saWasmBadSource();
+}
+export async function instantiateSaWasm(source, host = {}, grants = [],
     options = {}) {
   for (const cap of requiredCapabilities) {
     if (!grants.includes(cap))
@@ -17557,11 +17603,30 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
       }
     };
   }
-  const { instance } = await WebAssembly.instantiate(bytes, imports);
+  const src = await saWasmResolveSource(source);
+  let module, instance;
+  if (src instanceof WebAssembly.Module) {
+    module = src;
+    instance = new WebAssembly.Instance(module, imports);
+  } else {
+    const resp = saWasmStreamingResponse(src);
+    if (resp) {
+      if (typeof WebAssembly.instantiateStreaming !== "function")
+        throw new Error("sa-wasm: wasm source streaming unavailable");
+      ({ module, instance } =
+        await WebAssembly.instantiateStreaming(resp, imports));
+    } else if (saWasmIsBytes(src)) {
+      ({ module, instance } =
+        await WebAssembly.instantiate(src, imports));
+    } else {
+      throw saWasmBadSource();
+    }
+  }
   ctx.instance = instance;
   const decoder = new TextDecoder("utf-8");
   return {
     instance,
+    module,
     readString(ptr, len) {
       const view = new Uint8Array(instance.exports.memory.buffer,
         Number(ptr), Number(len));
@@ -18218,8 +18283,17 @@ let emit_wasm_prepared (try_table_form : bool)
      so V8/inspector stacks map wasm-function[N] back
      to SA function names (imports first, then defined
      in index order -- the fragment index space).
-     SA_WASM_NAMES=0 strips it for size. *)
-  if Sys.getenv_opt "SA_WASM_NAMES" <> Some "0" then begin
+     SA_WASM_NAMES=0 / build-wasm --strip-names
+     strips it for size; unknown values fail loud. *)
+  let keep_names =
+    match Sys.getenv_opt "SA_WASM_NAMES" with
+    | None | Some "1" -> true
+    | Some "0" -> false
+    | Some other ->
+        raise (Emit_error
+                 ("SA_WASM_NAMES=" ^ other
+                  ^ " unknown (want 0 or 1)")) in
+  if keep_names then begin
     let payload = Buffer.create 256 in
     name payload "name";
     let sub = Buffer.create 64 in

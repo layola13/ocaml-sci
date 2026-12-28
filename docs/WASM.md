@@ -18,6 +18,14 @@ const api = await instantiateSaWasm(fs.readFileSync('prog.wasm'), host, grants);
 const rc = api.instance.exports.main();
 ```
 
+`instantiateSaWasm` 的 source 也可传已编译
+`WebAssembly.Module`、`Response`（流式实例化）、
+`ReadableStream`/`Blob`/URL，避免调用方驻留整份
+wasm Buffer；`compileSaWasmModule(source)` 单独编译、
+`api.module` 回已编译 Module（见文末小节）。
+name section 缺省保留，`build-wasm --strip-names`
+剥离省体积。
+
 glue 做 marshalling + 默认 host（cluster 14）：capability grant 检查、
 缺 host 响亮报错（不静默 stub）、host throw 包裹为 JS throw、
 `readString(ptr,len)`（ptr+len UTF-8，重取 view）、BigInt `tagInt/untagInt`、
@@ -1539,4 +1547,25 @@ coalesce：>128 slots 改保守 live-interval 着色
 131072）。mega8k structured+coalesce 353459B
 （vs 不 coalesce 417290B，-15%；编译时间约翻倍，
 第二遍 emit）。残余：interval 比干涉图保守（同级
-合并更少）；name section 剥离与 glue 流式驻留排后。
+合并更少）。
+
+name section 剥离 + glue 流式入口（2026-12-28，komodo
+排队项）：name section 缺省保留（trace 映射
+wasm-function[N]→SA 函数名）；`build-wasm
+--strip-names` 显式剥离省体积、`--names` 强制保留，
+flag 胜 `SA_WASM_NAMES=0|1` env，两 flag 同给或 env
+未知值响亮报错（不再静默保留）。小探针实测
+324→290B（-34B），ococ 规模 name section 约
+1.27MiB（komodo 读数）整段可省；剥离后实例化/运行
+不变（探针覆盖）。glue `instantiateSaWasm(source,
+host, grants, options)` 的 source 除旧 bytes
+（BufferSource，兼容不变）外接受已编译
+`WebAssembly.Module`（glue 不驻留整份 wasm Buffer，
+一 Module 多实例、内存互不共享）、`Response`/
+`Promise<Response>`（instantiateStreaming，需
+application/wasm）、`ReadableStream`/`Blob`（包成
+流式 Response）、string/URL（fetch 后流式）；其余
+形状响亮报错。新增 `compileSaWasmModule(source)`
+同形入口（Module 直通、Response 走
+compileStreaming、bytes 走 compile），返回值
+`api.module` 暴露已编译 Module 供复用。
