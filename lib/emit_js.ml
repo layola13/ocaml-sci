@@ -32081,6 +32081,34 @@ let s5_rename =
 
 let s5_renamed = ref false
 
+(* Helper rename round 3 (js123 audit, A/B default
+   off; SA_JS_HELPER_RENAME3=1 enables): eleven
+   body-defined const-helper names [$Y2/$R4/$l7/
+   $n4/$g2/$f4/$g4/$f6/$g5/$g6/$p1] (1,511 sites
+   on the js122 connect 2,476,468 B) rename to
+   free 2-char [_a/_b/_d/_f/_g/_h/_i/_j/_k/_l/_m]
+   in that order.  Each name alone sims
+   three-negative to [aa], but [aa]/[al]/[ap]/[av]
+   occur as scoped locals in the runtime text, so
+   the digit_rename standalone guard would abort
+   those; the [_x] names are absent from body and
+   runtime code.  Combo text sim raw -1,511 /
+   gzip9 -66 / brotli11 -140 three-negative.
+   Definitions live in the body (const-helper
+   passes), no runtime reference to the old names,
+   so the outermost body pass renames definition
+   and call sites together; same digit_rename
+   guards per name (standalone new-name code
+   check body+runtime, dynamic surface abort,
+   literals verbatim, property names excluded,
+   <30 sites unchanged).  Please BEAR review. *)
+let helper_rename3 =
+  match Sys.getenv_opt "SA_JS_HELPER_RENAME3" with
+  | Some "1" -> true
+  | _ -> false
+
+let helper_rename3_flag = ref false
+
 (* Fallthrough-next (js107 audit, default on since
    2026-12-28 per muse DM98039 three-negative rule
    after harness 24/24 default/fallnext;
@@ -37970,6 +37998,17 @@ let s2_rename_body body =
 let s5_rename_body body =
   digit_rename_body ~enabled:s5_rename ~flag:s5_renamed
     ~old:"$S5" ~new_name:"\xc3\xa9" body
+
+let helper_rename3_body body =
+  List.fold_left
+    (fun b (old, new_name) ->
+      digit_rename_body ~enabled:helper_rename3
+        ~flag:helper_rename3_flag ~old ~new_name b)
+    body
+    [ ("$Y2", "_a"); ("$R4", "_b"); ("$l7", "_d");
+      ("$n4", "_f"); ("$g2", "_g"); ("$f4", "_h");
+      ("$g4", "_i"); ("$f6", "_j"); ("$g5", "_k");
+      ("$g6", "_l"); ("$p1", "_m") ]
 
 (* [ptr]->[_e] (js109): body sites may be zero (the
    occurrences live in runtime helper definitions),
@@ -56414,7 +56453,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    assign_inline6_body
+    helper_rename3_body
+    (assign_inline6_body
     (assign_inline5_body
     (assign_inline4_body
     (assign_cond_paren_body
@@ -56482,7 +56522,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
