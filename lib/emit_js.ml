@@ -32100,6 +32100,26 @@ let semi_brace2 =
   | Some "0" -> false
   | _ -> true
 
+(* Negated order comparison (js110 audit, A/B
+   default off; SA_JS_NEG_CMP=1 enables):
+   [if(!(x>0))]->[if(x<=0)] and the other three
+   order flips, 1,453 sites on the js109 connect.
+   Order negation is NOT exact for NaN/undefined
+   ([!(NaN>0)] is true, [NaN<=0] false), so the
+   pass only rewrites sites where [x] was assigned
+   earlier in the same case segment by the refdec
+   helper ([x=µ(a)], 1,424/1,453): [µ] returns the
+   decremented refcount word (number/BigInt
+   integer, never NaN/undefined/null/string), for
+   which the flipped comparison is exact.  Any
+   intervening non-[µ] assignment to [x] clears
+   the proof.  See [neg_cmp_body] below.  Please
+   BEAR review. *)
+let neg_cmp =
+  match Sys.getenv_opt "SA_JS_NEG_CMP" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Runtime [ptr] parameter rename (js109 audit,
    default on since 2026-12-28 stacked with
    if-neq per muse DM98039 three-negative rule
@@ -39038,6 +39058,269 @@ let if_neq_body body =
           Buffer.add_substring out body !i (!j - !i);
           prev_sig := body.[!j - 1];
           i := !j
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else Buffer.contents out
+    end
+  end
+
+(* Negated order comparison (js110 audit; switch
+   above): scanner copies string/comment literals
+   verbatim and does not record assignments inside
+   them; dynamic surface/template/regex shape
+   aborts; <30 sites unchanged.  [mu] holds locals
+   whose latest assignment in the current case
+   segment is [x=µ(...)] (µ = bytes C2 B5, the
+   refdec helper); any other assignment to [x]
+   removes it.  Runs after if-neq.  Please BEAR
+   review. *)
+let neg_cmp_body body =
+  if not neg_cmp then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let mu = Hashtbl.create 64 in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then i := n + 1
+          done;
+          if not !closed then abort := true
+          else begin
+            Buffer.add_substring out body start (!i - start);
+            prev_sig := '"'
+          end
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := '/'
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "case+"
+          || starts_with_at !i "default:"
+          || starts_with_at !i "=>{let "
+        then begin
+          Hashtbl.clear mu;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "if(!("
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          let j = ref (!i + 5) in
+          while !j < n && is_ident body.[!j] do
+            incr j
+          done;
+          let name =
+            if !j > !i + 5 then
+              String.sub body (!i + 5) (!j - !i - 5)
+            else ""
+          in
+          let op, oplen =
+            if starts_with_at !j ">=" then ("<", 2)
+            else if starts_with_at !j "<=" then (">", 2)
+            else if starts_with_at !j ">" then ("<=", 1)
+            else if starts_with_at !j "<" then (">=", 1)
+            else ("", 0)
+          in
+          let k = ref (!j + oplen) in
+          while
+            !k < n && body.[!k] >= '0' && body.[!k] <= '9'
+          do
+            incr k
+          done;
+          if
+            name <> "" && oplen > 0 && !k > !j + oplen
+            && starts_with_at !k "))"
+            && Hashtbl.mem mu name
+          then begin
+            Buffer.add_string out "if(";
+            Buffer.add_string out name;
+            Buffer.add_string out op;
+            Buffer.add_substring out body (!j + oplen)
+              (!k - !j - oplen);
+            Buffer.add_char out ')';
+            i := !k + 2;
+            prev_sig := ')';
+            incr sites
+          end
+          else begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else if
+          is_ident c && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          let j = ref !i in
+          while !j < n && is_ident body.[!j] do
+            incr j
+          done;
+          let name = String.sub body !i (!j - !i) in
+          (* Adjacent merged form (all 1,424 connect
+             sites): [x=µ(a);if(!(x>0))] ->
+             [if((x=µ(a))<=0)].  Evaluation order and
+             throw point are identical ([µ] runs
+             before the comparison either way, [x]
+             assigned before the branch body); the
+             flipped comparison is exact because [µ]
+             returns an integer word. *)
+          let merged = ref false in
+          if
+            starts_with_at !j ("=\xc2\xb5(")
+          then begin
+            let a0 = !j + 4 in
+            let a1 = ref a0 in
+            while !a1 < n && is_ident body.[!a1] do
+              incr a1
+            done;
+            let neg_form =
+              starts_with_at !a1 (");if(!(" ^ name)
+            in
+            if
+              !a1 > a0
+              && (neg_form
+                  || starts_with_at !a1 (");if(" ^ name))
+            then begin
+              let q =
+                !a1 + (if neg_form then 7 else 5)
+                + String.length name
+              in
+              let op, oplen =
+                if neg_form then
+                  if starts_with_at q ">=" then ("<", 2)
+                  else if starts_with_at q "<=" then (">", 2)
+                  else if starts_with_at q ">" then ("<=", 1)
+                  else if starts_with_at q "<" then (">=", 1)
+                  else ("", 0)
+                else if starts_with_at q ">=" then (">=", 2)
+                else if starts_with_at q "<=" then ("<=", 2)
+                else if starts_with_at q ">" then (">", 1)
+                else if starts_with_at q "<" then ("<", 1)
+                else ("", 0)
+              in
+              let k = ref (q + oplen) in
+              while
+                !k < n && body.[!k] >= '0'
+                && body.[!k] <= '9'
+              do
+                incr k
+              done;
+              if
+                oplen > 0 && !k > q + oplen
+                && starts_with_at !k
+                     (if neg_form then "))" else ")")
+              then begin
+                Buffer.add_string out "if((";
+                Buffer.add_string out name;
+                Buffer.add_string out "=\xc2\xb5(";
+                Buffer.add_substring out body a0 (!a1 - a0);
+                Buffer.add_string out "))";
+                Buffer.add_string out op;
+                Buffer.add_substring out body (q + oplen)
+                  (!k - q - oplen);
+                Buffer.add_char out ')';
+                Hashtbl.replace mu name ();
+                i := !k + (if neg_form then 2 else 1);
+                prev_sig := ')';
+                incr sites;
+                merged := true
+              end
+            end
+          end;
+          if not !merged then begin
+            if
+              !j < n && body.[!j] = '='
+              && (!j + 1 >= n
+                  || (body.[!j + 1] <> '='
+                      && body.[!j + 1] <> '>'))
+            then begin
+              if starts_with_at (!j + 1) "\xc2\xb5(" then
+                Hashtbl.replace mu name ()
+              else Hashtbl.remove mu name
+            end;
+            Buffer.add_substring out body !i (!j - !i);
+            prev_sig := body.[!j - 1];
+            i := !j
+          end
         end
         else begin
           Buffer.add_char out c;
@@ -53143,6 +53426,7 @@ let emit_js ?(test_mode = false) m ~format =
   let body =
     ptr_rename_body
       (semi_brace_body
+      (neg_cmp_body
       (if_neq_body
       (neg_eq_body
       (fallnext_body
@@ -53197,7 +53481,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
