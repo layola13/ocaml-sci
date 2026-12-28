@@ -234002,6 +234002,102 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* stream130 (103535): streaming read-in over a
+     separate-units chunk directory, cap not raised.
+     Foreign colon-less @export declarations reference
+     the defining chunk's sa_<name> (no weak stub) and
+     @export definitions get external linkage, only
+     while the streaming driver is active; default
+     emit bytes are unchanged. *)
+  let stream130_write path text =
+    let oc = open_out_bin path in
+    output_string oc text;
+    close_out oc
+  in
+  let stream130_read path =
+    let ic = open_in_bin path in
+    let text = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    text
+  in
+  let stream130_dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      "stream130_pin_chunks"
+  in
+  let stream130_out =
+    Filename.concat (Filename.get_temp_dir_name ())
+      "stream130_pin_out"
+  in
+  (try Unix.mkdir stream130_dir 0o755
+   with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  stream130_write
+    (Filename.concat stream130_dir "runtime.sa")
+    "@export rt_add(a: i64, b: i64) -> i64:\nL_ENTRY:\n    s = add a, b\n    !a\n    !b\n    return s\n";
+  stream130_write
+    (Filename.concat stream130_dir "main.sa")
+    "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    ok = eq r, 3\n    !r\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    return 0\nL_N:\n    !ok\n    return 1\n";
+  stream130_write
+    (Filename.concat stream130_dir "manifest.json")
+    "{\"chunks_only\":true,\"linker\":null,\"chunks\":[\"runtime.sa\",\"main.sa\"],\"foreign\":{\"main.sa\":[\"rt_add\"]},\"inits\":[],\"segments\":[\"runtime\",\"main\"]}";
+  check "stream130 chunk_dir_manifest_linkage"
+    (let manifest =
+       Emit_c.emit_c_stream130_dir ~shrink:true
+         ~constpool:true ~dir:stream130_dir
+         ~out_dir:stream130_out
+     in
+     let runtime_c =
+       stream130_read
+         (Filename.concat stream130_out "runtime.c")
+     in
+     let main_c =
+       stream130_read
+         (Filename.concat stream130_out "main.c")
+     in
+     Util.contains manifest "\"segment\":130"
+     && Util.contains manifest "\"relay\":103535"
+     && Util.contains manifest "\"chunks\":2"
+     && Util.contains manifest "\"chunk\":\"runtime.sa\""
+     && Util.contains runtime_c
+          "uint64_t sa_rt_add(uint64_t a, uint64_t b) {"
+     && not (Util.contains runtime_c
+               "static uint64_t sa_rt_add")
+     && Util.contains main_c
+          "uint64_t sa_rt_add(uint64_t a, uint64_t b);"
+     && Util.contains main_c "sa_rt_add("
+     && not (Util.contains main_c
+               "unimplemented extern rt_add")
+     && Sys.file_exists
+          (Filename.concat stream130_out
+             "stream130_manifest.json")
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
+  check "stream130 default_zero_change"
+    (let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     let text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Util.contains text "unimplemented extern rt_add"
+     && not (Util.contains text "sa_rt_add"));
+  check "stream130 cap_per_chunk_loud"
+    ((try
+        Sys.remove
+          (Filename.concat stream130_dir "manifest.json")
+      with _ -> ());
+     Unix.putenv "SA_MAX_SOURCE_BYTES" "120";
+     let loud =
+       try
+         ignore
+           (Emit_c.emit_c_stream130_dir ~shrink:true
+              ~constpool:true ~dir:stream130_dir
+              ~out_dir:stream130_out);
+         false
+       with Trap.Trap_exn _ | Sys_error _ -> true
+     in
+     Unix.putenv "SA_MAX_SOURCE_BYTES" "";
+     loud && not !Emit_c.stream130_active);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

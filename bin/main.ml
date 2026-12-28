@@ -251,6 +251,41 @@ let do_build_wasm opts pos =
 
 let do_build_c opts flags pos =
   let path = file_arg pos "build-c" in
+  (* segment130 (relay 103535): env-gated streaming
+     shadow over a separate-units chunk directory;
+     default behaviour unchanged, cap not raised *)
+  if Sys.getenv_opt "SA_EMIT_C_STREAM130" = Some "1" then begin
+    let out =
+      match opt_value opts "o" with
+      | Some o -> o
+      | None -> path ^ ".stream130"
+    in
+    let opt_on on_flag off_flag env =
+      let rec last = function
+        | [] -> Sys.getenv_opt env <> Some "0"
+        | f :: _ when f = on_flag -> true
+        | f :: _ when f = off_flag -> false
+        | _ :: r -> last r
+      in
+      last flags
+    in
+    let shrink = opt_on "shrink" "no-shrink" "SA_EMIT_C_SHRINK" in
+    let constpool =
+      opt_on "constpool" "no-constpool" "SA_EMIT_C_CONSTPOOL"
+    in
+    (try
+       let manifest =
+         Emit_c.emit_c_stream130_dir ~shrink ~constpool
+           ~dir:path ~out_dir:out
+       in
+       Printf.eprintf "build-c stream130: %s -> %s\n%!" path out;
+       print_string manifest
+     with Emit_c.Emit_error msg ->
+       Printf.eprintf "error: build-c stream130: %s\n%!" msg;
+       exit 1);
+    0
+  end
+  else
   let (m, _gas) = load_and_verify path in
   let out =
     match opt_value opts "o" with

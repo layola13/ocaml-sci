@@ -134,6 +134,22 @@ let reg_name r =
 
 let status_name r = reg_name r ^ "__status"
 let fn_name (s : func_sig) = "sa_" ^ sanitize s.fname
+
+(* Segment130 (relay 103535) shadow linkage: while the
+   streaming driver emits one separate-units chunk,
+   [stream130_foreign] holds that chunk's colon-less
+   @export (foreign) declaration names.  A foreign
+   declaration references the defining chunk's
+   [sa_<name>] symbol (no weak stub), and an @export
+   definition in the chunk gets external linkage.
+   Empty outside the driver: default bytes unchanged. *)
+let stream130_active : bool ref = ref false
+let stream130_foreign : string list ref = ref []
+let stream130_is_foreign (s : func_sig) =
+  List.mem s.fname !stream130_foreign
+let extern_c_name (s : func_sig) =
+  if stream130_is_foreign s then fn_name s
+  else sanitize s.fname
 let const_name (c : const_decl) = "sa_const_" ^ sanitize c.cname
 
 let c_type = function
@@ -9162,7 +9178,7 @@ let emit_c_full_blocks_pieces (m : module_)
                   Printf.sprintf "((uint64_t)(uintptr_t)%s)" (fn_name s)
               | Some s ->
                   Printf.sprintf "((uint64_t)(uintptr_t)%s)"
-                    (sanitize s.fname)
+                    (extern_c_name s)
               | None ->
                   emit_error
                     (Printf.sprintf
@@ -60296,7 +60312,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     @ List.filter_map
         (fun (s : func_sig) ->
            if List.mem s.fname libc_externs then None
-           else Some (sanitize s.fname))
+           else Some (extern_c_name s))
         externs
     @ List.map fn_name defined
     @ List.map const_name m.consts
@@ -60317,7 +60333,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
   List.iter
     (fun (s : func_sig) ->
        begin
-       if List.mem s.fname builtin_externs
+       if stream130_is_foreign s
+          && not (List.mem s.fname builtin_externs)
+          && not (List.mem s.fname libc_externs)
+          && not (List.mem s.fname core_externs)
+       then
+         (* foreign @export declaration: prototype for
+            the defining chunk's sa_<name>, no stub *)
+         emit
+           (Printf.sprintf "%s %s(%s);" (ret_c_type s)
+              (fn_name s) (params_decl s))
+       else if List.mem s.fname builtin_externs
           || List.mem s.fname libc_externs
        then ()
        else if
@@ -60398,13 +60424,21 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            ~group_braces:true ()
        end
        end;
-       close_seg79 Bk_func true (sanitize s.fname)
-         [ sanitize s.fname ] false true)
+       if stream130_is_foreign s then
+         close_seg79 Bk_decl false (fn_name s)
+           [ fn_name s ] true false
+       else
+         close_seg79 Bk_func true (sanitize s.fname)
+           [ sanitize s.fname ] false true)
     externs;
   List.iter
     (fun s ->
        emit
-         (Printf.sprintf "static %s %s(%s);" (ret_c_type s) (fn_name s)
+         (Printf.sprintf "%s%s %s(%s);"
+            (if !stream130_active
+                && s.fkind = Exported
+             then "" else "static ")
+            (ret_c_type s) (fn_name s)
             (params_decl s));
        close_seg79 Bk_decl false (fn_name s) [ fn_name s ] true false)
     defined;
@@ -61044,7 +61078,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       if has_stack then "sa_reg_frame_pop(sa_frame_mark); " else ""
     in
     emit
-      (Printf.sprintf "static %s %s(%s) {" (ret_c_type s) (fn_name s)
+      (Printf.sprintf "%s%s %s(%s) {"
+         (if !stream130_active
+             && s.fkind = Exported
+          then "" else "static ")
+         (ret_c_type s) (fn_name s)
          (params_decl s));
     if has_stack then
       emit "  uint64_t sa_frame_mark = sa_reg_frame_mark();";
@@ -61546,7 +61584,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                        Printf.sprintf "%s(%s)" helper
                          (String.concat ", " family_args)
                    | None ->
-                       Printf.sprintf "%s(%s)" (sanitize cs.fname)
+                       Printf.sprintf "%s(%s)" (extern_c_name cs)
                          (String.concat ", " (cast_args @ extra))
                  in
                  (* residual18 loud guards (muse 82119): a
@@ -67422,3 +67460,201 @@ let constpool_default_on () =
 let emit_c (m : module_) : string =
   emit_c_opt ~shrink:(shrink_default_on ())
     ~constpool:(constpool_default_on ()) m
+
+(* Segment130 (relay 103535): streaming read-in over a
+   separate-units chunk directory, shadow only.  The
+   64MiB source cap is NOT raised: it applies per chunk
+   (Util.read_channel_capped via Flattener.parse_file),
+   and a contract chunk sits far under it.  Each chunk
+   is parsed, verified and emitted on its own, its C
+   files are written immediately, then the module and
+   prepared text are dropped (Gc.full_major) before the
+   next chunk, so peak residency follows the largest
+   single chunk instead of the whole program.  Chunk
+   order: manifest.json .sa names in appearance order
+   when a manifest is present, else filename order with
+   runtime* first.  Returns the manifest JSON text
+   (also written as stream130_manifest.json in
+   [out_dir]).  Interface surface pending ruling:
+   env gate SA_EMIT_C_STREAM130 in bin, this entry
+   point, the manifest fields, chunk ordering, and
+   the per-chunk runtime/helper static surface
+   (repeated per chunk in shadow; a default cut must
+   rule runtime-chunk-only emission first). *)
+let stream130_vm_hwm_kb () =
+  try
+    let ic = open_in "/proc/self/status" in
+    let rec go () =
+      match input_line ic with
+      | line ->
+          if Util.starts_with line "VmHWM:" then begin
+            close_in ic;
+            let nums =
+              List.filter_map int_of_string_opt
+                (Util.split_ws line)
+            in
+            (match nums with n :: _ -> n | [] -> 0)
+          end
+          else go ()
+      | exception End_of_file -> close_in ic; 0
+    in
+    go ()
+  with _ -> 0
+
+let stream130_chunk_names dir =
+  let entries = Array.to_list (Sys.readdir dir) in
+  let sa =
+    List.filter
+      (fun n ->
+         Util.ends_with n ".sa"
+         && not (Sys.is_directory (Filename.concat dir n)))
+      entries
+  in
+  let manifest = Filename.concat dir "manifest.json" in
+  if Sys.file_exists manifest then begin
+    let ic = open_in_bin manifest in
+    let text = Util.read_channel_capped ic manifest in
+    close_in ic;
+    (* .sa names in appearance order, deduplicated,
+       only those present on disk *)
+    let seen = Hashtbl.create 64 in
+    let ordered = ref [] in
+    let n = String.length text in
+    let i = ref 0 in
+    while !i < n do
+      if text.[!i] = '"' then begin
+        let j = ref (!i + 1) in
+        while !j < n && text.[!j] <> '"' do incr j done;
+        if !j < n then begin
+          let tok = String.sub text (!i + 1) (!j - !i - 1) in
+          let base = Filename.basename tok in
+          if Util.ends_with base ".sa" && List.mem base sa
+             && not (Hashtbl.mem seen base)
+          then begin
+            Hashtbl.add seen base ();
+            ordered := base :: !ordered
+          end;
+          i := !j + 1
+        end
+        else i := n
+      end
+      else incr i
+    done;
+    let ordered = List.rev !ordered in
+    let rest =
+      List.sort compare
+        (List.filter (fun x -> not (List.mem x ordered)) sa)
+    in
+    ordered @ rest
+  end
+  else
+    List.sort
+      (fun a b ->
+         let ra = Util.starts_with a "runtime" in
+         let rb = Util.starts_with b "runtime" in
+         if ra && not rb then -1
+         else if rb && not ra then 1
+         else compare a b)
+      sa
+
+let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
+    : string =
+  if not (Sys.file_exists dir && Sys.is_directory dir)
+  then emit_error
+      (Printf.sprintf
+         "stream130: '%s' is not a chunk directory" dir);
+  (try Unix.mkdir out_dir 0o755
+   with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  let names = stream130_chunk_names dir in
+  if names = [] then
+    emit_error
+      (Printf.sprintf "stream130: no .sa chunks in '%s'" dir);
+  let chunk_json = ref [] in
+  let total_src = ref 0 in
+  let total_c = ref 0 in
+  let total_insts = ref 0 in
+  List.iter
+    (fun name ->
+       let path = Filename.concat dir name in
+       let src_bytes = (Unix.stat path).Unix.st_size in
+       (* one chunk resident at a time: parse (cap per
+          chunk, unchanged), verify, emit, write, drop *)
+       let m = Flattener.parse_file path in
+       ignore (Referee.verify m);
+       let insts = Array.length m.insts in
+       let stem =
+         String.sub name 0 (String.length name - 3)
+       in
+       (* foreign declarations: colon-less @export
+          lines in this chunk (contract segment order);
+          scan the chunk text once, cap already applied
+          by parse_file above on the same bytes *)
+       let foreign =
+         let ic = open_in_bin path in
+         let text = Util.read_channel_capped ic path in
+         close_in ic;
+         List.filter_map
+           (fun line ->
+              let t = String.trim line in
+              if Util.starts_with t "@export "
+                 && not (Util.ends_with t ":")
+              then
+                match Util.split_ws t with
+                | _ :: name :: _ ->
+                    let name =
+                      match String.index_opt name '(' with
+                      | Some i -> String.sub name 0 i
+                      | None -> name
+                    in
+                    if name = "" then None else Some name
+                | _ -> None
+              else None)
+           (Util.split_on_char '\n' text)
+       in
+       stream130_active := true;
+       stream130_foreign := foreign;
+       let files =
+         try
+           emit_c_files_opt ~shrink ~constpool
+             ~out_name:(stem ^ ".c") m
+         with exn ->
+           stream130_active := false;
+           stream130_foreign := [];
+           raise exn
+       in
+       stream130_active := false;
+       stream130_foreign := [];
+       let c_bytes = ref 0 in
+       List.iter
+         (fun (fname, content) ->
+            c_bytes := !c_bytes + String.length content;
+            let oc =
+              open_out_bin (Filename.concat out_dir fname)
+            in
+            output_string oc content;
+            close_out oc)
+         files;
+       total_src := !total_src + src_bytes;
+       total_c := !total_c + !c_bytes;
+       total_insts := !total_insts + insts;
+       chunk_json :=
+         Printf.sprintf
+           "{\"chunk\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_files\":%d,\"c_bytes\":%d}"
+           name src_bytes insts (List.length files) !c_bytes
+         :: !chunk_json;
+       Gc.full_major ())
+    names;
+  let manifest =
+    Printf.sprintf
+      "{\"segment\":130,\"relay\":103535,\"chunks\":%d,\"src_bytes\":%d,\"insts\":%d,\"c_bytes\":%d,\"vm_hwm_kb\":%d,\"chunk_list\":[%s]}\n"
+      (List.length names) !total_src !total_insts !total_c
+      (stream130_vm_hwm_kb ())
+      (String.concat "," (List.rev !chunk_json))
+  in
+  let oc =
+    open_out_bin
+      (Filename.concat out_dir "stream130_manifest.json")
+  in
+  output_string oc manifest;
+  close_out oc;
+  manifest
