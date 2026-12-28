@@ -8985,7 +8985,7 @@ let emit_c_full_blocks_pieces (m : module_)
      comes back all-zero.  Separate from the
      earlier batch flags so the segment116-121
      batches stay cut during shadow *)
-  let extern_core_netx_rsa_modstate_cut = false in
+  let extern_core_netx_rsa_modstate_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
