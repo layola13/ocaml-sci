@@ -232383,6 +232383,480 @@ L_ENTRY:
        && Util.contains line "\"span_fallback\":0"
      in
      with_report = without && reported);
+  (* blocklist120 (102190): extern core-link root
+     fifth batch -- 46 of the 354 uncovered
+     core-link entries (65 cases/194 names, refs
+     2075, bytes 65956, fallible/sa_fr 0):
+     sa_net 28 + sa_thr 18, 69 arms recorded arm
+     by arm from emit_core (net 63 parse/format/
+     tcp/udp/unix/addr incl. the zero-helper
+     flush arm and eleven status-prelude arms,
+     thr 6 tls/mutex/cond single-helper; corpus
+     46 entries/34 names, refs 238, bytes 8209),
+     each body registers as its own extern_core
+     dynamic family on the segment115 root_names
+     channel, root name and reference row declared
+     per arm from the emission conditions
+     (SA_CORE_LINK + self + helper(s) + sa_p<i>
+     per declared parameter + sa_fallible iff
+     fallible-or-status + sa_fr iff status),
+     never scanned from the emitted text; below
+     the arm arity guard the weak-stub path
+     registers instead.  Shadow first via
+     extern_core_net_thr_cut=false (the
+     segment116-119 batches stay cut), cut after
+     the dual (shapes + corpus) came back
+     all-zero, corpus est 46 exact *)
+  let blocklist120_src =
+    {|@extern sa_net_tcp_connect(&a: ptr, b: u64, c: u64) -> i32!
+@extern sa_net_addr_free(a: u64) -> i32
+@extern sa_net_tcp_stream_flush(a: u64) -> i32
+@extern sa_net_udp_send_to(a: u64, b: u64, &c: ptr, d: u64, &e: ptr, f: u64) -> i32
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_cond_wait(&a: ptr, &b: ptr, c: u64) -> i32
+@extern sa_thr_mutex_lock(&a: ptr) -> i32
+@extern sa_net_tcp_listener_bind(&a: ptr, b: u64) -> i32
+@extern sa_netx_shutdown() -> u64
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_netx_shutdown()
+    !a
+    return 0
+|}
+  in
+  check "blocklist120 extern_core_family_covers"
+    (let m = shrink76_load blocklist120_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           Util.starts_with n "sa_net_"
+                             || Util.starts_with n "sa_thr_")
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [ ( [ "sa_net_addr_free" ], [], false,
+              [ ( "sa_net_addr_free",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_net_addr_free";
+                    "sa_fallible"; "sa_fr";
+                    "sa_net_addr_free"; "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_net_tcp_connect" ], [], false,
+              [ ( "sa_net_tcp_connect",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_net_connect_fallible";
+                    "sa_fallible"; "sa_fr";
+                    "sa_net_tcp_connect";
+                    "sa_p0"; "sa_p1"; "sa_p2" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_net_tcp_stream_flush" ], [], false,
+              [ ( "sa_net_tcp_stream_flush",
+                  [ "SA_CORE_LINK";
+                    "sa_net_tcp_stream_flush";
+                    "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_net_udp_send_to" ], [], false,
+              [ ( "sa_net_udp_send_to",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_net_udp_send_to";
+                    "sa_net_udp_send_to";
+                    "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3";
+                    "sa_p4"; "sa_p5" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_thr_cond_wait" ], [], false,
+              [ ( "sa_thr_cond_wait",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_thr_cond_wait";
+                    "sa_p0"; "sa_p1"; "sa_p2";
+                    "sa_thr_cond_wait" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_thr_mutex_lock" ], [], false,
+              [ ( "sa_thr_mutex_lock",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_thr_mutex_lock"; "sa_p0";
+                    "sa_thr_mutex_lock" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_thr_tls_get" ], [], false,
+              [ ( "sa_thr_tls_get",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_thr_tls_get";
+                    "sa_thr_tls_get" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 841
+     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_named_aligned = 482
+     && fam.Emit_c.fr_unnamed_aligned = 359
+     && fam.Emit_c.fr_families = 27
+     && fam.Emit_c.fr_declared_names = 461
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 841
+     && a.Emit_c.bla_span_exact = 841
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 842
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist120 extern_core_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n ->
+                          Util.starts_with n "sa_net_"
+                             || Util.starts_with n "sa_thr_")
+                       d.Emit_c.fam_root_names
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_netx_shutdown() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_netx_shutdown()\n    !a\n"
+           ^ "    return 0\n")
+        = []
+     && roots
+          ("@extern sa_net_tcp_listener_bind(&a: ptr, b: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots blocklist120_src
+        = [ "sa_net_addr_free"; "sa_net_tcp_connect";
+            "sa_net_tcp_stream_flush";
+            "sa_net_udp_send_to"; "sa_thr_cond_wait";
+            "sa_thr_mutex_lock"; "sa_thr_tls_get" ]
+     && (let batch =
+           [ ("sa_net_addr_family", 1, false);
+            ("sa_net_addr_free", 1, false);
+            ("sa_net_addr_host", 1, false);
+            ("sa_net_addr_host_len", 1, false);
+            ("sa_net_addr_port", 1, false);
+            ("sa_net_addr_scope_id", 1, false);
+            ("sa_net_ipv4_format_ascii", 4, false);
+            ("sa_net_ipv4_parse_ascii", 3, false);
+            ("sa_net_ipv6_format_ascii", 4, false);
+            ("sa_net_ipv6_parse_ascii", 3, false);
+            ("sa_net_socket_addr_v4_format_ascii", 4, false);
+            ("sa_net_socket_addr_v4_parse_ascii", 3, false);
+            ("sa_net_socket_addr_v6_format_ascii", 4, false);
+            ("sa_net_socket_addr_v6_parse_ascii", 3, false);
+            ("sa_net_tcp_connect", 3, true);
+            ("sa_net_tcp_listener_accept", 1, false);
+            ("sa_net_tcp_listener_bind", 3, false);
+            ("sa_net_tcp_listener_close", 1, false);
+            ("sa_net_tcp_listener_local_addr", 1, false);
+            ("sa_net_tcp_stream_close", 1, false);
+            ("sa_net_tcp_stream_flush", 0, false);
+            ("sa_net_tcp_stream_peek", 3, false);
+            ("sa_net_tcp_stream_peer_addr", 1, false);
+            ("sa_net_tcp_stream_read", 3, false);
+            ("sa_net_tcp_stream_read_exact", 3, false);
+            ("sa_net_tcp_stream_read_timeout", 2, false);
+            ("sa_net_tcp_stream_set_nodelay", 2, false);
+            ("sa_net_tcp_stream_set_nonblocking", 2, false);
+            ("sa_net_tcp_stream_set_read_timeout", 2, false);
+            ("sa_net_tcp_stream_set_ttl", 2, false);
+            ("sa_net_tcp_stream_set_write_timeout", 2, false);
+            ("sa_net_tcp_stream_shutdown", 2, false);
+            ("sa_net_tcp_stream_write", 3, false);
+            ("sa_net_tcp_stream_write_all", 3, false);
+            ("sa_net_tcp_stream_write_timeout", 2, false);
+            ("sa_net_udp_bind", 3, false);
+            ("sa_net_udp_close", 1, false);
+            ("sa_net_udp_connect", 4, false);
+            ("sa_net_udp_join_multicast_v4", 1, false);
+            ("sa_net_udp_join_multicast_v6", 1, false);
+            ("sa_net_udp_leave_multicast_v4", 1, false);
+            ("sa_net_udp_leave_multicast_v6", 1, false);
+            ("sa_net_udp_local_addr", 1, false);
+            ("sa_net_udp_peek", 3, false);
+            ("sa_net_udp_peek_from", 3, false);
+            ("sa_net_udp_recv", 3, false);
+            ("sa_net_udp_recv_from", 3, false);
+            ("sa_net_udp_send", 3, false);
+            ("sa_net_udp_send_to", 6, false);
+            ("sa_net_udp_set_broadcast", 2, false);
+            ("sa_net_udp_set_multicast_loop_v4", 2, false);
+            ("sa_net_udp_set_multicast_ttl_v4", 2, false);
+            ("sa_net_udp_set_nonblocking", 2, false);
+            ("sa_net_udp_set_read_timeout", 2, false);
+            ("sa_net_udp_set_ttl", 2, false);
+            ("sa_net_udp_set_write_timeout", 2, false);
+            ("sa_net_unix_addr_abstract_len", 1, false);
+            ("sa_net_unix_addr_abstract_ptr", 1, false);
+            ("sa_net_unix_addr_free", 1, false);
+            ("sa_net_unix_addr_is_unnamed", 1, false);
+            ("sa_net_unix_addr_kind", 1, false);
+            ("sa_net_unix_addr_path_len", 1, false);
+            ("sa_net_unix_addr_path_ptr", 1, false);
+            ("sa_thr_cond_broadcast", 1, false);
+            ("sa_thr_cond_wait", 3, false);
+            ("sa_thr_mutex_lock", 1, false);
+            ("sa_thr_mutex_unlock", 1, false);
+            ("sa_thr_tls_get", 0, false);
+            ("sa_thr_tls_set", 1, false) ]
+         in
+         let params g =
+           String.concat ", "
+             (List.init g (fun i ->
+                  if i mod 2 = 0
+                  then Printf.sprintf "&a%d: ptr" i
+                  else Printf.sprintf "a%d: u64" i))
+         in
+         let src =
+           String.concat ""
+             (List.map
+                (fun (nm, g, fallible) ->
+                   Printf.sprintf "@extern %s(%s) -> i32%s\n"
+                     nm (params g)
+                     (if fallible then "!" else ""))
+                batch)
+           ^ "@extern sa_netx_shutdown() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_netx_shutdown()\n    !a\n"
+           ^ "    return 0\n"
+         in
+         let m = shrink76_load src in
+         let (text, blocks, families, piece_groups) =
+           Emit_c.emit_c_full_blocks_pieces m
+         in
+         let a =
+           Emit_c.blocklist_analyze_families ~extra_roots:[]
+             ~piece_groups text blocks families
+         in
+         let fam = a.Emit_c.bla_family in
+         roots src
+         = List.sort compare
+             (List.map (fun (nm, _, _) -> nm) batch)
+         && fam.Emit_c.fr_aligned = 963
+         && fam.Emit_c.fr_uncovered = 1
+         && fam.Emit_c.fr_named_aligned = 595
+         && fam.Emit_c.fr_unnamed_aligned = 368
+         && fam.Emit_c.fr_families = 89
+         && fam.Emit_c.fr_declared_names = 574
+         && a.Emit_c.bla_ref_group_missing = 0
+         && a.Emit_c.bla_ref_group_extra = 0
+         && a.Emit_c.bla_ref_closure_missing = 0
+         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_fallback = 0
+         && a.Emit_c.bla_span_covered = 963
+         && a.Emit_c.bla_span_exact = 963
+         && a.Emit_c.bla_span_piece_covered = 0
+         && a.Emit_c.bla_fine_anchored = 964
+         && a.Emit_c.bla_fine_derived = 0));
+  check "blocklist120 extern_core_synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK struct sa_fallible sa_net_tcp_connect(void * sa_p0, uint64_t sa_p1, uint64_t sa_p2) {\n"
+       ^ "  struct sa_fallible sa_fr = sa_cx_net_connect_fallible((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2);\n"
+       ^ "  return (struct sa_fallible){ sa_fr.status, (uint64_t)(uintptr_t)(sa_fr.value) };\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_net_tcp_connect";
+         bnames = [ "sa_net_tcp_connect" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_net_tcp_connect" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_net_tcp_connect",
+                     [ "SA_CORE_LINK";
+                       "sa_cx_net_connect_fallible";
+                       "sa_fallible"; "sa_fr";
+                       "sa_fallible";
+                       "sa_net_tcp_connect";
+                       "sa_p0"; "sa_p1";
+                       "sa_p2" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist120 extern_core_verdict_eq_text"
+    (let m = shrink76_load blocklist120_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist120 extern_core_accounting"
+    (let m = shrink76_load blocklist120_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist120 escapes_independent_extern_core"
+    (let m = shrink76_load blocklist120_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist120 report_extern_core_fields_byte_eq"
+    (let m = shrink76_load blocklist120_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist120_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":841"
+       && Util.contains line "\"fam_uncovered\":1"
+       && Util.contains line "\"ref_from_family\":841"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* blocklist119 (102080): extern core-link root
      fourth batch -- 36 of the 390 uncovered
      core-link entries (70 cases/230 names, refs
@@ -232504,12 +232978,12 @@ L_ENTRY:
                     "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3";
                     "sa_p4" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 908
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 548
+     && fam.Emit_c.fr_aligned = 909
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 549
      && fam.Emit_c.fr_unnamed_aligned = 360
-     && fam.Emit_c.fr_families = 26
-     && fam.Emit_c.fr_declared_names = 527
+     && fam.Emit_c.fr_families = 27
+     && fam.Emit_c.fr_declared_names = 528
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -232528,8 +233002,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 908
-     && a.Emit_c.bla_span_exact = 908
+     && a.Emit_c.bla_span_covered = 909
+     && a.Emit_c.bla_span_exact = 909
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -232664,19 +233138,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 955
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 595
+         && fam.Emit_c.fr_aligned = 956
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 596
          && fam.Emit_c.fr_unnamed_aligned = 360
-         && fam.Emit_c.fr_families = 73
-         && fam.Emit_c.fr_declared_names = 574
+         && fam.Emit_c.fr_families = 74
+         && fam.Emit_c.fr_declared_names = 575
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 955
-         && a.Emit_c.bla_span_exact = 955
+         && a.Emit_c.bla_span_covered = 956
+         && a.Emit_c.bla_span_exact = 956
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 956
          && a.Emit_c.bla_fine_derived = 0));
@@ -232830,9 +233304,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":908"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":908"
+       Util.contains line "\"fam_aligned\":909"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":909"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -232960,12 +233434,12 @@ L_ENTRY:
                     "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3";
                     "sa_p4"; "sa_p5"; "sa_p6" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 978
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 610
+     && fam.Emit_c.fr_aligned = 979
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 611
      && fam.Emit_c.fr_unnamed_aligned = 368
-     && fam.Emit_c.fr_families = 27
-     && fam.Emit_c.fr_declared_names = 588
+     && fam.Emit_c.fr_families = 28
+     && fam.Emit_c.fr_declared_names = 589
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -232984,8 +233458,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 8
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 978
-     && a.Emit_c.bla_span_exact = 978
+     && a.Emit_c.bla_span_covered = 979
+     && a.Emit_c.bla_span_exact = 979
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -233119,19 +233593,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 1024
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 656
+         && fam.Emit_c.fr_aligned = 1025
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 657
          && fam.Emit_c.fr_unnamed_aligned = 368
-         && fam.Emit_c.fr_families = 73
-         && fam.Emit_c.fr_declared_names = 634
+         && fam.Emit_c.fr_families = 74
+         && fam.Emit_c.fr_declared_names = 635
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 8
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 1024
-         && a.Emit_c.bla_span_exact = 1024
+         && a.Emit_c.bla_span_covered = 1025
+         && a.Emit_c.bla_span_exact = 1025
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 1025
          && a.Emit_c.bla_fine_derived = 0));
@@ -233284,9 +233758,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":978"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":978"
+       Util.contains line "\"fam_aligned\":979"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":979"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -233347,6 +233821,9 @@ L_ENTRY:
                 let d = f.Emit_c.fs_decl in
                 if d.Emit_c.fam_name = "extern_core"
                    && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n -> Util.starts_with n "sa_env_" || Util.starts_with n "sa_fs_")
+                        d.Emit_c.fam_root_names
                 then
                   Some
                     ( d.Emit_c.fam_root_names,
@@ -233397,12 +233874,12 @@ L_ENTRY:
                     "sa_fs_symlink"; "sa_p0"; "sa_p1";
                     "sa_p2"; "sa_p3" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 898
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 526
+     && fam.Emit_c.fr_aligned = 899
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 527
      && fam.Emit_c.fr_unnamed_aligned = 372
-     && fam.Emit_c.fr_families = 26
-     && fam.Emit_c.fr_declared_names = 505
+     && fam.Emit_c.fr_families = 27
+     && fam.Emit_c.fr_declared_names = 506
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -233421,8 +233898,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 898
-     && a.Emit_c.bla_span_exact = 898
+     && a.Emit_c.bla_span_covered = 899
+     && a.Emit_c.bla_span_exact = 899
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -233441,6 +233918,9 @@ L_ENTRY:
             (fun f ->
                let d = f.Emit_c.fs_decl in
                if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n -> Util.starts_with n "sa_env_" || Util.starts_with n "sa_fs_")
+                       d.Emit_c.fam_root_names
                then d.Emit_c.fam_root_names
                else [])
             families)
@@ -233579,19 +234059,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 975
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 603
+         && fam.Emit_c.fr_aligned = 976
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 604
          && fam.Emit_c.fr_unnamed_aligned = 372
-         && fam.Emit_c.fr_families = 103
-         && fam.Emit_c.fr_declared_names = 582
+         && fam.Emit_c.fr_families = 104
+         && fam.Emit_c.fr_declared_names = 583
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 975
-         && a.Emit_c.bla_span_exact = 975
+         && a.Emit_c.bla_span_covered = 976
+         && a.Emit_c.bla_span_exact = 976
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 976
          && a.Emit_c.bla_fine_derived = 0));
@@ -233744,9 +234224,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":898"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":898"
+       Util.contains line "\"fam_aligned\":899"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":899"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -233800,6 +234280,9 @@ L_ENTRY:
                 let d = f.Emit_c.fs_decl in
                 if d.Emit_c.fam_name = "extern_core"
                    && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n -> Util.starts_with n "sa_global_")
+                        d.Emit_c.fam_root_names
                 then
                   Some
                     ( d.Emit_c.fam_root_names,
@@ -233833,12 +234316,12 @@ L_ENTRY:
                     "sa_fallible"; "sa_global_u64_set";
                     "sa_p0"; "sa_p1"; "sa_p2" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 402
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 286
+     && fam.Emit_c.fr_aligned = 403
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 287
      && fam.Emit_c.fr_unnamed_aligned = 116
-     && fam.Emit_c.fr_families = 23
-     && fam.Emit_c.fr_declared_names = 268
+     && fam.Emit_c.fr_families = 24
+     && fam.Emit_c.fr_declared_names = 269
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -233857,8 +234340,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 402
-     && a.Emit_c.bla_span_exact = 402
+     && a.Emit_c.bla_span_covered = 403
+     && a.Emit_c.bla_span_exact = 403
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -233877,6 +234360,9 @@ L_ENTRY:
             (fun f ->
                let d = f.Emit_c.fs_decl in
                if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n -> Util.starts_with n "sa_global_")
+                       d.Emit_c.fam_root_names
                then d.Emit_c.fam_root_names
                else [])
             families)
@@ -234043,9 +234529,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":402"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":402"
+       Util.contains line "\"fam_aligned\":403"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":403"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234125,12 +234611,12 @@ L_ENTRY:
                   [ "SA_WEAK"; "sa_p0"; "sa_p1";
                     "sa_ts_missing_thing" ] ) ],
               [], 1, 1, "SA_WEAK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 285
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 180
+     && fam.Emit_c.fr_aligned = 286
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 181
      && fam.Emit_c.fr_unnamed_aligned = 105
-     && fam.Emit_c.fr_families = 17
-     && fam.Emit_c.fr_declared_names = 162
+     && fam.Emit_c.fr_families = 18
+     && fam.Emit_c.fr_declared_names = 163
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -234149,8 +234635,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 285
-     && a.Emit_c.bla_span_exact = 285
+     && a.Emit_c.bla_span_covered = 286
+     && a.Emit_c.bla_span_exact = 286
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -234334,9 +234820,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":285"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":285"
+       Util.contains line "\"fam_aligned\":286"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":286"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234391,9 +234877,9 @@ L_ENTRY:
         = [ ( 0, 0, 1,
               "/* generated by ocaml-sci emit_c (ruili-c) */",
               "#include <stdint.h>\n" ) ]
-     && fam.Emit_c.fr_aligned = 282
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 177
+     && fam.Emit_c.fr_aligned = 283
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 178
      && fam.Emit_c.fr_unnamed_aligned = 105
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
@@ -234413,8 +234899,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 282
-     && a.Emit_c.bla_span_exact = 282
+     && a.Emit_c.bla_span_covered = 283
+     && a.Emit_c.bla_span_exact = 283
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -234603,9 +235089,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":282"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":282"
+       Util.contains line "\"fam_aligned\":283"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":283"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234661,9 +235147,9 @@ L_ENTRY:
              families)
         = [ ("thr_other_head", 1, 2);
             ("thr_other_kf", 1, 1) ]
-     && fam.Emit_c.fr_aligned = 282
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 177
+     && fam.Emit_c.fr_aligned = 283
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 178
      && fam.Emit_c.fr_unnamed_aligned = 105
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
@@ -234683,8 +235169,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 282
-     && a.Emit_c.bla_span_exact = 282
+     && a.Emit_c.bla_span_covered = 283
+     && a.Emit_c.bla_span_exact = 283
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -234877,9 +235363,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":282"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":282"
+       Util.contains line "\"fam_aligned\":283"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":283"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234937,9 +235423,9 @@ L_ENTRY:
                 else None)
              families)
         = [ ("thr_fd_sig", 35); ("thr_fd_sig_pp", 19) ]
-     && fam.Emit_c.fr_aligned = 282
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 177
+     && fam.Emit_c.fr_aligned = 283
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 178
      && fam.Emit_c.fr_unnamed_aligned = 105
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
@@ -234959,8 +235445,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 282
-     && a.Emit_c.bla_span_exact = 282
+     && a.Emit_c.bla_span_covered = 283
+     && a.Emit_c.bla_span_exact = 283
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -235178,9 +235664,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":282"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":282"
+       Util.contains line "\"fam_aligned\":283"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":283"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
