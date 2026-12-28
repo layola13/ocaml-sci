@@ -32371,6 +32371,44 @@ let assign_inline4 =
   | Some "0" -> false
   | _ -> true
 
+(* Assign-inline round 5 (js120 audit, A/B default
+   off; SA_JS_ASSIGN_INLINE5=1 enables):
+   residual merges the earlier rounds miss:
+   (a) [x=y|<digits>|H1(plain-args);] followed by a
+   bare/[z=]/[return] call [H2(plain...,x,...);]
+   (copy/const round assumed a newline after the
+   first [;], so compact no-newline sites remained;
+   round 4 only merged [z=]/[return] next calls,
+   not bare ones);
+   (b) [x=H1(plain-args);if(x)] / [if(!x)] /
+   [if(x<cmp>0)] merges to [if(x=H1(...))] /
+   [if(!(x=H1(...)))] / [if((x=H1(...))<cmp>0)].
+   1,591 residual sites on the js119 connect
+   2,483,865 B; text sim raw -3,698 / gzip9
+   -1,653 / brotli11 -1,790 three-negative.
+   Evaluation order / throw points as rounds
+   js117/js119: callee and plain arguments before
+   [x] are read before the RHS in the merged form;
+   plain ident reads are unobservable, [H1] cannot
+   assign caller locals, exactly-once excludes a
+   preceding read of [x], [H1<>x]/[H2<>x] required.
+   If-form: the condition value, truthiness and
+   comparison are on the assigned value in both
+   forms; [H1] throws before the branch in both,
+   [x] assigned iff [H1] returns in both.  Copy/
+   const RHS is excluded from the if-form (1 site,
+   brotli-positive alone).  First statement must
+   start at a [;{}] boundary (or [case]/[default]
+   colon), so braceless bodies / ternary branches
+   never merge.  Strings/comments verbatim,
+   dynamic surface/template/regex shape aborts,
+   <30 sites unchanged, outermost pass iterated
+   to a fixpoint.  Please BEAR review. *)
+let assign_inline5 =
+  match Sys.getenv_opt "SA_JS_ASSIGN_INLINE5" with
+  | Some "1" -> true
+  | _ -> false
+
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
   | Some "0" -> false
@@ -40298,6 +40336,355 @@ let assign_inline4_body body =
                            ^ ");");
                         i := pos;
                         prev_sig := ';';
+                        incr sites;
+                        matched := true
+                      end
+                    end
+                  end
+                end
+              end
+            end;
+            if not !matched then begin
+              Buffer.add_string out x;
+              i := j;
+              prev_sig := x.[String.length x - 1]
+            end
+          end
+          else begin
+            Buffer.add_char out c;
+            if c <> ' ' && c <> '\n' && c <> '\t' then
+              prev_sig := c;
+            incr i
+          end
+        done;
+        (Buffer.contents out, !sites, !abort)
+      in
+      let rec iterate body total rounds =
+        if rounds >= 8 then (body, total, false)
+        else begin
+          let text, sites, abort = scan body in
+          if abort then (body, total, true)
+          else if sites = 0 then (body, total, false)
+          else iterate text (total + sites) (rounds + 1)
+        end
+      in
+      let text, total, abort = iterate body 0 0 in
+      if abort || total < 30 then body else text
+    end
+  end
+
+(* Assign-inline round 5 (js120 audit; switch
+   above): see switch comment for the argument.
+   Scanner copies string/comment literals verbatim;
+   dynamic surface / template / regex shape aborts
+   unchanged; fewer than 30 sites leaves the body
+   unchanged.  Please BEAR review. *)
+let assign_inline5_body body =
+  if not assign_inline5 then body
+  else begin
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let keywords =
+        [ "return"; "if"; "else"; "while"; "for"; "do";
+          "switch"; "case"; "default"; "break"; "continue";
+          "let"; "const"; "var"; "function"; "new"; "typeof";
+          "void"; "delete"; "in"; "of"; "instanceof"; "throw";
+          "try"; "catch"; "finally"; "class"; "this" ]
+      in
+      let scan body =
+        let n = String.length body in
+        let abort = ref false in
+        let sites = ref 0 in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        let starts_with_at pos sub =
+          let ls = String.length sub in
+          pos + ls <= n && String.sub body pos ls = sub
+        in
+        let read_ident pos =
+          let j = ref pos in
+          while !j < n && is_ident body.[!j] do
+            incr j
+          done;
+          (String.sub body pos (!j - pos), !j)
+        in
+        let case_colon pos =
+          let j = ref (pos - 1) in
+          while
+            !j >= 0
+            && (body.[!j] = '\n' || body.[!j] = ' '
+                || body.[!j] = '\t')
+          do
+            decr j
+          done;
+          if !j < 0 || body.[!j] <> ':' then false
+          else begin
+            decr j;
+            while !j >= 0 && is_digit body.[!j] do
+              decr j
+            done;
+            if !j >= 0 && body.[!j] = '+' then decr j;
+            (!j >= 3 && String.sub body (!j - 3) 4 = "case")
+            || (!j >= 6
+                && String.sub body (!j - 6) 7 = "default")
+          end
+        in
+        (* Plain argument list just past [(]: idents
+           (not keywords) / integer literals, closed
+           by [)];] when [semi], else by [)].  Return
+           (args, end) or ([], -1). *)
+        let parse_plain_args close pos =
+          if starts_with_at pos close then ([], -1)
+          else begin
+            let args = ref [] in
+            let ok = ref true in
+            let p = ref pos in
+            let more = ref true in
+            while !ok && !more do
+              let arg, q = read_ident !p in
+              if arg = "" || List.mem arg keywords then
+                ok := false
+              else begin
+                args := arg :: !args;
+                if q < n && body.[q] = ',' then p := q + 1
+                else if starts_with_at q close then begin
+                  p := q + String.length close;
+                  more := false
+                end
+                else ok := false
+              end
+            done;
+            if !ok then (List.rev !args, !p) else ([], -1)
+          end
+        in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          if c = '"' || c = '\'' then begin
+            let start = !i in
+            incr i;
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = body.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = c then closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            Buffer.add_substring out body start (!i - start);
+            prev_sig := c
+          end
+          else if
+            c = '/' && !i + 1 < n
+            && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+          then begin
+            let start = !i in
+            if body.[!i + 1] = '/' then begin
+              while !i < n && body.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < n do
+                if body.[!i] = '*' && body.[!i + 1] = '/'
+                then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then abort := true
+            end;
+            Buffer.add_substring out body start (!i - start)
+          end
+          else if c = '/' then begin
+            if
+              not
+                (is_ident !prev_sig || !prev_sig = ')'
+                 || !prev_sig = ']')
+            then abort := true;
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+          else if
+            is_ident c
+            && not (is_digit c)
+            && not (is_ident !prev_sig)
+            && !prev_sig <> '.'
+            && (!prev_sig = ';' || !prev_sig = '{'
+                || !prev_sig = '}' || !prev_sig = '\000'
+                || (!prev_sig = ':' && case_colon !i))
+          then begin
+            let x, j = read_ident !i in
+            let matched = ref false in
+            if
+              (not (List.mem x keywords))
+              && j < n && body.[j] = '='
+              && not (starts_with_at j "==")
+              && not (starts_with_at j "=>")
+            then begin
+              (* RHS: call [H1(plain)] (is_call) or plain
+                 ident / integer literal, closed by [;]. *)
+              let rhs, is_call, k =
+                if j + 1 < n && is_digit body.[j + 1] then begin
+                  let q = ref (j + 1) in
+                  while !q < n && is_digit body.[!q] do
+                    incr q
+                  done;
+                  (String.sub body (j + 1) (!q - j - 1),
+                   false, !q)
+                end
+                else begin
+                  let y, q = read_ident (j + 1) in
+                  if
+                    y = "" || List.mem y keywords
+                  then ("", false, j + 1)
+                  else if q < n && body.[q] = '(' then begin
+                    if y = x then ("", false, j + 1)
+                    else begin
+                      let a1, k = parse_plain_args ")" (q + 1) in
+                      if k < 0 then ("", false, j + 1)
+                      else
+                        (y ^ "(" ^ String.concat "," a1 ^ ")",
+                         true, k)
+                    end
+                  end
+                  else (y, false, q)
+                end
+              in
+              if rhs <> "" && starts_with_at k ";" then begin
+                let p = ref (k + 1) in
+                while
+                  !p < n
+                  && (body.[!p] = '\n' || body.[!p] = ' '
+                      || body.[!p] = '\t')
+                do
+                  incr p
+                done;
+                let p = !p in
+                (* If-form (call RHS only). *)
+                if
+                  is_call && starts_with_at p "if("
+                then begin
+                  let q = p + 3 in
+                  let cond, e =
+                    if starts_with_at q ("!" ^ x ^ ")") then
+                      ("!(" ^ x ^ "=" ^ rhs ^ ")",
+                       q + String.length x + 2)
+                    else if starts_with_at q (x ^ ")") then
+                      (x ^ "=" ^ rhs, q + String.length x + 1)
+                    else begin
+                      let ops =
+                        [ "==0)"; "!=0)"; "<=0)"; ">=0)";
+                          "<0)"; ">0)" ]
+                      in
+                      let rec find = function
+                        | [] -> ("", -1)
+                        | op :: rest ->
+                            if starts_with_at q (x ^ op) then
+                              ("(" ^ x ^ "=" ^ rhs ^ ")"
+                               ^ String.sub op 0
+                                   (String.length op - 1),
+                               q + String.length x
+                               + String.length op)
+                            else find rest
+                      in
+                      find ops
+                    end
+                  in
+                  if e > 0 then begin
+                    Buffer.add_string out ("if(" ^ cond ^ ")");
+                    i := e;
+                    prev_sig := ')';
+                    incr sites;
+                    matched := true
+                  end
+                end;
+                if not !matched then begin
+                  let pre, p =
+                    if starts_with_at p "return " then
+                      ("return ", p + 7)
+                    else begin
+                      let z, q = read_ident p in
+                      if
+                        z <> "" && not (is_digit z.[0])
+                        && not (List.mem z keywords)
+                        && q < n && body.[q] = '='
+                        && not (starts_with_at q "==")
+                        && not (starts_with_at q "=>")
+                      then (z ^ "=", q + 1)
+                      else ("", p)
+                    end
+                  in
+                  let h2, q2 = read_ident p in
+                  if
+                    h2 <> "" && h2 <> x
+                    && not (is_digit h2.[0])
+                    && not (List.mem h2 keywords)
+                    && q2 < n && body.[q2] = '('
+                  then begin
+                    let args, pos =
+                      let a, e =
+                        parse_plain_args ");" (q2 + 1)
+                      in
+                      if e > 0 then (a, e)
+                      else if pre = "return " then begin
+                        let a, e =
+                          parse_plain_args ")" (q2 + 1)
+                        in
+                        if
+                          e > 0 && e < n && body.[e] = '}'
+                        then (a, e)
+                        else ([], -1)
+                      end
+                      else ([], -1)
+                    in
+                    if pos > 0 then begin
+                      let count_x =
+                        List.length
+                          (List.filter (fun a -> a = x) args)
+                      in
+                      if count_x = 1 then begin
+                        let merged =
+                          List.map
+                            (fun a ->
+                              if a = x then x ^ "=" ^ rhs
+                              else a)
+                            args
+                        in
+                        Buffer.add_string out
+                          (pre ^ h2 ^ "("
+                           ^ String.concat "," merged
+                           ^ (if body.[pos - 1] = ';'
+                              then ");"
+                              else ")"));
+                        i := pos;
+                        prev_sig :=
+                          (if body.[pos - 1] = ';'
+                           then ';'
+                           else ')');
                         incr sites;
                         matched := true
                       end
@@ -55420,7 +55807,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    assign_inline4_body
+    assign_inline5_body
+    (assign_inline4_body
     (assign_cond_paren_body
     (copy_const_inline_body
     (bang_call_body
@@ -55486,7 +55874,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
