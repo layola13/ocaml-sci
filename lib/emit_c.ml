@@ -8979,6 +8979,13 @@ let emit_c_full_blocks_pieces (m : module_)
      batch flags so the segment116-120 batches
      stay cut during shadow *)
   let extern_core_http_fmt_cut = true in
+  (* segment122 (102468): extern core-link seventh
+     batch (sa_netx + sa_rsa + sa_modstate arms)
+     cut flag; shadow first, cut after the dual
+     comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-121
+     batches stay cut during shadow *)
+  let extern_core_netx_rsa_modstate_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13089,8 +13096,16 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      [sa_tmp]/[sa_tl] locals, recorded in the row,
      and [float_p 0] adds [sa_f64] exactly when
      parameter 0 is not F64/F32, recorded from
-     the same type condition).  The reference row
-     is declared
+     the same type condition).  segment122
+     (102468): seventh batch -- the sa_netx whole
+     group (7: init/listen/recv_ticket/
+     push_outbound/broadcast/close_slot/shutdown),
+     the sa_rsa whole group (6: jwk/spki, pkcs1
+     sign/verify, oaep decrypt, keygen) and the
+     sa_modstate whole group (4: get/set pairs
+     sharing a helper), all single-helper value,
+     no prelude, no status arm, no conditional
+     name.  The reference row is declared
      per arm from the same conditions that emit
      the body (never scanned from the emitted
      text): the SA_CORE_LINK macro and the defined
@@ -13121,7 +13136,9 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      corpus entries (34 names, refs 238, bytes
      8209, fallible 0, sa_fr 0) and all 18
      segment121 corpus entries (17 names, refs
-     130, bytes 4531, fallible 0, sa_fr 0).
+     130, bytes 4531, fallible 0, sa_fr 0) and all
+     23 segment122 corpus entries (17 names, refs
+     158, bytes 5623, fallible 0, sa_fr 0).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -13739,6 +13756,43 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_hc_ws_free" ], false, extern_core_http_fmt_cut)
       | "sa_http_websocket_free_v2" when n >= 1 ->
           Some ([ "sa_cx_hc_ws_free" ], false, extern_core_http_fmt_cut)
+      (* segment122 (102468): sa_netx whole group *)
+      | "sa_netx_init" when n >= 2 ->
+          Some ([ "sa_cx_netx_init" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_listen" when n >= 3 ->
+          Some ([ "sa_cx_netx_listen" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_recv_ticket" when n >= 2 ->
+          Some ([ "sa_cx_netx_recv_ticket" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_push_outbound" when n >= 4 ->
+          Some ([ "sa_cx_netx_push" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_broadcast" when n >= 5 ->
+          Some ([ "sa_cx_netx_broadcast" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_close_slot" when n >= 1 ->
+          Some ([ "sa_cx_netx_close_slot" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_shutdown" when n >= 0 ->
+          Some ([ "sa_cx_netx_shutdown" ], false, extern_core_netx_rsa_modstate_cut)
+      (* segment122 (102468): sa_rsa whole group *)
+      | "sa_rsa_jwk_to_spki" when n >= 7 ->
+          Some ([ "sa_cx_der_rsa_jwk_to_spki" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_spki_to_jwk" when n >= 5 ->
+          Some ([ "sa_cx_der_rsa_spki_to_jwk" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_pkcs1_verify" when n >= 8 ->
+          Some ([ "sa_cx_rsa_pkcs1_verify" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_pkcs1_sign" when n >= 8 ->
+          Some ([ "sa_cx_rsa_pkcs1_sign" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_oaep_sha256_decrypt" when n >= 9 ->
+          Some ([ "sa_cx_cr_rsa_oaep_decrypt" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_generate_keypair" when n >= 7 ->
+          Some ([ "sa_cx_cr_rsa_keygen" ], false, extern_core_netx_rsa_modstate_cut)
+      (* segment122 (102468): sa_modstate whole group *)
+      | "sa_modstate_get_u64" when n >= 1 ->
+          Some ([ "sa_cx_modstate_get" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_modstate_get" when n >= 1 ->
+          Some ([ "sa_cx_modstate_get" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_modstate_set_u64" when n >= 2 ->
+          Some ([ "sa_cx_modstate_set" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_modstate_set" when n >= 2 ->
+          Some ([ "sa_cx_modstate_set" ], false, extern_core_netx_rsa_modstate_cut)
       | _ -> None
     in
     match arm with
