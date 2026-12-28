@@ -3784,31 +3784,120 @@ L_ENTRY:
 L_ENTRY:
     memcpy dst, src, n
     return dst
+@sa_wasm_mem_give(p: ptr) -> void:
+L_ENTRY:
+    br_null p -> L_RET, L_HDR
+L_HDR:
+    hdr = sub p, 8
+    size = load hdr+0 as u64
+    small = ult size, 16
+    br small -> L_RET, L_SCAN0
+L_SCAN0:
+    st = &SA_WASM_THR_STATE
+    node = load st+80 as i64
+    jmp L_LOOP
+L_LOOP:
+    br_null node -> L_PUSH, L_CHK
+L_CHK:
+    dup = eq node, p
+    br dup -> L_RET, L_NEXT
+L_NEXT:
+    node = load node+0 as i64
+    jmp L_LOOP
+L_PUSH:
+    head = load st+80 as i64
+    store p+0, head as i64
+    store p+8, size as i64
+    store st+80, p as i64
+    return
+L_RET:
+    return
+@sa_wasm_mem_take(size: u64) -> ptr:
+L_ENTRY:
+    tiny = ult size, 16
+    br tiny -> L_MIN, L_SCAN0
+L_MIN:
+    size = add 0, 16
+    jmp L_SCAN0
+L_SCAN0:
+    st = &SA_WASM_THR_STATE
+    prev = add st, 80
+    node = load prev+0 as i64
+    jmp L_LOOP
+L_LOOP:
+    br_null node -> L_NONE, L_CHK
+L_CHK:
+    cap = load node+8 as i64
+    fits = uge cap, size
+    br fits -> L_TAKE, L_NEXT
+L_NEXT:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_LOOP
+L_TAKE:
+    nxt = load node+0 as i64
+    store prev+0, nxt as i64
+    t = add size, 7
+    used = and t, -8
+    rem = sub cap, used
+    split = uge rem, 24
+    br split -> L_SPLIT, L_WHOLE
+L_SPLIT:
+    rbase = add node, used
+    robj = add rbase, 8
+    rcap = sub rem, 8
+    store rbase+0, rcap as i64
+    head = load st+80 as i64
+    store robj+0, head as i64
+    store robj+8, rcap as i64
+    store st+80, robj as i64
+    hdr = sub node, 8
+    store hdr+0, used as i64
+    return node
+L_WHOLE:
+    return node
+L_NONE:
+    return 0
 @realloc(p: ptr, size: u64) -> ptr:
 L_ENTRY:
-    br_null p -> L_ALLOC, L_COPY
-L_ALLOC:
-    q = alloc size
-    memset q, 0, size
-    return q
-L_COPY:
+    zero = eq size, 0
+    br zero -> L_ZERO, L_NONZERO
+L_ZERO:
+    br_null p -> L_ALLOC, L_KEEP
+L_KEEP:
+    return p
+L_NONZERO:
+    br_null p -> L_ALLOC, L_OLD
+L_OLD:
     hdr = sub p, 8
     old = load hdr+0 as u64
-    big = ugt old, size
-    br big -> L_SHRINK, L_GROW
-L_SHRINK:
-    q2 = alloc size
-    memcpy q2, p, size
-    return q2
-L_GROW:
-    q3 = alloc size
-    memcpy q3, p, old
-    tail = add q3, old
+    fits = uge old, size
+    br fits -> L_KEEP, L_MOVE
+L_MOVE:
+    q = call @sa_wasm_mem_take(size)
+    br_null q -> L_BUMP, L_COPY
+L_BUMP:
+    q = alloc size
+    jmp L_COPY
+L_COPY:
+    memcpy q, p, old
+    tail = add q, old
     tlen = sub size, old
     memset tail, 0, tlen
-    return q3
+    call @sa_wasm_mem_give(p)
+    return q
+L_ALLOC:
+    q2 = call @sa_wasm_mem_take(size)
+    br_null q2 -> L_BUMP2, L_ZEROIT
+L_BUMP2:
+    q2 = alloc size
+    jmp L_ZEROIT
+L_ZEROIT:
+    memset q2, 0, size
+    return q2
 @sa_mem_free(p: ptr) -> void:
 L_ENTRY:
+    call @sa_wasm_mem_give(p)
     return
 @sa_time_sleep_ns(ns: u64) -> i32:
 L_ENTRY:
@@ -5544,7 +5633,8 @@ let thread_runtime_deps = function
   | _ -> []
 
 let is_thread_helper name =
-  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_thr_"
+  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_mem_"
+  || String.length name >= 12 && String.sub name 0 12 = "sa_wasm_thr_"
   || String.length name >= 13 && String.sub name 0 13 = "sa_wasm_chan_"
   || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_cz_"
   || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_mp_"

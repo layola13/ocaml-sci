@@ -1471,3 +1471,15 @@ raw 源行文本（`instruction.raw_text` 字段删除；Dce 改为扫描
 132 万行 stage1 峰值 534→385MiB（-28%）、墙钟 24.8→12.5s，
 check 545→397MiB；44 万行 stage1 180→138MiB。wasm/glue
 与瘦身前逐字节相同。外推 ococ stage1 峰值约 2.3→1.7GB。
+
+运行内存第一压（2026-12-28，服务器版 Node byteLength 口径）：
+linear memory byteLength = 初始页（静态区）+ bump 分配总量，
+后端隐藏池约 0，memory max 声明/glue/Node 对 byteLength 贡献 0；
+mmap reserve 申请即全额 grow、永不 shrink，munmap free-list 复用。
+`sa_mem_free`/`realloc` 改走独立 free list（first-fit + split，
+double-free 扫描拒绝，realloc 缩小/容量内原地、放大搬移后旧块入列，
+realloc(0) 清零语义不变）：合成 churn 64×1MiB realloc+free 的
+byteLength 65.0625→2.0625 MiB，reserve 形 194.0625 不变。
+残余：SA `alloc` 对象 `release` 仍 no-op 不复用（下一池子，
+需先定 release 边界）；free list first-fit 线性扫描、无 size class；
+mmap 新鲜区全量 memset 使 RSS≈byteLength（RSS 池子，非 byteLength）。

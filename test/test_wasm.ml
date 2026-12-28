@@ -8242,6 +8242,100 @@ L_NO:
      && String.length g_md5 < 14000)
     (Printf.sprintf "md5 glue %d bytes"
        (String.length g_md5));
+  (* runtime-mem slim: sa_mem_free/realloc free-list reuse.
+     byteLength is the server metric: churn must not grow
+     linear memory once a block is freed. *)
+  check_glue "mem free reuse zeroed split"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 1048576)
+    store p+0, 99 as u64
+    call @sa_mem_free(p)
+    q = call @realloc(0, 524288)
+    same = eq q, p
+    z = load q+0 as u64
+    okz = eq z, 0
+    r = call @realloc(0, 262144)
+    store r+0, 5 as u64
+    v = load r+0 as u64
+    okv = eq v, 5
+    total = add same, okz
+    total = add total, okv
+    ok = eq total, 3
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 1.0625";
+  check_glue "mem churn byteLength bounded"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 1048576)
+    store p+0, 7 as u64
+    n = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    q = call @realloc(0, 1048576)
+    store q+0, n as u64
+    call @sa_mem_free(q)
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    v = load p+0 as u64
+    r = trunc v as i32
+    return r
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "7 2.0625";
+  check_glue "mem realloc inplace move doublefree"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 4096)
+    store p+0, 11 as u64
+    q = call @realloc(p, 1024)
+    same = eq q, p
+    v = load q+0 as u64
+    okv = eq v, 11
+    big = call @realloc(q, 1048576)
+    moved = ne big, q
+    w = load big+0 as u64
+    okw = eq w, 11
+    t = load big+1048568 as u64
+    okt = eq t, 0
+    call @sa_mem_free(big)
+    call @sa_mem_free(big)
+    a = call @realloc(0, 1048576)
+    b = call @realloc(0, 1048576)
+    diff = ne a, b
+    total = add same, okv
+    total = add total, moved
+    total = add total, okw
+    total = add total, okt
+    total = add total, diff
+    ok = eq total, 6
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
   (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
      form -- depth 1 there targets a 0-operand construct,
      so instantiation itself CompileErrors in
