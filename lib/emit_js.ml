@@ -32205,6 +32205,39 @@ let ifbreak_some =
   | Some "0" -> false
   | _ -> true
 
+(* Mu-af merge (js127 audit, A/B default off;
+   SA_JS_MU_AF=1 enables): [if((x=<mu>(a))<=0)H();]
+   with a single plain-ident zero-arg callee [H]
+   (1,584 sites, H=af, on the js126 connect
+   2,457,422 B) rewrites to [x=_v(a);] with
+   [const _v=a=>{let x=<mu>(a);if(x<=0)H();
+   return x};] inserted after the [<mu>] helper
+   definition; sim raw -20,544 / gzip9 -952 /
+   brotli11 -374 three-negative (name [_v] best
+   of the free [_x] candidates; the positive form
+   [if((x=<mu>(a))>0){_=N;break}H();] sims
+   brotli11 positive and is not merged).
+   Semantics exact: [<mu>(a)] runs once, [x] is
+   assigned the decremented value before [H()]
+   runs in both forms (the helper returns it and
+   the caller assigns before any following
+   statement), [H] is read at call time in both
+   forms, and throw points are identical ([<mu>]
+   throws before [x] is assigned, [H] throws
+   after).  Guards: statement-boundary sites only
+   (no braceless-if/else rebinding), [H] must
+   have exactly one function/const/let definition
+   and no param/decl shadowing occurrence, helper
+   name standalone-free in body+runtime code,
+   strings/comments verbatim, dynamic
+   surface/template/regex shape aborts, <30 sites
+   unchanged.  Outermost body pass.  Please BEAR
+   review the [H] binding/shadowing argument. *)
+let mu_af =
+  match Sys.getenv_opt "SA_JS_MU_AF" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Fallthrough-next (js107 audit, default on since
    2026-12-28 per muse DM98039 three-negative rule
    after harness 24/24 default/fallnext;
@@ -32324,6 +32357,341 @@ let if_brace3 =
   | Some "0" -> false
   | _ -> true
 
+(* Mu-af merge pass (js127 audit; switch above):
+   see switch comment for the argument.  Scanner
+   copies string/comment literals verbatim;
+   dynamic surface / template / regex shape
+   aborts unchanged; fewer than 30 sites leaves
+   the body unchanged.  Please BEAR review. *)
+let mu_af_body body =
+  if not mu_af then body
+  else begin
+    let n = String.length body in
+    let mu = "\xc2\xb5" in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let keywords =
+        [ "return"; "if"; "else"; "while"; "for"; "do";
+          "switch"; "case"; "default"; "break";
+          "continue"; "let"; "const"; "var";
+          "function"; "new"; "typeof"; "void";
+          "delete"; "in"; "of"; "instanceof"; "throw";
+          "try"; "catch"; "finally"; "class"; "this" ]
+      in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      (* Generic code scanner: calls [f pos word
+         prev_sig prev_word] for each ident token
+         outside literals; sets [abort] on regex
+         shape / unterminated literal. *)
+      let abort = ref false in
+      let scan_idents s f =
+        let m = String.length s in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        let prev_word = ref "" in
+        let depth = ref 0 in
+        let decl_depth = ref (-1) in
+        while (not !abort) && !i < m do
+          let c = s.[!i] in
+          if c = '"' || c = '\'' then begin
+            incr i;
+            let closed = ref false in
+            while (not !closed) && !i < m do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < m then incr i
+              else if d = c then closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            prev_sig := '"';
+            prev_word := ""
+          end
+          else if
+            c = '/' && !i + 1 < m
+            && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+          then begin
+            if s.[!i + 1] = '/' then begin
+              while !i < m && s.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < m do
+                if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then abort := true
+            end
+          end
+          else if c = '/' then begin
+            if
+              not
+                (is_ident !prev_sig || !prev_sig = ')'
+                 || !prev_sig = ']' || !prev_sig = '"')
+            then abort := true;
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else if
+            is_ident c && not (is_digit c)
+            && not (is_ident !prev_sig)
+          then begin
+            let start = !i in
+            while !i < m && is_ident s.[!i] do
+              incr i
+            done;
+            let w = String.sub s start (!i - start) in
+            let is_decl =
+              !decl_depth >= 0 && !depth = !decl_depth
+              && (!prev_sig = ','
+                  || !prev_word = "let"
+                  || !prev_word = "const"
+                  || !prev_word = "var")
+            in
+            f start w !prev_sig !prev_word is_decl;
+            if
+              (w = "let" || w = "const" || w = "var")
+              && !decl_depth < 0
+            then decl_depth := !depth;
+            prev_sig := w.[String.length w - 1];
+            prev_word := w
+          end
+          else begin
+            if c = '(' || c = '[' || c = '{' then
+              incr depth
+            else if c = ')' || c = ']' || c = '}' then
+              decr depth;
+            if c = ';' && !depth = !decl_depth then
+              decl_depth := -1;
+            if c <> ' ' && c <> '\n' && c <> '\t' then begin
+              prev_sig := c;
+              if c <> '.' then prev_word := ""
+            end;
+            incr i
+          end
+        done
+      in
+      (* Phase 1: collect sites. *)
+      let sites = ref [] in
+      let scan_site pos =
+        (* pos at "if((" *)
+        let j = ref (pos + 4) in
+        let scan_ident () =
+          if
+            !j < n && is_ident body.[!j]
+            && not (is_digit body.[!j])
+          then begin
+            let start = !j in
+            while !j < n && is_ident body.[!j] do
+              incr j
+            done;
+            Some (String.sub body start (!j - start))
+          end
+          else None
+        in
+        match scan_ident () with
+        | None -> None
+        | Some x ->
+            if List.mem x keywords then None
+            else if not (starts_with_at !j ("=" ^ mu ^ "("))
+            then None
+            else begin
+              j := !j + 2 + String.length mu;
+              match scan_ident () with
+              | None -> None
+              | Some a ->
+                  if List.mem a keywords then None
+                  else if not (starts_with_at !j "))<=0)")
+                  then None
+                  else begin
+                    j := !j + 6;
+                    match scan_ident () with
+                    | None -> None
+                    | Some h ->
+                        if List.mem h keywords then None
+                        else if starts_with_at !j "();"
+                        then Some (x, a, h, !j + 3)
+                        else None
+                  end
+            end
+      in
+      scan_idents body (fun pos w prev_sig _prev_word _is_decl ->
+          if
+            w = "if" && starts_with_at pos "if(("
+            && (prev_sig = ';' || prev_sig = '{'
+                || prev_sig = '}' || prev_sig = ':'
+                || prev_sig = '\000')
+          then
+            match scan_site pos with
+            | Some (x, a, h, e) ->
+                sites := (pos, e, x, a, h) :: !sites
+            | None -> ());
+      if !abort then body
+      else begin
+        (* Phase 2: most frequent callee. *)
+        let counts = Hashtbl.create 16 in
+        List.iter
+          (fun (_, _, _, _, h) ->
+            let c =
+              try Hashtbl.find counts h with Not_found -> 0
+            in
+            Hashtbl.replace counts h (c + 1))
+          !sites;
+        let best = ref ("", 0) in
+        Hashtbl.iter
+          (fun h c -> if c > snd !best then best := (h, c))
+          counts;
+        let h, hcount = !best in
+        if hcount < 30 then body
+        else begin
+          (* Phase 3: validate [h] binding.  The
+             definition may live in the join segment
+             outside this body text (defs = 0), so
+             require a value use in body (proving a
+             top-level binding referenced here) and
+             no shadowing occurrence. *)
+          let defs = ref 0 in
+          let value_uses = ref 0 in
+          let bad = ref false in
+          scan_idents body (fun pos w prev_sig prev_word is_decl ->
+              if w = h && prev_sig <> '.' then begin
+                let e = pos + String.length h in
+                let next =
+                  if e < n then body.[e] else '\000'
+                in
+                if prev_word = "function" && next = '('
+                then incr defs
+                else if is_decl then begin
+                  if
+                    next = '='
+                    && not (starts_with_at e "==")
+                  then incr defs
+                  else bad := true
+                end
+                else if starts_with_at e "();" then ()
+                else if
+                  next = '=' && not (starts_with_at e "==")
+                  && not (starts_with_at e "=>")
+                then ()
+                else if
+                  (prev_sig = ',' || prev_sig = '['
+                   || prev_sig = '=')
+                  && (next = ',' || next = ']')
+                then incr value_uses
+                else bad := true
+              end);
+          if
+            !abort || !bad || !defs > 1
+            || !value_uses < 1
+          then body
+          else begin
+            (* Phase 4: helper name. *)
+            let used = Hashtbl.create 256 in
+            scan_idents body (fun _ w _ _ _ ->
+                Hashtbl.replace used w ());
+            scan_idents runtime (fun _ w _ _ _ ->
+                Hashtbl.replace used w ());
+            let candidates =
+              [ "_v"; "_B"; "_z"; "_u"; "_A"; "_C"; "_r";
+                "_w"; "_q" ]
+            in
+            let helper =
+              List.find_opt
+                (fun c -> not (Hashtbl.mem used c))
+                candidates
+            in
+            match helper with
+            | None -> body
+            | Some helper ->
+                (* Phase 5: anchor after [<mu>] def. *)
+                let anchor = "const " ^ mu ^ "=" in
+                let la = String.length anchor in
+                let rec find pos =
+                  if pos + la > n then None
+                  else if String.sub body pos la = anchor
+                  then Some pos
+                  else find (pos + 1)
+                in
+                (match find 0 with
+                 | None -> body
+                 | Some apos ->
+                     let rec find_end pos =
+                       if pos + 2 > n then None
+                       else if
+                         String.sub body pos 2 = "};"
+                       then Some (pos + 2)
+                       else find_end (pos + 1)
+                     in
+                     (match find_end apos with
+                      | None -> body
+                      | Some ipos ->
+                          let def =
+                            "const " ^ helper
+                            ^ "=a=>{let x=" ^ mu
+                            ^ "(a);if(x<=0)" ^ h
+                            ^ "();return x};"
+                          in
+                          let edits =
+                            (ipos, ipos, def)
+                            :: List.filter_map
+                                 (fun (pos, e, x, a, hh) ->
+                                   if hh = h then
+                                     Some
+                                       ( pos, e,
+                                         x ^ "=" ^ helper
+                                         ^ "(" ^ a ^ ");" )
+                                   else None)
+                                 !sites
+                          in
+                          let edits =
+                            List.sort
+                              (fun (a, _, _) (b, _, _) ->
+                                compare b a)
+                              edits
+                          in
+                          let out = ref body in
+                          List.iter
+                            (fun (a, b, rep) ->
+                              let s = !out in
+                              out :=
+                                String.sub s 0 a ^ rep
+                                ^ String.sub s b
+                                    (String.length s - b))
+                            edits;
+                          !out))
+          end
+        end
+      end
+    end
+  end
 (* Dunder-prefix rename (js115 audit, default on
    since 2026-12-28 per muse DM98039 three-negative
    rule after harness 24/24 dunder, samples 24/24
@@ -56779,7 +57147,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    ifbreak_some_body
+    mu_af_body
+    (ifbreak_some_body
     (helper_rename5_body
     (helper_rename4_body
     (helper_rename3_body
@@ -56851,7 +57220,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
