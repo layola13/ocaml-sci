@@ -32053,8 +32053,10 @@ let s2_rename =
 
 let s2_renamed = ref false
 
-(* [$S5]->[é] rename (js111 audit, A/B default off;
-   SA_JS_S5_RENAME=1 enables): [$S5] is a
+(* [$S5]->[é] rename (js111 audit, default on
+   since 2026-12-28 per muse DM98039 three-negative
+   rule after harness 24/24 s5;
+   SA_JS_S5_RENAME=0 disables): [$S5] is a
    fixed-offset store helper with 2,117 sites on
    the js110 connect 2,520,954 B.  Every ASCII
    1-char name is taken, so the new name is the
@@ -32074,8 +32076,8 @@ let s2_renamed = ref false
    Please BEAR review. *)
 let s5_rename =
   match Sys.getenv_opt "SA_JS_S5_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let s5_renamed = ref false
 
