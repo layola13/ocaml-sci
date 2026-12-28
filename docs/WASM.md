@@ -1000,6 +1000,13 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   try_table 只接内部 tag；正常 finish、深栈 exit、
   嵌套 create、join result 皆探针覆盖，panic
   穿透（默认 trap / try_table 形 sa_exn_tag 不被接）。
+  catch label depth 不计 try_table 自身，紧邻外层
+  $catch 为 depth 0（曾误发 1 跳过 $catch 落再外层
+  构造，thr58 因外层同为 i64 结果假绿；NO_STRUCTURED
+  dispatch 形下 depth 1 落 0-operand 构造、实例化即
+  CompileError，科莫多 stage1 实测；muse 102583
+  一字订正 1→0，字节探针 + NO_STRUCTURED 功能探针
+  thrdepth 入 test_wasm）。
 - **JS 目录面（cluster 59）**：`api.fsReaddir(path,
   {recursive?,maxEntries?})`（直子缺省、隐式父目录
   合成标 `implicit`、条目带 stat 元数据、超
