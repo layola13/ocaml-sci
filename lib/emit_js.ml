@@ -32200,15 +32200,20 @@ let if_brace3 =
   | Some "0" -> false
   | _ -> true
 
-(* Dunder-prefix rename (js115 audit, A/B default
-   off; SA_JS_DUNDER_PREFIX=1 enables): runtime
+(* Dunder-prefix rename (js115 audit, default on
+   since 2026-12-28 per muse DM98039 three-negative
+   rule after harness 24/24 dunder, samples 24/24
+   down; SA_JS_DUNDER_PREFIX=0 disables): runtime
    [__name] identifiers (272 distinct, 1,167 occ
    on the js114 connect 2,512,670 B) rename to
    their shortest free prefix ([__dv]->[__],
    [__srem64]->[__s], ...), assigned by descending
    occ*(len-2) gain over body+runtime code tokens.
-   Text sim raw -4,687 / gzip9 -1,210 /
-   brotli11 -539 three-negative.  A name is
+   Final-text sim raw -4,687 / gzip9 -1,210 /
+   brotli11 -539; measured (prefixes assigned on
+   unpruned body+runtime frequencies, so longer)
+   raw -2,749 / gzip9 -1,024 / brotli11 -603
+   three-negative, connect 2,509,921 B.  A name is
    excluded if it occurs after [.] (property),
    in shorthand/key position [{__x}]/[{__x:}],
    after [get]/[set], or inside any string/
@@ -32227,8 +32232,8 @@ let if_brace3 =
    Please BEAR review. *)
 let dunder_prefix =
   match Sys.getenv_opt "SA_JS_DUNDER_PREFIX" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let dunder_map : (string * string) list ref = ref []
 
