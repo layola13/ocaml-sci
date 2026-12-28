@@ -2330,6 +2330,30 @@ L_DONE:
     "console.log(e.main())" "42";
   check_cf "irreducible counted dispatch" irreducible_src
     "s=0 d=1";
+  (* Code-section slim: mega function (600 diamonds, 1800+
+     blocks, >128 slots) must stay structured and coalesce
+     via interval coloring -- the old dominator matrix /
+     list-set interference made ococ-scale functions OOM
+     or skip both passes. *)
+  let mega_src =
+    let b = Buffer.create 65536 in
+    Buffer.add_string b
+      "@main() -> i32:\nL_ENTRY:\n    acc = add 0, 0\n";
+    for i = 0 to 599 do
+      Printf.bprintf b
+        "    ok%d = sgt acc, %d\n    br ok%d -> L_Y%d, L_N%d\n"
+        i (i mod 97) i i i;
+      Printf.bprintf b "L_Y%d:\n    a%d = add acc, 1\n    jmp L_J%d\n"
+        i i i;
+      Printf.bprintf b "L_N%d:\n    a%d = add acc, 1\n" i i;
+      Printf.bprintf b "L_J%d:\n    acc = add a%d, 0\n" i i
+    done;
+    Buffer.add_string b
+      "    r = sub acc, 558\n    !acc\n    return r\n";
+    Buffer.contents b in
+  check_run "mega structured interval-coalesce runs" mega_src
+    "console.log(e.main())" "42";
+  check_cf "mega counted structured" mega_src "s=1 d=0";
   (* Cluster 19: locals coalescing -- disjoint-lifetime temps
      share one slot (counted in sa.controlflow), simultaneously
      live names never merge. *)

@@ -378,8 +378,25 @@ let peephole_body (src : string) : string =
       else if shift >= bits then raise Exit
       else go (shift + 7) acc in
     go 0 0L in
-  (* construct kinds: 0 func 1 block 2 loop 3 if/try *)
-  let stack = ref [ 0 ] in
+  (* construct kinds: 0 func 1 block 2 loop 3 if/try;
+     array stack: structured mega functions nest one
+     construct per forward target, so br-depth kind lookup
+     must be O(1), not List.nth over the nesting depth *)
+  let stack_arr = ref (Array.make 64 0) in
+  let stack_sp = ref 1 in
+  let stack_push k =
+    if !stack_sp = Array.length !stack_arr then begin
+      let bigger = Array.make (2 * !stack_sp) 0 in
+      Array.blit !stack_arr 0 bigger 0 !stack_sp;
+      stack_arr := bigger
+    end;
+    !stack_arr.(!stack_sp) <- k; incr stack_sp in
+  let stack_pop () =
+    if !stack_sp = 0 then raise Exit;
+    decr stack_sp; !stack_arr.(!stack_sp) in
+  let stack_top () =
+    if !stack_sp = 0 then raise Exit;
+    !stack_arr.(!stack_sp - 1) in
   let decode () =
     let acc = ref [] in
     while !pos < n do
@@ -391,18 +408,11 @@ let peephole_body (src : string) : string =
       (match op with
        | 0x00 | 0x01 | 0x0a | 0x0f | 0x19 | 0x1a | 0x1b
        | 0xd1 -> ()
-       | 0x05 ->
-           (match !stack with
-            | 3 :: rest -> stack := 3 :: rest
-            | _ -> raise Exit)
-       | 0x0b ->
-           (match !stack with
-            | _ :: rest -> stack := rest
-            | [] -> raise Exit)
+       | 0x05 -> if stack_top () <> 3 then raise Exit
+       | 0x0b -> ignore (stack_pop ())
        | 0x02 | 0x03 | 0x04 | 0x06 ->
            ignore (sleb_r 33);
-           stack := (match op with 0x03 -> 2 | 0x02 -> 1 | _ -> 3)
-                    :: !stack
+           stack_push (match op with 0x03 -> 2 | 0x02 -> 1 | _ -> 3)
        | 0x1f ->
            ignore (sleb_r 33);
            let cnt = uleb_r () in
@@ -411,16 +421,15 @@ let peephole_body (src : string) : string =
              if kind = 0 || kind = 1 then ignore (uleb_r ());
              ignore (uleb_r ())
            done;
-           stack := 3 :: !stack
+           stack_push 3
        | 0x07 | 0x08 | 0x09 -> arg := uleb_r ()
        | 0x18 ->
-           arg := uleb_r ();
-           (match !stack with
-            | _ :: rest -> stack := rest | [] -> raise Exit)
+           arg := uleb_r (); ignore (stack_pop ())
        | 0x0c | 0x0d ->
            arg := uleb_r ();
-           aux := (match List.nth_opt !stack !arg with
-                   | Some k -> k | None -> raise Exit)
+           aux := (if !arg < !stack_sp
+                   then !stack_arr.(!stack_sp - 1 - !arg)
+                   else raise Exit)
        | 0x0e ->
            let cnt = uleb_r () in
            for _ = 0 to cnt do ignore (uleb_r ()) done
@@ -455,7 +464,7 @@ let peephole_body (src : string) : string =
                praw = String.sub src start (!pos - start) }
              :: !acc
     done;
-    if !stack <> [] then raise Exit;
+    if !stack_sp <> 0 then raise Exit;
     List.rev !acc in
   let mk op arg =
     let b = Buffer.create 8 in
@@ -545,130 +554,133 @@ let peephole_body (src : string) : string =
                                  (Int64.logand b 0xffffffffL) >= 0
                            then 1L else 0L))
     | _ -> None in
-  let rec rewrite = function
-    | [] -> []
+  (* tail-recursive accumulator form: mega functions
+     have 100k+ instructions; the cons-recursive form
+     stack-overflowed at ococ scale *)
+  let rec rewrite acc = function
+    | [] -> List.rev acc
     | { pop = 0x01; _ } :: rest ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x7d | 0x85 -> true | _ -> false) ->
-        incr peephole_rewrites; mkc64 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc64 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x6b | 0x73 -> true | _ -> false) ->
-        incr peephole_rewrites; mkc32 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x51 | 0x46 | 0x57 | 0x58 | 0x59 | 0x5a
                | 0x4c | 0x4d | 0x4e | 0x4f -> true
                | _ -> false) ->
-        incr peephole_rewrites; mkc32 1L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 1L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x52 | 0x47 | 0x53 | 0x54 | 0x55 | 0x56
                | 0x48 | 0x49 | 0x4a | 0x4b -> true
                | _ -> false) ->
-        incr peephole_rewrites; mkc32 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x83 | 0x84 | 0x71 | 0x72 -> true
                | _ -> false) ->
-        incr peephole_rewrites; a :: rewrite rest
+        incr peephole_rewrites; rewrite (a :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x42 && b.pop = 0x42 ->
         (match fold64 c.pop a.parg64 b.parg64 with
          | Some r
            when String.length r.praw
                 <= String.length a.praw + String.length b.praw + 1 ->
-             incr peephole_rewrites; r :: rewrite rest
-         | _ -> a :: rewrite (b :: c :: rest))
+             incr peephole_rewrites; rewrite (r :: acc) rest
+         | _ -> rewrite (a :: acc) (b :: c :: rest))
     | a :: b :: c :: rest
       when a.pop = 0x41 && b.pop = 0x41 ->
         (match fold32 c.pop a.parg64 b.parg64 with
          | Some r
            when String.length r.praw
                 <= String.length a.praw + String.length b.praw + 1 ->
-             incr peephole_rewrites; r :: rewrite rest
-         | _ -> a :: rewrite (b :: c :: rest))
+             incr peephole_rewrites; rewrite (r :: acc) rest
+         | _ -> rewrite (a :: acc) (b :: c :: rest))
     | a :: b :: rest
       when a.pop = 0x21 && b.pop = 0x20 && a.parg = b.parg ->
-        incr peephole_rewrites; mk 0x22 a.parg :: rewrite rest
+        incr peephole_rewrites; rewrite (mk 0x22 a.parg :: acc) rest
     | a :: b :: rest
       when a.pop = 0x20 && b.pop = 0x21 && a.parg = b.parg ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest when a.pop = 0x22 && b.pop = 0x1a ->
-        incr peephole_rewrites; mk 0x21 a.parg :: rewrite rest
+        incr peephole_rewrites; rewrite (mk 0x21 a.parg :: acc) rest
     | a :: b :: rest
       when b.pop = 0x1a
            && (match a.pop with
                | 0x20 | 0x23 | 0x41 | 0x42 | 0x43 | 0x44 | 0xd2
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x0c && a.parg = 0 && a.paux <> 2
            && b.pop = 0x0b ->
-        incr peephole_rewrites; b :: rewrite rest
+        incr peephole_rewrites; rewrite (b :: acc) rest
     | a :: b :: rest
       when a.pop = 0x42 && a.parg64 = 0L
            && (match b.pop with
                | 0x7c | 0x7d | 0x84 | 0x85 | 0x86 | 0x87 | 0x88
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x42 && a.parg64 = -1L && b.pop = 0x83 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x41 && a.parg64 = 0L
            && (match b.pop with
                | 0x6a | 0x6b | 0x72 | 0x73 | 0x74 | 0x75 | 0x76
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x41 && a.parg64 = -1L && b.pop = 0x71 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when (a.pop = 0xac || a.pop = 0xad) && b.pop = 0xa7 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest when a.pop = 0xa7 && b.pop = 0xac ->
-        incr peephole_rewrites; mkop 0xc2 :: rewrite rest
+        incr peephole_rewrites; rewrite (mkop 0xc2 :: acc) rest
     | a :: b :: rest
       when a.pop = b.pop
            && (match a.pop with
                | 0xc0 | 0xc1 | 0xc2 | 0xc3 | 0xc4 -> true
                | _ -> false) ->
-        incr peephole_rewrites; a :: rewrite rest
+        incr peephole_rewrites; rewrite (a :: acc) rest
     | a :: b :: rest when a.pop = 0x41 && b.pop = 0xad ->
         incr peephole_rewrites;
-        mkc64 (Int64.logand a.parg64 0xffffffffL) :: rewrite rest
+  rewrite (mkc64 (Int64.logand a.parg64 0xffffffffL) :: acc) rest
     | a :: b :: rest when a.pop = 0x41 && b.pop = 0xac ->
         incr peephole_rewrites;
-        mkc64 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xa7 ->
         incr peephole_rewrites;
-        mkc32 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc32 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc0 ->
         incr peephole_rewrites;
-        mkc64 (sext 8 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 8 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc1 ->
         incr peephole_rewrites;
-        mkc64 (sext 16 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 16 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc2 ->
         incr peephole_rewrites;
-        mkc64 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest
       when (a.pop = 0x42 && b.pop = 0x50)
            || (a.pop = 0x41 && b.pop = 0x45) ->
         incr peephole_rewrites;
-        mkc32 (if a.parg64 = 0L then 1L else 0L) :: rewrite rest
-    | a :: rest -> a :: rewrite rest in
+  rewrite (mkc32 (if a.parg64 = 0L then 1L else 0L) :: acc) rest
+    | a :: rest -> rewrite (a :: acc) rest in
   (* Cluster 22 propagation.  known: slot -> `C64 v | `C32 v
      | `Copy src.  A store invalidates copies of its slot. *)
   let propagate_enabled =
@@ -841,7 +853,7 @@ let peephole_body (src : string) : string =
     let instrs = decode () in
     let rec fixpoint rounds cur =
       let before = !peephole_rewrites in
-      let next = rewrite (propagate cur) in
+      let next = rewrite [] (propagate cur) in
       if !peephole_rewrites = before || rounds >= 16 then next
       else fixpoint (rounds + 1) next in
     let out = Buffer.create n in
@@ -1250,110 +1262,257 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
   let preds = Array.make nblocks [] in
   Array.iteri (fun bi ts ->
     List.iter (fun t -> preds.(t) <- bi :: preds.(t)) ts) succ;
+  (* Code-section slim: structured analysis must scale to
+     ococ-size functions.  The previous form kept an
+     nblocks x nblocks dominator matrix and rescanned loop
+     lists per block/edge -- a synthetic 8k-diamond function
+     (24k blocks) OOMed at ~5.9GiB even with
+     SA_WASM_NO_STRUCTURED=1 (analysis ran before the env
+     check), which is why large programs had to stay on the
+     dispatch form (+30B/function measured on syn20k).
+     Replacement, same eligibility semantics: Cooper et al.
+     iterative idom over reverse postorder + tin/tout
+     dominance queries, timestamped natural-loop walks
+     (count/min/max instead of a bool array per header),
+     interval sweeps for laminar/region checks, and hash
+     lookups for header/latch/target/depth.  All iterative:
+     no recursion depth proportional to block count. *)
   let reachable = Array.make nblocks false in
-  let rec reach i =
-    if not reachable.(i) then begin
-      reachable.(i) <- true; List.iter reach succ.(i)
-    end in
-  reach 0;
-  (* dominators, iterative over reachable blocks *)
-  let dom = Array.init nblocks (fun i ->
-    Array.init nblocks (fun j -> i = 0 && j = 0 || i <> 0)) in
-  let dom_changed = ref true in
-  while !dom_changed do
-    dom_changed := false;
-    for i = 1 to nblocks - 1 do
-      if reachable.(i) then begin
-        let rp = List.filter (fun p -> reachable.(p)) preds.(i) in
-        (match rp with
-         | [] -> ()
-         | p0 :: rest ->
-             let nd = Array.copy dom.(p0) in
-             List.iter (fun p ->
-               for j = 0 to nblocks - 1 do
-                 nd.(j) <- nd.(j) && dom.(p).(j)
-               done) rest;
-             nd.(i) <- true;
-             if nd <> dom.(i) then begin
-               dom.(i) <- nd; dom_changed := true
-             end)
-      end
+  let rpo_rev = ref [] in
+  if nblocks > 0 then begin
+    (* iterative DFS: postorder list, reversed = RPO *)
+    let stack = ref [ (0, false) ] in
+    reachable.(0) <- true;
+    while !stack <> [] do
+      match !stack with
+      | [] -> ()
+      | (i, true) :: rest ->
+          stack := rest; rpo_rev := i :: !rpo_rev
+      | (i, false) :: rest ->
+          stack := (i, true) :: rest;
+          List.iter (fun t ->
+            if not reachable.(t) then begin
+              reachable.(t) <- true;
+              stack := (t, false) :: !stack
+            end) succ.(i)
     done
-  done;
-  (* natural loops from back edges (target dominates source) *)
-  let loop_body : (int, bool array) Hashtbl.t = Hashtbl.create 8 in
+  end;
+  let rpo = !rpo_rev in
+  let rpo_pos = Array.make nblocks (-1) in
+  List.iteri (fun i b -> rpo_pos.(b) <- i) rpo;
+  let idom = Array.make nblocks (-1) in
+  if nblocks > 0 then begin
+    idom.(0) <- 0;
+    let intersect a b =
+      let a = ref a and b = ref b in
+      while !a <> !b do
+        while rpo_pos.(!a) > rpo_pos.(!b) do a := idom.(!a) done;
+        while rpo_pos.(!b) > rpo_pos.(!a) do b := idom.(!b) done
+      done;
+      !a in
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      List.iter (fun b ->
+        if b <> 0 then begin
+          let new_idom = ref (-1) in
+          List.iter (fun pr ->
+            if reachable.(pr) && idom.(pr) >= 0 then
+              new_idom :=
+                (if !new_idom < 0 then pr
+                 else intersect pr !new_idom)) preds.(b);
+          if !new_idom >= 0 && idom.(b) <> !new_idom then begin
+            idom.(b) <- !new_idom; changed := true
+          end
+        end) rpo
+    done
+  end;
+  (* tin/tout on the idom tree for O(1) dominance queries *)
+  let dom_tin = Array.make nblocks (-1) in
+  let dom_tout = Array.make nblocks (-1) in
+  if nblocks > 0 then begin
+    let children = Array.make nblocks [] in
+    for i = 1 to nblocks - 1 do
+      if idom.(i) >= 0 then
+        children.(idom.(i)) <- i :: children.(idom.(i))
+    done;
+    let timer = ref 0 in
+    let stack = ref [ (0, false) ] in
+    while !stack <> [] do
+      match !stack with
+      | [] -> ()
+      | (i, true) :: rest ->
+          stack := rest; dom_tout.(i) <- !timer
+      | (i, false) :: rest ->
+          dom_tin.(i) <- !timer; incr timer;
+          stack := (i, true) :: rest;
+          List.iter (fun c -> stack := (c, false) :: !stack)
+            children.(i)
+    done
+  end;
+  let dominates t bi =
+    dom_tin.(t) >= 0 && dom_tin.(t) <= dom_tin.(bi)
+    && dom_tout.(bi) <= dom_tout.(t) in
+  (* natural loops from back edges (target dominates source);
+     per header keep only (gen, count, min, max) over a shared
+     timestamp array -- no bool array per header *)
+  let loop_seen = Array.make nblocks 0 in
+  let loop_gen = ref 0 in
+  let loop_acc : (int, int * int ref * int ref * int ref) Hashtbl.t =
+    Hashtbl.create 8 in
   Array.iteri (fun bi ts ->
     List.iter (fun t ->
-      if reachable.(bi) && dom.(bi).(t) && t <= bi then begin
-        let body = match Hashtbl.find_opt loop_body t with
-          | Some b -> b
-          | None -> let b = Array.make nblocks false in
-                    Hashtbl.replace loop_body t b; b in
-        body.(t) <- true;
-        let rec walk i =
-          if not body.(i) then begin
-            body.(i) <- true;
-            List.iter walk preds.(i)
-          end in
-        walk bi
+      if reachable.(bi) && t <= bi && dominates t bi then begin
+        let (gen, count, mn, mx) =
+          match Hashtbl.find_opt loop_acc t with
+          | Some a -> a
+          | None ->
+              incr loop_gen;
+              let a = (!loop_gen, ref 0, ref t, ref t) in
+              Hashtbl.replace loop_acc t a; a in
+        let stack = ref [ bi ] in
+        if loop_seen.(t) <> gen then begin
+          loop_seen.(t) <- gen; incr count
+        end;
+        while !stack <> [] do
+          match !stack with
+          | [] -> ()
+          | i :: rest ->
+              stack := rest;
+              if loop_seen.(i) <> gen then begin
+                loop_seen.(i) <- gen; incr count;
+                if i < !mn then mn := i;
+                if i > !mx then mx := i;
+                stack := preds.(i) @ !stack
+              end
+        done
       end) ts) succ;
+  (* loops as (header, latch, body_count, body_min), sorted
+     by header; latch = max body block (old semantics) *)
   let loops =
-    Hashtbl.fold (fun h body acc ->
-      let s = ref h in
-      Array.iteri (fun i inb -> if inb && i > !s then s := i) body;
-      (h, !s, body) :: acc) loop_body []
+    Hashtbl.fold (fun h (_, count, mn, mx) acc ->
+      (h, !mx, !count, !mn) :: acc) loop_acc []
     |> List.sort compare in
   let structured_ok = ref
     (Sys.getenv_opt "SA_WASM_NO_STRUCTURED" = None
      && Array.for_all (fun r -> r) reachable) in
-  (* loop ranges contiguous and laminar *)
-  List.iter (fun (h, s, body) ->
-    for i = h to s do
-      if not body.(i) then structured_ok := false
-    done) loops;
-  List.iter (fun (h1, s1, _) ->
-    List.iter (fun (h2, s2, _) ->
-      if h1 < h2 && h2 <= s1 && s1 < s2 then
-        structured_ok := false) loops) loops;
-  let is_header t = List.exists (fun (h, _, _) -> h = t) loops in
-  let in_loop i (h, s, _) = h <= i && i <= s in
+  (* loop ranges contiguous: body blocks are distinct ints
+     in [min, latch]; contiguous on [h, latch] with nothing
+     outside iff min = h and count = latch - h + 1 *)
+  List.iter (fun (h, s, count, mn) ->
+    if mn <> h || count <> s - h + 1 then
+      structured_ok := false) loops;
+  (* laminar: interval sweep over header-sorted loops *)
+  let () =
+    let stack = ref [] in
+    List.iter (fun (h, s, _, _) ->
+      let rec pop () =
+        match !stack with
+        | (_, ps) :: rest when ps < h -> stack := rest; pop ()
+        | _ -> () in
+      pop ();
+      (match !stack with
+       | (_, ps) :: _ when s > ps -> structured_ok := false
+       | _ -> ());
+      stack := (h, s) :: !stack) loops in
+  let header_latch : (int, int) Hashtbl.t = Hashtbl.create 8 in
+  List.iter (fun (h, s, _, _) ->
+    Hashtbl.replace header_latch h s) loops;
+  (* innermost loop region containing block t as a non-header
+     member (h < t <= latch); None = top region.  Sweep with
+     a nesting stack; exact under laminar ranges, and
+     non-laminar already forces dispatch above. *)
+  let region_of_block : (int * int) option array =
+    Array.make nblocks None in
+  let () =
+    let pending = ref loops in
+    let stack = ref [] in
+    for t = 0 to nblocks - 1 do
+      let rec add () =
+        match !pending with
+        | (h, s, _, _) :: rest when h < t ->
+            pending := rest; stack := (h, s) :: !stack; add ()
+        | _ -> () in
+      add ();
+      let rec pop () =
+        match !stack with
+        | (_, s) :: rest when s < t -> stack := rest; pop ()
+        | _ -> () in
+      pop ();
+      region_of_block.(t) <-
+        (match !stack with top :: _ -> Some top | [] -> None)
+    done in
   Array.iteri (fun bi ts ->
     List.iter (fun t ->
       if t <= bi
-         && not (is_header t
-                 && List.exists (fun lp ->
-                      fst3 lp = t && in_loop bi lp) loops)
+         && not (match Hashtbl.find_opt header_latch t with
+                 | Some s -> bi <= s
+                 | None -> false)
       then structured_ok := false;
-      (* entry into a loop middle from outside the loop *)
-      List.iter (fun ((h, s, _) as lp) ->
-        if h < t && t <= s && not (in_loop bi lp)
-        then structured_ok := false) loops) ts) succ;
+      (* entry into a loop middle from outside the loop:
+         the innermost loop containing t as a non-header
+         member must also contain bi (ancestors then do) *)
+      (match region_of_block.(t) with
+       | Some (h, s) when not (h <= bi && bi <= s) ->
+           structured_ok := false
+       | _ -> ())) ts) succ;
   let structured = !structured_ok in
   if preassign = None then
     (if structured then incr structured_funcs else incr dispatch_funcs);
   (* forward targets needing a block construct *)
-  let fwd_targets =
-    let acc = ref [] in
-    Array.iteri (fun bi ts ->
-      List.iter (fun t ->
-        if t > bi + 1 && not (List.mem t !acc) then acc := t :: !acc) ts)
-      succ;
-    !acc in
-  (* innermost loop region containing target block t as a
-     non-header member; None = top region *)
-  let region_of t =
-    let best = ref None in
-    List.iter (fun (h, s, _) ->
-      if h < t && t <= s then
-        (match !best with
-         | Some (bh, _) when bh >= h -> ()
-         | _ -> best := Some (h, s))) loops;
-    !best in
+  let is_fwd_target = Array.make nblocks false in
+  let fwd_targets = ref [] in
+  Array.iteri (fun bi ts ->
+    List.iter (fun t ->
+      if t > bi + 1 && not is_fwd_target.(t) then begin
+        is_fwd_target.(t) <- true;
+        fwd_targets := t :: !fwd_targets
+      end) ts) succ;
+  (* targets grouped by region header (-1 = top), each list
+     descending (outermost/largest target opens first) *)
+  let targets_by_region : (int, int list) Hashtbl.t =
+    Hashtbl.create 8 in
+  List.iter (fun t ->
+    let key =
+      match region_of_block.(t) with
+      | Some (h, _) -> h | None -> -1 in
+    let cur =
+      match Hashtbl.find_opt targets_by_region key with
+      | Some l -> l | None -> [] in
+    Hashtbl.replace targets_by_region key (t :: cur)) !fwd_targets;
+  Hashtbl.iter (fun k l ->
+    Hashtbl.replace targets_by_region k
+      (List.sort (fun a b -> compare b a) l)) targets_by_region;
   let targets_in_region region =
-    List.filter (fun t -> region_of t = region) fwd_targets
-    |> List.sort (fun a b -> compare b a) in
-  (* open construct stack, innermost first: (is_loop, id) *)
+    let key = match region with Some (h, _) -> h | None -> -1 in
+    match Hashtbl.find_opt targets_by_region key with
+    | Some l -> l | None -> [] in
+  (* loops by latch, headers descending (innermost first) *)
+  let loops_by_latch : (int, int list) Hashtbl.t =
+    Hashtbl.create 8 in
+  List.iter (fun (h, s, _, _) ->
+    let cur =
+      match Hashtbl.find_opt loops_by_latch s with
+      | Some l -> l | None -> [] in
+    Hashtbl.replace loops_by_latch s (h :: cur)) loops;
+  Hashtbl.iter (fun k l ->
+    Hashtbl.replace loops_by_latch k
+      (List.sort (fun a b -> compare b a) l)) loops_by_latch;
+  (* open construct stack, innermost first: (is_loop, id);
+     position map gives O(1) br depth (stack can hold one
+     construct per forward target in mega functions) *)
   let cstack : (bool * int) list ref = ref [] in
+  let cstack_pos : (bool * int, int) Hashtbl.t = Hashtbl.create 16 in
+  let cstack_size = ref 0 in
+  let cpush c =
+    Hashtbl.replace cstack_pos c !cstack_size;
+    incr cstack_size; cstack := c :: !cstack in
+  let cpop () =
+    match !cstack with
+    | c :: rest ->
+        Hashtbl.remove cstack_pos c;
+        decr cstack_size; cstack := rest; Some c
+    | [] -> None in
   let pc = if structured then -1 else declare "$pc" I32 in
   let saw_return = ref false in
   let b_ c = Buffer.add_char body (Char.chr c) in
@@ -1389,7 +1548,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     (* open top-region forward-target blocks, outermost
        (largest target) first *)
     List.iter (fun t ->
-      b_ 0x02; b_ 0x40; cstack := (false, t) :: !cstack)
+      b_ 0x02; b_ 0x40; cpush (false, t))
       (targets_in_region None)
   end else begin
     b_ 0x03; b_ 0x40;
@@ -1405,19 +1564,19 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          before its code, then open a loop construct if this
          block is a natural-loop header, with the loop
          region's target blocks inside it *)
-      if List.mem bi fwd_targets then begin
-        (match !cstack with
-         | (false, t) :: rest when t = bi -> cstack := rest
+      if is_fwd_target.(bi) then begin
+        (match cpop () with
+         | Some (false, t) when t = bi -> ()
          | _ -> err ("structured block stack mismatch in " ^ sg.fname));
         b_ 0x0b
       end;
-      List.iter (fun (h, s, _) ->
-        if h = bi then begin
-          b_ 0x03; b_ 0x40; cstack := (true, h) :: !cstack;
-          List.iter (fun t ->
-            b_ 0x02; b_ 0x40; cstack := (false, t) :: !cstack)
-            (targets_in_region (Some (h, s)))
-        end) loops
+      (match Hashtbl.find_opt header_latch bi with
+       | Some s ->
+           b_ 0x03; b_ 0x40; cpush (true, bi);
+           List.iter (fun t ->
+             b_ 0x02; b_ 0x40; cpush (false, t))
+             (targets_in_region (Some (bi, s)))
+       | None -> ())
     end else b_ 0x0b;
     (* Cluster 17 fallthrough: block bi's code sits just before
        block bi+1's code (nested-block dispatch layout), so a
@@ -1432,12 +1591,13 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
              back edge: br to the loop construct (continue) *)
           let construct =
             if target <= bi then (true, target) else (false, target) in
-          let rec depth d = function
-            | [] -> err ("structured goto target not open in "
-                         ^ sg.fname)
-            | x :: _ when x = construct -> d
-            | _ :: rest -> depth (d + 1) rest in
-          b_ 0x0c; uleb body (depth 0 !cstack + extra)
+          let depth =
+            match Hashtbl.find_opt cstack_pos construct with
+            | Some pos -> !cstack_size - 1 - pos
+            | None ->
+                err ("structured goto target not open in "
+                     ^ sg.fname) in
+          b_ 0x0c; uleb body (depth + extra)
         end else begin
           b_ 0x41; sleb64 body (Int64.of_int target);
           b_ 0x21; uleb body pc;
@@ -2347,15 +2507,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     if structured then
       (* close loop constructs whose latch is this block,
          innermost (largest header) first *)
-      List.iter (fun (h, s, _) ->
-        if s = bi then begin
-          (match !cstack with
-           | (true, t) :: rest when t = h -> cstack := rest
-           | _ -> err ("structured loop stack mismatch in "
-                       ^ sg.fname));
-          b_ 0x0b
-        end)
-        (List.sort (fun (a, _, _) (b, _, _) -> compare b a) loops)
+      List.iter (fun h ->
+        (match cpop () with
+         | Some (true, t) when t = h -> ()
+         | _ -> err ("structured loop stack mismatch in "
+                     ^ sg.fname));
+        b_ 0x0b)
+        (match Hashtbl.find_opt loops_by_latch bi with
+         | Some l -> l | None -> [])
   ) blocks;
   if not !saw_return then err ("no return in " ^ sg.fname);
   if structured then begin
@@ -2428,19 +2587,20 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     emit_func_gen None m sigs index_of const_addr indirect
       table_size try_table_form thr_tag sg in
   locals_before := !locals_before + List.length slots;
-  (* cluster 28: coalesce cost is superlinear in slot count
-     (list-set liveness/interference); skip it for large
-     functions (SA_WASM_COALESCE_MAX_SLOTS, default 128) --
-     on the 54571-line shape it cost ~90% of build time for
-     no volume win.  Small functions keep cluster 19. *)
+  (* cluster 28 cap, revisited in code-section slim: the
+     list-set liveness/interference below was superlinear,
+     so large functions skipped coalescing -- but those are
+     exactly where local indices exceed one uleb byte and
+     slot reuse pays per get/set.  Interval coloring (below)
+     is near-linear, so the default cap rises to 32768. *)
   (* cluster 30 (lion 98333 #5): caps are clamped, so a huge
      env value cannot turn a performance knob into unbounded
      compile time/memory; semantics unchanged at any cap. *)
   let coalesce_max =
     match Sys.getenv_opt "SA_WASM_COALESCE_MAX_SLOTS" with
     | Some v -> (match int_of_string_opt v with
-        | Some n -> max 0 (min 1024 n) | None -> 128)
-    | None -> 128 in
+        | Some n -> max 0 (min 131072 n) | None -> 32768)
+    | None -> 32768 in
   if Sys.getenv_opt "SA_WASM_NO_COALESCE" <> None
      || List.length slots > coalesce_max then begin
     locals_after := !locals_after + List.length slots; out1
@@ -2531,6 +2691,9 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
       | Rdtsc dst -> ([], [ dst ])
       | Label _ | Native _ -> ([], [])
     in
+    if List.length slots <= 128 then begin
+    (* small functions: exact interference graph
+       (cluster 19) merges more than intervals *)
     (* backward liveness at block granularity with in-block
        replay for interference: live_out[bi], then walk the
        block backwards; at each def, the defined name
@@ -2660,7 +2823,172 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         emit_func_gen (Some preassign) m sigs index_of const_addr
           indirect table_size try_table_form thr_tag sg in
       out2
+    end else begin
+    (* Code-section slim: interval coloring replaces the
+       list-set liveness/interference graph (superlinear in
+       names x blocks; capped at 128 slots, so mega
+       functions kept 2-3 byte local indices on every
+       get/set).  Each name gets a conservative live
+       interval over layout instruction order:
+       [first def (0 if read before def), last use],
+       extended to the latch of any loop (back-edge range)
+       containing a use -- a value used in a loop may be
+       needed again next iteration, so it stays live to
+       the latch even past its last textual use.  Two names
+       whose intervals do not overlap are never both needed
+       at one program point (any path from the later def
+       back to the earlier use crosses a back edge whose
+       latch would have extended the earlier interval past
+       the later def), so they may share a slot.  This
+       over-approximates interference vs the old graph
+       (copy-source exclusion is dropped): it can merge
+       less, never unsoundly.  Coloring is greedy by
+       interval start per width class. *)
+    let block_off = Array.make (nblocks + 1) 0 in
+    Array.iteri (fun bi insts ->
+      block_off.(bi + 1) <- block_off.(bi) + List.length insts)
+      blocks;
+    (* loop ranges: header -> max back-edge source *)
+    let loop_latch : (int, int) Hashtbl.t = Hashtbl.create 8 in
+    Array.iteri (fun bi ts ->
+      List.iter (fun t ->
+        if t <= bi then
+          let cur = match Hashtbl.find_opt loop_latch t with
+            | Some l -> l | None -> t in
+          if bi > cur then Hashtbl.replace loop_latch t bi) ts)
+      succ;
+    (* per block: max latch among loop ranges covering it,
+       via sweep events + segment tree over latch values *)
+    let block_extend = Array.make nblocks (-1) in
+    if Hashtbl.length loop_latch > 0 && nblocks > 0 then begin
+      let size = ref 1 in
+      while !size < nblocks do size := !size * 2 done;
+      let seg = Array.make (2 * !size) 0 in
+      let seg_add latch delta =
+        let i = ref (latch + !size) in
+        seg.(!i) <- seg.(!i) + delta;
+        i := !i / 2;
+        while !i >= 1 do
+          seg.(!i) <- seg.(2 * !i) + seg.(2 * !i + 1);
+          i := !i / 2
+        done in
+      let seg_max () =
+        if seg.(1) = 0 then -1
+        else begin
+          let i = ref 1 in
+          while !i < !size do
+            i := if seg.(2 * !i + 1) > 0 then 2 * !i + 1
+                 else 2 * !i
+          done;
+          !i - !size
+        end in
+      let starts = Array.make nblocks [] in
+      let ends = Array.make nblocks [] in
+      Hashtbl.iter (fun h latch ->
+        starts.(h) <- latch :: starts.(h);
+        if latch + 1 < nblocks then
+          ends.(latch + 1) <- latch :: ends.(latch + 1))
+        loop_latch;
+      for bi = 0 to nblocks - 1 do
+        List.iter (fun l -> seg_add l (-1)) ends.(bi);
+        List.iter (fun l -> seg_add l 1) starts.(bi);
+        block_extend.(bi) <- seg_max ()
+      done
+    end;
+    (* name intervals *)
+    let iv_start : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let iv_end : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let iv_def : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    Array.iteri (fun bi insts ->
+      List.iteri (fun ii inst ->
+        let idx = block_off.(bi) + ii in
+        let (u, d) = uses_defs inst in
+        List.iter (fun x ->
+          if not (Hashtbl.mem iv_start x) then
+            Hashtbl.replace iv_start x
+              (match Hashtbl.find_opt iv_def x with
+               | Some _ -> idx | None -> 0);
+          let e = match Hashtbl.find_opt iv_end x with
+            | Some e -> e | None -> idx in
+          let e = max e idx in
+          let e =
+            if block_extend.(bi) >= 0 then
+              max e (block_off.(block_extend.(bi) + 1) - 1)
+            else e in
+          Hashtbl.replace iv_end x e) u;
+        List.iter (fun x ->
+          if not (Hashtbl.mem iv_def x) then begin
+            Hashtbl.replace iv_def x idx;
+            if not (Hashtbl.mem iv_start x) then
+              Hashtbl.replace iv_start x idx
+          end;
+          (* last def extends the interval too: a later
+             redefinition overwrites a merged slot *)
+          let e = match Hashtbl.find_opt iv_end x with
+            | Some e -> max e idx | None -> idx in
+          Hashtbl.replace iv_end x e) d)
+        insts) blocks;
+    let interval nm =
+      (match Hashtbl.find_opt iv_start nm with
+       | Some s -> s | None -> 0),
+      (match Hashtbl.find_opt iv_end nm with
+       | Some e -> e | None -> 0) in
+    (* coloring: params and '$' slots pinned at their index;
+       other slots greedy by interval start, same-wty
+       classes colored independently *)
+    let pinned (nm, i) =
+      i < n_params || String.contains nm '$' in
+    let preassign : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let next_idx = ref n_params in
+    let fresh_idx () =
+      let i = !next_idx in incr next_idx; i in
+    List.iter (fun (key, nm, _w, i) ->
+      if pinned (nm, i) then
+        Hashtbl.replace preassign key
+          (if i < n_params then i else fresh_idx ())) slots;
+    let rest =
+      List.filter (fun (_key, nm, _w, i) -> not (pinned (nm, i))) slots
+      |> List.sort (fun (_, a, _, _) (_, b, _, _) ->
+           compare (fst (interval a)) (fst (interval b))) in
+    (* color classes: (wty, index, last interval end) *)
+    let classes : (wty * int * int) list ref = ref [] in
+    List.iter (fun (key, nm, w, _i) ->
+      let (st, en) = interval nm in
+      let rec pick best = function
+        | [] -> best
+        | (w', i, last_end) :: tl ->
+            let best =
+              if w' = w && last_end < st then
+                match best with
+                | Some (_, be) when be >= last_end -> best
+                | _ -> Some (i, last_end)
+              else best in
+            pick best tl in
+      let idx =
+        match pick None !classes with
+        | Some (i, _) -> i
+        | None -> fresh_idx () in
+      classes :=
+        (match List.find_opt (fun (w', i, _) -> w' = w && i = idx)
+                 !classes with
+         | Some _ ->
+             List.map (fun (w', i, last_end) ->
+               if w' = w && i = idx then (w', i, en)
+               else (w', i, last_end)) !classes
+         | None -> (w, idx, en) :: !classes);
+      Hashtbl.replace preassign key idx) rest;
+    let distinct =
+      Hashtbl.fold (fun _ i acc ->
+        if List.mem i acc then acc else i :: acc) preassign [] in
+    locals_after := !locals_after + List.length distinct;
+    if List.length distinct >= List.length slots then out1
+    else
+      let (out2, _, _) =
+        emit_func_gen (Some preassign) m sigs index_of const_addr
+          indirect table_size try_table_form thr_tag sg in
+      out2
   end
+    end
 
 (* Extern capability imports (cluster 3b; classification
    extended cluster 13).  Capability mask aligned with

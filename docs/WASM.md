@@ -1519,3 +1519,24 @@ byteLength 20.625MiB 不变；64×1MiB churn 2.0625MiB、
 小对象 churn 0.0625MiB 均不回退。残余：桶内仍
 first-fit（同级碎片不合并）；glue bump 不取 free list；
 arenaRestore 陈旧节点债不变。
+
+code section 瘦身（2026-12-28，structured/coalesce 打通
+ococ 规模）：structured 分析原为 nblocks² dominator
+矩阵 + 逐块重扫 loop 表，合成 8k 菱形函数（24k 块）
+46s OOM 5.9GiB（NO_STRUCTURED 也付，分析在 env 检查前），
+大程序只能走 dispatch 形（syn20k 实测 +30B/函数，
+code +22%）。改 Cooper idom + tin/tout 支配查询、
+时间戳 natural-loop 走（count/min/max）、区间扫掠
+laminar/region、header/latch/target/depth 哈希查找，
+全迭代无块数级递归；peephole rewrite 改尾递归累加器、
+decode 构造栈改数组 O(1) br 深度查询。资格语义不变：
+syn20k 七组合体积与改前逐字节同量，mega8k structured
+6.9s/68MiB、417290B vs dispatch 608595B（-31%）。
+coalesce：>128 slots 改保守 live-interval 着色
+（区间 [首定义, 末使用]，使用在 loop 内延到 latch，
+末定义也延区间；小函数保留精确干涉图），默认 cap
+128→32768（SA_WASM_COALESCE_MAX_SLOTS 可调，钳
+131072）。mega8k structured+coalesce 353459B
+（vs 不 coalesce 417290B，-15%；编译时间约翻倍，
+第二遍 emit）。残余：interval 比干涉图保守（同级
+合并更少）；name section 剥离与 glue 流式驻留排后。
