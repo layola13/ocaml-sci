@@ -67702,6 +67702,94 @@ type stream131_piece = {
   s131_text : string;
 }
 
+(* Re-split one shadow127 piece at true top-level
+   boundaries.  shadow127_split_top keeps scanning
+   past a brace-initializer declarator to the next
+   depth-0 ';', which swallows following function
+   definitions into one piece when they intervene
+   (units probe: an 8474-byte piece headed by
+   sa_cx_overlap also carried sa_cx_guard_loud/
+   wild, so the name union later re-emitted them).
+   Here a piece ends at a depth-0 ';', or at the
+   '}' closing a function body (head before the
+   first '{' has no '=' and is not a type
+   definition); declarator tails (initializer,
+   struct/union/enum/typedef) run to their ';'. *)
+let stream131_split_piece (text : string) : string list =
+  let n = String.length text in
+  let pieces = ref [] in
+  let start = ref 0 in
+  let depth = ref 0 in
+  let paren = ref 0 in
+  let head_end = ref (-1) in
+  let emit stop =
+    let t =
+      shadow126_trim (String.sub text !start (stop - !start))
+    in
+    if t <> "" then pieces := t :: !pieces;
+    start := stop;
+    head_end := -1
+  in
+  let i = ref 0 in
+  while !i < n do
+    let c = text.[!i] in
+    if c = '"' || c = '\'' then begin
+      incr i;
+      while !i < n && text.[!i] <> c do
+        if text.[!i] = '\\' then incr i;
+        incr i
+      done;
+      incr i
+    end
+    else if c = '/' && !i + 1 < n && text.[!i + 1] = '*'
+    then begin
+      i := !i + 2;
+      while !i + 1 < n
+            && not (text.[!i] = '*' && text.[!i + 1] = '/')
+      do
+        incr i
+      done;
+      i := min n (!i + 2)
+    end
+    else if c = '/' && !i + 1 < n && text.[!i + 1] = '/'
+    then begin
+      while !i < n && text.[!i] <> '\n' do incr i done
+    end
+    else begin
+      (match c with
+       | '(' -> incr paren
+       | ')' -> decr paren
+       | '{' ->
+           if !depth = 0 && !head_end < 0 then
+             head_end := !i;
+           incr depth
+       | '}' ->
+           decr depth;
+           if !depth = 0 && !head_end >= 0 then begin
+             let head =
+               shadow126_strip_comments
+                 (String.sub text !start
+                    (!head_end - !start))
+             in
+             let words = shadow126_words head in
+             let declarator =
+               shadow126_find_top '=' head >= 0
+               || (match words with
+                   | ("typedef" | "struct" | "union"
+                     | "enum") :: _ -> true
+                   | _ -> false)
+             in
+             if not declarator then emit (!i + 1)
+           end
+       | ';' ->
+           if !depth = 0 && !paren = 0 then emit (!i + 1)
+       | _ -> ());
+      incr i
+    end
+  done;
+  if !start < n then emit n;
+  List.rev !pieces
+
 (* Split [text] into top-level pieces tagged with
    their pp conditional stack (outermost first).
    Conditional directives are not pieces: emission
@@ -67765,7 +67853,8 @@ let stream131_pieces (text : string) : stream131_piece list =
            if t <> "" then
              acc :=
                { s131_ctx = !stack; s131_text = t } :: !acc)
-        (shadow127_split_top (Buffer.contents pending));
+        (List.concat_map stream131_split_piece
+           (shadow127_split_top (Buffer.contents pending)));
       Buffer.clear pending
     end
   in
