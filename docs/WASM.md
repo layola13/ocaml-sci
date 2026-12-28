@@ -1589,3 +1589,28 @@ munmap 至多 grow 一页）；prot=0 不取 free list
 （恒新 VA，churn 循环 VA 只进，披露）；未 commit
 段直接读写 trap（旧「已提交零填充可写」语义作废，
 探针改先 mprotect）。
+
+glue 分配取 free list（2026-12-28，运行内存第四压）：
+host 侧分配（`allocBytes`/`allocZero`/env descriptor/
+`makeClosure`）改走导出的 `sa_wasm_mem_alloc`/
+`sa_wasm_mem_give`，与 `sa_mem_free`/`realloc`/
+alloc-release 同一 size-class free list 共池：8 对齐、
+最小 16 字节、ptr-8 处 8 字节尺寸 header，`allocZero`
+与 `api.memAlloc(size)` 清零，`allocBytes`/`makeClosure`
+写入前不清零（内容全覆盖）。`sa_env_buffer_free`
+不再 no-op，descriptor 块入池复用；程序对 host 块
+`sa_mem_free` 同样有效；double-free 由 give 的
+header 高位标记拒绝，语义不变。mem helpers 的注入
+条件扩到「模块 import 任意 extern」（default-host 面
+可能分配），alloc/give 导出供 glue；纯模块（无
+extern、无 heap alloc/release）不注入，glue 走旧
+bump fallback（free list 本为空）、`api.memFree`
+no-op（漏但安全）。新增 `api.memAlloc(size)`/
+`api.memFree(ptr)` host 入口。合成同口径：64×
+sa_env_get 1MiB descriptor + buffer_free churn
+byteLength 64.0625→1.0625MiB；程序 release 的块
+被 `api.memAlloc`/`makeClosure` 原址复用（探针
+覆盖）。残余：arenaRestore 回绕后 free-list 节点
+陈旧债不变；handle 型 buffer（read/dir/metadata）
+的 data 块靠程序 `sa_mem_free` 回收，handle free
+本身只删 JS 表项。

@@ -6367,7 +6367,16 @@ let inject_thread_runtime (m : module_) : module_ =
         (sg, body, needed)) (items_of m) in
   let mem_needed =
     List.exists (fun (_, _, needed) -> needed) user_rewritten in
-  if wanted = [] && not mem_needed then m
+  (* Glue free-list: host-side allocations (allocBytes /
+     allocZero / descriptor / makeClosure) take the same
+     free list as sa_mem_free / alloc-release, so the mem
+     helpers are also injected (and alloc/give exported
+     for the glue) whenever the module imports any extern
+     a default-host face may allocate for.  Pure modules
+     with no extern and no heap alloc/release keep the
+     old shape (free list would be empty anyway). *)
+  let glue_needed = called <> [] in
+  if wanted = [] && not mem_needed && not glue_needed then m
   else begin
     let rt = Lazy.force rt in
     if List.exists (fun s -> is_thread_helper s.fname) m.sigs
@@ -6416,13 +6425,20 @@ let shrink_reachable (p : prepared) : prepared =
       m.consts
   in
   let dce = Dce.analyze no_test Dce.Full in
+  (* Mem helpers are glue entry points (alloc/give exported
+     for host allocation) even when no in-module call
+     reaches them; keep them and their state const. *)
   let kept =
     List.filter (fun (sg, _) ->
-        not (has_body sg) || not (Hashtbl.mem dce.Dce.dead_fids sg.fid))
+        is_mem_helper sg.fname
+        || not (has_body sg)
+        || not (Hashtbl.mem dce.Dce.dead_fids sg.fid))
       (items_of no_test)
   in
   let consts =
-    List.filter (fun c -> not (Hashtbl.mem dce.Dce.dead_consts c.cname))
+    List.filter (fun c ->
+        c.cname = "SA_WASM_THR_STATE"
+        || not (Hashtbl.mem dce.Dce.dead_consts c.cname))
       no_test.consts
   in
   let kept_names =
@@ -7239,6 +7255,15 @@ let prepare (stage : int) (m0 : module_) : prepared =
     else
       List.map (fun sg -> (sg.fname, sg.fname)) defined
   in
+  (* Glue entry points: export mem alloc/give whenever the
+     helpers were injected, without making them wasm roots
+     (a library unit keeps every definition exported). *)
+  let exports =
+    List.fold_left (fun acc name ->
+        if List.exists (fun sg -> sg.fname = name) defined
+           && not (List.mem_assoc name acc)
+        then acc @ [ (name, name) ] else acc)
+      exports [ "sa_wasm_mem_alloc"; "sa_wasm_mem_give" ] in
   let p = { pmodule = m; pexports = exports } in
   if stage <= 0 then p
   else if stage = 1 then shrink_reachable p
@@ -8047,22 +8072,44 @@ function saDefaultHost(ctx) {
       .setBigUint64(Number(ptr), BigInt(v), true);
   };
   const newHandle = (v) => { const h = nextHandle++; handles.set(h, v); return BigInt(h); };
-  // Bump-allocate bytes in linear memory (same heap pointer the
-  // module uses; grow failure throws, never wraps).
+  // Host allocations take the module free list (same pool
+  // as sa_mem_free / alloc-release) via the exported
+  // sa_wasm_mem_alloc/give helpers when present: 8-aligned,
+  // minimum 16 bytes, 8-byte size header at ptr-8, zeroed
+  // unless nozero.  Freed host blocks (sa_env_buffer_free,
+  // api.memFree, program sa_mem_free) return to the pool;
+  // double-free is rejected by the give header mark.
+  // Modules without the helpers (pure, no extern/alloc)
+  // keep the bump fallback; their free list is empty.
+  const memAllocRaw = (n, nozero) => {
+    const f = ctx.instance.exports.sa_wasm_mem_alloc;
+    return f ? Number(f(BigInt(n), BigInt(nozero))) : 0;
+  };
+  const freeBytes = (ptr) => {
+    const f = ctx.instance.exports.sa_wasm_mem_give;
+    if (f && ptr) f(BigInt(ptr));
+  };
   const allocBytes = (bytes) => {
-    const heap = ctx.instance.exports.sa_heap_ptr;
-    const ptr = heap.value;
-    const end = ptr + bytes.length;
-    const have = ctx.instance.exports.memory.buffer.byteLength;
-    if (end > have) {
-      const pages = Math.ceil((end - have) / 65536);
-      let grown;
-      try { grown = ctx.instance.exports.memory.grow(pages); }
-      catch (e) { grown = -1; }
-      if (grown === -1)
-        throw new Error("sa-wasm: memory grow failed in default host");
+    let ptr;
+    try { ptr = memAllocRaw(bytes.length, 1); }
+    catch (e) {
+      throw new Error("sa-wasm: memory grow failed in default host");
     }
-    heap.value = (end + 7) & ~7;
+    if (!ptr) {
+      const heap = ctx.instance.exports.sa_heap_ptr;
+      ptr = heap.value;
+      const end = ptr + bytes.length;
+      const have = ctx.instance.exports.memory.buffer.byteLength;
+      if (end > have) {
+        const pages = Math.ceil((end - have) / 65536);
+        let grown;
+        try { grown = ctx.instance.exports.memory.grow(pages); }
+        catch (e) { grown = -1; }
+        if (grown === -1)
+          throw new Error("sa-wasm: memory grow failed in default host");
+      }
+      heap.value = (end + 7) & ~7;
+    }
     mem().set(bytes, ptr);
     return ptr;
   };
@@ -8096,10 +8143,15 @@ function saDefaultHost(ctx) {
   // reserves are not enforced -- the frontend wasm profile
   // must shrink GC reservations, host cannot fake them).
   const allocZero = (n) => {
+    if (!(n >= 0) || n > 1073741824) return 0;
+    try {
+      const p = memAllocRaw(n, 0);
+      if (p) return p;
+    } catch (e) { return 0; }
     const heap = ctx.instance.exports.sa_heap_ptr;
     const ptr = heap.value;
     const end = ptr + n;
-    if (!(n >= 0) || end > 1073741824) return 0;
+    if (end > 1073741824) return 0;
     const have = ctx.instance.exports.memory.buffer.byteLength;
     if (end > have) {
       const pages = Math.ceil((end - have) / 65536);
@@ -8140,7 +8192,8 @@ function saDefaultHost(ctx) {
     throw e;
   };
   // env descriptor (interp shape): [len u64][pad][bytes],
-  // data at ptr+16, bump-allocated (free is a no-op).
+  // data at ptr+16, free-list allocated;
+  // sa_env_buffer_free returns the block to the pool.
   const descriptorAlloc = (bytes) => {
     const buf = new Uint8Array(16 + bytes.length);
     new DataView(buf.buffer).setBigUint64(0,
@@ -17397,7 +17450,7 @@ function saDefaultHost(ctx) {
           .getBigUint64(Number(buf), true),
     sa_env_buffer_data: (buf) => !buf ? 0n
       : BigInt(Number(buf) + 16),
-    sa_env_buffer_free: (buf) => 0,
+    sa_env_buffer_free: (buf) => { freeBytes(Number(buf)); return 0; },
     sa_modstate_get_u64: (key) => {
       const cell = modstate.get(BigInt(key).toString());
       if (cell === undefined) return 0n;
@@ -17749,27 +17802,39 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     },
     tagInt, untagInt,
     // Closure layout {code_index, ncaptures, captures...}:
-    // bump-allocate via exported sa_heap_ptr, growing memory
-    // on demand (grow failure throws, never wraps).
+    // free-list allocate via exported sa_wasm_mem_alloc
+    // when present (same pool as sa_mem_free/release),
+    // else bump via sa_heap_ptr (grow failure throws,
+    // never wraps).
     makeClosure(target, captures = []) {
       const idx = typeof target === "string"
         ? closureTargets[target] : target;
       if (!Number.isInteger(idx) || idx < 0)
         throw new Error("sa-wasm: unknown closure target: " + target);
       const size = 16 + 8 * captures.length;
-      const heap = instance.exports.sa_heap_ptr;
-      const ptr = heap.value;
-      const end = ptr + size;
-      const have = instance.exports.memory.buffer.byteLength;
-      if (end > have) {
-        const pages = Math.ceil((end - have) / 65536);
-        let grown;
-        try { grown = instance.exports.memory.grow(pages); }
-        catch (e) { grown = -1; }
-        if (grown === -1)
+      let ptr = 0;
+      const memAlloc = instance.exports.sa_wasm_mem_alloc;
+      if (memAlloc) {
+        try { ptr = Number(memAlloc(BigInt(size), 1n)); }
+        catch (e) {
           throw new Error("sa-wasm: memory grow failed in makeClosure");
+        }
       }
-      heap.value = (end + 7) & ~7;
+      if (!ptr) {
+        const heap = instance.exports.sa_heap_ptr;
+        ptr = heap.value;
+        const end = ptr + size;
+        const have = instance.exports.memory.buffer.byteLength;
+        if (end > have) {
+          const pages = Math.ceil((end - have) / 65536);
+          let grown;
+          try { grown = instance.exports.memory.grow(pages); }
+          catch (e) { grown = -1; }
+          if (grown === -1)
+            throw new Error("sa-wasm: memory grow failed in makeClosure");
+        }
+        heap.value = (end + 7) & ~7;
+      }
       const view = new DataView(instance.exports.memory.buffer);
       view.setBigInt64(ptr, BigInt(idx), true);
       view.setBigInt64(ptr + 8, BigInt(captures.length), true);
@@ -17782,6 +17847,40 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     // the rewound region (free-list nodes there are stale).
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
     arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
+    // Host block allocation from the module free list
+    // (same pool as sa_mem_free / alloc-release / host
+    // descriptor churn): 8-aligned, minimum 16 bytes,
+    // zeroed, size header at ptr-8.  memFree returns the
+    // block; double-free is rejected by the header mark.
+    // Helper-less modules (pure, no extern/alloc) bump
+    // and memFree is a no-op (leak but safe, empty pool).
+    memAlloc(size) {
+      const n = Number(size);
+      if (!Number.isInteger(n) || n < 0)
+        throw new Error("sa-wasm: memAlloc bad size: " + size);
+      const f = instance.exports.sa_wasm_mem_alloc;
+      if (f) return f(BigInt(n), 0n);
+      const heap = instance.exports.sa_heap_ptr;
+      const ptr = heap.value;
+      const end = ptr + Math.max(16, n);
+      const have = instance.exports.memory.buffer.byteLength;
+      if (end > have) {
+        const pages = Math.ceil((end - have) / 65536);
+        let grown;
+        try { grown = instance.exports.memory.grow(pages); }
+        catch (e) { grown = -1; }
+        if (grown === -1)
+          throw new Error("sa-wasm: memory grow failed in memAlloc");
+      }
+      heap.value = (end + 7) & ~7;
+      new Uint8Array(instance.exports.memory.buffer)
+        .fill(0, ptr, end);
+      return BigInt(ptr);
+    },
+    memFree(ptr) {
+      const f = instance.exports.sa_wasm_mem_give;
+      if (f && ptr) f(BigInt(ptr));
+    },
     hostError() { return ctx.lastError; },
     // Cluster 57 (lion 99765 #1): fs errno numbering is
     // the interp compressed sa_fs status table

@@ -2110,8 +2110,10 @@ L_ENTRY:
 |} in
   report "glue slim no-extern drops default host"
     (* 6015 at cluster 27; names/glue-stream source-form
-       helpers (Module/streaming entry) add ~1.8k *)
-    (String.length g0 < 8600
+       helpers (Module/streaming entry) add ~1.8k;
+       glue free-list api.memAlloc/memFree adds ~0.9k,
+       measured 9492 *)
+    (String.length g0 < 9800
      && not (glue_has g0 "saDefaultHost")
      && not (glue_has g0 "saSha256")
      && glue_has g0 "defaultHostExterns = []")
@@ -3738,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 115000
+     && String.length e2e_glue < 118000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -7742,7 +7744,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 105000)
+     && String.length g_fs < 107000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
@@ -8689,6 +8691,93 @@ L_ENTRY:
     (Printf.sprintf "named=%d stripped=%d out=%S bogus=%s"
        (String.length named_ns)
        (String.length stripped_ns) ns_out bogus_ns);
+  (* glue free-list: host-side allocations (descriptor /
+     allocBytes / makeClosure) take the same free list as
+     sa_mem_free / alloc-release, so host churn does not
+     grow byteLength.  sa_env_buffer_free returns the
+     descriptor block to the pool (double-free rejected
+     by the give header mark). *)
+  check_glue "glue host descriptor churn bounded"
+    {|
+@const KEY = utf8:"V"
+@extern sa_env_get(&key: ptr, klen: u64) -> ptr
+@extern sa_env_buffer_len(buf: ptr) -> u64
+@extern sa_env_buffer_free(buf: ptr) -> i32
+@main() -> i32:
+L_ENTRY:
+    n = add 0, 0
+    ok = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    buf = call @sa_env_get(&KEY, 1)
+    len = call @sa_env_buffer_len(buf)
+    good = eq len, 1048576
+    ok = add ok, good
+    st = call @sa_env_buffer_free(buf)
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    all = eq ok, 64
+    br all -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{env:{V:'x'.repeat(1048576)}});"
+     ^ "console.log(api.instance.exports.main()+' '"
+     ^ "+(api.instance.exports.memory.buffer.byteLength/1048576))")
+    "42 1.0625";
+  check_glue "glue memAlloc takes program freed doublefree"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 65536
+    store p+0, 99 as u64
+    !p
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const p=api.instance.exports.main();"
+     ^ "const q=api.memAlloc(65536);"
+     ^ "const same=q===p;"
+     ^ "const z=new DataView(api.instance.exports.memory.buffer)"
+     ^ ".getBigUint64(Number(q),true);"
+     ^ "api.memFree(q);api.memFree(q);"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "console.log((same&&z===0n&&a===q&&b!==a)?42:0)")
+    "42";
+  check_glue "glue makeClosure reuses freed block"
+    {|
+@export addcap(&self: ptr) -> i64:
+L_ENTRY:
+    n = load self+8 as i64
+    a = load self+16 as i64
+    b = load self+24 as i64
+    s = add a, b
+    t = add s, n
+    return t
+@export apply(f: ptr) -> i64:
+L_ENTRY:
+    v = call_indirect f(&f)
+    return v
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 7 as u64
+    !p
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const p=api.instance.exports.main();"
+     ^ "const c=api.makeClosure('addcap',[40n,0n]);"
+     ^ "const r=api.instance.exports.apply(c);"
+     ^ "console.log((c===p&&r===42n)?42:0)")
+    "42";
   (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
      form -- depth 1 there targets a 0-operand construct,
      so instantiation itself CompileErrors in
