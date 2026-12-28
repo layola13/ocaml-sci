@@ -32100,8 +32100,11 @@ let semi_brace2 =
   | Some "0" -> false
   | _ -> true
 
-(* Runtime [ptr] parameter rename (js109 audit, A/B
-   default off; SA_JS_PTR_RENAME=1 enables): [ptr]
+(* Runtime [ptr] parameter rename (js109 audit,
+   default on since 2026-12-28 stacked with
+   if-neq per muse DM98039 three-negative rule
+   after harness 24/24 combo; SA_JS_PTR_RENAME=0
+   disables): [ptr]
    occurs 1,118 times whole-word on the js109 mmap
    connect 2,526,544 B, almost all in fixed-offset
    helper definitions in the runtime text; [_e] is
@@ -32118,13 +32121,15 @@ let semi_brace2 =
    BEAR review. *)
 let ptr_rename =
   match Sys.getenv_opt "SA_JS_PTR_RENAME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let ptr_renamed = ref false
 
-(* [if(x!=0)]->[if(x)] (js109 audit, A/B default
-   off; SA_JS_IF_NEQ=1 enables): 458 sites on the
+(* [if(x!=0)]->[if(x)] (js109 audit, default on
+   since 2026-12-28 stacked with ptr-rename per
+   muse DM98039 three-negative rule after harness
+   24/24 combo; SA_JS_IF_NEQ=0 disables): 458 sites on the
    js109 mmap connect, text sim raw -1,374 /
    gzip9 -342 / brotli11 -118 three-negative
    (earlier clusters measured brotli-positive).
@@ -32140,8 +32145,8 @@ let ptr_renamed = ref false
    BEAR review this definedness argument. *)
 let if_neq =
   match Sys.getenv_opt "SA_JS_IF_NEQ" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
