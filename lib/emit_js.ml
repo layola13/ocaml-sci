@@ -32200,6 +32200,38 @@ let if_brace3 =
   | Some "0" -> false
   | _ -> true
 
+(* Dunder-prefix rename (js115 audit, A/B default
+   off; SA_JS_DUNDER_PREFIX=1 enables): runtime
+   [__name] identifiers (272 distinct, 1,167 occ
+   on the js114 connect 2,512,670 B) rename to
+   their shortest free prefix ([__dv]->[__],
+   [__srem64]->[__s], ...), assigned by descending
+   occ*(len-2) gain over body+runtime code tokens.
+   Text sim raw -4,687 / gzip9 -1,210 /
+   brotli11 -539 three-negative.  A name is
+   excluded if it occurs after [.] (property),
+   in shorthand/key position [{__x}]/[{__x:}],
+   after [get]/[set], or inside any string/
+   template/regex literal in body or runtime
+   (dynamic lookup cannot be ruled out there);
+   [__i64] is excluded (strip already maps it to
+   [$I]).  New names must be free code tokens in
+   body+runtime.  The body pass runs outermost,
+   records the map in [dunder_map] for the strip
+   word rename (runtime decls/references) and
+   [prune_runtime] seeds (original name seeded
+   when its new name occurs in the body, so
+   reachability is unchanged).  Dynamic surface
+   (eval/Function/globalThis[) or a template/
+   regex shape in the body aborts unchanged.
+   Please BEAR review. *)
+let dunder_prefix =
+  match Sys.getenv_opt "SA_JS_DUNDER_PREFIX" with
+  | Some "1" -> true
+  | _ -> false
+
+let dunder_map : (string * string) list ref = ref []
+
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
   | Some "0" -> false
@@ -32812,6 +32844,8 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$S5" && !s5_renamed then
           Some "\xc3\xa9"
         else if word = "ptr" && !ptr_renamed then Some "_e"
+        else if List.mem_assoc word !dunder_map then
+          Some (List.assoc word !dunder_map)
         else if
           word = "atob" && raw_pool && next_sig = '('
           && next_sig2 = 'b' && !j + 3 <= n
@@ -39402,6 +39436,340 @@ let if_brace_body body =
 let if_brace3_body body =
   if not if_brace3 then body
   else if_brace_gen ~max_depth:3 ~max_len:22 body
+
+(* Dunder-prefix rename (js115 audit; switch
+   above): see switch comment for the argument.
+   Scanner over body+runtime collects code-token
+   frequencies, used names, exclusions and literal
+   text; the rename then rewrites body tokens and
+   records [dunder_map] for strip/prune.  Any
+   guard hit returns the body unchanged with an
+   empty map.  Please BEAR review. *)
+let dunder_prefix_body body =
+  if not dunder_prefix then body
+  else begin
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+    in
+    let is_alpha c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || c = '_' || c = '$'
+    in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      List.exists
+        (fun sub -> contains sub runtime || contains sub body)
+        [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let freq = Hashtbl.create 512 in
+      let used = Hashtbl.create 4096 in
+      let excluded = Hashtbl.create 128 in
+      let literals = Buffer.create 4096 in
+      let abort = ref false in
+      (* Scan [s]; [is_body] aborts on template/regex
+         shapes instead of classifying them. *)
+      let scan ~is_body s =
+        let n = String.length s in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        let prev_word = ref "" in
+        while (not !abort) && !i < n do
+          let c = s.[!i] in
+          if c = '"' || c = '\'' || c = '`' then begin
+            if c = '`' && is_body then abort := true;
+            let start = !i in
+            incr i;
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = c then closed := true
+              else if d = '\n' && c <> '`' then
+                abort := true
+            done;
+            if not !closed then abort := true;
+            Buffer.add_substring literals s start
+              (!i - start);
+            Buffer.add_char literals '\n';
+            prev_sig := c;
+            prev_word := ""
+          end
+          else if
+            c = '/' && !i + 1 < n
+            && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+          then begin
+            if s.[!i + 1] = '/' then begin
+              while !i < n && s.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < n do
+                if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then abort := true
+            end
+          end
+          else if c = '/' then begin
+            let p = !prev_sig in
+            if
+              is_ident p || p = ')' || p = ']' || p = '"'
+              || p = '\''
+            then begin
+              (* division *)
+              prev_sig := c;
+              prev_word := "";
+              incr i
+            end
+            else if is_body then abort := true
+            else begin
+              (* regex literal in runtime: collect as
+                 literal text, skip flags *)
+              let start = !i in
+              incr i;
+              let in_class = ref false in
+              let closed = ref false in
+              while (not !closed) && !i < n do
+                let d = s.[!i] in
+                incr i;
+                if d = '\\' && !i < n then incr i
+                else if d = '[' then in_class := true
+                else if d = ']' then in_class := false
+                else if d = '/' && not !in_class then
+                  closed := true
+                else if d = '\n' then abort := true
+              done;
+              if not !closed then abort := true;
+              while !i < n && is_alpha s.[!i] do
+                incr i
+              done;
+              Buffer.add_substring literals s start
+                (!i - start);
+              Buffer.add_char literals '\n';
+              prev_sig := '/';
+              prev_word := ""
+            end
+          end
+          else if is_alpha c then begin
+            let start = !i in
+            while !i < n && is_ident s.[!i] do
+              incr i
+            done;
+            let name =
+              String.sub s start (!i - start)
+            in
+            let next_sig =
+              let k = ref !i in
+              while
+                !k < n
+                && (s.[!k] = ' ' || s.[!k] = '\t'
+                    || s.[!k] = '\n' || s.[!k] = '\r')
+              do
+                incr k
+              done;
+              if !k < n then s.[!k] else '\000'
+            in
+            Hashtbl.replace used name ();
+            if !prev_sig = '.' then
+              Hashtbl.replace excluded name ()
+            else begin
+              let cur =
+                match Hashtbl.find_opt freq name with
+                | Some v -> v
+                | None -> 0
+              in
+              Hashtbl.replace freq name (cur + 1);
+              if
+                (!prev_sig = '{' || !prev_sig = ',')
+                && (next_sig = '}' || next_sig = ','
+                    || next_sig = ':')
+              then Hashtbl.replace excluded name ();
+              if
+                !prev_word = "get" || !prev_word = "set"
+              then Hashtbl.replace excluded name ()
+            end;
+            prev_sig := s.[!i - 1];
+            prev_word := name
+          end
+          else begin
+            if
+              c <> ' ' && c <> '\t' && c <> '\n'
+              && c <> '\r'
+            then begin
+              prev_sig := c;
+              prev_word := ""
+            end;
+            incr i
+          end
+        done
+      in
+      scan ~is_body:false runtime;
+      scan ~is_body:true body;
+      if !abort then body
+      else begin
+        (* Literal exclusion by token set, not substring
+           search: literal text carries the const pool,
+           so a per-candidate [contains] is quadratic. *)
+        let lit = Buffer.contents literals in
+        let lit_tokens = Hashtbl.create 512 in
+        let ln = String.length lit in
+        let li = ref 0 in
+        while !li < ln do
+          if is_alpha lit.[!li] then begin
+            let start = !li in
+            while !li < ln && is_ident lit.[!li] do
+              incr li
+            done;
+            Hashtbl.replace lit_tokens
+              (String.sub lit start (!li - start))
+              ()
+          end
+          else incr li
+        done;
+        let cands =
+          Hashtbl.fold
+            (fun name occ acc ->
+              if
+                String.length name >= 4
+                && String.sub name 0 2 = "__"
+                && name <> "__i64"
+                && not (Hashtbl.mem excluded name)
+                && not (Hashtbl.mem lit_tokens name)
+              then (name, occ) :: acc
+              else acc)
+            freq []
+        in
+        let cands =
+          List.sort
+            (fun (a, oa) (b, ob) ->
+              compare
+                (ob * (String.length b - 2))
+                (oa * (String.length a - 2)))
+            cands
+        in
+        let taken = Hashtbl.copy used in
+        let map = ref [] in
+        let total_occ = ref 0 in
+        List.iter
+          (fun (name, occ) ->
+            let rec try_len l =
+              if l >= String.length name then None
+              else begin
+                let p = String.sub name 0 l in
+                if Hashtbl.mem taken p then try_len (l + 1)
+                else Some p
+              end
+            in
+            match try_len 2 with
+            | Some p ->
+                Hashtbl.replace taken p ();
+                map := (name, p) :: !map;
+                total_occ := !total_occ + occ
+            | None -> ())
+          cands;
+        if !total_occ < 30 then body
+        else begin
+          (* Rewrite body tokens in the map. *)
+          let n = String.length body in
+          let out = Buffer.create n in
+          let i = ref 0 in
+          let prev_sig = ref '\000' in
+          let bad = ref false in
+          while (not !bad) && !i < n do
+            let c = body.[!i] in
+            if c = '"' || c = '\'' then begin
+              let start = !i in
+              incr i;
+              let closed = ref false in
+              while (not !closed) && !i < n do
+                let d = body.[!i] in
+                incr i;
+                if d = '\\' && !i < n then incr i
+                else if d = c then closed := true
+                else if d = '\n' then bad := true
+              done;
+              if not !closed then bad := true;
+              Buffer.add_substring out body start
+                (!i - start);
+              prev_sig := c
+            end
+            else if
+              c = '/' && !i + 1 < n
+              && (body.[!i + 1] = '/'
+                  || body.[!i + 1] = '*')
+            then begin
+              let start = !i in
+              if body.[!i + 1] = '/' then begin
+                while !i < n && body.[!i] <> '\n' do
+                  incr i
+                done
+              end
+              else begin
+                i := !i + 2;
+                let closed = ref false in
+                while (not !closed) && !i + 1 < n do
+                  if
+                    body.[!i] = '*'
+                    && body.[!i + 1] = '/'
+                  then begin
+                    i := !i + 2;
+                    closed := true
+                  end
+                  else incr i
+                done;
+                if not !closed then bad := true
+              end;
+              Buffer.add_substring out body start
+                (!i - start)
+            end
+            else if is_alpha c then begin
+              let start = !i in
+              while !i < n && is_ident body.[!i] do
+                incr i
+              done;
+              let name =
+                String.sub body start (!i - start)
+              in
+              (match List.assoc_opt name !map with
+               | Some p when !prev_sig <> '.' ->
+                   Buffer.add_string out p
+               | _ -> Buffer.add_string out name);
+              prev_sig := body.[!i - 1]
+            end
+            else begin
+              Buffer.add_char out c;
+              if
+                c <> ' ' && c <> '\t' && c <> '\n'
+                && c <> '\r'
+              then prev_sig := c;
+              incr i
+            end
+          done;
+          if !bad then body
+          else begin
+            dunder_map := !map;
+            Buffer.contents out
+          end
+        end
+      end
+    end
+  end
 
 (* [if(x!=0)]->[if(x)] (js109 audit; switch above):
    only sites where [x] was assigned earlier in the
@@ -46619,7 +46987,17 @@ let prune_runtime ?(seed_text = "") body =
       let toks =
         if !s2_renamed then "$S2" :: toks else toks
       in
-      if !s5_renamed then "$S5" :: toks else toks
+      let toks =
+        if !s5_renamed then "$S5" :: toks else toks
+      in
+      (* Dunder-prefix (js115): body tokens carry the
+         new names; seed the original runtime decl
+         names so reachability is unchanged. *)
+      List.fold_left
+        (fun acc (old, new_name) ->
+          if List.mem new_name toks then old :: acc
+          else acc)
+        toks !dunder_map
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -46809,6 +47187,13 @@ let prune_runtime ?(seed_text = "") body =
     if !e1_renamed then Queue.add "$e1" queue;
     if !s2_renamed then Queue.add "$S2" queue;
     if !s5_renamed then Queue.add "$S5" queue;
+    (* Dunder-prefix (js115): seed original decl
+       names whose new name occurs in the body. *)
+    List.iter
+      (fun (old, new_name) ->
+        if List.mem new_name body_tokens then
+          Queue.add old queue)
+      !dunder_map;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -53927,7 +54312,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    if_brace3_body
+    dunder_prefix_body
+      (if_brace3_body
       (if_brace_body
       (neg_eq_assign_body
       (ptr_rename_body
@@ -53988,7 +54374,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
