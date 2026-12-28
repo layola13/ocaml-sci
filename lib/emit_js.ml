@@ -32240,8 +32240,10 @@ let mu_af =
   | Some "0" -> false
   | _ -> true
 
-(* Band-zero cond (js128 audit, A/B default off;
-   SA_JS_BAND0=1 enables): [if((x=H(args))!=0)]
+(* Band-zero cond (js128 audit, default on since
+   2026-12-29 per muse DM98039 three-negative rule
+   after harness 24/24 band0; SA_JS_BAND0=0
+   disables): [if((x=H(args))!=0)]
    -> [if(x=H(args))] and [==0] twin ->
    [if(!(x=H(args)))] for the single helper H
    defined exactly as [const H=x=>$b(x,1);]
@@ -32269,8 +32271,8 @@ let mu_af =
    BigInt-return and binding arguments. *)
 let band0 =
   match Sys.getenv_opt "SA_JS_BAND0" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Fallthrough-next (js107 audit, default on since
    2026-12-28 per muse DM98039 three-negative rule
