@@ -32460,6 +32460,31 @@ let semi_brace2 =
   | Some "0" -> false
   | _ -> true
 
+(* Semi-brace round 3 (js122 audit, A/B default off;
+   SA_JS_SEMI_BRACE3=1 enables): second
+   [semi_brace_body] pass over the assembled
+   output.  The js108 pass runs on the body
+   only, before [prune_runtime]/[join_body]
+   prepend/compact the runtime segment, leaving
+   438 [;ws}] sites (nearly all runtime) on the
+   js121 connect 2,476,906 B (text sim raw -438 /
+   gzip9 -36 / brotli11 -161 three-negative;
+   scanner skips strings incl. the raw pool).
+   Same guards/semantics as js108: dropping a
+   statement terminator directly before [}] is
+   exact (ASI re-inserts it) except empty-body
+   [if]/[for]/[while]/[with]/[else]/[do] and
+   labelled-empty sites, which are kept
+   (header-paren stack plus previous-word/segment
+   checks; [case]/[default] colon segments may
+   drop).  Strings/comments verbatim, dynamic
+   surface/template/regex shape aborts, <30 sites
+   unchanged.  Please BEAR review. *)
+let semi_brace3 =
+  match Sys.getenv_opt "SA_JS_SEMI_BRACE3" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Negated order comparison (js110 audit,
    default on since 2026-12-28 per muse DM98039
    three-negative rule after harness 24/24;
@@ -42142,8 +42167,8 @@ let neg_cmp_body body =
    regex shape aborts, <30 sites unchanged.
    Runs after neg-eq, outermost.  Please BEAR
    review. *)
-let semi_brace_body body =
-  if not semi_brace2 then body
+let semi_brace_body_gen ~code_backtick enabled body =
+  if not enabled then body
   else begin
     let n = String.length body in
     let contains sub s =
@@ -42154,8 +42179,107 @@ let semi_brace_body body =
       in
       go 0
     in
+    (* js122: at the outermost stage the raw const
+       pool is already backfilled and may carry a
+       backtick byte inside its string literal, so
+       the round-3 pass checks for a backtick in
+       code only (strings/comments skipped; a
+       regex-shape [/] also aborts).  The js108
+       pass keeps the whole-text check. *)
+    let code_backtick_found =
+      if not code_backtick then contains "`" body
+      else begin
+        let found = ref false in
+        let i = ref 0 in
+        let prev = ref '\000' in
+        while (not !found) && !i < n do
+          let c = body.[!i] in
+          if c = '"' || c = '\'' then begin
+            incr i;
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = body.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = c then closed := true
+              else if d = '\n' then i := n + 1
+            done;
+            if not !closed then found := true;
+            prev := '"'
+          end
+          else if
+            c = '/' && !i + 1 < n
+            && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+          then begin
+            if body.[!i + 1] = '/' then begin
+              while !i < n && body.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < n do
+                if body.[!i] = '*' && body.[!i + 1] = '/'
+                then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then found := true
+            end;
+            prev := '/'
+          end
+          else if c = '`' then found := true
+          else if
+            c = '/'
+            && not
+                 (( !prev >= 'a' && !prev <= 'z')
+                  || (!prev >= 'A' && !prev <= 'Z')
+                  || (!prev >= '0' && !prev <= '9')
+                  || !prev = '_' || !prev = '$'
+                  || !prev = ')' || !prev = ']')
+          then begin
+            (* regex literal: skip to closing [/]
+               outside a character class, plus flags *)
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = body.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then i := n + 1
+            done;
+            if not !closed then found := true
+            else begin
+              while
+                !i < n
+                && ((body.[!i] >= 'a' && body.[!i] <= 'z')
+                    || (body.[!i] >= 'A'
+                        && body.[!i] <= 'Z'))
+              do
+                incr i
+              done;
+              prev := '/'
+            end
+          end
+          else begin
+            if c <> ' ' && c <> '\n' && c <> '\t' then
+              prev := c;
+            incr i
+          end
+        done;
+        !found
+      end
+    in
     if
-      contains "`" body
+      code_backtick_found
       || List.exists
            (fun sub -> contains sub runtime || contains sub body)
            [ "eval("; "new Function"; "globalThis[" ]
@@ -42225,14 +42349,60 @@ let semi_brace_body body =
         end
         else if c = '/' then begin
           if
-            not
-              (is_ident !prev_sig || !prev_sig = ')'
-               || !prev_sig = ']')
-          then abort := true;
-          Buffer.add_char out c;
-          prev_sig := c;
-          prev_word := "";
-          incr i
+            code_backtick
+            && List.mem !prev_word
+                 [ "return"; "typeof"; "case"; "in";
+                   "of"; "new"; "delete"; "void";
+                   "instanceof"; "yield"; "await";
+                   "else"; "do" ]
+          then abort := true
+          else if
+            code_backtick
+            && not
+                 (is_ident !prev_sig || !prev_sig = ')'
+                  || !prev_sig = ']')
+          then begin
+            (* js122 round 3 over assembled output:
+               runtime regex literals are skipped
+               verbatim (closing [/] outside a
+               character class, plus flags); the
+               js108 body pass keeps aborting. *)
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = body.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then i := n + 1
+            done;
+            if not !closed then abort := true
+            else begin
+              while !i < n && is_ident body.[!i] do
+                incr i
+              done;
+              Buffer.add_substring out body start
+                (!i - start);
+              prev_sig := '/';
+              prev_word := ""
+            end
+          end
+          else begin
+            if
+              not
+                (is_ident !prev_sig || !prev_sig = ')'
+                 || !prev_sig = ']')
+            then abort := true;
+            Buffer.add_char out c;
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
         end
         else if
           is_ident c
@@ -42337,6 +42507,12 @@ let semi_brace_body body =
       else Buffer.contents out
     end
   end
+
+let semi_brace_body body =
+  semi_brace_body_gen ~code_backtick:false semi_brace2 body
+
+let semi_brace3_body body =
+  semi_brace_body_gen ~code_backtick:true semi_brace3 body
 
 (* store-run helpers (js76 audit, default on since
    2026-12-27 per muse DM98039 three口径-negative rule
@@ -56324,11 +56500,12 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
-   \"use strict\";\n"
-  ^ prune_runtime
-      ~seed_text:
-        (String.concat "\n"
-           (List.map (fun c -> c.cbytes) m.consts))
-      body
-  ^ join_body body
+  semi_brace3_body
+    ("// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
+     \"use strict\";\n"
+    ^ prune_runtime
+        ~seed_text:
+          (String.concat "\n"
+             (List.map (fun c -> c.cbytes) m.consts))
+        body
+    ^ join_body body)
