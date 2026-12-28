@@ -1458,3 +1458,16 @@ const）三档实测峰值随行数线性：44 万行 stage1 275MiB、
 `OCAMLRUNPARAM` 优先、不覆盖。外推 ococ stage1 峰值约
 3.0→2.3GB。更深压峰值需动 parse/verify 表示（字符串驻留、
 指令记录瘦身）或流式分段，属后续小节。
+
+parse/verify 表示瘦身（2026-12-28，续上）：指令不再保留
+raw 源行文本（`instruction.raw_text` 字段删除；Dce 改为扫描
+结构化 body 全部标识符/文本字段保活，注释-only 引用不再
+保活，trace/dump 改打印指令 kind+文件:行），const 不再保留
+只写不读的 `literal_text`；非缓存路径 flatten 前释放闭包
+文件全文 contents（INCLUDE 按需重读，缓存路径仍用入参表
+保证与缓存键同字节）；emit 改数组消费并逐行清槽，行表
+不再整表驻留到 emit 结束；build-wasm 的 wasm+glue 共用
+单次 prepare（shrink 链只跑一遍）。合成同口径实测：
+132 万行 stage1 峰值 534→385MiB（-28%）、墙钟 24.8→12.5s，
+check 545→397MiB；44 万行 stage1 180→138MiB。wasm/glue
+与瘦身前逐字节相同。外推 ococ stage1 峰值约 2.3→1.7GB。

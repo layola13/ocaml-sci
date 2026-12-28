@@ -218,7 +218,9 @@ let do_check opts flags pos =
   if List.mem "dump-ir" flags then
     Array.iteri
       (fun i inst ->
-         Printf.printf "%d: %s [%s]\n%!" i inst.Syntax.raw_text inst.Syntax.origin_file)
+         Printf.printf "%d: %s [%s:%d]\n%!" i
+           (Syntax.inst_kind_name (Syntax.kind_tag inst.Syntax.body))
+           inst.Syntax.origin_file inst.Syntax.expanded_line)
       m.Syntax.insts;
   let gas = Compile.verify m in
   let tt2 = timing_now () in
@@ -1248,10 +1250,10 @@ let do_build_wasm opts pos =
                   v;
                 exit 1)
      in
-     write_file out
-       (Emit_wasm.emit_wasm_stage_exn stage try_table_form m);
-     let glue, authfs_chunk =
-       Emit_wasm.emit_glue_files_stage_exn stage try_table_form m in
+     let wasm, (glue, authfs_chunk) =
+       Emit_wasm.emit_wasm_and_glue_files_stage_exn stage
+         try_table_form m in
+     write_file out wasm;
      if glue <> "" then write_file (out ^ ".glue.mjs") glue;
      (* cluster 32: authorized-fs lazy chunk, deployed beside
         the glue; the glue dynamically imports ./sa-authfs.mjs

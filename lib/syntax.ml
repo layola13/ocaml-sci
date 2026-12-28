@@ -363,7 +363,6 @@ type instruction = {
   expanded_line : int;
   upstream : upstream_loc option;
   origin_file : string;
-  raw_text : string;
   from_macro : bool;
 }
 
@@ -371,7 +370,6 @@ type const_kind = Utf8 | Hex | Repeat | VTable | Struct_
 
 type const_decl = {
   cname : string;
-  literal_text : string;
   ckind : const_kind;
   cbytes : string;
   crepeat_count : int option;

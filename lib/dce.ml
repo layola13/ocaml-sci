@@ -12,8 +12,8 @@
    Reachability roots (whole-program mode): [main], @export and
    @ffi_wrapper definitions (C-visible entries), @test and @gpu
    functions.  Edges: direct calls, vtable slots of live consts,
-   and -- conservatively -- any value or raw source token in a
-   live function (or live const bytes) naming a defined function,
+   and -- conservatively -- any identifier or text token in a
+   live function body (or live const bytes) naming a defined function,
    which covers address-taken callbacks, name-based dispatch and
    Native raw text without needing to model each form.
 
@@ -144,21 +144,95 @@ let analyze (m : module_) (mode : mode) : result =
           queue := `Const name :: !queue
         end
       in
+      (* Conservative name scan over every structured body field.
+         This replaces the old raw-source-line token net (raw text
+         is no longer retained per instruction, compile peak):
+         every identifier field is marked, text-bearing fields
+         (Native, Text_lit, va operands, contract ids) are
+         tokenized.  Address-taken callbacks, spawn entries and
+         name dispatch keep their targets; only comment-only or
+         keyword-spelled mentions no longer keep a function. *)
+      let mark_name name =
+        mark_fn name;
+        (* Native/raw text may spell the emitted label *)
+        if Util.starts_with name "sa_f_" && String.length name > 5
+        then mark_fn (String.sub name 5 (String.length name - 5));
+        mark_const name
+      in
+      let mark_tokens text = List.iter mark_name (tokens_of text) in
       let mark_value = function
-        | Reg r -> mark_fn r
-        | Const_ref c -> mark_const c; mark_fn c
-        | Text_lit t -> mark_fn t
+        | Reg r -> mark_name r
+        | Const_ref c -> mark_name c
+        | Text_lit t -> mark_tokens t
         | Imm _ | Imm_u _ | Float_lit _ -> ()
       in
-      let mark_tokens text =
-        List.iter
-          (fun tok ->
-             mark_fn tok;
-             (* Native/raw text may spell the emitted label *)
-             if Util.starts_with tok "sa_f_" && String.length tok > 5
-             then mark_fn (String.sub tok 5 (String.length tok - 5));
-             mark_const tok)
-          (tokens_of text)
+      let mark_opt = function Some v -> mark_value v | None -> () in
+      let mark_args args = List.iter (fun a -> mark_value a.aval) args in
+      let mark_body = function
+        | Alloc { dst; size; _ } -> mark_name dst; mark_value size
+        | Load { dst; base; _ } -> mark_name dst; mark_name base
+        | Store { base; value; _ } -> mark_name base; mark_value value
+        | Atomic_load { dst; base; _ } -> mark_name dst; mark_name base
+        | Atomic_store { base; value; _ } ->
+            mark_name base; mark_value value
+        | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
+            mark_name dst;
+            (match ok with Some r -> mark_name r | None -> ());
+            mark_name base; mark_value expected; mark_value new_value
+        | Atomic_rmw { dst; base; value; _ } ->
+            mark_name dst; mark_name base; mark_value value
+        | Fence _ -> ()
+        | Borrow { dst; src; _ } -> mark_name dst; mark_name src
+        | Move_inst r -> mark_name r
+        | Release r -> mark_name r
+        | Assign { dst; src } -> mark_name dst; mark_value src
+        | Op { dst; a; b; c; _ } ->
+            mark_name dst; mark_value a; mark_opt b; mark_opt c
+        | Ptr_add { dst; base; off } ->
+            mark_name dst; mark_name base; mark_value off
+        | Jmp l -> mark_name l
+        | Br { cond; then_label; else_label } ->
+            mark_name cond; mark_name then_label; mark_name else_label
+        | Br_null { reg; null_label; notnull_label } ->
+            mark_name reg; mark_name null_label; mark_name notnull_label
+        | Call { dst; func; args } ->
+            (match dst with Some r -> mark_name r | None -> ());
+            mark_name func; mark_args args
+        | Call_indirect { dst; fn; args; carried_sig } ->
+            (match dst with Some r -> mark_name r | None -> ());
+            mark_value fn; mark_args args;
+            (match carried_sig with Some t -> mark_tokens t | None -> ())
+        | Try_op { dst; src } -> mark_name dst; mark_name src
+        | Try_bare r -> mark_name r
+        | Early_return -> ()
+        | Panic v -> mark_value v
+        | Panic_msg { code; msg; len } ->
+            mark_value code; mark_opt msg; mark_opt len
+        | Return v -> mark_opt v
+        | Raw_cast { dst; src } -> mark_name dst; mark_name src
+        | Assume_safe { dst; src } -> mark_name dst; mark_name src
+        | Assume_borrow { dst; src; _ } -> mark_name dst; mark_name src
+        | Assume_cap { cap; source } -> mark_name cap; mark_tokens source
+        | Assert_cap { cap } -> mark_name cap
+        | Register_contract { id; kind; _ } ->
+            mark_tokens id; mark_tokens kind
+        | Assume_pred { reg; op; bound; source } ->
+            mark_name reg; mark_name op; mark_value bound;
+            mark_tokens source
+        | Assert_pred { reg; op; bound } ->
+            mark_name reg; mark_name op; mark_value bound
+        | Handle_fails { source; _ } -> mark_tokens source
+        | Transfer { container; value_reg } ->
+            mark_name container; mark_name value_reg
+        | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+            mark_value dst; mark_value src; mark_value n
+        | Memset { dst; val_byte; n } ->
+            mark_value dst; mark_value val_byte; mark_value n
+        | Va_op { what; operands } ->
+            mark_name what; List.iter mark_name operands
+        | Rdtsc r -> mark_name r
+        | Label l -> mark_name l
+        | Native text -> mark_tokens text
       in
       List.iter
         (fun s ->
@@ -188,46 +262,7 @@ let analyze (m : module_) (mode : mode) : result =
               (fun s ->
                  let (lo, hi) = func_range m s in
                  for i = lo to hi - 1 do
-                   let inst = m.insts.(i) in
-                   (match inst.body with
-                    | Call { func; args; _ } ->
-                        mark_fn func;
-                        List.iter (fun a -> mark_value a.aval) args
-                    | Call_indirect { fn; args; _ } ->
-                        mark_value fn;
-                        List.iter (fun a -> mark_value a.aval) args
-                    | Assign { src; _ } -> mark_value src
-                    | Store { value; _ } -> mark_value value
-                    | Atomic_store { value; _ } -> mark_value value
-                    | Cmpxchg { expected; new_value; _ } ->
-                        mark_value expected; mark_value new_value
-                    | Atomic_rmw { value; _ } -> mark_value value
-                    | Op { a; b; c; _ } ->
-                        mark_value a;
-                        (match b with Some v -> mark_value v | None -> ());
-                        (match c with Some v -> mark_value v | None -> ())
-                    | Ptr_add { off; _ } -> mark_value off
-                    | Alloc { size; _ } -> mark_value size
-                    | Return (Some v) -> mark_value v
-                    | Panic v -> mark_value v
-                    | Panic_msg { code; msg; len } ->
-                        mark_value code;
-                        (match msg with Some v -> mark_value v | None -> ());
-                        (match len with Some v -> mark_value v | None -> ())
-                    | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-                        mark_value dst; mark_value src; mark_value n
-                    | Memset { dst; val_byte; n } ->
-                        mark_value dst; mark_value val_byte; mark_value n
-                    | Native text -> mark_tokens text
-                    | _ -> ());
-                   (* conservative net for forms the structured
-                      match does not model (macro residue, spawn
-                      entries, name dispatch): any defined name
-                      appearing as a token in the live source line
-                      keeps that function.  The function's own
-                      header line is outside [lo,hi) body insts in
-                      practice; self-reference is harmless anyway. *)
-                   if inst.raw_text <> "" then mark_tokens inst.raw_text
+                   mark_body m.insts.(i).body
                  done)
               sigs
       done;

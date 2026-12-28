@@ -553,6 +553,38 @@ let () =
     "{}"
     "console.log(e.dup_a(1n).toString()+','+e.unused(1n).toString())"
     "2,3" [];
+  (* compile-memory slim: Dce structured body scan replaces the
+     raw-line token net (raw text no longer retained).  A helper
+     referenced only through forms the old structured match did
+     not model must stay live; an unreferenced one still dies. *)
+  let dce_is_dead src fname =
+    let m = Flattener.parse_string src in
+    let r = Dce.analyze m Dce.Full in
+    List.exists
+      (fun s -> s.Syntax.fname = fname
+                && Hashtbl.mem r.Dce.dead_fids s.Syntax.fid)
+      m.Syntax.sigs
+  in
+  let dce_live name src fname =
+    report name (not (dce_is_dead src fname)) (fname ^ " pruned, want live")
+  in
+  let dce_dead name src fname =
+    report name (dce_is_dead src fname) (fname ^ " live, want pruned")
+  in
+  dce_live "slim dce borrow-only ref keeps helper"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    p = borrow helper\n"
+     ^ "    return 42\n")
+    "helper";
+  dce_live "slim dce text-dispatch token keeps helper"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n"
+     ^ "    s = \"dispatch helper please\"\n    return 42\n")
+    "helper";
+  dce_dead "slim dce unreferenced helper still pruned"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    return 42\n")
+    "helper";
   (* cluster 5: ADT/closure layout, memory maximum, arena *)
   check_run "vtable call_indirect closure object"
     ("@const VT = vtable { call = @dbl }\n"

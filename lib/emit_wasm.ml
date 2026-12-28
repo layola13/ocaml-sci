@@ -6015,8 +6015,7 @@ let shrink_dedup (p : prepared) : prepared =
       match inst.body with
       | Call ({ func; _ } as c) ->
           (match Hashtbl.find_opt rename func with
-           | Some f -> { inst with body = Call { c with func = f };
-                                   raw_text = "" }
+           | Some f -> { inst with body = Call { c with func = f } }
            | None -> inst)
       | _ -> inst
     in
@@ -6207,7 +6206,7 @@ let shrink_inline (p : prepared) : prepared =
           let end_label () = !prefix ^ "END" in
           let synth body =
             { body; source_line = 0; expanded_line = 0; upstream = None;
-              origin_file = ""; raw_text = ""; from_macro = false } in
+              origin_file = ""; from_macro = false } in
           let rename_value = function
             | Reg r -> Reg (rename_reg r)
             | v -> v in
@@ -7066,9 +7065,9 @@ let glue_filter_default_host (extern_names : string list)
   go `Normal lines;
   (Buffer.contents out, auth_chunk)
 
-let emit_glue_files_stage_exn (stage : int) (try_table_form : bool)
-    (m0 : module_) : string * string option =
-  let m = (prepare stage m0).pmodule in
+let emit_glue_files_prepared (try_table_form : bool)
+    (prepared : prepared) : string * string option =
+  let m = prepared.pmodule in
   let defined = defined_of m in
   let externs = collect_externs m defined in
   begin
@@ -17082,6 +17081,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
        else ""))
   end
 
+let emit_glue_files_stage_exn (stage : int) (try_table_form : bool)
+    (m0 : module_) : string * string option =
+  emit_glue_files_prepared try_table_form (prepare stage m0)
+
 let emit_glue_stage_exn (stage : int) (try_table_form : bool)
     (m0 : module_) : string =
   fst (emit_glue_files_stage_exn stage try_table_form m0)
@@ -17096,14 +17099,13 @@ let emit_authfs_chunk_stage_exn (stage : int)
 let emit_glue_stage (stage : int) (m0 : module_) : string =
   emit_glue_stage_exn stage false m0
 
-let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
-    (m0 : module_) : string =
+let emit_wasm_prepared (try_table_form : bool)
+    (prepared : prepared) : string =
   let cf_structured0 = !structured_funcs in
   let cf_dispatch0 = !dispatch_funcs in
   let cf_locals_before0 = !locals_before in
   let cf_locals_after0 = !locals_after in
   let cf_peephole0 = !peephole_rewrites in
-  let prepared = prepare stage m0 in
   let m = prepared.pmodule in
   let defined = defined_of m in
   let externs = collect_externs m defined in
@@ -17617,6 +17619,22 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
       !const_bytes_before !const_bytes_after
       (!peephole_rewrites - cf_peephole0);
   Buffer.contents out
+
+let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
+    (m0 : module_) : string =
+  emit_wasm_prepared try_table_form (prepare stage m0)
+
+(* Single prepare for both outputs (compile peak/time: the
+   shrink chain used to run twice, once per output, with the
+   first prepared module still in the heap during the second).
+   build-wasm uses this; the separate entries stay for tests. *)
+let emit_wasm_and_glue_files_stage_exn (stage : int)
+    (try_table_form : bool) (m0 : module_)
+    : string * (string * string option) =
+  let prepared = prepare stage m0 in
+  let wasm = emit_wasm_prepared try_table_form prepared in
+  let glue = emit_glue_files_prepared try_table_form prepared in
+  (wasm, glue)
 
 let emit_wasm_stage (stage : int) (m0 : module_) : string =
   emit_wasm_stage_exn stage false m0
