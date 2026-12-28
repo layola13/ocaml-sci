@@ -234252,6 +234252,185 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
        [ ""; "true"; "yes"; "on"; "01"; "2"; "-1";
          " 1"; "1 " ]
      && loud130 "garbage" && loud130 "");
+  (* stream133 (104019): lib entry contract for
+     emit_c_stream131_dir.  Illegal shapes raise
+     Emit_error before anything is created;
+     emission is staged and renamed into place
+     (manifest last), so a failing chunk leaves
+     out_dir exactly as before, no half products;
+     legal products and the default path are
+     unchanged. *)
+  let stream133_root =
+    Filename.concat (Filename.get_temp_dir_name ())
+      "stream133_pin"
+  in
+  let stream133_rm path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then begin
+        Array.iter
+          (fun n ->
+             let p = Filename.concat path n in
+             if Sys.is_directory p then begin
+               Array.iter
+                 (fun m ->
+                    try Sys.remove (Filename.concat p m)
+                    with _ -> ())
+                 (Sys.readdir p);
+               try Unix.rmdir p with _ -> ()
+             end
+             else try Sys.remove p with _ -> ())
+          (Sys.readdir path);
+        try Unix.rmdir path with _ -> ()
+      end
+      else try Sys.remove path with _ -> ()
+  in
+  let stream133_mkdir path =
+    stream133_rm path;
+    Unix.mkdir path 0o755
+  in
+  let stream133_ls path =
+    List.sort compare (Array.to_list (Sys.readdir path))
+  in
+  stream133_mkdir stream133_root;
+  let stream133_chunk name _text =
+    let dir = Filename.concat stream133_root name in
+    stream133_mkdir dir;
+    dir
+  in
+  let stream133_rt =
+    "@export rt_add(a: i64, b: i64) -> i64:\nL_ENTRY:\n    s = add a, b\n    !a\n    !b\n    return s\n"
+  in
+  let stream133_main =
+    "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+  in
+  check "stream133 entry_legal_products"
+    (let dir = stream133_chunk "legal" "" in
+     stream130_write (Filename.concat dir "runtime.sa")
+       stream133_rt;
+     stream130_write (Filename.concat dir "main.sa")
+       stream133_main;
+     let out = Filename.concat stream133_root "legal_out" in
+     stream133_rm out;
+     let manifest =
+       Emit_c.emit_c_stream131_dir ~shrink:true
+         ~constpool:true ~dir ~out_dir:out
+     in
+     Util.contains manifest "\"segment\":131"
+     && manifest
+        = stream130_read
+            (Filename.concat out "stream131_manifest.json")
+     && stream133_ls out
+        = [ "main.c"; "main_tu_0000.c"; "main_tu_h0000.h";
+            "runtime.c"; "runtime_tu_0000.c";
+            "runtime_tu_h0000.h"; "sa_stream131_common.h";
+            "stream131_link_order.txt";
+            "stream131_manifest.json" ]
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
+  check "stream133 entry_illegal_loud_no_products"
+    (let legal = Filename.concat stream133_root "legal" in
+     let empty = stream133_chunk "empty" "" in
+     let nonsa = stream133_chunk "nonsa" "" in
+     stream130_write (Filename.concat nonsa "readme.txt")
+       "hi\n";
+     let dotstem = stream133_chunk "dotstem" "" in
+     stream130_write (Filename.concat dotstem "runtime.sa")
+       stream133_rt;
+     stream130_write (Filename.concat dotstem ".sa")
+       stream133_main;
+     let shardcoll = stream133_chunk "shardcoll" "" in
+     stream130_write (Filename.concat shardcoll "x.sa")
+       stream133_rt;
+     stream130_write
+       (Filename.concat shardcoll "x_tu_0000.sa")
+       stream133_main;
+     let outfile = Filename.concat stream133_root "outfile" in
+     stream133_rm outfile;
+     stream130_write outfile "keep\n";
+     let loud dir out needle =
+       let raised =
+         try
+           ignore
+             (Emit_c.emit_c_stream131_dir ~shrink:true
+                ~constpool:true ~dir ~out_dir:out);
+           false
+         with Emit_c.Emit_error msg ->
+           Util.contains msg needle
+       in
+       raised
+     in
+     let fresh name = Filename.concat stream133_root name in
+     List.for_all
+       (fun (dir, out, needle) ->
+          stream133_rm out;
+          loud dir out needle
+          && not (Sys.file_exists out))
+       [ (fresh "no_such_dir", fresh "o1",
+          "is not a chunk directory");
+         (Filename.concat legal "runtime.sa", fresh "o2",
+          "is not a chunk directory");
+         (empty, fresh "o3", "no .sa chunks");
+         (nonsa, fresh "o4", "no .sa chunks");
+         (dotstem, fresh "o5", "empty stem");
+         (shardcoll, fresh "o6", "collides with a shard");
+         (legal,
+          Filename.concat (fresh "missing_parent") "o7",
+          "parent") ]
+     && loud legal outfile "exists and is not a directory"
+     && stream130_read outfile = "keep\n"
+     && loud legal "" "out_dir is empty");
+  check "stream133 entry_failure_atomic"
+    (let dir = stream133_chunk "badchunk" "" in
+     stream130_write (Filename.concat dir "runtime.sa")
+       stream133_rt;
+     stream130_write (Filename.concat dir "main.sa")
+       stream133_main;
+     stream130_write (Filename.concat dir "zzz.sa")
+       "this is not sa @@@\n";
+     let out = Filename.concat stream133_root "bad_out" in
+     stream133_mkdir out;
+     stream130_write (Filename.concat out "stale.c") "STALE\n";
+     stream130_write
+       (Filename.concat out "stream131_manifest.json") "OLD\n";
+     let raised =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir ~out_dir:out);
+         false
+       with Trap.Trap_exn _ -> true
+     in
+     let fresh_out =
+       Filename.concat stream133_root "bad_fresh_out"
+     in
+     stream133_rm fresh_out;
+     let raised_fresh =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir ~out_dir:fresh_out);
+         false
+       with Trap.Trap_exn _ -> true
+     in
+     raised && raised_fresh
+     && stream133_ls out
+        = [ "stale.c"; "stream131_manifest.json" ]
+     && stream130_read (Filename.concat out "stale.c")
+        = "STALE\n"
+     && not (Sys.file_exists fresh_out)
+     && not !Emit_c.stream130_active);
+  check "stream133 entry_default_zero_change"
+    (let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     let text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Util.contains text "unimplemented extern rt_add"
+     && not (Util.contains text "sa_rt_add")
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:None = Emit_c.Stream_off);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

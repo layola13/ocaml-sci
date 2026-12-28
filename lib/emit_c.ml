@@ -68124,8 +68124,11 @@ let stream131_json_list xs =
   String.concat ","
     (List.map (fun s -> Printf.sprintf "\"%s\"" s) xs)
 
-let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
-    : string =
+(* Staged body of [emit_c_stream131_dir] below:
+   assumes the entry contract validation passed and
+   [out_dir] is the staging directory. *)
+let stream131_emit_dir_staged ~shrink ~constpool ~dir
+    ~out_dir : string =
   if not (Sys.file_exists dir && Sys.is_directory dir)
   then emit_error
       (Printf.sprintf
@@ -68491,3 +68494,211 @@ let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
     close_out oc;
     manifest
   end
+
+(* Segment133 (relay 104019): lib entry contract
+   for [emit_c_stream131_dir], single source of
+   truth.  Signature (unchanged since segment131):
+
+     val emit_c_stream131_dir :
+       shrink:bool -> constpool:bool ->
+       dir:string -> out_dir:string -> string
+
+   [dir] is a chunk directory: its top-level
+   non-directory [.sa] files are the chunks
+   (subdirectories, [.SA] and other files are
+   ignored; an empty chunk file is legal), with
+   an optional [manifest.json] (chunk order and
+   inits/segments; its field contract is a later
+   interface item, an unparseable manifest is
+   currently treated as absent).  [shrink] and
+   [constpool] pass through to the per-chunk
+   emit.  [out_dir] is created with a single-level
+   mkdir when absent (its parent must already
+   exist) and reused when present; pre-existing
+   files there are left untouched except names
+   this call overwrites.  [dir] may equal
+   [out_dir].
+
+   Products (multi-chunk): per chunk [<stem>.c]
+   plus [<stem>_tu_NNNN.c] / [<stem>_tu_hNNNN.h]
+   shards, [sa_stream131_common.h],
+   [stream131_link_order.txt] and
+   [stream131_manifest.json]; a single chunk
+   delegates to the segment130 path (its fallback
+   shape is a later interface item) producing
+   [<stem>.c] (+ shards) and
+   [stream130_manifest.json].  The return value
+   is the manifest JSON text, identical to the
+   manifest file written.  Carrier, hook naming,
+   dispatcher, manifest fields, link order and
+   inits/segments matching are later interface
+   items; their current shapes are unchanged.
+
+   Illegal shapes are rejected loudly with
+   [Emit_error] before anything is created, in
+   this order: [dir] missing or not a directory;
+   no [.sa] chunks; an empty chunk stem ([.sa]);
+   a shard-name collision (one stem equals
+   another stem ^ "_tu_" ^ at least 4 digits, so
+   its [<stem>.c] would silently overwrite that
+   chunk's shard); [out_dir] empty, present but
+   not a directory, or absent with a missing /
+   non-directory parent.  Sanitised-stem twins
+   (e.g. [a-b] and [a_b]) are legal unless both
+   chunks actually emit a hook, which stays the
+   segment131 hook-collision [Emit_error].
+
+   Failure atomicity: emission writes into a
+   staging subdirectory of [out_dir] and renames
+   products into place only on success, the
+   manifest last as the commit marker.  Any
+   exception (chunk parse/verify [Trap.Trap_exn],
+   [Emit_error], [Sys_error], ...) propagates
+   unchanged after the staging directory is
+   removed, leaving [out_dir] exactly as before
+   the call (a just-created empty [out_dir] is
+   removed too): no half products.  Streaming
+   stays shadow behind the segment132 env gate;
+   the default path never enters here. *)
+let stream131_shard_collision stems =
+  let is_shard_stem_of stem other =
+    let prefix = other ^ "_tu_" in
+    Util.starts_with stem prefix
+    &&
+    let rest =
+      String.sub stem (String.length prefix)
+        (String.length stem - String.length prefix)
+    in
+    String.length rest >= 4
+    &&
+    let rec digits i =
+      i = String.length rest
+      || (rest.[i] >= '0' && rest.[i] <= '9'
+          && digits (i + 1))
+    in
+    digits 0
+  in
+  List.find_map
+    (fun stem ->
+       List.find_map
+         (fun other ->
+            if other <> stem && is_shard_stem_of stem other
+            then Some (stem, other)
+            else None)
+         stems)
+    stems
+
+let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
+    : string =
+  if not (Sys.file_exists dir && Sys.is_directory dir)
+  then emit_error
+      (Printf.sprintf
+         "stream131: '%s' is not a chunk directory" dir);
+  let names = stream130_chunk_names dir in
+  if names = [] then
+    emit_error
+      (Printf.sprintf "stream131: no .sa chunks in '%s'" dir);
+  let stems =
+    List.map
+      (fun name -> String.sub name 0 (String.length name - 3))
+      names
+  in
+  (match List.find_opt (fun s -> s = "") stems with
+   | Some _ ->
+       emit_error
+         (Printf.sprintf
+            "stream131: chunk '.sa' in '%s' has an empty stem"
+            dir)
+   | None -> ());
+  (match stream131_shard_collision stems with
+   | Some (stem, other) ->
+       emit_error
+         (Printf.sprintf
+            "stream131: chunk stem '%s' collides with a shard file of chunk '%s'"
+            stem other)
+   | None -> ());
+  let out_exists = Sys.file_exists out_dir in
+  if out_dir = "" then
+    emit_error "stream131: out_dir is empty";
+  if out_exists && not (Sys.is_directory out_dir) then
+    emit_error
+      (Printf.sprintf
+         "stream131: out_dir '%s' exists and is not a directory"
+         out_dir);
+  if not out_exists then begin
+    let parent = Filename.dirname out_dir in
+    if not (Sys.file_exists parent && Sys.is_directory parent)
+    then
+      emit_error
+        (Printf.sprintf
+           "stream131: out_dir '%s' parent '%s' is not an existing directory"
+           out_dir parent)
+  end;
+  let created_out = ref false in
+  if not out_exists then begin
+    (try Unix.mkdir out_dir 0o755; created_out := true
+     with Unix.Unix_error (err, _, _) ->
+       emit_error
+         (Printf.sprintf
+            "stream131: cannot create out_dir '%s': %s"
+            out_dir (Unix.error_message err)))
+  end;
+  let staging =
+    Filename.concat out_dir
+      (Printf.sprintf ".stream131-staging-%d" (Unix.getpid ()))
+  in
+  if Sys.file_exists staging then
+    emit_error
+      (Printf.sprintf
+         "stream131: staging path '%s' already exists" staging);
+  let remove_staging () =
+    (try
+       Array.iter
+         (fun n ->
+            let p = Filename.concat staging n in
+            try
+              if Sys.is_directory p then Unix.rmdir p
+              else Sys.remove p
+            with _ -> ())
+         (Sys.readdir staging)
+     with _ -> ());
+    (try Unix.rmdir staging with _ -> ())
+  in
+  let cleanup_failed () =
+    remove_staging ();
+    if !created_out then
+      (try Unix.rmdir out_dir with _ -> ())
+  in
+  (try Unix.mkdir staging 0o755
+   with Unix.Unix_error (err, _, _) ->
+     cleanup_failed ();
+     emit_error
+       (Printf.sprintf
+          "stream131: cannot create staging directory '%s': %s"
+          staging (Unix.error_message err)));
+  let manifest =
+    try
+      stream131_emit_dir_staged ~shrink ~constpool ~dir
+        ~out_dir:staging
+    with exn ->
+      cleanup_failed ();
+      raise exn
+  in
+  (* commit: products into place, manifest last *)
+  let staged = Array.to_list (Sys.readdir staging) in
+  let is_manifest n = Util.ends_with n "_manifest.json" in
+  let ordered =
+    List.filter (fun n -> not (is_manifest n)) staged
+    @ List.filter is_manifest staged
+  in
+  (try
+     List.iter
+       (fun n ->
+          Sys.rename (Filename.concat staging n)
+            (Filename.concat out_dir n))
+       ordered
+   with exn ->
+     remove_staging ();
+     raise exn);
+  remove_staging ();
+  manifest
