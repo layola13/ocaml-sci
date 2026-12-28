@@ -233431,6 +233431,157 @@ L_F9:
           (Filename.concat dir "sa_tu_runtime.c")
      && Sys.file_exists
           (Filename.concat dir "sa_tu_0000.c"));
+  (* blocklist128 (103300): multi-TU default,
+     cap 256 functions/shard.  One shard collapses
+     to the single-TU bytes; SA_EMIT_C_SINGLE_TU=1
+     escapes; SA_EMIT_C_TU_FUNCS overrides the cap
+     for probes.  emit_c/emit_c_opt unchanged. *)
+  check "blocklist128 small_single_byte_eq"
+    (let m = shrink76_load blocklist124_src in
+     Unix.putenv "SA_EMIT_C_SINGLE_TU" "";
+     Unix.putenv "SA_EMIT_C_TU_FUNCS" "";
+     let files =
+       Emit_c.emit_c_files_opt ~shrink:true
+         ~constpool:true ~out_name:"prog.c" m
+     in
+     let single =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     files = [ ("prog.c", single) ]);
+  check "blocklist128 forced_multi_files"
+    (let src =
+       "@const VT_W = vtable { call = @worker }\n"
+       ^ "@worker(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = add x, 1\n    return r\n"
+       ^ "@a(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    s = call @b(x)\n    return s\n"
+       ^ "@b(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = mul x, 2\n    return r\n"
+       ^ "@export e() -> i32:\nL_ENTRY:\n"
+       ^ "    return 7\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n"
+       ^ "    r = call @a(20)\n    return 0\n"
+     in
+     let m = shrink76_load src in
+     Unix.putenv "SA_EMIT_C_SINGLE_TU" "";
+     Unix.putenv "SA_EMIT_C_TU_FUNCS" "1";
+     let files =
+       Emit_c.emit_c_files_opt ~shrink:true
+         ~constpool:true ~out_name:"prog.c" m
+     in
+     Unix.putenv "SA_EMIT_C_TU_FUNCS" "";
+     let names = List.map fst files in
+     let body_of name =
+       match List.assoc_opt name files with
+       | Some c -> c
+       | None -> ""
+     in
+     List.length files > 1
+     && List.hd names = "prog.c"
+     && Util.contains (body_of "prog.c") "int main("
+     && List.mem "prog_tu_0000.c" names
+     && List.mem "prog_tu_h0000.h" names
+     && List.mem "prog_tu_manifest.json" names
+     && Util.contains (body_of "prog_tu_manifest.json")
+          "\"segment\":128"
+     && Util.contains (body_of "prog_tu_manifest.json")
+          "\"relay\":103300"
+     && Util.contains (body_of "prog_tu_manifest.json")
+          "\"funcs_cap\":1"
+     && Util.contains (body_of "prog_tu_0000.c")
+          "#include \"prog_tu_h0000.h\""
+     && Util.contains (body_of "prog_tu_h0000.h")
+          "#ifndef PROG_TU_H0000_H");
+  check "blocklist128 single_tu_escape"
+    (let m = shrink76_load blocklist124_src in
+     Unix.putenv "SA_EMIT_C_TU_FUNCS" "1";
+     Unix.putenv "SA_EMIT_C_SINGLE_TU" "1";
+     let files =
+       Emit_c.emit_c_files_opt ~shrink:true
+         ~constpool:true ~out_name:"prog.c" m
+     in
+     Unix.putenv "SA_EMIT_C_SINGLE_TU" "";
+     Unix.putenv "SA_EMIT_C_TU_FUNCS" "";
+     let single =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     files = [ ("prog.c", single) ]);
+  check "blocklist128 cap256_default"
+    (let chain n =
+       let buf = Buffer.create 8192 in
+       for i = 0 to n - 1 do
+         Buffer.add_string buf
+           (Printf.sprintf
+              "@chain%d(x: u64) -> u64:\nL_ENTRY:\n    r = add x, 1\n"
+              i);
+         if i + 1 < n then
+           Buffer.add_string buf
+             (Printf.sprintf
+                "    s = call @chain%d(r)\n    return s\n"
+                (i + 1))
+         else Buffer.add_string buf "    return r\n"
+       done;
+       Buffer.add_string buf
+         "@main() -> i32:\nL_ENTRY:\n    r = call @chain0(0)\n    return 0\n";
+       Buffer.contents buf
+     in
+     Unix.putenv "SA_EMIT_C_SINGLE_TU" "";
+     Unix.putenv "SA_EMIT_C_TU_FUNCS" "";
+     (* 255 chain + main = 256 user functions: one
+        shard, single file; 256 chain + main = 257:
+        two shards, first at the 256 cap *)
+     let files256 =
+       Emit_c.emit_c_files_opt ~shrink:true
+         ~constpool:true ~out_name:"prog.c"
+         (shrink76_load (chain 255))
+     in
+     let files257 =
+       Emit_c.emit_c_files_opt ~shrink:true
+         ~constpool:true ~out_name:"prog.c"
+         (shrink76_load (chain 256))
+     in
+     let manifest =
+       match
+         List.assoc_opt "prog_tu_manifest.json" files257
+       with
+       | Some c -> c
+       | None -> ""
+     in
+     List.length files256 = 1
+     && List.length files257 = 6
+     && Util.contains manifest "\"funcs_cap\":256"
+     && Util.contains manifest "\"funcs\":256"
+     && Util.contains manifest "\"user_funcs\":257");
+  check "blocklist128 shadow127_compat"
+    (let m = shrink76_load blocklist124_src in
+     let dir =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist128_tu127_pin"
+     in
+     Unix.putenv "SA_EMIT_C_TU127_DIR" dir;
+     Unix.putenv "SA_EMIT_C_TU127_FUNCS" "1";
+     Unix.putenv "SA_EMIT_C_SINGLE_TU" "";
+     Unix.putenv "SA_EMIT_C_TU_FUNCS" "bogus";
+     let files =
+       Emit_c.emit_c_files_opt ~shrink:true
+         ~constpool:true ~out_name:"prog.c" m
+     in
+     Unix.putenv "SA_EMIT_C_TU127_DIR" "";
+     Unix.putenv "SA_EMIT_C_TU127_FUNCS" "";
+     Unix.putenv "SA_EMIT_C_TU_FUNCS" "";
+     let manifest =
+       let ic =
+         open_in
+           (Filename.concat dir "sa_tu_manifest.json")
+       in
+       let line = input_line ic in
+       close_in ic;
+       line
+     in
+     List.length files = 1
+     && Util.contains manifest "\"segment\":127"
+     && Sys.file_exists
+          (Filename.concat dir "sa_tu_h0000.h"));
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
