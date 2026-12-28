@@ -1616,9 +1616,17 @@ function __bitcast_i2f64(v) {
    null; sys_write_file creates/truncates and returns the byte
    count or -1; sys_read_file reads the whole file into a fresh
    buffer with the length via the out slot, null on any failure. */
-function __mmap(fd, len) {
+function __mmap(addr, len, prot, flags) {
   len = $t(len);
   if (len < 0) return 0;
+  addr = $t(addr);
+  /* MAP_FIXED (0x10) remap returns the same address, zeroed:
+     the GC returns free heap pages and io scratch this way and
+     fatals when the result differs from the old base. */
+  if (addr && (Number(flags) & 16)) {
+    __mem.fill(0, addr, Math.min(addr + len, __mem.length));
+    return addr;
+  }
   return $m(Math.max(1, len));
 }
 /* sa_thr_* (ocaml-sa generated runtime): JS execution is
@@ -48749,7 +48757,12 @@ let call_js ctx dst func args =
        | "fd_close" | "sqlite3_prepare" | "sqlite3_finalize"
        | "dlclose" | "munmap" | "mprotect" -> assign "0"
        | "mmap" ->
-           assign (Printf.sprintf "__mmap(%s, %s)" (arg 0) (arg 1))
+           if List.length argv >= 4 then
+             assign
+               (Printf.sprintf "__mmap(%s, %s, %s, %s)" (arg 0) (arg 1)
+                  (arg 2) (arg 3))
+           else
+             assign (Printf.sprintf "__mmap(0, %s, 0, 0)" (arg 1))
        | "sys_write_file" ->
            assign
              (Printf.sprintf "__sys_write_file(%s, %s, %s, %s)"
