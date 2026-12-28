@@ -234431,6 +234431,201 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
      && not (Util.contains text "sa_rt_add")
      && Emit_c.stream_env_mode_of ~stream130:None
           ~stream131:None = Emit_c.Stream_off);
+  (* stream134 (104183): common header name
+     contract.  Fixed name/guard single source,
+     carrier + non-carrier include it once, shards
+     do not, stems cannot collide, a directory
+     occupying a product name is loud before commit
+     with out_dir untouched, symlink occupancy is
+     replaced itself, single chunk / default have
+     no common header. *)
+  let stream134_root =
+    Filename.concat (Filename.get_temp_dir_name ())
+      "stream134_pin"
+  in
+  let rec stream134_rm path =
+    if Sys.file_exists path then
+      if (Unix.lstat path).Unix.st_kind = Unix.S_DIR
+      then begin
+        Array.iter
+          (fun n ->
+             stream134_rm (Filename.concat path n))
+          (Sys.readdir path);
+        try Unix.rmdir path with _ -> ()
+      end
+      else try Sys.remove path with _ -> ()
+  in
+  let stream134_mkdir path =
+    stream134_rm path;
+    Unix.mkdir path 0o755
+  in
+  let stream134_ls path =
+    List.sort compare (Array.to_list (Sys.readdir path))
+  in
+  stream134_mkdir stream134_root;
+  let stream134_legal =
+    let dir = Filename.concat stream134_root "legal" in
+    stream134_mkdir dir;
+    stream130_write (Filename.concat dir "runtime.sa")
+      stream133_rt;
+    stream130_write (Filename.concat dir "main.sa")
+      stream133_main;
+    dir
+  in
+  let stream134_count hay needle =
+    let n = String.length hay
+    and m = String.length needle in
+    let rec go i acc =
+      if i + m > n then acc
+      else if String.sub hay i m = needle then
+        go (i + m) (acc + 1)
+      else go (i + 1) acc
+    in
+    go 0 0
+  in
+  check "stream134 common_name_contract"
+    (let dir = stream134_legal in
+     let out =
+       Filename.concat stream134_root "common_out"
+     in
+     stream134_rm out;
+     ignore
+       (Emit_c.emit_c_stream131_dir ~shrink:true
+          ~constpool:true ~dir ~out_dir:out);
+     let rd n = stream130_read (Filename.concat out n) in
+     let inc = "#include \"sa_stream131_common.h\"\n" in
+     Emit_c.stream131_common_header_name
+     = "sa_stream131_common.h"
+     && Emit_c.stream131_common_header_guard
+        = "SA_STREAM131_COMMON_H"
+     && Emit_c.stream131_common_header_include = inc
+     && Util.contains (rd "sa_stream131_common.h")
+          "#ifndef SA_STREAM131_COMMON_H\n#define SA_STREAM131_COMMON_H\n"
+     && Util.contains (rd "sa_stream131_common.h")
+          "#endif /* SA_STREAM131_COMMON_H */\n"
+     && stream134_count (rd "runtime.c") inc = 1
+     && stream134_count (rd "main.c") inc = 1
+     && stream134_count (rd "runtime_tu_0000.c") inc = 0
+     && stream134_count (rd "main_tu_0000.c") inc = 0
+     && stream134_count (rd "runtime_tu_h0000.h") inc = 0
+     && stream134_count (rd "sa_stream131_common.h") inc
+        = 0
+     && not
+          (Util.contains (rd "stream131_link_order.txt")
+             "sa_stream131_common.h"));
+  check "stream134 common_stem_no_collision"
+    (let dir = Filename.concat stream134_root "commonstem" in
+     stream134_mkdir dir;
+     stream130_write
+       (Filename.concat dir "sa_stream131_common.sa")
+       stream133_rt;
+     stream130_write
+       (Filename.concat dir "sa_stream131_common.h.sa")
+       stream133_main;
+     let out =
+       Filename.concat stream134_root "commonstem_out"
+     in
+     stream134_rm out;
+     ignore
+       (Emit_c.emit_c_stream131_dir ~shrink:true
+          ~constpool:true ~dir ~out_dir:out);
+     stream134_ls out
+     = [ "sa_stream131_common.c";
+         "sa_stream131_common.h";
+         "sa_stream131_common.h.c";
+         "sa_stream131_common.h_tu_0000.c";
+         "sa_stream131_common.h_tu_h0000.h";
+         "sa_stream131_common_tu_0000.c";
+         "sa_stream131_common_tu_h0000.h";
+         "stream131_link_order.txt";
+         "stream131_manifest.json" ]
+     && Util.contains
+          (stream130_read
+             (Filename.concat out
+                "sa_stream131_common.h"))
+          "#ifndef SA_STREAM131_COMMON_H\n");
+  check "stream134 common_product_dir_loud_atomic"
+    (let dir = stream134_legal in
+     let attempt occupant =
+       let out =
+         Filename.concat stream134_root
+           ("dirocc_" ^ occupant ^ "_out")
+       in
+       stream134_mkdir out;
+       Unix.mkdir (Filename.concat out occupant) 0o755;
+       stream130_write (Filename.concat out "stale.c")
+         "STALE\n";
+       stream130_write
+         (Filename.concat out "stream131_manifest.json")
+         "OLD\n";
+       let raised =
+         try
+           ignore
+             (Emit_c.emit_c_stream131_dir ~shrink:true
+                ~constpool:true ~dir ~out_dir:out);
+           false
+         with Emit_c.Emit_error msg ->
+           Util.contains msg occupant
+           && Util.contains msg "exists as a directory"
+       in
+       raised
+       && stream134_ls out
+          = [ occupant; "stale.c";
+              "stream131_manifest.json" ]
+       && stream130_read
+            (Filename.concat out
+               "stream131_manifest.json")
+          = "OLD\n"
+       && stream130_read (Filename.concat out "stale.c")
+          = "STALE\n"
+     in
+     let link_out =
+       Filename.concat stream134_root "linkocc_out"
+     in
+     stream134_mkdir link_out;
+     let target =
+       Filename.concat stream134_root "link_target.txt"
+     in
+     stream130_write target "TARGET\n";
+     Unix.symlink target
+       (Filename.concat link_out
+          "sa_stream131_common.h");
+     ignore
+       (Emit_c.emit_c_stream131_dir ~shrink:true
+          ~constpool:true ~dir ~out_dir:link_out);
+     attempt "sa_stream131_common.h"
+     && attempt "runtime.c"
+     && stream130_read target = "TARGET\n"
+     && Util.contains
+          (stream130_read
+             (Filename.concat link_out
+                "sa_stream131_common.h"))
+          "#ifndef SA_STREAM131_COMMON_H\n");
+  check "stream134 common_single_and_default"
+    (let dir = Filename.concat stream134_root "commonsingle" in
+     stream134_mkdir dir;
+     stream130_write (Filename.concat dir "main.sa")
+       stream133_main;
+     let out =
+       Filename.concat stream134_root "commonsingle_out"
+     in
+     stream134_rm out;
+     let manifest =
+       Emit_c.emit_c_stream131_dir ~shrink:true
+         ~constpool:true ~dir ~out_dir:out
+     in
+     let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     Util.contains manifest "\"segment\":130"
+     && stream134_ls out
+        = [ "main.c"; "stream130_manifest.json" ]
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m)
+             "sa_stream131_common.h"));
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
