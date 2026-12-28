@@ -67755,9 +67755,12 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
    [stream131_dispatcher_text]), manifest field
    set (segment138: [stream131_manifest_text]),
    link-order file (segment139:
-   [stream131_link_order_text]).
-   Still pending: matching rules, single-chunk
-   fallback.  Default bytes
+   [stream131_link_order_text]), inits/segments
+   matching rules (segment140:
+   [stream131_matching_lists] /
+   [stream131_segment_order] /
+   [stream131_inits_match]).
+   Still pending: single-chunk fallback.  Default bytes
    unchanged (stream130_active linkage semantics are
    the segment130 ones). *)
 
@@ -68135,52 +68138,403 @@ let stream131_hook_prefix = "sa_reg_init__"
 let stream131_hook_name_of_stem stem =
   stream131_hook_prefix ^ stream131_sanitize_stem stem
 
-(* manifest.json string-array field, verbatim order *)
-let stream131_manifest_list dir field =
+(* Segment140 (relay 104703): inits/segments
+   matching contract, single source of truth.
+   The two lists come from the top-level
+   ["inits"] / ["segments"] fields of
+   [manifest.json] in the chunk directory, read
+   by [stream131_matching_lists] (multi-chunk
+   only; a single chunk, stream130 and the
+   default path never read them).  Each field,
+   when present at the top level, must be an
+   array of strings: JSON string escapes in
+   keys and entries are decoded (including
+   [\uXXXX] surrogate pairs, re-encoded UTF-8,
+   so a quote/backslash/non-ASCII stem can be
+   named), an optional UTF-8 BOM is skipped,
+   and the manifest registers the decoded lists
+   verbatim (duplicates and unknown names
+   included, segment138).  A top-level field
+   that is not a well-formed string array (not
+   an array, a non-string or nested element, a
+   trailing comma, an unterminated array or
+   string, an invalid escape or lone surrogate,
+   a comment) or that appears twice is rejected
+   loudly with [Emit_error] naming the field,
+   at the multi-chunk entry before anything is
+   created: the previous substring scan silently
+   borrowed the other field's array for a
+   non-array value, dropped non-string elements,
+   adopted nested fields and never decoded
+   escapes, shipping products that disagreed
+   with the input manifest.  Same-named fields
+   nested in other values or inside strings do
+   not count.  A manifest that is absent, empty,
+   not a top-level object, or structurally
+   malformed outside these fields is treated as
+   carrying neither list (segment133 shape);
+   whole-manifest validity is not this contract.
+
+   Matching itself is
+   [stream131_segment_order] /
+   [stream131_inits_match] below, after the
+   carrier rule.  Streaming stays shadow behind
+   the segment132 env gate; the default path
+   never enters here. *)
+let stream131_matching_lists dir =
   let manifest = Filename.concat dir "manifest.json" in
-  if not (Sys.file_exists manifest) then []
+  if not (Sys.file_exists manifest) then ([], [])
   else begin
     let ic = open_in_bin manifest in
     let text = Util.read_channel_capped ic manifest in
     close_in ic;
-    let needle = "\"" ^ field ^ "\"" in
-    let find_from i sub =
-      let n = String.length text and m = String.length sub in
-      let rec go j =
-        if j + m > n then -1
-        else if String.sub text j m = sub then j
-        else go (j + 1)
-      in
-      go i
+    let n = String.length text in
+    let pos = ref 0 in
+    let peek () =
+      if !pos < n then Some text.[!pos] else None
     in
-    let at = find_from 0 needle in
-    if at < 0 then []
-    else begin
-      let open_ = find_from at "[" in
-      if open_ < 0 then []
-      else begin
-        let acc = ref [] in
-        let i = ref (open_ + 1) in
-        let n = String.length text in
-        let stop = ref false in
-        while !i < n && not !stop do
-          match text.[!i] with
-          | ']' -> stop := true
-          | '"' ->
-              let j = ref (!i + 1) in
-              while !j < n && text.[!j] <> '"' do
-                if text.[!j] = '\\' then incr j;
-                incr j
-              done;
-              acc :=
-                String.sub text (!i + 1) (!j - !i - 1)
-                :: !acc;
-              i := !j + 1
-          | _ -> incr i
-        done;
-        List.rev !acc
+    let skip_ws () =
+      while
+        !pos < n
+        && (match text.[!pos] with
+            | ' ' | '\t' | '\n' | '\r' -> true
+            | _ -> false)
+      do
+        incr pos
+      done
+    in
+    if
+      n >= 3 && text.[0] = '\xef' && text.[1] = '\xbb'
+      && text.[2] = '\xbf'
+    then pos := 3;
+    let add_utf8 buf cp =
+      if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+      else if cp < 0x800 then begin
+        Buffer.add_char buf
+          (Char.chr (0xc0 lor (cp lsr 6)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor (cp land 0x3f)))
       end
-    end
+      else if cp < 0x10000 then begin
+        Buffer.add_char buf
+          (Char.chr (0xe0 lor (cp lsr 12)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor (cp land 0x3f)))
+      end
+      else begin
+        Buffer.add_char buf
+          (Char.chr (0xf0 lor (cp lsr 18)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor ((cp lsr 12) land 0x3f)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor (cp land 0x3f)))
+      end
+    in
+    let hex4 () =
+      if !pos + 4 > n then None
+      else begin
+        let v = ref 0 in
+        let ok = ref true in
+        for i = 0 to 3 do
+          let c = text.[!pos + i] in
+          let d =
+            if c >= '0' && c <= '9' then Char.code c - 48
+            else if c >= 'a' && c <= 'f' then
+              Char.code c - 87
+            else if c >= 'A' && c <= 'F' then
+              Char.code c - 55
+            else -1
+          in
+          if d < 0 then ok := false
+          else v := (!v * 16) + d
+        done;
+        if !ok then begin
+          pos := !pos + 4;
+          Some !v
+        end
+        else None
+      end
+    in
+    (* JSON string at [!pos] (opening quote),
+       decoded; [None] when malformed *)
+    let parse_string () =
+      incr pos;
+      let buf = Buffer.create 16 in
+      let rec go () =
+        if !pos >= n then None
+        else
+          match text.[!pos] with
+          | '"' ->
+              incr pos;
+              Some (Buffer.contents buf)
+          | '\\' -> begin
+              incr pos;
+              if !pos >= n then None
+              else
+                match text.[!pos] with
+                | '"' ->
+                    Buffer.add_char buf '"';
+                    incr pos;
+                    go ()
+                | '\\' ->
+                    Buffer.add_char buf '\\';
+                    incr pos;
+                    go ()
+                | '/' ->
+                    Buffer.add_char buf '/';
+                    incr pos;
+                    go ()
+                | 'b' ->
+                    Buffer.add_char buf '\b';
+                    incr pos;
+                    go ()
+                | 'f' ->
+                    Buffer.add_char buf '\012';
+                    incr pos;
+                    go ()
+                | 'n' ->
+                    Buffer.add_char buf '\n';
+                    incr pos;
+                    go ()
+                | 'r' ->
+                    Buffer.add_char buf '\r';
+                    incr pos;
+                    go ()
+                | 't' ->
+                    Buffer.add_char buf '\t';
+                    incr pos;
+                    go ()
+                | 'u' -> begin
+                    incr pos;
+                    match hex4 () with
+                    | None -> None
+                    | Some cp
+                      when cp >= 0xd800 && cp <= 0xdbff ->
+                        if
+                          !pos + 1 < n
+                          && text.[!pos] = '\\'
+                          && text.[!pos + 1] = 'u'
+                        then begin
+                          pos := !pos + 2;
+                          match hex4 () with
+                          | Some lo
+                            when lo >= 0xdc00
+                                 && lo <= 0xdfff ->
+                              add_utf8 buf
+                                (0x10000
+                                 + ((cp - 0xd800) * 0x400)
+                                 + (lo - 0xdc00));
+                              go ()
+                          | _ -> None
+                        end
+                        else None
+                    | Some cp
+                      when cp >= 0xdc00 && cp <= 0xdfff ->
+                        None
+                    | Some cp ->
+                        add_utf8 buf cp;
+                        go ()
+                  end
+                | _ -> None
+            end
+          | c when c < ' ' -> None
+          | c ->
+              Buffer.add_char buf c;
+              incr pos;
+              go ()
+      in
+      go ()
+    in
+    let parse_string_array field =
+      let bad () =
+        emit_error
+          (Printf.sprintf
+             "stream131: manifest.json field '%s' is not a well-formed array of strings"
+             field)
+      in
+      skip_ws ();
+      (match peek () with
+       | Some '[' -> incr pos
+       | _ -> bad ());
+      skip_ws ();
+      match peek () with
+      | Some ']' ->
+          incr pos;
+          []
+      | _ ->
+          let rec elems acc =
+            skip_ws ();
+            (match peek () with
+             | Some '"' -> ()
+             | _ -> bad ());
+            let s =
+              match parse_string () with
+              | Some s -> s
+              | None -> bad ()
+            in
+            skip_ws ();
+            match peek () with
+            | Some ',' ->
+                incr pos;
+                elems (s :: acc)
+            | Some ']' ->
+                incr pos;
+                List.rev (s :: acc)
+            | _ -> bad ()
+          in
+          elems []
+    in
+    (* skip one non-matching field value; [false]
+       when structurally malformed (scanning stops,
+       unfound lists stay absent) *)
+    let rec skip_value depth =
+      if depth > 512 then false
+      else begin
+        skip_ws ();
+        match peek () with
+        | Some '"' -> (
+            match parse_string () with
+            | Some _ -> true
+            | None -> false)
+        | Some '{' -> begin
+            incr pos;
+            skip_ws ();
+            match peek () with
+            | Some '}' ->
+                incr pos;
+                true
+            | _ ->
+                let rec members () =
+                  skip_ws ();
+                  (match peek () with
+                   | Some '"' -> (
+                       match parse_string () with
+                       | Some _ -> ()
+                       | None -> raise Exit)
+                   | _ -> raise Exit);
+                  skip_ws ();
+                  (match peek () with
+                   | Some ':' -> incr pos
+                   | _ -> raise Exit);
+                  if not (skip_value (depth + 1)) then
+                    raise Exit;
+                  skip_ws ();
+                  match peek () with
+                  | Some ',' ->
+                      incr pos;
+                      members ()
+                  | Some '}' -> incr pos
+                  | _ -> raise Exit
+                in
+                (try
+                   members ();
+                   true
+                 with Exit -> false)
+          end
+        | Some '[' -> begin
+            incr pos;
+            skip_ws ();
+            match peek () with
+            | Some ']' ->
+                incr pos;
+                true
+            | _ ->
+                let rec elems () =
+                  if not (skip_value (depth + 1)) then
+                    raise Exit;
+                  skip_ws ();
+                  match peek () with
+                  | Some ',' ->
+                      incr pos;
+                      elems ()
+                  | Some ']' -> incr pos
+                  | _ -> raise Exit
+                in
+                (try
+                   elems ();
+                   true
+                 with Exit -> false)
+          end
+        | Some _ ->
+            let start = !pos in
+            while
+              !pos < n
+              && (match text.[!pos] with
+                  | ',' | '}' | ']' | ' ' | '\t' | '\n'
+                  | '\r' ->
+                      false
+                  | _ -> true)
+            do
+              incr pos
+            done;
+            !pos > start
+        | None -> false
+      end
+    in
+    skip_ws ();
+    match peek () with
+    | Some '{' -> begin
+        incr pos;
+        let inits = ref None in
+        let segments = ref None in
+        let store field slot =
+          match !slot with
+          | Some _ ->
+              emit_error
+                (Printf.sprintf
+                   "stream131: manifest.json field '%s' is duplicated"
+                   field)
+          | None -> slot := Some (parse_string_array field)
+        in
+        let rec members () =
+          skip_ws ();
+          match peek () with
+          | Some '}' -> incr pos
+          | Some '"' -> begin
+              match parse_string () with
+              | None -> ()
+              | Some key -> begin
+                  skip_ws ();
+                  match peek () with
+                  | Some ':' -> begin
+                      incr pos;
+                      let ok =
+                        if key = "inits" then begin
+                          store key inits;
+                          true
+                        end
+                        else if key = "segments" then begin
+                          store key segments;
+                          true
+                        end
+                        else skip_value 0
+                      in
+                      if ok then begin
+                        skip_ws ();
+                        match peek () with
+                        | Some ',' ->
+                            incr pos;
+                            members ()
+                        | Some '}' -> incr pos
+                        | _ -> ()
+                      end
+                    end
+                  | _ -> ()
+                end
+            end
+          | _ -> ()
+        in
+        members ();
+        ( (match !inits with Some xs -> xs | None -> []),
+          match !segments with
+          | Some xs -> xs
+          | None -> [] )
+      end
+    | _ -> ([], [])
   end
 
 (* JSON string escaping for manifest values
@@ -68330,6 +68684,82 @@ let stream131_dedup_first xs =
        end)
     xs
 
+(* Segment140 matching rules (extraction above):
+   [segments] entries name chunk stems only,
+   [inits] entries name a chunk stem or an
+   emitted hook ([stream131_hook_name_of_stem],
+   segment136); matching is exact byte equality
+   -- case-sensitive, no [.sa] suffix stripping,
+   no trimming, the empty entry names nothing.
+   An [inits] entry that is both a stem and
+   another chunk's emitted hook resolves as the
+   hook ([stream131_init_hook_of_entry] checks
+   hook names first); that chunk's own hook is
+   named unambiguously by its full hook name.
+   A list matches when it is non-empty and every
+   entry is known ([stream131_segments_match] /
+   [stream131_inits_match]); an absent, empty or
+   partly unknown list does not match and its
+   whole ordering is void -- base order stands,
+   the manifest registers the list verbatim with
+   the match flag false (segment137/138), so an
+   unknown name is never silently dropped or
+   linked in.  A matched [segments] orders
+   [stream131_segment_order]: listed stems first
+   (duplicates deduplicated first-occurrence,
+   segment135), unlisted stems after in chunk
+   order, always a permutation of the stems; the
+   carrier still heads the link order wherever
+   [segments] places it (segment135/139), while
+   the dispatcher base order follows
+   [segment_order].  A matched [inits] orders the
+   dispatcher (segment137): named hooks first in
+   list order (stem and hook forms of one chunk
+   deduplicate), unnamed hooks after in base
+   order.  No chunk must have an init: a chunk
+   with no registry surface (empty, no-const, an
+   empty runtime carrier) emits no hook, naming
+   its stem matches but contributes no call, and
+   naming its would-be hook name is unknown and
+   voids the list; a hookless sanitisation twin
+   stem pulls its twin's hook (segment137).
+   Whatever the lists say, every emitted hook is
+   called exactly once and every stem links
+   exactly once.  The two lists are independent:
+   one matching never rescues the other, [inits]
+   never moves the link order and [segments]
+   never moves [inits] matching. *)
+let stream131_segments_match ~stems ~segments =
+  segments <> []
+  && List.for_all (fun s -> List.mem s stems) segments
+
+let stream131_segment_order ~stems ~segments =
+  let matched = stream131_segments_match ~stems ~segments in
+  let order =
+    stream131_dedup_first
+      (if matched then
+         segments
+         @ List.filter
+             (fun s -> not (List.mem s segments))
+             stems
+       else stems)
+  in
+  (order, matched)
+
+let stream131_inits_match ~stems ~hook_names ~inits =
+  inits <> []
+  && List.for_all
+       (fun s ->
+          List.mem s stems || List.mem s hook_names)
+       inits
+
+let stream131_init_hook_of_entry ~hook_names entry =
+  let h =
+    if List.mem entry hook_names then entry
+    else stream131_hook_name_of_stem entry
+  in
+  if List.mem h hook_names then Some h else None
+
 (* Segment137 (relay 104535): dispatcher shape
    contract, single source of truth.  In a
    multi-chunk stream131 emission the carrier file
@@ -68376,12 +68806,13 @@ let stream131_dedup_first xs =
    hook forms of one chunk) keep first
    occurrence only.  An [inits] list with any
    unknown entry, or an empty one, does not
-   match and the base order stands (the matching
-   rules are a later interface item).
+   match and the base order stands (segment140
+   matching contract:
+   [stream131_inits_match]).
    [segment_order] itself is set by [segments]
    the same partial way (matched list first,
-   unlisted stems in chunk order), else chunk
-   order.  A single chunk delegates to
+   unlisted stems in chunk order, else chunk
+   order: [stream131_segment_order]).  A single chunk delegates to
    segment130 and has no dispatcher (the
    fallback shape is a later interface item).
    Streaming stays shadow behind the segment132
@@ -68399,24 +68830,14 @@ let stream131_dispatcher_hooks ~stems ~segment_order
       segment_order
   in
   let inits_match =
-    inits <> []
-    && List.for_all
-         (fun s ->
-            List.mem s stems || List.mem s hook_names)
-         inits
+    stream131_inits_match ~stems ~hook_names ~inits
   in
   let hooks =
     stream131_dedup_first
       (if inits_match then begin
          let named =
            List.filter_map
-             (fun s ->
-                let h =
-                  if List.mem s hook_names then s
-                  else stream131_hook_name_of_stem s
-                in
-                if List.mem h hook_names then Some h
-                else None)
+             (stream131_init_hook_of_entry ~hook_names)
              inits
          in
          named
@@ -68483,10 +68904,11 @@ let stream131_dispatcher_text hooks =
        different-text union names in first-seen
        order, normally empty);
      inits, segments (string lists, the input
-       [manifest.json] lists verbatim, duplicates
-       and unknown names included);
+       [manifest.json] lists decoded verbatim,
+       duplicates and unknown names included,
+       segment140);
      inits_match, segments_match (booleans,
-       whether each list matched, segment137);
+       whether each list matched, segment140);
      hooks (string list, dispatcher call order,
        segment137);
      link_order (string list, the
@@ -68649,7 +69071,7 @@ let stream131_check_link_order_stems stems =
    assumes the entry contract validation passed and
    [out_dir] is the staging directory. *)
 let stream131_emit_dir_staged ~shrink ~constpool ~dir
-    ~out_dir : string =
+    ~out_dir ~inits ~segments : string =
   if not (Sys.file_exists dir && Sys.is_directory dir)
   then emit_error
       (Printf.sprintf
@@ -68670,20 +69092,8 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
         names
     in
     let carrier = stream131_carrier_of_stems stems in
-    let inits = stream131_manifest_list dir "inits" in
-    let segments = stream131_manifest_list dir "segments" in
-    let segments_match =
-      segments <> []
-      && List.for_all (fun s -> List.mem s stems) segments
-    in
-    let segment_order =
-      stream131_dedup_first
-        (if segments_match then
-           segments
-           @ List.filter
-               (fun s -> not (List.mem s segments))
-               stems
-         else stems)
+    let (segment_order, segments_match) =
+      stream131_segment_order ~stems ~segments
     in
     (* union state: bounded by the runtime surface *)
     let header_seen = Hashtbl.create 1024 in
@@ -68997,9 +69407,10 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    (subdirectories, [.SA] and other files are
    ignored; an empty chunk file is legal), with
    an optional [manifest.json] (chunk order and
-   inits/segments; its field contract is a later
-   interface item, an unparseable manifest is
-   currently treated as absent).  [shrink] and
+   inits/segments, segment140 matching contract:
+   [stream131_matching_lists]; a manifest
+   unparseable outside those fields is treated
+   as carrying neither list).  [shrink] and
    [constpool] pass through to the per-chunk
    emit.  [out_dir] is created with a single-level
    mkdir when absent (its parent must already
@@ -69028,21 +69439,23 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    field set (segment138:
    [stream131_manifest_text]) and the link-order
    file (segment139:
-   [stream131_link_order_text]);
-   inits/segments matching is a later interface
-   item; its current shape is unchanged.
+   [stream131_link_order_text]) and the
+   inits/segments matching rules (segment140:
+   [stream131_matching_lists]).
 
    Illegal shapes are rejected loudly with
    [Emit_error] before anything is created, in
    this order: [dir] missing or not a directory;
    no [.sa] chunks; an empty chunk stem ([.sa]);
-   a multi-chunk stem containing a newline or
-   carriage return (segment139: the link-order
-   file cannot represent it as one line); a
-   shard-name collision (one stem equals
+   a shard-name collision (one stem equals
    another stem ^ "_tu_" ^ at least 4 digits, so
    its [<stem>.c] would silently overwrite that
-   chunk's shard); [out_dir] empty, present but
+   chunk's shard); a multi-chunk stem containing
+   a newline or carriage return (segment139: the
+   link-order file cannot represent it as one
+   line); a malformed or duplicated top-level
+   inits/segments field (segment140); [out_dir]
+   empty, present but
    not a directory, or absent with a missing /
    non-directory parent.  Sanitised-stem twins
    (e.g. [a-b] and [a_b]) are legal unless both
@@ -69124,6 +69537,15 @@ let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
    | None -> ());
   if List.length names > 1 then
     stream131_check_link_order_stems stems;
+  (* segment140: inits/segments extraction and
+     field validation, multi-chunk only, before
+     anything is created; a single chunk never
+     reads the lists (fallback item) *)
+  let (inits, segments) =
+    if List.length names > 1 then
+      stream131_matching_lists dir
+    else ([], [])
+  in
   let out_exists = Sys.file_exists out_dir in
   if out_dir = "" then
     emit_error "stream131: out_dir is empty";
@@ -69186,7 +69608,7 @@ let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
   let manifest =
     try
       stream131_emit_dir_staged ~shrink ~constpool ~dir
-        ~out_dir:staging
+        ~out_dir:staging ~inits ~segments
     with exn ->
       cleanup_failed ();
       raise exn

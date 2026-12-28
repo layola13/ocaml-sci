@@ -235862,6 +235862,284 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              "stream131_link_order")
      && Emit_c.stream_env_mode_of ~stream130:None
           ~stream131:None = Emit_c.Stream_off);
+  (* stream140 (104703): inits/segments matching
+     rules contract.  Lists come from the top-level
+     manifest.json string arrays, JSON escapes
+     decoded; segments names stems only, inits
+     names stems or emitted hooks (hook form wins
+     an ambiguous entry), exact byte equality;
+     partial/duplicate lists match and never drop
+     or double a hook/TU, unknown/empty/absent
+     voids the whole ordering with match=false
+     registered; no chunk must have an init
+     (hookless stem matches, its would-be hook
+     name is unknown); a malformed or duplicated
+     top-level field is rejected loudly naming it
+     before anything is created, nested fields do
+     not count; single chunk / stream130 / default
+     never read the lists. *)
+  check "stream140 matching_segments_rules"
+    (let stems = [ "aaa"; "bbb"; "main" ] in
+     Emit_c.stream131_segment_order ~stems
+       ~segments:[ "main"; "bbb"; "aaa" ]
+     = ([ "main"; "bbb"; "aaa" ], true)
+     && Emit_c.stream131_segment_order ~stems
+          ~segments:[ "main" ]
+        = ([ "main"; "aaa"; "bbb" ], true)
+     && Emit_c.stream131_segment_order ~stems
+          ~segments:[ "bbb"; "bbb"; "aaa" ]
+        = ([ "bbb"; "aaa"; "main" ], true)
+     && Emit_c.stream131_segment_order ~stems
+          ~segments:[ "main"; "nope" ]
+        = (stems, false)
+     && Emit_c.stream131_segment_order ~stems
+          ~segments:[]
+        = (stems, false)
+     && Emit_c.stream131_segment_order ~stems
+          ~segments:[ "sa_reg_init__main" ]
+        = (stems, false)
+     && Emit_c.stream131_segments_match ~stems
+          ~segments:[ "AAA" ]
+        = false
+     && (let (m, out) =
+           stream135_case "match_seg_carrier_last"
+             [ ("runtime.sa", stream135_rt_const);
+               ("main.sa", stream135_main_const) ]
+             (Some
+                "{\"segments\":[\"main\",\"runtime\"]}")
+         in
+         Util.contains m "\"segments_match\":true"
+         && stream137_hooks m
+            = "\"sa_reg_init__main\",\
+               \"sa_reg_init__runtime\""
+         && stream135_rd out "stream131_link_order.txt"
+            = "runtime.c\nruntime_tu_0000.c\nmain.c\n\
+               main_tu_0000.c\n"));
+  check "stream140 matching_inits_rules"
+    (let stems = [ "aaa"; "zzz"; "main" ] in
+     let hook_names =
+       [ "sa_reg_init__aaa"; "sa_reg_init__main" ]
+     in
+     Emit_c.stream131_inits_match ~stems ~hook_names
+       ~inits:[ "zzz"; "main" ]
+     && Emit_c.stream131_inits_match ~stems
+          ~hook_names
+          ~inits:[ "sa_reg_init__main"; "aaa" ]
+     && not
+          (Emit_c.stream131_inits_match ~stems
+             ~hook_names
+             ~inits:[ "sa_reg_init__zzz"; "main" ])
+     && not
+          (Emit_c.stream131_inits_match ~stems
+             ~hook_names ~inits:[])
+     && not
+          (Emit_c.stream131_inits_match ~stems
+             ~hook_names ~inits:[ "main"; "nope" ])
+     && Emit_c.stream131_init_hook_of_entry
+          ~hook_names "zzz"
+        = None
+     && Emit_c.stream131_init_hook_of_entry
+          ~hook_names "main"
+        = Some "sa_reg_init__main"
+     && Emit_c.stream131_init_hook_of_entry
+          ~hook_names:
+            [ "sa_reg_init__foo";
+              "sa_reg_init__sa_reg_init__foo" ]
+          "sa_reg_init__foo"
+        = Some "sa_reg_init__foo"
+     && (let (m, _) =
+           stream135_case "match_inits_hookless"
+             [ ("aaa.sa", stream136_const "AA" "aa");
+               ("zzz.sa", "");
+               ("main.sa", stream135_main_const) ]
+             (Some "{\"inits\":[\"zzz\",\"main\"]}")
+         in
+         Util.contains m "\"inits_match\":true"
+         && stream137_hooks m
+            = "\"sa_reg_init__main\",\"sa_reg_init__aaa\"")
+     && (let (m, _) =
+           stream135_case "match_inits_ambiguous"
+             [ ("foo.sa", stream136_const "FO" "fo");
+               ( "sa_reg_init__foo.sa",
+                 stream136_const "SF" "sf" );
+               ("main.sa", stream135_main_const) ]
+             (Some
+                "{\"inits\":[\"sa_reg_init__foo\"]}")
+         in
+         Util.contains m "\"inits_match\":true"
+         && stream137_hooks m
+            = "\"sa_reg_init__foo\",\
+               \"sa_reg_init__main\",\
+               \"sa_reg_init__sa_reg_init__foo\""));
+  check "stream140 matching_extraction_decode"
+    (let (m1, _) =
+       stream135_case "match_escape" stream137_tri
+         (Some
+            "{\"seg\\u006dents\":[\"\\u006dain\"],\
+             \"in\\u0069ts\":[\"\\u0062bb\"]}")
+     in
+     let (m2, _) =
+       stream135_case "match_escape_stems"
+         [ ("a\"b.sa", stream136_const "AB" "ab");
+           ("main.sa", stream135_main_const) ]
+         (Some
+            "{\"segments\":[\"main\",\"a\\\"b\"],\
+             \"inits\":[\"a\\\"b\"]}")
+     in
+     let (m3, _) =
+       stream135_case "match_nested_ignored"
+         stream137_tri
+         (Some
+            "{\"meta\":{\"inits\":[\"bbb\"],\
+             \"segments\":[\"bbb\"]},\
+             \"inits\":[\"main\"],\
+             \"segments\":[\"main\"]}")
+     in
+     let (m4, _) =
+       stream135_case "match_bom" stream137_tri
+         (Some
+            "\239\187\191{\"inits\":[\"main\"],\
+             \"segments\":[\"bbb\"]}")
+     in
+     let (m5, _) =
+       stream135_case "match_garbage" stream137_tri
+         (Some "not json at all")
+     in
+     Util.contains m1 "\"segments\":[\"main\"]"
+     && Util.contains m1 "\"segments_match\":true"
+     && Util.contains m1 "\"inits\":[\"bbb\"]"
+     && Util.contains m1 "\"inits_match\":true"
+     && stream137_hooks m1
+        = "\"sa_reg_init__bbb\",\"sa_reg_init__main\",\
+           \"sa_reg_init__aaa\""
+     && Util.contains m2 "\"segments_match\":true"
+     && Util.contains m2 "\"inits_match\":true"
+     && Util.contains m3 "\"inits\":[\"main\"]"
+     && Util.contains m3 "\"segments\":[\"main\"]"
+     && Util.contains m4 "\"inits_match\":true"
+     && Util.contains m4 "\"segments_match\":true"
+     && Util.contains m5 "\"inits\":[]"
+     && Util.contains m5 "\"inits_match\":false"
+     && Util.contains m5 "\"segments_match\":false");
+  check "stream140 matching_malformed_loud"
+    (let loud name manifest field =
+       let out =
+         Filename.concat stream135_root (name ^ "_out")
+       in
+       let msg =
+         try
+           ignore
+             (stream135_case name stream137_tri
+                (Some manifest));
+           ""
+         with Emit_c.Emit_error msg -> msg
+       in
+       Util.contains msg ("field '" ^ field ^ "'")
+       && not (Sys.file_exists out)
+     in
+     let dir =
+       Filename.concat stream135_root "match_atom"
+     in
+     stream135_mkdir dir;
+     List.iter
+       (fun (fname, text) ->
+          stream130_write (Filename.concat dir fname)
+            text)
+       stream137_tri;
+     stream130_write
+       (Filename.concat dir "manifest.json")
+       "{\"inits\":\"main\",\"segments\":[\"main\"]}";
+     let out =
+       Filename.concat stream135_root "match_atom_out"
+     in
+     stream135_mkdir out;
+     stream130_write
+       (Filename.concat out "stream131_link_order.txt")
+       "OLDL\n";
+     stream130_write
+       (Filename.concat out "stream131_manifest.json")
+       "OLDM\n";
+     stream130_write (Filename.concat out "stale.c")
+       "STALE\n";
+     let raised =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir ~out_dir:out);
+         false
+       with Emit_c.Emit_error msg ->
+         Util.contains msg "field 'inits'"
+     in
+     loud "match_borrow_inits"
+       "{\"inits\":\"main\",\
+        \"segments\":[\"main\",\"bbb\",\"aaa\"]}"
+       "inits"
+     && loud "match_borrow_segments"
+          "{\"segments\":123,\"inits\":[\"main\"]}"
+          "segments"
+     && loud "match_nonstring"
+          "{\"inits\":[\"main\",123,true,null]}"
+          "inits"
+     && loud "match_nested_elem"
+          "{\"inits\":[[\"main\"],\"bbb\"]}" "inits"
+     && loud "match_trailing_comma"
+          "{\"segments\":[\"main\",]}" "segments"
+     && loud "match_unterminated"
+          "{\"inits\":[\"main\",\"bbb\"" "inits"
+     && loud "match_invalid_escape"
+          "{\"inits\":[\"ma\\qin\"]}" "inits"
+     && loud "match_duplicate"
+          "{\"inits\":[\"bbb\"],\"inits\":[\"main\"]}"
+          "inits"
+     && raised
+     && stream134_ls out
+        = [ "stale.c"; "stream131_link_order.txt";
+            "stream131_manifest.json" ]
+     && stream135_rd out "stream131_link_order.txt"
+        = "OLDL\n"
+     && stream135_rd out "stream131_manifest.json"
+        = "OLDM\n"
+     && stream135_rd out "stale.c" = "STALE\n");
+  check "stream140 matching_single_and_default"
+    (let (manifest, out) =
+       stream135_case "match_single_malformed"
+         [ ("main.sa", stream135_main_const) ]
+         (Some "{\"inits\":\"main\",\"segments\":123}")
+     in
+     let dir =
+       Filename.concat stream135_root "match_130"
+     in
+     stream135_mkdir dir;
+     stream130_write (Filename.concat dir "runtime.sa")
+       stream135_rt_const;
+     stream130_write (Filename.concat dir "main.sa")
+       stream135_main_const;
+     stream130_write
+       (Filename.concat dir "manifest.json")
+       "{\"inits\":\"main\",\"segments\":123}";
+     let out130 =
+       Filename.concat stream135_root "match_130_out"
+     in
+     stream135_rm out130;
+     let manifest130 =
+       Emit_c.emit_c_stream130_dir ~shrink:true
+         ~constpool:true ~dir ~out_dir:out130
+     in
+     let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     Util.contains manifest "\"segment\":130"
+     && stream134_ls out
+        = [ "main.c"; "stream130_manifest.json" ]
+     && Util.contains manifest130 "\"segment\":130"
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m)
+             "inits_match")
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:None = Emit_c.Stream_off);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
