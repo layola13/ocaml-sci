@@ -7,8 +7,9 @@
    1024, 8-aligned, zero-filled, memory.grow on demand.
    Word = i64 (tagged int unchanged); ptr = i64 register
    holding a zero-extended i32 linear offset; null = 0.
-   Bounds violations trap, never wrap.  Release is a no-op
-   (bump never reclaims; page-growth debt disclosed).
+   Bounds violations trap, never wrap.  Release of a
+   provenance root reclaims into the free list (runtime-mem
+   slim 2, Release_prov boundary); other releases no-op.
    Cluster 3 (xiaohuoche, 2026-12-26): control flow via
    basic-block dispatch (loop + br_table on a pc local; all
    values live in locals so void branches are stack-balanced
@@ -75,8 +76,8 @@
      glue makeClosure(name|index, captures) bump-allocates
      a closure object via the exported sa_heap_ptr global;
      arenaCheckpoint/arenaRestore save/restore that global
-     (minimal arena checkpoint; SA Release stays a no-op
-     and stack/arena alloc still bump -- debt disclosed).
+     (minimal arena checkpoint; stack/arena alloc still bump,
+     heap alloc/release reuse via free list -- see below).
    - Memory: maximum 16384 pages (1 GiB) declared and
      instantiation-verified; grow past it traps via the
      existing grow-failure nail.
@@ -89,7 +90,7 @@
    safe form: a function bump-allocating only via stack_alloc
    (no heap/arena Alloc, no call) checkpoints the heap
    pointer on entry and rewinds on return; wider shapes stay
-   bump-only (release no-op debt disclosed).
+   bump-only (heap release reuse is Release_prov-bounded).
    Cluster 7 (xiaohuoche, 2026-12-26): emission census over
    the in-repo SA corpus (303 samples: test_sci/test_wasm
    embedded sources + examples) drove the fixes.  Top emit
@@ -1362,7 +1363,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
      escape -- checkpoint the heap pointer on entry and rewind
      it on return, so repeated calls reuse the same region
      instead of growing pages.  Wider shapes stay bump-only
-     (release no-op debt disclosed): rewinding past a heap
+     (wider shapes stay bump): rewinding past a heap
      object that escaped would corrupt it. *)
   let stack_restore =
     let has_stack = ref false and unsafe = ref false in
@@ -3858,6 +3859,29 @@ L_WHOLE:
     return node
 L_NONE:
     return 0
+@sa_wasm_mem_alloc(size: u64, nozero: i64) -> ptr:
+L_ENTRY:
+    small = ult size, 16
+    br small -> L_MIN, L_EFF
+L_MIN:
+    eff = add 0, 16
+    jmp L_GO
+L_EFF:
+    eff = add size, 0
+    jmp L_GO
+L_GO:
+    q = call @sa_wasm_mem_take(eff)
+    br_null q -> L_BUMP, L_HAVE
+L_BUMP:
+    q = alloc eff
+    jmp L_HAVE
+L_HAVE:
+    br_null nozero -> L_ZERO, L_RET
+L_ZERO:
+    memset q, 0, size
+    return q
+L_RET:
+    return q
 @realloc(p: ptr, size: u64) -> ptr:
 L_ENTRY:
     zero = eq size, 0
@@ -3877,7 +3901,7 @@ L_MOVE:
     q = call @sa_wasm_mem_take(size)
     br_null q -> L_BUMP, L_COPY
 L_BUMP:
-    q = alloc size
+    q = call @sa_wasm_mem_alloc(size, 1)
     jmp L_COPY
 L_COPY:
     memcpy q, p, old
@@ -3890,7 +3914,7 @@ L_ALLOC:
     q2 = call @sa_wasm_mem_take(size)
     br_null q2 -> L_BUMP2, L_ZEROIT
 L_BUMP2:
-    q2 = alloc size
+    q2 = call @sa_wasm_mem_alloc(size, 1)
     jmp L_ZEROIT
 L_ZEROIT:
     memset q2, 0, size
@@ -5639,6 +5663,86 @@ let is_thread_helper name =
   || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_cz_"
   || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_mp_"
 
+(* Runtime-mem slim 2 (alloc/release reuse): heap [Alloc]
+   lowers to a call to sa_wasm_mem_alloc (free-list take or
+   bump, zeroed unless nozero, minimum 16 bytes so every
+   block can hold a free-list node), and [Release] of a
+   provenance root lowers to sa_wasm_mem_give.  The boundary
+   is Release_prov, shared with ASM/interp so the routes
+   cannot drift: a register defined exactly once by a heap
+   Alloc (not stack, not arena), plus home-slot loads that
+   inherit that provenance, with multi-release alias groups
+   pruned (ABA).  Everything else -- stack/arena alloc,
+   borrow, scalar, assign, call result, param, @const --
+   keeps Release a no-op: leak but safe.  Stack alloc stays
+   bump (stack-exit restore rewinds it); arena alloc stays
+   bump (ownership already transferred to the arena/GC).
+   Rewriting to plain Calls keeps Dce/inline/recheck seeing
+   the helper edges. *)
+let alloc_roots_of (sg : func_sig) (insts : instruction list) =
+  let arr = Array.of_list insts in
+  let defs : (string, int) Hashtbl.t = Hashtbl.create 32 in
+  let bump_def r =
+    Hashtbl.replace defs r
+      ((match Hashtbl.find_opt defs r with Some n -> n | None -> 0) + 1)
+  in
+  List.iter (fun prm -> bump_def prm.pname) sg.params;
+  Array.iter (fun inst ->
+      match inst.body with
+      | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+      | Atomic_rmw { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
+      | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
+      | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+      | Assume_borrow { dst; _ } | Rdtsc dst -> bump_def dst
+      | Cmpxchg { dst; ok; _ } ->
+          bump_def dst;
+          (match ok with Some o -> bump_def o | None -> ())
+      | Call { dst = Some d; _ } | Call_indirect { dst = Some d; _ } ->
+          bump_def d
+      | _ -> ()) arr;
+  let roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  Array.iter (fun inst ->
+      match inst.body with
+      | Alloc { dst; stack = false; arena = false; _ }
+        when Hashtbl.find_opt defs dst = Some 1 ->
+          Hashtbl.replace roots dst ()
+      | _ -> ()) arr;
+  Release_prov.extend
+    ~single:(fun r -> Hashtbl.find_opt defs r = Some 1)
+    ~roots arr 0 (Array.length arr);
+  roots
+
+let is_mem_helper name =
+  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_mem_"
+
+(* Rewrite one function body; returns (body, mem_needed).
+   The mem helpers themselves keep the bump primitive. *)
+let rewrite_mem_body (sg : func_sig) (insts : instruction list) =
+  if is_mem_helper sg.fname || not (has_body sg)
+     || sg.fkind = Test_func then (insts, false)
+  else begin
+    let roots = alloc_roots_of sg insts in
+    let needed = ref false in
+    let arg aval = { acap = By_value; aval } in
+    let body =
+      List.map (fun inst ->
+          match inst.body with
+          | Alloc { dst; size; stack = false; arena = false; nozero } ->
+              needed := true;
+              { inst with body =
+                  Call { dst = Some dst; func = "sa_wasm_mem_alloc";
+                         args = [ arg size;
+                                  arg (Imm (if nozero then 1L else 0L)) ] } }
+          | Release r when Hashtbl.mem roots r ->
+              needed := true;
+              { inst with body =
+                  Call { dst = None; func = "sa_wasm_mem_give";
+                         args = [ arg (Reg r) ] } }
+          | _ -> inst) insts
+    in
+    (body, !needed)
+  end
+
 let inject_thread_runtime (m : module_) : module_ =
   let defined = defined_of m in
   let called = collect_externs m defined in
@@ -5729,7 +5833,17 @@ let inject_thread_runtime (m : module_) : module_ =
         | Some canon when sig_key sg = sig_key canon -> Some sg.fname
         | _ -> None) called
   in
-  if wanted = [] then m
+  (* alloc/release reuse needs the mem helpers even when no
+     runtime extern is called; then only the three mem
+     helpers + state const are injected, not the whole
+     thread runtime. *)
+  let user_rewritten =
+    List.map (fun (sg, body) ->
+        let (body, needed) = rewrite_mem_body sg body in
+        (sg, body, needed)) (items_of m) in
+  let mem_needed =
+    List.exists (fun (_, _, needed) -> needed) user_rewritten in
+  if wanted = [] && not mem_needed then m
   else begin
     let rt = Lazy.force rt in
     if List.exists (fun s -> is_thread_helper s.fname) m.sigs
@@ -5744,15 +5858,26 @@ let inject_thread_runtime (m : module_) : module_ =
           (thread_runtime_deps n)) wanted;
     let rt_items =
       List.filter_map (fun sg ->
-          if is_thread_helper sg.fname || List.mem sg.fname !keep
-          then Some (sg, body_insts rt sg) else None) rt.sigs in
+          if (wanted <> [] && is_thread_helper sg.fname)
+             || is_mem_helper sg.fname
+             || List.mem sg.fname !keep
+          then
+            let (body, _) =
+              rewrite_mem_body sg (body_insts rt sg) in
+            Some (sg, body)
+          else None) rt.sigs in
+    let rt_consts =
+      if wanted <> [] then rt.consts
+      else List.filter (fun c -> c.cname = "SA_WASM_THR_STATE")
+          rt.consts in
     let user_items =
-      List.filter (fun (sg, _) -> not (List.mem sg.fname wanted))
-        (items_of m) in
+      List.filter_map (fun (sg, body, _) ->
+          if List.mem sg.fname wanted then None
+          else Some (sg, body)) user_rewritten in
     let items = user_items @ rt_items in
     let items =
       List.mapi (fun i (sg, body) -> ({ sg with fid = i }, body)) items in
-    rebuild m items (m.consts @ rt.consts)
+    rebuild m items (m.consts @ rt_consts)
   end
 
 (* Stage 1: reachability.  Test functions are not wasm
@@ -17063,7 +17188,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     },
     // Minimal arena checkpoint: save/restore the bump heap
     // pointer.  Caller guarantees no live references into
-    // the rewound region (SA Release stays a no-op).
+    // the rewound region (free-list nodes there are stale).
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
     arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
     hostError() { return ctx.lastError; },

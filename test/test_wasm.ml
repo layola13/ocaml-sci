@@ -226,7 +226,8 @@ let () =
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n    q = alloc 8\n"
      ^ "    store p+0, 5 as i64\n    a = load q+0 as i64\n"
      ^ "    d = sub q, p\n    s = add a, d\n    return s\n")
-    "console.log(e.f().toString())" "16";
+    (* stride 24 = 8 header + 16 minimum heap block *)
+    "console.log(e.f().toString())" "24";
   check_run "widths sign/zero extend"
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
      ^ "    store p+0, -1 as i8\n    a = load p+0 as i8\n"
@@ -271,7 +272,7 @@ let () =
      ^ "    store p+2, 255 as u8\n    c = load p+2 as i8\n"
      ^ "    s = add a, b\n    t = add s, c\n    return t\n")
     "console.log(e.f().toString())" "128";
-  check_run "bump pages reading (release debt)"
+  check_run "alloc release reuse pages bounded"
     (let buf = Buffer.create 4096 in
      Buffer.add_string buf "@f() -> i64:\nL_ENTRY:\n";
      for i = 0 to 49 do
@@ -280,7 +281,8 @@ let () =
      done;
      Buffer.add_string buf "    return 0\n";
      Buffer.contents buf)
-    "e.f();console.log(e.memory.buffer.byteLength)" "262144";
+    (* 50x alloc 4096 + release reuses one block: one page *)
+    "e.f();console.log(e.memory.buffer.byteLength)" "65536";
   (* browser caliber (BEAR six nails): no WASI assumed,
      memory exported as "memory", non-shared; JS glue only
      marshals.  Verified via Node V8 WebAssembly +
@@ -295,7 +297,7 @@ let () =
      ^ "const r=e.f();const after=e.memory.buffer.byteLength;"
      ^ "const view=new DataView(e.memory.buffer);"
      ^ "console.log(before+','+after+','+r.toString()+','"
-     ^ "+view.getBigInt64(1032,true).toString())")
+     ^ "+view.getBigInt64(1128,true).toString())")
     "65536,262144,77,77";
   check_run "bigint untag large"
     ("@f(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n"
@@ -425,7 +427,8 @@ let () =
      ^ "    a = load p+0 as u8\n    b = load p+4 as u8\n"
      ^ "    q = alloc 8\n    d = sub q, p\n"
      ^ "    s = add a, b\n    t = add s, d\n    return t\n")
-    "console.log(e.f().toString())" "231";
+    (* heap after MSG + 96B mem-helper state const *)
+    "console.log(e.f().toString())" "327";
   check_run "large static const heap disjoint"
     (let big = String.make 5000 'A' in
      "@const BIG = utf8:\"" ^ big ^ "\"\n"
@@ -8328,6 +8331,109 @@ L_ENTRY:
     total = add total, okt
     total = add total, diff
     ok = eq total, 6
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  (* runtime-mem slim 2: SA alloc/release reuse.  Boundary is
+     Release_prov (shared ASM/interp): single-def heap Alloc
+     roots + home-slot loads, multi-release alias groups
+     pruned; stack/arena/borrow/assign/call-result release
+     stays a no-op.  Churn must not grow byteLength. *)
+  check_glue "mem alloc release churn bounded"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 1048576
+    store p+0, 7 as u64
+    n = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    q = alloc 1048576
+    store q+0, n as u64
+    !q
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    v = load p+0 as u64
+    r = trunc v as i32
+    return r
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "7 2.0625";
+  check_glue "mem alloc release reuse zeroed homeslot"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 8
+    store p+0, 99 as u64
+    !p
+    q = alloc 8
+    same1 = eq q, p
+    z1 = load q+0 as u64
+    okz1 = eq z1, 0
+    buf = alloc 65536
+    store buf+0, 5 as u64
+    home = alloc 24
+    store home+0, buf as ptr
+    old = load home+0 as ptr
+    !old
+    r = alloc 65536
+    same2 = eq r, buf
+    z2 = load r+0 as u64
+    okz2 = eq z2, 0
+    total = add same1, okz1
+    total = add total, same2
+    total = add total, okz2
+    ok = eq total, 4
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  check_glue "mem release nonroot noop"
+    {|
+@mk() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 13 as u64
+    return p
+@main() -> i32:
+L_ENTRY:
+    s = stack_alloc 64
+    store s+0, 11 as u64
+    !s
+    a = alloc 64
+    store a+0, 3 as u64
+    vs = load s+0 as u64
+    oks = eq vs, 11
+    d = alloc 4096
+    store d+0, 7 as u64
+    !d
+    !d
+    b = alloc 4096
+    store b+0, 9 as u64
+    vd = load d+0 as u64
+    okd = eq vd, 7
+    c = call @mk()
+    !c
+    e = alloc 4096
+    store e+0, 4 as u64
+    vc = load c+0 as u64
+    okc = eq vc, 13
+    total = add oks, okd
+    total = add total, okc
+    ok = eq total, 3
     br ok -> L_YES, L_NO
 L_YES:
     return 42

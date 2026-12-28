@@ -1483,3 +1483,24 @@ byteLength 65.0625→2.0625 MiB，reserve 形 194.0625 不变。
 残余：SA `alloc` 对象 `release` 仍 no-op 不复用（下一池子，
 需先定 release 边界）；free list first-fit 线性扫描、无 size class；
 mmap 新鲜区全量 memset 使 RSS≈byteLength（RSS 池子，非 byteLength）。
+
+运行内存第二压（2026-12-28，alloc 对象 release 复用）：
+heap `alloc` 改走 `sa_wasm_mem_alloc`（free-list take 或 bump，
+清零语义不变、`alloc_nozero` 不清零，最小 16 字节保证每块
+可容 free-list 节点），`release`（`!r`）对 provenance root
+改走 `sa_wasm_mem_give` 入同一 free list，与
+`sa_mem_free`/`realloc`/`munmap` 共池。边界即 Release_prov
+（ASM/interp 共用，防三路漂移）：单定义 heap Alloc root +
+home-slot load 继承，多次 release 的 alias 组整组剔除
+（ABA 防护）；stack/arena alloc、borrow、scalar、assign、
+call 结果、param、@const 的 release 仍 no-op（漏但安全）。
+stack alloc 仍 bump（stack-exit restore 回绕），arena alloc
+仍 bump（所有权已转 arena/GC）。无 runtime extern 调用时
+只注入三个 mem helper + 状态 const，不带整套 thread runtime。
+合成同口径：64×1MiB alloc+release churn byteLength
+65.0625→2.0625 MiB；100000×24B 小对象 churn
+3.0625→0.0625 MiB。残余：free list first-fit 线性扫描、
+无 size class（长链 alloc 扫描成本）；glue bump 分配
+（allocBytes/makeClosure/descriptor）不取 free list；
+arenaRestore 回绕后 free-list 节点可能被 glue bump 覆盖
+重用（既有 arena 债）；mmap 新鲜区 memset 的 RSS 池子不变。
