@@ -8986,6 +8986,14 @@ let emit_c_full_blocks_pieces (m : module_)
      earlier batch flags so the segment116-121
      batches stay cut during shadow *)
   let extern_core_netx_rsa_modstate_cut = true in
+  (* segment123 (102646): extern core-link eighth
+     batch (sa_ecdsa + sa_x509 + sa_ed25519 +
+     sa_time arms) cut flag; shadow first, cut
+     after the dual comes back all-zero.
+     Separate from the earlier batch flags so
+     the segment116-122 batches stay cut
+     during shadow *)
+  let extern_core_ecdsa_x509_ed25519_time_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13105,6 +13113,13 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      sa_modstate whole group (4: get/set pairs
      sharing a helper), all single-helper value,
      no prelude, no status arm, no conditional
+     name.  segment123 (102646): eighth batch --
+     the sa_ecdsa corpus group (6), the sa_x509
+     group (5, spki/subject sharing a helper),
+     the sa_ed25519 group (5) and the sa_time
+     corpus group (3, instant/cpu sharing a
+     helper), all single-helper value, no
+     prelude, no status arm, no conditional
      name.  The reference row is declared
      per arm from the same conditions that emit
      the body (never scanned from the emitted
@@ -13138,7 +13153,9 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      segment121 corpus entries (17 names, refs
      130, bytes 4531, fallible 0, sa_fr 0) and all
      23 segment122 corpus entries (17 names, refs
-     158, bytes 5623, fallible 0, sa_fr 0).
+     158, bytes 5623, fallible 0, sa_fr 0) and all
+     22 segment123 corpus entries (19 names, refs
+     137, bytes 4935, fallible 0, sa_fr 0).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -13793,6 +13810,48 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_modstate_set" ], false, extern_core_netx_rsa_modstate_cut)
       | "sa_modstate_set" when n >= 2 ->
           Some ([ "sa_cx_modstate_set" ], false, extern_core_netx_rsa_modstate_cut)
+      (* segment123 (102646): sa_ecdsa corpus group *)
+      | "sa_ecdsa_p256_public_key_from_spki" when n >= 3 ->
+          Some ([ "sa_cx_der_ecdsa_from_spki" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_p256_sign" when n >= 4 ->
+          Some ([ "sa_cx_ecdsa_sign" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_p256_verify" when n >= 5 ->
+          Some ([ "sa_cx_ecdsa_verify" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_p256_verify_prehashed" when n >= 4 ->
+          Some ([ "sa_cx_ecdsa_verify_prehashed" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_signature_der_to_raw" when n >= 3 ->
+          Some ([ "sa_cx_cr_ecdsa_der_to_raw" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_signature_raw_to_der" when n >= 4 ->
+          Some ([ "sa_cx_cr_ecdsa_raw_to_der" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      (* segment123 (102646): sa_x509 group *)
+      | "sa_x509_spki" when n >= 5 ->
+          Some ([ "sa_cx_der_x509_field" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_x509_subject" when n >= 5 ->
+          Some ([ "sa_cx_der_x509_field" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_x509_subject_cn" when n >= 5 ->
+          Some ([ "sa_cx_der_x509_subject_cn" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_x509_public_key" when n >= 6 ->
+          Some ([ "sa_cx_der_x509_public_key" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_x509_validity" when n >= 4 ->
+          Some ([ "sa_cx_cr_x509_validity" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      (* segment123 (102646): sa_ed25519 group *)
+      | "sa_ed25519_public_key_from_spki" when n >= 3 ->
+          Some ([ "sa_cx_der_ed_from_spki" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ed25519_seed_from_pkcs8" when n >= 3 ->
+          Some ([ "sa_cx_der_ed_seed_pkcs8" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ed25519_public_key" when n >= 2 ->
+          Some ([ "sa_cx_ed_public_key" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ed25519_sign" when n >= 4 ->
+          Some ([ "sa_cx_ed_sign" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ed25519_verify" when n >= 5 ->
+          Some ([ "sa_cx_ed_verify" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      (* segment123 (102646): sa_time corpus group *)
+      | "sa_time_instant_ns" when n >= 0 ->
+          Some ([ "sa_cx_time_now_ns" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_time_cpu_ns" when n >= 0 ->
+          Some ([ "sa_cx_time_now_ns" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_time_sleep_ms" when n >= 1 ->
+          Some ([ "sa_cx_time_sleep_ms" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
       | _ -> None
     in
     match arm with
