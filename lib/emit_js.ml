@@ -32045,6 +32045,36 @@ let s2_rename =
 
 let s2_renamed = ref false
 
+(* Fallthrough-next (js107 audit, A/B default off;
+   SA_JS_FALLNEXT=1 enables): [if(COND){_=N;break}
+   REST case+N:] inside [case+(N-1):] rewrites to
+   [if(!COND){REST}case+N:], 6,716 sites on the
+   js106 connect 2,591,497 B.  Text sim (outer
+   sites only) raw -55,944 / gzip9 -5,124 /
+   brotli11 -1,810 three-negative.  Semantics:
+   COND is evaluated once in both forms; REST runs
+   exactly when COND is false in both; the taken
+   path falls through to [case+N:] instead of
+   breaking to the dispatch loop, leaving [_] at
+   N-1 instead of N.  [_] is unobservable in the
+   body except [switch(_)] and the [default:$z(_)]
+   bad-pc trap argument, and every [break] in the
+   body is preceded by an [_=] assignment in the
+   previous statement segment (both invariants are
+   verified by a pre-scan; any violation aborts
+   unchanged), so the stale [_] can only reach
+   the trap argument, never a dispatch.  REST must
+   contain no [case]/[default]/[catch]/[switch]/
+   declaration word and be brace-balanced, so
+   wrapping it in a block preserves [break]/
+   [return]/sentinel-throw behaviour and lexical
+   scope.  See [fallnext_body] below.  Please
+   BEAR review. *)
+let fallnext =
+  match Sys.getenv_opt "SA_JS_FALLNEXT" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
    ([catch]/[try{]/[$A] as const data), which would
@@ -38158,6 +38188,408 @@ let assign_inline_body body =
       in
       let text, total, abort = iterate body 0 0 in
       if abort || total < 30 then body else text
+    end
+  end
+
+(* Fallthrough-next pass (js107 audit; switch above
+   [s2_renamed]): runs outermost, after
+   assign-inline, iterated to a fixpoint (inner
+   next-case jumps inside a wrapped REST become
+   reachable in later rounds).  Scanner copies
+   string/comment literals verbatim; dynamic
+   surface / template / regex shape aborts
+   unchanged; fewer than 30 sites leaves the body
+   unchanged.  See the switch comment for the
+   stale-[_] argument.  Please BEAR review. *)
+let fallnext_body body =
+  if not fallnext then body
+  else begin
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      (* Skip a string/comment starting at [i] in [s];
+         returns the index just past it, or -1 when [i]
+         does not start one, or -2 on malformed input. *)
+      let skip_literal s i =
+        let m = String.length s in
+        let c = s.[i] in
+        if c = '"' || c = '\'' then begin
+          let j = ref (i + 1) in
+          let closed = ref false in
+          while (not !closed) && !j < m do
+            let d = s.[!j] in
+            incr j;
+            if d = '\\' && !j < m then incr j
+            else if d = c then closed := true
+            else if d = '\n' then j := m + 1
+          done;
+          if !closed then !j else -2
+        end
+        else if
+          c = '/' && i + 1 < m
+          && (s.[i + 1] = '/' || s.[i + 1] = '*')
+        then begin
+          if s.[i + 1] = '/' then begin
+            let j = ref i in
+            while !j < m && s.[!j] <> '\n' do
+              incr j
+            done;
+            !j
+          end
+          else begin
+            let j = ref (i + 2) in
+            let closed = ref false in
+            while (not !closed) && !j + 1 < m do
+              if s.[!j] = '*' && s.[!j + 1] = '/' then begin
+                j := !j + 2;
+                closed := true
+              end
+              else incr j
+            done;
+            if !closed then !j else -2
+          end
+        end
+        else -1
+      in
+      let read_ident s pos =
+        let m = String.length s in
+        let j = ref pos in
+        while !j < m && is_ident s.[!j] do
+          incr j
+        done;
+        (String.sub s pos (!j - pos), !j)
+      in
+      (* Invariant pre-scan: every [break] word is
+         preceded by an [_=] in the previous [;{}]
+         segment, and [_] is read only by [switch(_)]
+         / [$z(_)] (other occurrences assign it). *)
+      let invariants_ok s =
+        let m = String.length s in
+        let i = ref 0 in
+        let ok = ref true in
+        let seg_start = ref 0 in
+        let prev_seg = ref (0, 0) in
+        let prev_sig = ref '\000' in
+        while !ok && !i < m do
+          let lit = skip_literal s !i in
+          if lit = -2 then ok := false
+          else if lit >= 0 then begin
+            i := lit;
+            prev_sig := '"'
+          end
+          else begin
+            let c = s.[!i] in
+            if c = ';' || c = '{' || c = '}' then begin
+              prev_seg := (!seg_start, !i);
+              seg_start := !i + 1;
+              prev_sig := c;
+              incr i
+            end
+            else if
+              is_ident c && not (is_digit c)
+              && not (is_ident !prev_sig)
+              && !prev_sig <> '.'
+            then begin
+              let w, j = read_ident s !i in
+              if w = "break" then begin
+                let a, b = !prev_seg in
+                let seg = String.sub s a (b - a) in
+                if not (contains "_=" seg) then ok := false
+              end
+              else if w = "_" then begin
+                let k = ref j in
+                while
+                  !k < m
+                  && (s.[!k] = ' ' || s.[!k] = '\n'
+                      || s.[!k] = '\t')
+                do
+                  incr k
+                done;
+                let assigns =
+                  !k < m && s.[!k] = '='
+                  && not (!k + 1 < m && s.[!k + 1] = '=')
+                  && not (!k + 1 < m && s.[!k + 1] = '>')
+                in
+                let reads_ok =
+                  (!i >= 7
+                   && String.sub s (!i - 7) 7 = "switch(")
+                  || (!i >= 3
+                      && String.sub s (!i - 3) 3 = "$z(")
+                in
+                if not (assigns || reads_ok) then ok := false
+              end;
+              prev_sig := w.[String.length w - 1];
+              i := j
+            end
+            else begin
+              if c <> ' ' && c <> '\n' && c <> '\t' then
+                prev_sig := c;
+              incr i
+            end
+          end
+        done;
+        !ok
+      in
+      (* REST validation: brace-balanced (never
+         negative), no case/default/catch/switch or
+         declaration word outside literals. *)
+      let rest_ok s =
+        let m = String.length s in
+        let i = ref 0 in
+        let depth = ref 0 in
+        let ok = ref true in
+        let prev_sig = ref '\000' in
+        while !ok && !i < m do
+          let lit = skip_literal s !i in
+          if lit = -2 then ok := false
+          else if lit >= 0 then begin
+            i := lit;
+            prev_sig := '"'
+          end
+          else begin
+            let c = s.[!i] in
+            if c = '{' then begin
+              incr depth;
+              prev_sig := c;
+              incr i
+            end
+            else if c = '}' then begin
+              decr depth;
+              if !depth < 0 then ok := false;
+              prev_sig := c;
+              incr i
+            end
+            else if
+              is_ident c && not (is_digit c)
+              && not (is_ident !prev_sig)
+              && !prev_sig <> '.'
+            then begin
+              let w, j = read_ident s !i in
+              if
+                List.mem w
+                  [ "case"; "default"; "catch"; "switch";
+                    "let"; "const"; "var"; "function";
+                    "class" ]
+              then ok := false;
+              prev_sig := w.[String.length w - 1];
+              i := j
+            end
+            else begin
+              if c <> ' ' && c <> '\n' && c <> '\t' then
+                prev_sig := c;
+              incr i
+            end
+          end
+        done;
+        !ok && !depth = 0
+      in
+      let negate cond =
+        let m = String.length cond in
+        if m >= 3 && cond.[0] = '!' && cond.[1] = '('
+           && cond.[m - 1] = ')'
+        then begin
+          let depth = ref 0 in
+          let outer = ref true in
+          for i = 1 to m - 1 do
+            if cond.[i] = '(' then incr depth
+            else if cond.[i] = ')' then begin
+              decr depth;
+              if !depth = 0 && i <> m - 1 then outer := false
+            end
+          done;
+          if !outer then String.sub cond 2 (m - 3)
+          else "!(" ^ cond ^ ")"
+        end
+        else if m >= 2 && cond.[0] = '!' then begin
+          (* [!ident] / [!ident(args)] with no top-level
+             operator after the primary. *)
+          let w, j = read_ident cond 1 in
+          if w = "" then "!(" ^ cond ^ ")"
+          else if j = m then String.sub cond 1 (m - 1)
+          else if cond.[j] = '(' then begin
+            let depth = ref 0 in
+            let k = ref j in
+            while !k < m && (!depth > 0 || !k = j) do
+              if cond.[!k] = '(' then incr depth
+              else if cond.[!k] = ')' then decr depth;
+              incr k
+            done;
+            if !k = m then String.sub cond 1 (m - 1)
+            else "!(" ^ cond ^ ")"
+          end
+          else "!(" ^ cond ^ ")"
+        end
+        else "!(" ^ cond ^ ")"
+      in
+      let scan body =
+        let n = String.length body in
+        let abort = ref false in
+        let sites = ref 0 in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        let last_case = ref (-2) in
+        let default_since = ref false in
+        let starts_with_at pos sub =
+          let ls = String.length sub in
+          pos + ls <= n && String.sub body pos ls = sub
+        in
+        while (not !abort) && !i < n do
+          let lit = skip_literal body !i in
+          if lit = -2 then abort := true
+          else if lit >= 0 then begin
+            Buffer.add_substring out body !i (lit - !i);
+            i := lit;
+            prev_sig := '"'
+          end
+          else begin
+            let c = body.[!i] in
+            if
+              is_ident c && not (is_digit c)
+              && not (is_ident !prev_sig)
+              && !prev_sig <> '.'
+            then begin
+              let w, j = read_ident body !i in
+              let matched = ref false in
+              if w = "case" && starts_with_at j "+" then begin
+                let k = ref (j + 1) in
+                while !k < n && is_digit body.[!k] do
+                  incr k
+                done;
+                if !k > j + 1 && !k < n && body.[!k] = ':'
+                then begin
+                  last_case :=
+                    int_of_string
+                      (String.sub body (j + 1) (!k - j - 1));
+                  default_since := false
+                end
+              end
+              else if w = "default" && j < n && body.[j] = ':'
+              then default_since := true;
+              if
+                w = "if" && j < n && body.[j] = '('
+                && (!prev_sig = ';' || !prev_sig = '{'
+                    || !prev_sig = '}' || !prev_sig = ':'
+                    || !prev_sig = '\000')
+                && not !default_since
+              then begin
+                (* Balanced condition, no literal/slash/
+                   brace/semicolon inside. *)
+                let depth = ref 1 in
+                let k = ref (j + 1) in
+                let cond_ok = ref true in
+                while !k < n && !depth > 0 do
+                  let d = body.[!k] in
+                  if d = '(' then incr depth
+                  else if d = ')' then decr depth
+                  else if
+                    d = '"' || d = '\'' || d = '/' || d = '{'
+                    || d = '}' || d = ';'
+                  then cond_ok := false;
+                  incr k
+                done;
+                if !cond_ok && !depth = 0 then begin
+                  let cond =
+                    String.sub body (j + 1) (!k - j - 2)
+                  in
+                  if starts_with_at !k "{_=" then begin
+                    let d0 = !k + 3 in
+                    let d1 = ref d0 in
+                    while !d1 < n && is_digit body.[!d1] do
+                      incr d1
+                    done;
+                    if
+                      !d1 > d0
+                      && starts_with_at !d1 ";break}"
+                    then begin
+                      let tgt =
+                        int_of_string
+                          (String.sub body d0 (!d1 - d0))
+                      in
+                      let rest_start = !d1 + 7 in
+                      if
+                        !last_case = tgt - 1
+                        && not (starts_with_at rest_start "else")
+                      then begin
+                        let label =
+                          "case+" ^ string_of_int tgt ^ ":"
+                        in
+                        let ll = String.length label in
+                        let rec find pos =
+                          if pos + ll > n then None
+                          else if
+                            String.sub body pos ll = label
+                          then Some pos
+                          else find (pos + 1)
+                        in
+                        match find rest_start with
+                        | Some label_pos ->
+                            let rest =
+                              String.sub body rest_start
+                                (label_pos - rest_start)
+                            in
+                            if rest_ok rest then begin
+                              Buffer.add_string out
+                                ("if(" ^ negate cond ^ "){"
+                                 ^ rest ^ "}");
+                              i := label_pos;
+                              prev_sig := '}';
+                              incr sites;
+                              matched := true
+                            end
+                        | None -> ()
+                      end
+                    end
+                  end
+                end
+              end;
+              if not !matched then begin
+                Buffer.add_string out w;
+                i := j;
+                prev_sig := w.[String.length w - 1]
+              end
+            end
+            else begin
+              Buffer.add_char out c;
+              if c <> ' ' && c <> '\n' && c <> '\t' then
+                prev_sig := c;
+              incr i
+            end
+          end
+        done;
+        (Buffer.contents out, !sites, !abort)
+      in
+      if not (invariants_ok body) then body
+      else begin
+        let rec iterate body total rounds =
+          if rounds >= 8 then (body, total, false)
+          else begin
+            let text, sites, abort = scan body in
+            if abort then (body, total, true)
+            else if sites = 0 then (body, total, false)
+            else iterate text (total + sites) (rounds + 1)
+          end
+        in
+        let text, total, abort = iterate body 0 0 in
+        if abort || total < 30 then body else text
+      end
     end
   end
 
@@ -52033,7 +52465,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    assign_inline_body
+    fallnext_body
+      (assign_inline_body
       (refdec_body
       (s2_rename_body
       (e1_rename_body
@@ -52084,7 +52517,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
