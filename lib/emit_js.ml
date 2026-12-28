@@ -32657,6 +32657,437 @@ let band0_body body =
     end
   end
 
+(* Thunk template (js129 audit, A/B default off;
+   SA_JS_THUNK=1 enables): groups of >=4 anonymous
+   table functions [function(a,b,c){...}] whose
+   token skeletons are identical once number
+   literals and [Cxxx]/[Fxxx] const/fn refs are
+   abstracted (712 units in 20 groups on the js128
+   connect 2,434,344 B, e.g. 222 copies of one
+   423 B thunk skeleton differing in 10 tokens)
+   are replaced by one shared template
+   [const _q=function(a,b,c,µ0,...){...}] plus a
+   per-unit wrapper
+   [function(a,b,c){return _q(a,b,c,vals)}].
+   Text sim raw -253,134 / gzip9 -6,591 /
+   brotli11 -555 three-negative, node stdout
+   byte-identical.  Semantics: the wrapper has
+   the same params/arity and a distinct identity
+   per unit; varying tokens are pure number
+   literals or reads of top-level [C]/[F] const
+   bindings, evaluated in the wrapper call
+   arguments (reading a const binding has no
+   effect and cannot throw once initialised;
+   wrappers only run after module init, exactly
+   when the original bodies would first read
+   them); the template body is the original body
+   with those tokens replaced by params, so
+   evaluation order, throw points and return
+   values inside the body are unchanged.  Extra
+   call layer per thunk invocation (run timing
+   measured, see ledger).  Guards: anonymous
+   units only (preceded by [,], [=] or [[]),
+   single-letter params, no string/template/
+   [this]/[arguments] in unit, varying tokens
+   <=16 and pure (number or [C]/[F] ref, never
+   after [.] or [function], never before [:]),
+   group must be raw-profitable (units vs
+   template+wrappers), template name standalone-
+   free in body+runtime, [µk] params absent from
+   unit, nested units dropped, dynamic surface
+   aborts, <30 replaced units unchanged.
+   Outermost pass; templates prepended to body.
+   Please BEAR review the binding/evaluation
+   argument and the extra-call perf. *)
+let thunk =
+  match Sys.getenv_opt "SA_JS_THUNK" with
+  | Some "1" -> true
+  | _ -> false
+
+let thunk_body body =
+  if not thunk then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_id c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      (* ident token census of body+runtime, for
+         free template names *)
+      let census = Hashtbl.create 4096 in
+      let census_add s =
+        let m = String.length s in
+        let i = ref 0 in
+        while !i < m do
+          if is_id s.[!i] && not (is_digit s.[!i]) then begin
+            let a = !i in
+            while !i < m && is_id s.[!i] do incr i done;
+            Hashtbl.replace census
+              (String.sub s a (!i - a)) ()
+          end
+          else incr i
+        done
+      in
+      census_add body;
+      census_add runtime;
+      (* find anonymous fn units *)
+      let units = ref [] in
+      let i = ref 0 in
+      while !i + 9 < n do
+        if
+          String.sub body !i 9 = "function("
+          && !i > 0
+          && (body.[!i - 1] = ',' || body.[!i - 1] = '='
+              || body.[!i - 1] = '[')
+        then begin
+          (* params: [a-z](,[a-z])* then ){ *)
+          let j = ref (!i + 9) in
+          let ok = ref true in
+          if !j < n && body.[!j] >= 'a' && body.[!j] <= 'z'
+          then incr j
+          else ok := false;
+          while
+            !ok && !j + 1 < n && body.[!j] = ','
+            && body.[!j + 1] >= 'a' && body.[!j + 1] <= 'z'
+          do
+            j := !j + 2
+          done;
+          if
+            !ok && !j + 1 < n && body.[!j] = ')'
+            && body.[!j + 1] = '{'
+          then begin
+            let params =
+              String.sub body (!i + 9) (!j - !i - 9)
+            in
+            (* brace match, string/comment aware *)
+            let depth = ref 0 in
+            let k = ref (!j + 1) in
+            let bad = ref false in
+            while !k < n && (!depth > 0 || !k = !j + 1) do
+              let c = body.[!k] in
+              if c = '"' || c = '\'' || c = '`' then begin
+                bad := true;
+                let q = c in
+                incr k;
+                while !k < n && body.[!k] <> q do
+                  if body.[!k] = '\\' then incr k;
+                  incr k
+                done;
+                incr k
+              end
+              else if
+                c = '/' && !k + 1 < n
+                && (body.[!k + 1] = '/'
+                    || body.[!k + 1] = '*')
+              then bad := true
+              else begin
+                if c = '{' then incr depth
+                else if c = '}' then decr depth;
+                incr k
+              end
+            done;
+            if !depth = 0 && not !bad then
+              units :=
+                (!i, !k, params,
+                 String.sub body !i (!k - !i))
+                :: !units;
+            i := !k
+          end
+          else incr i
+        end
+        else incr i
+      done;
+      let units = List.rev !units in
+      (* drop units nested inside another unit *)
+      let units =
+        List.filter
+          (fun (a, b, _, _) ->
+            not
+              (List.exists
+                 (fun (a2, b2, _, _) ->
+                   a2 < a && b <= b2)
+                 units))
+          units
+      in
+      (* tokenize a unit: (text, start, stop) *)
+      let tokenize u =
+        let m = String.length u in
+        let toks = ref [] in
+        let i = ref 0 in
+        while !i < m do
+          let c = u.[!i] in
+          let a = !i in
+          if is_digit c then begin
+            while !i < m && is_digit u.[!i] do incr i done;
+            if
+              !i + 1 < m && u.[!i] = '.'
+              && is_digit u.[!i + 1]
+            then begin
+              incr i;
+              while !i < m && is_digit u.[!i] do incr i done
+            end;
+            if !i < m && u.[!i] = 'n' then incr i
+          end
+          else if is_id c then
+            while !i < m && is_id u.[!i] do incr i done
+          else if c = ' ' || c = '\n' || c = '\t' then
+            while
+              !i < m
+              && (u.[!i] = ' ' || u.[!i] = '\n'
+                  || u.[!i] = '\t')
+            do
+              incr i
+            done
+          else incr i;
+          toks :=
+            (String.sub u a (!i - a), a, !i) :: !toks
+        done;
+        Array.of_list (List.rev !toks)
+      in
+      let is_cf_ref t =
+        let m = String.length t in
+        m >= 3
+        && (t.[0] = 'C' || t.[0] = 'F')
+        &&
+        let rec go i =
+          i >= m
+          || (((t.[i] >= '0' && t.[i] <= '9')
+               || (t.[i] >= 'a' && t.[i] <= 'z'))
+              && go (i + 1))
+        in
+        go 1
+      in
+      let is_number t =
+        String.length t > 0 && is_digit t.[0]
+      in
+      (* group by skeleton *)
+      let groups = Hashtbl.create 256 in
+      List.iter
+        (fun ((a, b, params, u) as unit) ->
+          let toks = tokenize u in
+          let bad =
+            Array.exists
+              (fun (t, _, _) ->
+                t = "this" || t = "arguments")
+              toks
+          in
+          if not bad then begin
+            let buf = Buffer.create 256 in
+            Buffer.add_string buf params;
+            Buffer.add_char buf '\000';
+            Array.iter
+              (fun (t, _, _) ->
+                Buffer.add_string buf
+                  (if is_number t then "N"
+                   else if is_cf_ref t then "X"
+                   else t);
+                Buffer.add_char buf '\000')
+              toks;
+            let key = Buffer.contents buf in
+            let prev =
+              try Hashtbl.find groups key with Not_found -> []
+            in
+            Hashtbl.replace groups key
+              ((unit, toks) :: prev);
+            ignore (a, b)
+          end)
+        units;
+      (* free template names *)
+      let candidates =
+        [ "_q"; "_u"; "_w"; "_z"; "_A"; "_B"; "_C"; "_D";
+          "_E"; "_F"; "_G"; "_H"; "_I"; "_J"; "_K"; "_L";
+          "_M"; "_N"; "_O"; "_P"; "_Q"; "_R"; "_S"; "_T";
+          "_U"; "_V"; "_W"; "_X"; "_Y"; "_Z"; "_0"; "_1";
+          "_2"; "_3"; "_4"; "_5"; "_6"; "_7"; "_8"; "_9" ]
+      in
+      let free_names =
+        ref
+          (List.filter
+             (fun nm -> not (Hashtbl.mem census nm))
+             candidates)
+      in
+      let templates = Buffer.create 4096 in
+      let replacements = ref [] in
+      let replaced = ref 0 in
+      let group_list =
+        Hashtbl.fold (fun _ g acc -> g :: acc) groups []
+      in
+      let group_list =
+        List.sort
+          (fun g1 g2 ->
+            compare (List.length g2) (List.length g1))
+          group_list
+      in
+      List.iter
+        (fun g ->
+          let cnt = List.length g in
+          if cnt >= 4 then begin
+            let g = List.rev g in
+            let (_, _, params, u0), toks0 = List.hd g in
+            let ntok = Array.length toks0 in
+            let varying = ref [] in
+            for k = 0 to ntok - 1 do
+              let t0, _, _ = toks0.(k) in
+              if
+                List.exists
+                  (fun (_, toks) ->
+                    let t, _, _ = toks.(k) in
+                    t <> t0)
+                  g
+              then varying := k :: !varying
+            done;
+            let varying = List.rev !varying in
+            let nv = List.length varying in
+            let pure =
+              nv <= 16
+              && List.for_all
+                   (fun k ->
+                     let t, _, _ = toks0.(k) in
+                     (is_number t || is_cf_ref t)
+                     && (k = 0
+                         || (let p, _, _ = toks0.(k - 1) in
+                             p <> "." && p <> "function"))
+                     && (k + 1 >= ntok
+                         || (let nx, _, _ = toks0.(k + 1) in
+                             nx <> ":")))
+                   varying
+            in
+            (* µk params absent from unit *)
+            let mu_ok =
+              List.for_all
+                (fun vi ->
+                  not
+                    (contains
+                       ("\194\181" ^ string_of_int vi)
+                       u0))
+                (List.init nv (fun x -> x))
+            in
+            if pure && mu_ok then begin
+              match !free_names with
+              | [] -> ()
+              | name :: rest ->
+                  let pnames =
+                    List.init nv (fun vi ->
+                        "\194\181" ^ string_of_int vi)
+                  in
+                  let wrapper_of toks =
+                    let vals =
+                      List.map
+                        (fun k ->
+                          let t, _, _ = toks.(k) in
+                          t)
+                        varying
+                    in
+                    "function(" ^ params ^ "){return "
+                    ^ name ^ "(" ^ params
+                    ^ (if vals = [] then ""
+                       else "," ^ String.concat "," vals)
+                    ^ ")}"
+                  in
+                  let tmpl_len =
+                    String.length u0 + 10
+                    + List.fold_left
+                        (fun acc p ->
+                          acc + String.length p + 1)
+                        0 pnames
+                  in
+                  let units_len =
+                    List.fold_left
+                      (fun acc ((_, _, _, u), _) ->
+                        acc + String.length u)
+                      0 g
+                  in
+                  let wrap_len =
+                    List.fold_left
+                      (fun acc (_, toks) ->
+                        acc
+                        + String.length (wrapper_of toks))
+                      0 g
+                  in
+                  if units_len - tmpl_len - wrap_len > 0
+                  then begin
+                    free_names := rest;
+                    (* build template from first unit *)
+                    let head_end =
+                      let rec find i =
+                        if
+                          i + 1 < String.length u0
+                          && u0.[i] = ')'
+                          && u0.[i + 1] = '{'
+                        then i
+                        else find (i + 1)
+                      in
+                      find 0
+                    in
+                    Buffer.add_string templates
+                      ("const " ^ name ^ "="
+                       ^ String.sub u0 0 head_end
+                       ^ (if pnames = [] then ""
+                          else
+                            "," ^ String.concat "," pnames));
+                    let last = ref head_end in
+                    List.iteri
+                      (fun vi k ->
+                        let _, a, b = toks0.(k) in
+                        Buffer.add_substring templates u0
+                          !last (a - !last);
+                        Buffer.add_string templates
+                          (List.nth pnames vi);
+                        last := b)
+                      varying;
+                    Buffer.add_substring templates u0 !last
+                      (String.length u0 - !last);
+                    Buffer.add_string templates ";\n";
+                    List.iter
+                      (fun ((a, b, _, _), toks) ->
+                        replacements :=
+                          (a, b, wrapper_of toks)
+                          :: !replacements;
+                        incr replaced)
+                      g
+                  end
+            end
+          end)
+        group_list;
+      if !replaced < 30 then body
+      else begin
+        let reps =
+          List.sort
+            (fun (a1, _, _) (a2, _, _) -> compare a1 a2)
+            !replacements
+        in
+        let out = Buffer.create n in
+        Buffer.add_buffer out templates;
+        let last = ref 0 in
+        List.iter
+          (fun (a, b, w) ->
+            Buffer.add_substring out body !last (a - !last);
+            Buffer.add_string out w;
+            last := b)
+          reps;
+        Buffer.add_substring out body !last (n - !last);
+        Buffer.contents out
+      end
+    end
+  end
+
 let mu_af_body body =
   if not mu_af then body
   else begin
@@ -57441,7 +57872,7 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    band0_body (mu_af_body
+    thunk_body (band0_body (mu_af_body
     (ifbreak_some_body
     (helper_rename5_body
     (helper_rename4_body
@@ -57514,7 +57945,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
