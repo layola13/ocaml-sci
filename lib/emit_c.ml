@@ -156,10 +156,39 @@ let stream130_active : bool ref = ref false
 let stream130_foreign : string list ref = ref []
 let stream130_is_foreign (s : func_sig) =
   List.mem s.fname !stream130_foreign
+(* Segment144 (105022): union of foreign names over
+   every chunk of a multi-chunk directory, set by
+   the drivers before emitting any chunk.  A plain
+   (non-@export) definition whose name another
+   chunk foreign-declares is that chunk's provider:
+   it must keep external linkage and survive
+   per-chunk shrink as a root, or the referencing
+   chunk's sa_<name> is undefined at link (ococ194
+   runtime chunk: 184 sa_ocaml_* plain definitions
+   foreign-declared by user chunks, static or
+   shrink-dropped in the provider chunk).
+   Empty outside a multi-chunk driver: default and
+   single-chunk bytes unchanged. *)
+let stream130_providers : string list ref = ref []
+let stream130_is_provider (s : func_sig) =
+  !stream130_active
+  && List.mem s.fname !stream130_providers
 let extern_c_name (s : func_sig) =
   if stream130_is_foreign s then fn_name s
   else sanitize s.fname
 let const_name (c : const_decl) = "sa_const_" ^ sanitize c.cname
+(* Segment144 (105022): in a multi-chunk directory
+   the same @const can be duplicated across chunks
+   with identical bytes (ococ194 part chunks share
+   a string pool: 1950 sa_const_* names defined in
+   two or more chunks, bodies identical).  The
+   multi-TU partition externalizes const
+   definitions for shard references, so identical
+   definitions collide as strong symbols at link.
+   Weak linkage merges identical definitions;
+   default and single-chunk keep static bytes. *)
+let const_linkage () =
+  if !stream130_active then "SA_WEAK " else "static "
 
 let c_type = function
   | Void -> "void"
@@ -60445,7 +60474,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        emit
          (Printf.sprintf "%s%s %s(%s);"
             (if !stream130_active
-                && s.fkind = Exported
+                && (s.fkind = Exported
+                    || stream130_is_provider s)
              then "" else "static ")
             (ret_c_type s) (fn_name s)
             (params_decl s));
@@ -60496,8 +60526,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                   | Some s when has_body s ->
                       Printf.sprintf "(uint64_t)(uintptr_t)%s" (fn_name s)
                   | Some s ->
+                      (* segment144 (105022): a vtable slot
+                         naming a body-less signature must
+                         use the same C name as its
+                         declaration -- the bare name for
+                         the default weak stub, sa_<name>
+                         for a multi-chunk foreign
+                         reference (extern_c_name); the
+                         bare name alone left 38 ococ194
+                         part chunks uncompilable *)
                       Printf.sprintf "(uint64_t)(uintptr_t)%s"
-                        (sanitize s.fname)
+                        (extern_c_name s)
                   | None ->
                       emit_error
                         (Printf.sprintf
@@ -60506,19 +60545,20 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                c.vtable_slots
            in
            emit
-             (Printf.sprintf "static uint64_t %s[] = { %s };"
-                (const_name c)
+             (Printf.sprintf "%suint64_t %s[] = { %s };"
+                (const_linkage ()) (const_name c)
                 (if slots = [] then "0" else String.concat ", " slots))
        | Utf8 | Hex | Repeat | Struct_ when large_repeat c ->
            emit
-             (Printf.sprintf "static unsigned char %s[%d];"
-                (const_name c) (const_size c + 1))
+             (Printf.sprintf "%sunsigned char %s[%d];"
+                (const_linkage ()) (const_name c)
+                (const_size c + 1))
        | Utf8 | Hex | Repeat | Struct_ ->
            let bytes = const_bytes c in
            if String.length bytes = 0 then
              emit
-               (Printf.sprintf "static const unsigned char %s[1] = { 0 };"
-                  (const_name c))
+               (Printf.sprintf "%sconst unsigned char %s[1] = { 0 };"
+                  (const_linkage ()) (const_name c))
            else begin
              let parts = ref [] in
              String.iter
@@ -60532,8 +60572,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                 length stays exact and checked loads zero-fill
                 past it either way *)
              emit
-               (Printf.sprintf "static const unsigned char %s[] = { %s, 0 };"
-                  (const_name c)
+               (Printf.sprintf "%sconst unsigned char %s[] = { %s, 0 };"
+                  (const_linkage ()) (const_name c)
                   (String.concat ", " (List.rev !parts)))
            end
        end;
@@ -61089,7 +61129,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     emit
       (Printf.sprintf "%s%s %s(%s) {"
          (if !stream130_active
-             && s.fkind = Exported
+             && (s.fkind = Exported
+                 || stream130_is_provider s)
           then "" else "static ")
          (ret_c_type s) (fn_name s)
          (params_decl s));
@@ -62239,7 +62280,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     (fun s ->
        emit_function s;
        close_seg79 Bk_user_func false (fn_name s) [ fn_name s ]
-         (s.fkind <> Exported) (s.fkind = Exported))
+         (s.fkind <> Exported
+          && not (stream130_is_provider s))
+         (s.fkind = Exported
+          || stream130_is_provider s))
     defined;
   (match List.find_opt (fun s -> s.fname = "main") defined with
    | Some s ->
@@ -65493,6 +65537,7 @@ let shadow125_preanalyze (m : module_)
       (fun s ->
          if (not has_main) || s.fname = "main"
             || s.fkind = Exported
+            || stream130_is_provider s
          then Some (fn_name s)
          else None)
       defined
@@ -67189,7 +67234,8 @@ let emit_c_prepare ~shrink ~constpool (m : module_)
   let extra_roots =
     List.filter_map
       (fun s ->
-         if (not has_main) || s.fkind = Exported then
+         if (not has_main) || s.fkind = Exported
+            || stream130_is_provider s then
            Some (fn_name s)
          else None)
       defined
@@ -67726,6 +67772,14 @@ let stream130_foreign_of path =
        else None)
     (Util.split_on_char '\n' text)
 
+(* segment144: provider union over all chunks *)
+let stream130_providers_of dir names =
+  List.sort_uniq compare
+    (List.concat_map
+       (fun name ->
+          stream130_foreign_of (Filename.concat dir name))
+       names)
+
 (* Segment141 (relay 104752): stream130 manifest
    field set, single source of truth.  Exactly
    one [stream130_manifest_name] at the
@@ -67791,6 +67845,10 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
   let total_src = ref 0 in
   let total_c = ref 0 in
   let total_insts = ref 0 in
+  (* segment144: provider union before any chunk *)
+  stream130_providers :=
+    (if List.length names = 1 then []
+     else stream130_providers_of dir names);
   List.iter
     (fun name ->
        let path = Filename.concat dir name in
@@ -67849,6 +67907,7 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
          :: !chunk_json;
        Gc.full_major ())
     names;
+  stream130_providers := [];
   let manifest =
     stream130_manifest_text
       ~chunks:(List.length names)
@@ -69304,6 +69363,8 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
       output_string oc content;
       close_out oc
     in
+    stream130_providers :=
+      stream130_providers_of dir names;
     List.iter2
       (fun name stem ->
          let path = Filename.concat dir name in
@@ -69495,6 +69556,7 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
            :: !chunk_json;
          Gc.full_major ())
       names stems;
+    stream130_providers := [];
     let header_pieces = List.rev !header_pieces in
     let union_pieces = List.rev !union_pieces in
     (* dispatcher order: segment137 contract,

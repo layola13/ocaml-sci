@@ -236759,6 +236759,141 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              "unimplemented extern rt_add")
      && not !Emit_c.stream130_active
      && !Emit_c.stream130_foreign = []);
+  (* stream144 (105022): multi-chunk ococ
+     verification found vtable const slots
+     naming a foreign (body-less @export)
+     function emitted the bare name, undeclared
+     in the referencing chunk (38 ococ194 part
+     chunks failed cc); the slot must name the
+     defining chunk's sa_<name>, same as the
+     foreign prototype and call sites. *)
+  let stream144_rt_def =
+    "@export rt_add(a: i64, b: i64) -> i64:\n\
+     L_ENTRY:\n    s = add a, b\n\
+     \    !a\n    !b\n    return s\n"
+  in
+  let stream144_vt_main =
+    "@export rt_add(a: i64, b: i64) -> i64\n\
+     @const VT_RT = vtable { call = @rt_add }\n\
+     @main() -> i32:\nL_ENTRY:\n\
+     \    vt = &VT_RT\n    fn = load vt+0 as ptr\n\
+     \    r = call @rt_add(1, 2)\n    ok = eq r, 3\n\
+     \    !r\n    !fn\n    !vt\n\
+     \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    return 0\n\
+     L_N:\n    !ok\n    return 1\n"
+  in
+  check "stream144 vtable_foreign_slot"
+    (let (manifest, out) =
+       stream135_case "f144_vt_provider"
+         [ ("runtime.sa", stream144_rt_def);
+           ("main.sa", stream144_vt_main) ] None
+     in
+     let main_c = stream135_rd out "main.c" in
+     let header =
+       stream135_rd out "sa_stream131_common.h"
+     in
+     Util.contains manifest "\"chunks\":2"
+     && Util.contains main_c
+          "sa_const_VT_RT[] = { (uint64_t)(uintptr_t)\
+           sa_rt_add }"
+     && not
+          (Util.contains main_c
+             "(uint64_t)(uintptr_t)rt_add }")
+     && Util.contains header
+          "uint64_t sa_rt_add(uint64_t a, uint64_t b);"
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
+  check "stream144 vtable_foreign_no_provider"
+    (let (_manifest, out) =
+       stream135_case "f144_vt_no_provider"
+         [ ("main.sa", stream144_vt_main);
+           ("other.sa",
+            "@export other_go(x: i64) -> i64:\n\
+             L_ENTRY:\n    return x\n") ] None
+     in
+     let main_c = stream135_rd out "main.c" in
+     Util.contains main_c
+       "sa_const_VT_RT[] = { (uint64_t)(uintptr_t)\
+        sa_rt_add }"
+     && not
+          (Util.contains main_c
+             "unimplemented extern rt_add")
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
+  check "stream144 vtable_single_chunk_default"
+    (let (_manifest, out) =
+       stream135_case "f144_vt_single"
+         [ ("main.sa", stream144_vt_main) ] None
+     in
+     let main_c = stream135_rd out "main.c" in
+     (* single chunk: segment143 default linkage,
+        weak stub under the bare name, slot names
+        that stub -- byte-shape of the default *)
+     Util.contains main_c
+       "sa_const_VT_RT[] = { (uint64_t)(uintptr_t)\
+        rt_add }"
+     && Util.contains main_c "rt_add(uint64_t a"
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
+  (* stream144 (105022): a plain (non-@export)
+     definition foreign-declared by another chunk
+     is its provider -- external linkage and a
+     shrink root in the defining chunk, even with
+     a @main there (ococ194 runtime chunk shape:
+     184 sa_ocaml_* names). *)
+  check "stream144 plain_provider_linkage"
+    (let (_manifest, out) =
+       stream135_case "f144_plain_provider"
+         [ ("runtime.sa",
+            "@rt_add(a: i64, b: i64) -> i64:\n\
+             L_ENTRY:\n    s = add a, b\n\
+             \    !a\n    !b\n    return s\n\
+             @main() -> i32:\nL_ENTRY:\n    return 0\n");
+           ("main.sa",
+            "@export rt_add(a: i64, b: i64) -> i64\n\
+             @export go(x: i64) -> i64:\nL_ENTRY:\n\
+             \    r = call @rt_add(x, 1)\n    !x\n\
+             \    return r\n") ] None
+     in
+     let runtime_tu =
+       stream135_rd out "runtime_tu_0000.c"
+     in
+     Util.contains runtime_tu
+       "uint64_t sa_rt_add(uint64_t a, uint64_t b) {"
+     && not
+          (Util.contains runtime_tu
+             "static uint64_t sa_rt_add")
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []
+     && !Emit_c.stream130_providers = []);
+  (* stream144 (105022): identical @const
+     duplicated across chunks (ococ194 part
+     chunks share a string pool: 1950 names)
+     emits weak definitions that merge at link
+     instead of strong duplicates. *)
+  check "stream144 const_dup_weak"
+    (let (_manifest, out) =
+       stream135_case "f144_const_dup"
+         [ ("runtime.sa",
+            "@const MSG = utf8:\"hi\\n\"\n\
+             @export rt_go(x: i64) -> i64:\nL_ENTRY:\n\
+             \    p = &MSG\n    !p\n    return x\n");
+           ("main.sa",
+            "@const MSG = utf8:\"hi\\n\"\n\
+             @export rt_go(x: i64) -> i64\n\
+             @main() -> i32:\nL_ENTRY:\n\
+             \    p = &MSG\n    r = call @rt_go(7)\n\
+             \    !p\n    !r\n    return 0\n") ] None
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     let main_c = stream135_rd out "main.c" in
+     Util.contains runtime_c
+       "SA_WEAK const unsigned char sa_const_MSG[]"
+     && Util.contains main_c
+          "SA_WEAK const unsigned char sa_const_MSG[]"
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_providers = []);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
