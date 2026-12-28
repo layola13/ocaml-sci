@@ -234098,6 +234098,107 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
      in
      Unix.putenv "SA_MAX_SOURCE_BYTES" "";
      loud && not !Emit_c.stream130_active);
+  (* stream131 (103535): runtime unique emission +
+     inits/segments link order shadow.  Generic
+     runtime definitions union into the carrier
+     (runtime) chunk file once, other chunks keep
+     only chunk-local surface plus the renamed
+     sa_reg_init hook, and the carrier dispatcher
+     calls hooks in manifest inits order. *)
+  let stream131_dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      "stream131_pin_chunks"
+  in
+  let stream131_out =
+    Filename.concat (Filename.get_temp_dir_name ())
+      "stream131_pin_out"
+  in
+  (try Unix.mkdir stream131_dir 0o755
+   with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  stream130_write
+    (Filename.concat stream131_dir "runtime.sa")
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@export rt_add(a: i64, b: i64) -> i64:\nL_ENTRY:\n    s = add a, b\n    !a\n    !b\n    return s\n";
+  stream130_write
+    (Filename.concat stream131_dir "mid.sa")
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@export rt_add(a: i64, b: i64) -> i64\n@const MID_MSG = utf8:\"mid\\n\"\n@export mid_compute(x: i64) -> i64:\nL_ENTRY:\n    call @sa_print_bytes(&MID_MSG, 4)\n    t = call @rt_add(x, 40)\n    !x\n    return t\n";
+  stream130_write
+    (Filename.concat stream131_dir "main.sa")
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@export mid_compute(x: i64) -> i64\n@const OK_MSG = utf8:\"ok\\n\"\n@main() -> i32:\nL_ENTRY:\n    r = call @mid_compute(2)\n    ok = eq r, 42\n    !r\n    br ok -> L_Y, L_N\nL_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !ok\n    return 1\n";
+  stream130_write
+    (Filename.concat stream131_dir "manifest.json")
+    "{\"chunks_only\":true,\"linker\":null,\"chunks\":[\"runtime.sa\",\"mid.sa\",\"main.sa\"],\"foreign\":{\"mid.sa\":[\"rt_add\"],\"main.sa\":[\"mid_compute\"]},\"inits\":[\"main\",\"mid\"],\"segments\":[\"runtime\",\"mid\",\"main\"]}";
+  check "stream131 runtime_unique_link_order"
+    (let manifest =
+       Emit_c.emit_c_stream131_dir ~shrink:true
+         ~constpool:true ~dir:stream131_dir
+         ~out_dir:stream131_out
+     in
+     let runtime_c =
+       stream130_read
+         (Filename.concat stream131_out "runtime.c")
+     in
+     let main_c =
+       stream130_read
+         (Filename.concat stream131_out "main.c")
+     in
+     let link_order =
+       stream130_read
+         (Filename.concat stream131_out
+            "stream131_link_order.txt")
+     in
+     Util.contains manifest "\"segment\":131"
+     && Util.contains manifest "\"carrier\":\"runtime\""
+     && Util.contains manifest "\"segments_match\":true"
+     && Util.contains manifest "\"inits_match\":true"
+     && Util.contains manifest
+          "\"link_order\":[\"runtime.c\""
+     && Util.starts_with link_order "runtime.c\n"
+     && Util.contains runtime_c "void sa_reg_init(void) {"
+     && Util.contains runtime_c "sa_panic(uint64_t code) {"
+     && Util.contains main_c
+          "void sa_reg_init__main(void) {"
+     && not (Util.contains main_c
+               "sa_panic(uint64_t code) {")
+     && Sys.file_exists
+          (Filename.concat stream131_out
+             "sa_stream131_common.h")
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
+  check "stream131 inits_dispatcher_order"
+    (let runtime_c =
+       stream130_read
+         (Filename.concat stream131_out "runtime.c")
+     in
+     let find sub =
+       let n = String.length runtime_c in
+       let m = String.length sub in
+       let rec go i =
+         if i + m > n then -1
+         else if String.sub runtime_c i m = sub then i
+         else go (i + 1)
+       in
+       go 0
+     in
+     let main_hook = find "  sa_reg_init__main();" in
+     let mid_hook = find "  sa_reg_init__mid();" in
+     main_hook >= 0 && mid_hook > main_hook);
+  check "stream131 single_chunk_fallback"
+    (let single_dir =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "stream131_pin_single"
+     in
+     (try Unix.mkdir single_dir 0o755
+      with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+     stream130_write
+       (Filename.concat single_dir "runtime.sa")
+       "@export rt_add(a: i64, b: i64) -> i64:\nL_ENTRY:\n    s = add a, b\n    !a\n    !b\n    return s\n";
+     let manifest =
+       Emit_c.emit_c_stream131_dir ~shrink:true
+         ~constpool:true ~dir:single_dir
+         ~out_dir:stream131_out
+     in
+     Util.contains manifest "\"segment\":130"
+     && Util.contains manifest "\"chunks\":1");
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
