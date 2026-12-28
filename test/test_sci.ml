@@ -235319,6 +235319,282 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              "sa_reg_init__")
      && Emit_c.stream_env_mode_of ~stream130:None
           ~stream131:None = Emit_c.Stream_off);
+  (* stream138 (104601): manifest131 field-set
+     contract.  Fixed 20 top-level fields and 7
+     chunk fields in order, no optional fields,
+     one-line JSON, return value byte-identical
+     to stream131_manifest.json; inits/segments
+     verbatim with match booleans, hooks in
+     dispatcher order, link_order as the file
+     lines, chunk_list in chunk order, c_bytes
+     accounting with the carrier entry excluding
+     the carrier file; string values JSON-escaped
+     so quote/backslash/control stems stay
+     parseable and true; single chunk keeps the
+     segment130 shape, default has no manifest. *)
+  let stream138_pos m key =
+    let n = String.length m and k = String.length key in
+    let rec go i =
+      if i + k > n then -1
+      else if String.sub m i k = key then i
+      else go (i + 1)
+    in
+    go 0
+  in
+  let stream138_ints m field =
+    let key = "\"" ^ field ^ "\":" in
+    let n = String.length m and k = String.length key in
+    let acc = ref [] in
+    let i = ref 0 in
+    while !i + k <= n do
+      if String.sub m !i k = key then begin
+        let j = ref (!i + k) in
+        while !j < n && m.[!j] >= '0' && m.[!j] <= '9'
+        do
+          incr j
+        done;
+        acc :=
+          int_of_string (String.sub m (!i + k) (!j - !i - k))
+          :: !acc;
+        i := !j
+      end
+      else incr i
+    done;
+    List.rev !acc
+  in
+  check "stream138 manifest_field_contract"
+    (let (manifest, out) =
+       stream135_case "mf_legal"
+         [ ("runtime.sa", stream135_rt_const);
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let positions =
+       List.map
+         (fun f -> stream138_pos manifest ("\"" ^ f ^ "\":"))
+         Emit_c.stream131_manifest_fields
+     in
+     let rec increasing = function
+       | a :: (b :: _ as rest) -> a >= 0 && a < b && increasing rest
+       | [ a ] -> a >= 0
+       | [] -> true
+     in
+     let file_bytes name =
+       String.length (stream135_rd out name)
+     in
+     let products =
+       List.filter
+         (fun n ->
+            n <> "stream131_manifest.json"
+            && n <> "stream131_link_order.txt")
+         (stream134_ls out)
+     in
+     Emit_c.stream131_manifest_name
+     = "stream131_manifest.json"
+     && Emit_c.stream131_manifest_fields
+        = [ "segment"; "relay"; "chunks"; "carrier";
+            "src_bytes"; "insts"; "c_bytes";
+            "header_bytes"; "union_defs"; "union_bytes";
+            "deduped_pieces"; "conflicts"; "inits";
+            "inits_match"; "segments"; "segments_match";
+            "hooks"; "link_order"; "vm_hwm_kb";
+            "chunk_list" ]
+     && Emit_c.stream131_manifest_chunk_fields
+        = [ "chunk"; "src_bytes"; "insts"; "c_files";
+            "c_bytes"; "local_bytes"; "union_new_defs" ]
+     && Emit_c.stream131_manifest_chunk_text
+          ~chunk:"a.sa" ~src_bytes:10 ~insts:3
+          ~c_files:2 ~c_bytes:100 ~local_bytes:7
+          ~union_new_defs:5
+        = "{\"chunk\":\"a.sa\",\"src_bytes\":10,\
+           \"insts\":3,\"c_files\":2,\"c_bytes\":100,\
+           \"local_bytes\":7,\"union_new_defs\":5}"
+     && Emit_c.stream131_manifest_text ~chunks:2
+          ~carrier:"runtime" ~src_bytes:10 ~insts:6
+          ~c_bytes:100 ~header_bytes:20 ~union_defs:5
+          ~union_bytes:50 ~deduped_pieces:3
+          ~conflicts:[ "x" ] ~inits:[ "main" ]
+          ~inits_match:true ~segments:[]
+          ~segments_match:false
+          ~hooks:[ "sa_reg_init__main" ]
+          ~link_order:[ "runtime.c"; "main.c" ]
+          ~vm_hwm_kb:42 ~chunk_list:[ "{}"; "{}" ]
+        = "{\"segment\":131,\"relay\":103535,\
+           \"chunks\":2,\"carrier\":\"runtime\",\
+           \"src_bytes\":10,\"insts\":6,\"c_bytes\":100,\
+           \"header_bytes\":20,\"union_defs\":5,\
+           \"union_bytes\":50,\"deduped_pieces\":3,\
+           \"conflicts\":[\"x\"],\"inits\":[\"main\"],\
+           \"inits_match\":true,\"segments\":[],\
+           \"segments_match\":false,\
+           \"hooks\":[\"sa_reg_init__main\"],\
+           \"link_order\":[\"runtime.c\",\"main.c\"],\
+           \"vm_hwm_kb\":42,\"chunk_list\":[{},{}]}\n"
+     && manifest
+        = stream135_rd out "stream131_manifest.json"
+     && increasing positions
+     && Util.starts_with manifest
+          "{\"segment\":131,\"relay\":103535,\
+           \"chunks\":2,\"carrier\":\"runtime\","
+     && Util.ends_with manifest "}\n"
+     && stream134_count manifest "\n" = 1
+     && (match stream138_ints manifest "src_bytes" with
+         | total :: rest ->
+             total = List.fold_left ( + ) 0 rest
+             && List.length rest = 2
+         | [] -> false)
+     && (match stream138_ints manifest "insts" with
+         | total :: rest ->
+             total = List.fold_left ( + ) 0 rest
+         | [] -> false)
+     && (match
+           ( stream138_ints manifest "c_bytes",
+             stream138_ints manifest "header_bytes" )
+         with
+         | total :: rest, [ header ] ->
+             total
+             = List.fold_left ( + ) 0 rest + header
+               + file_bytes "runtime.c"
+             && header
+                = file_bytes "sa_stream131_common.h"
+             && total
+                = List.fold_left
+                    (fun acc n -> acc + file_bytes n)
+                    0 products
+         | _ -> false)
+     && (match
+           ( stream138_ints manifest "union_defs",
+             stream138_ints manifest "union_new_defs" )
+         with
+         | [ total ], rest ->
+             total = List.fold_left ( + ) 0 rest
+         | _ -> false)
+     && stream138_ints manifest "c_files" = [ 2; 2 ]);
+  check "stream138 manifest_lists_and_carrier"
+    (let (m1, o1) =
+       stream135_case "mf_lists" stream137_tri
+         (Some
+            "{\"inits\":[\"main\",\"main\",\"nope\"],\
+             \"segments\":[\"bbb\",\"bbb\",\"aaa\"]}")
+     in
+     let (m2, _) =
+       stream135_case "mf_flip"
+         [ ("runtime.sa", stream135_rt_const);
+           ("main.sa", stream135_main_const) ]
+         (Some "{\"chunks\":[\"main.sa\",\"runtime.sa\"]}")
+     in
+     Util.contains m1
+       "\"inits\":[\"main\",\"main\",\"nope\"],\
+        \"inits_match\":false"
+     && Util.contains m1
+          "\"segments\":[\"bbb\",\"bbb\",\"aaa\"],\
+           \"segments_match\":true"
+     && Util.contains m1 "\"carrier\":\"aaa\""
+     && stream137_hooks m1
+        = "\"sa_reg_init__bbb\",\"sa_reg_init__aaa\",\
+           \"sa_reg_init__main\""
+     && Util.contains m1
+          "\"link_order\":[\"aaa.c\",\"aaa_tu_0000.c\",\
+           \"bbb.c\",\"bbb_tu_0000.c\",\"main.c\",\
+           \"main_tu_0000.c\"]"
+     && stream135_rd o1 "stream131_link_order.txt"
+        = "aaa.c\naaa_tu_0000.c\nbbb.c\nbbb_tu_0000.c\n\
+           main.c\nmain_tu_0000.c\n"
+     && Util.contains m2 "\"carrier\":\"runtime\""
+     && stream138_pos m2 "\"chunk\":\"main.sa\""
+        < stream138_pos m2 "\"chunk\":\"runtime.sa\""
+     && stream137_hooks m2
+        = "\"sa_reg_init__main\",\"sa_reg_init__runtime\"");
+  check "stream138 manifest_escape"
+    (let (m1, _) =
+       stream135_case "mf_quote"
+         [ ("a\"b.sa", stream136_const "AB" "ab");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let (m2, _) =
+       stream135_case "mf_tab"
+         [ ("a\tb.sa", stream136_const "AB" "ab");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let (m3, _) =
+       stream135_case "mf_backslash"
+         [ ("a\\b.sa", stream136_const "AB" "ab");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     Emit_c.stream131_json_escape
+       "a\"b\\c\td\ne\001f\127g"
+     = "a\\\"b\\\\c\\td\\ne\\u0001f\127g"
+     && Emit_c.stream131_json_escape "caf\195\169"
+        = "caf\195\169"
+     && Util.contains m1 "\"carrier\":\"a\\\"b\""
+     && Util.contains m1 "\"a\\\"b.c\""
+     && Util.contains m1 "\"chunk\":\"a\\\"b.sa\""
+     && not (Util.contains m1 "\"carrier\":\"a\"b\"")
+     && Util.contains m2 "\"carrier\":\"a\\tb\""
+     && not (Util.contains m2 "\"carrier\":\"a\tb\"")
+     && Util.contains m3 "\"carrier\":\"a\\\\b\""
+     && Util.contains m3 "\"chunk\":\"a\\\\b.sa\"");
+  check "stream138 manifest_empty_and_shards"
+    (let (m1, _) =
+       stream135_case "mf_empty"
+         [ ("aaa.sa", ""); ("bbb.sa", "") ] None
+     in
+     let big =
+       let buf = Buffer.create 8192 in
+       for i = 0 to 299 do
+         Buffer.add_string buf
+           (Printf.sprintf
+              "@worker%d(x: i64) -> i64:\nL_ENTRY:\n    \
+               r = add x, %d\n    return r\n"
+              i i)
+       done;
+       Buffer.contents buf
+     in
+     let (m2, _) =
+       stream135_case "mf_shards"
+         [ ("big.sa", big);
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     Util.contains m1 "\"chunks\":2,\"carrier\":\"aaa\""
+     && Util.contains m1 "\"conflicts\":[]"
+     && Util.contains m1
+          "\"inits\":[],\"inits_match\":false,\
+           \"segments\":[],\"segments_match\":false,\
+           \"hooks\":[]"
+     && stream138_ints m1 "c_files" = [ 1; 1 ]
+     && (match stream138_ints m1 "c_bytes" with
+         | [ _; 0; _ ] -> true
+         | _ -> false)
+     && Util.contains m2 "\"carrier\":\"big\""
+     && stream138_ints m2 "c_files" = [ 3; 2 ]
+     && Util.contains m2
+          "\"link_order\":[\"big.c\",\"big_tu_0000.c\",\
+           \"big_tu_0001.c\",\"main.c\",\"main_tu_0000.c\"]");
+  check "stream138 manifest_single_and_default"
+    (let (manifest, out) =
+       stream135_case "mf_single"
+         [ ("main.sa", stream135_main_const) ] None
+     in
+     let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     Util.contains manifest "\"segment\":130"
+     && not (Util.contains manifest "\"carrier\":")
+     && not (Util.contains manifest "\"hooks\":")
+     && stream134_ls out
+        = [ "main.c"; "stream130_manifest.json" ]
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m)
+             "stream131_manifest")
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:None = Emit_c.Stream_off);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

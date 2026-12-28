@@ -67752,8 +67752,9 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
    (segment136: [stream131_hook_name_of_stem]),
    dispatcher shape (segment137:
    [stream131_dispatcher_hooks] /
-   [stream131_dispatcher_text]).  Still pending:
-   manifest fields, link-order file, matching
+   [stream131_dispatcher_text]), manifest field
+   set (segment138: [stream131_manifest_text]).
+   Still pending: link-order file, matching
    rules, single-chunk fallback.  Default bytes
    unchanged (stream130_active linkage semantics are
    the segment130 ones). *)
@@ -68180,9 +68181,36 @@ let stream131_manifest_list dir field =
     end
   end
 
+(* JSON string escaping for manifest values
+   (segment138 contract below): quote, backslash
+   and control bytes are escaped, every other
+   byte verbatim (UTF-8 stems stay readable). *)
+let stream131_json_escape s =
+  let buf = Buffer.create (String.length s + 8) in
+  String.iter
+    (fun c ->
+       match c with
+       | '"' -> Buffer.add_string buf "\\\""
+       | '\\' -> Buffer.add_string buf "\\\\"
+       | '\b' -> Buffer.add_string buf "\\b"
+       | '\012' -> Buffer.add_string buf "\\f"
+       | '\n' -> Buffer.add_string buf "\\n"
+       | '\r' -> Buffer.add_string buf "\\r"
+       | '\t' -> Buffer.add_string buf "\\t"
+       | c when c < ' ' ->
+           Buffer.add_string buf
+             (Printf.sprintf "\\u%04x" (Char.code c))
+       | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
 let stream131_json_list xs =
   String.concat ","
-    (List.map (fun s -> Printf.sprintf "\"%s\"" s) xs)
+    (List.map
+       (fun s ->
+          Printf.sprintf "\"%s\""
+            (stream131_json_escape s))
+       xs)
 
 (* Segment134 (relay 104183): common header name
    contract, single source of truth.  The common
@@ -68200,9 +68228,9 @@ let stream131_json_list xs =
    the common header itself do not include it.  It
    is not a translation unit, so it never appears
    in [stream131_link_order.txt]; the manifest
-   carries only its byte count, no name field (the
-   manifest field set is a later interface item --
-   this constant is the discoverable name).  A
+   carries only its byte count, no name field
+   (segment138 field set -- this constant is
+   the discoverable name).  A
    single chunk delegates to segment130 and
    produces no common header (the fallback shape
    is a later interface item).  No chunk stem can
@@ -68415,6 +68443,127 @@ let stream131_dispatcher_text hooks =
     hooks;
   Buffer.add_string buf "}\n";
   Buffer.contents buf
+
+(* Segment138 (relay 104601): manifest131
+   field-set contract, single source of truth.
+   A multi-chunk stream131 emission writes
+   exactly one [stream131_manifest_name] at the
+   [out_dir] root, committed last as the commit
+   marker (segment133 staging: a failed emission
+   leaves any previous manifest untouched), and
+   the return value of [emit_c_stream131_dir] is
+   the manifest text itself, byte-identical to
+   the file.  The text is one line of JSON with
+   no spaces and a trailing newline, rendered by
+   [stream131_manifest_text]; the field set is
+   fixed -- [stream131_manifest_fields] in this
+   order, no optional fields, empty lists and
+   false booleans are emitted, never omitted:
+
+     segment=131, relay=103535 (integers, the
+       originating segment, not the current one);
+     chunks (integer, chunk count);
+     carrier (string, carrier stem, segment135);
+     src_bytes, insts (integers, sums over
+       [chunk_list]);
+     c_bytes (integer, bytes of every product
+       except the manifest itself and
+       [stream131_link_order.txt]);
+     header_bytes (integer, common header file
+       bytes, segment134);
+     union_defs (integer, union piece count,
+       the sum of [union_new_defs] below);
+     union_bytes (integer, union segment bytes
+       inside the carrier file);
+     deduped_pieces (integer, header/union
+       pieces deduplicated plus conflict skips);
+     conflicts (string list, same-name
+       different-text union names in first-seen
+       order, normally empty);
+     inits, segments (string lists, the input
+       [manifest.json] lists verbatim, duplicates
+       and unknown names included);
+     inits_match, segments_match (booleans,
+       whether each list matched, segment137);
+     hooks (string list, dispatcher call order,
+       segment137);
+     link_order (string list, the
+       [stream131_link_order.txt] lines; that
+       file is a later interface item);
+     vm_hwm_kb (integer, process VmHWM from
+       [/proc/self/status], 0 when unreadable;
+       the one jitter field -- reruns of the
+       same emission may differ here only);
+     chunk_list (object list in chunk order,
+       not segment or link order), each object
+       rendered by [stream131_manifest_chunk_text]
+       with [stream131_manifest_chunk_fields]:
+       chunk (string, [.sa] file name),
+       src_bytes (source file bytes), insts,
+       c_files (1 + shard count), c_bytes
+       (shard header/body bytes, plus the chunk
+       file bytes for a non-carrier; the
+       carrier entry excludes the carrier file
+       itself, so chunk [c_bytes] sum +
+       [header_bytes] + carrier file bytes =
+       top-level [c_bytes]), local_bytes
+       (chunk-local piece bytes, banner and
+       include excluded), union_new_defs (union
+       pieces first contributed by this chunk).
+
+   String values are JSON-escaped
+   ([stream131_json_escape]): quote, backslash
+   and control bytes escaped, every other byte
+   verbatim, so a quote/tab/newline stem still
+   yields parseable JSON carrying the true
+   stem.  A single chunk delegates to
+   segment130 and writes its different
+   [stream130_manifest.json] shape instead (the
+   fallback shape is a later interface item).
+   Streaming stays shadow behind the segment132
+   env gate; the default path never enters
+   here and produces no manifest. *)
+let stream131_manifest_name =
+  "stream131_manifest.json"
+
+let stream131_manifest_fields =
+  [ "segment"; "relay"; "chunks"; "carrier";
+    "src_bytes"; "insts"; "c_bytes";
+    "header_bytes"; "union_defs"; "union_bytes";
+    "deduped_pieces"; "conflicts"; "inits";
+    "inits_match"; "segments"; "segments_match";
+    "hooks"; "link_order"; "vm_hwm_kb";
+    "chunk_list" ]
+
+let stream131_manifest_chunk_fields =
+  [ "chunk"; "src_bytes"; "insts"; "c_files";
+    "c_bytes"; "local_bytes"; "union_new_defs" ]
+
+let stream131_manifest_chunk_text ~chunk ~src_bytes
+    ~insts ~c_files ~c_bytes ~local_bytes
+    ~union_new_defs =
+  Printf.sprintf
+    "{\"chunk\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_files\":%d,\"c_bytes\":%d,\"local_bytes\":%d,\"union_new_defs\":%d}"
+    (stream131_json_escape chunk) src_bytes insts
+    c_files c_bytes local_bytes union_new_defs
+
+let stream131_manifest_text ~chunks ~carrier
+    ~src_bytes ~insts ~c_bytes ~header_bytes
+    ~union_defs ~union_bytes ~deduped_pieces
+    ~conflicts ~inits ~inits_match ~segments
+    ~segments_match ~hooks ~link_order ~vm_hwm_kb
+    ~chunk_list =
+  Printf.sprintf
+    "{\"segment\":131,\"relay\":103535,\"chunks\":%d,\"carrier\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_bytes\":%d,\"header_bytes\":%d,\"union_defs\":%d,\"union_bytes\":%d,\"deduped_pieces\":%d,\"conflicts\":[%s],\"inits\":[%s],\"inits_match\":%b,\"segments\":[%s],\"segments_match\":%b,\"hooks\":[%s],\"link_order\":[%s],\"vm_hwm_kb\":%d,\"chunk_list\":[%s]}\n"
+    chunks (stream131_json_escape carrier)
+    src_bytes insts c_bytes header_bytes
+    union_defs union_bytes deduped_pieces
+    (stream131_json_list conflicts)
+    (stream131_json_list inits) inits_match
+    (stream131_json_list segments) segments_match
+    (stream131_json_list hooks)
+    (stream131_json_list link_order) vm_hwm_kb
+    (String.concat "," chunk_list)
 
 (* Staged body of [emit_c_stream131_dir] below:
    assumes the entry contract validation passed and
@@ -68659,11 +68808,12 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
          total_src := !total_src + src_bytes;
          total_insts := !total_insts + insts;
          chunk_json :=
-           Printf.sprintf
-             "{\"chunk\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_files\":%d,\"c_bytes\":%d,\"local_bytes\":%d,\"union_new_defs\":%d}"
-             name src_bytes insts
-             (1 + List.length shard_c_files) !chunk_c_bytes
-             (String.length local_text) !union_new
+           stream131_manifest_chunk_text ~chunk:name
+             ~src_bytes ~insts
+             ~c_files:(1 + List.length shard_c_files)
+             ~c_bytes:!chunk_c_bytes
+             ~local_bytes:(String.length local_text)
+             ~union_new_defs:!union_new
            :: !chunk_json;
          Gc.full_major ())
       names stems;
@@ -68730,22 +68880,23 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
     output_string oc link_text;
     close_out oc;
     let manifest =
-      Printf.sprintf
-        "{\"segment\":131,\"relay\":103535,\"chunks\":%d,\"carrier\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_bytes\":%d,\"header_bytes\":%d,\"union_defs\":%d,\"union_bytes\":%d,\"deduped_pieces\":%d,\"conflicts\":[%s],\"inits\":[%s],\"inits_match\":%b,\"segments\":[%s],\"segments_match\":%b,\"hooks\":[%s],\"link_order\":[%s],\"vm_hwm_kb\":%d,\"chunk_list\":[%s]}\n"
-        (List.length names) carrier !total_src !total_insts
-        !total_c (String.length header_text)
-        (List.length union_pieces) union_bytes !deduped
-        (stream131_json_list (List.rev !conflicts))
-        (stream131_json_list inits) inits_match
-        (stream131_json_list segments) segments_match
-        (stream131_json_list dispatcher_hooks)
-        (stream131_json_list link_order)
-        (stream130_vm_hwm_kb ())
-        (String.concat "," (List.rev !chunk_json))
+      stream131_manifest_text
+        ~chunks:(List.length names) ~carrier
+        ~src_bytes:!total_src ~insts:!total_insts
+        ~c_bytes:!total_c
+        ~header_bytes:(String.length header_text)
+        ~union_defs:(List.length union_pieces)
+        ~union_bytes ~deduped_pieces:!deduped
+        ~conflicts:(List.rev !conflicts) ~inits
+        ~inits_match ~segments ~segments_match
+        ~hooks:dispatcher_hooks ~link_order
+        ~vm_hwm_kb:(stream130_vm_hwm_kb ())
+        ~chunk_list:(List.rev !chunk_json)
     in
     let oc =
       open_out_bin
-        (Filename.concat out_dir "stream131_manifest.json")
+        (Filename.concat out_dir
+           stream131_manifest_name)
     in
     output_string oc manifest;
     close_out oc;
@@ -68792,10 +68943,11 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    ([stream131_hook_name_of_stem]) and the
    dispatcher shape is the segment137 contract
    ([stream131_dispatcher_hooks] /
-   [stream131_dispatcher_text]); manifest fields,
-   link order and inits/segments matching are
-   later interface items; their current shapes
-   are unchanged.
+   [stream131_dispatcher_text]) and the manifest
+   field set (segment138:
+   [stream131_manifest_text]); link order and
+   inits/segments matching are later interface
+   items; their current shapes are unchanged.
 
    Illegal shapes are rejected loudly with
    [Emit_error] before anything is created, in
