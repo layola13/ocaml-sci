@@ -67748,10 +67748,11 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
    ruled since: env name (segment132), this entry
    point (segment133), common header name
    (segment134), carrier rule (segment135:
-   [stream131_carrier_of_stems]).  Still pending:
-   hook naming, dispatcher shape, manifest fields,
-   link-order file, matching rules, single-chunk
-   fallback.  Default bytes
+   [stream131_carrier_of_stems]), hook naming
+   (segment136: [stream131_hook_name_of_stem]).
+   Still pending: dispatcher shape, manifest
+   fields, link-order file, matching rules,
+   single-chunk fallback.  Default bytes
    unchanged (stream130_active linkage semantics are
    the segment130 ones). *)
 
@@ -68083,6 +68084,52 @@ let stream131_sanitize_stem stem =
        else '_')
     stem
 
+(* Segment136 (relay 104478): hook naming
+   contract, single source of truth.  In a
+   multi-chunk stream131 emission each chunk that
+   emits a registry surface renames its
+   [sa_reg_init] definition to the external hook
+   [stream131_hook_name_of_stem stem] =
+   [stream131_hook_prefix] ^
+   [stream131_sanitize_stem stem], where [stem]
+   is the chunk file name minus [.sa] (non-empty
+   by the segment133 entry contract).
+   Sanitisation is byte-wise: [[A-Za-z0-9_]]
+   verbatim (case preserved, so [Main] and [main]
+   are distinct hooks), every other byte becomes
+   [_] (a multi-byte UTF-8 stem folds byte by
+   byte).  The prefix keeps the hook a valid C
+   identifier for digit-leading and C-keyword
+   stems, and no hook can spell the dispatcher
+   name [sa_reg_init] itself.  The same name is
+   the definition in the chunk's own [.c] file,
+   the forward declaration and the call in the
+   carrier dispatcher, and the manifest ["hooks"]
+   entry (dispatcher call order); each hook is
+   defined, declared and called at most once.  A
+   chunk with no registry surface emits no hook
+   and is never called.  Sanitisation is
+   many-to-one ([a-b], [a.b] and [a_b] all fold
+   to [sa_reg_init__a_b]): twins where only one
+   chunk emits a hook are legal, but two chunks
+   emitting the same hook are rejected loudly
+   with [Emit_error] naming the hook and both
+   stems, before anything is committed
+   (segment133 staging).  [inits] may name a
+   chunk by stem or by exact hook name; the
+   sanitised stem alone ([a_b] for stem [a-b])
+   matches neither and the list falls back
+   unmatched (matching rules are a later
+   interface item).  A single chunk delegates to
+   segment130 and renames nothing (the fallback
+   shape is a later interface item).  Streaming
+   stays shadow behind the segment132 env gate;
+   the default path never enters here. *)
+let stream131_hook_prefix = "sa_reg_init__"
+
+let stream131_hook_name_of_stem stem =
+  stream131_hook_prefix ^ stream131_sanitize_stem stem
+
 (* manifest.json string-array field, verbatim order *)
 let stream131_manifest_list dir field =
   let manifest = Filename.concat dir "manifest.json" in
@@ -68392,15 +68439,20 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
                   local_pieces := piece :: !local_pieces
               | `Hook ->
                   let hook =
-                    "sa_reg_init__"
-                    ^ stream131_sanitize_stem stem
+                    stream131_hook_name_of_stem stem
                   in
-                  if List.mem hook !hooks then
-                    emit_error
-                      (Printf.sprintf
-                         "stream131: hook name collision %s"
-                         hook);
-                  hooks := hook :: !hooks;
+                  (match
+                     List.find_opt
+                       (fun (h, _) -> h = hook)
+                       !hooks
+                   with
+                   | Some (_, other) ->
+                       emit_error
+                         (Printf.sprintf
+                            "stream131: hook name collision %s (chunks '%s' and '%s')"
+                            hook other stem)
+                   | None -> ());
+                  hooks := (hook, stem) :: !hooks;
                   let text =
                     let t = piece.s131_text in
                     match
@@ -68501,21 +68553,19 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
     let union_pieces = List.rev !union_pieces in
     (* dispatcher order: inits when they name stems or
        hooks, else segment/chunk order *)
-    let hook_of_stem stem =
-      "sa_reg_init__" ^ stream131_sanitize_stem stem
-    in
+    let hook_names = List.map fst !hooks in
     let hooks_in_order =
       List.filter_map
         (fun stem ->
-           let h = hook_of_stem stem in
-           if List.mem h !hooks then Some h else None)
+           let h = stream131_hook_name_of_stem stem in
+           if List.mem h hook_names then Some h else None)
         segment_order
     in
     let inits_match =
       inits <> []
       && List.for_all
            (fun s ->
-              List.mem s stems || List.mem s !hooks)
+              List.mem s stems || List.mem s hook_names)
            inits
     in
     let dispatcher_hooks =
@@ -68525,10 +68575,10 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
              List.filter_map
                (fun s ->
                   let h =
-                    if List.mem s !hooks then s
-                    else hook_of_stem s
+                    if List.mem s hook_names then s
+                    else stream131_hook_name_of_stem s
                   in
-                  if List.mem h !hooks then Some h
+                  if List.mem h hook_names then Some h
                   else None)
                inits
            in
@@ -68661,11 +68711,12 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    [stream130_manifest.json].  The return value
    is the manifest JSON text, identical to the
    manifest file written.  The carrier rule is the
-   segment135 contract ([stream131_carrier_of_stems]);
-   hook naming, dispatcher, manifest fields, link
-   order and inits/segments matching are later
-   interface items; their current shapes are
-   unchanged.
+   segment135 contract ([stream131_carrier_of_stems])
+   and the hook naming is the segment136 contract
+   ([stream131_hook_name_of_stem]); dispatcher,
+   manifest fields, link order and inits/segments
+   matching are later interface items; their
+   current shapes are unchanged.
 
    Illegal shapes are rejected loudly with
    [Emit_error] before anything is created, in

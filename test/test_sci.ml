@@ -234880,6 +234880,219 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              "carrier chunk")
      && Emit_c.stream_env_mode_of ~stream130:None
           ~stream131:None = Emit_c.Stream_off);
+  (* stream136 (104478): hook naming contract.
+     Hook = sa_reg_init__ ^ byte-wise sanitised
+     stem (case preserved), one name for the
+     definition in the chunk file, the carrier
+     declaration + call and the manifest hooks
+     entry, each at most once; sanitisation twins
+     emitting the same hook are loud naming both
+     stems, a twin with no registry surface is
+     legal; inits name stems or exact hooks, the
+     sanitised stem alone matches neither; single
+     chunk / default rename nothing. *)
+  let stream136_const name msg =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@const "
+    ^ name ^ "_MSG = utf8:\"" ^ msg
+    ^ "\\n\"\n@export " ^ String.lowercase_ascii name
+    ^ "_go(x: i64) -> i64:\nL_ENTRY:\n    call @sa_print_bytes(&"
+    ^ name ^ "_MSG, "
+    ^ string_of_int (String.length msg + 1)
+    ^ ")\n    return x\n"
+  in
+  check "stream136 hook_name_contract"
+    (let (manifest, out) =
+       stream135_case "hook_legal"
+         [ ("runtime.sa", stream135_rt_const);
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     let main_c = stream135_rd out "main.c" in
+     Emit_c.stream131_hook_prefix = "sa_reg_init__"
+     && Emit_c.stream131_hook_name_of_stem "main"
+        = "sa_reg_init__main"
+     && Emit_c.stream131_hook_name_of_stem "a-b"
+        = "sa_reg_init__a_b"
+     && Emit_c.stream131_hook_name_of_stem "a.b"
+        = "sa_reg_init__a_b"
+     && Emit_c.stream131_hook_name_of_stem "a+b c"
+        = "sa_reg_init__a_b_c"
+     && Emit_c.stream131_hook_name_of_stem "9lives"
+        = "sa_reg_init__9lives"
+     && Emit_c.stream131_hook_name_of_stem "int"
+        = "sa_reg_init__int"
+     && Emit_c.stream131_hook_name_of_stem "-"
+        = "sa_reg_init___"
+     && Emit_c.stream131_hook_name_of_stem "sa_reg_init"
+        = "sa_reg_init__sa_reg_init"
+     && Emit_c.stream131_hook_name_of_stem "caf\195\169"
+        = "sa_reg_init__caf__"
+     && Util.contains manifest
+          "\"hooks\":[\"sa_reg_init__runtime\",\"sa_reg_init__main\"]"
+     && stream134_count runtime_c
+          "void sa_reg_init__runtime(void) {\n" = 1
+     && stream134_count main_c
+          "void sa_reg_init__main(void) {\n" = 1
+     && stream134_count runtime_c
+          "void sa_reg_init__runtime(void);\n" = 1
+     && stream134_count runtime_c
+          "void sa_reg_init__main(void);\n" = 1
+     && stream134_count runtime_c
+          "  sa_reg_init__runtime();\n" = 1
+     && stream134_count runtime_c
+          "  sa_reg_init__main();\n" = 1
+     && stream134_count main_c "sa_reg_init__runtime"
+        = 0);
+  check "stream136 hook_collision_loud"
+    (let loud name files hook stem_a stem_b =
+       let out =
+         Filename.concat stream135_root (name ^ "_out")
+       in
+       let msg =
+         try
+           ignore (stream135_case name files None);
+           ""
+         with Emit_c.Emit_error msg -> msg
+       in
+       Util.contains msg "hook name collision"
+       && Util.contains msg hook
+       && Util.contains msg ("'" ^ stem_a ^ "'")
+       && Util.contains msg ("'" ^ stem_b ^ "'")
+       && not (Sys.file_exists out)
+     in
+     let (m1, o1) =
+       stream135_case "hook_twin_one"
+         [ ("a-b.sa", stream136_const "AB" "ab");
+           ("a_b.sa", "");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let (m2, o2) =
+       stream135_case "hook_twin_other"
+         [ ("a-b.sa", "");
+           ("a_b.sa", stream136_const "AC" "ac");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     loud "hook_coll_dash"
+       [ ("a-b.sa", stream136_const "AB" "ab");
+         ("a_b.sa", stream136_const "AC" "ac");
+         ("main.sa", stream135_main_const) ]
+       "sa_reg_init__a_b" "a-b" "a_b"
+     && loud "hook_coll_dot"
+          [ ("a.b.sa", stream136_const "AB" "ab");
+            ("a-b.sa", stream136_const "AC" "ac");
+            ("main.sa", stream135_main_const) ]
+          "sa_reg_init__a_b" "a.b" "a-b"
+     && loud "hook_coll_dash_only"
+          [ ("-.sa", stream136_const "DO" "do");
+            ("_.sa", stream136_const "UO" "uo");
+            ("main.sa", stream135_main_const) ]
+          "sa_reg_init___" "-" "_"
+     && Util.contains m1
+          "\"hooks\":[\"sa_reg_init__a_b\",\"sa_reg_init__main\"]"
+     && stream134_count (stream135_rd o1 "a-b.c")
+          "void sa_reg_init__a_b(void) {\n" = 1
+     && stream134_count (stream135_rd o1 "a-b.c")
+          "  sa_reg_init__a_b();\n" = 1
+     && Util.contains m2
+          "\"hooks\":[\"sa_reg_init__a_b\",\"sa_reg_init__main\"]"
+     && stream134_count (stream135_rd o2 "a_b.c")
+          "void sa_reg_init__a_b(void) {\n" = 1
+     && stream134_count (stream135_rd o2 "a-b.c")
+          "  sa_reg_init__a_b();\n" = 1);
+  check "stream136 hook_case_and_shape"
+    (let (m1, o1) =
+       stream135_case "hook_case"
+         [ ("Main.sa", stream136_const "MA" "ma");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let (m2, o2) =
+       stream135_case "hook_keyword"
+         [ ("int.sa", stream136_const "IN" "in");
+           ("static.sa", stream136_const "ST" "st");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let (m3, o3) =
+       stream135_case "hook_double_underscore"
+         [ ("a__b.sa", stream136_const "AB" "ab");
+           ("a-b.sa", stream136_const "AC" "ac");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     Emit_c.stream131_hook_name_of_stem "Main"
+     <> Emit_c.stream131_hook_name_of_stem "main"
+     && Util.contains m1
+          "\"hooks\":[\"sa_reg_init__Main\",\"sa_reg_init__main\"]"
+     && stream134_count (stream135_rd o1 "Main.c")
+          "void sa_reg_init__Main(void) {\n" = 1
+     && stream134_count (stream135_rd o1 "main.c")
+          "void sa_reg_init__main(void) {\n" = 1
+     && Util.contains m2
+          "\"hooks\":[\"sa_reg_init__int\",\"sa_reg_init__main\",\"sa_reg_init__static\"]"
+     && stream134_count (stream135_rd o2 "int.c")
+          "void sa_reg_init__int(void) {\n" = 1
+     && Util.contains m3 "\"sa_reg_init__a__b\""
+     && Util.contains m3 "\"sa_reg_init__a_b\""
+     && stream134_count (stream135_rd o3 "a__b.c")
+          "void sa_reg_init__a__b(void) {\n" = 1);
+  check "stream136 hook_inits_names"
+    (let files =
+       [ ("a-b.sa", stream136_const "AB" "ab");
+         ("main.sa", stream135_main_const) ]
+     in
+     let (m1, _) =
+       stream135_case "hook_inits_stem" files
+         (Some "{\"inits\":[\"main\",\"a-b\"]}")
+     in
+     let (m2, _) =
+       stream135_case "hook_inits_hook" files
+         (Some
+            "{\"inits\":[\"sa_reg_init__main\",\"sa_reg_init__a_b\"]}")
+     in
+     let (m3, _) =
+       stream135_case "hook_inits_sanitised" files
+         (Some "{\"inits\":[\"main\",\"a_b\"]}")
+     in
+     let ordered m =
+       Util.contains m "\"inits_match\":true"
+       && Util.contains m
+            "\"hooks\":[\"sa_reg_init__main\",\"sa_reg_init__a_b\"]"
+     in
+     ordered m1 && ordered m2
+     && Util.contains m3 "\"inits_match\":false"
+     && Util.contains m3
+          "\"hooks\":[\"sa_reg_init__a_b\",\"sa_reg_init__main\"]");
+  check "stream136 hook_single_and_default"
+    (let (manifest, out) =
+       stream135_case "hook_single"
+         [ ("main.sa", stream135_main_const) ] None
+     in
+     let (m2, o2) =
+       stream135_case "hook_none"
+         [ ("aaa.sa", ""); ("bbb.sa", "") ] None
+     in
+     let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     Util.contains manifest "\"segment\":130"
+     && not
+          (Util.contains (stream135_rd out "main.c")
+             "sa_reg_init__")
+     && Util.contains m2 "\"hooks\":[]"
+     && stream134_count (stream135_rd o2 "aaa.c")
+          "void sa_reg_init(void) {\n" = 1
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m)
+             "sa_reg_init__")
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:None = Emit_c.Stream_off);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
