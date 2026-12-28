@@ -32045,8 +32045,10 @@ let s2_rename =
 
 let s2_renamed = ref false
 
-(* Fallthrough-next (js107 audit, A/B default off;
-   SA_JS_FALLNEXT=1 enables): [if(COND){_=N;break}
+(* Fallthrough-next (js107 audit, default on since
+   2026-12-28 per muse DM98039 three-negative rule
+   after harness 24/24 default/fallnext;
+   SA_JS_FALLNEXT=0 disables): [if(COND){_=N;break}
    REST case+N:] inside [case+(N-1):] rewrites to
    [if(!COND){REST}case+N:], 6,716 sites on the
    js106 connect 2,591,497 B.  Text sim (outer
@@ -32072,8 +32074,8 @@ let s2_renamed = ref false
    BEAR review. *)
 let fallnext =
   match Sys.getenv_opt "SA_JS_FALLNEXT" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
