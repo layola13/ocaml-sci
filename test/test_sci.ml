@@ -236140,6 +236140,325 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              "inits_match")
      && Emit_c.stream_env_mode_of ~stream130:None
           ~stream131:None = Emit_c.Stream_off);
+  (* stream141 (104752): single-chunk fallback
+     contract.  Exactly one top-level chunk
+     delegates to the segment130 shape
+     byte-for-byte: [<stem>.c] (+ TU shards)
+     and stream130_manifest.json, plain
+     [sa_reg_init] hook, no carrier / rename /
+     dispatcher / common header / link order /
+     131 manifest; the inits/segments lists and
+     the link-order stem check never run (no
+     ordering product to corrupt); manifest
+     chunk names are JSON-escaped; entry
+     validation and staging atomicity still
+     cover the fallback; default never enters. *)
+  check "stream141 single_fallback_shape"
+    (let (manifest, out) =
+       stream135_case "single_shape"
+         [ ("main.sa", stream135_main_const) ] None
+     in
+     let main_c = stream135_rd out "main.c" in
+     Emit_c.stream131_single_chunk [ "main.sa" ]
+     && not (Emit_c.stream131_single_chunk [])
+     && not
+          (Emit_c.stream131_single_chunk
+             [ "a.sa"; "b.sa" ])
+     && Emit_c.stream130_manifest_name
+        = "stream130_manifest.json"
+     && Emit_c.stream130_manifest_fields
+        = [ "segment"; "relay"; "chunks";
+            "src_bytes"; "insts"; "c_bytes";
+            "vm_hwm_kb"; "chunk_list" ]
+     && Emit_c.stream130_manifest_chunk_fields
+        = [ "chunk"; "src_bytes"; "insts";
+            "c_files"; "c_bytes" ]
+     && Emit_c.stream130_manifest_chunk_text
+          ~chunk:"a\"b.sa" ~src_bytes:10 ~insts:2
+          ~c_files:1 ~c_bytes:99
+        = "{\"chunk\":\"a\\\"b.sa\",\
+           \"src_bytes\":10,\"insts\":2,\
+           \"c_files\":1,\"c_bytes\":99}"
+     && Emit_c.stream130_manifest_text ~chunks:1
+          ~src_bytes:10 ~insts:2 ~c_bytes:99
+          ~vm_hwm_kb:7 ~chunk_list:[ "{}" ]
+        = "{\"segment\":130,\"relay\":103535,\
+           \"chunks\":1,\"src_bytes\":10,\
+           \"insts\":2,\"c_bytes\":99,\
+           \"vm_hwm_kb\":7,\"chunk_list\":[{}]}\n"
+     && stream134_ls out
+        = [ "main.c"; "stream130_manifest.json" ]
+     && manifest
+        = stream135_rd out "stream130_manifest.json"
+     && Util.contains manifest "\"segment\":130"
+     && Util.contains manifest "\"chunks\":1"
+     && Util.contains manifest
+          ("\"c_bytes\":"
+           ^ string_of_int (String.length main_c))
+     && Util.contains manifest "\"c_files\":1"
+     && stream134_count main_c
+          "void sa_reg_init(void) {\n" = 1
+     && not (Util.contains main_c "sa_reg_init__")
+     && not (Util.contains main_c "carrier chunk")
+     && not
+          (Util.contains main_c "chunk-local surface")
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
+  check "stream141 single_fallback_equivalence"
+    (let (manifest, out) =
+       stream135_case "single_equiv"
+         [ ("main.sa", stream135_main_const) ] None
+     in
+     let dir130 =
+       Filename.concat stream135_root "single_equiv130"
+     in
+     stream135_mkdir dir130;
+     stream130_write
+       (Filename.concat dir130 "main.sa")
+       stream135_main_const;
+     let out130 =
+       Filename.concat stream135_root
+         "single_equiv130_out"
+     in
+     stream135_rm out130;
+     let manifest130 =
+       Emit_c.emit_c_stream130_dir ~shrink:true
+         ~constpool:true ~dir:dir130 ~out_dir:out130
+     in
+     let m = shrink76_load stream135_main_const in
+     let foreign_src =
+       "@export rt_add(a: i64, b: i64) -> i64\n\
+        @main() -> i32:\nL_ENTRY:\n\
+        \    r = call @rt_add(1, 2)\n\
+        \    !r\n    return 0\n"
+     in
+     let (_, out_f) =
+       stream135_case "single_foreign"
+         [ ("main.sa", foreign_src) ] None
+     in
+     let foreign_c = stream135_rd out_f "main.c" in
+     let default_foreign =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true
+         (shrink76_load foreign_src)
+     in
+     stream135_rd out "main.c"
+     = stream135_rd out130 "main.c"
+     && Util.contains manifest "\"segment\":130"
+     && Util.contains manifest130 "\"segment\":130"
+     && stream135_rd out "main.c"
+        = Emit_c.emit_c_opt ~shrink:true
+            ~constpool:true m
+     && Emit_c.emit_c_files_opt ~shrink:true
+          ~constpool:true ~out_name:"main.c" m
+        = [ ( "main.c",
+              Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m ) ]
+     && Util.contains foreign_c
+          "uint64_t sa_rt_add(uint64_t a, \
+           uint64_t b);"
+     && not
+          (Util.contains foreign_c
+             "unimplemented extern rt_add")
+     && Util.contains default_foreign
+          "unimplemented extern rt_add");
+  check "stream141 single_fallback_manifest_escape"
+    (let esc name stem shown =
+       let (manifest, out) =
+         stream135_case name
+           [ (stem ^ ".sa", stream135_main_const) ]
+           None
+       in
+       Util.contains manifest
+         ("\"chunk\":\"" ^ shown ^ ".sa\"")
+       && stream134_ls out
+          = List.sort compare
+              [ stem ^ ".c";
+                "stream130_manifest.json" ]
+     in
+     let big =
+       let buf = Buffer.create 8192 in
+       for i = 0 to 299 do
+         Buffer.add_string buf
+           (Printf.sprintf
+              "@worker%d(x: i64) -> i64:\nL_ENTRY:\n\
+              \    r = add x, %d\n    return r\n"
+              i i)
+       done;
+       Buffer.contents buf
+     in
+     let (manifest, out) =
+       stream135_case "single_big_quote"
+         [ ("a\"b.sa", big) ] None
+     in
+     let tu =
+       stream135_rd out "a\"b_tu_manifest.json"
+     in
+     esc "single_esc_quote" "a\"b" "a\\\"b"
+     && esc "single_esc_backslash" "a\\b" "a\\\\b"
+     && esc "single_esc_tab" "a\tb" "a\\tb"
+     && esc "single_esc_newline" "a\nb" "a\\nb"
+     && Util.contains manifest
+          "\"chunk\":\"a\\\"b.sa\""
+     && Util.contains tu
+          "\"runtime\":\"a\\\"b.c\""
+     && Util.contains tu
+          "\"file\":\"a\\\"b_tu_0000.c\""
+     && Util.contains tu
+          "\"header\":\"a\\\"b_tu_h0000.h\""
+     && Util.contains tu
+          "\"compile_files\":[\"a\\\"b.c\"");
+  check "stream141 single_fallback_ignored_lists"
+    (let (m1, o1) =
+       stream135_case "single_malformed_lists"
+         [ ("main.sa", stream135_main_const) ]
+         (Some
+            "{\"inits\":\"main\",\
+             \"segments\":123}")
+     in
+     let (m2, o2) =
+       stream135_case "single_newline_stem"
+         [ ("a\nb.sa", stream135_main_const) ]
+         None
+     in
+     let (m3, o3) =
+       stream135_case "single_runtime_stem"
+         [ ("runtime.sa", stream135_rt_const) ]
+         (Some "{\"inits\":[\"nope\"]}")
+     in
+     let (m4, o4) =
+       stream135_case "single_empty_chunk"
+         [ ("zzz.sa", "") ] None
+     in
+     let dir =
+       Filename.concat stream135_root "single_subdir"
+     in
+     stream135_mkdir dir;
+     stream130_write
+       (Filename.concat dir "main.sa")
+       stream135_main_const;
+     Unix.mkdir (Filename.concat dir "sub.sa") 0o755;
+     Unix.mkdir
+       (Filename.concat dir "manifest.json") 0o755;
+     let out5 =
+       Filename.concat stream135_root
+         "single_subdir_out"
+     in
+     stream135_rm out5;
+     let m5 =
+       Emit_c.emit_c_stream131_dir ~shrink:true
+         ~constpool:true ~dir ~out_dir:out5
+     in
+     Util.contains m1 "\"segment\":130"
+     && stream134_ls o1
+        = [ "main.c"; "stream130_manifest.json" ]
+     && Util.contains m2
+          "\"chunk\":\"a\\nb.sa\""
+     && stream134_ls o2
+        = [ "a\nb.c"; "stream130_manifest.json" ]
+     && Util.contains m3 "\"chunks\":1"
+     && stream134_ls o3
+        = [ "runtime.c"; "stream130_manifest.json" ]
+     && not
+          (Util.contains
+             (stream135_rd o3 "runtime.c")
+             "carrier chunk")
+     && Util.contains m4 "\"insts\":0"
+     && stream134_ls o4
+        = [ "stream130_manifest.json"; "zzz.c" ]
+     && Util.contains m5 "\"segment\":130"
+     && stream134_ls out5
+        = [ "main.c"; "stream130_manifest.json" ]);
+  check "stream141 single_fallback_atomicity"
+    (let dir =
+       Filename.concat stream135_root "single_atom"
+     in
+     stream135_mkdir dir;
+     stream130_write (Filename.concat dir "main.sa")
+       stream135_main_const;
+     let out =
+       Filename.concat stream135_root "single_atom_out"
+     in
+     stream135_mkdir out;
+     Unix.mkdir (Filename.concat out "main.c") 0o755;
+     stream130_write
+       (Filename.concat out "stream130_manifest.json")
+       "OLDM\n";
+     stream130_write (Filename.concat out "stale.c")
+       "STALE\n";
+     let raised =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir ~out_dir:out);
+         false
+       with Emit_c.Emit_error msg ->
+         Util.contains msg "main.c"
+         && Util.contains msg "exists as a directory"
+     in
+     let dir2 =
+       Filename.concat stream135_root "single_bad"
+     in
+     stream135_mkdir dir2;
+     stream130_write (Filename.concat dir2 "main.sa")
+       "@main() -> i32:\nL_ENTRY:\n    bogus bogus\n";
+     let out2 =
+       Filename.concat stream135_root "single_bad_out"
+     in
+     stream135_mkdir out2;
+     stream130_write (Filename.concat out2 "main.c")
+       "OLDC\n";
+     stream130_write
+       (Filename.concat out2 "stream130_manifest.json")
+       "OLDM\n";
+     let raised2 =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir:dir2 ~out_dir:out2);
+         false
+       with _ -> true
+     in
+     let dir3 =
+       Filename.concat stream135_root "single_empty_stem"
+     in
+     stream135_mkdir dir3;
+     stream130_write (Filename.concat dir3 ".sa")
+       stream135_main_const;
+     let out3 =
+       Filename.concat stream135_root
+         "single_empty_stem_out"
+     in
+     stream135_rm out3;
+     let raised3 =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir:dir3 ~out_dir:out3);
+         false
+       with Emit_c.Emit_error msg ->
+         Util.contains msg "empty stem"
+     in
+     let m =
+       shrink76_load
+         "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     in
+     raised
+     && stream135_rd out "stream130_manifest.json"
+        = "OLDM\n"
+     && stream135_rd out "stale.c" = "STALE\n"
+     && raised2
+     && stream135_rd out2 "main.c" = "OLDC\n"
+     && stream135_rd out2 "stream130_manifest.json"
+        = "OLDM\n"
+     && raised3
+     && not (Sys.file_exists out3)
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m)
+             "stream130_manifest")
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:None = Emit_c.Stream_off);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

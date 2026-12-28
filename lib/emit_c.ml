@@ -67365,6 +67365,36 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
    registration: pooled text does not enter the
    partition source), so multi-TU equivalence is
    semantic, not byte. *)
+(* JSON string escaping for manifest values,
+   single source of truth (segment138 contract,
+   shared since segment141 with the segment130
+   manifest and the segment128 TU manifest
+   below): quote, backslash and control bytes
+   are escaped, every other byte verbatim
+   (UTF-8 stems stay readable).  Legal names
+   are byte-identical to the former unescaped
+   interpolation; only names that used to
+   corrupt the JSON (or parse back altered)
+   change. *)
+let stream_json_escape s =
+  let buf = Buffer.create (String.length s + 8) in
+  String.iter
+    (fun c ->
+       match c with
+       | '"' -> Buffer.add_string buf "\\\""
+       | '\\' -> Buffer.add_string buf "\\\\"
+       | '\b' -> Buffer.add_string buf "\\b"
+       | '\012' -> Buffer.add_string buf "\\f"
+       | '\n' -> Buffer.add_string buf "\\n"
+       | '\r' -> Buffer.add_string buf "\\r"
+       | '\t' -> Buffer.add_string buf "\\t"
+       | c when c < ' ' ->
+           Buffer.add_string buf
+             (Printf.sprintf "\\u%04x" (Char.code c))
+       | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
 let emit_c_files_opt ~shrink ~constpool ~out_name
     (m : module_) : (string * string) list =
   let p = emit_c_prepare ~shrink ~constpool m in
@@ -67411,7 +67441,11 @@ let emit_c_files_opt ~shrink ~constpool ~out_name
       in
       let json_list xs =
         String.concat ","
-          (List.map (fun s -> Printf.sprintf "\"%s\"" s) xs)
+          (List.map
+             (fun s ->
+                Printf.sprintf "\"%s\""
+                  (stream_json_escape s))
+             xs)
       in
       let shard_json =
         String.concat ","
@@ -67419,7 +67453,8 @@ let emit_c_files_opt ~shrink ~constpool ~out_name
              (fun i (names, header_file, header_text, body) ->
                 Printf.sprintf
                   "{\"file\":\"%s_%04d.c\",\"header\":\"%s\",\"header_bytes\":%d,\"funcs\":%d,\"bytes\":%d}"
-                  prefix i header_file
+                  (stream_json_escape prefix) i
+                  (stream_json_escape header_file)
                   (String.length header_text)
                   (List.length names) (String.length body))
              r.s127_shards)
@@ -67433,7 +67468,8 @@ let emit_c_files_opt ~shrink ~constpool ~out_name
       let manifest =
         Printf.sprintf
           "{\"segment\":128,\"relay\":103300,\"runtime\":\"%s\",\"user_funcs\":%d,\"dropped_funcs\":%d,\"external_funcs\":%d,\"static_funcs\":%d,\"funcs_cap\":%d,\"bytes_cap\":%d,\"runtime_bytes\":%d,\"header_bytes\":%d,\"shards\":[%s],\"compile_files\":[%s]}\n"
-          out_name r.s127_user_funcs r.s127_dropped_funcs
+          (stream_json_escape out_name)
+          r.s127_user_funcs r.s127_dropped_funcs
           (List.length r.s127_external_funcs)
           (List.length r.s127_static_funcs)
           funcs_cap 1048576
@@ -67523,13 +67559,18 @@ let stream_env_mode () : stream_env_mode =
    when a manifest is present, else filename order with
    runtime* first.  Returns the manifest JSON text
    (also written as stream130_manifest.json in
-   [out_dir]).  Interface surface pending ruling:
+   [out_dir]).  Interface surface ruled since:
    env gate SA_EMIT_C_STREAM130 (segment132
-   contract: [stream_env_mode] above), this entry
-   point, the manifest fields, chunk ordering, and
-   the per-chunk runtime/helper static surface
-   (repeated per chunk in shadow; a default cut must
-   rule runtime-chunk-only emission first). *)
+   contract: [stream_env_mode] above) and the
+   manifest field set (segment141 single-chunk
+   fallback contract: [stream130_manifest_text]
+   below, this shape is also the stream131
+   single-chunk fallback product).  Still
+   pending for a default cut: this entry point,
+   chunk ordering, and the per-chunk
+   runtime/helper static surface (repeated per
+   chunk in shadow; a default cut must rule
+   runtime-chunk-only emission first). *)
 let stream130_vm_hwm_kb () =
   try
     let ic = open_in "/proc/self/status" in
@@ -67640,6 +67681,55 @@ let stream130_foreign_of path =
        else None)
     (Util.split_on_char '\n' text)
 
+(* Segment141 (relay 104752): stream130 manifest
+   field set, single source of truth.  Exactly
+   one [stream130_manifest_name] at the
+   [out_dir] root; the return value of
+   [emit_c_stream130_dir] is the same text.
+   The field set is fixed --
+   [stream130_manifest_fields] in this order,
+   one-line JSON, no spaces, trailing newline,
+   no optional fields; each [chunk_list] entry
+   carries [stream130_manifest_chunk_fields].
+   [c_bytes] (top level and per chunk) counts
+   every [emit_c_files_opt] product byte of the
+   chunk, TU manifest included, and never this
+   manifest; [c_files] is that file count;
+   [vm_hwm_kb] is the one volatile field.  The
+   chunk name is JSON-escaped
+   ([stream_json_escape]), so quote / backslash
+   / control-character stems stay parseable and
+   value-true (before segment141 they corrupted
+   the manifest or parsed back altered).  This
+   is the stream131 single-chunk fallback
+   manifest shape (see [stream131_single_chunk]
+   below); a multi-chunk stream131 emission
+   writes the segment138 shape instead. *)
+let stream130_manifest_name =
+  "stream130_manifest.json"
+
+let stream130_manifest_fields =
+  [ "segment"; "relay"; "chunks"; "src_bytes";
+    "insts"; "c_bytes"; "vm_hwm_kb"; "chunk_list" ]
+
+let stream130_manifest_chunk_fields =
+  [ "chunk"; "src_bytes"; "insts"; "c_files";
+    "c_bytes" ]
+
+let stream130_manifest_chunk_text ~chunk ~src_bytes
+    ~insts ~c_files ~c_bytes =
+  Printf.sprintf
+    "{\"chunk\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_files\":%d,\"c_bytes\":%d}"
+    (stream_json_escape chunk) src_bytes insts
+    c_files c_bytes
+
+let stream130_manifest_text ~chunks ~src_bytes
+    ~insts ~c_bytes ~vm_hwm_kb ~chunk_list =
+  Printf.sprintf
+    "{\"segment\":130,\"relay\":103535,\"chunks\":%d,\"src_bytes\":%d,\"insts\":%d,\"c_bytes\":%d,\"vm_hwm_kb\":%d,\"chunk_list\":[%s]}\n"
+    chunks src_bytes insts c_bytes vm_hwm_kb
+    (String.concat "," chunk_list)
+
 let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
     : string =
   if not (Sys.file_exists dir && Sys.is_directory dir)
@@ -67696,22 +67786,25 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
        total_c := !total_c + !c_bytes;
        total_insts := !total_insts + insts;
        chunk_json :=
-         Printf.sprintf
-           "{\"chunk\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_files\":%d,\"c_bytes\":%d}"
-           name src_bytes insts (List.length files) !c_bytes
+         stream130_manifest_chunk_text ~chunk:name
+           ~src_bytes ~insts
+           ~c_files:(List.length files)
+           ~c_bytes:!c_bytes
          :: !chunk_json;
        Gc.full_major ())
     names;
   let manifest =
-    Printf.sprintf
-      "{\"segment\":130,\"relay\":103535,\"chunks\":%d,\"src_bytes\":%d,\"insts\":%d,\"c_bytes\":%d,\"vm_hwm_kb\":%d,\"chunk_list\":[%s]}\n"
-      (List.length names) !total_src !total_insts !total_c
-      (stream130_vm_hwm_kb ())
-      (String.concat "," (List.rev !chunk_json))
+    stream130_manifest_text
+      ~chunks:(List.length names)
+      ~src_bytes:!total_src ~insts:!total_insts
+      ~c_bytes:!total_c
+      ~vm_hwm_kb:(stream130_vm_hwm_kb ())
+      ~chunk_list:(List.rev !chunk_json)
   in
   let oc =
     open_out_bin
-      (Filename.concat out_dir "stream130_manifest.json")
+      (Filename.concat out_dir
+         stream130_manifest_name)
   in
   output_string oc manifest;
   close_out oc;
@@ -67759,8 +67852,11 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
    matching rules (segment140:
    [stream131_matching_lists] /
    [stream131_segment_order] /
-   [stream131_inits_match]).
-   Still pending: single-chunk fallback.  Default bytes
+   [stream131_inits_match]), single-chunk
+   fallback (segment141:
+   [stream131_single_chunk]).  The interface
+   list is empty; streaming still does not
+   switch to the default.  Default bytes
    unchanged (stream130_active linkage semantics are
    the segment130 ones). *)
 
@@ -68538,27 +68634,10 @@ let stream131_matching_lists dir =
   end
 
 (* JSON string escaping for manifest values
-   (segment138 contract below): quote, backslash
-   and control bytes are escaped, every other
-   byte verbatim (UTF-8 stems stay readable). *)
-let stream131_json_escape s =
-  let buf = Buffer.create (String.length s + 8) in
-  String.iter
-    (fun c ->
-       match c with
-       | '"' -> Buffer.add_string buf "\\\""
-       | '\\' -> Buffer.add_string buf "\\\\"
-       | '\b' -> Buffer.add_string buf "\\b"
-       | '\012' -> Buffer.add_string buf "\\f"
-       | '\n' -> Buffer.add_string buf "\\n"
-       | '\r' -> Buffer.add_string buf "\\r"
-       | '\t' -> Buffer.add_string buf "\\t"
-       | c when c < ' ' ->
-           Buffer.add_string buf
-             (Printf.sprintf "\\u%04x" (Char.code c))
-       | c -> Buffer.add_char buf c)
-    s;
-  Buffer.contents buf
+   (segment138 contract below): the shared
+   [stream_json_escape] above (segment141);
+   this name is kept as the segment138 API. *)
+let stream131_json_escape = stream_json_escape
 
 let stream131_json_list xs =
   String.concat ","
@@ -68812,9 +68891,10 @@ let stream131_init_hook_of_entry ~hook_names entry =
    [segment_order] itself is set by [segments]
    the same partial way (matched list first,
    unlisted stems in chunk order, else chunk
-   order: [stream131_segment_order]).  A single chunk delegates to
-   segment130 and has no dispatcher (the
-   fallback shape is a later interface item).
+   order: [stream131_segment_order]).  A single
+   chunk delegates to segment130 and has no
+   dispatcher (segment141 fallback contract:
+   [stream131_single_chunk]).
    Streaming stays shadow behind the segment132
    env gate; the default path never enters
    here. *)
@@ -69067,6 +69147,57 @@ let stream131_check_link_order_stems stems =
            stream131_link_order_name)
   | None -> ()
 
+(* Segment141 (relay 104752): single-chunk
+   fallback contract, single source of truth.
+   [stream131_single_chunk names] holds exactly
+   when the chunk directory carries one top-level
+   non-directory [.sa] chunk ([stream130_chunk_
+   names]; subdirectories, [.SA] and other files
+   are ignored, segment133).  The fallback is
+   the segment130 shape byte-for-byte: the
+   staged body delegates to
+   [emit_c_stream130_dir], producing [<stem>.c]
+   from [emit_c_files_opt] under the segment130
+   linkage semantics (foreign colon-less
+   [@export] declarations reference the defining
+   chunk externally with no weak stub, unlike
+   the default path) plus its TU shards /
+   [<stem>_tu_manifest.json] when the file set
+   partitions, and exactly one
+   [stream130_manifest_name] (segment141 field
+   set above) whose text is the return value.
+   There is no carrier, no hook rename (an
+   emitted registry hook keeps the plain
+   [sa_reg_init] name), no dispatcher, no common
+   header, no link-order file and no segment131
+   manifest; stems that would be special in the
+   multi-chunk shape ([runtime], the product
+   names, shard-shaped stems) are ordinary here
+   and collide with nothing.  The inits/segments
+   lists are never read and the link-order stem
+   check never runs on this path (segments139/
+   140): there is no ordering product a
+   malformed list or a newline/CR stem could
+   corrupt, so both fall back unchanged; the
+   manifest chunk name is still JSON-escaped.
+   [shrink]/[constpool] pass through, and the
+   [emit_c_files_opt] environment surface
+   ([SA_EMIT_C_SINGLE_TU], [SA_EMIT_C_TU_FUNCS])
+   applies here as on the default path, where
+   the multi-chunk staged body partitions at
+   the fixed cap.  Entry validation (segment133)
+   still runs first -- missing directory, zero
+   chunks and an empty stem are loud before
+   anything is created -- and the segment133
+   staging atomicity covers the fallback, so a
+   failure or a directory at a product name
+   leaves [out_dir] exactly as before.  Two or
+   more chunks take the multi-chunk shape;
+   streaming stays shadow behind the segment132
+   env gate and does not switch to the default. *)
+let stream131_single_chunk names =
+  List.length names = 1
+
 (* Staged body of [emit_c_stream131_dir] below:
    assumes the entry contract validation passed and
    [out_dir] is the staging directory. *)
@@ -69080,8 +69211,9 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
   if names = [] then
     emit_error
       (Printf.sprintf "stream131: no .sa chunks in '%s'" dir);
-  if List.length names = 1 then
-    (* single chunk: segment130 bytes exactly *)
+  if stream131_single_chunk names then
+    (* single chunk: segment130 bytes exactly
+       (segment141 fallback contract) *)
     emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
   else begin
     (try Unix.mkdir out_dir 0o755
@@ -69424,9 +69556,9 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    shards, [sa_stream131_common.h],
    [stream131_link_order.txt] and
    [stream131_manifest.json]; a single chunk
-   delegates to the segment130 path (its fallback
-   shape is a later interface item) producing
-   [<stem>.c] (+ shards) and
+   delegates to the segment130 path (segment141
+   fallback contract: [stream131_single_chunk])
+   producing [<stem>.c] (+ shards) and
    [stream130_manifest.json].  The return value
    is the manifest JSON text, identical to the
    manifest file written.  The carrier rule is the
@@ -69439,9 +69571,11 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    field set (segment138:
    [stream131_manifest_text]) and the link-order
    file (segment139:
-   [stream131_link_order_text]) and the
+   [stream131_link_order_text]), the
    inits/segments matching rules (segment140:
-   [stream131_matching_lists]).
+   [stream131_matching_lists]) and the
+   single-chunk fallback (segment141:
+   [stream131_single_chunk]).
 
    Illegal shapes are rejected loudly with
    [Emit_error] before anything is created, in
@@ -69535,14 +69669,14 @@ let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
             "stream131: chunk stem '%s' collides with a shard file of chunk '%s'"
             stem other)
    | None -> ());
-  if List.length names > 1 then
+  if not (stream131_single_chunk names) then
     stream131_check_link_order_stems stems;
   (* segment140: inits/segments extraction and
      field validation, multi-chunk only, before
      anything is created; a single chunk never
-     reads the lists (fallback item) *)
+     reads the lists (segment141 fallback) *)
   let (inits, segments) =
-    if List.length names > 1 then
+    if not (stream131_single_chunk names) then
       stream131_matching_lists dir
     else ([], [])
   in
