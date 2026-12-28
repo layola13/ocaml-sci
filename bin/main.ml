@@ -14,7 +14,11 @@
      subset; shrink drops unreachable static runtime chunks, on by default,
      --shrink=0 / --no-shrink / SA_EMIT_C_SHRINK=0 escapes to unshrunk;
      constant pool dedups repeated string literals, on by default,
-     --constpool=0 / --no-constpool / SA_EMIT_C_CONSTPOOL=0 escapes)
+     --constpool=0 / --no-constpool / SA_EMIT_C_CONSTPOOL=0 escapes;
+     multi-TU over 256 user functions/shard by default: out.c is the
+     runtime TU plus <stem>_tu_NNNN.c shards, <stem>_tu_hNNNN.h
+     headers and <stem>_tu_manifest.json beside it;
+     SA_EMIT_C_SINGLE_TU=1 escapes to the single file)
      sa layout --name N --fields a:u32,b:f64 [--format text|json] [--target 64]
      sa explain <trap-code-or-name>
      sa test <file.sa> [--list] [--filter sub]
@@ -35,7 +39,7 @@ let usage =
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
-  \  build-c <file.sa> [-o out.c] [--shrink[=0|1]] [--constpool[=0|1]]  C99 source (shrink+constpool on by default; =0 escapes)\n\
+  \  build-c <file.sa> [-o out.c] [--shrink[=0|1]] [--constpool[=0|1]]  C99 source (shrink+constpool on; multi-TU cap256/shard, SA_EMIT_C_SINGLE_TU=1 escapes)\n\
   \  test <file.sa> [--list] [--filter SUB]   run @test functions\n\
   \  layout --name N --fields a:u32,b:f64     struct layout as #def dict\n\
   \  explain <code-or-name>                    explain a trap code\n\
@@ -270,7 +274,23 @@ let do_build_c opts flags pos =
     opt_on "constpool" "no-constpool" "SA_EMIT_C_CONSTPOOL"
   in
   (try
-     write_file out (Emit_c.emit_c_opt ~shrink ~constpool m)
+     (* segment128 (103300): multi-TU default,
+        cap 256 functions/shard; one shard or
+        SA_EMIT_C_SINGLE_TU=1 writes the single
+        file exactly as before *)
+     let files =
+       Emit_c.emit_c_files_opt ~shrink ~constpool
+         ~out_name:(Filename.basename out) m
+     in
+     let dir = Filename.dirname out in
+     List.iter
+       (fun (name, content) ->
+          write_file (Filename.concat dir name) content)
+       files;
+     if List.length files > 1 then
+       Printf.eprintf
+         "build-c: multi-TU: %d files beside %s (see manifest)\n%!"
+         (List.length files) out
    with Emit_c.Emit_error msg ->
      Printf.eprintf "error: build-c: %s\n%!" msg;
      exit 1);
