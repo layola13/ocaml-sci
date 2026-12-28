@@ -232747,6 +232747,304 @@ SA_CORE_LINK uint64_t sa_thr_join(uint64_t sa_p0) {
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* blocklist125 (102960): thr trio semantics ruled
+     (mask bit signo-1 POSIX, create out null EINVAL
+     -22, stack 0 explicit 8MiB, interp names to
+     ruili) + shadow pre-analysis/streaming ahead
+     of the TU A/B/C ruling.  C helpers return
+     int64_t so -errno sign-extends into the slot;
+     the linux syscall wrapper returns -1 with
+     errno set, so the helper negates errno (the
+     segment124 text returned -1).  Interp runs the
+     same staged probes as the C side (mask bit
+     order/old round-trip/kill-stop bits cleared/
+     invalid how -22 old untouched/null old ok;
+     create out null -22 entry not run, entry null
+     -22, stack 0 create/join 42, TLS not polluted,
+     join null out ok).  Shadow: function-level
+     reference graph from the SA module reconciled
+     against the shrink verdict (synthetic main->a
+     + vtable worker + export, dead dropped by
+     both), segmented write md5-equal to the whole
+     string, report env-gated with zero output
+     change; the whole string stays resident, no
+     memory saving claimed. *)
+  check "blocklist125 trio_text_ruling"
+    (let text =
+       Emit_c.emit_c_full (shrink76_load blocklist124_src)
+     in
+     Util.contains text "stack_bytes = 8388608"
+     && Util.contains text
+          "int64_t sa_cx_sigprocmask"
+     && Util.contains text "int64_t sa_cx_thr_create"
+     && Util.contains text "int64_t sa_cx_thr_join"
+     && Util.contains text
+          "return -(int64_t)*__errno_location();"
+     && Util.contains text
+          "if (!entry || !outp) return -22;");
+  check "blocklist125 interp_mask_probe"
+    (fst (run_str {|@extern sa_sigprocmask(how: i32, set: u64, &old: ptr) -> i32
+@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32
+@extern sa_thr_join(handle: u64, &out: ptr) -> i32
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@const VT_WORKER = vtable { call = @worker }
+@worker(&blk: ptr) -> u64:
+L_ENTRY:
+    z = call @sa_thr_tls_set(7)
+    store blk+0, 99
+    v = load blk+16
+    r = add v, 35
+    return r
+@ffi_wrapper create_os(&blk: ptr, &slot: ptr, stack: u64) -> i32:
+L_E:
+    vt = &VT_WORKER
+    fn = load vt+0 as ptr
+    safe = assume_safe fn
+    c = call @sa_thr_create(*safe, blk, stack, &slot)
+    return c
+@main() -> i32:
+L_ENTRY:
+    cell = stack_alloc 8
+    store cell+0, 12345
+    r = call @sa_sigprocmask(2, 0, &cell)
+    bad = ne r, 0
+    br bad -> L_F1, L_1
+L_1:
+    r = call @sa_sigprocmask(0, 2, &cell)
+    old = load cell+0
+    bad = ne old, 0
+    br bad -> L_F2, L_2
+L_2:
+    r = call @sa_sigprocmask(0, 0, &cell)
+    old = load cell+0
+    bad = ne old, 2
+    br bad -> L_F3, L_3
+L_3:
+    r = call @sa_sigprocmask(1, 2, &cell)
+    old = load cell+0
+    bad = ne old, 2
+    br bad -> L_F4, L_4
+L_4:
+    r = call @sa_sigprocmask(0, 0, &cell)
+    old = load cell+0
+    bad = ne old, 0
+    br bad -> L_F5, L_5
+L_5:
+    all1 = sub 0, 1
+    r = call @sa_sigprocmask(0, all1, &cell)
+    r = call @sa_sigprocmask(0, 0, &cell)
+    old = load cell+0
+    adj = add old, 262400
+    bad = ne adj, all1
+    br bad -> L_F6, L_6
+L_6:
+    r = call @sa_sigprocmask(2, 0, &cell)
+    store cell+0, 12345
+    r = call @sa_sigprocmask(99, 2, &cell)
+    bad = ne r, 18446744073709551594
+    br bad -> L_F7, L_7
+L_7:
+    old = load cell+0
+    bad = ne old, 12345
+    br bad -> L_F8, L_8
+L_8:
+    nullp = 0
+    r = call @sa_sigprocmask(0, 2, &nullp)
+    bad = ne r, 0
+    br bad -> L_F9, L_9
+L_9:
+    r = call @sa_sigprocmask(2, 0, &cell)
+    return 0
+L_F1:
+    return 1
+L_F2:
+    return 2
+L_F3:
+    return 3
+L_F4:
+    return 4
+L_F5:
+    return 5
+L_F6:
+    return 6
+L_F7:
+    return 7
+L_F8:
+    return 8
+L_F9:
+    return 9
+|}) = 0);
+  check "blocklist125 interp_thr_probe"
+    (fst (run_str {|@extern sa_sigprocmask(how: i32, set: u64, &old: ptr) -> i32
+@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32
+@extern sa_thr_join(handle: u64, &out: ptr) -> i32
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@const VT_WORKER = vtable { call = @worker }
+@worker(&blk: ptr) -> u64:
+L_ENTRY:
+    z = call @sa_thr_tls_set(7)
+    store blk+0, 99
+    v = load blk+16
+    r = add v, 35
+    return r
+@ffi_wrapper create_os(&blk: ptr, &slot: ptr, stack: u64) -> i32:
+L_E:
+    vt = &VT_WORKER
+    fn = load vt+0 as ptr
+    safe = assume_safe fn
+    c = call @sa_thr_create(*safe, blk, stack, &slot)
+    return c
+@ffi_wrapper create_null(&blk: ptr, &slot: ptr) -> i32:
+L_E:
+    nullp = 0
+    c = call @sa_thr_create(*nullp, blk, 0, &slot)
+    return c
+@main() -> i32:
+L_ENTRY:
+    blk = stack_alloc 24
+    store blk+0, 0
+    store blk+8, 0
+    store blk+16, 7
+    slot = add blk, 8
+    nullp = 0
+    c = call @create_os(&blk, &nullp, 0)
+    bad = ne c, 18446744073709551594
+    br bad -> L_F1, L_1
+L_1:
+    ran = load blk+0
+    bad = ne ran, 0
+    br bad -> L_F2, L_2
+L_2:
+    c = call @create_null(&blk, &slot)
+    bad = ne c, 18446744073709551594
+    br bad -> L_F3, L_3
+L_3:
+    t = call @sa_thr_tls_set(3)
+    c = call @create_os(&blk, &slot, 0)
+    bad = ne c, 0
+    br bad -> L_F4, L_4
+L_4:
+    h = load blk+8
+    bad = eq h, 0
+    br bad -> L_F5, L_5
+L_5:
+    res = stack_alloc 8
+    store res+0, 0
+    j = call @sa_thr_join(h, &res)
+    bad = ne j, 0
+    br bad -> L_F6, L_6
+L_6:
+    code = load res+0
+    bad = ne code, 42
+    br bad -> L_F7, L_7
+L_7:
+    tls = call @sa_thr_tls_get()
+    bad = ne tls, 3
+    br bad -> L_F8, L_8
+L_8:
+    store blk+0, 0
+    c = call @create_os(&blk, &slot, 1048576)
+    h2 = load blk+8
+    j = call @sa_thr_join(h2, &nullp)
+    bad = ne j, 0
+    br bad -> L_F9, L_OK
+L_OK:
+    return 0
+L_F1:
+    return 1
+L_F2:
+    return 2
+L_F3:
+    return 3
+L_F4:
+    return 4
+L_F5:
+    return 5
+L_F6:
+    return 6
+L_F7:
+    return 7
+L_F8:
+    return 8
+L_F9:
+    return 9
+|}) = 0);
+  check "blocklist125 shadow_synthetic"
+    (let src =
+       "@const VT_W = vtable { call = @worker }\n"
+       ^ "@worker(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = add x, 1\n    return r\n"
+       ^ "@dead(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = add x, 2\n    return r\n"
+       ^ "@a(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    vt = &VT_W\n"
+       ^ "    fn = load vt+0 as ptr\n"
+       ^ "    r = call_indirect fn(x)\n"
+       ^ "    return r\n"
+       ^ "@export e() -> i32:\nL_ENTRY:\n"
+       ^ "    return 7\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n"
+       ^ "    r = call @a(41)\n    return 0\n"
+     in
+     let m = shrink76_load src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let r =
+       Emit_c.shadow125_preanalyze m
+         ~extra_roots:[ "sa_e" ] text blocks families
+         ~piece_groups ()
+     in
+     r.Emit_c.s125_defined = 5
+     && r.Emit_c.s125_roots = 2
+     && r.Emit_c.s125_pre_retained
+        = [ "sa_a"; "sa_e"; "sa_main"; "sa_worker" ]
+     && r.Emit_c.s125_shrink_retained
+        = r.Emit_c.s125_pre_retained
+     && r.Emit_c.s125_pre_only = []
+     && r.Emit_c.s125_shrink_only = []
+     && r.Emit_c.s125_const_pre = 1
+     && r.Emit_c.s125_const_shrink = 1);
+  check "blocklist125 stream_equiv"
+    (let text =
+       String.concat ""
+         (List.init 3000 (fun i ->
+              Printf.sprintf "line %d abcdefghij\n" i))
+     in
+     let (bytes, fc, fe, lc, le) =
+       Emit_c.shadow125_stream_equiv text
+     in
+     bytes = String.length text && fc >= 2 && fe
+     && lc >= 2 && le);
+  check "blocklist125 shadow_report_zero_output"
+    (let m = shrink76_load blocklist124_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist125_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_SHADOW125_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_SHADOW125_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"pre_only\":0"
+       && Util.contains line
+            "\"stream_fixed_md5_eq\":true"
+       && Util.contains line
+            "\"stream_line_md5_eq\":true"
+       && Util.contains line "\"whole_resident\":true"
+     in
+     with_report = without && reported);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
