@@ -1614,3 +1614,17 @@ byteLength 64.0625→1.0625MiB；程序 release 的块
 陈旧债不变；handle 型 buffer（read/dir/metadata）
 的 data 块靠程序 `sa_mem_free` 回收，handle free
 本身只删 JS 表项。
+
+arenaRestore 陈旧节点清理（2026-12-28，运行内存第五压）：
+`arenaRestore(ptr)` 回绕 bump 前沿前先调用导出的
+`sa_wasm_mem_arena_restore(ptr)`，过滤 14 个 size-class
+free-list 桶与 munmap 池：节点块不完全在 ptr 以下
+（块尾 > ptr，含跨界节点）一律摘除——回绕后 bump
+再分配会与陈旧块别名（探针红：checkpoint 上方
+alloc/free 后 restore，两次 memAlloc 返回同址）；
+完全在 ptr 以下的节点保留复用（探针覆盖原址复用）。
+munmap 节点同口径（块尾 > ptr 摘除）。helper-less
+纯模块无池，glue 只回绕 heap 指针即精确。调用方仍须
+保证无活引用指向回绕区（arena 语义不变）；restore 到
+任意 ptr（非 checkpoint 值）同规则过滤。残余：handle 型
+buffer data 块回收口径不变（见上）。

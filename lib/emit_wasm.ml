@@ -4283,6 +4283,61 @@ L_PUSH:
     return
 L_RET:
     return
+@sa_wasm_mem_arena_restore(ptr: u64) -> void:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    prev = add st, 64
+    node = load prev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null node -> L_BUCKETS, L_MCHK
+L_MCHK:
+    nlen = load node+8 as i64
+    nend = add node, nlen
+    mdrop = ult ptr, nend
+    br mdrop -> L_MDROP, L_MKEEP
+L_MKEEP:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_MLOOP
+L_MDROP:
+    mnxt = load node+0 as i64
+    store prev+0, mnxt as i64
+    node = add mnxt, 0
+    jmp L_MLOOP
+L_BUCKETS:
+    idx = add 0, 0
+    jmp L_BLOOP
+L_BLOOP:
+    over = sgt idx, 13
+    br over -> L_RET, L_BSLOT
+L_BSLOT:
+    off = mul idx, 8
+    slot0 = add st, 80
+    bprev = ptr_add slot0, off
+    bnode = load bprev+0 as i64
+    jmp L_NLOOP
+L_NLOOP:
+    br_null bnode -> L_NEXTB, L_NCHK
+L_NCHK:
+    cap = load bnode+8 as i64
+    bend = add bnode, cap
+    bdrop = ult ptr, bend
+    br bdrop -> L_NDROP, L_NKEEP
+L_NKEEP:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_NLOOP
+L_NDROP:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    bnode = add bnxt, 0
+    jmp L_NLOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BLOOP
+L_RET:
+    return
 @sa_wasm_mem_take(size: u64) -> ptr:
 L_ENTRY:
     tiny = ult size, 16
@@ -7263,7 +7318,8 @@ let prepare (stage : int) (m0 : module_) : prepared =
         if List.exists (fun sg -> sg.fname = name) defined
            && not (List.mem_assoc name acc)
         then acc @ [ (name, name) ] else acc)
-      exports [ "sa_wasm_mem_alloc"; "sa_wasm_mem_give" ] in
+      exports [ "sa_wasm_mem_alloc"; "sa_wasm_mem_give";
+                "sa_wasm_mem_arena_restore" ] in
   let p = { pmodule = m; pexports = exports } in
   if stage <= 0 then p
   else if stage = 1 then shrink_reachable p
@@ -17844,9 +17900,17 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     },
     // Minimal arena checkpoint: save/restore the bump heap
     // pointer.  Caller guarantees no live references into
-    // the rewound region (free-list nodes there are stale).
+    // the rewound region.  Restore first drops free-list /
+    // munmap-pool nodes not entirely below ptr (stale
+    // nodes would alias bump reallocation); nodes entirely
+    // below stay reusable.  Helper-less modules have no
+    // pool, so the plain rewind is exact there.
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
-    arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
+    arenaRestore(ptr) {
+      const f = instance.exports.sa_wasm_mem_arena_restore;
+      if (f) f(BigInt(ptr));
+      instance.exports.sa_heap_ptr.value = ptr;
+    },
     // Host block allocation from the module free list
     // (same pool as sa_mem_free / alloc-release / host
     // descriptor churn): 8-aligned, minimum 16 bytes,

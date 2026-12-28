@@ -8778,6 +8778,66 @@ L_ENTRY:
      ^ "const r=api.instance.exports.apply(c);"
      ^ "console.log((c===p&&r===42n)?42:0)")
     "42";
+  (* arenaRestore stale-node debt: a free-list node freed
+     above the checkpoint must not survive the rewind --
+     bump reallocation would alias the stale block.  A
+     node entirely below the restore point stays reusable. *)
+  check_glue "arena restore drops stale free node keeps below"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const x=api.memAlloc(64);api.memFree(x);"
+     ^ "const cp=api.arenaCheckpoint();"
+     ^ "const a=api.memAlloc(65536);api.memFree(a);"
+     ^ "api.arenaRestore(cp);"
+     ^ "const b=api.memAlloc(65536);"
+     ^ "const c=api.memAlloc(65536);"
+     ^ "const y=api.memAlloc(64);"
+     ^ "console.log((b!==c&&y===x)?42:0)")
+    "42";
+  check_glue "arena restore drops stale munmap node"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map1m() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 1048576, 3, 34, -1, 0)
+    return p
+@export unmap1m(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 1048576)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const cp=api.arenaCheckpoint();"
+     ^ "const p=api.instance.exports.map1m();"
+     ^ "api.instance.exports.unmap1m(p);"
+     ^ "api.arenaRestore(cp);"
+     ^ "const a=api.memAlloc(1048576);"
+     ^ "const q=api.instance.exports.map1m();"
+     ^ "console.log((q>=a+1048576n)?42:0)")
+    "42";
+  check_glue "arena restore drops straddling free node"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);api.memFree(a);"
+     ^ "api.arenaRestore(Number(a)+32768);"
+     ^ "const b=api.memAlloc(65536);"
+     ^ "const c=api.memAlloc(65536);"
+     ^ "console.log((c>=b+65536n)?42:0)")
+    "42";
   (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
      form -- depth 1 there targets a 0-operand construct,
      so instantiation itself CompileErrors in
