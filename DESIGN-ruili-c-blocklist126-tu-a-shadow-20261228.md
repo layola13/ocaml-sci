@@ -40,15 +40,23 @@ lib/emit_c.ml 新增 shadow126 分区 + env 门控
   函数数/字节上限，超限关闭当前分片（单个
   超限函数自成一 TU）。粒度读数以探针为准，
   默认值登记可调，不宣称最优。
-- 分区源 = 未 shrink 全文 full_text + blocks
-  的 Bk_user_func 精确 span（段79 注册）：
-  用户函数定义按序分片；其余全部（header/
-  prelude helper/core/weak/extern 原型/const/
-  const fill/registry init/main wrapper）进
-  runtime TU 一份。口径登记：死函数亦分片
-  （shrink 判定不前移，刀五未做），行为等价
-  对账对象是默认单 TU（shrink+constpool 开）
-  的 rc/输出，不是字节等价。
+- 分区源（实现期修订，32bc159）：默认路径
+  = block-list shrink 后文本 + shrink kept-
+  chunk map 把 blocks 的 Bk_user_func 精确
+  span（段79 注册，全文坐标）重映射进
+  shrink 文本；死用户函数随 shrink 判定
+  一并丢弃（manifest dropped_funcs 登记），
+  与默认单 TU 同口径。shrink 关/blocklist
+  逃生时分区源 = 未 shrink 全文（map=None），
+  死函数亦分片、可能带 shrink 本会丢弃的
+  引用，登记不冒充。用户函数定义按序分片；
+  其余全部（header/prelude helper/core/weak/
+  extern 原型/const/const fill/registry
+  init/main wrapper）进 runtime TU 一份。
+  行为等价对账对象是默认单 TU（shrink+
+  constpool 开）的 rc/输出，不是字节等价
+  （constpool 池化文本不进分区源，分区源
+  为 pre-constpool shrink 文本）。
 - helper 归属按已裁「helper 归 emit_c」选
   集中一份进 runtime TU（不选 weak 每 TU
   一份）：理由 static 状态全局（registry/
@@ -63,7 +71,12 @@ lib/emit_c.ml 新增 shadow126 分区 + env 门控
   `__attribute__((constructor)) static` 形
   一并去；SA_INLINE（always_inline）顶层
   去除（外部 inline 定义不保证出符号，
-  shadow 性能差登记）；SA_CORE_LINK/SA_WEAK
+  shadow 性能差登记）；#define 体内
+  static/inline/SA_INLINE 一并去（宏定义
+  helper 如 SA_CX_TK_WRAP* 定义 static
+  函数，32bc159；宏名本身保留，
+  SA_CORE_LINK 非 GNU static 回退同去）；
+  SA_CORE_LINK/SA_WEAK
   弱属性保留在定义上。用户函数 sa_ 前缀
   已全局唯一形，改外部后跨 TU 直呼。
   函数内 static 局部不动。
