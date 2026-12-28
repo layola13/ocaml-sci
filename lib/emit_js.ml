@@ -32111,8 +32111,10 @@ let helper_rename3 =
 
 let helper_rename3_flag = ref false
 
-(* Helper rename round 4 (js124 audit, A/B default
-   off; SA_JS_HELPER_RENAME4=1 enables): seven
+(* Helper rename round 4 (js124 audit, default on
+   since 2026-12-29 per muse DM98039 three-negative
+   rule after harness 24/24 hr4;
+   SA_JS_HELPER_RENAME4=0 disables): seven
    more body-defined const-helper names
    [$Y1/$e1/$e2/$e5/$A4/$e4/$e3] (6,107 sites on
    the js123 connect 2,474,957 B) rename to free
@@ -32132,8 +32134,8 @@ let helper_rename3_flag = ref false
    <30 sites unchanged).  Please BEAR review. *)
 let helper_rename4 =
   match Sys.getenv_opt "SA_JS_HELPER_RENAME4" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let helper_rename4_flag = ref false
 
