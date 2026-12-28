@@ -67557,6 +67557,32 @@ let stream130_chunk_names dir =
          else compare a b)
       sa
 
+(* foreign declarations: colon-less @export lines in
+   a chunk (contract segment order); scan the chunk
+   text once, cap already applied by parse_file on
+   the same bytes *)
+let stream130_foreign_of path =
+  let ic = open_in_bin path in
+  let text = Util.read_channel_capped ic path in
+  close_in ic;
+  List.filter_map
+    (fun line ->
+       let t = String.trim line in
+       if Util.starts_with t "@export "
+          && not (Util.ends_with t ":")
+       then
+         match Util.split_ws t with
+         | _ :: name :: _ ->
+             let name =
+               match String.index_opt name '(' with
+               | Some i -> String.sub name 0 i
+               | None -> name
+             in
+             if name = "" then None else Some name
+         | _ -> None
+       else None)
+    (Util.split_on_char '\n' text)
+
 let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
     : string =
   if not (Sys.file_exists dir && Sys.is_directory dir)
@@ -67585,32 +67611,7 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
        let stem =
          String.sub name 0 (String.length name - 3)
        in
-       (* foreign declarations: colon-less @export
-          lines in this chunk (contract segment order);
-          scan the chunk text once, cap already applied
-          by parse_file above on the same bytes *)
-       let foreign =
-         let ic = open_in_bin path in
-         let text = Util.read_channel_capped ic path in
-         close_in ic;
-         List.filter_map
-           (fun line ->
-              let t = String.trim line in
-              if Util.starts_with t "@export "
-                 && not (Util.ends_with t ":")
-              then
-                match Util.split_ws t with
-                | _ :: name :: _ ->
-                    let name =
-                      match String.index_opt name '(' with
-                      | Some i -> String.sub name 0 i
-                      | None -> name
-                    in
-                    if name = "" then None else Some name
-                | _ -> None
-              else None)
-           (Util.split_on_char '\n' text)
-       in
+       let foreign = stream130_foreign_of path in
        stream130_active := true;
        stream130_foreign := foreign;
        let files =
@@ -67658,3 +67659,696 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
   output_string oc manifest;
   close_out oc;
   manifest
+
+(* Segment131 (relay 103535): streaming runtime
+   unique emission + inits/segments link order,
+   shadow only, env gate SA_EMIT_C_STREAM131 in bin.
+   Segment130 emitted the full runtime/helper static
+   surface in every chunk TU (static singleton split:
+   registry/glock/shadow/TLS state per TU).  Here each
+   chunk is partitioned (segment127 machinery,
+   pre-constpool source as segment128): user functions
+   go to <stem>_tu shards unchanged, pp/type/decl
+   pieces union into one common header, generic
+   runtime definitions union by name into the carrier
+   chunk file (stem "runtime" if present, else the
+   first chunk; written last, the union is bounded by
+   the helper surface, not program size), and only
+   chunk-specific surface stays in each chunk file
+   (sa_const_* definitions, sa_const_fill family,
+   main wrapper, and sa_reg_init renamed to the
+   external hook sa_reg_init__<stem>).  The carrier
+   also carries a generated sa_reg_init dispatcher
+   calling every hook in link order.  inits/segments
+   manifest lists: segments matching chunk stems set
+   the link order (carrier first, then segment order,
+   chunk file before its shards), inits matching
+   stems/hooks set dispatcher order; unmatched lists
+   are registered verbatim and chunk order stands.
+   A single-chunk directory falls back to the
+   segment130 path byte-for-byte.  Interface surface
+   pending ruling: env name, this entry point, common
+   header name, carrier rule, hook naming, dispatcher
+   shape, manifest fields, link-order file, matching
+   rules, single-chunk fallback.  Default bytes
+   unchanged (stream130_active linkage semantics are
+   the segment130 ones). *)
+
+type stream131_piece = {
+  (* pp conditional stack, outermost first; each level
+     is its branch path ([if] or [if; elif] or
+     [if; else]) so a region can be reopened *)
+  s131_ctx : string list list;
+  s131_text : string;
+}
+
+(* Split [text] into top-level pieces tagged with
+   their pp conditional stack (outermost first).
+   Conditional directives are not pieces: emission
+   regenerates them from the stack, so a piece first
+   seen inside a conditional region can be appended
+   later under a reopened region.  Other pp lines
+   (include/define/undef) are pieces. *)
+let stream131_pieces (text : string) : stream131_piece list =
+  let stack = ref [] in
+  let acc = ref [] in
+  (* pp lines are separated first: shadow127_split_top
+     only recognises a directive at a piece start, and
+     a piece beginning with whitespace would swallow
+     following directives into a declaration piece *)
+  let pending = Buffer.create 4096 in
+  (* brace depth of pending text, string/comment aware:
+     a pp line inside a function body or initializer
+     must not split the piece *)
+  let pending_depth () =
+    let text = Buffer.contents pending in
+    let n = String.length text in
+    let depth = ref 0 in
+    let i = ref 0 in
+    while !i < n do
+      let c = text.[!i] in
+      if c = '"' || c = '\'' then begin
+        incr i;
+        while !i < n && text.[!i] <> c do
+          if text.[!i] = '\\' then incr i;
+          incr i
+        done;
+        incr i
+      end
+      else if c = '/' && !i + 1 < n && text.[!i + 1] = '*'
+      then begin
+        i := !i + 2;
+        while !i + 1 < n
+              && not (text.[!i] = '*' && text.[!i + 1] = '/')
+        do
+          incr i
+        done;
+        i := min n (!i + 2)
+      end
+      else if c = '/' && !i + 1 < n && text.[!i + 1] = '/'
+      then begin
+        while !i < n && text.[!i] <> '\n' do incr i done
+      end
+      else begin
+        if c = '{' then incr depth
+        else if c = '}' then decr depth;
+        incr i
+      end
+    done;
+    !depth
+  in
+  let flush () =
+    if Buffer.length pending > 0 then begin
+      List.iter
+        (fun piece ->
+           let t = shadow126_trim piece in
+           if t <> "" then
+             acc :=
+               { s131_ctx = !stack; s131_text = t } :: !acc)
+        (shadow127_split_top (Buffer.contents pending));
+      Buffer.clear pending
+    end
+  in
+  let rec go = function
+    | [] -> flush ()
+    | line :: rest ->
+        let t = shadow126_trim line in
+        if t <> "" && t.[0] = '#' && pending_depth () <= 0
+        then begin
+          (* join pp continuations *)
+          let rec join acc_lines = function
+            | next :: rest'
+              when String.ends_with ~suffix:"\\"
+                     (shadow126_trim
+                        (List.hd (List.rev acc_lines))) ->
+                join (acc_lines @ [ next ]) rest'
+            | rest' -> (acc_lines, rest')
+          in
+          let (pp_lines, rest') = join [ line ] rest in
+          flush ();
+          let directive =
+            shadow126_trim (String.concat "\n" pp_lines)
+          in
+          (match shadow126_words directive with
+           | ("if" | "ifdef" | "ifndef") :: _ ->
+               stack := !stack @ [ [ directive ] ]
+           | ("elif" | "else") :: _ ->
+               stack :=
+                 (match List.rev !stack with
+                  | top :: rest'' ->
+                      List.rev rest'' @ [ top @ [ directive ] ]
+                  | [] -> [ [ directive ] ])
+           | "endif" :: _ ->
+               stack :=
+                 (match List.rev !stack with
+                  | _ :: rest'' -> List.rev rest''
+                  | [] -> [])
+           | _ ->
+               acc :=
+                 { s131_ctx = !stack; s131_text = directive }
+                 :: !acc);
+          go rest'
+        end
+        else begin
+          Buffer.add_string pending line;
+          Buffer.add_char pending '\n';
+          go rest
+        end
+  in
+  go (String.split_on_char '\n' text);
+  List.rev !acc
+
+let stream131_ctx_key ctx =
+  String.concat "\x02"
+    (List.map (String.concat "\x01") ctx)
+
+(* Emit pieces into [buf], opening/closing pp
+   conditional regions so each piece lands under its
+   recorded stack.  Returns final stack (always []
+   after the closing pass). *)
+let stream131_emit_pieces buf (pieces : stream131_piece list) =
+  let cur = ref [] in
+  let transition target =
+    if !cur <> target then begin
+      List.iter
+        (fun _ -> Buffer.add_string buf "#endif\n")
+        !cur;
+      List.iter
+        (fun level ->
+           List.iter
+             (fun line ->
+                Buffer.add_string buf line;
+                Buffer.add_char buf '\n')
+             level)
+        target;
+      cur := target
+    end
+  in
+  List.iter
+    (fun p ->
+       transition p.s131_ctx;
+       Buffer.add_string buf p.s131_text;
+       Buffer.add_char buf '\n')
+    pieces;
+  transition []
+
+(* Classify a runtime piece: `Local name (chunk
+   surface), `Hook (sa_reg_init), `Union (name, is_macro)
+   generic definition, `Decl (header surface only). *)
+let stream131_classify (piece : stream131_piece) =
+  let clean =
+    shadow126_trim (shadow126_strip_comments piece.s131_text)
+  in
+  if clean = "" || clean.[0] = '#' then `Decl
+  else begin
+    let words = shadow126_words clean in
+    let starts kw =
+      match words with w :: _ -> w = kw | [] -> false
+    in
+    let brace = shadow126_find_top '{' clean in
+    let head =
+      if brace >= 0 then String.sub clean 0 brace else clean
+    in
+    let name = shadow127_head_name head in
+    let eq = shadow126_find_top '=' head in
+    let paren = shadow126_find_top '(' head in
+    let is_macro_inv =
+      brace < 0 && paren >= 0
+      && List.length
+           (shadow126_words (String.sub head 0 paren))
+         = 1
+      && not (starts "extern")
+    in
+    let is_def =
+      if starts "typedef" || starts "extern" then false
+      else if is_macro_inv then true
+      else if brace >= 0 then
+        (* function definition, or var/const with a
+           brace initializer; a bare type definition
+           (struct/union/enum + one name, no '=') is
+           declaration surface *)
+        if eq >= 0 then true
+        else if (starts "struct" || starts "union"
+                 || starts "enum")
+                && List.length words = 2
+        then false
+        else paren >= 0
+      else if paren >= 0 then false (* prototype *)
+      else if (starts "struct" || starts "union"
+               || starts "enum")
+              && List.length words = 2
+      then false (* forward declaration *)
+      else true (* variable definition, no initializer *)
+    in
+    if not is_def then `Decl
+    else
+      match name with
+      | Some "sa_reg_init" -> `Hook
+      | Some nm
+        when (Util.starts_with nm "sa_const_"
+              && not
+                   (List.mem nm
+                      [ "sa_const_add"; "sa_const_add_impl";
+                        "sa_const_cap"; "sa_const_ent";
+                        "sa_const_n"; "sa_const_size";
+                        "sa_const_tab" ]))
+             || nm = "sa_const_fill"
+             || nm = "sa_const_filled"
+             || nm = "sa_const_ctor"
+             || nm = "main" ->
+          `Local nm
+      | Some nm -> `Union (nm, is_macro_inv)
+      | None ->
+          if Util.contains clean "sa_const_ctor"
+          then `Local "sa_const_ctor"
+          else `Union ("", is_macro_inv)
+  end
+
+let stream131_sanitize_stem stem =
+  String.map
+    (fun c ->
+       if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9') || c = '_'
+       then c
+       else '_')
+    stem
+
+(* manifest.json string-array field, verbatim order *)
+let stream131_manifest_list dir field =
+  let manifest = Filename.concat dir "manifest.json" in
+  if not (Sys.file_exists manifest) then []
+  else begin
+    let ic = open_in_bin manifest in
+    let text = Util.read_channel_capped ic manifest in
+    close_in ic;
+    let needle = "\"" ^ field ^ "\"" in
+    let find_from i sub =
+      let n = String.length text and m = String.length sub in
+      let rec go j =
+        if j + m > n then -1
+        else if String.sub text j m = sub then j
+        else go (j + 1)
+      in
+      go i
+    in
+    let at = find_from 0 needle in
+    if at < 0 then []
+    else begin
+      let open_ = find_from at "[" in
+      if open_ < 0 then []
+      else begin
+        let acc = ref [] in
+        let i = ref (open_ + 1) in
+        let n = String.length text in
+        let stop = ref false in
+        while !i < n && not !stop do
+          match text.[!i] with
+          | ']' -> stop := true
+          | '"' ->
+              let j = ref (!i + 1) in
+              while !j < n && text.[!j] <> '"' do
+                if text.[!j] = '\\' then incr j;
+                incr j
+              done;
+              acc :=
+                String.sub text (!i + 1) (!j - !i - 1)
+                :: !acc;
+              i := !j + 1
+          | _ -> incr i
+        done;
+        List.rev !acc
+      end
+    end
+  end
+
+let stream131_json_list xs =
+  String.concat ","
+    (List.map (fun s -> Printf.sprintf "\"%s\"" s) xs)
+
+let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
+    : string =
+  if not (Sys.file_exists dir && Sys.is_directory dir)
+  then emit_error
+      (Printf.sprintf
+         "stream131: '%s' is not a chunk directory" dir);
+  let names = stream130_chunk_names dir in
+  if names = [] then
+    emit_error
+      (Printf.sprintf "stream131: no .sa chunks in '%s'" dir);
+  if List.length names = 1 then
+    (* single chunk: segment130 bytes exactly *)
+    emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
+  else begin
+    (try Unix.mkdir out_dir 0o755
+     with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+    let stems =
+      List.map
+        (fun name -> String.sub name 0 (String.length name - 3))
+        names
+    in
+    let carrier =
+      if List.mem "runtime" stems then "runtime"
+      else List.hd stems
+    in
+    let inits = stream131_manifest_list dir "inits" in
+    let segments = stream131_manifest_list dir "segments" in
+    let segments_match =
+      segments <> []
+      && List.for_all (fun s -> List.mem s stems) segments
+    in
+    let segment_order =
+      if segments_match then
+        segments
+        @ List.filter (fun s -> not (List.mem s segments)) stems
+      else stems
+    in
+    (* union state: bounded by the runtime surface *)
+    let header_seen = Hashtbl.create 1024 in
+    let header_pieces = ref [] in
+    let union_seen = Hashtbl.create 1024 in
+    let union_by_name = Hashtbl.create 1024 in
+    let union_pieces = ref [] in
+    let conflicts = ref [] in
+    let deduped = ref 0 in
+    let carrier_local = ref [] in
+    let hooks = ref [] in
+    let chunk_json = ref [] in
+    let chunk_files = Hashtbl.create 64 in
+    let total_src = ref 0 in
+    let total_insts = ref 0 in
+    let total_c = ref 0 in
+    let write_file fname content =
+      total_c := !total_c + String.length content;
+      let oc = open_out_bin (Filename.concat out_dir fname) in
+      output_string oc content;
+      close_out oc
+    in
+    List.iter2
+      (fun name stem ->
+         let path = Filename.concat dir name in
+         let src_bytes = (Unix.stat path).Unix.st_size in
+         let m = Flattener.parse_file path in
+         ignore (Referee.verify m);
+         let insts = Array.length m.insts in
+         let foreign = stream130_foreign_of path in
+         stream130_active := true;
+         stream130_foreign := foreign;
+         let r =
+           try
+             let p = emit_c_prepare ~shrink ~constpool m in
+             shadow127_partition_prefixed
+               ~prefix:(stem ^ "_tu") ~funcs_cap:256
+               ~bytes_cap:1048576 ~roots:p.ep_roots
+               ~source:p.ep_source ~blocks:p.ep_blocks
+               ~map:p.ep_map
+           with exn ->
+             stream130_active := false;
+             stream130_foreign := [];
+             raise exn
+         in
+         stream130_active := false;
+         stream130_foreign := [];
+         (* header union from the extracted declaration
+            surface of this chunk's runtime text *)
+         let (header_body, _decl_names) =
+           shadow126_extract_header r.s127_runtime
+         in
+         List.iter
+           (fun piece ->
+              (* chunk-local const extern declarations stay
+                 out of the common header: the defining
+                 chunk file carries the definition and its
+                 shard headers carry the declarations they
+                 reference (units probe: 81542 such decls,
+                 5.26MB of an 8.84MB header) *)
+              let clean =
+                shadow126_trim
+                  (shadow126_strip_comments piece.s131_text)
+              in
+              let is_const_extern =
+                Util.starts_with clean "extern"
+                &&
+                match shadow127_head_name clean with
+                | Some nm ->
+                    Util.starts_with nm "sa_const_"
+                    && not
+                         (List.mem nm
+                            [ "sa_const_add";
+                              "sa_const_add_impl";
+                              "sa_const_cap"; "sa_const_ent";
+                              "sa_const_n"; "sa_const_size";
+                              "sa_const_tab" ])
+                | None -> false
+              in
+              if not is_const_extern then begin
+                let key =
+                  stream131_ctx_key piece.s131_ctx
+                  ^ "\x01" ^ piece.s131_text
+                in
+                if Hashtbl.mem header_seen key then incr deduped
+                else begin
+                  Hashtbl.replace header_seen key ();
+                  header_pieces := piece :: !header_pieces
+                end
+              end)
+           (stream131_pieces header_body);
+         (* runtime definition union + chunk-local *)
+         let local_pieces = ref [] in
+         let union_new = ref 0 in
+         List.iter
+           (fun piece ->
+              match stream131_classify piece with
+              | `Decl -> ()
+              | `Local _ ->
+                  local_pieces := piece :: !local_pieces
+              | `Hook ->
+                  let hook =
+                    "sa_reg_init__"
+                    ^ stream131_sanitize_stem stem
+                  in
+                  if List.mem hook !hooks then
+                    emit_error
+                      (Printf.sprintf
+                         "stream131: hook name collision %s"
+                         hook);
+                  hooks := hook :: !hooks;
+                  let text =
+                    let t = piece.s131_text in
+                    match
+                      let n = String.length t in
+                      let rec find i =
+                        if i + 11 > n then -1
+                        else if String.sub t i 11 = "sa_reg_init"
+                        then i
+                        else find (i + 1)
+                      in
+                      find 0
+                    with
+                    | -1 -> t
+                    | i ->
+                        String.sub t 0 i ^ hook
+                        ^ String.sub t (i + 11)
+                            (String.length t - i - 11)
+                  in
+                  local_pieces :=
+                    { piece with s131_text = text }
+                    :: !local_pieces
+              | `Union (nm, is_macro) ->
+                  let ctx_key = stream131_ctx_key piece.s131_ctx in
+                  let key =
+                    ctx_key ^ "\x01" ^ piece.s131_text
+                  in
+                  if Hashtbl.mem union_seen key then
+                    incr deduped
+                  else begin
+                    let name_key = ctx_key ^ "\x01" ^ nm in
+                    if nm <> "" && not is_macro
+                       && Hashtbl.mem union_by_name name_key
+                    then begin
+                      (* same name+context, different text:
+                         keep the first definition, register *)
+                      if not (List.mem nm !conflicts) then
+                        conflicts := nm :: !conflicts;
+                      incr deduped
+                    end
+                    else begin
+                      Hashtbl.replace union_seen key ();
+                      if nm <> "" && not is_macro then
+                        Hashtbl.replace union_by_name name_key ();
+                      union_pieces := piece :: !union_pieces;
+                      incr union_new
+                    end
+                  end)
+           (stream131_pieces r.s127_runtime);
+         let local_pieces = List.rev !local_pieces in
+         (* shard files unchanged from segment127/128 *)
+         let shard_c_files = ref [] in
+         let chunk_c_bytes = ref 0 in
+         List.iteri
+           (fun i (_, header_file, header_text, body) ->
+              let c_file =
+                Printf.sprintf "%s_tu_%04d.c" stem i
+              in
+              write_file header_file header_text;
+              write_file c_file body;
+              chunk_c_bytes :=
+                !chunk_c_bytes + String.length header_text
+                + String.length body;
+              shard_c_files := c_file :: !shard_c_files)
+           r.s127_shards;
+         let shard_c_files = List.rev !shard_c_files in
+         Hashtbl.replace chunk_files stem
+           ((stem ^ ".c") :: shard_c_files);
+         let local_buf = Buffer.create 4096 in
+         stream131_emit_pieces local_buf local_pieces;
+         let local_text = Buffer.contents local_buf in
+         if stem = carrier then
+           carrier_local := local_pieces
+         else begin
+           let content =
+             "/* generated by ocaml-sci emit_c stream131\n"
+             ^ "   (relay 103535): chunk-local surface;\n"
+             ^ "   runtime definitions are unique in the\n"
+             ^ "   carrier chunk. */\n"
+             ^ "#include \"sa_stream131_common.h\"\n"
+             ^ local_text
+           in
+           write_file (stem ^ ".c") content;
+           chunk_c_bytes :=
+             !chunk_c_bytes + String.length content
+         end;
+         total_src := !total_src + src_bytes;
+         total_insts := !total_insts + insts;
+         chunk_json :=
+           Printf.sprintf
+             "{\"chunk\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_files\":%d,\"c_bytes\":%d,\"local_bytes\":%d,\"union_new_defs\":%d}"
+             name src_bytes insts
+             (1 + List.length shard_c_files) !chunk_c_bytes
+             (String.length local_text) !union_new
+           :: !chunk_json;
+         Gc.full_major ())
+      names stems;
+    let header_pieces = List.rev !header_pieces in
+    let union_pieces = List.rev !union_pieces in
+    (* dispatcher order: inits when they name stems or
+       hooks, else segment/chunk order *)
+    let hook_of_stem stem =
+      "sa_reg_init__" ^ stream131_sanitize_stem stem
+    in
+    let hooks_in_order =
+      List.filter_map
+        (fun stem ->
+           let h = hook_of_stem stem in
+           if List.mem h !hooks then Some h else None)
+        segment_order
+    in
+    let inits_match =
+      inits <> []
+      && List.for_all
+           (fun s ->
+              List.mem s stems || List.mem s !hooks)
+           inits
+    in
+    let dispatcher_hooks =
+      if inits_match then begin
+        let named =
+          List.filter_map
+            (fun s ->
+               let h =
+                 if List.mem s !hooks then s
+                 else hook_of_stem s
+               in
+               if List.mem h !hooks then Some h else None)
+            inits
+        in
+        named
+        @ List.filter
+            (fun h -> not (List.mem h named))
+            hooks_in_order
+      end
+      else hooks_in_order
+    in
+    (* common header *)
+    let header_buf = Buffer.create 65536 in
+    Buffer.add_string header_buf
+      ("/* generated by ocaml-sci emit_c stream131\n"
+       ^ "   (relay 103535): unique runtime declaration\n"
+       ^ "   surface, union over chunks. */\n"
+       ^ "#ifndef SA_STREAM131_COMMON_H\n"
+       ^ "#define SA_STREAM131_COMMON_H\n");
+    stream131_emit_pieces header_buf header_pieces;
+    Buffer.add_string header_buf
+      "#endif /* SA_STREAM131_COMMON_H */\n";
+    let header_text = Buffer.contents header_buf in
+    write_file "sa_stream131_common.h" header_text;
+    (* carrier chunk file: local + union + dispatcher *)
+    let carrier_buf = Buffer.create 65536 in
+    Buffer.add_string carrier_buf
+      ("/* generated by ocaml-sci emit_c stream131\n"
+       ^ "   (relay 103535): carrier chunk, the one\n"
+       ^ "   complete runtime static surface. */\n"
+       ^ "#include \"sa_stream131_common.h\"\n");
+    stream131_emit_pieces carrier_buf !carrier_local;
+    let union_start = Buffer.length carrier_buf in
+    stream131_emit_pieces carrier_buf union_pieces;
+    let union_bytes = Buffer.length carrier_buf - union_start in
+    List.iter
+      (fun h ->
+         Buffer.add_string carrier_buf
+           (Printf.sprintf "void %s(void);\n" h))
+      dispatcher_hooks;
+    Buffer.add_string carrier_buf
+      "void sa_reg_init(void) {\n";
+    List.iter
+      (fun h ->
+         Buffer.add_string carrier_buf
+           (Printf.sprintf "  %s();\n" h))
+      dispatcher_hooks;
+    Buffer.add_string carrier_buf "}\n";
+    let carrier_text = Buffer.contents carrier_buf in
+    write_file (carrier ^ ".c") carrier_text;
+    (* link order: carrier first, then segment order;
+       chunk file before its shards *)
+    let link_order =
+      let ordered_stems =
+        carrier
+        :: List.filter (fun s -> s <> carrier) segment_order
+      in
+      List.concat_map
+        (fun stem ->
+           match Hashtbl.find_opt chunk_files stem with
+           | Some files -> files
+           | None -> [])
+        ordered_stems
+    in
+    let link_text =
+      String.concat "\n" link_order ^ "\n"
+    in
+    let oc =
+      open_out_bin
+        (Filename.concat out_dir "stream131_link_order.txt")
+    in
+    output_string oc link_text;
+    close_out oc;
+    let manifest =
+      Printf.sprintf
+        "{\"segment\":131,\"relay\":103535,\"chunks\":%d,\"carrier\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_bytes\":%d,\"header_bytes\":%d,\"union_defs\":%d,\"union_bytes\":%d,\"deduped_pieces\":%d,\"conflicts\":[%s],\"inits\":[%s],\"inits_match\":%b,\"segments\":[%s],\"segments_match\":%b,\"hooks\":[%s],\"link_order\":[%s],\"vm_hwm_kb\":%d,\"chunk_list\":[%s]}\n"
+        (List.length names) carrier !total_src !total_insts
+        !total_c (String.length header_text)
+        (List.length union_pieces) union_bytes !deduped
+        (stream131_json_list (List.rev !conflicts))
+        (stream131_json_list inits) inits_match
+        (stream131_json_list segments) segments_match
+        (stream131_json_list dispatcher_hooks)
+        (stream131_json_list link_order)
+        (stream130_vm_hwm_kb ())
+        (String.concat "," (List.rev !chunk_json))
+    in
+    let oc =
+      open_out_bin
+        (Filename.concat out_dir "stream131_manifest.json")
+    in
+    output_string oc manifest;
+    close_out oc;
+    manifest
+  end

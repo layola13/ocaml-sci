@@ -253,12 +253,18 @@ let do_build_c opts flags pos =
   let path = file_arg pos "build-c" in
   (* segment130 (relay 103535): env-gated streaming
      shadow over a separate-units chunk directory;
-     default behaviour unchanged, cap not raised *)
-  if Sys.getenv_opt "SA_EMIT_C_STREAM130" = Some "1" then begin
+     default behaviour unchanged, cap not raised.
+     Segment131: SA_EMIT_C_STREAM131=1 selects the
+     runtime-unique-emission shadow instead. *)
+  let stream131 = Sys.getenv_opt "SA_EMIT_C_STREAM131" = Some "1" in
+  if stream131
+     || Sys.getenv_opt "SA_EMIT_C_STREAM130" = Some "1"
+  then begin
+    let label = if stream131 then "stream131" else "stream130" in
     let out =
       match opt_value opts "o" with
       | Some o -> o
-      | None -> path ^ ".stream130"
+      | None -> path ^ "." ^ label
     in
     let opt_on on_flag off_flag env =
       let rec last = function
@@ -275,13 +281,17 @@ let do_build_c opts flags pos =
     in
     (try
        let manifest =
-         Emit_c.emit_c_stream130_dir ~shrink ~constpool
-           ~dir:path ~out_dir:out
+         if stream131 then
+           Emit_c.emit_c_stream131_dir ~shrink ~constpool
+             ~dir:path ~out_dir:out
+         else
+           Emit_c.emit_c_stream130_dir ~shrink ~constpool
+             ~dir:path ~out_dir:out
        in
-       Printf.eprintf "build-c stream130: %s -> %s\n%!" path out;
+       Printf.eprintf "build-c %s: %s -> %s\n%!" label path out;
        print_string manifest
      with Emit_c.Emit_error msg ->
-       Printf.eprintf "error: build-c stream130: %s\n%!" msg;
+       Printf.eprintf "error: build-c %s: %s\n%!" label msg;
        exit 1);
     0
   end
