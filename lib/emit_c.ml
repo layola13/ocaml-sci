@@ -240,6 +240,12 @@ let core_externs =
     "sa_thr_mutex_unlock"; "sa_thr_cond_wait";
     "sa_thr_cond_broadcast"; "sa_fd_write"; "sa_last_errno";
     "sa_signal_pending";
+    (* segment124 (102728): komodo main-stack spawn
+       trio, formerly weak stubs (hello blocker);
+       semantics from hello.sa call sites, mask bit
+       order registered for ruling, see DESIGN
+       blocklist124 *)
+    "sa_sigprocmask"; "sa_thr_create"; "sa_thr_join";
     "sa_fmt_i64"; "sa_fmt_u64"; "sa_fmt_f64"; "sa_fmt_f64_shortest";
     "sa_fmt_bool"; "sa_fmt_bytes"; "sa_fmt_buffer_data";
     "sa_fmt_buffer_len"; "sa_fmt_buffer_free"; "sa_fmt_i64_into";
@@ -6760,6 +6766,36 @@ let thr_other_kf_decl : family_decl =
     fam_root_names = []; fam_unnamed_root = true;
     fam_refs = [];
     fam_unnamed_refs = [] }
+(* Segment124 (102728): thr spawn trio helpers
+   (sigprocmask / thr_create / thr_join, the komodo
+   hello weak-stub blockers).  A separate conditional
+   chunk beside the thr chunk, emitted only when one
+   of the three names is declared, so programs that
+   declare none (the whole corpus) keep byte-equal
+   output; the pp/prototype preamble piece is an
+   unnamed root, the five definitions are droppable
+   names with per-piece reference rows.  Internal
+   registration only: the emit_c interface and
+   build-c wiring are unchanged. *)
+let thr_spawn_decl : family_decl =
+  { fam_name = "thr_spawn";
+    fam_droppable_names = [ "sa_cx_sigprocmask";
+      "sa_cx_thr_trampoline";
+      "sa_cx_thr_create"; "sa_cx_thr_join" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_sigprocmask",
+         ["SA_UNUSED"; "sa_cx_sigprocmask"]);
+        ("sa_cx_thr_trampoline",
+         ["SA_UNUSED"; "sa_cx_thr_spawn_box";
+          "sa_cx_thr_trampoline"]);
+        ("sa_cx_thr_create",
+         ["SA_UNUSED"; "sa_cx_thr_spawn_box";
+          "sa_cx_thr_trampoline"; "sa_cx_thr_create"]);
+        ("sa_cx_thr_join", ["SA_UNUSED"; "sa_cx_thr_join"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_thr_spawn_box"] }
 (* Segment114 (101628): header comment family.
    The header chunk (the five header comments plus
    the optional declared-core signature comment,
@@ -8994,6 +9030,12 @@ let emit_c_full_blocks_pieces (m : module_)
      the segment116-122 batches stay cut
      during shadow *)
   let extern_core_ecdsa_x509_ed25519_time_cut = true in
+  (* segment124 (102728): thr spawn trio core-link
+     cut flag; shadow first, cut after the dual
+     comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-123
+     batches stay cut during shadow *)
+  let extern_core_thr_spawn_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13595,6 +13637,19 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_thr_cond_wait" ], false, extern_core_net_thr_cut)
       | "sa_thr_cond_broadcast" when n >= 1 ->
           Some ([ "sa_cx_thr_cond_broadcast" ], false, extern_core_net_thr_cut)
+      (* segment124 (102728): thr spawn trio arms *)
+      | "sa_sigprocmask" when n >= 3 ->
+          Some
+            ([ "sa_cx_sigprocmask" ], false,
+             extern_core_thr_spawn_cut)
+      | "sa_thr_create" when n >= 4 ->
+          Some
+            ([ "sa_cx_thr_create" ], false,
+             extern_core_thr_spawn_cut)
+      | "sa_thr_join" when n >= 2 ->
+          Some
+            ([ "sa_cx_thr_join" ], false,
+             extern_core_thr_spawn_cut)
       | "sa_net_ipv4_parse_ascii" when n >= 3 ->
           Some ([ "sa_cx_net_ipv4_parse" ], false, extern_core_net_thr_cut)
       | "sa_net_ipv6_parse_ascii" when n >= 3 ->
@@ -14147,6 +14202,14 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
   return r;
 }
 |} ];
+  let thr_spawn_present =
+    List.exists
+      (fun s ->
+         List.mem s.fname
+           [ "sa_sigprocmask"; "sa_thr_create";
+             "sa_thr_join" ])
+      externs
+  in
   let thr_present =
     List.exists
       (fun s ->
@@ -14422,6 +14485,174 @@ static int sa_cx_sig_installed SA_UNUSED;|};
 }
 |} ];
   end;
+  (* segment124 (102728): thr spawn trio helpers,
+     emitted only when one of the three names is
+     declared; see thr_spawn_decl.  Semantics from
+     the hello.sa call sites: how 0/1/2 is the POSIX
+     block/unblock/setmask selector, the mask is the
+     kernel sigset word (bit signo-1, registered for
+     ruling against the bit=signo pending-mask
+     convention), old is written only when non-null,
+     success is 0 and failure is -errno; create runs
+     entry(arg) on a fresh thread with the requested
+     stack size (below 16KiB the default stack), the
+     handle is the pthread_t word written to out;
+     join stores the entry return code to out.
+     Windows degrades to -38 (ENOSYS), registered.
+     pthread prototypes are self-declared over the
+     pointer-width pthread_t shape, the residual17
+     precedent; no -lpthread is added by build-c
+     (frozen wiring), glibc>=2.34 carries pthread in
+     libc, older libcs need the flag from the driver,
+     registered. *)
+  if thr_spawn_present then
+    emit_family_pieces thr_spawn_decl
+    [ {|/* thr spawn trio: signal mask + main-stack
+   thread create/join (segment124). */
+#if !defined(_WIN32)
+|};
+      {|int pthread_create(unsigned long *, const void *,
+                   void *(*)(void *), void *);|};
+      {|
+int pthread_join(unsigned long, void **);|};
+      {|
+int pthread_attr_init(void *);|};
+      {|
+int pthread_attr_destroy(void *);|};
+      {|
+int pthread_attr_setstacksize(void *, unsigned long);|};
+      {|
+#if defined(__linux__)
+|};
+      {|long syscall(long, ...);|};
+      {|
+#else
+|};
+      {|int sigemptyset(void *);|};
+      {|
+int sigaddset(void *, int);|};
+      {|
+int sigismember(const void *, int);|};
+      {|
+int pthread_sigmask(int, const void *, void *);|};
+      {|
+#endif
+|};
+      {|#endif
+|};
+      {|static SA_UNUSED int32_t sa_cx_sigprocmask(int64_t how,
+                                             uint64_t set,
+                                             void *oldp) {
+#if defined(_WIN32)
+  (void)how; (void)set; (void)oldp;
+  return -38;
+#elif defined(__linux__)
+  uint64_t oldv = 0;
+  long r;
+#if defined(__x86_64__)
+  r = syscall(14, (int)how, &set,
+              oldp ? (void *)&oldv : (void *)0,
+              (unsigned long)8);
+#elif defined(__aarch64__) || defined(__riscv)
+  r = syscall(135, (int)how, &set,
+              oldp ? (void *)&oldv : (void *)0,
+              (unsigned long)8);
+#else
+  r = -38;
+#endif
+  if (r != 0) return (int32_t)r;
+  if (oldp) *(uint64_t *)oldp = oldv;
+  return 0;
+#else
+  unsigned char setbuf[128];
+  unsigned char oldbuf[128];
+  int i;
+  int rc;
+  sigemptyset(setbuf);
+  sigemptyset(oldbuf);
+  for (i = 1; i <= 64; i++)
+    if (set & ((uint64_t)1 << (i - 1)))
+      sigaddset(setbuf, i);
+  rc = pthread_sigmask((int)how, setbuf,
+                       oldp ? (void *)oldbuf : (void *)0);
+  if (rc != 0) return (int32_t)-rc;
+  if (oldp) {
+    uint64_t v = 0;
+    for (i = 1; i <= 64; i++)
+      if (sigismember(oldbuf, i) == 1)
+        v |= (uint64_t)1 << (i - 1);
+    *(uint64_t *)oldp = v;
+  }
+  return 0;
+#endif
+}|};
+      {|
+struct sa_cx_thr_spawn_box {
+  uint64_t (*entry)(uint64_t);
+  uint64_t arg;
+};|};
+      {|
+static SA_UNUSED void *sa_cx_thr_trampoline(void *p) {
+  struct sa_cx_thr_spawn_box *box =
+    (struct sa_cx_thr_spawn_box *)p;
+  uint64_t (*entry)(uint64_t) = box->entry;
+  uint64_t arg = box->arg;
+  free(box);
+  return (void *)(uintptr_t)entry(arg);
+}|};
+      {|
+static SA_UNUSED int32_t sa_cx_thr_create(void *entry,
+                                            uint64_t arg,
+                                            uint64_t stack_bytes,
+                                            void *outp) {
+#if defined(_WIN32)
+  (void)entry; (void)arg; (void)stack_bytes; (void)outp;
+  return -38;
+#else
+  struct sa_cx_thr_spawn_box *box;
+  unsigned long tid = 0;
+  int rc;
+  if (!entry || !outp) return -22;
+  box = (struct sa_cx_thr_spawn_box *)malloc(sizeof *box);
+  if (!box) return -12;
+  box->entry = (uint64_t (*)(uint64_t))entry;
+  box->arg = arg;
+  if (stack_bytes >= 16384) {
+    union { void *p; unsigned char b[128]; } attr;
+    rc = pthread_attr_init(&attr);
+    if (rc == 0)
+      rc = pthread_attr_setstacksize(
+        &attr, (unsigned long)stack_bytes);
+    if (rc == 0)
+      rc = pthread_create(&tid, &attr,
+                          sa_cx_thr_trampoline, box);
+    pthread_attr_destroy(&attr);
+  } else {
+    rc = pthread_create(&tid, (void *)0,
+                        sa_cx_thr_trampoline, box);
+  }
+  if (rc != 0) {
+    free(box);
+    return (int32_t)-rc;
+  }
+  *(uint64_t *)outp = (uint64_t)tid;
+  return 0;
+#endif
+}|};
+      {|
+static SA_UNUSED int32_t sa_cx_thr_join(uint64_t handle,
+                                          void *outp) {
+#if defined(_WIN32)
+  (void)handle; (void)outp;
+  return -38;
+#else
+  void *ret = (void *)0;
+  int rc = pthread_join((unsigned long)handle, &ret);
+  if (rc != 0) return (int32_t)-rc;
+  if (outp) *(uint64_t *)outp = (uint64_t)(uintptr_t)ret;
+  return 0;
+#endif
+}|} ];
   let core2_present =
     List.exists (fun s -> List.mem s.fname core2_externs) externs
   in
@@ -53865,6 +54096,23 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       | "sa_last_errno" when n >= 0 -> Some ([], "sa_cx_last_errno()")
       | "sa_signal_pending" when n >= 0 ->
           Some ([], "sa_cx_signal_pending()")
+      (* segment124 (102728): thr spawn trio *)
+      | "sa_sigprocmask" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_sigprocmask(%s, %s, %s)"
+                (int_p 0) (u64_p 1) (ptr_p 2) )
+      | "sa_thr_create" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_thr_create(%s, %s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_thr_join" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_thr_join(%s, %s)"
+                (u64_p 0) (ptr_p 1) )
       | "sa_fmt_f64" when n >= 1 ->
           let prec = if n >= 2 then p 1 else "6" in
           Some
@@ -59954,6 +60202,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_fmt_f64_into_cap"; "sa_fmt_shortest"; "sa_mod_keys";
            "sa_mod_vals"; "sa_mod_n"; "sa_cx_modstate_get";
            "sa_cx_modstate_set" ]
+       else [])
+    @ (if thr_spawn_present then
+         [ "sa_cx_sigprocmask"; "sa_cx_thr_spawn_box";
+           "sa_cx_thr_trampoline"; "sa_cx_thr_create";
+           "sa_cx_thr_join" ]
        else [])
     @ (if thr_present then
          [ "sa_cx_thr_tls"; "sa_cx_thr_tls_get";
