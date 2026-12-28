@@ -1956,6 +1956,75 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                     else op in
                   Buffer.add_char body (Char.chr (binop_byte w op)));
              Buffer.add_char body '\x21'; uleb body di)
+    | Call { dst; func; args }
+      when func = "sa_wasm_mem_reserve"
+           || func = "sa_wasm_mem_commit" ->
+        (* mmap lazy commit primops (runtime-mem): reserve
+           advances the heap frontier (global 0) 16-aligned
+           without memory.grow, so a PROT_NONE reserve at
+           the tail does not count in byteLength; commit
+           grows linear memory to addr+len (segment commit
+           via mprotect).  Interior reserves are covered
+           when a later allocation grows past them --
+           linear memory is contiguous, disclosed. *)
+        let b c = Buffer.add_char body (Char.chr c) in
+        let lg i = b 0x20; uleb body i in
+        let ls i = b 0x21; uleb body i in
+        let imm64 v = b 0x42; sleb64 body v in
+        if func = "sa_wasm_mem_reserve" then begin
+          (match args, dst with
+           | [ a ], Some d ->
+               set_prim d Sa_types.Ptr;
+               let len = declare "$rsv_len" I64 in
+               let base = declare "$rsv_base" I64 in
+               let nw = declare "$rsv_new" I64 in
+               let di = declare d I64 in
+               emit_value I64 a.aval; ls len;
+               b 0x23; uleb body 0; b 0xad;
+               imm64 15L; b 0x7c; imm64 (-16L); b 0x83; ls base;
+               lg base; lg len; b 0x7c; ls nw;
+               lg nw; imm64 4294967296L; b 0x55;
+               lg nw; lg base; b 0x53; b 0x72;
+               b 0x04; b 0x40;
+               imm64 0L; ls di;
+               b 0x05;
+               lg nw; b 0xa7; b 0x24; uleb body 0;
+               lg base; ls di;
+               b 0x0b
+           | _ -> err "sa_wasm_mem_reserve arity")
+        end else begin
+          (match args, dst with
+           | [ a; l ], Some d ->
+               set_prim d Sa_types.I32;
+               let addr = declare "$cmt_addr" I64 in
+               let ende = declare "$cmt_end" I64 in
+               let cur = declare "$cmt_cur" I64 in
+               let di = declare d I32 in
+               emit_value I64 a.aval; ls addr;
+               lg addr; emit_value I64 l.aval; b 0x7c; ls ende;
+               lg ende; imm64 4294967296L; b 0x55;
+               lg ende; lg addr; b 0x53; b 0x72;
+               b 0x04; b 0x40;
+               b 0x41; sleb64 body (-1L); ls di;
+               b 0x05;
+               b 0x3f; b 0x00; b 0xad; imm64 65536L; b 0x7e; ls cur;
+               lg ende; lg cur; b 0x55;
+               b 0x04; b 0x40;
+               lg ende; lg cur; b 0x7d;
+               imm64 65535L; b 0x7c; imm64 65536L; b 0x80;
+               b 0xa7; b 0x40; b 0x00;
+               b 0x41; sleb64 body (-1L); b 0x46;
+               b 0x04; b 0x40;
+               b 0x41; sleb64 body (-1L); ls di;
+               b 0x05;
+               b 0x41; sleb64 body 0L; ls di;
+               b 0x0b;
+               b 0x05;
+               b 0x41; sleb64 body 0L; ls di;
+               b 0x0b;
+               b 0x0b
+           | _ -> err "sa_wasm_mem_commit arity")
+        end
     | Call { dst; func; args } ->
         (match dst, Hashtbl.find_opt sigs func with
          | Some d, Some callee -> set_prim d callee.return_ty
@@ -4352,7 +4421,15 @@ L_LEN:
     br badlen -> L_ENOMEM, L_ZERO
 L_ZERO:
     zerolen = eq len, 0
-    br zerolen -> L_EINVAL, L_SCAN
+    br zerolen -> L_EINVAL, L_PROT
+L_PROT:
+    isnone = eq prot, 0
+    br isnone -> L_RESERVE, L_SCAN
+L_RESERVE:
+    q = call @sa_wasm_mem_reserve(len)
+    br_null q -> L_ENOMEM, L_RETQ
+L_RETQ:
+    return q
 L_SCAN:
     st = &SA_WASM_THR_STATE
     prev = add st, 64
@@ -4384,6 +4461,10 @@ L_SPLIT:
     store st+64, rnode as i64
     jmp L_ZEROIT
 L_ZEROIT:
+    c = call @sa_wasm_mem_commit(node, len)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_MEMSET
+L_MEMSET:
     memset node, 0, len
     return node
 L_ALLOC:
@@ -4448,6 +4529,10 @@ L_MLEN:
     curlen = add curlen, nlen
     jmp L_SCAN
 L_PUSH:
+    c = call @sa_wasm_mem_commit(cur, 16)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_NODE
+L_NODE:
     head = load st+64 as i64
     store cur+0, head as i64
     store cur+8, curlen as i64
@@ -4458,6 +4543,34 @@ L_OK:
 L_BAD:
     st2 = &SA_WASM_THR_STATE
     store st2+72, 22 as i64
+    return -1
+L_ENOMEM:
+    st3 = &SA_WASM_THR_STATE
+    store st3+72, 12 as i64
+    return -1
+@mprotect(addr: ptr, len: u64, prot: i32) -> i32:
+L_ENTRY:
+    badaddr = eq addr, 0
+    br badaddr -> L_EINVAL, L_LEN
+L_LEN:
+    zerolen = eq len, 0
+    br zerolen -> L_EINVAL, L_PROT
+L_PROT:
+    isnone = eq prot, 0
+    br isnone -> L_OK, L_COMMIT
+L_COMMIT:
+    c = call @sa_wasm_mem_commit(addr, len)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_OK
+L_OK:
+    return 0
+L_EINVAL:
+    st = &SA_WASM_THR_STATE
+    store st+72, 22 as i64
+    return -1
+L_ENOMEM:
+    st2 = &SA_WASM_THR_STATE
+    store st2+72, 12 as i64
     return -1
 @sa_wasm_last_errno() -> i32:
 L_ENTRY:
@@ -7089,7 +7202,9 @@ let shrink_recheck (p : prepared) : prepared =
       List.iter (fun inst ->
           (match inst.body with
            | Call { func; _ } ->
-               if not (Hashtbl.mem names func) then
+               if func <> "sa_wasm_mem_reserve"
+                  && func <> "sa_wasm_mem_commit"
+                  && not (Hashtbl.mem names func) then
                  err ("shrink recheck: call to missing " ^ func)
            | _ -> ());
           let check_value = function

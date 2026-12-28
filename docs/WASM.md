@@ -155,8 +155,8 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   `sa_env_buffer_len/data/free`（descriptor `[len][pad][bytes]`，
   `options.env` 缺省 process.env）、`sa_modstate_get_u64/set_u64/slot`
   （64 槽上限同 interp）、`memset/memmove/memcpy/memcmp/strlen`、
-  `mprotect`（披露的 no-op 0：wasm 线性内存恒 RW，PROT_NONE 预留
-  不强制）、`time`/`sa_time_unix_s/ms/ns`/`sa_time_instant_ns`/
+  `mprotect`（canonical 形内建运行时分段 commit，见
+  mmap 懒提交条；签名不符形落 glue no-op 0）、`time`/`sa_time_unix_s/ms/ns`/`sa_time_instant_ns`/
   `sa_time_cpu_ns`、`getpid`、`signal`（合成句柄表）。env/argv/exit/
   modstate/time/mprotect/signal 归 `cap_host`，grant 须含之。
 - **mmap**：canonical 6 参形是内建运行时面，签名不符形落默认 host
@@ -169,10 +169,9 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
 
 ### GC 预留 profile + 大程序编译缩放（cluster 28）
 
-- **预留是已提交内存**：wasm 线性内存无 PROT_NONE 虚拟预留，
-  `mmap` 匿名形成功即 bump + `memory.grow` 真占页（64MiB 预留
-  实测 pages 1→1025）。前端 wasm profile 必须把 OCaml GC 预留
-  缩到预算内，host 不伪造未提交基址。
+- **预留懒提交（2026-12-28 修订，见文末条）**：`PROT_NONE`
+  reserve 只推进 VA 前沿不 grow，`mprotect` 分段 commit
+  才 grow；RW 匿名形仍成功即 bump + grow 真占页。
 - **profile 口径**：emit 期 `SA_WASM_GC_RESERVE_MIB=<1..960>`
   （默认 512）封顶内建运行时单次匿名 mmap；签名不符落默认
   host 的形由 glue `options.gcReserveMiB` 同口径封顶。
@@ -186,7 +185,7 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   `sa_wasm_last_errno()` 读：超 profile 上限 `ENOMEM(12)`；
   固定地址/`MAP_FIXED`/文件映射/零长/坏 munmap `EINVAL(22)`，
   一律 `MAP_FAILED(-1)` 响亮不静默近似。`PROT_NONE(prot=0)`
-  仍是已提交零填充页（不强制不可访问，同 mprotect no-op 披露）。
+  懒预留、mprotect 分段 commit（文末条）。
   默认 512 是**单次上限非立即提交**，不 mmap 不占页；ococ
   轻量口径建议 profile 显式调小（如 64/128）。
 - **caps 只影响性能（cluster 29）**：coalesce 槽上限/inline
@@ -200,9 +199,9 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   fetch 同步命中 + mmap 复用，一程序 Chrome 159 真机
   main=42、跨实例持久 main2=42（headless 句柄/IDB 注入披露）。
 - **lion 98333 七项（cluster 30）**：
-  1. `PROT_NONE` **保护不强制**：prot=0 的映射已提交零填充且
-     可读写不 fault，guard page 不护；`mprotect` no-op 同。
-     与 POSIX 语义分歧明示，探针入 test_wasm（写后读回）。
+  1. `PROT_NONE` 懒预留（2026-12-28 修订）：未 commit 段
+     不占 byteLength，mprotect 分段 commit 后读写；guard
+     page 仍不护（已 commit 段内 prot 变化不强制）。
   2. 部分 `munmap` 已支持：子区间释放、余块 split（16 对齐，
      余 >=16 回 free list）、相邻块 coalesce（含桥接两块）、
      跨相邻映射整段释放；与已有 free 块重叠/重复 munmap
@@ -1569,3 +1568,24 @@ application/wasm）、`ReadableStream`/`Blob`（包成
 同形入口（Module 直通、Response 走
 compileStreaming、bytes 走 compile），返回值
 `api.module` 暴露已编译 Module 供复用。
+
+mmap reserve 懒提交（2026-12-28，PROT_NONE 分段
+commit）：canonical `mmap(prot=0)` 只推进堆 VA 前沿
+（16 对齐）不 `memory.grow`、不清零，尾部 64MiB
+reserve byteLength 实测 64.0625→0.0625MiB；内建
+`mprotect(addr,len,prot!=0)` 分段 commit（grow 到
+段尾，8+8MiB 两段实测 16.0625MiB，commit 段零填充
+由 grow 新页保证）；`mprotect(prot=0)` 不 de-commit
+（memory 不能 shrink，披露），坏 addr/len=0 EINVAL、
+grow 失败 ENOMEM。边界（探针钉死）：线性内存连续，
+reserve 之后再分配越过它时 grow 覆盖整段
+byteLength 回到 64.0625MiB——interior reserve 不省
+byteLength（RSS 仍页懒，未触页不驻留），只有尾部
+reserve / 前缀分段 commit 省；gc_init 交错预留形
+须把大 reserve 排尾或接受 byteLength 全额。
+相容：RW mmap 复用 free 块先 commit 再清零；
+munmap 入列先 commit 16B 节点头（尾部 reserve
+munmap 至多 grow 一页）；prot=0 不取 free list
+（恒新 VA，churn 循环 VA 只进，披露）；未 commit
+段直接读写 trap（旧「已提交零填充可写」语义作废，
+探针改先 mprotect）。

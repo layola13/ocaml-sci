@@ -3405,8 +3405,9 @@ L_ENTRY:
   (* Cluster 28: GC reserve profile.  Canonical mmap is the
      builtin runtime face; emit-time SA_WASM_GC_RESERVE_MIB
      caps it (checked in evidence with a 1MiB profile).
-     Here: a 64MiB PROT_NONE-style reserve (prot=0) succeeds
-     as committed zeroed linear memory, tail write/read works,
+     Here: a 64MiB PROT_NONE reserve (prot=0) is lazy
+     (no grow until mprotect commits it), tail write/read
+     works after commit,
      memoryPages reports the grown size, and the glue option
      gcReserveMiB is readable.  Over-cap (8GiB) stays
      MAP_FAILED -- never a fake reserve base. *)
@@ -3420,6 +3421,8 @@ L_ENTRY:
     bad = slt p, 0
     br bad -> L_NO, L_OK
 L_OK:
+    pp = ptr_add p, 0
+    mp = call @mprotect(&pp, 67108864, 3)
     tail = add p, 67108856
     store tail+0, 4242 as i64
     v = load tail+0 as i64
@@ -3446,11 +3449,13 @@ L_NO:
   (* Cluster 29 (lion 98299 probes): mmap/munmap reuse via
      free list (memory cannot shrink; pages must not grow on
      remap), errno ENOMEM/EINVAL via sa_wasm_last_errno,
-     MAP_FIXED loud MAP_FAILED, PROT_NONE committed zeroed. *)
+     MAP_FIXED loud MAP_FAILED, PROT_NONE lazy reserve
+     committed via mprotect. *)
   check_glue "mmap munmap reuse errno fixed"
     {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
 @extern munmap(addr: ptr, len: u64) -> i32
+@extern mprotect(addr: ptr, len: u64, prot: i32) -> i32
 @extern sa_wasm_last_errno() -> i32
 @main() -> i32:
 L_ENTRY:
@@ -3458,6 +3463,7 @@ L_ENTRY:
     bad = slt p, 0
     br bad -> L_NO, L_W
 L_W:
+    mp = call @mprotect(p, 4096, 3)
     store p+0, 99 as i64
     u = call @munmap(p, 67108864)
     q = call @mmap(0, 67108864, 3, 34, -1, 0)
@@ -3527,8 +3533,9 @@ L_NO:
   Unix.putenv "SA_WASM_INLINE_MAX_BODY" "256";
 
   (* Cluster 30 (lion 98333 seven, muse 98360): PROT_NONE
-     protection NOT enforced (read/write succeed -- POSIX
-     divergence, guard pages do not guard), partial munmap +
+     reserve lazy-committed via mprotect before use (the
+     old committed-zeroed reading superseded by runtime-mem
+     lazy commit), partial munmap +
      split remainder + adjacent coalesce (incl. bridging),
      overlapping/double munmap EINVAL, zeroing at reuse not
      at munmap, errno preserved across successful calls
@@ -3543,6 +3550,7 @@ L_NO:
 L_ENTRY:
     e0 = call @sa_wasm_last_errno()
     p = call @mmap(0, 2097152, 0, 34, -1, 0)
+    mp0 = call @mprotect(p, 2097152, 3)
     store p+0, 11 as i64
     hi = add p, 1048576
     store hi+0, 22 as i64
@@ -8520,6 +8528,78 @@ L_NO:
 |}
     "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
     "42";
+  (* runtime-mem mmap lazy commit: a PROT_NONE reserve
+     advances the VA frontier without growing linear
+     memory; mprotect commits segments (grow to segment
+     end).  Boundary: linear memory is contiguous, so a
+     later allocation past an interior reserve grows over
+     it and byteLength then covers the reserve (RSS stays
+     page-lazy); only tail/prefix-commit shapes save
+     byteLength. *)
+  check_glue "mem mmap prot-none reserve lazy no grow"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    bad = slt p, 0
+    br bad -> L_NO, L_YES
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 0.0625";
+  check_glue "mem mprotect commit segments grow prefix"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern mprotect(addr: ptr, len: u64, prot: i32) -> i32
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    c1 = call @mprotect(p, 8388608, 3)
+    store p+0, 11 as u64
+    hi = add p, 8388600
+    store hi+0, 22 as u64
+    mid = add p, 8388608
+    c2 = call @mprotect(mid, 8388608, 3)
+    store mid+0, 33 as u64
+    v1 = load p+0 as u64
+    v2 = load hi+0 as u64
+    v3 = load mid+0 as u64
+    sum = add v1, v2
+    sum = add sum, v3
+    sum = add sum, c1
+    sum = add sum, c2
+    ok = eq sum, 66
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 16.0625";
+  check_glue "mem mmap interior reserve covered by later alloc"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    q = alloc 4096
+    store q+0, 7 as u64
+    v = load q+0 as u64
+    !q
+    ok = eq v, 7
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 64.0625";
   (* names/glue-stream: glue accepts a compiled Module,
      a Response (instantiateStreaming), a ReadableStream
      and a Blob without the caller retaining the whole
