@@ -32177,6 +32177,26 @@ let if_brace =
   | Some "0" -> false
   | _ -> true
 
+(* If-brace drop ext (js114 audit, A/B default
+   off; SA_JS_IF_BRACE3=1 enables): second
+   if-brace pass over the js113 output with cond
+   paren depth <=3 and [S] <=22 chars, 1,661
+   remaining sites on the js113 connect
+   2,514,331 B (1,660 depth-3 [S]<=20 plus one
+   depth-1 [S]=22).  Text sim raw -1,661 /
+   gzip9 -92 / brotli11 -24 three-negative
+   ([S]<=20 alone brotli +293; the single
+   [S]=22 site flips brotli by -317, threshold
+   is measured, not principled).  Same semantic
+   argument and guards as js113 if-brace; runs
+   immediately outside it so js113 sites and
+   thresholds are untouched.  Please BEAR
+   review. *)
+let if_brace3 =
+  match Sys.getenv_opt "SA_JS_IF_BRACE3" with
+  | Some "1" -> true
+  | _ -> false
+
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
   | Some "0" -> false
@@ -39176,8 +39196,8 @@ let neg_eq_assign_body body =
   end
 
 (* See switch comment above (js113). *)
-let if_brace_body body =
-  if not if_brace then body
+let if_brace_gen ~max_depth ~max_len body =
+  if max_depth <= 0 then body
   else begin
     let n = String.length body in
     let contains sub s =
@@ -39288,7 +39308,7 @@ let if_brace_body body =
             let d = body.[!j] in
             if d = '(' then begin
               incr depth;
-              if !depth > 2 then ok := false;
+              if !depth > max_depth then ok := false;
               incr j
             end
             else if d = ')' then begin
@@ -39338,7 +39358,7 @@ let if_brace_body body =
             done;
             if
               !iok && !k < n
-              && !iend - istart >= 1 && !iend - istart <= 20
+              && !iend - istart >= 1 && !iend - istart <= max_len
               && not (kw_led istart)
               && starts_with_at (!k + 1) "case+"
               && !k + 6 < n && is_digit body.[!k + 6]
@@ -39371,6 +39391,14 @@ let if_brace_body body =
       else Buffer.contents out
     end
   end
+
+let if_brace_body body =
+  if not if_brace then body
+  else if_brace_gen ~max_depth:2 ~max_len:20 body
+
+let if_brace3_body body =
+  if not if_brace3 then body
+  else if_brace_gen ~max_depth:3 ~max_len:22 body
 
 (* [if(x!=0)]->[if(x)] (js109 audit; switch above):
    only sites where [x] was assigned earlier in the
@@ -53896,7 +53924,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    if_brace_body
+    if_brace3_body
+      (if_brace_body
       (neg_eq_assign_body
       (ptr_rename_body
       (s5_rename_body
@@ -53956,7 +53985,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
