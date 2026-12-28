@@ -234626,6 +234626,260 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              (Emit_c.emit_c_opt ~shrink:true
                 ~constpool:true m)
              "sa_stream131_common.h"));
+  (* stream135 (104417): carrier rule contract.
+     Exact [runtime] stem carries, else the first
+     chunk in chunk order (manifest appearance, then
+     runtime*-first filename order for unlisted --
+     manifest presence alone must not flip the
+     carrier); exactly one dispatcher + union in the
+     carrier file, link order head and manifest
+     carrier agree, duplicate segments/inits never
+     double-call or double-link, empty carrier is
+     legal, single chunk / default have no carrier. *)
+  let stream135_root =
+    Filename.concat (Filename.get_temp_dir_name ())
+      "stream135_pin"
+  in
+  let rec stream135_rm path =
+    if Sys.file_exists path then
+      if (Unix.lstat path).Unix.st_kind = Unix.S_DIR
+      then begin
+        Array.iter
+          (fun n ->
+             stream135_rm (Filename.concat path n))
+          (Sys.readdir path);
+        try Unix.rmdir path with _ -> ()
+      end
+      else try Sys.remove path with _ -> ()
+  in
+  let stream135_mkdir path =
+    stream135_rm path;
+    Unix.mkdir path 0o755
+  in
+  stream135_mkdir stream135_root;
+  let stream135_rt_const =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@const RT_MSG = utf8:\"rt\\n\"\n@export rt_go(x: i64) -> i64:\nL_ENTRY:\n    call @sa_print_bytes(&RT_MSG, 3)\n    return x\n"
+  in
+  let stream135_main_const =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n@const OK_MSG = utf8:\"ok\\n\"\n@main() -> i32:\nL_ENTRY:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+  in
+  let stream135_case name files manifest =
+    let dir = Filename.concat stream135_root name in
+    stream135_mkdir dir;
+    List.iter
+      (fun (fname, text) ->
+         stream130_write (Filename.concat dir fname) text)
+      files;
+    (match manifest with
+     | Some text ->
+         stream130_write
+           (Filename.concat dir "manifest.json") text
+     | None -> ());
+    let out =
+      Filename.concat stream135_root (name ^ "_out")
+    in
+    stream135_rm out;
+    let m =
+      Emit_c.emit_c_stream131_dir ~shrink:true
+        ~constpool:true ~dir ~out_dir:out
+    in
+    (m, out)
+  in
+  let stream135_rd out n =
+    stream130_read (Filename.concat out n)
+  in
+  check "stream135 carrier_rule_contract"
+    (let (manifest, out) =
+       stream135_case "legal"
+         [ ("runtime.sa", stream135_rt_const);
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     let main_c = stream135_rd out "main.c" in
+     Emit_c.stream131_carrier_runtime_stem = "runtime"
+     && Emit_c.stream131_carrier_of_stems
+          [ "main"; "runtime" ] = "runtime"
+     && Emit_c.stream131_carrier_of_stems [ "aaa"; "zzz" ]
+        = "aaa"
+     && Emit_c.stream131_carrier_of_stems
+          [ "runtime2"; "aaa" ] = "runtime2"
+     && Emit_c.stream131_carrier_of_stems
+          [ "Runtime"; "aaa" ] = "Runtime"
+     && (try
+           ignore (Emit_c.stream131_carrier_of_stems []);
+           false
+         with Emit_c.Emit_error _ -> true)
+     && Util.contains manifest "\"carrier\":\"runtime\""
+     && Util.contains runtime_c
+          "carrier chunk, the one\n   complete runtime static surface"
+     && stream134_count runtime_c
+          "void sa_reg_init(void) {\n" = 1
+     && stream134_count runtime_c
+          "sa_panic(uint64_t code) {" = 1
+     && stream134_count main_c
+          "void sa_reg_init(void) {\n" = 0
+     && stream134_count main_c "carrier chunk, the one"
+        = 0
+     && stream134_count main_c "sa_panic(uint64_t code) {"
+        = 0
+     && Util.contains main_c
+          "void sa_reg_init__main(void) {"
+     && Util.starts_with
+          (stream135_rd out "stream131_link_order.txt")
+          "runtime.c\nruntime_tu_0000.c\n");
+  check "stream135 carrier_first_chunk_order"
+    (let carrier_of name files manifest =
+       let (m, out) = stream135_case name files manifest in
+       (m, out)
+     in
+     let (m1, o1) =
+       carrier_of "aaa_zzz"
+         [ ("zzz.sa", stream133_main);
+           ("aaa.sa", stream133_rt) ]
+         None
+     in
+     let rt2 =
+       [ ("aaa.sa", stream133_main);
+         ("runtime2.sa", stream133_rt) ]
+     in
+     let (m2, _) = carrier_of "rt2_nomanifest" rt2 None in
+     let (m3, _) =
+       carrier_of "rt2_garbage" rt2 (Some "not json at all")
+     in
+     let (m4, _) =
+       carrier_of "rt2_segments" rt2
+         (Some
+            "{\"segments\":[\"aaa\",\"runtime2\"],\"inits\":[\"aaa\",\"runtime2\"]}")
+     in
+     let (m5, _) =
+       carrier_of "rt2_listed_aaa_first" rt2
+         (Some "{\"chunks\":[\"aaa.sa\",\"runtime2.sa\"]}")
+     in
+     let (m6, _) =
+       carrier_of "listed_main_first_runtime"
+         [ ("runtime.sa", stream133_rt);
+           ("main.sa", stream133_main) ]
+         (Some "{\"chunks\":[\"main.sa\",\"runtime.sa\"]}")
+     in
+     let (m7, o7) =
+       carrier_of "listed_main_only"
+         [ ("main.sa", stream133_main);
+           ("runtime2.sa", stream133_rt);
+           ("aaa.sa", "") ]
+         (Some "{\"chunks\":[\"main.sa\"]}")
+     in
+     Util.contains m1 "\"carrier\":\"aaa\""
+     && Util.starts_with
+          (stream135_rd o1 "stream131_link_order.txt")
+          "aaa.c\n"
+     && stream134_count (stream135_rd o1 "aaa.c")
+          "void sa_reg_init(void) {\n" = 1
+     && Util.contains m2 "\"carrier\":\"runtime2\""
+     && Util.contains m3 "\"carrier\":\"runtime2\""
+     && Util.contains m4 "\"carrier\":\"runtime2\""
+     && Util.contains m5 "\"carrier\":\"aaa\""
+     && Util.contains m6 "\"carrier\":\"runtime\""
+     && Util.contains m7 "\"carrier\":\"main\""
+     && stream135_rd o7 "stream131_link_order.txt"
+        = "main.c\nmain_tu_0000.c\nruntime2.c\nruntime2_tu_0000.c\naaa.c\n");
+  check "stream135 carrier_empty_and_case"
+    (let (m1, o1) =
+       stream135_case "empty_runtime"
+         [ ("runtime.sa", "");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let (m2, o2) =
+       stream135_case "two_empty"
+         [ ("bbb.sa", ""); ("aaa.sa", "") ] None
+     in
+     let (m3, o3) =
+       stream135_case "case_runtime"
+         [ ("Runtime.sa", ""); ("aaa.sa", stream133_main);
+           ("runtime.sa", stream133_rt) ]
+         None
+     in
+     Util.contains m1 "\"carrier\":\"runtime\""
+     && Util.contains m1
+          "\"hooks\":[\"sa_reg_init__main\"]"
+     && stream134_count (stream135_rd o1 "runtime.c")
+          "  sa_reg_init__main();\n" = 1
+     && Util.starts_with
+          (stream135_rd o1 "stream131_link_order.txt")
+          "runtime.c\nmain.c\n"
+     && Util.contains m2 "\"carrier\":\"aaa\""
+     && Util.contains m2 "\"hooks\":[]"
+     && stream134_count (stream135_rd o2 "aaa.c")
+          "void sa_reg_init(void) {\n" = 1
+     && stream134_count (stream135_rd o2 "bbb.c")
+          "void sa_reg_init(void) {\n" = 0
+     && Util.contains m3 "\"carrier\":\"runtime\""
+     && Util.contains (stream135_rd o3 "Runtime.c")
+          "chunk-local surface"
+     && Util.starts_with
+          (stream135_rd o3 "stream131_link_order.txt")
+          "runtime.c\n");
+  check "stream135 carrier_no_duplicate_dispatch_link"
+    (let files =
+       [ ("runtime.sa", stream135_rt_const);
+         ("main.sa", stream135_main_const) ]
+     in
+     let (m1, o1) =
+       stream135_case "segments_dup" files
+         (Some
+            "{\"segments\":[\"main\",\"main\",\"runtime\"],\"inits\":[]}")
+     in
+     let (m2, o2) =
+       stream135_case "inits_dup" files
+         (Some
+            "{\"segments\":[],\"inits\":[\"main\",\"main\",\"runtime\"]}")
+     in
+     let hooks_once m =
+       Util.contains m
+         "\"hooks\":[\"sa_reg_init__main\",\"sa_reg_init__runtime\"]"
+     in
+     let dispatch_once out =
+       let c = stream135_rd out "runtime.c" in
+       stream134_count c "  sa_reg_init__main();\n" = 1
+       && stream134_count c
+            "void sa_reg_init__main(void);\n" = 1
+       && stream134_count c "  sa_reg_init__runtime();\n"
+          = 1
+     in
+     Emit_c.stream131_dedup_first
+       [ "a"; "b"; "a"; "c"; "b" ] = [ "a"; "b"; "c" ]
+     && Util.contains m1
+          "\"segments\":[\"main\",\"main\",\"runtime\"]"
+     && hooks_once m1 && dispatch_once o1
+     && stream135_rd o1 "stream131_link_order.txt"
+        = "runtime.c\nruntime_tu_0000.c\nmain.c\nmain_tu_0000.c\n"
+     && Util.contains m2
+          "\"inits\":[\"main\",\"main\",\"runtime\"]"
+     && hooks_once m2 && dispatch_once o2
+     && stream135_rd o2 "stream131_link_order.txt"
+        = "runtime.c\nruntime_tu_0000.c\nmain.c\nmain_tu_0000.c\n");
+  check "stream135 carrier_single_and_default"
+    (let (manifest, out) =
+       stream135_case "single_runtime"
+         [ ("runtime.sa", stream133_rt) ] None
+     in
+     let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     Util.contains manifest "\"segment\":130"
+     && not (Util.contains manifest "\"carrier\"")
+     && List.sort compare
+          (Array.to_list (Sys.readdir out))
+        = [ "runtime.c"; "stream130_manifest.json" ]
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m)
+             "carrier chunk")
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:None = Emit_c.Stream_off);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

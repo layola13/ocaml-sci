@@ -67550,6 +67550,22 @@ let stream130_vm_hwm_kb () =
     go ()
   with _ -> 0
 
+(* Chunk order comparator, single source of truth
+   (segment135, relay 104417): [runtime*] names
+   first, then filename order.  Both branches of
+   [stream130_chunk_names] use it -- manifest-listed
+   names keep appearance order, unlisted names sort
+   by this comparator whether or not a manifest is
+   present, so adding an unrelated [manifest.json]
+   cannot silently reorder chunks (and with it the
+   stream131 carrier, see [stream131_carrier_of_stems]). *)
+let stream130_chunk_name_compare a b =
+  let ra = Util.starts_with a "runtime" in
+  let rb = Util.starts_with b "runtime" in
+  if ra && not rb then -1
+  else if rb && not ra then 1
+  else compare a b
+
 let stream130_chunk_names dir =
   let entries = Array.to_list (Sys.readdir dir) in
   let sa =
@@ -67591,20 +67607,12 @@ let stream130_chunk_names dir =
     done;
     let ordered = List.rev !ordered in
     let rest =
-      List.sort compare
+      List.sort stream130_chunk_name_compare
         (List.filter (fun x -> not (List.mem x ordered)) sa)
     in
     ordered @ rest
   end
-  else
-    List.sort
-      (fun a b ->
-         let ra = Util.starts_with a "runtime" in
-         let rb = Util.starts_with b "runtime" in
-         if ra && not rb then -1
-         else if rb && not ra then 1
-         else compare a b)
-      sa
+  else List.sort stream130_chunk_name_compare sa
 
 (* foreign declarations: colon-less @export lines in
    a chunk (contract segment order); scan the chunk
@@ -67737,10 +67745,13 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
    are registered verbatim and chunk order stands.
    A single-chunk directory falls back to the
    segment130 path byte-for-byte.  Interface surface
-   pending ruling: env name, this entry point, common
-   header name, carrier rule, hook naming, dispatcher
-   shape, manifest fields, link-order file, matching
-   rules, single-chunk fallback.  Default bytes
+   ruled since: env name (segment132), this entry
+   point (segment133), common header name
+   (segment134), carrier rule (segment135:
+   [stream131_carrier_of_stems]).  Still pending:
+   hook naming, dispatcher shape, manifest fields,
+   link-order file, matching rules, single-chunk
+   fallback.  Default bytes
    unchanged (stream130_active linkage semantics are
    the segment130 ones). *)
 
@@ -68167,6 +68178,79 @@ let stream131_common_header_include =
   "#include \"" ^ stream131_common_header_name
   ^ "\"\n"
 
+(* Segment135 (relay 104417): carrier rule
+   contract, single source of truth.  In a
+   multi-chunk stream131 emission exactly one chunk
+   is the carrier: the chunk whose stem is exactly
+   [stream131_carrier_runtime_stem] (case-sensitive;
+   [Runtime] is an ordinary chunk) when present,
+   otherwise the first chunk in chunk order
+   ([stream130_chunk_names]: manifest-listed [.sa]
+   names in appearance order, then unlisted names
+   [runtime*]-first filename order; with no manifest
+   the whole set sorts that way, so a [runtime2] /
+   [runtime-bar] chunk heads the order and carries
+   when no exact [runtime] exists -- but a manifest
+   that lists another chunk first names that chunk
+   the head, and an exact [runtime] outranks even
+   manifest order).  The [segments]/[inits] lists
+   never move the carrier; they only order the link
+   tail and the dispatcher calls.
+   The carrier chunk file [<carrier>.c] is written
+   last and is the one complete runtime surface:
+   carrier banner, common-header include, the
+   carrier chunk's own local pieces, the whole
+   runtime-definition union (generic definitions
+   appear in no other chunk file), hook forward
+   declarations and the single generated
+   [sa_reg_init] dispatcher.  Every non-carrier
+   chunk file carries only its local surface (its
+   renamed hook included).  [stream131_link_order.txt]
+   starts with [<carrier>.c] then its shards, the
+   manifest ["carrier"] field is the carrier stem,
+   and the carrier appears exactly once in the link
+   order; duplicate [segments]/[inits] registrations
+   are deduplicated first-occurrence
+   ([stream131_dedup_first]) so no hook is called
+   twice and no TU is linked twice, while the
+   manifest registers both lists verbatim.  An
+   empty carrier chunk is legal: union and
+   dispatcher land in its file regardless.  A
+   single chunk selects no carrier and delegates to
+   segment130 (the fallback shape is a later
+   interface item).  A [runtime.sa] directory is
+   ignored upstream (segment133 chunk rule) so the
+   head chunk carries; a broken-symlink [runtime.sa]
+   fails loudly naming the path before anything is
+   created.  Streaming stays shadow behind the
+   segment132 env gate; the default path never
+   enters here. *)
+let stream131_carrier_runtime_stem = "runtime"
+
+let stream131_carrier_of_stems stems =
+  match stems with
+  | [] ->
+      emit_error "stream131: carrier of no chunks"
+  | first :: _ ->
+      if List.mem stream131_carrier_runtime_stem stems
+      then stream131_carrier_runtime_stem
+      else first
+
+(* First-occurrence deduplication (segment135):
+   duplicate [segments]/[inits] names register
+   verbatim in the manifest but must not duplicate
+   link-order TUs or dispatcher hook calls. *)
+let stream131_dedup_first xs =
+  let seen = Hashtbl.create 64 in
+  List.filter
+    (fun x ->
+       if Hashtbl.mem seen x then false
+       else begin
+         Hashtbl.replace seen x ();
+         true
+       end)
+    xs
+
 (* Staged body of [emit_c_stream131_dir] below:
    assumes the entry contract validation passed and
    [out_dir] is the staging directory. *)
@@ -68191,10 +68275,7 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
         (fun name -> String.sub name 0 (String.length name - 3))
         names
     in
-    let carrier =
-      if List.mem "runtime" stems then "runtime"
-      else List.hd stems
-    in
+    let carrier = stream131_carrier_of_stems stems in
     let inits = stream131_manifest_list dir "inits" in
     let segments = stream131_manifest_list dir "segments" in
     let segments_match =
@@ -68202,10 +68283,13 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
       && List.for_all (fun s -> List.mem s stems) segments
     in
     let segment_order =
-      if segments_match then
-        segments
-        @ List.filter (fun s -> not (List.mem s segments)) stems
-      else stems
+      stream131_dedup_first
+        (if segments_match then
+           segments
+           @ List.filter
+               (fun s -> not (List.mem s segments))
+               stems
+         else stems)
     in
     (* union state: bounded by the runtime surface *)
     let header_seen = Hashtbl.create 1024 in
@@ -68435,23 +68519,25 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
            inits
     in
     let dispatcher_hooks =
-      if inits_match then begin
-        let named =
-          List.filter_map
-            (fun s ->
-               let h =
-                 if List.mem s !hooks then s
-                 else hook_of_stem s
-               in
-               if List.mem h !hooks then Some h else None)
-            inits
-        in
-        named
-        @ List.filter
-            (fun h -> not (List.mem h named))
-            hooks_in_order
-      end
-      else hooks_in_order
+      stream131_dedup_first
+        (if inits_match then begin
+           let named =
+             List.filter_map
+               (fun s ->
+                  let h =
+                    if List.mem s !hooks then s
+                    else hook_of_stem s
+                  in
+                  if List.mem h !hooks then Some h
+                  else None)
+               inits
+           in
+           named
+           @ List.filter
+               (fun h -> not (List.mem h named))
+               hooks_in_order
+         end
+         else hooks_in_order)
     in
     (* common header *)
     let header_buf = Buffer.create 65536 in
@@ -68574,10 +68660,12 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    [<stem>.c] (+ shards) and
    [stream130_manifest.json].  The return value
    is the manifest JSON text, identical to the
-   manifest file written.  Carrier, hook naming,
-   dispatcher, manifest fields, link order and
-   inits/segments matching are later interface
-   items; their current shapes are unchanged.
+   manifest file written.  The carrier rule is the
+   segment135 contract ([stream131_carrier_of_stems]);
+   hook naming, dispatcher, manifest fields, link
+   order and inits/segments matching are later
+   interface items; their current shapes are
+   unchanged.
 
    Illegal shapes are rejected loudly with
    [Emit_error] before anything is created, in
