@@ -236459,6 +236459,142 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              "stream130_manifest")
      && Emit_c.stream_env_mode_of ~stream130:None
           ~stream131:None = Emit_c.Stream_off);
+  (* stream142 (104873): default-switch gate
+     evidence pins.  The gate compares the
+     default single-file path against the
+     streaming single-chunk fallback byte for
+     byte (tools/stream142_gate.py over the
+     478 corpus); these pins fix the shapes
+     the corpus verdict rests on: identical C
+     with exactly one extra manifest file,
+     the foreign stub gap the corpus does not
+     cover (zero @export cases), sharded
+     identity, reject parity, and the default
+     staying off.  No default switch here. *)
+  check "stream142 gate_identical_file_set"
+    (let (manifest, out) =
+       stream135_case "gate_identical"
+         [ ("main.sa", stream135_main_const) ] None
+     in
+     let m = shrink76_load stream135_main_const in
+     let default_files =
+       Emit_c.emit_c_files_opt ~shrink:true
+         ~constpool:true ~out_name:"main.c" m
+     in
+     List.map fst default_files = [ "main.c" ]
+     && stream134_ls out
+        = [ "main.c"; "stream130_manifest.json" ]
+     && stream135_rd out "main.c"
+        = List.assoc "main.c" default_files
+     && manifest
+        = stream135_rd out "stream130_manifest.json");
+  check "stream142 gate_foreign_gap"
+    (let foreign_src =
+       "@export rt_add(a: i64, b: i64) -> i64\n\
+        @main() -> i32:\nL_ENTRY:\n\
+        \    r = call @rt_add(1, 2)\n\
+        \    !r\n    return 0\n"
+     in
+     let (_, out) =
+       stream135_case "gate_foreign"
+         [ ("main.sa", foreign_src) ] None
+     in
+     let stream_c = stream135_rd out "main.c" in
+     let default_c =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true
+         (shrink76_load foreign_src)
+     in
+     stream_c <> default_c
+     && Util.contains default_c
+          "unimplemented extern rt_add"
+     && Util.contains default_c "rt_add((int64_t)"
+     && not (Util.contains default_c "sa_rt_add(")
+     && Util.contains stream_c
+          "uint64_t sa_rt_add(uint64_t a, \
+           uint64_t b);"
+     && Util.contains stream_c "sa_rt_add((int64_t)"
+     && not
+          (Util.contains stream_c
+             "unimplemented extern rt_add"));
+  check "stream142 gate_sharded_identical"
+    (let buf = Buffer.create 8192 in
+     for i = 0 to 299 do
+       Buffer.add_string buf
+         (Printf.sprintf
+            "@export worker%d(x: i64) -> i64:\n\
+             L_ENTRY:\n    r = add x, %d\n\
+             \    return r\n"
+            i i)
+     done;
+     Buffer.add_string buf
+       "@main() -> i32:\nL_ENTRY:\n    return 0\n";
+     let big = Buffer.contents buf in
+     let (_, out) =
+       stream135_case "gate_sharded"
+         [ ("prog.sa", big) ] None
+     in
+     let default_files =
+       Emit_c.emit_c_files_opt ~shrink:true
+         ~constpool:true ~out_name:"prog.c"
+         (shrink76_load big)
+     in
+     List.length default_files = 6
+     && stream134_ls out
+        = List.sort compare
+            ("stream130_manifest.json"
+             :: List.map fst default_files)
+     && List.for_all
+          (fun (name, text) ->
+             stream135_rd out name = text)
+          default_files);
+  check "stream142 gate_reject_parity"
+    (let bad =
+       "@main() -> i32:\nL_ENTRY:\n    bogus bogus\n"
+     in
+     let dir =
+       Filename.concat stream135_root "gate_reject"
+     in
+     stream135_mkdir dir;
+     stream130_write (Filename.concat dir "main.sa") bad;
+     let out =
+       Filename.concat stream135_root "gate_reject_out"
+     in
+     stream135_rm out;
+     let stream_raised =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir ~out_dir:out);
+         false
+       with _ -> true
+     in
+     let default_raised =
+       try
+         ignore (shrink76_load bad);
+         false
+       with _ -> true
+     in
+     stream_raised && default_raised
+     && not (Sys.file_exists out));
+  check "stream142 gate_default_off"
+    (let m =
+       shrink76_load
+         "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     in
+     Emit_c.stream_env_mode_of ~stream130:None
+       ~stream131:None
+     = Emit_c.Stream_off
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:(Some "0")
+        = Emit_c.Stream_off
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:(Some "1")
+        = Emit_c.Stream131
+     && not !Emit_c.stream130_active
+     && List.map fst
+          (Emit_c.emit_c_files_opt ~shrink:true
+             ~constpool:true ~out_name:"main.c" m)
+        = [ "main.c" ]);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
