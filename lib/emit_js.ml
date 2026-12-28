@@ -32100,6 +32100,49 @@ let semi_brace2 =
   | Some "0" -> false
   | _ -> true
 
+(* Runtime [ptr] parameter rename (js109 audit, A/B
+   default off; SA_JS_PTR_RENAME=1 enables): [ptr]
+   occurs 1,118 times whole-word on the js109 mmap
+   connect 2,526,544 B, almost all in fixed-offset
+   helper definitions in the runtime text; [_e] is
+   free in code.  Text sim raw -1,118 / gzip9 +9 /
+   brotli11 -142 -- gzip-positive alone, so this
+   only flips stacked with a gzip-negative partner
+   whose marginal stays three-negative.  Same
+   digit_rename guards (standalone [_e] code check
+   body+runtime, dynamic surface abort, literals
+   verbatim, property names excluded); strip word
+   rename gated [ptr_renamed].  Object-shorthand
+   [{ptr}] would change the key, so a runtime
+   pre-scan for shorthand shapes aborts.  Please
+   BEAR review. *)
+let ptr_rename =
+  match Sys.getenv_opt "SA_JS_PTR_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let ptr_renamed = ref false
+
+(* [if(x!=0)]->[if(x)] (js109 audit, A/B default
+   off; SA_JS_IF_NEQ=1 enables): 458 sites on the
+   js109 mmap connect, text sim raw -1,374 /
+   gzip9 -342 / brotli11 -118 three-negative
+   (earlier clusters measured brotli-positive).
+   Semantics: for number/BigInt [x] the forms agree
+   exactly, NaN included (NaN!=0 and Boolean(NaN)
+   are both true; -0/0n both false).  They differ
+   only for undefined/null/"" -- an unassigned
+   dispatch local is undefined, so the pass only
+   rewrites sites where [x] was assigned earlier
+   in the same case segment (445/458 on connect);
+   SA temps hold numbers/BigInts, never
+   undefined/null/strings, once assigned.  Please
+   BEAR review this definedness argument. *)
+let if_neq =
+  match Sys.getenv_opt "SA_JS_IF_NEQ" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
    ([catch]/[try{]/[$A] as const data), which would
@@ -32288,7 +32331,10 @@ let larrow_runtime_text s =
           let replaced = ref 0 in
           List.iter
             (fun (dstart, name_end) ->
-              let shape = "(ptr){return " in
+              let shape =
+                if !ptr_renamed then "(_e){return "
+                else "(ptr){return "
+              in
               let ls = String.length shape in
               if
                 dstart >= !pos && name_end + ls <= n
@@ -32319,7 +32365,8 @@ let larrow_runtime_text s =
                   Buffer.add_string out "const ";
                   Buffer.add_substring out s (dstart + 9)
                     (name_end - (dstart + 9));
-                  Buffer.add_string out "=ptr=>";
+                  Buffer.add_string out
+                    (if !ptr_renamed then "=_e=>" else "=ptr=>");
                   Buffer.add_string out expr;
                   Buffer.add_char out ';';
                   pos := !j + 2;
@@ -32630,6 +32677,7 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$S8" && !s8_renamed then Some "$4"
         else if word = "$e1" && !e1_renamed then Some "$4"
         else if word = "$S2" && !s2_renamed then Some "$4"
+        else if word = "ptr" && !ptr_renamed then Some "_e"
         else if
           word = "atob" && raw_pool && next_sig = '('
           && next_sig2 = 'b' && !j + 3 <= n
@@ -32698,7 +32746,11 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
       (match tbig_end with
        | Some (name, tend) ->
            flush_ws c;
-           Buffer.add_string out ("$B(" ^ name ^ ")");
+           Buffer.add_string out
+             ("$B("
+             ^ (if name = "ptr" && !ptr_renamed then "_e"
+                else name)
+             ^ ")");
            incr alias_tbig;
            last_sig := ')';
            last_word := "";
@@ -37271,7 +37323,8 @@ let fn_sort2_body body =
    unchanged.  Runs outermost, after fn-dedup, so
    const-helper/store pattern passes still see the
    old text. *)
-let digit_rename_body ~enabled ~flag ~old ~new_name body =
+let digit_rename_body ?(min_sites = 30) ~enabled ~flag ~old
+    ~new_name body =
   if not enabled then body
   else begin
     let n = String.length body in
@@ -37369,7 +37422,7 @@ let digit_rename_body ~enabled ~flag ~old ~new_name body =
       while (not !abort) && !i < n do
         let c = body.[!i] in
         if
-          c = '$' && !i + lo <= n
+          c = old.[0] && !i + lo <= n
           && String.sub body !i lo = old
           && (!i + lo >= n || not (is_ident body.[!i + lo]))
           && (!i = 0 || not (is_ident body.[!i - 1]))
@@ -37436,7 +37489,7 @@ let digit_rename_body ~enabled ~flag ~old ~new_name body =
           incr i
         end
       done;
-      if !abort || !sites < 30 then body
+      if !abort || !sites < min_sites then body
       else begin
         flag := true;
         Buffer.contents out
@@ -37495,6 +37548,32 @@ let e1_rename_body body =
 let s2_rename_body body =
   digit_rename_body ~enabled:s2_rename ~flag:s2_renamed
     ~old:"$S2" ~new_name:"$4" body
+
+(* [ptr]->[_e] (js109): body sites may be zero (the
+   occurrences live in runtime helper definitions),
+   so min_sites=0 -- the pass still runs the
+   standalone/dynamic guards and sets [ptr_renamed]
+   for the strip word rename.  Object-shorthand
+   shapes in the runtime abort (renaming [{ptr}]
+   would change the key); the strip lexer already
+   excludes property names and [{ptr:..}] keys. *)
+let ptr_rename_body body =
+  let contains sub s =
+    let ls = String.length sub and m = String.length s in
+    let rec go i =
+      i + ls <= m && (String.sub s i ls = sub || go (i + 1))
+    in
+    go 0
+  in
+  if
+    List.exists
+      (fun sub -> contains sub runtime)
+      [ "{ptr}"; "{ ptr }"; "{ptr,"; "{ ptr,"; ",ptr}";
+        ", ptr }" ]
+  then body
+  else
+    digit_rename_body ~min_sites:0 ~enabled:ptr_rename
+      ~flag:ptr_renamed ~old:"ptr" ~new_name:"_e" body
 
 (* Refcount-decrement helper pass (js102 audit; switch
    above [strip_runtime_text]): runs outermost, after
@@ -38787,6 +38866,173 @@ let neg_eq_body body =
             prev_sig := c;
             incr i
           end
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else Buffer.contents out
+    end
+  end
+
+(* [if(x!=0)]->[if(x)] (js109 audit; switch above):
+   only sites where [x] was assigned earlier in the
+   same case segment (see switch comment for the
+   definedness argument).  Scanner copies
+   string/comment literals verbatim and does not
+   record assignments inside them; dynamic
+   surface/template/regex shape aborts; <30 sites
+   unchanged.  Runs after neg-eq.  Please BEAR
+   review. *)
+let if_neq_body body =
+  if not if_neq then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let assigned = Hashtbl.create 64 in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then i := n + 1
+          done;
+          if not !closed then abort := true
+          else begin
+            Buffer.add_substring out body start (!i - start);
+            prev_sig := '"'
+          end
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := '/'
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "case+"
+          || starts_with_at !i "default:"
+          || starts_with_at !i "=>{let "
+        then begin
+          Hashtbl.clear assigned;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "if("
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          let j = ref (!i + 3) in
+          while !j < n && is_ident body.[!j] do
+            incr j
+          done;
+          if
+            !j > !i + 3
+            && starts_with_at !j "!=0)"
+            && Hashtbl.mem assigned
+                 (String.sub body (!i + 3) (!j - !i - 3))
+          then begin
+            Buffer.add_string out "if(";
+            Buffer.add_substring out body (!i + 3)
+              (!j - !i - 3);
+            Buffer.add_char out ')';
+            i := !j + 4;
+            prev_sig := ')';
+            incr sites
+          end
+          else begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else if
+          is_ident c && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          let j = ref !i in
+          while !j < n && is_ident body.[!j] do
+            incr j
+          done;
+          if
+            !j < n && body.[!j] = '='
+            && (!j + 1 >= n
+                || (body.[!j + 1] <> '='
+                    && body.[!j + 1] <> '>'))
+          then
+            Hashtbl.replace assigned
+              (String.sub body !i (!j - !i)) ();
+          Buffer.add_substring out body !i (!j - !i);
+          prev_sig := body.[!j - 1];
+          i := !j
         end
         else begin
           Buffer.add_char out c;
@@ -52890,7 +53136,9 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    semi_brace_body
+    ptr_rename_body
+      (semi_brace_body
+      (if_neq_body
       (neg_eq_body
       (fallnext_body
       (assign_inline_body
@@ -52944,7 +53192,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
