@@ -4252,19 +4252,68 @@ L_R13:
     return 13
 @sa_wasm_mem_push(p: ptr, size: u64) -> void:
 L_ENTRY:
-    idx = call @sa_wasm_mem_class(size)
+    cur = add p, 0
+    cursize = add size, 0
+    jmp L_SCAN
+L_SCAN:
+    idx = add 0, 0
+    jmp L_BLOOP
+L_BLOOP:
+    over = sgt idx, 13
+    br over -> L_INSERT, L_BSLOT
+L_BSLOT:
     st = &SA_WASM_THR_STATE
     off = mul idx, 8
     slot0 = add st, 80
-    slot = ptr_add slot0, off
+    prev = ptr_add slot0, off
+    node = load prev+0 as i64
+    jmp L_NLOOP
+L_NLOOP:
+    br_null node -> L_NEXTB, L_NCHK
+L_NCHK:
+    cap = load node+8 as i64
+    curend = add cur, cursize
+    nodehdr = sub node, 8
+    adj1 = eq curend, nodehdr
+    br adj1 -> L_MERGE, L_ADJ2
+L_ADJ2:
+    nodeend = add node, cap
+    curhdr = sub cur, 8
+    adj2 = eq nodeend, curhdr
+    br adj2 -> L_MERGE, L_NNEXT
+L_NNEXT:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_NLOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BLOOP
+L_MERGE:
+    nxt = load node+0 as i64
+    store prev+0, nxt as i64
+    lt = ult node, cur
+    br lt -> L_MLO, L_MSIZE
+L_MLO:
+    cur = add node, 0
+    jmp L_MSIZE
+L_MSIZE:
+    cursize = add cursize, cap
+    cursize = add cursize, 8
+    jmp L_SCAN
+L_INSERT:
+    idx2 = call @sa_wasm_mem_class(cursize)
+    st2 = &SA_WASM_THR_STATE
+    off2 = mul idx2, 8
+    slot02 = add st2, 80
+    slot = ptr_add slot02, off2
     head = load slot+0 as i64
-    store p+0, head as i64
-    store p+8, size as i64
-    store slot+0, p as i64
-    hdr = sub p, 8
+    store cur+0, head as i64
+    store cur+8, cursize as i64
+    store slot+0, cur as i64
+    hdr = sub cur, 8
     one = add 0, 1
     sign = shl one, 63
-    marked = or size, sign
+    marked = or cursize, sign
     store hdr+0, marked as i64
     return
 @sa_wasm_mem_give(p: ptr) -> void:

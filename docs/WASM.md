@@ -1628,3 +1628,22 @@ munmap 节点同口径（块尾 > ptr 摘除）。helper-less
 保证无活引用指向回绕区（arena 语义不变）；restore 到
 任意 ptr（非 checkpoint 值）同规则过滤。残余：handle 型
 buffer data 块回收口径不变（见上）。
+
+free-list 相邻块合并（2026-12-28，运行内存第六压）：
+`sa_wasm_mem_push` 入列前扫描全部 14 个 size-class 桶，
+与物理相邻的 free 块合并（块跨度为 ptr-8 header 起、
+ptr+size 止；相邻即一端恰接另一端 header），合并回收
+中间 8 字节 header，重复扫描至无相邻块（桥接两块、
+链式多块一次入列全合并），合并后按新尺寸入对应桶
+（跨桶迁移）。take split 的余块入列同走合并。double-free
+语义不变：合并块 header 高位标记拒绝重复 give，被吸收
+块的旧 header 留在合并块内部仍带标记，其 ptr 重复
+free 同样拒绝（探针覆盖）。arenaRestore 过滤相容：
+合并节点按合并后块尾判定，跨界整节点摘除（此前两
+节点时 ptr 以下那块可保留，合并后整块摘除，安全但
+少复用，披露）。合成碎片 churn 同口径：64 轮
+alloc 2×512KiB、free 两块、alloc 1MiB、free，
+byteLength 65.0625→1.0625MiB（无合并时 1MiB 每轮
+bump）。残余：入列扫描全桶为 O(池节点数)，take 仍
+桶内 first-fit；munmap 池与 free-list 桶之间不跨池
+合并（mmap 块与 alloc 块相邻不拼）。

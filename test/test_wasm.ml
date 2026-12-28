@@ -8489,6 +8489,8 @@ L_NO:
 L_ENTRY:
     big = alloc 1048576
     store big+0, 7 as u64
+    guard = alloc 4096
+    store guard+0, 5 as u64
     small = alloc 4096
     store small+0, 9 as u64
     !small
@@ -8791,6 +8793,7 @@ L_ENTRY:
 |}
     ("const api=await instantiateSaWasm(bytes,{},[],{});"
      ^ "const x=api.memAlloc(64);api.memFree(x);"
+     ^ "const guard=api.memAlloc(128);"
      ^ "const cp=api.arenaCheckpoint();"
      ^ "const a=api.memAlloc(65536);api.memFree(a);"
      ^ "api.arenaRestore(cp);"
@@ -8837,6 +8840,50 @@ L_ENTRY:
      ^ "const b=api.memAlloc(65536);"
      ^ "const c=api.memAlloc(65536);"
      ^ "console.log((c>=b+65536n)?42:0)")
+    "42";
+  (* free-list adjacent coalescing: two physically adjacent
+     freed blocks must merge (reclaiming the interior header)
+     so a larger alloc reuses them instead of bumping. *)
+  check_glue "mem coalesce adjacent pair serves large"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "const c=api.memAlloc(131072);"
+     ^ "console.log((c===a)?42:0)")
+    "42";
+  check_glue "mem coalesce bridge three blocks"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(32768);const b=api.memAlloc(32768);"
+     ^ "const c=api.memAlloc(32768);"
+     ^ "api.memFree(a);api.memFree(c);api.memFree(b);"
+     ^ "const d=api.memAlloc(98304);"
+     ^ "console.log((d===a)?42:0)")
+    "42";
+  check_glue "mem coalesce doublefree merged rejected"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "const c=api.memAlloc(131072);const d=api.memAlloc(131072);"
+     ^ "console.log((c===a&&d!==a)?42:0)")
     "42";
   (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
      form -- depth 1 there targets a 0-operand construct,
