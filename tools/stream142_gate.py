@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""stream142 (relay 104873): default-switch gate evidence.
+"""stream142 gate, segment143 (relay 104940)口径: foreign stub
+等价 + manifest 静默后的切默认门禁对拍.
 
 Compares, byte for byte, the default build-c path (single file,
 multi-TU default, segment128) against the streaming shadow path
@@ -13,7 +14,7 @@ Usage (from repo root, after `dune build`):
   python3 tools/stream142_gate.py hello     # hello md5 + cc run
   python3 tools/stream142_gate.py synthetic # shard/foreign/reject
   python3 tools/stream142_gate.py timing    # 3 serial rounds
-Raw readings land in .tmp/stream142/*.jsonl; a summary JSON is
+Raw readings land in .tmp/stream143/gate/*.jsonl; a summary JSON is
 printed and also written next to them.
 """
 import concurrent.futures
@@ -28,7 +29,7 @@ import time
 
 ROOT = os.getcwd()
 SA = os.path.join(ROOT, "_build/default/bin/main.exe")
-WORK = os.path.join(ROOT, ".tmp/stream142")
+WORK = os.path.join(ROOT, ".tmp/stream143/gate")
 MANIFEST = "stream130_manifest.json"
 
 
@@ -128,10 +129,11 @@ def one_compare(case):
     ssnap = snapshot(os.path.join(base, "stream"))
     r["default_files"] = dsnap
     r["stream_files"] = ssnap
-    r["stream_stdout_is_manifest"] = (
-        sout == open(os.path.join(base, "stream", MANIFEST),
-                     encoding="utf-8").read()
-        if MANIFEST in ssnap else False)
+    # segment143: manifest file kept, stdout/stderr quiet
+    r["stream_stdout_empty"] = sout == ""
+    r["stream_stderr_empty"] = serr == ""
+    r["default_stdout_empty"] = dout == ""
+    r["manifest_file_present"] = MANIFEST in ssnap
     extra = sorted(set(ssnap) - set(dsnap))
     missing = sorted(set(dsnap) - set(ssnap))
     diff = sorted(f for f in set(dsnap) & set(ssnap)
@@ -200,6 +202,22 @@ def cmd_compare():
                        r["hash"] for r in results
                        if r["cat"] == "both_reject"
                        and not r.get("stderr_same")],
+                   stream_stdout_nonempty=[
+                       r["hash"] for r in results
+                       if r["cat"] == "identical_c"
+                       and not r.get("stream_stdout_empty")],
+                   stream_stderr_nonempty=[
+                       r["hash"] for r in results
+                       if r["cat"] == "identical_c"
+                       and not r.get("stream_stderr_empty")],
+                   default_stdout_nonempty=[
+                       r["hash"] for r in results
+                       if r["cat"] == "identical_c"
+                       and not r.get("default_stdout_empty")],
+                   manifest_missing=[
+                       r["hash"] for r in results
+                       if r["cat"] == "identical_c"
+                       and not r.get("manifest_file_present")],
                    c_diff=[dict(name=r["name"], hash=r["hash"],
                                 diff_files=r["diff_files"],
                                 detail=r["diff_detail"],
@@ -243,7 +261,8 @@ def cmd_hello():
     out = dict(default_rc=d[0], stream_rc=s[0],
                default_files=snapshot(os.path.join(base, "def")),
                stream_files=snapshot(os.path.join(base, "stream")),
-               stream_stdout=s[1].strip())
+               stream_stdout=s[1], stream_stderr=s[2],
+               default_stdout=d[1], default_stderr=d[2])
     for side in ["def", "stream"]:
         crc, _, cerr, _ = run(
             ["cc", "-std=c99", "-O1",
@@ -273,6 +292,19 @@ def cmd_synthetic():
         "    r = add x, %d\n    return r\n" % (i, i)
         for i in range(300))
     shapes["big300_export"] = big + "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+    shapes["foreign_void"] = (
+        "@export rt_go() -> void\n@main() -> i32:\nL_ENTRY:\n"
+        "    call @rt_go()\n    return 0\n")
+    shapes["foreign_multi"] = (
+        "@export rt_add(a: i64, b: i64) -> i64\n"
+        "@export rt_sub(a: i64, b: i64) -> i64\n"
+        "@main() -> i32:\nL_ENTRY:\n    a = call @rt_add(1, 2)\n"
+        "    b = call @rt_sub(a, 1)\n    !a\n    !b\n    return 0\n")
+    shapes["defined_export"] = (
+        "@export rt_mul(a: i64, b: i64) -> i64:\nL_ENTRY:\n"
+        "    r = mul a, b\n    !a\n    !b\n    return r\n"
+        "@main() -> i32:\nL_ENTRY:\n    b = call @rt_mul(2, 3)\n"
+        "    !b\n    return 0\n")
     shapes["reject"] = "@main() -> i32:\nL_ENTRY:\n    bogus bogus\n"
     results = {}
     for name, text in shapes.items():
@@ -282,13 +314,13 @@ def cmd_synthetic():
         results[name] = dict(
             default_rc=d[0], stream_rc=s[0],
             default_stdout=d[1], default_stderr=d[2].strip()[-200:],
-            stream_stderr=s[2].strip()[-200:],
+            stream_stdout=s[1], stream_stderr=s[2].strip()[-200:],
             default_files=dsnap, stream_files=ssnap,
             extra_in_stream=sorted(set(ssnap) - set(dsnap)),
             missing_in_stream=sorted(set(dsnap) - set(ssnap)),
             diff_files=sorted(f for f in set(dsnap) & set(ssnap)
                               if dsnap[f] != ssnap[f]))
-        if name == "foreign":
+        if name.startswith("foreign") or name == "defined_export":
             for side in ["def", "stream"]:
                 lrc, _, lerr, _ = run(
                     ["cc", "-std=c99", "-O1",
@@ -298,6 +330,12 @@ def cmd_synthetic():
                 results[name][side + "_link_rc"] = lrc
                 if lrc != 0:
                     results[name][side + "_link_err"] = lerr[-300:]
+                else:
+                    xrc, xout, xerr, _ = run(
+                        [os.path.join(base, side, "prog.bin")],
+                        clean_env())
+                    results[name][side + "_run_rc"] = xrc
+                    results[name][side + "_run_err"] = xerr.strip()[-200:]
     # multi-chunk has no default counterpart: default on a dir
     base = os.path.join(WORK, "synthetic-multichunk")
     shutil.rmtree(base, ignore_errors=True)
@@ -318,6 +356,43 @@ def cmd_synthetic():
         default_rc=drc, default_err=derr.strip()[-300:],
         stream_rc=src,
         stream_files=snapshot(os.path.join(base, "stream")))
+    # segment143 verbose opt-in / illegal / default untouched
+    base = os.path.join(WORK, "synthetic-foreign")
+    vrc, vout, verr, _ = run(
+        [SA, "build-c", os.path.join(base, "chunks"),
+         "-o", os.path.join(base, "verbose")],
+        clean_env({"SA_EMIT_C_STREAM131": "1",
+                   "SA_EMIT_C_STREAM_VERBOSE": "1"}))
+    manifest_text = open(os.path.join(base, "verbose", MANIFEST),
+                         encoding="utf-8").read()
+    irc, iout, ierr, _ = run(
+        [SA, "build-c", os.path.join(base, "chunks"),
+         "-o", os.path.join(base, "verbose_bad")],
+        clean_env({"SA_EMIT_C_STREAM131": "1",
+                   "SA_EMIT_C_STREAM_VERBOSE": "yes"}))
+    drc2, dout2, derr2, _ = run(
+        [SA, "build-c", os.path.join(base, "prog.sa"),
+         "-o", os.path.join(base, "def_verbose.c")],
+        clean_env({"SA_EMIT_C_STREAM_VERBOSE": "yes"}))
+    drc3, dout3, derr3, _ = run(
+        [SA, "build-c", os.path.join(base, "prog.sa"),
+         "-o", os.path.join(base, "def_verbose1.c")],
+        clean_env({"SA_EMIT_C_STREAM_VERBOSE": "1"}))
+    results["verbose"] = dict(
+        optin_rc=vrc, optin_stdout_is_manifest=(vout == manifest_text),
+        optin_stderr=verr.strip()[-200:],
+        illegal_rc=irc, illegal_stdout=iout,
+        illegal_stderr=ierr.strip()[-200:],
+        illegal_no_products=not os.path.exists(
+            os.path.join(base, "verbose_bad")),
+        default_illegal_verbose_rc=drc2,
+        default_illegal_verbose_stdout=dout2,
+        default_verbose1_rc=drc3,
+        default_verbose1_stdout=dout3,
+        default_c_same=(
+            open(os.path.join(base, "def_verbose.c"), "rb").read()
+            == open(os.path.join(base, "def", "prog.c"), "rb").read()
+            == open(os.path.join(base, "def_verbose1.c"), "rb").read()))
     os.makedirs(WORK, exist_ok=True)
     with open(os.path.join(WORK, "synthetic.json"), "w",
               encoding="utf-8") as f:

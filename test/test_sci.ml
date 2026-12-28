@@ -236253,14 +236253,14 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
         = [ ( "main.c",
               Emit_c.emit_c_opt ~shrink:true
                 ~constpool:true m ) ]
+     (* segment143 (104940): single-chunk foreign
+        keeps default linkage -- weak stub, byte
+        identical to default; the segment141
+        external-declaration shape is superseded *)
+     && foreign_c = default_foreign
      && Util.contains foreign_c
-          "uint64_t sa_rt_add(uint64_t a, \
-           uint64_t b);"
-     && not
-          (Util.contains foreign_c
-             "unimplemented extern rt_add")
-     && Util.contains default_foreign
-          "unimplemented extern rt_add");
+          "unimplemented extern rt_add"
+     && not (Util.contains foreign_c "sa_rt_add("));
   check "stream141 single_fallback_manifest_escape"
     (let esc name stem shown =
        let (manifest, out) =
@@ -236488,14 +236488,21 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
         = List.assoc "main.c" default_files
      && manifest
         = stream135_rd out "stream130_manifest.json");
-  check "stream142 gate_foreign_gap"
+  (* stream143 (104940): foreign stub equivalence.
+     The segment142 gate_foreign_gap shape is
+     closed by ruling: single-chunk streaming
+     keeps default linkage, so a foreign
+     declaration emits the default SA_WEAK stub
+     and the C is byte-identical to default.
+     Renamed from the segment142 gap pin. *)
+  check "stream143 foreign_stub_equiv"
     (let foreign_src =
        "@export rt_add(a: i64, b: i64) -> i64\n\
         @main() -> i32:\nL_ENTRY:\n\
         \    r = call @rt_add(1, 2)\n\
         \    !r\n    return 0\n"
      in
-     let (_, out) =
+     let (manifest, out) =
        stream135_case "gate_foreign"
          [ ("main.sa", foreign_src) ] None
      in
@@ -236504,18 +236511,20 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
        Emit_c.emit_c_opt ~shrink:true ~constpool:true
          (shrink76_load foreign_src)
      in
-     stream_c <> default_c
-     && Util.contains default_c
-          "unimplemented extern rt_add"
-     && Util.contains default_c "rt_add((int64_t)"
-     && not (Util.contains default_c "sa_rt_add(")
+     stream_c = default_c
      && Util.contains stream_c
-          "uint64_t sa_rt_add(uint64_t a, \
-           uint64_t b);"
-     && Util.contains stream_c "sa_rt_add((int64_t)"
-     && not
-          (Util.contains stream_c
-             "unimplemented extern rt_add"));
+          "SA_WEAK int64_t rt_add(int64_t sa_p0, \
+           int64_t sa_p1) {"
+     && Util.contains stream_c
+          "unimplemented extern rt_add"
+     && Util.contains stream_c "rt_add((int64_t)"
+     && not (Util.contains stream_c "sa_rt_add(")
+     && stream134_ls out
+        = [ "main.c"; "stream130_manifest.json" ]
+     && manifest
+        = stream135_rd out "stream130_manifest.json"
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
   check "stream142 gate_sharded_identical"
     (let buf = Buffer.create 8192 in
      for i = 0 to 299 do
@@ -236595,6 +236604,161 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
           (Emit_c.emit_c_files_opt ~shrink:true
              ~constpool:true ~out_name:"main.c" m)
         = [ "main.c" ]);
+  (* stream143 (104940): foreign shapes beyond
+     rt_add -- void/no-args, f64, fallible,
+     multi foreign, foreign mixed with a defined
+     @export, defined @export alone (static
+     again), uncalled foreign, ruled-prefix
+     foreign -- each single-chunk streaming
+     main.c byte-identical to the default, with
+     exactly the manifest file extra. *)
+  check "stream143 foreign_shapes_equiv"
+    (let shapes =
+       [ ("f143_void",
+          "@export rt_go() -> void\n\
+           @main() -> i32:\nL_ENTRY:\n\
+           \    call @rt_go()\n    return 0\n");
+         ("f143_f64",
+          "@export rt_mix(x: f64) -> f64\n\
+           @main() -> i32:\nL_ENTRY:\n\
+           \    r = call @rt_mix(1.5)\n\
+           \    !r\n    return 0\n");
+         ("f143_fallible",
+          "@export rt_try(a: i64) -> i64!\n\
+           @main() -> i32:\nL_ENTRY:\n\
+           \    r = call @rt_try(1)\n\
+           \    !r\n    return 0\n");
+         ("f143_multi",
+          "@export rt_add(a: i64, b: i64) -> i64\n\
+           @export rt_sub(a: i64, b: i64) -> i64\n\
+           @main() -> i32:\nL_ENTRY:\n\
+           \    a = call @rt_add(1, 2)\n\
+           \    b = call @rt_sub(a, 1)\n\
+           \    !a\n    !b\n    return 0\n");
+         ("f143_mixed",
+          "@export rt_add(a: i64, b: i64) -> i64\n\
+           @export rt_mul(a: i64, b: i64) -> i64:\n\
+           L_ENTRY:\n    r = mul a, b\n\
+           \    !a\n    !b\n    return r\n\
+           @main() -> i32:\nL_ENTRY:\n\
+           \    a = call @rt_add(1, 2)\n\
+           \    b = call @rt_mul(a, 3)\n\
+           \    !a\n    !b\n    return 0\n");
+         ("f143_defined",
+          "@export rt_mul(a: i64, b: i64) -> i64:\n\
+           L_ENTRY:\n    r = mul a, b\n\
+           \    !a\n    !b\n    return r\n\
+           @main() -> i32:\nL_ENTRY:\n\
+           \    b = call @rt_mul(2, 3)\n\
+           \    !b\n    return 0\n");
+         ("f143_uncalled",
+          "@export rt_add(a: i64, b: i64) -> i64\n\
+           @main() -> i32:\nL_ENTRY:\n\
+           \    return 0\n");
+         ("f143_ruled",
+          "@export sa_std_ws_foo(a: i64) -> i64\n\
+           @main() -> i32:\nL_ENTRY:\n\
+           \    r = call @sa_std_ws_foo(1)\n\
+           \    !r\n    return 0\n") ]
+     in
+     List.for_all
+       (fun (name, src) ->
+          let (manifest, out) =
+            stream135_case name [ ("main.sa", src) ]
+              None
+          in
+          stream135_rd out "main.c"
+          = Emit_c.emit_c_opt ~shrink:true
+              ~constpool:true (shrink76_load src)
+          && stream134_ls out
+             = [ "main.c";
+                 "stream130_manifest.json" ]
+          && manifest
+             = stream135_rd out
+                 "stream130_manifest.json")
+       shapes);
+  (* stream143 (104940): manifest quiet contract.
+     The manifest file is kept and the driver
+     return value is its text; the CLI prints
+     neither it nor the success line unless
+     SA_EMIT_C_STREAM_VERBOSE=1 (parser pinned
+     here, CLI stdout/stderr face measured by
+     tools/stream142_gate.py).  Unset/0 quiet,
+     1 opt-in, anything else loud. *)
+  check "stream143 manifest_quiet_contract"
+    (let loud v =
+       try
+         ignore (Emit_c.stream_verbose_of ~verbose:(Some v));
+         false
+       with Emit_c.Emit_error msg ->
+         Util.contains msg "SA_EMIT_C_STREAM_VERBOSE"
+         && Util.contains msg "unset, 0 or 1"
+     in
+     let (manifest, out) =
+       stream135_case "quiet_manifest"
+         [ ("main.sa", stream135_main_const) ] None
+     in
+     not (Emit_c.stream_verbose_of ~verbose:None)
+     && not (Emit_c.stream_verbose_of ~verbose:(Some "0"))
+     && Emit_c.stream_verbose_of ~verbose:(Some "1")
+     && List.for_all loud
+          [ ""; "true"; "yes"; "on"; "01"; "2";
+            "-1"; " 1"; "1 " ]
+     && Sys.file_exists
+          (Filename.concat out
+             "stream130_manifest.json")
+     && manifest
+        = stream135_rd out "stream130_manifest.json");
+  (* stream143 (104940): multi-chunk foreign is
+     unchanged -- with two or more chunks a
+     foreign declaration still references the
+     defining chunk's sa_<name> (prototype, no
+     stub) and the definition keeps external
+     linkage; only the single-chunk shape took
+     default linkage. *)
+  check "stream143 multi_foreign_unchanged"
+    (let dir =
+       Filename.concat stream135_root "f143_multi130"
+     in
+     stream135_mkdir dir;
+     stream130_write
+       (Filename.concat dir "runtime.sa")
+       "@export rt_add(a: i64, b: i64) -> i64:\n\
+        L_ENTRY:\n    s = add a, b\n\
+        \    !a\n    !b\n    return s\n";
+     stream130_write
+       (Filename.concat dir "main.sa")
+       "@export rt_add(a: i64, b: i64) -> i64\n\
+        @main() -> i32:\nL_ENTRY:\n\
+        \    r = call @rt_add(1, 2)\n\
+        \    !r\n    return 0\n";
+     let out =
+       Filename.concat stream135_root
+         "f143_multi130_out"
+     in
+     stream135_rm out;
+     let manifest =
+       Emit_c.emit_c_stream130_dir ~shrink:true
+         ~constpool:true ~dir ~out_dir:out
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     let main_c = stream135_rd out "main.c" in
+     Util.contains manifest "\"chunks\":2"
+     && Util.contains runtime_c
+          "uint64_t sa_rt_add(uint64_t a, \
+           uint64_t b) {"
+     && not
+          (Util.contains runtime_c
+             "static uint64_t sa_rt_add")
+     && Util.contains main_c
+          "uint64_t sa_rt_add(uint64_t a, \
+           uint64_t b);"
+     && Util.contains main_c "sa_rt_add((int64_t)"
+     && not
+          (Util.contains main_c
+             "unimplemented extern rt_add")
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_foreign = []);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

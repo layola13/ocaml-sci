@@ -288,6 +288,18 @@ let do_build_c opts flags pos =
     let constpool =
       opt_on "constpool" "no-constpool" "SA_EMIT_C_CONSTPOOL"
     in
+    (* segment143 (relay 104940): manifest file
+       kept, stdout/stderr quiet by default;
+       SA_EMIT_C_STREAM_VERBOSE=1 restores both
+       (Emit_c.stream_verbose contract, parsed
+       here only so the default path below is
+       untouched whatever the variable holds) *)
+    let verbose =
+      try Emit_c.stream_verbose ()
+      with Emit_c.Emit_error msg ->
+        Printf.eprintf "error: build-c: %s\n%!" msg;
+        exit 2
+    in
     (try
        let manifest =
          if stream131 then
@@ -297,8 +309,10 @@ let do_build_c opts flags pos =
            Emit_c.emit_c_stream130_dir ~shrink ~constpool
              ~dir:path ~out_dir:out
        in
-       Printf.eprintf "build-c %s: %s -> %s\n%!" label path out;
-       print_string manifest
+       if verbose then begin
+         Printf.eprintf "build-c %s: %s -> %s\n%!" label path out;
+         print_string manifest
+       end
      with Emit_c.Emit_error msg ->
        Printf.eprintf "error: build-c %s: %s\n%!" label msg;
        exit 1);

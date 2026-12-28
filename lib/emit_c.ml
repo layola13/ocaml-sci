@@ -142,7 +142,16 @@ let fn_name (s : func_sig) = "sa_" ^ sanitize s.fname
    declaration references the defining chunk's
    [sa_<name>] symbol (no weak stub), and an @export
    definition in the chunk gets external linkage.
-   Empty outside the driver: default bytes unchanged. *)
+   Empty outside the driver: default bytes unchanged.
+   Segment143 (relay 104940): a single-chunk directory
+   does not activate this linkage at all (see
+   [emit_c_stream130_dir]), so a foreign declaration
+   there emits the default SA_WEAK stub under the
+   bare name and an @export definition stays static:
+   single-chunk streaming C is byte-identical to the
+   default, no new semantics.  The cross-chunk
+   reference shape above is the multi-chunk contract
+   only. *)
 let stream130_active : bool ref = ref false
 let stream130_foreign : string list ref = ref []
 let stream130_is_foreign (s : func_sig) =
@@ -67545,6 +67554,38 @@ let stream_env_mode () : stream_env_mode =
     ~stream130:(Sys.getenv_opt "SA_EMIT_C_STREAM130")
     ~stream131:(Sys.getenv_opt "SA_EMIT_C_STREAM131")
 
+(* Segment143 (relay 104940): streaming manifest
+   quiet contract.  The manifest file is kept
+   (written by the streaming drivers, return value
+   is its text), but the CLI no longer prints it
+   to stdout or the success line to stderr by
+   default.  SA_EMIT_C_STREAM_VERBOSE=1 is the
+   debug opt-in restoring both; unset or "0" is
+   quiet; anything else is rejected loudly naming
+   the variable and the legal set, in the
+   segment132 style.  Parsed only on the streaming
+   path, so the default path is byte-identical
+   whatever this variable holds. *)
+let stream_verbose_of ~verbose : bool =
+  match verbose with
+  | None | Some "0" -> false
+  | Some "1" -> true
+  | Some v ->
+      let shown =
+        if String.length v > 64
+        then String.sub v 0 64 ^ "..."
+        else v
+      in
+      emit_error
+        (Printf.sprintf
+           "SA_EMIT_C_STREAM_VERBOSE='%s' is not a \
+            legal value (unset, 0 or 1)"
+           shown)
+
+let stream_verbose () : bool =
+  stream_verbose_of
+    ~verbose:(Sys.getenv_opt "SA_EMIT_C_STREAM_VERBOSE")
+
 (* Segment130 (relay 103535): streaming read-in over a
    separate-units chunk directory, shadow only.  The
    64MiB source cap is NOT raised: it applies per chunk
@@ -67565,7 +67606,11 @@ let stream_env_mode () : stream_env_mode =
    manifest field set (segment141 single-chunk
    fallback contract: [stream130_manifest_text]
    below, this shape is also the stream131
-   single-chunk fallback product).  Still
+   single-chunk fallback product), and segment143
+   foreign stub equivalence (a single chunk keeps
+   default linkage, byte-identical C; the
+   cross-chunk foreign reference is multi-chunk
+   only).  Still
    pending for a default cut: this entry point,
    chunk ordering, and the per-chunk
    runtime/helper static surface (repeated per
@@ -67758,8 +67803,19 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
        let stem =
          String.sub name 0 (String.length name - 3)
        in
-       let foreign = stream130_foreign_of path in
-       stream130_active := true;
+       (* segment143 (relay 104940): single chunk
+          keeps default linkage -- foreign
+          declarations emit the default weak stub
+          and @export definitions stay static, so
+          the C products are byte-identical to the
+          default path; the cross-chunk foreign
+          reference shape activates only with two
+          or more chunks *)
+       let single = List.length names = 1 in
+       let foreign =
+         if single then [] else stream130_foreign_of path
+       in
+       stream130_active := not single;
        stream130_foreign := foreign;
        let files =
          try
