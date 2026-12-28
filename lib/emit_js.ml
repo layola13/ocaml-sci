@@ -32171,8 +32171,10 @@ let helper_rename5 =
 
 let helper_rename5_flag = ref false
 
-(* Ifbreak-some merge (js126 audit, A/B default
-   off; SA_JS_IFBREAK_SOME=1 enables): a run of
+(* Ifbreak-some merge (js126 audit, default on
+   since 2026-12-29 per muse DM98039
+   three-negative rule after harness 24/24 some;
+   SA_JS_IFBREAK_SOME=0 disables): a run of
    >=2 contiguous (whitespace-separated in the
    body) [if(X==C){_=N;break}] with the same
    plain ident [X] and target [N] rewrites to
@@ -32200,8 +32202,8 @@ let helper_rename5_flag = ref false
    path (connect run median neutral in sim). *)
 let ifbreak_some =
   match Sys.getenv_opt "SA_JS_IFBREAK_SOME" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Fallthrough-next (js107 audit, default on since
    2026-12-28 per muse DM98039 three-negative rule
