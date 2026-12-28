@@ -235595,6 +235595,273 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              "stream131_manifest")
      && Emit_c.stream_env_mode_of ~stream130:None
           ~stream131:None = Emit_c.Stream_off);
+  (* stream139 (104655): link_order file
+     contract.  Exactly one
+     stream131_link_order.txt at the out_dir
+     root, one relative TU name per line, no
+     header, trailing newline; carrier first
+     then segment_order, main file before its
+     shards, each name at most once, common
+     header / manifest / itself never listed,
+     manifest link_order field the same list;
+     inits never moves it; space/tab/UTF-8 stems
+     keep one line each, a newline/CR stem is
+     rejected loudly before anything is created
+     (the file cannot represent it); directory
+     occupant and staged failure leave previous
+     files untouched; single chunk / default
+     have no link-order file. *)
+  check "stream139 link_order_file_contract"
+    (let (manifest, out) =
+       stream135_case "lo_legal"
+         [ ("runtime.sa", stream135_rt_const);
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let big =
+       let buf = Buffer.create 8192 in
+       for i = 0 to 299 do
+         Buffer.add_string buf
+           (Printf.sprintf
+              "@worker%d(x: i64) -> i64:\nL_ENTRY:\n    \
+               r = add x, %d\n    return r\n"
+              i i)
+       done;
+       Buffer.contents buf
+     in
+     let (_, out2) =
+       stream135_case "lo_shards"
+         [ ("big.sa", big);
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let link = stream135_rd out "stream131_link_order.txt" in
+     Emit_c.stream131_link_order_name
+     = "stream131_link_order.txt"
+     && Emit_c.stream131_link_order_text
+          [ "a.c"; "a_tu_0000.c"; "b.c" ]
+        = "a.c\na_tu_0000.c\nb.c\n"
+     && Emit_c.stream131_link_order_text [ "a.c" ]
+        = "a.c\n"
+     && link
+        = "runtime.c\nruntime_tu_0000.c\nmain.c\n\
+           main_tu_0000.c\n"
+     && Util.contains manifest
+          "\"link_order\":[\"runtime.c\",\
+           \"runtime_tu_0000.c\",\"main.c\",\
+           \"main_tu_0000.c\"]"
+     && not (Util.contains link "sa_stream131_common.h")
+     && not
+          (Util.contains link "stream131_manifest.json")
+     && not
+          (Util.contains link "stream131_link_order.txt")
+     && stream134_count link "\n" = 4
+     && stream135_rd out2 "stream131_link_order.txt"
+        = "big.c\nbig_tu_0000.c\nbig_tu_0001.c\n\
+           main.c\nmain_tu_0000.c\n");
+  check "stream139 link_order_segments_and_inits"
+    (let (_, o1) =
+       stream135_case "lo_seg_partial" stream137_tri
+         (Some "{\"segments\":[\"main\"]}")
+     in
+     let (_, o2) =
+       stream135_case "lo_seg_dup" stream137_tri
+         (Some
+            "{\"segments\":[\"bbb\",\"bbb\",\"aaa\"]}")
+     in
+     let (_, o3) =
+       stream135_case "lo_seg_unknown" stream137_tri
+         (Some "{\"segments\":[\"bbb\",\"nope\"]}")
+     in
+     let (_, o4) =
+       stream135_case "lo_inits" stream137_tri
+         (Some "{\"inits\":[\"main\",\"main\"]}")
+     in
+     let (_, o5) =
+       stream135_case "lo_flip"
+         [ ("runtime.sa", stream135_rt_const);
+           ("main.sa", stream135_main_const) ]
+         (Some
+            "{\"chunks\":[\"main.sa\",\"runtime.sa\"]}")
+     in
+     let (_, o6) =
+       stream135_case "lo_runtime2"
+         [ ("runtime2.sa", stream136_const "R2" "r2");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let tri_link =
+       "aaa.c\naaa_tu_0000.c\nbbb.c\nbbb_tu_0000.c\n\
+        main.c\nmain_tu_0000.c\n"
+     in
+     stream135_rd o1 "stream131_link_order.txt"
+     = "aaa.c\naaa_tu_0000.c\nmain.c\n\
+        main_tu_0000.c\nbbb.c\nbbb_tu_0000.c\n"
+     && stream135_rd o2 "stream131_link_order.txt"
+        = tri_link
+     && stream135_rd o3 "stream131_link_order.txt"
+        = tri_link
+     && stream135_rd o4 "stream131_link_order.txt"
+        = tri_link
+     && stream135_rd o5 "stream131_link_order.txt"
+        = "runtime.c\nruntime_tu_0000.c\nmain.c\n\
+           main_tu_0000.c\n"
+     && stream135_rd o6 "stream131_link_order.txt"
+        = "runtime2.c\nruntime2_tu_0000.c\nmain.c\n\
+           main_tu_0000.c\n");
+  check "stream139 link_order_special_stems"
+    (let (_, o1) =
+       stream135_case "lo_space"
+         [ ("a b.sa", stream136_const "AB" "ab");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let (_, o2) =
+       stream135_case "lo_tab"
+         [ ("a\tb.sa", stream136_const "AB" "ab");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let (_, o3) =
+       stream135_case "lo_cafe"
+         [ ("caf\195\169.sa", stream136_const "CF" "cf");
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let loud name stem shown =
+       let out =
+         Filename.concat stream135_root (name ^ "_out")
+       in
+       let msg =
+         try
+           ignore
+             (stream135_case name
+                [ (stem ^ ".sa",
+                   stream136_const "AB" "ab");
+                  ("main.sa", stream135_main_const) ]
+                None);
+           ""
+         with Emit_c.Emit_error msg -> msg
+       in
+       Util.contains msg ("'" ^ shown ^ "'")
+       && Util.contains msg
+            "stream131_link_order.txt cannot \
+             represent as one line"
+       && not (Sys.file_exists out)
+     in
+     stream135_rd o1 "stream131_link_order.txt"
+     = "a b.c\na b_tu_0000.c\nmain.c\n\
+        main_tu_0000.c\n"
+     && stream135_rd o2 "stream131_link_order.txt"
+        = "a\tb.c\na\tb_tu_0000.c\nmain.c\n\
+           main_tu_0000.c\n"
+     && stream135_rd o3 "stream131_link_order.txt"
+        = "caf\195\169.c\ncaf\195\169_tu_0000.c\n\
+           main.c\nmain_tu_0000.c\n"
+     && loud "lo_newline" "a\nb" "a\\nb"
+     && loud "lo_cr" "a\rb" "a\\rb");
+  check "stream139 link_order_atomicity"
+    (let dir = Filename.concat stream135_root "lo_atom" in
+     stream135_mkdir dir;
+     stream130_write (Filename.concat dir "runtime.sa")
+       stream135_rt_const;
+     stream130_write (Filename.concat dir "main.sa")
+       stream135_main_const;
+     let out =
+       Filename.concat stream135_root "lo_atom_out"
+     in
+     stream135_mkdir out;
+     Unix.mkdir
+       (Filename.concat out "stream131_link_order.txt")
+       0o755;
+     stream130_write
+       (Filename.concat out "stream131_manifest.json")
+       "OLDM\n";
+     stream130_write (Filename.concat out "stale.c")
+       "STALE\n";
+     let raised =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir ~out_dir:out);
+         false
+       with Emit_c.Emit_error msg ->
+         Util.contains msg "stream131_link_order.txt"
+         && Util.contains msg "exists as a directory"
+     in
+     let dir2 =
+       Filename.concat stream135_root "lo_collide"
+     in
+     stream135_mkdir dir2;
+     stream130_write (Filename.concat dir2 "a-b.sa")
+       (stream136_const "AB" "ab");
+     stream130_write (Filename.concat dir2 "a_b.sa")
+       (stream136_const "AC" "ac");
+     stream130_write (Filename.concat dir2 "main.sa")
+       stream135_main_const;
+     let out2 =
+       Filename.concat stream135_root "lo_collide_out"
+     in
+     stream135_mkdir out2;
+     stream130_write
+       (Filename.concat out2 "stream131_link_order.txt")
+       "OLDL\n";
+     stream130_write
+       (Filename.concat out2 "stream131_manifest.json")
+       "OLDM\n";
+     stream130_write (Filename.concat out2 "stale.c")
+       "STALE\n";
+     let raised2 =
+       try
+         ignore
+           (Emit_c.emit_c_stream131_dir ~shrink:true
+              ~constpool:true ~dir:dir2 ~out_dir:out2);
+         false
+       with Emit_c.Emit_error msg ->
+         Util.contains msg "hook name collision"
+     in
+     raised
+     && stream134_ls out
+        = [ "stale.c"; "stream131_link_order.txt";
+            "stream131_manifest.json" ]
+     && stream135_rd out "stream131_manifest.json"
+        = "OLDM\n"
+     && stream135_rd out "stale.c" = "STALE\n"
+     && raised2
+     && stream134_ls out2
+        = [ "stale.c"; "stream131_link_order.txt";
+            "stream131_manifest.json" ]
+     && stream135_rd out2 "stream131_link_order.txt"
+        = "OLDL\n"
+     && stream135_rd out2 "stream131_manifest.json"
+        = "OLDM\n"
+     && stream135_rd out2 "stale.c" = "STALE\n");
+  check "stream139 link_order_single_and_default"
+    (let (manifest, out) =
+       stream135_case "lo_single"
+         [ ("main.sa", stream135_main_const) ] None
+     in
+     let (manifest2, out2) =
+       stream135_case "lo_single_newline"
+         [ ("a\nb.sa", stream135_main_const) ] None
+     in
+     let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     Util.contains manifest "\"segment\":130"
+     && stream134_ls out
+        = [ "main.c"; "stream130_manifest.json" ]
+     && Util.contains manifest2 "\"segment\":130"
+     && stream134_ls out2
+        = [ "a\nb.c"; "stream130_manifest.json" ]
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m)
+             "stream131_link_order")
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:None = Emit_c.Stream_off);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

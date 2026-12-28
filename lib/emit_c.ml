@@ -67753,9 +67753,11 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
    dispatcher shape (segment137:
    [stream131_dispatcher_hooks] /
    [stream131_dispatcher_text]), manifest field
-   set (segment138: [stream131_manifest_text]).
-   Still pending: link-order file, matching
-   rules, single-chunk fallback.  Default bytes
+   set (segment138: [stream131_manifest_text]),
+   link-order file (segment139:
+   [stream131_link_order_text]).
+   Still pending: matching rules, single-chunk
+   fallback.  Default bytes
    unchanged (stream130_active linkage semantics are
    the segment130 ones). *)
 
@@ -68488,8 +68490,9 @@ let stream131_dispatcher_text hooks =
      hooks (string list, dispatcher call order,
        segment137);
      link_order (string list, the
-       [stream131_link_order.txt] lines; that
-       file is a later interface item);
+       [stream131_link_order.txt] lines,
+       segment139 contract; field and file
+       lines are the same list);
      vm_hwm_kb (integer, process VmHWM from
        [/proc/self/status], 0 when unreadable;
        the one jitter field -- reruns of the
@@ -68564,6 +68567,83 @@ let stream131_manifest_text ~chunks ~carrier
     (stream131_json_list hooks)
     (stream131_json_list link_order) vm_hwm_kb
     (String.concat "," chunk_list)
+
+(* Segment139 (relay 104655): link-order file
+   contract, single source of truth.  A
+   multi-chunk stream131 emission writes exactly
+   one [stream131_link_order_name] at the
+   [out_dir] root, beside the chunk [.c] files,
+   committed through the segment133 staging and
+   segment134 commit precheck before the
+   manifest (the commit marker, written last):
+   a failed emission or a pre-existing directory
+   at this name leaves any previous link-order
+   file and manifest untouched, no half product
+   lands.  The text, rendered by
+   [stream131_link_order_text], is one relative
+   file name per line, no header, every line
+   newline-terminated including the last; names
+   are bare file names, never paths.  Line
+   order: the carrier chunk file first, then
+   its shards, then the remaining chunks in
+   [segment_order] (the [segments] list when it
+   matched, unlisted stems in chunk order after
+   it, else chunk order; segment135/137), each
+   chunk's main file [<stem>.c] followed by its
+   shards [<stem>_tu_NNNN.c] in shard index
+   order.  The [inits] list never moves this
+   order; it only orders dispatcher calls.
+   Every name appears at most once (duplicate
+   [segments] registrations are deduplicated
+   first-occurrence, segment135, and a stem
+   spelling another chunk's shard is rejected
+   at entry, segment133).  The common header
+   [stream131_common_header_name], the manifest
+   [stream131_manifest_name] and this file
+   itself never appear: only translation units
+   a linker consumes.  The manifest
+   ["link_order"] field (segment138) is this
+   same list, item for item.  Consumers read
+   line by line: a stem may contain spaces or
+   tabs and its line still names one file, so
+   whitespace-splitting the file is not the
+   contract.  A stem containing a newline or
+   carriage return cannot be represented one
+   name per line (the line would split, the
+   file would disagree with the manifest field
+   and name files that do not exist), so a
+   multi-chunk emission rejects such a stem
+   loudly with [Emit_error] naming it (escaped)
+   before anything is created, like the
+   segment133 empty-stem rule.  A single chunk
+   delegates to segment130 and writes no
+   link-order file (the fallback shape is a
+   later interface item; a single newline stem
+   keeps that shape).  Streaming stays shadow
+   behind the segment132 env gate; the default
+   path never enters here and produces no
+   link-order file. *)
+let stream131_link_order_name =
+  "stream131_link_order.txt"
+
+let stream131_link_order_text link_order =
+  String.concat "\n" link_order ^ "\n"
+
+let stream131_check_link_order_stems stems =
+  match
+    List.find_opt
+      (fun stem ->
+         String.contains stem '\n'
+         || String.contains stem '\r')
+      stems
+  with
+  | Some stem ->
+      emit_error
+        (Printf.sprintf
+           "stream131: chunk stem '%s' contains a newline or carriage return, which %s cannot represent as one line"
+           (stream131_json_escape stem)
+           stream131_link_order_name)
+  | None -> ()
 
 (* Staged body of [emit_c_stream131_dir] below:
    assumes the entry contract validation passed and
@@ -68871,11 +68951,12 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
         ordered_stems
     in
     let link_text =
-      String.concat "\n" link_order ^ "\n"
+      stream131_link_order_text link_order
     in
     let oc =
       open_out_bin
-        (Filename.concat out_dir "stream131_link_order.txt")
+        (Filename.concat out_dir
+           stream131_link_order_name)
     in
     output_string oc link_text;
     close_out oc;
@@ -68945,15 +69026,20 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    ([stream131_dispatcher_hooks] /
    [stream131_dispatcher_text]) and the manifest
    field set (segment138:
-   [stream131_manifest_text]); link order and
-   inits/segments matching are later interface
-   items; their current shapes are unchanged.
+   [stream131_manifest_text]) and the link-order
+   file (segment139:
+   [stream131_link_order_text]);
+   inits/segments matching is a later interface
+   item; its current shape is unchanged.
 
    Illegal shapes are rejected loudly with
    [Emit_error] before anything is created, in
    this order: [dir] missing or not a directory;
    no [.sa] chunks; an empty chunk stem ([.sa]);
-   a shard-name collision (one stem equals
+   a multi-chunk stem containing a newline or
+   carriage return (segment139: the link-order
+   file cannot represent it as one line); a
+   shard-name collision (one stem equals
    another stem ^ "_tu_" ^ at least 4 digits, so
    its [<stem>.c] would silently overwrite that
    chunk's shard); [out_dir] empty, present but
@@ -69036,6 +69122,8 @@ let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
             "stream131: chunk stem '%s' collides with a shard file of chunk '%s'"
             stem other)
    | None -> ());
+  if List.length names > 1 then
+    stream131_check_link_order_stems stems;
   let out_exists = Sys.file_exists out_dir in
   if out_dir = "" then
     emit_error "stream131: out_dir is empty";
