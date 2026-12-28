@@ -32100,8 +32100,10 @@ let semi_brace2 =
   | Some "0" -> false
   | _ -> true
 
-(* Negated order comparison (js110 audit, A/B
-   default off; SA_JS_NEG_CMP=1 enables):
+(* Negated order comparison (js110 audit,
+   default on since 2026-12-28 per muse DM98039
+   three-negative rule after harness 24/24;
+   SA_JS_NEG_CMP=0 disables):
    [if(!(x>0))]->[if(x<=0)] and the other three
    order flips, 1,453 sites on the js109 connect.
    Order negation is NOT exact for NaN/undefined
@@ -32117,8 +32119,8 @@ let semi_brace2 =
    BEAR review. *)
 let neg_cmp =
   match Sys.getenv_opt "SA_JS_NEG_CMP" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Runtime [ptr] parameter rename (js109 audit,
    default on since 2026-12-28 stacked with
