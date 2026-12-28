@@ -32237,6 +32237,27 @@ let dunder_prefix =
 
 let dunder_map : (string * string) list ref = ref []
 
+(* Bang-call paren drop (js116 audit, A/B default
+   off; SA_JS_BANG_CALL=1 enables):
+   [if(!(f(args)))]->[if(!f(args))], 180 sites on
+   the js115 connect 2,509,921 B (callee plain
+   ident, args ident/comma only, no nested paren).
+   [!] binds the call result either way, so the
+   forms are identical in evaluation order,
+   effects and truthiness.  Text sim on the final
+   default text raw -360 / gzip9 -80 /
+   brotli11 -132 three-negative (earlier clusters
+   measured brotli-positive; the js115 dunder
+   rename flipped the marginal).  Strings/
+   comments verbatim, dynamic surface/template/
+   regex shape aborts, <30 sites unchanged.
+   Outermost pass (sim measured on the final
+   default text).  Please BEAR review. *)
+let bang_call =
+  match Sys.getenv_opt "SA_JS_BANG_CALL" with
+  | Some "1" -> true
+  | _ -> false
+
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
   | Some "0" -> false
@@ -39441,6 +39462,157 @@ let if_brace_body body =
 let if_brace3_body body =
   if not if_brace3 then body
   else if_brace_gen ~max_depth:3 ~max_len:22 body
+
+(* Bang-call paren drop (js116 audit; switch
+   above): see switch comment for the argument.
+   Please BEAR review. *)
+let bang_call_body body =
+  if not bang_call then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let abort = ref false in
+      let sites = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then i := n + 1
+          done;
+          if not !closed then abort := true
+          else begin
+            Buffer.add_substring out body start
+              (!i - start);
+            prev_sig := '"'
+          end
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/'
+              then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := '/'
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "if(!("
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          (* [if(!(IDENT(args)))] with args ident/comma
+             only: drop the outer paren pair. *)
+          let j = ref (!i + 5) in
+          let matched = ref false in
+          if
+            !j < n && is_ident body.[!j]
+            && not (is_digit body.[!j])
+          then begin
+            while !j < n && is_ident body.[!j] do
+              incr j
+            done;
+            if !j < n && body.[!j] = '(' then begin
+              incr j;
+              let astart = !j in
+              while
+                !j < n
+                && (is_ident body.[!j] || body.[!j] = ',')
+              do
+                incr j
+              done;
+              if starts_with_at !j ")))"
+                 && (!j = astart
+                     || (body.[astart] <> ','
+                         && body.[!j - 1] <> ','))
+              then begin
+                Buffer.add_string out "if(!";
+                Buffer.add_substring out body (!i + 5)
+                  (!j + 1 - (!i + 5));
+                Buffer.add_char out ')';
+                i := !j + 3;
+                prev_sig := ')';
+                incr sites;
+                matched := true
+              end
+            end
+          end;
+          if not !matched then begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else Buffer.contents out
+    end
+  end
 
 (* Dunder-prefix rename (js115 audit; switch
    above): see switch comment for the argument.
@@ -54317,7 +54489,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    dunder_prefix_body
+    bang_call_body
+      (dunder_prefix_body
       (if_brace3_body
       (if_brace_body
       (neg_eq_assign_body
@@ -54379,7 +54552,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
