@@ -8885,6 +8885,86 @@ L_ENTRY:
      ^ "const c=api.memAlloc(131072);const d=api.memAlloc(131072);"
      ^ "console.log((c===a&&d!==a)?42:0)")
     "42";
+  (* cross-pool coalescing: a munmap-pool node physically
+     adjacent to a free-list bucket block must merge across
+     pools, so a larger alloc (or mmap) reuses the combined
+     span instead of bumping.  mmap obj is followed directly
+     by the next bump header, so map-then-alloc are adjacent. *)
+  check_glue "mem crosspool munmap alloc merge serves large alloc"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.instance.exports.unmap64k(m);api.memFree(a);"
+     ^ "const c=api.memAlloc(131072);"
+     ^ "console.log((c===m+8n)?42:0)")
+    "42";
+  check_glue "mem crosspool alloc munmap merge serves large mmap"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@export map128k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 131072, 3, 34, -1, 0)
+    return p
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.instance.exports.unmap64k(m);"
+     ^ "const c=api.instance.exports.map128k();"
+     ^ "console.log((c===m)?42:0)")
+    "42";
+  check_glue "mem crosspool merged doublefree doubleunmap rejected"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.instance.exports.unmap64k(m);api.memFree(a);"
+     ^ "api.memFree(a);"
+     ^ "const u2=api.instance.exports.unmap64k(m);"
+     ^ "const c=api.memAlloc(131072);const d=api.memAlloc(131072);"
+     ^ "console.log((u2===-1&&c===m+8n&&d!==c)?42:0)")
+    "42";
   (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
      form -- depth 1 there targets a 0-operand construct,
      so instantiation itself CompileErrors in

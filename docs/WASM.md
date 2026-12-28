@@ -1647,3 +1647,33 @@ byteLength 65.0625→1.0625MiB（无合并时 1MiB 每轮
 bump）。残余：入列扫描全桶为 O(池节点数)，take 仍
 桶内 first-fit；munmap 池与 free-list 桶之间不跨池
 合并（mmap 块与 alloc 块相邻不拼）。
+
+munmap 池与 free-list 跨池相邻合并（2026-12-28，
+运行内存第七压）：入列扫描两池——`sa_wasm_mem_push`
+（alloc free/release/take split 余块）扫描 munmap 池，
+`munmap` 扫描 14 个 size-class 桶；物理相邻（alloc 块
+跨度 ptr-8..ptr+size 与 munmap 节点 addr..addr+len
+一端恰接另一端）即吸收合并，重复扫描至无相邻
+（桥接两池多块一次全合并）。合并块归属 munmap 池
+（节点跨度为合并全跨度）；alloc take 桶内无合身块时
+跨池扫描 munmap 节点（addr 8 对齐、len>=size+8，
+header 占 8 字节，commit 到取用段+余块头，余块经
+mem_push 再入列可继续合并），mmap 池内无合身节点时
+跨池扫描桶块（跨度 cap+8>=len，返回 header 起址，
+余块同走 mem_push，16..23 字节余块入 munmap 节点）。
+语义边界：与任一池节点重叠（非相邻）入列拒绝——
+alloc double-free 跨池合并后重复 give 拒绝、重复
+munmap 合并区 EINVAL（探针覆盖）；未 commit 的
+reserve 段被 alloc 跨池取用时先 commit 取用段
+（grow 到该段尾，懒提交收益保留在未取用余段）；
+addr 非 8 对齐的 munmap 节点不供 alloc 取用（仍供
+mmap）。arenaRestore 过滤相容：合并节点在 munmap
+池按合并块尾判定，跨界整节点摘除。合成跨池碎片
+churn 同口径：64 轮 mmap 512KiB+相邻 alloc 512KiB、
+munmap+free、alloc 1MiB、free，byteLength
+2.0625→1.0625MiB、合并复用 64/64（无跨池合并时
+两池各自复用但 1MiB 块另占一跨度）。残余：入列
+扫描两池 O(池节点数)，take 桶内/池内 first-fit；
+mmap bump 块 header 8 字节在 munmap 节点跨度之外，
+与前邻 alloc 块之间留 8 字节缝不拼（mmap 块后邻
+alloc 块无缝可拼）。

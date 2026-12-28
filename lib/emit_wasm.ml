@@ -4254,13 +4254,14 @@ L_R13:
 L_ENTRY:
     cur = add p, 0
     cursize = add size, 0
+    tomun = add 0, 0
     jmp L_SCAN
 L_SCAN:
     idx = add 0, 0
     jmp L_BLOOP
 L_BLOOP:
     over = sgt idx, 13
-    br over -> L_INSERT, L_BSLOT
+    br over -> L_MSCAN, L_BSLOT
 L_BSLOT:
     st = &SA_WASM_THR_STATE
     off = mul idx, 8
@@ -4300,6 +4301,70 @@ L_MSIZE:
     cursize = add cursize, cap
     cursize = add cursize, 8
     jmp L_SCAN
+L_MSCAN:
+    st3 = &SA_WASM_THR_STATE
+    mprev = add st3, 64
+    mnode = load mprev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null mnode -> L_DECIDE, L_MCHK
+L_MCHK:
+    mlen = load mnode+8 as i64
+    curlo = sub cur, 8
+    curhi = add cur, cursize
+    mhi = add mnode, mlen
+    madj1 = eq curhi, mnode
+    br madj1 -> L_MMERGE, L_MADJ2
+L_MADJ2:
+    madj2 = eq mhi, curlo
+    br madj2 -> L_MMERGE, L_MOVL
+L_MOVL:
+    mo1 = ult curlo, mhi
+    mo2 = ult mnode, curhi
+    movl = and mo1, mo2
+    br movl -> L_ABORT, L_MNEXT
+L_MNEXT:
+    mprev = add mnode, 0
+    mnode = load mnode+0 as i64
+    jmp L_MLOOP
+L_MMERGE:
+    mnxt = load mnode+0 as i64
+    store mprev+0, mnxt as i64
+    mlt = ult mnode, curlo
+    br mlt -> L_MLO1, L_MLO2
+L_MLO1:
+    mlo = add mnode, 0
+    jmp L_MHI
+L_MLO2:
+    mlo = add curlo, 0
+    jmp L_MHI
+L_MHI:
+    mgt = ugt mhi, curhi
+    br mgt -> L_MHI1, L_MHI2
+L_MHI1:
+    mtop = add mhi, 0
+    jmp L_MSET
+L_MHI2:
+    mtop = add curhi, 0
+    jmp L_MSET
+L_MSET:
+    cursize = sub mtop, mlo
+    cursize = sub cursize, 8
+    cur = add mlo, 8
+    tomun = add 0, 1
+    jmp L_SCAN
+L_DECIDE:
+    br tomun -> L_MINSERT, L_INSERT
+L_MINSERT:
+    mlo2 = sub cur, 8
+    mlen2 = add cursize, 8
+    mhead = load st3+64 as i64
+    store mlo2+0, mhead as i64
+    store mlo2+8, mlen2 as i64
+    store st3+64, mlo2 as i64
+    return
+L_ABORT:
+    return
 L_INSERT:
     idx2 = call @sa_wasm_mem_class(cursize)
     st2 = &SA_WASM_THR_STATE
@@ -4400,7 +4465,7 @@ L_IDX:
     jmp L_BUCKET
 L_BUCKET:
     over = sgt idx, 13
-    br over -> L_NONE, L_SLOT
+    br over -> L_MSCAN, L_SLOT
 L_SLOT:
     off = mul idx, 8
     slot0 = add st, 80
@@ -4441,6 +4506,57 @@ L_WHOLE:
     hdr2 = sub node, 8
     store hdr2+0, cap as i64
     return node
+L_MSCAN:
+    mprev = add st, 64
+    mnode = load mprev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null mnode -> L_NONE, L_MCHK
+L_MCHK:
+    mlen = load mnode+8 as i64
+    mneed = add size, 8
+    mfit = uge mlen, mneed
+    br mfit -> L_MALIGN, L_MNEXT
+L_MALIGN:
+    mal = and mnode, 7
+    br mal -> L_MNEXT, L_MTAKE
+L_MNEXT:
+    mprev = add mnode, 0
+    mnode = load mnode+0 as i64
+    jmp L_MLOOP
+L_MTAKE:
+    mnxt = load mnode+0 as i64
+    store mprev+0, mnxt as i64
+    mt = add size, 7
+    mused = and mt, -8
+    mcmt = add mused, 32
+    mcap = sub mlen, 8
+    mrem = sub mcap, mused
+    mhasrem = uge mrem, 24
+    br mhasrem -> L_MCMT, L_MCMTALL
+L_MCMTALL:
+    mcmt = add mlen, 0
+    jmp L_MCMT
+L_MCMT:
+    mc = call @sa_wasm_mem_commit(mnode, mcmt)
+    mbadc = ne mc, 0
+    br mbadc -> L_NONE, L_MHDR
+L_MHDR:
+    br mhasrem -> L_MSPLIT, L_MWHOLE
+L_MSPLIT:
+    store mnode+0, mused as i64
+    mrstart = add mnode, 8
+    mrstart = add mrstart, mused
+    store mrstart+0, 0 as i64
+    mrobj = add mrstart, 8
+    mrcap = sub mrem, 8
+    call @sa_wasm_mem_push(mrobj, mrcap)
+    mobj = add mnode, 8
+    return mobj
+L_MWHOLE:
+    store mnode+0, mcap as i64
+    mobj2 = add mnode, 8
+    return mobj2
 L_NONE:
     return 0
 @sa_wasm_mem_alloc(size: u64, nozero: i64) -> ptr:
@@ -4540,7 +4656,7 @@ L_SCAN:
     node = load prev+0 as i64
     jmp L_LOOP
 L_LOOP:
-    br_null node -> L_ALLOC, L_CHK
+    br_null node -> L_BSCAN, L_CHK
 L_CHK:
     nlen = load node+8 as i64
     fits = uge nlen, len
@@ -4571,6 +4687,61 @@ L_ZEROIT:
 L_MEMSET:
     memset node, 0, len
     return node
+L_BSCAN:
+    bidx = add 0, 0
+    jmp L_BBLOOP
+L_BBLOOP:
+    bover = sgt bidx, 13
+    br bover -> L_ALLOC, L_BBSLOT
+L_BBSLOT:
+    boff = mul bidx, 8
+    bslot0 = add st, 80
+    bprev = ptr_add bslot0, boff
+    bnode = load bprev+0 as i64
+    jmp L_BNLOOP
+L_BNLOOP:
+    br_null bnode -> L_BNEXTB, L_BNCHK
+L_BNCHK:
+    bcap = load bnode+8 as i64
+    bspan = add bcap, 8
+    bfit = uge bspan, len
+    br bfit -> L_BTAKE, L_BNNEXT
+L_BNNEXT:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_BNLOOP
+L_BNEXTB:
+    bidx = add bidx, 1
+    jmp L_BBLOOP
+L_BTAKE:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    baddr = sub bnode, 8
+    bt = add len, 15
+    balen = and bt, -16
+    brem = sub bspan, balen
+    bhasrem = sge brem, 24
+    br bhasrem -> L_BSPLIT, L_BREM16
+L_BSPLIT:
+    brstart = add baddr, balen
+    store brstart+0, 0 as i64
+    brobj = add brstart, 8
+    brcap = sub brem, 8
+    call @sa_wasm_mem_push(brobj, brcap)
+    jmp L_BZERO
+L_BREM16:
+    bhas16 = sge brem, 16
+    br bhas16 -> L_BNODE, L_BZERO
+L_BNODE:
+    brstart2 = add baddr, balen
+    bhead = load st+64 as i64
+    store brstart2+0, bhead as i64
+    store brstart2+8, brem as i64
+    store st+64, brstart2 as i64
+    jmp L_BZERO
+L_BZERO:
+    memset baddr, 0, len
+    return baddr
 L_ALLOC:
     q = alloc len
     memset q, 0, len
@@ -4602,7 +4773,7 @@ L_SCAN:
     node = load prev+0 as i64
     jmp L_LOOP
 L_LOOP:
-    br_null node -> L_PUSH, L_CHK
+    br_null node -> L_BSCAN, L_CHK
 L_CHK:
     nlen = load node+8 as i64
     cend = add cur, curlen
@@ -4631,6 +4802,54 @@ L_MLO:
     jmp L_MLEN
 L_MLEN:
     curlen = add curlen, nlen
+    jmp L_SCAN
+L_BSCAN:
+    bidx = add 0, 0
+    jmp L_BBLOOP
+L_BBLOOP:
+    bover = sgt bidx, 13
+    br bover -> L_PUSH, L_BBSLOT
+L_BBSLOT:
+    boff = mul bidx, 8
+    bslot0 = add st, 80
+    bprev = ptr_add bslot0, boff
+    bnode = load bprev+0 as i64
+    jmp L_BNLOOP
+L_BNLOOP:
+    br_null bnode -> L_BNEXTB, L_BNCHK
+L_BNCHK:
+    bcap = load bnode+8 as i64
+    blo = sub bnode, 8
+    bhi = add bnode, bcap
+    bcend = add cur, curlen
+    badj1 = eq bcend, blo
+    br badj1 -> L_BMERGE, L_BADJ2
+L_BADJ2:
+    badj2 = eq bhi, cur
+    br badj2 -> L_BMERGE, L_BOVL
+L_BOVL:
+    bo1 = ult cur, bhi
+    bo2 = ult blo, bcend
+    bovl = and bo1, bo2
+    br bovl -> L_BAD, L_BNNEXT
+L_BNNEXT:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_BNLOOP
+L_BNEXTB:
+    bidx = add bidx, 1
+    jmp L_BBLOOP
+L_BMERGE:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    blt = ult blo, cur
+    br blt -> L_BMLO, L_BMLEN
+L_BMLO:
+    cur = add blo, 0
+    jmp L_BMLEN
+L_BMLEN:
+    curlen = add curlen, bcap
+    curlen = add curlen, 8
     jmp L_SCAN
 L_PUSH:
     c = call @sa_wasm_mem_commit(cur, 16)
