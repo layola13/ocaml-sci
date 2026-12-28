@@ -232383,6 +232383,422 @@ L_ENTRY:
        && Util.contains line "\"span_fallback\":0"
      in
      with_report = without && reported);
+  (* blocklist122 (102468): extern core-link root
+     seventh batch -- 23 of the 290 uncovered
+     core-link entries (58 cases/143 names, refs
+     1707, bytes 53216, fallible/sa_fr 0):
+     sa_netx 7 + sa_rsa 8 + sa_modstate 8, 17 arms
+     recorded arm by arm from emit_core (netx 7
+     whole group, rsa 6 whole group, modstate 4
+     get/set pairs sharing a helper; all
+     single-helper value, no prelude, no status
+     arm, no conditional name; corpus 23
+     entries/17 names, refs 158, bytes 5623),
+     each body registers as its own extern_core
+     dynamic family on the segment115 root_names
+     channel, root name and reference row
+     declared per arm from the emission
+     conditions (SA_CORE_LINK + self + helper +
+     sa_p<i> per declared parameter +
+     sa_fallible iff fallible-or-status + sa_fr
+     iff status), never scanned from the emitted
+     text; below the arm arity guard the
+     weak-stub path registers instead.  Shadow
+     first via
+     extern_core_netx_rsa_modstate_cut=false
+     (the segment116-121 batches stay cut), cut
+     after the dual (shapes + corpus) came back
+     all-zero, corpus est 23 exact *)
+  let blocklist122_src =
+    {|@extern sa_netx_broadcast(a: u64, &b: ptr, c: u64, &d: ptr, e: u64) -> i32
+@extern sa_netx_shutdown() -> u64
+@extern sa_rsa_jwk_to_spki(&a: ptr, b: u64, &c: ptr, d: u64, &e: ptr, f: u64, &g: ptr) -> i32
+@extern sa_rsa_pkcs1_sign(&a: ptr, b: u64, c: u64, &d: ptr, e: u64, &f: ptr, g: u64, &h: ptr) -> i32
+@extern sa_rsa_generate_keypair(a: u64, &b: ptr, c: u64, &d: ptr, e: u64, f: u64, &g: ptr) -> i32
+@extern sa_modstate_get(a: u64) -> u64
+@extern sa_modstate_set_u64(a: u64, b: u64) -> u64
+@extern sa_rsa_spki_to_jwk(&a: ptr, b: u64) -> i32
+@extern sa_ed25519_sign(a: u64, b: u64, c: u64, d: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_ed25519_sign(0, 0, 0, 0)
+    !a
+    return 0
+|}
+  in
+  check "blocklist122 extern_core_family_covers"
+    (let m = shrink76_load blocklist122_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           Util.starts_with n "sa_netx_"
+                             || Util.starts_with n "sa_rsa_"
+                             || Util.starts_with n "sa_modstate_")
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [             ( [ "sa_modstate_get" ], [], false,
+              [ ( "sa_modstate_get",
+                  [ "SA_CORE_LINK"; "sa_cx_modstate_get";
+                    "sa_modstate_get"; "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_modstate_set_u64" ], [], false,
+              [ ( "sa_modstate_set_u64",
+                  [ "SA_CORE_LINK"; "sa_cx_modstate_set";
+                    "sa_modstate_set_u64"; "sa_p0"; "sa_p1" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_netx_broadcast" ], [], false,
+              [ ( "sa_netx_broadcast",
+                  [ "SA_CORE_LINK"; "sa_cx_netx_broadcast";
+                    "sa_netx_broadcast"; "sa_p0"; "sa_p1";
+                    "sa_p2"; "sa_p3"; "sa_p4" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_netx_shutdown" ], [], false,
+              [ ( "sa_netx_shutdown",
+                  [ "SA_CORE_LINK"; "sa_cx_netx_shutdown";
+                    "sa_netx_shutdown" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_rsa_generate_keypair" ], [], false,
+              [ ( "sa_rsa_generate_keypair",
+                  [ "SA_CORE_LINK"; "sa_cx_cr_rsa_keygen";
+                    "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3"; "sa_p4";
+                    "sa_p5"; "sa_p6"; "sa_rsa_generate_keypair" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_rsa_jwk_to_spki" ], [], false,
+              [ ( "sa_rsa_jwk_to_spki",
+                  [ "SA_CORE_LINK"; "sa_cx_der_rsa_jwk_to_spki";
+                    "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3"; "sa_p4";
+                    "sa_p5"; "sa_p6"; "sa_rsa_jwk_to_spki" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_rsa_pkcs1_sign" ], [], false,
+              [ ( "sa_rsa_pkcs1_sign",
+                  [ "SA_CORE_LINK"; "sa_cx_rsa_pkcs1_sign";
+                    "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3"; "sa_p4";
+                    "sa_p5"; "sa_p6"; "sa_p7";
+                    "sa_rsa_pkcs1_sign" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 933
+     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_named_aligned = 610
+     && fam.Emit_c.fr_unnamed_aligned = 323
+     && fam.Emit_c.fr_families = 27
+     && fam.Emit_c.fr_declared_names = 591
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 933
+     && a.Emit_c.bla_span_exact = 933
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 934
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist122 extern_core_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n ->
+                          Util.starts_with n "sa_netx_"
+                             || Util.starts_with n "sa_rsa_"
+                             || Util.starts_with n "sa_modstate_")
+                       d.Emit_c.fam_root_names
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_ed25519_sign(a: u64, b: u64, c: u64, d: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_ed25519_sign(0, 0, 0, 0)\n    !a\n"
+           ^ "    return 0\n")
+        = []
+     && roots
+          ("@extern sa_rsa_spki_to_jwk(&a: ptr, b: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots blocklist122_src
+        = [ "sa_modstate_get"; "sa_modstate_set_u64";
+            "sa_netx_broadcast"; "sa_netx_shutdown";
+            "sa_rsa_generate_keypair";
+            "sa_rsa_jwk_to_spki";
+            "sa_rsa_pkcs1_sign" ]
+     && (let batch =
+           [ ("sa_modstate_get", 1);
+            ("sa_modstate_get_u64", 1);
+            ("sa_modstate_set", 2);
+            ("sa_modstate_set_u64", 2);
+            ("sa_netx_broadcast", 5);
+            ("sa_netx_close_slot", 1);
+            ("sa_netx_init", 2);
+            ("sa_netx_listen", 3);
+            ("sa_netx_push_outbound", 4);
+            ("sa_netx_recv_ticket", 2);
+            ("sa_netx_shutdown", 0);
+            ("sa_rsa_generate_keypair", 7);
+            ("sa_rsa_jwk_to_spki", 7);
+            ("sa_rsa_oaep_sha256_decrypt", 9);
+            ("sa_rsa_pkcs1_sign", 8);
+            ("sa_rsa_pkcs1_verify", 8);
+            ("sa_rsa_spki_to_jwk", 5) ]
+         in
+         let params g =
+           String.concat ", "
+             (List.init g (fun i ->
+                  if i mod 2 = 0
+                  then Printf.sprintf "&a%d: ptr" i
+                  else Printf.sprintf "a%d: u64" i))
+         in
+         let src =
+           String.concat ""
+             (List.map
+                (fun (nm, g) ->
+                   Printf.sprintf "@extern %s(%s) -> i32\n"
+                     nm (params g))
+                batch)
+           ^ "@extern sa_ed25519_sign(a: u64, b: u64, c: u64, d: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_ed25519_sign(0, 0, 0, 0)\n    !a\n"
+           ^ "    return 0\n"
+         in
+         let m = shrink76_load src in
+         let (text, blocks, families, piece_groups) =
+           Emit_c.emit_c_full_blocks_pieces m
+         in
+         let a =
+           Emit_c.blocklist_analyze_families ~extra_roots:[]
+             ~piece_groups text blocks families
+         in
+         let fam = a.Emit_c.bla_family in
+         roots src
+         = List.sort compare
+             (List.map (fun (nm, _) -> nm) batch)
+         && fam.Emit_c.fr_aligned = 942
+         && fam.Emit_c.fr_uncovered = 1
+         && fam.Emit_c.fr_named_aligned = 619
+         && fam.Emit_c.fr_unnamed_aligned = 323
+         && fam.Emit_c.fr_families = 36
+         && fam.Emit_c.fr_declared_names = 600
+         && a.Emit_c.bla_ref_group_missing = 0
+         && a.Emit_c.bla_ref_group_extra = 0
+         && a.Emit_c.bla_ref_closure_missing = 0
+         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_fallback = 0
+         && a.Emit_c.bla_span_covered = 942
+         && a.Emit_c.bla_span_exact = 942
+         && a.Emit_c.bla_span_piece_covered = 0
+         && a.Emit_c.bla_fine_anchored = 943
+         && a.Emit_c.bla_fine_derived = 0));
+  check "blocklist122 extern_core_synthetic_shadow_uncut"
+    (let text =
+       "
+SA_CORE_LINK uint64_t sa_modstate_get(uint64_t sa_p0) {
+"
+       ^ "  return (uint64_t)(sa_cx_modstate_get((uint64_t)sa_p0));
+}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_modstate_get";
+         bnames = [ "sa_modstate_get" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_modstate_get" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_modstate_get",
+                     [ "SA_CORE_LINK";
+                       "sa_cx_modstate_get";
+                       "sa_modstate_get"; "sa_p0" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist122 extern_core_verdict_eq_text"
+    (let m = shrink76_load blocklist122_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist122 extern_core_accounting"
+    (let m = shrink76_load blocklist122_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist122 escapes_independent_extern_core"
+    (let m = shrink76_load blocklist122_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist122 report_extern_core_fields_byte_eq"
+    (let m = shrink76_load blocklist122_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist122_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":933"
+       && Util.contains line "\"fam_uncovered\":1"
+       && Util.contains line "\"ref_from_family\":933"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* blocklist121 (102341): extern core-link root
      sixth batch -- 18 of the 308 uncovered
      core-link entries (64 cases/160 names, refs
@@ -232502,12 +232918,12 @@ L_ENTRY:
                     "sa_http_websocket_read_v2"; "sa_p0";
                     "sa_p1"; "sa_p2"; "sa_p3"; "sa_p4" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 923
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 593
+     && fam.Emit_c.fr_aligned = 924
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 594
      && fam.Emit_c.fr_unnamed_aligned = 330
-     && fam.Emit_c.fr_families = 24
-     && fam.Emit_c.fr_declared_names = 573
+     && fam.Emit_c.fr_families = 25
+     && fam.Emit_c.fr_declared_names = 574
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -232526,8 +232942,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 8
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 923
-     && a.Emit_c.bla_span_exact = 923
+     && a.Emit_c.bla_span_covered = 924
+     && a.Emit_c.bla_span_exact = 924
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -232631,19 +233047,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 1044
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 708
+         && fam.Emit_c.fr_aligned = 1045
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 709
          && fam.Emit_c.fr_unnamed_aligned = 336
-         && fam.Emit_c.fr_families = 42
-         && fam.Emit_c.fr_declared_names = 688
+         && fam.Emit_c.fr_families = 43
+         && fam.Emit_c.fr_declared_names = 689
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 8
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 1044
-         && a.Emit_c.bla_span_exact = 1044
+         && a.Emit_c.bla_span_covered = 1045
+         && a.Emit_c.bla_span_exact = 1045
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 1045
          && a.Emit_c.bla_fine_derived = 0));
@@ -232798,9 +233214,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":923"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":923"
+       Util.contains line "\"fam_aligned\":924"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":924"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -232931,12 +233347,12 @@ L_ENTRY:
                     "sa_cx_thr_tls_get";
                     "sa_thr_tls_get" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 841
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 482
+     && fam.Emit_c.fr_aligned = 842
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 483
      && fam.Emit_c.fr_unnamed_aligned = 359
-     && fam.Emit_c.fr_families = 27
-     && fam.Emit_c.fr_declared_names = 461
+     && fam.Emit_c.fr_families = 28
+     && fam.Emit_c.fr_declared_names = 462
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -232955,8 +233371,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 841
-     && a.Emit_c.bla_span_exact = 841
+     && a.Emit_c.bla_span_covered = 842
+     && a.Emit_c.bla_span_exact = 842
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -233104,19 +233520,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 963
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 595
+         && fam.Emit_c.fr_aligned = 964
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 596
          && fam.Emit_c.fr_unnamed_aligned = 368
-         && fam.Emit_c.fr_families = 89
-         && fam.Emit_c.fr_declared_names = 574
+         && fam.Emit_c.fr_families = 90
+         && fam.Emit_c.fr_declared_names = 575
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 963
-         && a.Emit_c.bla_span_exact = 963
+         && a.Emit_c.bla_span_covered = 964
+         && a.Emit_c.bla_span_exact = 964
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 964
          && a.Emit_c.bla_fine_derived = 0));
@@ -233272,9 +233688,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":841"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":841"
+       Util.contains line "\"fam_aligned\":842"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":842"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
