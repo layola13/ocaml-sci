@@ -235093,6 +235093,232 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
              "sa_reg_init__")
      && Emit_c.stream_env_mode_of ~stream130:None
           ~stream131:None = Emit_c.Stream_off);
+  (* stream137 (104535): dispatcher shape contract.
+     One dispatcher at the carrier file tail:
+     declaration lines, external sa_reg_init
+     definition, call lines, all in the same hook
+     order as the manifest hooks list, each hook
+     at most once; inits naming stems/hooks orders
+     the named hooks first and never drops the
+     rest, segments set the base order, unknown or
+     empty lists fall back unmatched, the empty
+     hook set still emits the empty body, a
+     hookless sanitisation twin positions its
+     twin's hook; single chunk / default have no
+     dispatcher. *)
+  let stream137_tri =
+    [ ("aaa.sa", stream136_const "AA" "aa");
+      ("bbb.sa", stream136_const "BB" "bb");
+      ("main.sa", stream135_main_const) ]
+  in
+  let stream137_hooks m =
+    (* manifest hooks list verbatim, for order pins *)
+    let key = "\"hooks\":[" in
+    let rec find i =
+      if i + String.length key > String.length m then ""
+      else if String.sub m i (String.length key) = key
+      then begin
+        let j = ref (i + String.length key) in
+        while !j < String.length m && m.[!j] <> ']' do
+          incr j
+        done;
+        String.sub m (i + String.length key)
+          (!j - i - String.length key)
+      end
+      else find (i + 1)
+    in
+    find 0
+  in
+  check "stream137 dispatcher_shape_contract"
+    (let (manifest, out) =
+       stream135_case "disp_legal"
+         [ ("runtime.sa", stream135_rt_const);
+           ("main.sa", stream135_main_const) ]
+         None
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     let main_c = stream135_rd out "main.c" in
+     Emit_c.stream131_dispatcher_name = "sa_reg_init"
+     && Emit_c.stream131_dispatcher_text []
+        = "void sa_reg_init(void) {\n}\n"
+     && Emit_c.stream131_dispatcher_text
+          [ "sa_reg_init__a"; "sa_reg_init__b" ]
+        = "void sa_reg_init__a(void);\n\
+           void sa_reg_init__b(void);\n\
+           void sa_reg_init(void) {\n\
+           \  sa_reg_init__a();\n\
+           \  sa_reg_init__b();\n\
+           }\n"
+     && Emit_c.stream131_dispatcher_hooks
+          ~stems:[ "aaa"; "bbb"; "main" ]
+          ~segment_order:[ "aaa"; "bbb"; "main" ]
+          ~hook_names:
+            [ "sa_reg_init__main"; "sa_reg_init__aaa" ]
+          ~inits:[]
+        = ([ "sa_reg_init__aaa"; "sa_reg_init__main" ],
+           false)
+     && Util.ends_with runtime_c
+          (Emit_c.stream131_dispatcher_text
+             [ "sa_reg_init__runtime";
+               "sa_reg_init__main" ])
+     && stream137_hooks manifest
+        = "\"sa_reg_init__runtime\",\
+           \"sa_reg_init__main\""
+     && stream134_count runtime_c
+          "void sa_reg_init(void) {\n" = 1
+     && stream134_count main_c
+          "void sa_reg_init(void) {\n" = 0
+     && stream134_count runtime_c
+          "sa_reg_ready = 1; sa_reg_init();" = 1
+     && stream134_count
+          (stream135_rd out "sa_stream131_common.h")
+          "void sa_reg_init(void);\n" = 1);
+  check "stream137 dispatcher_order_rules"
+    (let hooks_of name manifest =
+       let (m, _) =
+         stream135_case name stream137_tri manifest
+       in
+       stream137_hooks m
+     in
+     hooks_of "disp_segments_rev"
+       (Some "{\"segments\":[\"main\",\"bbb\",\"aaa\"]}")
+     = "\"sa_reg_init__main\",\"sa_reg_init__bbb\",\
+        \"sa_reg_init__aaa\""
+     && hooks_of "disp_segments_partial"
+          (Some "{\"segments\":[\"main\"]}")
+        = "\"sa_reg_init__main\",\"sa_reg_init__aaa\",\
+           \"sa_reg_init__bbb\""
+     && hooks_of "disp_segments_dup"
+          (Some
+             "{\"segments\":[\"main\",\"main\",\"bbb\"]}")
+        = "\"sa_reg_init__main\",\"sa_reg_init__bbb\",\
+           \"sa_reg_init__aaa\""
+     && hooks_of "disp_inits_partial"
+          (Some "{\"inits\":[\"main\"]}")
+        = "\"sa_reg_init__main\",\"sa_reg_init__aaa\",\
+           \"sa_reg_init__bbb\""
+     && hooks_of "disp_inits_dup_forms"
+          (Some
+             "{\"inits\":[\"main\",\
+              \"sa_reg_init__main\",\"aaa\",\"aaa\"]}")
+        = "\"sa_reg_init__main\",\"sa_reg_init__aaa\",\
+           \"sa_reg_init__bbb\""
+     && hooks_of "disp_segments_and_inits"
+          (Some
+             "{\"segments\":[\"bbb\",\"aaa\",\"main\"],\
+              \"inits\":[\"main\"]}")
+        = "\"sa_reg_init__main\",\"sa_reg_init__bbb\",\
+           \"sa_reg_init__aaa\""
+     && (let (m, _) =
+           stream135_case "disp_inits_nonconst"
+             (stream137_tri @ [ ("zzz.sa", "") ])
+             (Some "{\"inits\":[\"zzz\",\"main\"]}")
+         in
+         Util.contains m "\"inits_match\":true"
+         && stream137_hooks m
+            = "\"sa_reg_init__main\",\
+               \"sa_reg_init__aaa\",\
+               \"sa_reg_init__bbb\""));
+  check "stream137 dispatcher_fallbacks"
+    (let base =
+       "\"sa_reg_init__aaa\",\"sa_reg_init__bbb\",\
+        \"sa_reg_init__main\""
+     in
+     let case name files manifest =
+       let (m, _) = stream135_case name files manifest in
+       m
+     in
+     let m1 =
+       case "disp_inits_unknown" stream137_tri
+         (Some "{\"inits\":[\"main\",\"nope\"]}")
+     in
+     let m2 =
+       case "disp_segments_unknown" stream137_tri
+         (Some "{\"segments\":[\"main\",\"nope\"]}")
+     in
+     let m3 =
+       case "disp_lists_empty" stream137_tri
+         (Some "{\"inits\":[],\"segments\":[]}")
+     in
+     let m4 =
+       case "disp_inits_only_nonconst"
+         (stream137_tri @ [ ("zzz.sa", "") ])
+         (Some "{\"inits\":[\"zzz\"]}")
+     in
+     Util.contains m1 "\"inits_match\":false"
+     && stream137_hooks m1 = base
+     && Util.contains m2 "\"segments_match\":false"
+     && stream137_hooks m2 = base
+     && Util.contains m3 "\"inits_match\":false"
+     && Util.contains m3 "\"segments_match\":false"
+     && stream137_hooks m3 = base
+     && Util.contains m4 "\"inits_match\":true"
+     && stream137_hooks m4 = base);
+  check "stream137 dispatcher_empty_and_twin"
+    (let (m1, o1) =
+       stream135_case "disp_empty"
+         [ ("aaa.sa", ""); ("bbb.sa", "") ] None
+     in
+     let (m2, o2) =
+       stream135_case "disp_one_hook"
+         [ ("aaa.sa", stream136_const "AA" "aa");
+           ( "main.sa",
+             "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+           ) ]
+         None
+     in
+     let twin =
+       [ ("a-b.sa", stream136_const "AB" "ab");
+         ("a_b.sa", "");
+         ("main.sa", stream135_main_const) ]
+     in
+     let (m3, o3) =
+       stream135_case "disp_twin_segments" twin
+         (Some
+            "{\"segments\":[\"a_b\",\"main\",\"a-b\"]}")
+     in
+     let (m4, _) =
+       stream135_case "disp_twin_inits" twin
+         (Some "{\"inits\":[\"main\",\"a_b\"]}")
+     in
+     Util.contains m1 "\"hooks\":[]"
+     && Util.ends_with (stream135_rd o1 "aaa.c")
+          "void sa_reg_init(void) {\n}\n"
+     && stream134_count
+          (stream135_rd o1 "sa_stream131_common.h")
+          "sa_reg_init" = 0
+     && stream137_hooks m2 = "\"sa_reg_init__aaa\""
+     && Util.ends_with (stream135_rd o2 "aaa.c")
+          (Emit_c.stream131_dispatcher_text
+             [ "sa_reg_init__aaa" ])
+     && stream137_hooks m3
+        = "\"sa_reg_init__a_b\",\"sa_reg_init__main\""
+     && stream134_count (stream135_rd o3 "a-b.c")
+          "  sa_reg_init__a_b();\n" = 1
+     && stream137_hooks m4
+        = "\"sa_reg_init__main\",\"sa_reg_init__a_b\"");
+  check "stream137 dispatcher_single_and_default"
+    (let (manifest, out) =
+       stream135_case "disp_single"
+         [ ("main.sa", stream135_main_const) ] None
+     in
+     let main_c = stream135_rd out "main.c" in
+     let m =
+       shrink76_load
+         "@export rt_add(a: i64, b: i64) -> i64\n@main() -> i32:\nL_ENTRY:\n    r = call @rt_add(1, 2)\n    !r\n    return 0\n"
+     in
+     Util.contains manifest "\"segment\":130"
+     && stream134_count main_c
+          "static void sa_reg_init(void) {\n" = 1
+     && stream134_count main_c
+          "\nvoid sa_reg_init(void) {\n" = 0
+     && not
+          (Util.contains
+             (Emit_c.emit_c_opt ~shrink:true
+                ~constpool:true m)
+             "sa_reg_init__")
+     && Emit_c.stream_env_mode_of ~stream130:None
+          ~stream131:None = Emit_c.Stream_off);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

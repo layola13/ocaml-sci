@@ -67749,10 +67749,12 @@ let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
    point (segment133), common header name
    (segment134), carrier rule (segment135:
    [stream131_carrier_of_stems]), hook naming
-   (segment136: [stream131_hook_name_of_stem]).
-   Still pending: dispatcher shape, manifest
-   fields, link-order file, matching rules,
-   single-chunk fallback.  Default bytes
+   (segment136: [stream131_hook_name_of_stem]),
+   dispatcher shape (segment137:
+   [stream131_dispatcher_hooks] /
+   [stream131_dispatcher_text]).  Still pending:
+   manifest fields, link-order file, matching
+   rules, single-chunk fallback.  Default bytes
    unchanged (stream130_active linkage semantics are
    the segment130 ones). *)
 
@@ -68298,6 +68300,122 @@ let stream131_dedup_first xs =
        end)
     xs
 
+(* Segment137 (relay 104535): dispatcher shape
+   contract, single source of truth.  In a
+   multi-chunk stream131 emission the carrier file
+   (segment135) ends with exactly one dispatcher,
+   after the carrier-local pieces and the runtime
+   union, rendered by [stream131_dispatcher_text]:
+   one forward declaration [void <hook>(void);]
+   per hook, then the external definition
+   [void sa_reg_init(void) {], one call
+   [  <hook>();] per hook, and [}].  Declaration
+   order, call order and the manifest ["hooks"]
+   list are the same list, each hook (segment136
+   naming) declared and called at most once; the
+   carrier's own hook takes no special position
+   and is declared like the rest.  With no hooks
+   the dispatcher is still emitted, as the empty
+   body [void sa_reg_init(void) {\n}\n] with no
+   declarations (the common header then carries
+   no [sa_reg_init] declaration and nothing calls
+   it).  The common header declares
+   [void sa_reg_init(void);] when a registry
+   surface exists; the only call site is the
+   union lookup guard
+   [if (!sa_reg_ready) { sa_reg_ready = 1;
+   sa_reg_init(); }], so idempotence lives at
+   the call site, not in the dispatcher body.
+
+   Call order is [stream131_dispatcher_hooks]:
+   the base order maps [segment_order] stems to
+   their hooks, keeping only chunks that emitted
+   one (a sanitisation twin with no hook still
+   maps to its twin's hook, so the hook sits at
+   the earliest twin stem and deduplication
+   keeps it once).  When [inits] is non-empty
+   and every entry names a stem or an exact hook
+   ([inits_match]), the named hooks come first
+   in [inits] order (a stem resolves through
+   [stream131_hook_name_of_stem], so naming the
+   hookless twin stem pulls the twin hook
+   forward; naming a stem with no hook at all is
+   skipped) and every unnamed hook follows in
+   base order: a partial [inits] never drops a
+   hook, and duplicates (including the stem and
+   hook forms of one chunk) keep first
+   occurrence only.  An [inits] list with any
+   unknown entry, or an empty one, does not
+   match and the base order stands (the matching
+   rules are a later interface item).
+   [segment_order] itself is set by [segments]
+   the same partial way (matched list first,
+   unlisted stems in chunk order), else chunk
+   order.  A single chunk delegates to
+   segment130 and has no dispatcher (the
+   fallback shape is a later interface item).
+   Streaming stays shadow behind the segment132
+   env gate; the default path never enters
+   here. *)
+let stream131_dispatcher_name = "sa_reg_init"
+
+let stream131_dispatcher_hooks ~stems ~segment_order
+    ~hook_names ~inits =
+  let hooks_in_order =
+    List.filter_map
+      (fun stem ->
+         let h = stream131_hook_name_of_stem stem in
+         if List.mem h hook_names then Some h else None)
+      segment_order
+  in
+  let inits_match =
+    inits <> []
+    && List.for_all
+         (fun s ->
+            List.mem s stems || List.mem s hook_names)
+         inits
+  in
+  let hooks =
+    stream131_dedup_first
+      (if inits_match then begin
+         let named =
+           List.filter_map
+             (fun s ->
+                let h =
+                  if List.mem s hook_names then s
+                  else stream131_hook_name_of_stem s
+                in
+                if List.mem h hook_names then Some h
+                else None)
+             inits
+         in
+         named
+         @ List.filter
+             (fun h -> not (List.mem h named))
+             hooks_in_order
+       end
+       else hooks_in_order)
+  in
+  (hooks, inits_match)
+
+let stream131_dispatcher_text hooks =
+  let buf = Buffer.create 256 in
+  List.iter
+    (fun h ->
+       Buffer.add_string buf
+         (Printf.sprintf "void %s(void);\n" h))
+    hooks;
+  Buffer.add_string buf
+    ("void " ^ stream131_dispatcher_name
+     ^ "(void) {\n");
+  List.iter
+    (fun h ->
+       Buffer.add_string buf
+         (Printf.sprintf "  %s();\n" h))
+    hooks;
+  Buffer.add_string buf "}\n";
+  Buffer.contents buf
+
 (* Staged body of [emit_c_stream131_dir] below:
    assumes the entry contract validation passed and
    [out_dir] is the staging directory. *)
@@ -68551,43 +68669,12 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
       names stems;
     let header_pieces = List.rev !header_pieces in
     let union_pieces = List.rev !union_pieces in
-    (* dispatcher order: inits when they name stems or
-       hooks, else segment/chunk order *)
+    (* dispatcher order: segment137 contract,
+       [stream131_dispatcher_hooks] *)
     let hook_names = List.map fst !hooks in
-    let hooks_in_order =
-      List.filter_map
-        (fun stem ->
-           let h = stream131_hook_name_of_stem stem in
-           if List.mem h hook_names then Some h else None)
-        segment_order
-    in
-    let inits_match =
-      inits <> []
-      && List.for_all
-           (fun s ->
-              List.mem s stems || List.mem s hook_names)
-           inits
-    in
-    let dispatcher_hooks =
-      stream131_dedup_first
-        (if inits_match then begin
-           let named =
-             List.filter_map
-               (fun s ->
-                  let h =
-                    if List.mem s hook_names then s
-                    else stream131_hook_name_of_stem s
-                  in
-                  if List.mem h hook_names then Some h
-                  else None)
-               inits
-           in
-           named
-           @ List.filter
-               (fun h -> not (List.mem h named))
-               hooks_in_order
-         end
-         else hooks_in_order)
+    let (dispatcher_hooks, inits_match) =
+      stream131_dispatcher_hooks ~stems ~segment_order
+        ~hook_names ~inits
     in
     (* common header *)
     let header_buf = Buffer.create 65536 in
@@ -68615,19 +68702,8 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
     let union_start = Buffer.length carrier_buf in
     stream131_emit_pieces carrier_buf union_pieces;
     let union_bytes = Buffer.length carrier_buf - union_start in
-    List.iter
-      (fun h ->
-         Buffer.add_string carrier_buf
-           (Printf.sprintf "void %s(void);\n" h))
-      dispatcher_hooks;
     Buffer.add_string carrier_buf
-      "void sa_reg_init(void) {\n";
-    List.iter
-      (fun h ->
-         Buffer.add_string carrier_buf
-           (Printf.sprintf "  %s();\n" h))
-      dispatcher_hooks;
-    Buffer.add_string carrier_buf "}\n";
+      (stream131_dispatcher_text dispatcher_hooks);
     let carrier_text = Buffer.contents carrier_buf in
     write_file (carrier ^ ".c") carrier_text;
     (* link order: carrier first, then segment order;
@@ -68712,11 +68788,14 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
    is the manifest JSON text, identical to the
    manifest file written.  The carrier rule is the
    segment135 contract ([stream131_carrier_of_stems])
-   and the hook naming is the segment136 contract
-   ([stream131_hook_name_of_stem]); dispatcher,
-   manifest fields, link order and inits/segments
-   matching are later interface items; their
-   current shapes are unchanged.
+   the hook naming is the segment136 contract
+   ([stream131_hook_name_of_stem]) and the
+   dispatcher shape is the segment137 contract
+   ([stream131_dispatcher_hooks] /
+   [stream131_dispatcher_text]); manifest fields,
+   link order and inits/segments matching are
+   later interface items; their current shapes
+   are unchanged.
 
    Illegal shapes are rejected loudly with
    [Emit_error] before anything is created, in
