@@ -1875,14 +1875,16 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | Some tag ->
              (* block $catch (result i64)
                   try_table (result i64)
-                    (catch thr_tag $catch) ... *)
+                    (catch thr_tag $catch) ...
+                catch depth excludes the try_table itself:
+                $catch is depth 0, not 1 (muse 102583) *)
              Buffer.add_char body '\x02';
              Buffer.add_char body '\x7e';
              Buffer.add_char body '\x1f';
              Buffer.add_char body '\x7e';
              Buffer.add_char body '\x01';
              Buffer.add_char body '\x00';
-             uleb body tag; uleb body 1
+             uleb body tag; uleb body 0
          | None -> ());
         List.iter2 (fun arg w -> emit_value w arg.aval) args param_wtys;
         let code = declare "$closure_code" I64 in

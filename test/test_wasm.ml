@@ -6910,6 +6910,31 @@ L_ENTRY:
     ("try{e.main();console.log('notrap')}catch(err){"
      ^ "console.log(e.sa_exn_flag.value+','+e.sa_exn_code.value)}")
     "1,77";
+  (* try_table catch depth (muse 102583): catch label
+     depth does not count the try_table itself, so the
+     immediately enclosing $catch block is depth 0.
+     Depth 1 skips $catch and lands on the next enclosing
+     construct (thr58 stayed green only because that
+     construct also yields i64).  Byte-assert the wrap
+     sequence block/try_table/catch tag0 depth0. *)
+  let thrdepth_wasm =
+    Emit_wasm.emit_wasm (Flattener.parse_string
+      ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+       ^ "@extern sa_thr_exit(result: u64) -> i32\n"
+       ^ "@const E_VT = vtable { call = @exit_fn }\n"
+       ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+       ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
+       ^ "@main() -> i64:\nL_ENTRY:\n"
+       ^ "    slot = alloc 8\n    blk = alloc 8\n"
+       ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
+       ^ "    raw = *cell\n    safe = assume_safe raw\n"
+       ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+       ^ "    return c\n")) in
+  report "thrdepth try_table catch depth zero"
+    (contains thrdepth_wasm "\x02\x7e\x1f\x7e\x01\x00\x00\x00"
+     && not (contains thrdepth_wasm
+               "\x02\x7e\x1f\x7e\x01\x00\x00\x01"))
+    "catch depth byte is not 0 ($catch skipped)";
   (* Cluster 59: JS directory faces fsReaddir /
      fsMkdir / fsCopyFile / fsRename. *)
   check_glue "dir59 readdir implicit mkdir recursive"
@@ -8185,6 +8210,33 @@ L_NO:
      && String.length g_md5 < 14000)
     (Printf.sprintf "md5 glue %d bytes"
        (String.length g_md5));
+  (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
+     form -- depth 1 there targets a 0-operand construct,
+     so instantiation itself CompileErrors in
+     sa_wasm_thr_run_i64 (catch generates 1 operand,
+     target expects 0).  Functional probe: create/join
+     an exiting thread under dispatch, join reads 42.
+     Last in suite: putenv "" still reads as Some, so
+     this must not precede structured probes. *)
+  Unix.putenv "SA_WASM_NO_STRUCTURED" "1";
+  check_run "thrdepth NO_STRUCTURED create join exit"
+    ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+     ^ "@extern sa_thr_join(handle: ptr, out_result: ptr) -> i32\n"
+     ^ "@extern sa_thr_exit(result: u64) -> i32\n"
+     ^ "@const E_VT = vtable { call = @exit_fn }\n"
+     ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n"
+     ^ "    slot = alloc 8\n    res = alloc 8\n"
+     ^ "    blk = alloc 8\n"
+     ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+     ^ "    h = load slot+0 as i64\n"
+     ^ "    c = call @sa_thr_join(h, res)\n"
+     ^ "    v = load res+0 as i64\n    return v\n")
+    "console.log(e.main().toString())" "42";
+  Unix.putenv "SA_WASM_NO_STRUCTURED" "";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
 
   if !failed > 0 then exit 1
