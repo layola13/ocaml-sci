@@ -9036,6 +9036,13 @@ let emit_c_full_blocks_pieces (m : module_)
      earlier batch flags so the segment116-123
      batches stay cut during shadow *)
   let extern_core_thr_spawn_cut = true in
+  (* segment129 (103383): extern core-link ninth
+     batch (sa_std_tls_client + sa_std_tls_shaped
+     arms) cut flag; shadow first, cut after the
+     dual comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-124
+     batches stay cut during shadow *)
+  let extern_core_tls_client_shaped_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13197,7 +13204,14 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      23 segment122 corpus entries (17 names, refs
      158, bytes 5623, fallible 0, sa_fr 0) and all
      22 segment123 corpus entries (19 names, refs
-     137, bytes 4935, fallible 0, sa_fr 0).
+     137, bytes 4935, fallible 0, sa_fr 0) and all
+     27 segment129 corpus entries (25 names, refs
+     152, bytes 4914, fallible 0, sa_fr 0).
+     segment129 (103383): ninth batch -- the
+     sa_std_tls_client corpus group (11) and the
+     sa_std_tls_shaped corpus group (14), all
+     single-helper value, no prelude, no status
+     arm, no conditional name.
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -13907,6 +13921,58 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_time_now_ns" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
       | "sa_time_sleep_ms" when n >= 1 ->
           Some ([ "sa_cx_time_sleep_ms" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      (* segment129 (103383): sa_std_tls_client +
+         sa_std_tls_shaped corpus groups *)
+      | "sa_std_tls_client_connect" when n >= 4 ->
+          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_connect_config" when n >= 5 ->
+          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_start_tls" when n >= 5 ->
+          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_add_ca_file" when n >= 2 ->
+          Some ([ "sa_cx_oi1_add_ca" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_read" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_write" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_close" when n >= 1 ->
+          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_status_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_start_tls" when n >= 6 ->
+          Some ([ "sa_cx_of1_connect" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_read" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_write" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_close" when n >= 1 ->
+          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_negotiated_json" when n >= 2 ->
+          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_peer_cert_chain_json" when n >= 2 ->
+          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_session_blob" when n >= 2 ->
+          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_hello_ja3" when n >= 4 ->
+          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_hello_ja3_string" when n >= 4 ->
+          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_hello_ja4" when n >= 4 ->
+          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_supported" when n >= 1 ->
+          Some ([ "sa_cx_oc1_supported" ], false, extern_core_tls_client_shaped_cut)
       | _ -> None
     in
     match arm with
