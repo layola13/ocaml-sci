@@ -233231,6 +233231,206 @@ L_F9:
           (Filename.concat dir "sa_tu_runtime.c")
      && Sys.file_exists
           (Filename.concat dir "sa_tu_0000.c"));
+  (* blocklist127 (103176): header slimming shadow.
+     Per-shard minimal declaration surface plus
+     reference-graph linkage minimization on the
+     segment126 partition: user functions external
+     only when runtime/cross-shard/always-kept
+     header lines reference them or they are roots;
+     the rest regain static, restoring intra-shard
+     IPA elimination (probe: minimal header/PCH
+     alone still lose to the single TU).  Env-gated,
+     zero default output change. *)
+  check "blocklist127 min_header_synthetic"
+    (let src =
+       "@const VT_W = vtable { call = @worker }\n"
+       ^ "@worker(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = add x, 1\n    return r\n"
+       ^ "@a(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    vt = &VT_W\n"
+       ^ "    fn = load vt+0 as ptr\n"
+       ^ "    r = call_indirect fn(x)\n"
+       ^ "    s = call @b(r)\n    return s\n"
+       ^ "@b(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = mul x, 2\n    return r\n"
+       ^ "@export e() -> i32:\nL_ENTRY:\n"
+       ^ "    return 7\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n"
+       ^ "    r = call @a(20)\n    return 0\n"
+     in
+     let m = shrink76_load src in
+     let (text, blocks, _families, _piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let cap1 =
+       Emit_c.shadow127_partition ~funcs_cap:1
+         ~bytes_cap:1048576 ~roots:[ "sa_e" ]
+         ~source:text ~blocks ~map:None
+     in
+     let header_of name =
+       match
+         List.find_opt
+           (fun (names, _, _, _) -> List.mem name names)
+           cap1.Emit_c.s127_shards
+       with
+       | Some (_, _, header, _) -> header
+       | None -> ""
+     in
+     List.length cap1.Emit_c.s127_shards = 5
+     && Util.contains (header_of "sa_a")
+          "uint64_t sa_b(uint64_t x);"
+     && not
+          (Util.contains (header_of "sa_b")
+             "uint64_t sa_worker(uint64_t x);")
+     && not
+          (Util.contains (header_of "sa_b")
+             "uint64_t sa_a(uint64_t x);")
+     && Util.contains (header_of "sa_b")
+          "#include <stdint.h>"
+     && Util.contains cap1.Emit_c.s127_common_header
+          "uint64_t sa_worker(uint64_t x);");
+  check "blocklist127 static_restore"
+    (let src =
+       "@const VT_W = vtable { call = @worker }\n"
+       ^ "@worker(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = add x, 1\n    return r\n"
+       ^ "@dead(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = add x, 2\n    return r\n"
+       ^ "@a(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    s = call @b(x)\n    return s\n"
+       ^ "@b(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = mul x, 2\n    return r\n"
+       ^ "@export e() -> i32:\nL_ENTRY:\n"
+       ^ "    return 7\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n"
+       ^ "    r = call @a(20)\n    return 0\n"
+     in
+     let m = shrink76_load src in
+     let (text, blocks, _families, _piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let r =
+       Emit_c.shadow127_partition ~funcs_cap:256
+         ~bytes_cap:1048576 ~roots:[ "sa_e" ]
+         ~source:text ~blocks ~map:None
+     in
+     let (_, _, header, body) =
+       List.hd r.Emit_c.s127_shards
+     in
+     List.length r.Emit_c.s127_shards = 1
+     && List.mem "sa_a" r.Emit_c.s127_static_funcs
+     && List.mem "sa_b" r.Emit_c.s127_static_funcs
+     && List.mem "sa_dead" r.Emit_c.s127_static_funcs
+     && List.mem "sa_worker"
+          r.Emit_c.s127_external_funcs
+     && List.mem "sa_e" r.Emit_c.s127_external_funcs
+     && List.mem "sa_main" r.Emit_c.s127_external_funcs
+     && Util.contains body "static uint64_t sa_a"
+     && Util.contains header
+          "static uint64_t sa_a(uint64_t x);"
+     && not (Util.contains body "static uint64_t sa_worker")
+     && Util.contains body "#include \"sa_tu_h0000.h\"");
+  check "blocklist127 cross_shard_external"
+    (let src =
+       "@dead(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = add x, 2\n    return r\n"
+       ^ "@a(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    s = call @b(x)\n    return s\n"
+       ^ "@b(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = mul x, 2\n    return r\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n"
+       ^ "    r = call @a(20)\n    return 0\n"
+     in
+     let m = shrink76_load src in
+     let (text, blocks, _families, _piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let r =
+       Emit_c.shadow127_partition ~funcs_cap:1
+         ~bytes_cap:1048576 ~roots:[]
+         ~source:text ~blocks ~map:None
+     in
+     List.mem "sa_a" r.Emit_c.s127_external_funcs
+     && List.mem "sa_b" r.Emit_c.s127_external_funcs
+     && List.mem "sa_main" r.Emit_c.s127_external_funcs
+     && List.mem "sa_dead" r.Emit_c.s127_static_funcs);
+  check "blocklist127 runtime_proto_min"
+    (let src =
+       "@const VT_W = vtable { call = @worker }\n"
+       ^ "@worker(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = add x, 1\n    return r\n"
+       ^ "@a(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    s = call @b(x)\n    return s\n"
+       ^ "@b(x: u64) -> u64:\nL_ENTRY:\n"
+       ^ "    r = mul x, 2\n    return r\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n"
+       ^ "    r = call @a(20)\n    return 0\n"
+     in
+     let m = shrink76_load src in
+     let (text, blocks, _families, _piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let r126 =
+       Emit_c.shadow126_partition ~funcs_cap:256
+         ~bytes_cap:1048576 ~source:text ~blocks
+         ~map:None
+     in
+     let r =
+       Emit_c.shadow127_partition ~funcs_cap:256
+         ~bytes_cap:1048576 ~roots:[]
+         ~source:text ~blocks ~map:None
+     in
+     String.concat ""
+       (Emit_c.shadow127_split_top
+          r126.Emit_c.s126_runtime)
+     = r126.Emit_c.s126_runtime
+     && Util.contains r126.Emit_c.s126_runtime
+          "uint64_t sa_b(uint64_t x);"
+     && not
+          (Util.contains r.Emit_c.s127_runtime
+             "uint64_t sa_b(uint64_t x);")
+     && not
+          (Util.contains r.Emit_c.s127_runtime
+             "uint64_t sa_a(uint64_t x);")
+     && Util.contains r.Emit_c.s127_runtime
+          "uint64_t sa_worker(uint64_t x);"
+     && Util.contains r.Emit_c.s127_runtime "int main(");
+  check "blocklist127 tu_env_zero_output"
+    (let m = shrink76_load blocklist124_src in
+     let dir =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist127_tu_pin"
+     in
+     Unix.putenv "SA_EMIT_C_TU127_DIR" dir;
+     Unix.putenv "SA_EMIT_C_TU127_FUNCS" "1";
+     let with_tu =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_TU127_DIR" "";
+     Unix.putenv "SA_EMIT_C_TU127_FUNCS" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let manifest =
+       let ic =
+         open_in
+           (Filename.concat dir "sa_tu_manifest.json")
+       in
+       let line = input_line ic in
+       close_in ic;
+       line
+     in
+     with_tu = without
+     && Util.contains manifest "\"segment\":127"
+     && Util.contains manifest "\"relay\":103176"
+     && Sys.file_exists
+          (Filename.concat dir "sa_tu_common.h")
+     && Sys.file_exists
+          (Filename.concat dir "sa_tu_h0000.h")
+     && Sys.file_exists
+          (Filename.concat dir "sa_tu_runtime.c")
+     && Sys.file_exists
+          (Filename.concat dir "sa_tu_0000.c"));
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
