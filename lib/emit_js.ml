@@ -32124,7 +32124,9 @@ let neg_eq =
   | _ -> true
 
 (* Negated-equality with assignment (js112 audit,
-   A/B default off; SA_JS_NEG_EQ_ASSIGN=1 enables):
+   default on since 2026-12-28 per muse DM98039
+   three-negative rule after harness 24/24
+   eqassign; SA_JS_NEG_EQ_ASSIGN=0 disables):
    [if(!((x=E)!=N))]->[if((x=E)==N)] and the
    [==]->[!=] twin, 497 sites on the js111
    connect 2,518,837 B.  Text sim raw -1,491 /
@@ -32141,8 +32143,8 @@ let neg_eq =
    Please BEAR review. *)
 let neg_eq_assign =
   match Sys.getenv_opt "SA_JS_NEG_EQ_ASSIGN" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
