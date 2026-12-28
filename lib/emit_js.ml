@@ -32177,8 +32177,11 @@ let if_brace =
   | Some "0" -> false
   | _ -> true
 
-(* If-brace drop ext (js114 audit, A/B default
-   off; SA_JS_IF_BRACE3=1 enables): second
+(* If-brace drop ext (js114 audit, default on
+   since 2026-12-28 per muse DM98039
+   three-negative rule after harness 24/24
+   ifbrace3; SA_JS_IF_BRACE3=0 disables):
+   second
    if-brace pass over the js113 output with cond
    paren depth <=3 and [S] <=22 chars, 1,661
    remaining sites on the js113 connect
@@ -32194,8 +32197,8 @@ let if_brace =
    review. *)
 let if_brace3 =
   match Sys.getenv_opt "SA_JS_IF_BRACE3" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let semi_brace2 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE2" with
