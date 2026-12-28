@@ -233010,7 +233010,7 @@ L_F9:
   check "blocklist125 stream_equiv"
     (let text =
        String.concat ""
-         (List.init 3000 (fun i ->
+         (List.init 8000 (fun i ->
               Printf.sprintf "line %d abcdefghij\n" i))
      in
      let (bytes, fc, fe, lc, le) =
