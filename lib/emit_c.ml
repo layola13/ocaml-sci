@@ -65215,6 +65215,294 @@ let constpool_dual ~extra_roots (text : string)
     (blocks : block_entry list) : constpool_dual_result =
   constpool_dual_families ~extra_roots text blocks []
 
+(* Segment125 (relay 102960) shadow pre-analysis +
+   streaming equivalence, ahead of the TU ruling
+   (A/B/C pending): a function-level reference graph
+   built from the SA module (not the C text) whose
+   retained set is reconciled against the current
+   shrink verdict, and a segmented write of the
+   final generated string whose md5 must equal the
+   whole-string md5.  Both are shadow only: gated
+   by SA_EMIT_C_SHADOW125_REPORT, read-only, the
+   output bytes never depend on them.  The whole
+   string stays resident, so the streaming shadow
+   proves byte equivalence only and claims no
+   memory saving; real streaming needs the
+   pre-analysis to move ahead of emission. *)
+type shadow125_result = {
+  s125_roots : int;
+  s125_defined : int;
+  s125_edges : int;
+  s125_extern_edges : int;
+  s125_pre_retained : string list;
+  s125_shrink_retained : string list;
+  s125_pre_only : string list;
+  s125_shrink_only : string list;
+  s125_const_pre : int;
+  s125_const_shrink : int;
+  s125_const_pre_only : int;
+  s125_const_shrink_only : int;
+}
+
+let shadow125_preanalyze (m : module_)
+    ~extra_roots (text : string)
+    (blocks : block_entry list)
+    (families : family_span list)
+    ?(piece_groups : piece_group list = []) ()
+    : shadow125_result =
+  let defined =
+    List.filter
+      (fun s -> has_body s && s.fkind <> Test_func) m.sigs
+  in
+  let has_main =
+    List.exists (fun s -> s.fname = "main") defined
+  in
+  let fn_of_name = Hashtbl.create 64 in
+  List.iter
+    (fun s -> Hashtbl.replace fn_of_name s.fname (fn_name s))
+    defined;
+  let const_of_name = Hashtbl.create 64 in
+  List.iter
+    (fun c ->
+       Hashtbl.replace const_of_name c.cname (const_name c))
+    m.consts;
+  let edges = Hashtbl.create 64 in
+  let edge_count = ref 0 in
+  let extern_edges = ref 0 in
+  let add_edge from_name to_name =
+    let prev =
+      match Hashtbl.find_opt edges from_name with
+      | Some l -> l
+      | None -> []
+    in
+    if not (List.mem to_name prev) then begin
+      Hashtbl.replace edges from_name (to_name :: prev);
+      incr edge_count
+    end
+  in
+  let value_ref from_name = function
+    | Const_ref nm ->
+        (match Hashtbl.find_opt const_of_name nm with
+         | Some cn -> add_edge from_name cn
+         | None ->
+             (match Hashtbl.find_opt fn_of_name nm with
+              | Some fn -> add_edge from_name fn
+              | None -> incr extern_edges))
+    | _ -> ()
+  in
+  let name_ref from_name nm =
+    match Hashtbl.find_opt const_of_name nm with
+    | Some cn -> add_edge from_name cn
+    | None ->
+        (match Hashtbl.find_opt fn_of_name nm with
+         | Some fn -> add_edge from_name fn
+         | None -> ())
+  in
+  List.iter
+    (fun s ->
+       let from_name = fn_name s in
+       let (lo, hi) = func_range m s in
+       for i = lo to hi - 1 do
+         (match m.insts.(i).body with
+          | Call { func; args; _ } ->
+              (match Hashtbl.find_opt fn_of_name func with
+               | Some fn -> add_edge from_name fn
+               | None -> incr extern_edges);
+              List.iter
+                (fun a -> value_ref from_name a.aval) args
+          | Call_indirect { fn; args; _ } ->
+              value_ref from_name fn;
+              List.iter
+                (fun a -> value_ref from_name a.aval) args
+          | Alloc { size; _ } -> value_ref from_name size
+          | Assign { src; _ } -> value_ref from_name src
+          | Op { a; b; c; _ } ->
+              value_ref from_name a;
+              (match b with
+               | Some v -> value_ref from_name v
+               | None -> ());
+              (match c with
+               | Some v -> value_ref from_name v
+               | None -> ())
+          | Ptr_add { base; off; _ } ->
+              name_ref from_name base;
+              value_ref from_name off
+          | Borrow { src; _ } -> name_ref from_name src
+          | Load { base; _ } -> name_ref from_name base
+          | Store { base; value; _ } ->
+              name_ref from_name base;
+              value_ref from_name value
+          | Atomic_load { base; _ } ->
+              name_ref from_name base
+          | Atomic_store { base; value; _ } ->
+              name_ref from_name base;
+              value_ref from_name value
+          | Cmpxchg { base; expected; new_value; _ } ->
+              name_ref from_name base;
+              value_ref from_name expected;
+              value_ref from_name new_value
+          | Atomic_rmw { base; value; _ } ->
+              name_ref from_name base;
+              value_ref from_name value
+          | Panic v -> value_ref from_name v
+          | Panic_msg { code; msg; len } ->
+              value_ref from_name code;
+              (match msg with
+               | Some v -> value_ref from_name v
+               | None -> ());
+              (match len with
+               | Some v -> value_ref from_name v
+               | None -> ())
+          | Return (Some v) -> value_ref from_name v
+          | Memcpy { dst; src; n }
+          | Memmove { dst; src; n } ->
+              value_ref from_name dst;
+              value_ref from_name src;
+              value_ref from_name n
+          | Memset { dst; val_byte; n } ->
+              value_ref from_name dst;
+              value_ref from_name val_byte;
+              value_ref from_name n
+          | _ -> ())
+       done)
+    defined;
+  List.iter
+    (fun c ->
+       List.iter
+         (fun (_, fname) ->
+            match Hashtbl.find_opt fn_of_name fname with
+            | Some fn -> add_edge (const_name c) fn
+            | None -> incr extern_edges)
+         c.vtable_slots)
+    m.consts;
+  let roots =
+    List.filter_map
+      (fun s ->
+         if (not has_main) || s.fname = "main"
+            || s.fkind = Exported
+         then Some (fn_name s)
+         else None)
+      defined
+  in
+  let retained = Hashtbl.create 64 in
+  let work = ref roots in
+  while !work <> [] do
+    match !work with
+    | [] -> ()
+    | nm :: rest ->
+        work := rest;
+        if not (Hashtbl.mem retained nm) then begin
+          Hashtbl.replace retained nm ();
+          (match Hashtbl.find_opt edges nm with
+           | Some l -> work := l @ !work
+           | None -> ())
+        end
+  done;
+  let pre_funcs =
+    List.sort compare
+      (List.filter
+         (fun nm -> Hashtbl.mem retained nm)
+         (List.map fn_name defined))
+  in
+  let pre_consts =
+    List.filter
+      (fun nm -> Hashtbl.mem retained nm)
+      (List.map const_name m.consts)
+  in
+  let a =
+    blocklist_analyze_families ~extra_roots ~piece_groups
+      text blocks families
+  in
+  let shrink_names kind =
+    let acc = ref [] in
+    Array.iteri
+      (fun idx
+           (_, _, names, droppable, _, _, k, _, _, _) ->
+         if k = kind
+            && ((not droppable) || a.bla_reach.(idx))
+         then acc := names @ !acc)
+      a.bla_units;
+    List.sort_uniq compare !acc
+  in
+  let defined_names = List.map fn_name defined in
+  let shrink_funcs =
+    List.filter
+      (fun nm -> List.mem nm defined_names)
+      (shrink_names Bk_user_func)
+  in
+  let const_names = List.map const_name m.consts in
+  let shrink_consts =
+    List.filter
+      (fun nm -> List.mem nm const_names)
+      (shrink_names Bk_const)
+  in
+  let diff xs ys =
+    List.filter (fun x -> not (List.mem x ys)) xs
+  in
+  { s125_roots = List.length roots;
+    s125_defined = List.length defined;
+    s125_edges = !edge_count;
+    s125_extern_edges = !extern_edges;
+    s125_pre_retained = pre_funcs;
+    s125_shrink_retained = shrink_funcs;
+    s125_pre_only = diff pre_funcs shrink_funcs;
+    s125_shrink_only = diff shrink_funcs pre_funcs;
+    s125_const_pre = List.length pre_consts;
+    s125_const_shrink = List.length shrink_consts;
+    s125_const_pre_only =
+      List.length (diff pre_consts shrink_consts);
+    s125_const_shrink_only =
+      List.length (diff shrink_consts pre_consts) }
+
+(* Segmented write of [text]: fixed-size segments and
+   line-boundary segments, each written to a temp
+   file and md5-compared against the whole string.
+   Returns (bytes, fixed_segments, fixed_eq,
+   line_segments, line_eq). *)
+let shadow125_stream_equiv (text : string)
+    : int * int * bool * int * bool =
+  let n = String.length text in
+  let whole = Digest.string text in
+  let run segments =
+    let (path, oc) =
+      Filename.open_temp_file "sa_shadow125_" ".c"
+    in
+    let count = ref 0 in
+    List.iter
+      (fun (lo, hi) ->
+         if hi > lo then begin
+           output_substring oc text lo (hi - lo);
+           incr count
+         end)
+      segments;
+    close_out oc;
+    let eq = Digest.file path = whole in
+    Sys.remove path;
+    (!count, eq)
+  in
+  let fixed =
+    let rec go lo acc =
+      if lo >= n then List.rev acc
+      else go (lo + 65536) ((lo, min n (lo + 65536)) :: acc)
+    in
+    go 0 []
+  in
+  let line =
+    let acc = ref [] in
+    let start = ref 0 in
+    for i = 0 to n - 1 do
+      if text.[i] = '\n' && i + 1 - !start >= 8192 then begin
+        acc := (!start, i + 1) :: !acc;
+        start := i + 1
+      end
+    done;
+    if !start < n then acc := (!start, n) :: !acc;
+    List.rev !acc
+  in
+  let (fc, fe) = run fixed in
+  let (lc, le) = run line in
+  (n, fc, fe, lc, le)
+
 let emit_c_opt ~shrink ~constpool (m : module_) : string =
   let (text, blocks, families, piece_groups) =
     emit_c_full_blocks_pieces m
@@ -65280,6 +65568,7 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
      independently of SA_EMIT_C_CONSTPOOL=0 (pool off,
      list shrink stays) and SA_EMIT_C_SHRINK=0 (pool
      attribution over the full registered blocks) *)
+  let full_text = text in
   let blocklist_on =
     Sys.getenv_opt "SA_EMIT_C_BLOCKLIST" <> Some "0"
   in
@@ -65305,14 +65594,57 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
       in
       (shrunk, Some (map, (fine, fam.fr_aligned_starts)))
   in
-  if not constpool then text
-  else
-    match map_fine with
-    | Some (map, (fine, aligned_starts)) ->
-        (constpool_c_blocklist_fine_families ~map ~fine
-           ~families ~aligned_starts blocks text)
-          .cpr_output
-    | None -> constpool_c text
+  let result =
+    if not constpool then text
+    else
+      match map_fine with
+      | Some (map, (fine, aligned_starts)) ->
+          (constpool_c_blocklist_fine_families ~map ~fine
+             ~families ~aligned_starts blocks text)
+            .cpr_output
+      | None -> constpool_c text
+  in
+  (match Sys.getenv_opt "SA_EMIT_C_SHADOW125_REPORT" with
+   | Some path when path <> "" ->
+       let r =
+         shadow125_preanalyze m ~extra_roots full_text
+           blocks families ~piece_groups ()
+       in
+       let (bytes, fc, fe, lc, le) =
+         shadow125_stream_equiv result
+       in
+       let examples xs =
+         String.concat ","
+           (List.map
+              (fun x -> Printf.sprintf "\"%s\"" x)
+              (List.filteri (fun i _ -> i < 5) xs))
+       in
+       let json =
+         Printf.sprintf
+           "{\"roots\":%d,\"defined\":%d,\"edges\":%d,\"extern_edges\":%d,\"pre_retained\":%d,\"shrink_retained\":%d,\"both\":%d,\"pre_only\":%d,\"shrink_only\":%d,\"pre_only_ex\":[%s],\"shrink_only_ex\":[%s],\"const_pre\":%d,\"const_shrink\":%d,\"const_pre_only\":%d,\"const_shrink_only\":%d,\"stream_bytes\":%d,\"stream_fixed_segments\":%d,\"stream_fixed_md5_eq\":%b,\"stream_line_segments\":%d,\"stream_line_md5_eq\":%b,\"whole_resident\":true}"
+           r.s125_roots r.s125_defined r.s125_edges
+           r.s125_extern_edges
+           (List.length r.s125_pre_retained)
+           (List.length r.s125_shrink_retained)
+           (List.length r.s125_pre_retained
+            - List.length r.s125_pre_only)
+           (List.length r.s125_pre_only)
+           (List.length r.s125_shrink_only)
+           (examples r.s125_pre_only)
+           (examples r.s125_shrink_only)
+           r.s125_const_pre r.s125_const_shrink
+           r.s125_const_pre_only r.s125_const_shrink_only
+           bytes fc fe lc le
+       in
+       let oc =
+         open_out_gen [ Open_append; Open_creat; Open_text ]
+           0o644 path
+       in
+       output_string oc json;
+       output_char oc '\n';
+       close_out oc
+   | _ -> ());
+  result
 
 (* Segment77 (97813): shrink and the constant pool are
    the default.  Only the exact value "0" of
