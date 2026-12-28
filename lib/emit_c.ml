@@ -14490,12 +14490,18 @@ static int sa_cx_sig_installed SA_UNUSED;|};
      declared; see thr_spawn_decl.  Semantics from
      the hello.sa call sites: how 0/1/2 is the POSIX
      block/unblock/setmask selector, the mask is the
-     kernel sigset word (bit signo-1, registered for
-     ruling against the bit=signo pending-mask
-     convention), old is written only when non-null,
-     success is 0 and failure is -errno; create runs
-     entry(arg) on a fresh thread with the requested
-     stack size (below 16KiB the default stack), the
+     kernel sigset word (bit signo-1, ruled POSIX
+     at relay 102960), old is written only when
+     non-null, success is 0 and failure is -errno
+     (segment125: the linux syscall wrapper returns
+     -1 with errno set, so the helper negates errno,
+     and all three helpers return int64_t so negative
+     codes sign-extend into the slot like fd_write);
+     create runs entry(arg) on a fresh thread with
+     the requested stack size (0 means an explicit
+     8MiB stack per relay 102960, other sizes below
+     16KiB the default stack), out null is EINVAL
+     -22 with no thread created (ruled 102960), the
      handle is the pthread_t word written to out;
      join stores the entry return code to out.
      Windows degrades to -38 (ENOSYS), registered.
@@ -14540,7 +14546,7 @@ int pthread_sigmask(int, const void *, void *);|};
 |};
       {|#endif
 |};
-      {|static SA_UNUSED int32_t sa_cx_sigprocmask(int64_t how,
+      {|static SA_UNUSED int64_t sa_cx_sigprocmask(int64_t how,
                                              uint64_t set,
                                              void *oldp) {
 #if defined(_WIN32)
@@ -14558,9 +14564,12 @@ int pthread_sigmask(int, const void *, void *);|};
               oldp ? (void *)&oldv : (void *)0,
               (unsigned long)8);
 #else
-  r = -38;
+  return -38;
 #endif
-  if (r != 0) return (int32_t)r;
+  if (r != 0) {
+    extern int *__errno_location(void);
+    return -(int64_t)*__errno_location();
+  }
   if (oldp) *(uint64_t *)oldp = oldv;
   return 0;
 #else
@@ -14575,7 +14584,7 @@ int pthread_sigmask(int, const void *, void *);|};
       sigaddset(setbuf, i);
   rc = pthread_sigmask((int)how, setbuf,
                        oldp ? (void *)oldbuf : (void *)0);
-  if (rc != 0) return (int32_t)-rc;
+  if (rc != 0) return -(int64_t)rc;
   if (oldp) {
     uint64_t v = 0;
     for (i = 1; i <= 64; i++)
@@ -14601,7 +14610,7 @@ static SA_UNUSED void *sa_cx_thr_trampoline(void *p) {
   return (void *)(uintptr_t)entry(arg);
 }|};
       {|
-static SA_UNUSED int32_t sa_cx_thr_create(void *entry,
+static SA_UNUSED int64_t sa_cx_thr_create(void *entry,
                                             uint64_t arg,
                                             uint64_t stack_bytes,
                                             void *outp) {
@@ -14617,6 +14626,7 @@ static SA_UNUSED int32_t sa_cx_thr_create(void *entry,
   if (!box) return -12;
   box->entry = (uint64_t (*)(uint64_t))entry;
   box->arg = arg;
+  if (stack_bytes == 0) stack_bytes = 8388608;
   if (stack_bytes >= 16384) {
     union { void *p; unsigned char b[128]; } attr;
     rc = pthread_attr_init(&attr);
@@ -14633,14 +14643,14 @@ static SA_UNUSED int32_t sa_cx_thr_create(void *entry,
   }
   if (rc != 0) {
     free(box);
-    return (int32_t)-rc;
+    return -(int64_t)rc;
   }
   *(uint64_t *)outp = (uint64_t)tid;
   return 0;
 #endif
 }|};
       {|
-static SA_UNUSED int32_t sa_cx_thr_join(uint64_t handle,
+static SA_UNUSED int64_t sa_cx_thr_join(uint64_t handle,
                                           void *outp) {
 #if defined(_WIN32)
   (void)handle; (void)outp;
@@ -14648,7 +14658,7 @@ static SA_UNUSED int32_t sa_cx_thr_join(uint64_t handle,
 #else
   void *ret = (void *)0;
   int rc = pthread_join((unsigned long)handle, &ret);
-  if (rc != 0) return (int32_t)-rc;
+  if (rc != 0) return -(int64_t)rc;
   if (outp) *(uint64_t *)outp = (uint64_t)(uintptr_t)ret;
   return 0;
 #endif
