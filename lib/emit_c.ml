@@ -8972,6 +8972,13 @@ let emit_c_full_blocks_pieces (m : module_)
      Separate from the earlier batch flags so the
      segment116-119 batches stay cut during shadow *)
   let extern_core_net_thr_cut = true in
+  (* segment121 (102341): extern core-link sixth
+     batch (sa_http remaining + sa_fmt arms) cut
+     flag; shadow first, cut after the dual comes
+     back all-zero.  Separate from the earlier
+     batch flags so the segment116-120 batches
+     stay cut during shadow *)
+  let extern_core_http_fmt_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13071,7 +13078,19 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      and eleven status-prelude arms) plus the
      sa_thr arms (6: tls/mutex/cond, single-helper
      value), scattered in emit_core and recorded
-     arm by arm.  The reference row is declared
+     arm by arm.  segment121 (102341): sixth
+     batch -- the sa_http remaining arms (9:
+     fetch_bytes plus websocket write/read/poll/
+     close/free, single-helper value) plus the
+     sa_fmt whole group (16: f64/i64/u64/
+     f64_shortest/bool/bytes producers, buffer
+     data/len/free/write_to, and the _into forms;
+     the fmt_text prelude arms declare the
+     [sa_tmp]/[sa_tl] locals, recorded in the row,
+     and [float_p 0] adds [sa_f64] exactly when
+     parameter 0 is not F64/F32, recorded from
+     the same type condition).  The reference row
+     is declared
      per arm from the same conditions that emit
      the body (never scanned from the emitted
      text): the SA_CORE_LINK macro and the defined
@@ -13100,7 +13119,10 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      corpus entries (36 names, refs 215, bytes
      7818, fallible 0, sa_fr 0) and all 46 segment120
      corpus entries (34 names, refs 238, bytes
-     8209, fallible 0, sa_fr 0).  Returns the row
+     8209, fallible 0, sa_fr 0) and all 18
+     segment121 corpus entries (17 names, refs
+     130, bytes 4531, fallible 0, sa_fr 0).
+     Returns the row
      with the batch's
      cut flag.  Later batches extend this table
      arm by arm on the same channel. *)
@@ -13665,6 +13687,58 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_net_addr_scope_id" ], false, extern_core_net_thr_cut)
       | "sa_net_addr_free" when n >= 1 ->
           Some ([ "sa_cx_net_addr_free" ], true, extern_core_net_thr_cut)
+      (* segment121 (102341): sa_fmt whole group *)
+      | "sa_fmt_f64" when n >= 1 ->
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_f64_handle" ]), false, extern_core_http_fmt_cut)
+      | "sa_fmt_i64" when n >= 1 ->
+          Some ([ "sa_fmt_new"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_u64" when n >= 1 ->
+          Some ([ "sa_fmt_new"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_f64_shortest" when n >= 1 ->
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_new"; "sa_fmt_shortest"; "sa_tmp"; "sa_tl" ]), false, extern_core_http_fmt_cut)
+      | "sa_fmt_bool" when n >= 1 ->
+          Some ([ "sa_fmt_new" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_bytes" when n >= 2 ->
+          Some ([ "sa_fmt_new" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_buffer_data" when n >= 1 ->
+          Some ([ "sa_fmt_data" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_buffer_len" when n >= 1 ->
+          Some ([ "sa_fmt_len" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_buffer_free" when n >= 1 ->
+          Some ([ "sa_fmt_free" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_f64_into" when n >= 5 ->
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_f64_into_cap" ]), false, extern_core_http_fmt_cut)
+      | "sa_fmt_i64_into" when n >= 5 ->
+          Some ([ "sa_fmt_into"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_u64_into" when n >= 5 ->
+          Some ([ "sa_fmt_into"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_bool_into" when n >= 4 ->
+          Some ([ "sa_fmt_into" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_f64_shortest_into" when n >= 4 ->
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_into"; "sa_fmt_shortest"; "sa_tmp"; "sa_tl" ]), false, extern_core_http_fmt_cut)
+      | "sa_fmt_bytes_into" when n >= 5 ->
+          Some ([ "sa_fmt_into" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_buffer_write_to" when n >= 2 ->
+          Some ([ "sa_cx_st_fmt_write_to" ], false, extern_core_http_fmt_cut)
+      (* segment121 (102341): sa_http remaining *)
+      | "sa_http_fetch_bytes" when n >= 5 ->
+          Some ([ "sa_cx_hc_fetch_bytes" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_write" when n >= 4 ->
+          Some ([ "sa_cx_hc_ws_write" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_write_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_ws_write_v2" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_read" when n >= 5 ->
+          Some ([ "sa_cx_hc_ws_read" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_read_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_ws_read" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_poll_v2" when n >= 4 ->
+          Some ([ "sa_cx_hc_ws_poll_v2" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_close_v2" when n >= 4 ->
+          Some ([ "sa_cx_hc_ws_close_v2" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_ws_free" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hc_ws_free" ], false, extern_core_http_fmt_cut)
       | _ -> None
     in
     match arm with
