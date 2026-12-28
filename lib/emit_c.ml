@@ -8971,7 +8971,7 @@ let emit_c_full_blocks_pieces (m : module_)
      first, cut after the dual comes back all-zero.
      Separate from the earlier batch flags so the
      segment116-119 batches stay cut during shadow *)
-  let extern_core_net_thr_cut = false in
+  let extern_core_net_thr_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
