@@ -20,6 +20,8 @@ REQUIRED = [
     "merge-base",
     "cache_epoch",
     "SA_INDEX_FUSION",
+    "SA_MEM2REG",
+    "SA_[A-Z0-9_]*",
     "bin/main.ml",
     "lib/emit_asm.ml",
     "epoch52",
