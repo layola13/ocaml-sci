@@ -1160,6 +1160,46 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   为位模式（store/return 7 as f64 = bits 7 的
   denormal，非 7.0），NaN payload 与 -0.0 位级直通；
   cluster 58 的数值口径与 test 期望已订正。
+- **komodo FS extern 批（2026-12-28，用户「全力配合
+  komodo、它开始测试用了」）**：22 个 FS/stat/fd extern
+  + `sa_md5` 落 default host（此前缺面响亮抛错），另补
+  两缺面 `sa_last_errno()`（单槽、成功不清除）与
+  `sa_std_fd_is_terminal(handle,&out)`（web 恒 0、Node
+  stdio isTTY）。两套返回约定不混：status 家族 i64
+  （0 成功、非零失败且 `sa_last_errno` 为原始 POSIX
+  errno：create_dir_mode/set_times_ms/dup_raw/
+  canonicalize/open_options/read_dir_entries/read_link/
+  remove；dir_entries_len 直回计数、entry 写三 i64 槽；
+  exists 0=存在跟随 symlink）与负 errno 家族 i32
+  （access/chmod/dup2/fchmod/fcntl/fstat/lstat/pipe/
+  stat）；`sa_ioctl` 原始形（FIONREAD 真值、终端请求
+  `-ENOTTY` 不假成功）；`sa_md5` 恰写 16 字节。
+  handle 编码 `fd+1000000`，与 sa_fd/sa_fs_file 共用
+  fd 表（最低空闲分配、stdio 0/1/2 按需实体化、关后
+  不复活、dup/dup2/fcntl 别名同一打开描述共享 pos
+  且引用计数关、pipe 真方向/EOF/EPIPE、空读
+  EAGAIN 同步模型不阻塞披露）；字符串描述符
+  len+0/bytes+16。open_options：sa_std 位
+  1/2/4/8/16 + custom Linux 位（CREAT/EXCL/NOCTTY/
+  TRUNC/APPEND/NONBLOCK/DSYNC/DIRECTORY/CLOEXEC/
+  SYNC/O_PATH，未知位 EINVAL 响亮；NONBLOCK 对普通
+  文件/目录无读行为变化故接受，web 无 FIFO、Node
+  真标志入核）；O_PATH 只读元数据 fd（跟随 symlink、
+  断链 ENOENT、000 可、+O_DIRECTORY 非目录
+  ENOTDIR=20、fstat 可、read/write EBADF）；目录 fd
+  read EISDIR。stat/lstat/fstat 填 144B x86-64 布局
+  （web 合成稳定 dev/ino、硬链接身份、nlink、mode
+  类型位、atime=ctime=mtime 因 web 只存 mtime 披露、
+  隐式目录作目录、pipe FIFO/stdio 字符设备形；Node
+  bigint 真字段）。dir_entries 快照（跳 dot/dotdot、
+  max_entries 硬截断、kind d_type 形、保留最近 8
+  快照回收）。canonicalize 断链 ENOENT 不抄 native
+  谎言、read_link 全长不截断。set_times 目录 mtime
+  落新 d4 格式、atime web 不存披露。新面 cap_fs
+  分类（未授权响亮）；glue 瘦身：新代码单
+  komodoFs 段 + saMd5 函数，未导入即整段丢弃。
+  net/pty/fork/exec 未动、无假成功。112 项程序内
+  探针 web/Node 双跑同程序。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +

@@ -2683,7 +2683,13 @@ let wasm_extern_cap_mask name =
     && String.sub name 0 (String.length p) = p in
   let mask = ref 0 in
   if starts "fd_" || starts "sqlite3_"
-     || List.mem name [ "dlopen"; "dlsym"; "dlclose" ]
+     || List.mem name [ "dlopen"; "dlsym"; "dlclose";
+          (* komodo FS extern batch 2026-12-28 *)
+          "sa_access"; "sa_chmod"; "sa_dup2";
+          "sa_fchmod"; "sa_fcntl"; "sa_fstat";
+          "sa_ioctl"; "sa_lstat"; "sa_pipe"; "sa_stat";
+          "sa_std_fd_dup_raw";
+          "sa_std_fd_is_terminal" ]
   then mask := !mask lor Cap_contract.cap_fs_bit;
   if starts "npm_" || starts "sa_js_" || starts "sa_env_"
      || starts "sa_time_" || starts "sa_modstate_"
@@ -6608,12 +6614,21 @@ let glue_filter_default_host (extern_names : string list)
                   || has_prefix "sa_http_websocket"
                   || has "sa_http_fetch_bytes" in
   let need_auth = has_prefix "fd_" || has_prefix "sa_fd_"
-                  || has_prefix "sa_fs_" in
+                  || has_prefix "sa_fs_"
+                  || has_prefix "sa_std_fs_"
+                  || has_prefix "sa_std_fd_"
+                  || List.exists has
+                       [ "sa_access"; "sa_chmod"; "sa_dup2";
+                         "sa_fchmod"; "sa_fcntl";
+                         "sa_fstat"; "sa_ioctl";
+                         "sa_lstat"; "sa_pipe";
+                         "sa_stat" ] in
   let need_ws = has_prefix "sa_http_websocket"
                 || has "sa_http_client_websocket_connect"
                 || has "sa_http_client_websocket_connect_v2" in
   let need_server = has_prefix "sa_http_server" in
   let need_sha = has "hash_digest" in
+  let need_md5 = has "sa_md5" in
   (* cluster 31: preamble segment reachability *)
   let ident_char c =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -6986,6 +7001,9 @@ let glue_filter_default_host (extern_names : string list)
              end else if starts "function saSha256" line
                          && not need_sha then
                go `Skip_sha rest
+             else if starts "function saMd5" line
+                         && not need_md5 then
+               go `Skip_sha rest
              else if starts "function saDefaultHost" line
                      && kept = [] then
                go `Skip_host rest
@@ -7108,6 +7126,15 @@ export const defaultHostExterns = [
   "sa_fs_copy_file","sa_fs_metadata","sa_fs_metadata_json",
   "sa_fs_metadata_len","sa_fs_metadata_is_file",
   "sa_fs_metadata_is_directory","sa_fs_metadata_free",
+  "sa_fs_create_dir_mode","sa_fs_set_times_ms",
+  "sa_fs_dir_entries_len","sa_fs_dir_entries_entry",
+  "sa_std_fd_dup_raw","sa_std_fd_is_terminal",
+  "sa_std_fs_canonicalize","sa_std_fs_open_options",
+  "sa_std_fs_read_dir_entries","sa_std_fs_read_link",
+  "sa_std_fs_remove","sa_std_fs_exists",
+  "sa_access","sa_chmod","sa_dup2","sa_fchmod",
+  "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+  "sa_pipe","sa_stat","sa_md5","sa_last_errno",
   "sa_http_client_new","sa_http_client_new_v2",
   "sa_http_client_req_new","sa_http_client_req_new_v2",
   "sa_http_client_req_add_header","sa_http_client_req_add_header_v2",
@@ -7192,6 +7219,52 @@ function saSha256(bytes) {
   const out = new Uint8Array(32);
   const odv = new DataView(out.buffer);
   h.forEach((v, i) => odv.setUint32(4 * i, v >>> 0));
+  return out;
+}
+function saMd5(bytes) {
+  const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+    5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+    4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+    6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+  const K = [];
+  for (let i = 0; i < 64; i++)
+    K.push(Math.floor(Math.abs(Math.sin(i + 1))
+      * 4294967296) | 0);
+  const bitLen = bytes.length * 8;
+  const total = (((bytes.length + 9 + 63) >> 6) << 6);
+  const msg = new Uint8Array(total);
+  msg.set(bytes); msg[bytes.length] = 0x80;
+  const dv = new DataView(msg.buffer);
+  dv.setUint32(total - 8, bitLen >>> 0, true);
+  dv.setUint32(total - 4,
+    Math.floor(bitLen / 4294967296), true);
+  let a0 = 0x67452301 | 0, b0 = 0xefcdab89 | 0;
+  let c0 = 0x98badcfe | 0, d0 = 0x10325476 | 0;
+  const rl = (x, n) => (x << n) | (x >>> (32 - n));
+  for (let off = 0; off < total; off += 64) {
+    const M = [];
+    for (let i = 0; i < 16; i++)
+      M.push(dv.getInt32(off + 4 * i, true));
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) {
+        F = (D & B) | (~D & C); g = (5 * i + 1) & 15;
+      } else if (i < 48) {
+        F = B ^ C ^ D; g = (3 * i + 5) & 15;
+      } else { F = C ^ (B | ~D); g = (7 * i) & 15; }
+      F = (F + A + K[i] + M[g]) | 0;
+      A = D; D = C; C = B;
+      B = (B + rl(F, S[i])) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0;
+    c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  const out = new Uint8Array(16);
+  const odv = new DataView(out.buffer);
+  odv.setInt32(0, a0, true); odv.setInt32(4, b0, true);
+  odv.setInt32(8, c0, true); odv.setInt32(12, d0, true);
   return out;
 }
 function saDefaultHost(ctx) {
@@ -7385,6 +7458,15 @@ function saDefaultHost(ctx) {
         inode: v.slice(3), bytes: new Uint8Array(0),
         lastModified: null, mode: null,
         uid: null, gid: null };
+    if (v.startsWith("d4:")) {
+      const f = v.slice(3).split(":");
+      return { dir: true, bytes: new Uint8Array(0),
+        lastModified: /^\d+$/.test(f[0])
+          ? Number(f[0]) : null,
+        mode: validMode(parseInt(f[1], 8)),
+        uid: validOwnerId(Number(f[2])),
+        gid: validOwnerId(Number(f[3])) };
+    }
     if (v.startsWith("d3:")) {
       const f = v.slice(3).split(":");
       return { dir: true, bytes: new Uint8Array(0),
@@ -7925,10 +8007,13 @@ function saDefaultHost(ctx) {
     // entry's mode (fresh writes / rename do not strip
     // permissions); an explicit number sets it, null
     // clears it.
-    const lastModified = isDir ? null
+    const prevEntry = vfsGetRaw(norm);
+    const lastModified = isDir
+      ? (mtime === undefined
+          ? (prevEntry?.lastModified ?? null)
+          : validMtime(mtime))
       : mtime === undefined ? Date.now()
       : validMtime(mtime);
-    const prevEntry = vfsGetRaw(norm);
     const hint = fsWatchHint; fsWatchHint = null;
     const keepMode = mode === undefined
       ? ((prevEntry || {}).mode ?? null)
@@ -8003,7 +8088,11 @@ function saDefaultHost(ctx) {
     const hasOwner = owner.uid !== null
       || owner.gid !== null;
     const val = isDir
-      ? hasOwner
+      ? lastModified !== null
+        ? "d4:" + lastModified + ":"
+          + (keepMode ?? 0o755).toString(8) + ":"
+          + (owner.uid ?? "") + ":" + (owner.gid ?? "")
+        : hasOwner
         ? "d3:" + (keepMode ?? 0o755).toString(8)
           + ":" + (owner.uid ?? "") + ":"
           + (owner.gid ?? "")
@@ -13972,6 +14061,18 @@ function saDefaultHost(ctx) {
       : code === "EINVAL" ? 1 : code === "EBADF" ? 2
       : code === "EEXIST" ? 6 : 6;
   };
+  const posixErrOf = (e) => {
+    ctx.lastError = String(e && e.message ? e.message : e);
+    const table = { EPERM: 1, ENOENT: 2, EIO: 5,
+      EBADF: 9, EAGAIN: 11, ENOMEM: 12, EACCES: 13,
+      EEXIST: 17, EXDEV: 18, ENODEV: 19, ENOTDIR: 20,
+      EISDIR: 21, EINVAL: 22, ENFILE: 23, EMFILE: 24,
+      ENOTTY: 25, EFBIG: 27, ENOSPC: 28, ESPIPE: 29,
+      EROFS: 30, EPIPE: 32, ENAMETOOLONG: 36,
+      ENOTEMPTY: 39, ELOOP: 40 };
+    const v = table[e && e.code];
+    return v === undefined ? 5 : v;
+  };
   const nodePath = (path) => {
     if (!opts.fsRoot) return path;
     const root = node.path.resolve(opts.fsRoot);
@@ -14018,6 +14119,34 @@ function saDefaultHost(ctx) {
     try { node.fs.writeFileSync(full, Buffer.from(bytes)); return 0; }
     catch (e) { return fsErr(e); }
   };
+  // Shared fd table discipline (komodo batch):
+  // lowest-free allocation, stdio 0/1/2 materialized
+  // on demand (closed stdio stays closed until an
+  // alloc/dup2 reuses the slot), per-fd cloexec map,
+  // refcounted open-file descriptions for dup/pipe.
+  const fdCloexec = new Set();
+  const closedStdio = new Set();
+  // Virtual fds closed through the table: the Node
+  // raw-fd fallback must not resurrect the number
+  // (Node may have reused it internally).
+  const closedFds = new Set();
+  const ensureStdio = () => {
+    for (let fd = 0; fd < 3; fd++)
+      if (!fds.has(fd) && !closedStdio.has(fd))
+        fds.set(fd, { kind: "stdio", fd, pos: 0,
+          readable: fd === 0, writable: fd !== 0,
+          append: false, refs: 1, borrowed: true,
+          mode: 0o666 });
+  };
+  const allocFd = (min) => {
+    ensureStdio();
+    let fd = Math.max(0, min | 0);
+    while (fds.has(fd)) fd++;
+    closedStdio.delete(fd);
+    closedFds.delete(fd);
+    if (fd >= nextFd) nextFd = fd + 1;
+    return fd;
+  };
   // Open-file entries in the shared fds table: {kind:"web",
   // path,pos,readable,writable,append} | {kind:"node",real} |
   // {kind:"null"}.  flags: read 1, write 2, create 4, trunc 8,
@@ -14027,8 +14156,10 @@ function saDefaultHost(ctx) {
     const writable = (flags & 18) !== 0;
     const append = (flags & 16) !== 0;
     if (path === "/dev/null") {
-      const fd = nextFd++;
-      fds.set(fd, { kind: "null", pos: 0, readable, writable, append });
+      const fd = allocFd(0);
+      fds.set(fd, { kind: "null", pos: 0, readable,
+        writable, append, refs: 1, path: "/dev/null",
+        mode: 0o666 });
       return { fd };
     }
     if (webMode()) {
@@ -14044,10 +14175,16 @@ function saDefaultHost(ctx) {
         got = vfsGet(norm);
       }
       if (!got) return { err: 3 };
-      const fd = nextFd++;
+      const fd = allocFd(0);
       fds.set(fd, { kind: "web", path: norm,
         pos: append ? got.bytes.length : 0,
-        readable, writable, append });
+        readable, writable, append, refs: 1,
+        snapshot: got.bytes.slice(),
+        size: got.bytes.length,
+        mode: got.mode ?? null,
+        lastModified: got.lastModified ?? null,
+        uid: got.uid ?? null, gid: got.gid ?? null,
+        inode: got.inode ?? null });
       return { fd };
     }
     const full = nodePath(path);
@@ -14058,59 +14195,191 @@ function saDefaultHost(ctx) {
       : "r";
     try {
       const real = node.fs.openSync(full, mode);
-      const fd = nextFd++;
+      const fd = allocFd(0);
       fds.set(fd, { kind: "node", real,
         pos: append ? node.fs.fstatSync(real).size : 0,
-        readable, writable, append });
+        readable, writable, append, refs: 1,
+        path: full, positional: true });
       return { fd };
     } catch (e) { return { err: fsErr(e) }; }
   };
+  // entryRead: {bytes} or {err: compressed sa_fs
+  // status, errno: raw POSIX}.  Direction is enforced
+  // (read write-end / write read-end = EBADF).
   const entryRead = (entry, cap) => {
-    if (cap <= 0) return new Uint8Array(0);
-    if (entry.kind === "null") return new Uint8Array(0);
+    if (cap <= 0) return { bytes: new Uint8Array(0) };
+    if (entry.pathOnly || !entry.readable)
+      return { err: 2, errno: 9 };
+    if (entry.kind === "null")
+      return { bytes: new Uint8Array(0) };
+    if (entry.kind === "dir" || entry.isDir)
+      return { err: 6, errno: 21 };
+    if (entry.kind === "pipe-w")
+      return { err: 2, errno: 9 };
+    if (entry.kind === "pipe-r") {
+      const pipe = entry.pipe;
+      if (!pipe.bytes)
+        return pipe.writers > 0
+          ? { err: 6, errno: 11 }
+          : { bytes: new Uint8Array(0) };
+      const out = new Uint8Array(
+        Math.min(cap, pipe.bytes));
+      let filled = 0;
+      while (filled < out.length) {
+        const chunk = pipe.chunks[0];
+        const take = Math.min(chunk.length,
+          out.length - filled);
+        out.set(chunk.slice(0, take), filled);
+        filled += take;
+        if (take === chunk.length) pipe.chunks.shift();
+        else pipe.chunks[0] = chunk.slice(take);
+      }
+      pipe.bytes -= out.length;
+      return { bytes: out };
+    }
+    if (entry.kind === "stdio") {
+      if (entry.fd !== 0) return { err: 2, errno: 9 };
+      if (opts.stdin !== undefined) {
+        if (stdinBytes === null)
+          stdinBytes = typeof opts.stdin === "string"
+            ? new TextEncoder().encode(opts.stdin)
+            : new Uint8Array(opts.stdin);
+        const got = stdinBytes.slice(stdinPos,
+          stdinPos + cap);
+        stdinPos += got.length;
+        return { bytes: got };
+      }
+      if (!webMode()) {
+        try {
+          const scratch = Buffer.alloc(cap);
+          const n = node.fs.readSync(0, scratch, 0,
+            cap, null);
+          return { bytes: new Uint8Array(
+            scratch.slice(0, n)) };
+        } catch (e) {
+          return { err: fsErr(e),
+            errno: posixErrOf(e) };
+        }
+      }
+      return { bytes: new Uint8Array(0) };
+    }
     if (entry.kind === "web") {
       const got = vfsGet(entry.path);
-      if (!got || got.dir) return null;
-      const slice = got.bytes.slice(entry.pos, entry.pos + cap);
+      const bytes = got && !got.dir ? got.bytes
+        : entry.snapshot;
+      if (!bytes) return { err: 2, errno: 9 };
+      const slice = bytes.slice(entry.pos,
+        entry.pos + cap);
       entry.pos += slice.length;
-      return slice;
+      return { bytes: slice };
     }
-    const scratch = Buffer.alloc(cap);
-    const n = node.fs.readSync(entry.real, scratch, 0, cap,
-      entry.pos);
-    entry.pos += n;
-    return new Uint8Array(scratch.slice(0, n));
+    try {
+      const scratch = Buffer.alloc(cap);
+      let n;
+      try {
+        n = node.fs.readSync(entry.real, scratch, 0,
+          cap, entry.positional ? entry.pos : null);
+      } catch (e) {
+        if (e && e.code === "ESPIPE"
+            && entry.positional) {
+          entry.positional = false;
+          n = node.fs.readSync(entry.real, scratch, 0,
+            cap, null);
+        } else throw e;
+      }
+      entry.pos += n;
+      return { bytes: new Uint8Array(
+        scratch.slice(0, n)) };
+    } catch (e) {
+      return { err: fsErr(e), errno: posixErrOf(e) };
+    }
   };
   const entryWrite = (entry, bytes) => {
-    if (!entry.writable) return { err: 2 };
-    if (entry.kind === "null") return { n: bytes.length };
+    if (entry.pathOnly || !entry.writable)
+      return { err: 2, errno: 9 };
+    if (entry.kind === "null")
+      return { n: bytes.length };
+    if (entry.kind === "dir")
+      return { err: 6, errno: 21 };
+    if (entry.kind === "pipe-r")
+      return { err: 2, errno: 9 };
+    if (entry.kind === "pipe-w") {
+      const pipe = entry.pipe;
+      if (!pipe.readers) return { err: 6, errno: 32 };
+      if (pipe.bytes + bytes.length > 67108864)
+        return { err: 6, errno: 11 };
+      if (bytes.length) {
+        pipe.chunks.push(bytes.slice());
+        pipe.bytes += bytes.length;
+        pipe.mtimeMs = Date.now();
+      }
+      return { n: bytes.length };
+    }
+    if (entry.kind === "stdio") {
+      if (entry.fd === 0) return { err: 2, errno: 9 };
+      stdoutWrite(bytes, entry.fd);
+      return { n: bytes.length };
+    }
     if (entry.kind === "web") {
       const got = vfsGet(entry.path);
-      if (!got || got.dir) return { err: 2 };
-      if (entry.append) entry.pos = got.bytes.length;
+      const base = got && !got.dir ? got.bytes
+        : entry.snapshot;
+      if (!base) return { err: 2, errno: 9 };
+      if (entry.append) entry.pos = base.length;
       const end = entry.pos + bytes.length;
-      const merged = new Uint8Array(Math.max(got.bytes.length, end));
-      merged.set(got.bytes);
+      const merged = new Uint8Array(
+        Math.max(base.length, end));
+      merged.set(base);
       merged.set(bytes, entry.pos);
       const st = vfsSet(entry.path, merged, false);
-      if (st) return { err: st };
+      if (st) return { err: st,
+        errno: st === 4 ? 13 : 5 };
       entry.pos = end;
+      entry.snapshot = merged;
+      entry.size = merged.length;
+      entry.lastModified = Date.now();
       return { n: bytes.length };
     }
     try {
-      const n = node.fs.writeSync(entry.real, Buffer.from(bytes),
-        0, bytes.length, entry.append ? null : entry.pos);
+      let n;
+      try {
+        n = node.fs.writeSync(entry.real,
+          Buffer.from(bytes), 0, bytes.length,
+          entry.append || !entry.positional
+            ? null : entry.pos);
+      } catch (e) {
+        if (e && e.code === "ESPIPE"
+            && entry.positional) {
+          entry.positional = false;
+          n = node.fs.writeSync(entry.real,
+            Buffer.from(bytes), 0, bytes.length, null);
+        } else throw e;
+      }
       entry.pos += n;
       return { n };
-    } catch (e) { return { err: fsErr(e) }; }
+    } catch (e) {
+      return { err: fsErr(e), errno: posixErrOf(e) };
+    }
   };
   const entryClose = (fd) => {
-    const entry = fds.get(Number(fd));
+    const n = Number(fd);
+    const entry = fds.get(n);
     if (!entry) return -1;
-    fds.delete(Number(fd));
-    if (entry.kind === "node") {
+    fds.delete(n);
+    fdCloexec.delete(n);
+    closedFds.add(n);
+    if (n < 3) closedStdio.add(n);
+    entry.refs = (entry.refs ?? 1) - 1;
+    if (entry.refs > 0) return 0;
+    if (entry.kind === "pipe-r") entry.pipe.readers--;
+    if (entry.kind === "pipe-w") entry.pipe.writers--;
+    if (entry.kind === "node" && !entry.borrowed) {
       try { node.fs.closeSync(entry.real); }
-      catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+      catch (e) {
+        ctx.lastError = String(e && e.message || e);
+        ctx.lastErrno = posixErrOf(e);
+        return -1;
+      }
     }
     return 0;
   };
@@ -14462,6 +14731,925 @@ function saDefaultHost(ctx) {
     }
     writeU64(outPtr, h); return 0;
   };
+  // Komodo FS extern batch (2026-12-28, user: full
+  // cooperation, komodo test-using): the 22 FS/stat/fd
+  // externs + sa_md5 from komodo's semantics table, on
+  // the shared fd table.  Two return conventions, never
+  // mixed: status i64 (0 ok, nonzero fail, sa_last_errno
+  // raw POSIX) vs negated-errno i32.  Handles out are
+  // fd + 1000000; string descriptors len+0 / bytes+16.
+  // Web: simulated + overlay vfs; Node: real syscalls
+  // where Node exposes them, virtual dup/pipe/fcntl.
+  const komodoFs = (() => {
+    const EPERM = 1, ENOENT = 2, EIO = 5, EBADF = 9;
+    const EAGAIN = 11, EACCES = 13, EEXIST = 17;
+    const ENOTDIR = 20, EISDIR = 21, EINVAL = 22;
+    const ENOTTY = 25, ENOSPC = 28, EPIPE = 32;
+    const ENAMETOOLONG = 36, ENOTEMPTY = 39, ELOOP = 40;
+    const setErr = (e) => {
+      ctx.lastErrno = e;
+      ctx.lastError = "sa-wasm: fs errno " + e;
+      return e;
+    };
+    const sFail = (e) => { setErr(e); return BigInt(e); };
+    const nFail = (e) => { setErr(e); return -e; };
+    const memOk = (ptr, len) => {
+      const p = Number(ptr), n = Number(len);
+      return Number.isInteger(p) && Number.isInteger(n)
+        && p >= 0 && n >= 0
+        && p + n <= ctx.instance.exports.memory
+          .buffer.byteLength;
+    };
+    const pathArg = (ptr, len) => {
+      if (!memOk(ptr, len)) return { errno: EINVAL };
+      const bytes = readBytes(ptr, len);
+      if (bytes.includes(0)) return { errno: EINVAL };
+      const path = new TextDecoder("utf-8").decode(bytes);
+      if (path === "") return { errno: ENOENT };
+      if (path.length > 4096)
+        return { errno: ENAMETOOLONG };
+      return { path };
+    };
+    const implicitDir = (norm) => norm !== ""
+      && vfsList().some((e) =>
+          e.path.startsWith(norm + "/"));
+    const parentErrno = (norm) => {
+      const parts = norm.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const prefix = parts.slice(0, i).join("/");
+        const r = vfsResolve(prefix);
+        if (r.loop) return ELOOP;
+        if (r.got && !r.got.dir) return ENOTDIR;
+        if (!r.got && !implicitDir(prefix))
+          return ENOENT;
+      }
+      return 0;
+    };
+    // Web lookup: {got,path,implicit} or {errno}.
+    // follow=false keeps the final symlink raw.
+    const webLookup = (path, follow) => {
+      if (path === "/dev/null")
+        return { devNull: true, path };
+      const norm0 = normPath(path);
+      if (norm0 === null) return { errno: EACCES };
+      const norm = norm0.normalize("NFC");
+      if (norm === "")
+        return { got: vfsGet(""), path: "", implicit: true };
+      const pe = parentErrno(norm);
+      if (pe) return { errno: pe };
+      const base = resolveParent(norm);
+      if (follow) {
+        const r = vfsResolve(base);
+        if (r.loop) return { errno: ELOOP };
+        if (r.got) return { got: r.got, path: r.path };
+        if (implicitDir(base))
+          return { got: { dir: true,
+              bytes: new Uint8Array(0),
+              lastModified: null, mode: null },
+            path: base, implicit: true };
+        return { errno: ENOENT };
+      }
+      const raw = vfsGetRaw(norm);
+      if (raw) return { got: raw, path: base };
+      if (implicitDir(base))
+        return { got: { dir: true,
+            bytes: new Uint8Array(0),
+            lastModified: null, mode: null },
+          path: base, implicit: true };
+      return { errno: ENOENT };
+    };
+    const inoOf = (s) => {
+      let h = 2166136261;
+      for (let i = 0; i < s.length; i++) {
+        h = (h ^ s.charCodeAt(i)) >>> 0;
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+      return h + 1;
+    };
+    const statShape = (o) => {
+      const ms = o.mtimeMs || 0;
+      const sec = Math.floor(ms / 1000);
+      return { dev: BigInt(o.dev ?? 1),
+        ino: BigInt(o.ino ?? 1),
+        nlink: BigInt(o.nlink ?? 1),
+        mode: o.mode | 0, uid: o.uid ?? 0,
+        gid: o.gid ?? 0, rdev: BigInt(o.rdev ?? 0),
+        size: BigInt(o.size ?? 0),
+        blksize: BigInt(o.blksize ?? 4096),
+        blocks: BigInt(o.blocks
+          ?? Math.ceil((o.size ?? 0) / 512)),
+        atimeSec: BigInt(o.atimeSec ?? sec),
+        atimeNsec: BigInt(o.atimeNsec
+          ?? (ms - sec * 1000) * 1000000),
+        mtimeSec: BigInt(o.mtimeSec ?? sec),
+        mtimeNsec: BigInt(o.mtimeNsec
+          ?? (ms - sec * 1000) * 1000000),
+        ctimeSec: BigInt(o.ctimeSec ?? sec),
+        ctimeNsec: BigInt(o.ctimeNsec
+          ?? (ms - sec * 1000) * 1000000) };
+    };
+    const webStatShape = (lk) => {
+      if (lk.devNull)
+        return statShape({ ino: inoOf("/dev/null"),
+          mode: 0o020666, rdev: 0x103, size: 0 });
+      const got = lk.got;
+      const type = got.dir ? 0o040000
+        : got.symlink ? 0o120000 : 0o100000;
+      const perm = got.mode ?? (got.dir ? 0o755
+        : got.symlink ? 0o777 : 0o644);
+      const nlink = got.dir ? 2
+        : got.inode ? vfsList().filter((e) =>
+            e.inode === got.inode).length : 1;
+      return statShape({
+        ino: got.inode ? inoOf("inode|" + got.inode)
+          : inoOf("/" + lk.path),
+        nlink, mode: type | perm,
+        uid: got.uid ?? 0, gid: got.gid ?? 0,
+        size: got.dir ? 0 : got.bytes.length,
+        mtimeMs: got.lastModified ?? 0 });
+    };
+    const nodeStatShape = (st) => {
+      const split = (ns) => [ns / 1000000000n,
+        ns - (ns / 1000000000n) * 1000000000n];
+      const [as, an] = split(st.atimeNs);
+      const [ms2, mn] = split(st.mtimeNs);
+      const [cs, cn] = split(st.ctimeNs);
+      return statShape({ dev: st.dev, ino: st.ino,
+        nlink: st.nlink, mode: Number(st.mode),
+        uid: Number(st.uid), gid: Number(st.gid),
+        rdev: st.rdev, size: st.size,
+        blksize: st.blksize, blocks: st.blocks,
+        atimeSec: as, atimeNsec: an,
+        mtimeSec: ms2, mtimeNsec: mn,
+        ctimeSec: cs, ctimeNsec: cn });
+    };
+    const writeStat = (out, st) => {
+      if (!memOk(out, 144)) return false;
+      const buf = ctx.instance.exports.memory.buffer;
+      mem().fill(0, Number(out), Number(out) + 144);
+      const dv = new DataView(buf, Number(out), 144);
+      dv.setBigInt64(0, st.dev, true);
+      dv.setBigInt64(8, st.ino, true);
+      dv.setBigInt64(16, st.nlink, true);
+      dv.setInt32(24, st.mode, true);
+      dv.setInt32(28, st.uid, true);
+      dv.setInt32(32, st.gid, true);
+      dv.setBigInt64(40, st.rdev, true);
+      dv.setBigInt64(48, st.size, true);
+      dv.setBigInt64(56, st.blksize, true);
+      dv.setBigInt64(64, st.blocks, true);
+      dv.setBigInt64(72, st.atimeSec, true);
+      dv.setBigInt64(80, st.atimeNsec, true);
+      dv.setBigInt64(88, st.mtimeSec, true);
+      dv.setBigInt64(96, st.mtimeNsec, true);
+      dv.setBigInt64(104, st.ctimeSec, true);
+      dv.setBigInt64(112, st.ctimeNsec, true);
+      return true;
+    };
+    const descriptor = (bytes, outHandle) => {
+      if (!memOk(outHandle, 8)) return false;
+      writeU64(outHandle, descriptorAlloc(bytes));
+      return true;
+    };
+    const getEntry = (fd) => {
+      const n = Number(fd);
+      if (!Number.isInteger(n) || n < 0) return null;
+      ensureStdio();
+      const e = fds.get(n);
+      if (e) return e;
+      if (!webMode() && n > 2) {
+        try {
+          node.fs.fstatSync(n);
+          const adopted = { kind: "node", real: n,
+            borrowed: true, refs: 1, pos: 0,
+            readable: true, writable: true,
+            append: false, path: null,
+            positional: false };
+          fds.set(n, adopted);
+          return adopted;
+        } catch (err) { return null; }
+      }
+      return null;
+    };
+    const permOk = (got, want) => {
+      // want bits r=4 w=2 x=1; any-class, mode null
+      // unrestricted (api.fsAccess shape).
+      if (!got || got.mode === null
+          || got.mode === undefined) return true;
+      const m = got.mode;
+      if ((want & 4) && !(m & 0o444)) return false;
+      if ((want & 2) && !(m & 0o222)) return false;
+      if ((want & 1) && !(m & 0o111)) return false;
+      return true;
+    };
+    const dirSnaps = new Map();
+    let nextDirSnap = 1;
+    let nextPipeIno = 1;
+    const openOptions = (pathPtr, pathLen, flags,
+        createMode, customFlags, outHandle) => {
+      const pa = pathArg(pathPtr, pathLen);
+      if (pa.errno) return sFail(pa.errno);
+      if (!memOk(outHandle, 8)) return sFail(EINVAL);
+      const fl = Number(flags) >>> 0;
+      const cf = Number(customFlags) >>> 0;
+      if (fl & ~31) return sFail(EINVAL);
+      const known = 64 | 128 | 256 | 512 | 1024 | 2048
+        | 4096 | 65536 | 524288 | 1052672 | 2097152 | 3;
+      if (cf & ~known) return sFail(EINVAL);
+      const cacc = cf & 3;
+      if (cacc === 3) return sFail(EINVAL);
+      let readable = (fl & 1) !== 0 || !(fl & 2);
+      let writable = (fl & 2) !== 0;
+      if (cf & 3) {
+        const cr = cacc !== 1, cw = cacc !== 0;
+        if ((fl & 3) && (cr !== readable
+            || cw !== writable))
+          return sFail(EINVAL);
+        readable = cr; writable = cw;
+      }
+      const create = (fl & 4) !== 0 || (cf & 64) !== 0;
+      const excl = (cf & 128) !== 0;
+      const trunc = (fl & 8) !== 0 || (cf & 512) !== 0;
+      const append = (fl & 16) !== 0
+        || (cf & 1024) !== 0;
+      const directory = (cf & 65536) !== 0;
+      const pathOnly = (cf & 2097152) !== 0;
+      if (pathOnly && (create || trunc || append))
+        return sFail(EINVAL);
+      if (trunc && !writable && !pathOnly)
+        return sFail(EINVAL);
+      const mode = (Number(createMode) >>> 0) & 0o7777;
+      const finish = (entry) => {
+        entry.refs = 1;
+        entry.cloexecHint = (cf & 524288) !== 0;
+        const fd = allocFd(0);
+        fds.set(fd, entry);
+        if (entry.cloexecHint) fdCloexec.add(fd);
+        writeU64(outHandle, fd + 1000000);
+        return 0n;
+      };
+      if (pa.path === "/dev/null") {
+        if (directory) return sFail(ENOTDIR);
+        return finish({ kind: "null", pos: 0,
+          readable: !pathOnly && readable,
+          writable: !pathOnly && writable,
+          append, pathOnly, path: "/dev/null",
+          mode: 0o666 });
+      }
+      if (!webMode()) {
+        const full = nodePath(pa.path);
+        if (full === null) return sFail(EACCES);
+        const C = node.fs.constants;
+        let nf = writable
+          ? (readable ? C.O_RDWR : C.O_WRONLY)
+          : C.O_RDONLY;
+        if (create) nf |= C.O_CREAT;
+        if (excl) nf |= C.O_EXCL;
+        if (trunc) nf |= C.O_TRUNC;
+        if (append) nf |= C.O_APPEND;
+        if (directory) nf |= C.O_DIRECTORY;
+        if (cf & 256) nf |= C.O_NOCTTY;
+        if (cf & 2048) nf |= C.O_NONBLOCK;
+        if (cf & 4096) nf |= C.O_DSYNC;
+        if (cf & 524288) nf |= C.O_CLOEXEC;
+        if (cf & 1052672) nf |= C.O_SYNC;
+        if (pathOnly && C.O_PATH) nf |= C.O_PATH;
+        let real;
+        try {
+          real = node.fs.openSync(full, nf,
+            mode || 0o666);
+        } catch (e) { return sFail(posixErrOf(e)); }
+        let isDir = false, size = 0;
+        try {
+          const st = node.fs.fstatSync(real);
+          isDir = st.isDirectory(); size = st.size;
+        } catch (e) { /* fstat face reports */ }
+        return finish({ kind: "node", real, pos: append
+            ? size : 0,
+          readable: !pathOnly && readable,
+          writable: !pathOnly && writable,
+          append, pathOnly, path: full,
+          positional: !pathOnly, isDir });
+      }
+      // Web layer.
+      const norm0 = normPath(pa.path);
+      if (norm0 === null) return sFail(EACCES);
+      const norm = norm0.normalize("NFC");
+      if (norm === "") {
+        if (writable && !pathOnly) return sFail(EISDIR);
+        return finish({ kind: "dir", path: "",
+          pos: 0, readable: !pathOnly,
+          writable: false, append: false, pathOnly,
+          mode: 0o755, implicit: true });
+      }
+      const pe = parentErrno(norm);
+      if (pe) return sFail(pe);
+      const raw = vfsGetRaw(norm);
+      if (excl && create && (raw || implicitDir(norm)))
+        return sFail(EEXIST);
+      const lk = webLookup(pa.path, true);
+      if (lk.errno && lk.errno !== ENOENT)
+        return sFail(lk.errno);
+      if (lk.errno === ENOENT) {
+        if (!create && !pathOnly) return sFail(ENOENT);
+        if (pathOnly) return sFail(ENOENT);
+        // Create (through a dangling link if present:
+        // vfsSet writes the target, creating it).
+        const parent = norm.includes("/")
+          ? norm.slice(0, norm.lastIndexOf("/")) : "";
+        if (parent) {
+          const pg = vfsGet(parent);
+          if (!pg && !implicitDir(parent))
+            return sFail(ENOENT);
+          if (pg && !pg.dir) return sFail(ENOTDIR);
+        }
+        const st = vfsSet(norm, new Uint8Array(0),
+          false, undefined,
+          (mode || 0o666) & ~0o022);
+        if (st) return sFail(st === 4 ? EACCES : EIO);
+        const got2 = vfsGet(norm);
+        return finish({ kind: "web",
+          path: vfsResolve(resolveParent(norm)).path,
+          pos: 0, readable, writable, append,
+          pathOnly: false, snapshot: new Uint8Array(0),
+          size: 0, mode: got2 ? got2.mode : null });
+      }
+      const got = lk.got;
+      if (directory && !got.dir) return sFail(ENOTDIR);
+      if (!pathOnly) {
+        if (got.dir && writable) return sFail(EISDIR);
+        if (!got.dir && readable && !permOk(got, 4))
+          return sFail(EACCES);
+        if (!got.dir && writable && !permOk(got, 2))
+          return sFail(EACCES);
+        if (got.dir && readable && !permOk(got, 4)
+            && !lk.implicit) return sFail(EACCES);
+      }
+      if (trunc && !got.dir) {
+        const st = vfsSet(lk.path, new Uint8Array(0),
+          false);
+        if (st) return sFail(st === 4 ? EACCES : EIO);
+      }
+      if (got.dir)
+        return finish({ kind: "dir", path: lk.path,
+          pos: 0, readable: !pathOnly,
+          writable: false, append: false, pathOnly,
+          mode: got.mode ?? 0o755,
+          implicit: !!lk.implicit,
+          lastModified: got.lastModified ?? null,
+          uid: got.uid ?? null, gid: got.gid ?? null });
+      const fresh = trunc ? vfsGet(lk.path) : got;
+      return finish({ kind: "web", path: lk.path,
+        pos: append ? fresh.bytes.length : 0,
+        readable: !pathOnly && readable,
+        writable: !pathOnly && writable,
+        append, pathOnly,
+        snapshot: fresh.bytes.slice(),
+        size: fresh.bytes.length,
+        mode: fresh.mode ?? null,
+        lastModified: fresh.lastModified ?? null,
+        uid: fresh.uid ?? null,
+        gid: fresh.gid ?? null,
+        inode: fresh.inode ?? null });
+    };
+    const statFace = (follow) =>
+      (pathPtr, pathLen, out) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        if (!memOk(out, 144)) return nFail(EINVAL);
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            const st = follow
+              ? node.fs.statSync(full, { bigint: true })
+              : node.fs.lstatSync(full,
+                  { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, follow);
+        if (lk.errno) return nFail(lk.errno);
+        writeStat(out, webStatShape(lk));
+        return 0;
+      };
+    const entryStatShape = (entry) => {
+      if (entry.kind === "pipe-r"
+          || entry.kind === "pipe-w")
+        return statShape({ ino: entry.pipe.ino,
+          mode: 0o010000 | entry.pipe.mode, size: 0,
+          mtimeMs: entry.pipe.mtimeMs });
+      if (entry.kind === "null")
+        return statShape({ ino: inoOf("/dev/null"),
+          mode: 0o020666, rdev: 0x103, size: 0 });
+      if (entry.kind === "stdio")
+        return statShape({ ino: inoOf("stdio"
+            + entry.fd),
+          mode: 0o020000 | (entry.mode ?? 0o666),
+          rdev: 0x500 + entry.fd, size: 0 });
+      if (entry.kind === "dir")
+        return statShape({ ino: inoOf("/" + entry.path),
+          nlink: 2, mode: 0o040000
+            | (entry.mode ?? 0o755), size: 0,
+          uid: entry.uid ?? 0, gid: entry.gid ?? 0,
+          mtimeMs: entry.lastModified ?? 0 });
+      // web file: live path if present, else snapshot
+      const got = entry.path ? vfsGet(entry.path)
+        : null;
+      if (got && !got.dir)
+        return webStatShape({ got, path: entry.path });
+      return statShape({
+        ino: entry.inode
+          ? inoOf("inode|" + entry.inode)
+          : inoOf("/" + (entry.path || "")),
+        mode: 0o100000 | (entry.mode ?? 0o644),
+        uid: entry.uid ?? 0, gid: entry.gid ?? 0,
+        size: entry.size ?? 0,
+        mtimeMs: entry.lastModified ?? 0 });
+    };
+    return {
+      openOptions,
+      stat: statFace(true),
+      lstat: statFace(false),
+      fstat: (fd, out) => {
+        if (!memOk(out, 144)) return nFail(EINVAL);
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        if (entry.kind === "node") {
+          try {
+            const st = node.fs.fstatSync(entry.real,
+              { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "stdio" && !webMode()) {
+          try {
+            const st = node.fs.fstatSync(entry.fd,
+              { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        writeStat(out, entryStatShape(entry));
+        return 0;
+      },
+      exists: (pathPtr, pathLen) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return 1n;
+        if (pa.path === "/dev/null") return 0n;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return 1n;
+          try {
+            node.fs.statSync(full);
+            return 0n;
+          } catch (e) { return 1n; }
+        }
+        const lk = webLookup(pa.path, true);
+        return lk.errno ? 1n : 0n;
+      },
+      remove: (pathPtr, pathLen) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            const st = node.fs.lstatSync(full);
+            if (st.isDirectory()) return sFail(EISDIR);
+            node.fs.unlinkSync(full);
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const norm0 = normPath(pa.path);
+        if (norm0 === null) return sFail(EACCES);
+        const norm = norm0.normalize("NFC");
+        if (norm === "") return sFail(EISDIR);
+        const pe = parentErrno(norm);
+        if (pe) return sFail(pe);
+        const raw = vfsGetRaw(norm);
+        if (!raw)
+          return sFail(implicitDir(norm)
+            ? EISDIR : ENOENT);
+        if (raw.dir) return sFail(EISDIR);
+        vfsRemove(norm);
+        return 0n;
+      },
+      createDirMode: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            node.fs.mkdirSync(full, { mode: m || 0o777 });
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const norm0 = normPath(pa.path);
+        if (norm0 === null) return sFail(EACCES);
+        const norm = norm0.normalize("NFC");
+        if (norm === "") return sFail(EEXIST);
+        const pe = parentErrno(norm);
+        if (pe) return sFail(pe);
+        if (vfsGetRaw(norm) || implicitDir(norm))
+          return sFail(EEXIST);
+        const parent = norm.includes("/")
+          ? norm.slice(0, norm.lastIndexOf("/")) : "";
+        if (parent) {
+          const pg = vfsGet(parent);
+          if (!pg && !implicitDir(parent))
+            return sFail(ENOENT);
+          if (pg && !pg.dir) return sFail(ENOTDIR);
+        }
+        const st = vfsSet(norm, new Uint8Array(0),
+          true, null, m || 0o777);
+        return st ? sFail(st === 4 ? EACCES : EIO) : 0n;
+      },
+      setTimesMs: (pathPtr, pathLen, accessedMs,
+          modifiedMs) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        const at = Number(accessedMs);
+        const mt = Number(modifiedMs);
+        if (!Number.isFinite(at) || !Number.isFinite(mt)
+            || at < 0 || mt < 0)
+          return sFail(EINVAL);
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            node.fs.utimesSync(full,
+              new Date(at), new Date(mt));
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return sFail(lk.errno);
+        if (lk.devNull) return 0n;
+        if (lk.implicit && lk.path !== "")
+          return sFail(ENOENT);
+        const got = lk.got;
+        // atime is not stored in the web layer
+        // (disclosed); mtime is exact, epoch included.
+        const st = vfsSet(lk.path, got.bytes, got.dir,
+          Math.floor(mt), got.mode ?? undefined);
+        return st ? sFail(st === 4 ? EACCES : EIO) : 0n;
+      },
+      canonicalize: (pathPtr, pathLen, outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        let out;
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try { out = node.fs.realpathSync(full); }
+          catch (e) { return sFail(posixErrOf(e)); }
+        } else if (pa.path === "/dev/null") {
+          out = "/dev/null";
+        } else {
+          const lk = webLookup(pa.path, true);
+          if (lk.errno) return sFail(lk.errno);
+          out = "/" + lk.path;
+        }
+        return descriptor(new TextEncoder().encode(out),
+          outHandle) ? 0n : sFail(EINVAL);
+      },
+      readLink: (pathPtr, pathLen, outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        let target;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try { target = node.fs.readlinkSync(full); }
+          catch (e) { return sFail(posixErrOf(e)); }
+        } else {
+          const norm0 = normPath(pa.path);
+          if (norm0 === null) return sFail(EACCES);
+          const norm = norm0.normalize("NFC");
+          const pe = norm ? parentErrno(norm) : 0;
+          if (pe) return sFail(pe);
+          const raw = norm ? vfsGetRaw(norm) : null;
+          if (!raw) return sFail(ENOENT);
+          if (!raw.symlink) return sFail(EINVAL);
+          target = raw.target;
+        }
+        return descriptor(
+          new TextEncoder().encode(target), outHandle)
+          ? 0n : sFail(EINVAL);
+      },
+      readDirEntries: (pathPtr, pathLen, maxEntries,
+          outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        if (!memOk(outHandle, 8)) return sFail(EINVAL);
+        const cap = Math.max(0,
+          Math.min(Number(maxEntries) || 0, 1000000));
+        let entries;
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            entries = node.fs.readdirSync(full,
+              { withFileTypes: true }).map((d) => ({
+                name: d.name,
+                kind: d.isDirectory() ? 4
+                  : d.isSymbolicLink() ? 10
+                  : d.isFile() ? 8 : 0 }));
+          } catch (e) { return sFail(posixErrOf(e)); }
+        } else {
+          const lk = webLookup(pa.path, true);
+          if (lk.errno) return sFail(lk.errno);
+          if (lk.devNull || !lk.got.dir)
+            return sFail(ENOTDIR);
+          const prefix = lk.path === ""
+            ? "" : lk.path + "/";
+          const seen = new Map();
+          for (const e of vfsList()) {
+            if (prefix && !e.path.startsWith(prefix))
+              continue;
+            const rest = e.path.slice(prefix.length);
+            if (!rest) continue;
+            const name = rest.split("/")[0];
+            const deep = rest.includes("/");
+            if (!seen.has(name))
+              seen.set(name, { name,
+                kind: deep ? 4 : e.symlink ? 10
+                  : e.dir ? 4 : 8 });
+            else if (deep)
+              seen.get(name).kind = 4;
+          }
+          entries = [...seen.values()];
+        }
+        entries = entries.slice(0, cap).map((e) => ({
+          bytes: new TextEncoder().encode(e.name),
+          kind: e.kind }));
+        const id = nextDirSnap++;
+        dirSnaps.set(id, entries);
+        while (dirSnaps.size > 8)
+          dirSnaps.delete(dirSnaps.keys().next().value);
+        writeU64(outHandle, id);
+        return 0n;
+      },
+      dirEntriesLen: (entries) => {
+        const snap = dirSnaps.get(Number(entries));
+        return BigInt(snap ? snap.length : 0);
+      },
+      dirEntriesEntry: (entries, index, outNamePtr,
+          outNameLen, outKind) => {
+        const snap = dirSnaps.get(Number(entries));
+        const i = Number(index);
+        if (!snap || !Number.isInteger(i)
+            || i < 0 || i >= snap.length
+            || !memOk(outNamePtr, 8)
+            || !memOk(outNameLen, 8)
+            || !memOk(outKind, 8))
+          return sFail(EINVAL);
+        const e = snap[i];
+        writeU64(outNamePtr, allocBytes(e.bytes));
+        writeU64(outNameLen, e.bytes.length);
+        writeU64(outKind, e.kind);
+        return 0n;
+      },
+      access: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        const m = Number(mode);
+        if (!Number.isInteger(m) || m < 0 || m > 7)
+          return nFail(EINVAL);
+        if (pa.path === "/dev/null") return 0;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            node.fs.accessSync(full, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return nFail(lk.errno);
+        return permOk(lk.got, m) ? 0 : nFail(EACCES);
+      },
+      chmod: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (pa.path === "/dev/null") return 0;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            node.fs.chmodSync(full, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return nFail(lk.errno);
+        const got = lk.got;
+        const st = vfsSet(lk.path, got.bytes, got.dir,
+          got.lastModified ?? null, m);
+        return st ? nFail(st === 4 ? EACCES : EIO) : 0;
+      },
+      fchmod: (fd, mode) => {
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (entry.kind === "node") {
+          try {
+            node.fs.fchmodSync(entry.real, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "stdio" && !webMode()) {
+          try {
+            node.fs.fchmodSync(entry.fd, m);
+            entry.mode = m;
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "pipe-r"
+            || entry.kind === "pipe-w") {
+          entry.pipe.mode = m;
+          return 0;
+        }
+        if (entry.kind === "web" || entry.kind === "dir") {
+          entry.mode = m;
+          const got = entry.path === ""
+            ? null : vfsGet(entry.path);
+          if (got) {
+            const st = vfsSet(entry.path, got.bytes,
+              got.dir, got.lastModified ?? null, m);
+            if (st)
+              return nFail(st === 4 ? EACCES : EIO);
+          }
+          return 0;
+        }
+        entry.mode = m;
+        return 0;
+      },
+      dupRaw: (fd, outHandle) => {
+        if (!memOk(outHandle, 8)) return sFail(EINVAL);
+        const entry = getEntry(fd);
+        if (!entry) return sFail(EBADF);
+        const nfd = allocFd(0);
+        entry.refs = (entry.refs ?? 1) + 1;
+        fds.set(nfd, entry);
+        writeU64(outHandle, nfd + 1000000);
+        return 0n;
+      },
+      dup2: (oldfd, newfd, flags) => {
+        const o = Number(oldfd), n = Number(newfd);
+        const fl = Number(flags);
+        if (fl !== 0 && fl !== 524288)
+          return nFail(EINVAL);
+        if (!Number.isInteger(o) || !Number.isInteger(n)
+            || o < 0 || n < 0 || n > 1048576)
+          return nFail(EBADF);
+        if (o === n && fl === 0) return n;
+        const entry = getEntry(o);
+        if (!entry) return nFail(EBADF);
+        if (o === n) {
+          if (fl) fdCloexec.add(n);
+          return n;
+        }
+        if (fds.has(n)) entryClose(n);
+        entry.refs = (entry.refs ?? 1) + 1;
+        fds.set(n, entry);
+        closedStdio.delete(n);
+        closedFds.delete(n);
+        if (fl) fdCloexec.add(n);
+        else fdCloexec.delete(n);
+        return n;
+      },
+      fcntl: (fd, cmd, arg) => {
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        const n = Number(fd), c = Number(cmd);
+        const a = Number(arg);
+        if (c === 2) { // F_SETFD
+          if (a !== 0 && a !== 1) return nFail(EINVAL);
+          if (a) fdCloexec.add(n);
+          else fdCloexec.delete(n);
+          return 0;
+        }
+        if (c === 1) // F_GETFD
+          return fdCloexec.has(n) ? 1 : 0;
+        if (c === 0 || c === 1030) { // F_DUPFD[_CLOEXEC]
+          if (!Number.isInteger(a) || a < 0
+              || a > 1048576)
+            return nFail(EINVAL);
+          const nfd = allocFd(a);
+          entry.refs = (entry.refs ?? 1) + 1;
+          fds.set(nfd, entry);
+          if (c === 1030) fdCloexec.add(nfd);
+          return nfd;
+        }
+        if (c === 3) { // F_GETFL
+          let v = entry.writable
+            ? (entry.readable ? 2 : 1) : 0;
+          if (entry.append) v |= 1024;
+          if (entry.nonblock) v |= 2048;
+          if (entry.pathOnly) v |= 2097152;
+          return v;
+        }
+        if (c === 4) { // F_SETFL: append/nonblock only
+          entry.append = (a & 1024) !== 0;
+          entry.nonblock = (a & 2048) !== 0;
+          return 0;
+        }
+        return nFail(EINVAL);
+      },
+      pipe: (out, flags) => {
+        const fl = Number(flags);
+        if (fl !== 0 && fl !== 524288)
+          return nFail(EINVAL);
+        if (!memOk(out, 8)) return nFail(EINVAL);
+        const pipe = { chunks: [], bytes: 0,
+          readers: 1, writers: 1, mode: 0o600,
+          ino: inoOf("pipe" + (nextPipeIno++)),
+          mtimeMs: Date.now() };
+        const rfd = allocFd(0);
+        fds.set(rfd, { kind: "pipe-r", pipe, pos: 0,
+          readable: true, writable: false,
+          append: false, refs: 1 });
+        const wfd = allocFd(0);
+        fds.set(wfd, { kind: "pipe-w", pipe, pos: 0,
+          readable: false, writable: true,
+          append: false, refs: 1 });
+        if (fl) {
+          fdCloexec.add(rfd); fdCloexec.add(wfd);
+        }
+        const dv = new DataView(
+          ctx.instance.exports.memory.buffer);
+        dv.setInt32(Number(out), rfd, true);
+        dv.setInt32(Number(out) + 4, wfd, true);
+        return 0;
+      },
+      ioctl: (fd, request, arg) => {
+        const entry = getEntry(fd);
+        if (!entry) { setErr(EBADF); return -9n; }
+        const req = Number(request);
+        if (req === 0x541b) { // FIONREAD
+          if (!memOk(arg, 4)) {
+            setErr(EINVAL); return -22n;
+          }
+          let avail = 0;
+          if (entry.kind === "pipe-r")
+            avail = entry.pipe.bytes;
+          else if (entry.kind === "web") {
+            const got = vfsGet(entry.path);
+            const size = got && !got.dir
+              ? got.bytes.length : (entry.size ?? 0);
+            avail = Math.max(0, size - entry.pos);
+          } else if (entry.kind === "node") {
+            try {
+              avail = Math.max(0,
+                node.fs.fstatSync(entry.real).size
+                  - entry.pos);
+            } catch (e) { avail = 0; }
+          }
+          new DataView(ctx.instance.exports.memory
+            .buffer).setInt32(Number(arg), avail, true);
+          return 0n;
+        }
+        if (req === 0x5401 || req === 0x5402
+            || req === 0x5403 || req === 0x5404
+            || req === 0x540b || req === 0x5413
+            || req === 0x5414 || req === 0x540e
+            || req === 0x5422) {
+          // Terminal requests: no tty in the web
+          // model, Node exposes no ioctl.  Honest
+          // ENOTTY, never fake termios success.
+          setErr(ENOTTY);
+          return -25n;
+        }
+        setErr(EINVAL);
+        return -22n;
+      },
+      isTerminal: (handle, out) => {
+        if (!memOk(out, 8)) return sFail(EINVAL);
+        let h = Number(handle);
+        if (h >= 1000000) h -= 1000000;
+        else if (h >= 1 && h <= 3) h -= 1;
+        const entry = getEntry(h);
+        if (!entry) return sFail(EBADF);
+        let tty = 0;
+        if (!webMode() && entry.kind === "stdio"
+            && typeof process !== "undefined") {
+          const stream = entry.fd === 0
+            ? process.stdin : entry.fd === 1
+            ? process.stdout : process.stderr;
+          tty = stream && stream.isTTY ? 1 : 0;
+        }
+        writeU64(out, tty);
+        return 0n;
+      },
+    };
+  })();
   const freeFrom = (map) => (h) =>
     map.delete(Number(h)) ? 0 : 2;
   return {
@@ -14568,7 +15756,8 @@ function saDefaultHost(ctx) {
       if (!entry) return -1;
       try {
         const got = entryRead(entry, 4096);
-        return got === null ? -1 : got.length;
+        if (got.err) { ctx.lastErrno = got.errno; return -1; }
+        return got.bytes.length;
       } catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
     },
     fd_write: (fd, buf, len) => {
@@ -14616,7 +15805,8 @@ function saDefaultHost(ctx) {
       if (!ptr) return 0n;
       try {
         const got = entryRead(entry, n);
-        if (got) writeBytes(ptr, got);
+        if (got.bytes && got.bytes.length)
+          writeBytes(ptr, got.bytes);
       } catch (e) { ctx.lastError = String(e && e.message || e); }
       return BigInt(ptr);
     },
@@ -14627,59 +15817,91 @@ function saDefaultHost(ctx) {
       if (entry) {
         try {
           const got = entryRead(entry, Number(cap));
-          if (got === null) return -1n;
-          if (got.length) writeBytes(buf, got);
-          return BigInt(got.length);
+          if (got.err) {
+            ctx.lastErrno = got.errno;
+            return -1n;
+          }
+          if (got.bytes.length)
+            writeBytes(buf, got.bytes);
+          return BigInt(got.bytes.length);
         } catch (e) {
           ctx.lastError = String(e && e.message || e); return -1n;
         }
       }
       if (webMode()) {
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_read on unknown fd " + fd +
           " in web mode (no raw fds; stdin is not seeded)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try {
+        node.fs.fstatSync(Number(fd));
         const scratch = Buffer.alloc(Number(cap));
         const n = node.fs.readSync(Number(fd), scratch, 0, Number(cap), null);
         writeBytes(buf, scratch.slice(0, n));
         return BigInt(n);
-      } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      } catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     sa_fd_write: (fd, buf, len) => {
       if (Number(len) < 0) return -1n;
       const entry = fds.get(Number(fd));
       if (entry) {
         const r = entryWrite(entry, readBytes(buf, len));
+        if (r.err) ctx.lastErrno = r.errno;
         return r.err ? -1n : BigInt(r.n);
       }
       if (webMode()) {
-        if (Number(fd) === 1 || Number(fd) === 2) {
+        if ((Number(fd) === 1 || Number(fd) === 2)
+            && !closedStdio.has(Number(fd))) {
           const text = new TextDecoder("utf-8")
             .decode(readBytes(buf, len));
           if (opts.onStdout) opts.onStdout(text, Number(fd));
           else if (typeof console !== "undefined") console.log(text);
           return BigInt(Number(len));
         }
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_write on unknown fd " + fd +
           " in web mode (no raw fds)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try {
+        node.fs.fstatSync(Number(fd));
         return BigInt(node.fs.writeSync(Number(fd),
           Buffer.from(readBytes(buf, len))));
-      } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      } catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     sa_fd_close: (fd) => {
       if (fds.has(Number(fd)))
         return entryClose(fd) === 0 ? 0n : -1n;
       if (webMode()) {
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_close on unknown fd " + fd +
           " in web mode (no raw fds)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try { node.fs.closeSync(Number(fd)); return 0n; }
-      catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     // sa_fs_* core faces (cluster 25): same shapes as interp
     // (fs_err_code numbering, fallible [status, handle] for
@@ -14698,8 +15920,9 @@ function saDefaultHost(ctx) {
       if (!entry) return 2;
       try {
         const got = entryRead(entry, Number(cap));
-        if (got === null) return 2;
-        if (got.length) writeBytes(buf, got);
+        if (got.err) return got.err;
+        if (got.bytes.length)
+          writeBytes(buf, got.bytes);
         return 0;
       } catch (e) { return fsErr(e); }
     },
@@ -14708,8 +15931,10 @@ function saDefaultHost(ctx) {
       if (!entry) return 2;
       try {
         const got = entryRead(entry, Number(len));
-        if (!got || got.length < Number(len)) return 6;
-        if (got.length) writeBytes(buf, got);
+        if (got.err) return got.err;
+        if (got.bytes.length < Number(len)) return 6;
+        if (got.bytes.length)
+          writeBytes(buf, got.bytes);
         return 0;
       } catch (e) { return fsErr(e); }
     },
@@ -14736,7 +15961,12 @@ function saDefaultHost(ctx) {
         if (!got || got.dir) return 2;
         const next = new Uint8Array(Number(newSize));
         next.set(got.bytes.slice(0, Number(newSize)));
-        return vfsSet(entry.path, next, false);
+        const st = vfsSet(entry.path, next, false);
+        if (!st) {
+          entry.snapshot = next;
+          entry.size = next.length;
+        }
+        return st;
       }
       if (entry.kind === "node") {
         try { node.fs.ftruncateSync(entry.real, Number(newSize)); return 0; }
@@ -15124,6 +16354,46 @@ function saDefaultHost(ctx) {
     sa_fs_metadata_free: (metadata) => {
       readBuffers.delete(Number(metadata)); return [0n, 0];
     },
+    // Komodo FS extern batch (2026-12-28): see
+    // komodoFs segment for the two return conventions.
+    sa_fs_create_dir_mode: komodoFs.createDirMode,
+    sa_fs_set_times_ms: komodoFs.setTimesMs,
+    sa_fs_dir_entries_len: komodoFs.dirEntriesLen,
+    sa_fs_dir_entries_entry: komodoFs.dirEntriesEntry,
+    sa_std_fd_dup_raw: komodoFs.dupRaw,
+    sa_std_fd_is_terminal: komodoFs.isTerminal,
+    sa_std_fs_canonicalize: komodoFs.canonicalize,
+    sa_std_fs_open_options: komodoFs.openOptions,
+    sa_std_fs_read_dir_entries: komodoFs.readDirEntries,
+    sa_std_fs_read_link: komodoFs.readLink,
+    sa_std_fs_remove: komodoFs.remove,
+    sa_std_fs_exists: komodoFs.exists,
+    sa_access: komodoFs.access,
+    sa_chmod: komodoFs.chmod,
+    sa_dup2: komodoFs.dup2,
+    sa_fchmod: komodoFs.fchmod,
+    sa_fcntl: komodoFs.fcntl,
+    sa_fstat: komodoFs.fstat,
+    sa_ioctl: komodoFs.ioctl,
+    sa_lstat: komodoFs.lstat,
+    sa_pipe: komodoFs.pipe,
+    sa_stat: komodoFs.stat,
+    sa_md5: (dataPtr, len, out) => {
+      const n = Number(len);
+      if (!(n >= 0)
+          || Number(dataPtr) + n
+            > ctx.instance.exports.memory
+              .buffer.byteLength
+          || Number(out) + 16
+            > ctx.instance.exports.memory
+              .buffer.byteLength) {
+        ctx.lastErrno = 22;
+        return -22n;
+      }
+      writeBytes(out, saMd5(readBytes(dataPtr, n)));
+      return 0n;
+    },
+    sa_last_errno: () => ctx.lastErrno || 0,
     sa_http_client_new: (useTls, outPtr) => httpNew(outPtr),
     sa_http_client_new_v2: (useTls, caPtr, caLen, outPtr) => httpNew(outPtr),
     sa_http_client_req_new: httpReqNew,
@@ -15599,15 +16869,24 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
       throw new Error("sa-wasm: sync http server unavailable in " +
         "glue default host (accept cannot block): " + server +
         "; seed options.httpServerRequests or supply host." + server);
-    const needFs = names.some((n) => /^(fd_|sa_fd_|sa_fs_)/.test(n)
-      || n === "mmap" || n === "munmap");
+    const needFs = names.some((n) =>
+      /^(fd_|sa_fd_|sa_fs_|sa_std_fs_|sa_std_fd_)/.test(n)
+      || ["sa_access","sa_chmod","sa_dup2","sa_fchmod",
+          "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+          "sa_pipe","sa_stat","mmap","munmap"]
+          .includes(n));
     const needHttp = names.some((n) => n.startsWith("sa_http_client")
       || n.startsWith("sa_http_websocket") || n === "sa_http_fetch_bytes");
     const needOs = names.some((n) => n.startsWith("npm_") || n === "os_user_info");
     // Web mode: forced, or localStorage fallback; neither = loud.
     const webHost = options.webHost === true || !!options.localStorage;
     const fsName = names.find((n) => n.startsWith("fd_")
-      || n.startsWith("sa_fd_") || n.startsWith("sa_fs_") || n === "mmap");
+      || n.startsWith("sa_fd_") || n.startsWith("sa_fs_")
+      || n.startsWith("sa_std_fs_")
+      || n.startsWith("sa_std_fd_")
+      || ["sa_access","sa_chmod","sa_dup2","sa_fchmod",
+          "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+          "sa_pipe","sa_stat","mmap"].includes(n));
     if ((needFs || needHttp || needOs) && !webHost) {
       try {
         if (needFs) {
