@@ -32171,6 +32171,38 @@ let helper_rename5 =
 
 let helper_rename5_flag = ref false
 
+(* Ifbreak-some merge (js126 audit, A/B default
+   off; SA_JS_IFBREAK_SOME=1 enables): a run of
+   >=2 contiguous (whitespace-separated in the
+   body) [if(X==C){_=N;break}] with the same
+   plain ident [X] and target [N] rewrites to
+   [if([C,...].some(v=>v==X)){_=N;break}] on
+   the js125 connect 2,468,705 B, measured raw
+   -11,283 / gzip9 -881 / brotli11 -403
+   three-negative (threshold sweep measured:
+   run>=3 -11,253/-874/-232, run>=4 brotli11
+   +9, run>=5 +272, run>=8 -42, run>=20 +132;
+   the [||]-merge form sims brotli11 positive
+   and [includes] would change [==] to
+   SameValueZero, so neither is used).  Semantics
+   exact: [some] evaluates [v==X] left to right
+   with the same short-circuit as the sequential
+   [if]s, [X] is a plain ident read (no side
+   effect, no reassignment between checks), the
+   array literal holds only integer constants,
+   and the taken/not-taken paths are identical.
+   Guards: strings/comments verbatim, dynamic
+   surface/template/regex shape aborts, keyword
+   ident excluded, <30 merges unchanged.
+   Outermost body pass.  Please BEAR review the
+   evaluation-order argument and the per-entry
+   array/closure allocation on the taken case
+   path (connect run median neutral in sim). *)
+let ifbreak_some =
+  match Sys.getenv_opt "SA_JS_IFBREAK_SOME" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Fallthrough-next (js107 audit, default on since
    2026-12-28 per muse DM98039 three-negative rule
    after harness 24/24 default/fallnext;
@@ -41500,6 +41532,221 @@ let assign_cond_paren_body body =
         end
       done;
       if !abort || !sites < 30 then body
+      else Buffer.contents out
+    end
+  end
+
+(* Ifbreak-some merge (js126 audit; switch
+   above): see switch comment for the argument.
+   Please BEAR review. *)
+let ifbreak_some_body body =
+  if not ifbreak_some then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let keywords =
+        [ "return"; "if"; "else"; "while"; "for"; "do";
+          "switch"; "case"; "default"; "break"; "continue";
+          "let"; "const"; "var"; "function"; "new"; "typeof";
+          "void"; "delete"; "in"; "of"; "instanceof"; "throw";
+          "try"; "catch"; "finally"; "class"; "this" ]
+      in
+      let abort = ref false in
+      let merges = ref 0 in
+      let out = Buffer.create n in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub body pos ls = sub
+      in
+      (* Scan one [if(X==C){_=N;break}] at [pos];
+         return [(x, c, target, end)] or [None]. *)
+      let scan_site pos =
+        if not (starts_with_at pos "if(") then None
+        else begin
+          let j = ref (pos + 3) in
+          let scan_ident () =
+            if
+              !j < n && is_ident body.[!j]
+              && not (is_digit body.[!j])
+            then begin
+              let start = !j in
+              while !j < n && is_ident body.[!j] do
+                incr j
+              done;
+              Some (String.sub body start (!j - start))
+            end
+            else None
+          in
+          let scan_int () =
+            let start = !j in
+            if !j < n && body.[!j] = '-' then incr j;
+            let dstart = !j in
+            while !j < n && is_digit body.[!j] do
+              incr j
+            done;
+            if !j = dstart then None
+            else Some (String.sub body start (!j - start))
+          in
+          match scan_ident () with
+          | None -> None
+          | Some x ->
+              if List.mem x keywords then None
+              else if not (starts_with_at !j "==") then None
+              else begin
+                j := !j + 2;
+                match scan_int () with
+                | None -> None
+                | Some c ->
+                    if not (starts_with_at !j "){_=") then None
+                    else begin
+                      j := !j + 4;
+                      match scan_int () with
+                      | None -> None
+                      | Some target ->
+                          if starts_with_at !j ";break}"
+                          then Some (x, c, target, !j + 7)
+                          else None
+                    end
+              end
+        end
+      in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then i := n + 1
+          done;
+          if not !closed then abort := true
+          else begin
+            Buffer.add_substring out body start
+              (!i - start);
+            prev_sig := '"'
+          end
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do
+              incr i
+            done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/'
+              then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := '/'
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          starts_with_at !i "if("
+          && not (is_ident !prev_sig)
+          && !prev_sig <> '.'
+        then begin
+          match scan_site !i with
+          | None ->
+              Buffer.add_char out c;
+              prev_sig := c;
+              incr i
+          | Some (x, c0, target, e0) ->
+              let consts = ref [ c0 ] in
+              let e = ref e0 in
+              let rec extend () =
+                let e' = ref !e in
+                while
+                  !e' < n
+                  && (body.[!e'] = ' ' || body.[!e'] = '\n'
+                      || body.[!e'] = '\t')
+                do
+                  incr e'
+                done;
+                match scan_site !e' with
+                | Some (x', c', target', e')
+                  when x' = x && target' = target ->
+                    consts := c' :: !consts;
+                    e := e';
+                    extend ()
+                | _ -> ()
+              in
+              extend ();
+              let run = List.length !consts in
+              if run >= 2 then begin
+                Buffer.add_string out "if([";
+                Buffer.add_string out
+                  (String.concat ","
+                     (List.rev !consts));
+                Buffer.add_string out "].some(v=>v==";
+                Buffer.add_string out x;
+                Buffer.add_string out ")){_=";
+                Buffer.add_string out target;
+                Buffer.add_string out ";break}";
+                merges := !merges + run - 1;
+                i := !e;
+                prev_sig := '}'
+              end
+              else begin
+                Buffer.add_substring out body !i (e0 - !i);
+                i := e0;
+                prev_sig := '}'
+              end
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !merges < 30 then body
       else Buffer.contents out
     end
   end
@@ -56530,7 +56777,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    helper_rename5_body
+    ifbreak_some_body
+    (helper_rename5_body
     (helper_rename4_body
     (helper_rename3_body
     (assign_inline6_body
@@ -56601,7 +56849,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
