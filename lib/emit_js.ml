@@ -32460,8 +32460,10 @@ let semi_brace2 =
   | Some "0" -> false
   | _ -> true
 
-(* Semi-brace round 3 (js122 audit, A/B default off;
-   SA_JS_SEMI_BRACE3=1 enables): second
+(* Semi-brace round 3 (js122 audit, default on
+   since 2026-12-29 per muse DM98039
+   three-negative rule after harness 24/24
+   semi3; SA_JS_SEMI_BRACE3=0 disables): second
    [semi_brace_body] pass over the assembled
    output.  The js108 pass runs on the body
    only, before [prune_runtime]/[join_body]
@@ -32482,8 +32484,8 @@ let semi_brace2 =
    unchanged.  Please BEAR review. *)
 let semi_brace3 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE3" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 (* Negated order comparison (js110 audit,
    default on since 2026-12-28 per muse DM98039
