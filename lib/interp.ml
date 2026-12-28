@@ -13885,7 +13885,9 @@ and exec_body it fsig args =
     step_gas it;
     let inst = m.insts.(!pc) in
     if trace then
-      Printf.eprintf "[trace] %s: %d: %s\n%!" fsig.fname !pc inst.raw_text;
+      Printf.eprintf "[trace] %s: %d: %s %s:%d\n%!" fsig.fname !pc
+        (Syntax.inst_kind_name (Syntax.kind_tag inst.body))
+        inst.origin_file inst.expanded_line;
     (match inst.body with
      | Alloc { dst; size; stack; nozero; _ } ->
          let n64 = to_int64 (eval_value it frame size) in
