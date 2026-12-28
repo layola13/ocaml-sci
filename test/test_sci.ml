@@ -232383,6 +232383,461 @@ L_ENTRY:
        && Util.contains line "\"span_fallback\":0"
      in
      with_report = without && reported);
+  (* blocklist119 (102080): extern core-link root
+     fourth batch -- 36 of the 390 uncovered
+     core-link entries (70 cases/230 names, refs
+     2290, bytes 73774, fallible/sa_fr 0):
+     sa_http_server whole contiguous emit_core
+     block, 54 arms (new/start/accept/req/resp/
+     hist/free/serve/websocket, single-helper
+     value, no prelude, no status arm; corpus 36
+     entries/36 names, refs 215, bytes 7818),
+     each body registers as its own extern_core
+     dynamic family on the segment115 root_names
+     channel, root name and reference row declared
+     per arm from the emission conditions
+     (SA_CORE_LINK + self + helper + sa_p<i> per
+     declared parameter + sa_fallible iff
+     fallible, no sa_fr), never scanned from the
+     emitted text; below the arm arity guard the
+     weak-stub path registers instead.  Shadow
+     first via extern_core_http_server_cut=false
+     (the segment116-118 batches stay cut), cut
+     after the dual (shapes + corpus) came back
+     all-zero, corpus est 36 exact *)
+  let blocklist119_src =
+    {|@extern sa_http_server_new_v2(&a: ptr) -> i32
+@extern sa_http_server_hist_v2(a: u64, b: u64, c: u64) -> i32
+@extern sa_http_server_resp_send_file_v2(a: u64, b: u64, c: u64, d: u64, e: u64, &f: ptr) -> i32
+@extern sa_http_server_websocket_write_v2(a: u64, b: u64, &c: ptr, d: u64, &e: ptr) -> i32!
+@extern sa_http_server_serve_threaded(a: u64, b: u64, c: u64, d: u64, e: u64) -> i32
+@extern sa_http_server_free_v2(a: u64) -> i32
+@extern sa_http_server_start_v2(a: u64, &b: ptr) -> i32
+@extern sa_thr_tls_get() -> u64
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_thr_tls_get()
+    !a
+    return 0
+|}
+  in
+  check "blocklist119 extern_core_family_covers"
+    (let m = shrink76_load blocklist119_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           Util.starts_with n
+                             "sa_http_server")
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [ ( [ "sa_http_server_free_v2" ], [], false,
+              [ ( "sa_http_server_free_v2",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_hs_server_free";
+                    "sa_http_server_free_v2";
+                    "sa_p0" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_http_server_hist_v2" ], [], false,
+              [ ( "sa_http_server_hist_v2",
+                  [ "SA_CORE_LINK"; "sa_cx_hs_hist";
+                    "sa_http_server_hist_v2";
+                    "sa_p0"; "sa_p1"; "sa_p2" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_http_server_new_v2" ], [], false,
+              [ ( "sa_http_server_new_v2",
+                  [ "SA_CORE_LINK"; "sa_cx_hs_new";
+                    "sa_http_server_new_v2";
+                    "sa_p0" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_http_server_resp_send_file_v2" ],
+              [], false,
+              [ ( "sa_http_server_resp_send_file_v2",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_hs_resp_send_file";
+                    "sa_http_server_resp_send_file_v2";
+                    "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3";
+                    "sa_p4"; "sa_p5" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_http_server_serve_threaded" ], [],
+              false,
+              [ ( "sa_http_server_serve_threaded",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_hs_serve_threaded";
+                    "sa_http_server_serve_threaded";
+                    "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3";
+                    "sa_p4" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_http_server_websocket_write_v2" ],
+              [], false,
+              [ ( "sa_http_server_websocket_write_v2",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_hs_ws_write";
+                    "sa_fallible";
+                    "sa_http_server_websocket_write_v2";
+                    "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3";
+                    "sa_p4" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 908
+     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_named_aligned = 548
+     && fam.Emit_c.fr_unnamed_aligned = 360
+     && fam.Emit_c.fr_families = 26
+     && fam.Emit_c.fr_declared_names = 527
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 908
+     && a.Emit_c.bla_span_exact = 908
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 909
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist119 extern_core_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n ->
+                          Util.starts_with n
+                            "sa_http_server")
+                       d.Emit_c.fam_root_names
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_thr_tls_get() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_thr_tls_get()\n    !a\n"
+           ^ "    return 0\n")
+        = []
+     && roots
+          ("@extern sa_http_server_start_v2(a: u64, &b: ptr) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots blocklist119_src
+        = [ "sa_http_server_free_v2";
+            "sa_http_server_hist_v2";
+            "sa_http_server_new_v2";
+            "sa_http_server_resp_send_file_v2";
+            "sa_http_server_serve_threaded";
+            "sa_http_server_websocket_write_v2" ]
+     && (let batch =
+           [ ("sa_http_server_accept", 2, false);
+            ("sa_http_server_accept_v2", 3, false);
+            ("sa_http_server_free", 1, false);
+            ("sa_http_server_free_v2", 1, false);
+            ("sa_http_server_hist_reset_v2", 1, false);
+            ("sa_http_server_hist_v2", 3, false);
+            ("sa_http_server_new", 1, true);
+            ("sa_http_server_new_v2", 1, false);
+            ("sa_http_server_req_free", 1, false);
+            ("sa_http_server_req_free_v2", 1, false);
+            ("sa_http_server_req_get_body", 3, false);
+            ("sa_http_server_req_get_header", 5, false);
+            ("sa_http_server_req_get_method", 3, false);
+            ("sa_http_server_req_get_path", 3, false);
+            ("sa_http_server_req_get_query_v2", 3, false);
+            ("sa_http_server_req_get_target_v2", 3, false);
+            ("sa_http_server_req_peer_addr_v2", 5, false);
+            ("sa_http_server_resp_add_header_v2", 5, false);
+            ("sa_http_server_resp_free", 1, false);
+            ("sa_http_server_resp_free_v2", 1, false);
+            ("sa_http_server_resp_new", 3, false);
+            ("sa_http_server_resp_new_v2", 3, false);
+            ("sa_http_server_resp_send", 3, false);
+            ("sa_http_server_resp_send_file_v2", 6, false);
+            ("sa_http_server_resp_send_head_v2", 2, false);
+            ("sa_http_server_resp_send_v2", 3, false);
+            ("sa_http_server_resp_set_content_type", 3, false);
+            ("sa_http_server_resp_stream_add_header_v2", 5, false);
+            ("sa_http_server_resp_stream_end", 1, false);
+            ("sa_http_server_resp_stream_end_v2", 1, false);
+            ("sa_http_server_resp_stream_flush", 1, false);
+            ("sa_http_server_resp_stream_flush_v2", 1, false);
+            ("sa_http_server_resp_stream_free", 1, false);
+            ("sa_http_server_resp_stream_free_v2", 1, false);
+            ("sa_http_server_resp_stream_new", 3, false);
+            ("sa_http_server_resp_stream_new_v2", 3, false);
+            ("sa_http_server_resp_stream_write", 3, false);
+            ("sa_http_server_resp_stream_write_v2", 3, false);
+            ("sa_http_server_serve_threaded", 5, false);
+            ("sa_http_server_set_max_body_bytes", 2, false);
+            ("sa_http_server_start", 4, false);
+            ("sa_http_server_start_v2", 4, false);
+            ("sa_http_server_stop_serving", 1, false);
+            ("sa_http_server_try_ready_v2", 3, false);
+            ("sa_http_server_websocket_close_v2", 4, false);
+            ("sa_http_server_websocket_free", 1, false);
+            ("sa_http_server_websocket_free_v2", 1, false);
+            ("sa_http_server_websocket_poll_v2", 4, false);
+            ("sa_http_server_websocket_read", 5, false);
+            ("sa_http_server_websocket_read_v2", 5, false);
+            ("sa_http_server_websocket_upgrade", 2, false);
+            ("sa_http_server_websocket_upgrade_v2", 2, false);
+            ("sa_http_server_websocket_write", 4, false);
+            ("sa_http_server_websocket_write_v2", 5, false) ]
+         in
+         let params g =
+           String.concat ", "
+             (List.init g (fun i ->
+                  if i mod 2 = 0
+                  then Printf.sprintf "&a%d: ptr" i
+                  else Printf.sprintf "a%d: u64" i))
+         in
+         let src =
+           String.concat ""
+             (List.map
+                (fun (nm, g, fallible) ->
+                   Printf.sprintf "@extern %s(%s) -> i32%s\n"
+                     nm (params g)
+                     (if fallible then "!" else ""))
+                batch)
+           ^ "@extern sa_thr_tls_get() -> u64\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_thr_tls_get()\n    !a\n"
+           ^ "    return 0\n"
+         in
+         let m = shrink76_load src in
+         let (text, blocks, families, piece_groups) =
+           Emit_c.emit_c_full_blocks_pieces m
+         in
+         let a =
+           Emit_c.blocklist_analyze_families ~extra_roots:[]
+             ~piece_groups text blocks families
+         in
+         let fam = a.Emit_c.bla_family in
+         roots src
+         = List.sort compare
+             (List.map (fun (nm, _, _) -> nm) batch)
+         && fam.Emit_c.fr_aligned = 955
+         && fam.Emit_c.fr_uncovered = 1
+         && fam.Emit_c.fr_named_aligned = 595
+         && fam.Emit_c.fr_unnamed_aligned = 360
+         && fam.Emit_c.fr_families = 73
+         && fam.Emit_c.fr_declared_names = 574
+         && a.Emit_c.bla_ref_group_missing = 0
+         && a.Emit_c.bla_ref_group_extra = 0
+         && a.Emit_c.bla_ref_closure_missing = 0
+         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_fallback = 0
+         && a.Emit_c.bla_span_covered = 955
+         && a.Emit_c.bla_span_exact = 955
+         && a.Emit_c.bla_span_piece_covered = 0
+         && a.Emit_c.bla_fine_anchored = 956
+         && a.Emit_c.bla_fine_derived = 0));
+  check "blocklist119 extern_core_synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK struct sa_fallible sa_http_server_websocket_write_v2(uint64_t sa_p0, uint64_t sa_p1, void * sa_p2, uint64_t sa_p3, void * sa_p4) {\n"
+       ^ "  return (struct sa_fallible){ 0, (uint64_t)(uintptr_t)(sa_cx_hs_ws_write((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4, 1)) };\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_http_server_websocket_write_v2";
+         bnames = [ "sa_http_server_websocket_write_v2" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_http_server_websocket_write_v2" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_http_server_websocket_write_v2",
+                     [ "SA_CORE_LINK";
+                       "sa_cx_hs_ws_write";
+                       "sa_fallible";
+                       "sa_http_server_websocket_write_v2";
+                       "sa_p0"; "sa_p1"; "sa_p2";
+                       "sa_p3"; "sa_p4" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist119 extern_core_verdict_eq_text"
+    (let m = shrink76_load blocklist119_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist119 extern_core_accounting"
+    (let m = shrink76_load blocklist119_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist119 escapes_independent_extern_core"
+    (let m = shrink76_load blocklist119_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist119 report_extern_core_fields_byte_eq"
+    (let m = shrink76_load blocklist119_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist119_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":908"
+       && Util.contains line "\"fam_uncovered\":1"
+       && Util.contains line "\"ref_from_family\":908"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* blocklist118 (101989): extern core-link root
      third batch -- 46 of the 436 uncovered
      core-link entries (77 cases/270 names, refs
