@@ -65503,6 +65503,750 @@ let shadow125_stream_equiv (text : string)
   let (lc, le) = run line in
   (n, fc, fe, lc, le)
 
+
+(* Segment126 (relay 102980) TU-A function-level
+   shadow: Jev ruled A (function-level TU split).
+   Env-gated (SA_EMIT_C_TU126_DIR, default off),
+   zero default output change: the default string
+   never depends on the shadow files.  Partition
+   source is the unshrunk full text plus the
+   Bk_user_func block spans (segment79 registry);
+   user function definitions are sharded across
+   .c files by function-count/byte caps, everything
+   else (header, helper/core/weak definitions,
+   consts, main wrapper) stays in one runtime TU
+   (helper ownership ruled to emit_c in 102960;
+   concentrated single definition chosen over weak
+   per-TU copies because the static runtime state
+   -- registry/glock/const shadow/TLS tables --
+   must stay a singleton).  Top-level [static] and
+   SA_INLINE are stripped so cross-TU symbols are
+   external (sa_ prefix already globally unique);
+   the shared header carries the extracted
+   declaration surface (pp lines in order, type
+   definitions verbatim, function heads as
+   declarations, variables/consts as extern),
+   deduplicated under its pp conditional stack.
+   Dead functions are sharded too: the shrink
+   verdict is not moved ahead of emission (knife5
+   not done), so equivalence is behavioural
+   (rc/output against the default single TU), not
+   byte equivalence.  The source cap is untouched
+   (102960: cap by real scale, no hard top; the
+   per-shard caps below are TU granularity, not a
+   source cap).  Multi-TU driving stays in the
+   shadow probe script; build-c wiring (frozen)
+   is not touched. *)
+
+let shadow126_is_ident c =
+  (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+  || (c >= '0' && c <= '9') || c = '_'
+
+(* Replace comments with a space (newlines kept),
+   string/char literals preserved verbatim. *)
+let shadow126_strip_comments (text : string) : string =
+  let n = String.length text in
+  let b = Buffer.create n in
+  let rec go i =
+    if i < n then
+      let c = text.[i] in
+      if c = '"' || c = '\'' then begin
+        Buffer.add_char b c;
+        let rec lit j =
+          if j < n then begin
+            Buffer.add_char b text.[j];
+            if text.[j] = '\\' && j + 1 < n then begin
+              Buffer.add_char b text.[j + 1];
+              lit (j + 2)
+            end
+            else if text.[j] = c then go (j + 1)
+            else lit (j + 1)
+          end
+        in
+        lit (i + 1)
+      end
+      else if c = '/' && i + 1 < n && text.[i + 1] = '*'
+      then begin
+        Buffer.add_char b ' ';
+        let rec com j =
+          if j + 1 < n then
+            if text.[j] = '*' && text.[j + 1] = '/' then
+              go (j + 2)
+            else begin
+              if text.[j] = '\n' then Buffer.add_char b '\n';
+              com (j + 1)
+            end
+        in
+        com (i + 2)
+      end
+      else if c = '/' && i + 1 < n && text.[i + 1] = '/'
+      then begin
+        let rec com j =
+          if j < n && text.[j] <> '\n' then com (j + 1)
+          else go j
+        in
+        com (i + 2)
+      end
+      else begin
+        Buffer.add_char b c;
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents b
+
+(* Strip top-level (brace depth 0) [static], [inline]
+   and SA_INLINE words: cross-TU definitions become
+   external symbols, and an always_inline external
+   definition would not guarantee an emitted symbol.
+   Function-local statics (depth > 0) are untouched;
+   string/char/comment contents are preserved. *)
+let shadow126_externalize (text : string) : string =
+  let n = String.length text in
+  let b = Buffer.create n in
+  let depth = ref 0 in
+  let rec go i =
+    if i < n then
+      let c = text.[i] in
+      if c = '#'
+         && (i = 0 || text.[i - 1] = '\n'
+             || ((text.[i - 1] = ' ' || text.[i - 1] = '\t')
+                 && (let j = ref (i - 1) in
+                     while !j >= 0
+                           && (text.[!j] = ' '
+                               || text.[!j] = '\t')
+                     do
+                       decr j
+                     done;
+                     !j < 0 || text.[!j] = '\n')))
+      then begin
+        (* pp directive: verbatim, continuations kept;
+           the SA_INLINE/SA_CORE_LINK macro definitions
+           themselves must not be rewritten *)
+        let j = ref i in
+        let cont = ref true in
+        while !cont && !j < n do
+          while !j < n && text.[!j] <> '\n' do
+            Buffer.add_char b text.[!j];
+            incr j
+          done;
+          if !j > i && text.[!j - 1] = '\\' && !j < n
+          then begin
+            Buffer.add_char b '\n';
+            incr j
+          end
+          else cont := false
+        done;
+        go !j
+      end
+      else if c = '"' || c = '\'' then begin
+        Buffer.add_char b c;
+        let rec lit j =
+          if j < n then begin
+            Buffer.add_char b text.[j];
+            if text.[j] = '\\' && j + 1 < n then begin
+              Buffer.add_char b text.[j + 1];
+              lit (j + 2)
+            end
+            else if text.[j] = c then go (j + 1)
+            else lit (j + 1)
+          end
+        in
+        lit (i + 1)
+      end
+      else if c = '/' && i + 1 < n
+              && (text.[i + 1] = '*' || text.[i + 1] = '/')
+      then begin
+        (* copy the comment verbatim *)
+        Buffer.add_char b c;
+        Buffer.add_char b text.[i + 1];
+        if text.[i + 1] = '*' then begin
+          let rec com j =
+            if j + 1 < n then begin
+              Buffer.add_char b text.[j];
+              if text.[j] = '*' && text.[j + 1] = '/'
+              then begin
+                Buffer.add_char b '/';
+                go (j + 2)
+              end
+              else com (j + 1)
+            end
+            else go j
+          in
+          com (i + 2)
+        end
+        else begin
+          let rec com j =
+            if j < n && text.[j] <> '\n' then begin
+              Buffer.add_char b text.[j];
+              com (j + 1)
+            end
+            else go j
+          in
+          com (i + 2)
+        end
+      end
+      else if shadow126_is_ident c
+              && (i = 0 || not (shadow126_is_ident text.[i - 1]))
+      then begin
+        let j = ref i in
+        while !j < n && shadow126_is_ident text.[!j] do
+          incr j
+        done;
+        let word = String.sub text i (!j - i) in
+        if !depth = 0
+           && (word = "static" || word = "inline"
+               || word = "SA_INLINE")
+        then begin
+          let k = ref !j in
+          if !k < n && text.[!k] = ' ' then incr k;
+          go !k
+        end
+        else begin
+          Buffer.add_string b word;
+          go !j
+        end
+      end
+      else begin
+        if c = '{' then incr depth
+        else if c = '}' then decr depth;
+        Buffer.add_char b c;
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents b
+
+let shadow126_trim s =
+  let n = String.length s in
+  let lo = ref 0 in
+  while !lo < n
+        && (s.[!lo] = ' ' || s.[!lo] = '\t'
+            || s.[!lo] = '\n' || s.[!lo] = '\r')
+  do
+    incr lo
+  done;
+  let hi = ref n in
+  while !hi > !lo
+        && (s.[!hi - 1] = ' ' || s.[!hi - 1] = '\t'
+            || s.[!hi - 1] = '\n' || s.[!hi - 1] = '\r')
+  do
+    decr hi
+  done;
+  String.sub s !lo (!hi - !lo)
+
+(* Remove whole words (attribute macros) outside
+   string literals; used on declaration heads. *)
+let shadow126_drop_words words (text : string) : string =
+  let n = String.length text in
+  let b = Buffer.create n in
+  let rec go i =
+    if i < n then
+      let c = text.[i] in
+      if c = '"' || c = '\'' then begin
+        Buffer.add_char b c;
+        let rec lit j =
+          if j < n then begin
+            Buffer.add_char b text.[j];
+            if text.[j] = '\\' && j + 1 < n then begin
+              Buffer.add_char b text.[j + 1];
+              lit (j + 2)
+            end
+            else if text.[j] = c then go (j + 1)
+            else lit (j + 1)
+          end
+        in
+        lit (i + 1)
+      end
+      else if shadow126_is_ident c
+              && (i = 0 || not (shadow126_is_ident text.[i - 1]))
+      then begin
+        let j = ref i in
+        while !j < n && shadow126_is_ident text.[!j] do
+          incr j
+        done;
+        let word = String.sub text i (!j - i) in
+        if List.mem word words then begin
+          let k = ref !j in
+          if !k < n && text.[!k] = ' ' then incr k;
+          go !k
+        end
+        else begin
+          Buffer.add_string b word;
+          go !j
+        end
+      end
+      else begin
+        Buffer.add_char b c;
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents b
+
+let shadow126_words (s : string) : string list =
+  let n = String.length s in
+  let acc = ref [] in
+  let i = ref 0 in
+  while !i < n do
+    if shadow126_is_ident s.[!i]
+       && not (s.[!i] >= '0' && s.[!i] <= '9'
+               && (!i = 0
+                   || not (shadow126_is_ident s.[!i - 1])))
+    then begin
+      let j = ref !i in
+      while !j < n && shadow126_is_ident s.[!j] do
+        incr j
+      done;
+      acc := String.sub s !i (!j - !i) :: !acc;
+      i := !j
+    end
+    else incr i
+  done;
+  List.rev !acc
+
+(* Index of the first [target] at paren/bracket
+   depth 0 outside literals, or -1. *)
+let shadow126_find_top target (s : string) : int =
+  let n = String.length s in
+  let paren = ref 0 in
+  let brack = ref 0 in
+  let found = ref (-1) in
+  let i = ref 0 in
+  while !i < n && !found < 0 do
+    let c = s.[!i] in
+    if c = '"' || c = '\'' then begin
+      incr i;
+      while !i < n && s.[!i] <> c do
+        if s.[!i] = '\\' then incr i;
+        incr i
+      done;
+      incr i
+    end
+    else begin
+      if c = target && !paren = 0 && !brack = 0 then
+        found := !i;
+      (match c with
+       | '(' -> incr paren
+       | ')' -> decr paren
+       | '[' -> incr brack
+       | ']' -> decr brack
+       | _ -> ());
+      incr i
+    end
+  done;
+  !found
+
+(* Extract the shared-header declaration surface from
+   the (externalized) runtime text: pp directives in
+   order, type definitions verbatim, function heads
+   as declarations, variables/consts as extern.
+   Returns (header body, declared names). *)
+let shadow126_extract_header (runtime : string)
+    : string * string list =
+  let text = shadow126_strip_comments runtime in
+  let n = String.length text in
+  let out = Buffer.create 8192 in
+  let names = ref [] in
+  let seen = Hashtbl.create 256 in
+  let pp_stack = ref [] in
+  let emit_decl decl =
+    let decl = shadow126_trim decl in
+    if decl <> "" then begin
+      let key =
+        String.concat "\x00" !pp_stack ^ "\x01" ^ decl
+      in
+      if not (Hashtbl.mem seen key) then begin
+        Hashtbl.replace seen key ();
+        Buffer.add_string out decl;
+        Buffer.add_char out '\n'
+      end
+    end
+  in
+  let note_name decl =
+    (* last identifier before '(' / '[' / ';' that is
+       not a keyword or attribute macro *)
+    let stop =
+      let cands =
+        List.filter
+          (fun i -> i >= 0)
+          [ shadow126_find_top '(' decl;
+            shadow126_find_top '[' decl;
+            shadow126_find_top ';' decl ]
+      in
+      match cands with
+      | [] -> String.length decl
+      | _ -> List.fold_left min max_int cands
+    in
+    let ws =
+      shadow126_words (String.sub decl 0 stop)
+    in
+    let keywords =
+      [ "extern"; "const"; "volatile"; "struct";
+        "union"; "enum"; "typedef"; "void"; "char";
+        "short"; "int"; "long"; "unsigned"; "signed";
+        "float"; "double"; "size_t"; "uint8_t";
+        "uint16_t"; "uint32_t"; "uint64_t"; "int8_t";
+        "int16_t"; "int32_t"; "int64_t"; "uintptr_t";
+        "intptr_t"; "_Thread_local"; "__thread";
+        "SA_UNUSED"; "SA_WEAK"; "SA_CORE_LINK" ]
+    in
+    match
+      List.filter (fun w -> not (List.mem w keywords)) ws
+    with
+    | [] -> ()
+    | ws -> names := List.nth ws (List.length ws - 1) :: !names
+  in
+  let classify ~head ~full ~has_brace =
+    let head_t = shadow126_trim head in
+    let full_t = shadow126_trim full in
+    let drop_attrs s =
+      shadow126_trim
+        (shadow126_drop_words
+           [ "SA_WEAK"; "SA_CORE_LINK"; "SA_UNUSED";
+             "SA_INLINE" ]
+           s)
+    in
+    let strip_ctor_attr s =
+      let prefix = "__attribute__((constructor))" in
+      if String.starts_with ~prefix s then
+        shadow126_trim
+          (String.sub s (String.length prefix)
+             (String.length s - String.length prefix))
+      else s
+    in
+    let words = shadow126_words head_t in
+    let starts kw =
+      match words with w :: _ -> w = kw | [] -> false
+    in
+    if starts "typedef" then begin
+      emit_decl full_t;
+      note_name full_t
+    end
+    else if has_brace
+            && (starts "struct" || starts "union"
+                || starts "enum")
+            && List.length words = 2
+            && shadow126_find_top '=' head_t < 0
+    then emit_decl full_t
+    else begin
+      let eq = shadow126_find_top '=' head_t in
+      if eq >= 0 then begin
+        (* variable/const with initializer *)
+        let decl =
+          "extern "
+          ^ drop_attrs (String.sub head_t 0 eq)
+          ^ ";"
+        in
+        emit_decl decl;
+        note_name decl
+      end
+      else if shadow126_find_top '(' head_t >= 0 then begin
+        (* function definition head or prototype *)
+        let decl =
+          drop_attrs (strip_ctor_attr head_t) ^ ";"
+        in
+        emit_decl decl;
+        note_name decl
+      end
+      else if starts "extern" then begin
+        let decl = drop_attrs head_t ^ ";" in
+        emit_decl decl;
+        note_name decl
+      end
+      else if (starts "struct" || starts "union"
+               || starts "enum")
+              && List.length words = 2
+      then emit_decl (head_t ^ ";")
+      else begin
+        let decl = "extern " ^ drop_attrs head_t ^ ";" in
+        emit_decl decl;
+        note_name decl
+      end
+    end
+  in
+  let skip_ws i =
+    let j = ref i in
+    while !j < n
+          && (text.[!j] = ' ' || text.[!j] = '\t'
+              || text.[!j] = '\n' || text.[!j] = '\r')
+    do
+      incr j
+    done;
+    !j
+  in
+  (* scan a literal starting at [i] (quote char),
+     return index just past it *)
+  let scan_lit i =
+    let c = text.[i] in
+    let j = ref (i + 1) in
+    while !j < n && text.[!j] <> c do
+      if text.[!j] = '\\' then incr j;
+      incr j
+    done;
+    min n (!j + 1)
+  in
+  let rec chunks i =
+    let i = skip_ws i in
+    if i < n then
+      if text.[i] = '#' then begin
+        (* pp directive, backslash continuations kept *)
+        let j = ref i in
+        let cont = ref true in
+        while !cont && !j < n do
+          while !j < n && text.[!j] <> '\n' do
+            incr j
+          done;
+          if !j > i && text.[!j - 1] = '\\' && !j < n
+          then incr j
+          else cont := false
+        done;
+        let line =
+          shadow126_trim (String.sub text i (!j - i))
+        in
+        Buffer.add_string out line;
+        Buffer.add_char out '\n';
+        let ws = shadow126_words line in
+        (match ws with
+         | ("if" | "ifdef" | "ifndef") :: _ ->
+             pp_stack := line :: !pp_stack
+         | ("elif" | "else") :: _ ->
+             (match !pp_stack with
+              | _ :: rest -> pp_stack := line :: rest
+              | [] -> pp_stack := [ line ])
+         | "endif" :: _ ->
+             (match !pp_stack with
+              | _ :: rest -> pp_stack := rest
+              | [] -> ())
+         | _ -> ());
+        chunks !j
+      end
+      else begin
+        (* one top-level chunk: to ';' at depth 0, or
+           a brace body (function/type/initializer) *)
+        let paren = ref 0 in
+        let j = ref i in
+        let head_end = ref (-1) in
+        let chunk_end = ref (-1) in
+        let has_brace = ref false in
+        while !j < n && !chunk_end < 0 do
+          let c = text.[!j] in
+          if c = '"' || c = '\'' then j := scan_lit !j
+          else if c = '(' then begin
+            incr paren;
+            incr j
+          end
+          else if c = ')' then begin
+            decr paren;
+            incr j
+          end
+          else if c = '{' && !paren = 0 then begin
+            if !head_end < 0 then head_end := !j;
+            has_brace := true;
+            let depth = ref 0 in
+            while !j < n && (!depth > 0 || text.[!j] = '{')
+            do
+              let d = text.[!j] in
+              if d = '"' || d = '\'' then
+                j := scan_lit !j
+              else begin
+                if d = '{' then incr depth
+                else if d = '}' then decr depth;
+                incr j
+              end
+            done;
+            (* after the brace body: ';' ends the chunk;
+               a declarator tail (struct var / typedef)
+               continues to ';'; otherwise the chunk is
+               a function definition and ends here *)
+            let k = skip_ws !j in
+            if k < n && text.[k] = ';' then
+              chunk_end := k + 1
+            else begin
+              let head =
+                String.sub text i (!head_end - i)
+              in
+              if shadow126_find_top '(' head >= 0
+                 && shadow126_find_top '=' head < 0
+              then chunk_end := !j
+              else begin
+                (* continue scanning to ';' *)
+                let depth2 = ref 0 in
+                let paren2 = ref 0 in
+                while !j < n && !chunk_end < 0 do
+                  let d = text.[!j] in
+                  if d = '"' || d = '\'' then
+                    j := scan_lit !j
+                  else begin
+                    (match d with
+                     | '(' -> incr paren2
+                     | ')' -> decr paren2
+                     | '{' -> incr depth2
+                     | '}' -> decr depth2
+                     | ';' when !depth2 = 0
+                                && !paren2 = 0 ->
+                         chunk_end := !j + 1
+                     | _ -> ());
+                    incr j
+                  end
+                done
+              end
+            end
+          end
+          else if c = ';' && !paren = 0 then begin
+            head_end := !j;
+            chunk_end := !j + 1
+          end
+          else incr j
+        done;
+        let chunk_end =
+          if !chunk_end < 0 then n else !chunk_end
+        in
+        let head_end =
+          if !head_end < 0 then chunk_end else !head_end
+        in
+        let head = String.sub text i (head_end - i) in
+        let full = String.sub text i (chunk_end - i) in
+        if shadow126_trim head <> "" then
+          classify ~head ~full ~has_brace:!has_brace;
+        chunks chunk_end
+      end
+  in
+  chunks 0;
+  (Buffer.contents out, List.sort_uniq compare !names)
+
+type shadow126_result = {
+  s126_header : string;
+  s126_runtime : string;
+  s126_shards : (string list * string) list;
+  s126_symbols : string list;
+  s126_user_funcs : int;
+}
+
+let shadow126_partition ~funcs_cap ~bytes_cap
+    (text : string) (blocks : block_entry list)
+    : shadow126_result =
+  let user_blocks =
+    List.sort
+      (fun a b -> compare a.bstart b.bstart)
+      (List.filter
+         (fun b -> b.bkind = Bk_user_func)
+         blocks)
+  in
+  let runtime_buf = Buffer.create (String.length text) in
+  let pos = ref 0 in
+  List.iter
+    (fun b ->
+       if b.bstart > !pos then
+         Buffer.add_substring runtime_buf text !pos
+           (b.bstart - !pos);
+       pos := max !pos b.bstop)
+    user_blocks;
+  if !pos < String.length text then
+    Buffer.add_substring runtime_buf text !pos
+      (String.length text - !pos);
+  let runtime =
+    shadow126_externalize (Buffer.contents runtime_buf)
+  in
+  let (header_body, decl_names) =
+    shadow126_extract_header runtime
+  in
+  let header =
+    "/* generated by ocaml-sci emit_c TU-A shadow\n"
+    ^ "   (segment126, relay 102980): shared\n"
+    ^ "   declaration surface, deduplicated. */\n"
+    ^ "#ifndef SA_TU_COMMON_H\n"
+    ^ "#define SA_TU_COMMON_H\n"
+    ^ header_body
+    ^ "#endif /* SA_TU_COMMON_H */\n"
+  in
+  let funcs =
+    List.map
+      (fun b ->
+         ( b.bnames,
+           shadow126_externalize
+             (String.sub text b.bstart
+                (b.bstop - b.bstart)) ))
+      user_blocks
+  in
+  let shards = ref [] in
+  let cur_names = ref [] in
+  let cur = Buffer.create 8192 in
+  let cur_count = ref 0 in
+  let flush () =
+    if !cur_count > 0 then begin
+      shards :=
+        ( List.rev !cur_names,
+          "#include \"sa_tu_common.h\"\n"
+          ^ Buffer.contents cur )
+        :: !shards;
+      cur_names := [];
+      Buffer.clear cur;
+      cur_count := 0
+    end
+  in
+  List.iter
+    (fun (names, body) ->
+       if !cur_count > 0
+          && (!cur_count >= funcs_cap
+              || Buffer.length cur + String.length body
+                 > bytes_cap)
+       then flush ();
+       cur_names := names @ !cur_names;
+       Buffer.add_string cur body;
+       incr cur_count)
+    funcs;
+  flush ();
+  let user_names =
+    List.concat_map (fun b -> b.bnames) user_blocks
+  in
+  { s126_header = header;
+    s126_runtime = runtime;
+    s126_shards = List.rev !shards;
+    s126_symbols =
+      List.sort_uniq compare (user_names @ decl_names);
+    s126_user_funcs = List.length user_blocks }
+
+let shadow126_write ~dir ~funcs_cap ~bytes_cap
+    (text : string) (blocks : block_entry list) : unit =
+  let r =
+    shadow126_partition ~funcs_cap ~bytes_cap text blocks
+  in
+  (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+  let write name content =
+    let oc = open_out (Filename.concat dir name) in
+    output_string oc content;
+    close_out oc
+  in
+  write "sa_tu_common.h" r.s126_header;
+  write "sa_tu_runtime.c" r.s126_runtime;
+  List.iteri
+    (fun i (_, body) ->
+       write (Printf.sprintf "sa_tu_%04d.c" i) body)
+    r.s126_shards;
+  let shard_json =
+    String.concat ","
+      (List.mapi
+         (fun i (names, body) ->
+            Printf.sprintf
+              "{\"file\":\"sa_tu_%04d.c\",\"funcs\":%d,\"bytes\":%d}"
+              i (List.length names) (String.length body))
+         r.s126_shards)
+  in
+  let symbols_json =
+    String.concat ","
+      (List.map (fun s -> Printf.sprintf "\"%s\"" s)
+         r.s126_symbols)
+  in
+  write "sa_tu_manifest.json"
+    (Printf.sprintf
+       "{\"segment\":126,\"relay\":102980,\"user_funcs\":%d,\"funcs_cap\":%d,\"bytes_cap\":%d,\"runtime_bytes\":%d,\"header_bytes\":%d,\"shards\":[%s],\"symbols\":[%s]}\n"
+       r.s126_user_funcs funcs_cap bytes_cap
+       (String.length r.s126_runtime)
+       (String.length r.s126_header) shard_json
+       symbols_json)
+
+
 let emit_c_opt ~shrink ~constpool (m : module_) : string =
   let (text, blocks, families, piece_groups) =
     emit_c_full_blocks_pieces m
@@ -65643,6 +66387,23 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
        output_string oc json;
        output_char oc '\n';
        close_out oc
+   | _ -> ());
+  (* segment126 (102980): TU-A function-level shadow,
+     env-gated, zero default output change *)
+  (match Sys.getenv_opt "SA_EMIT_C_TU126_DIR" with
+   | Some dir when dir <> "" ->
+       let cap name default =
+         match Sys.getenv_opt name with
+         | Some v ->
+             (match int_of_string_opt v with
+              | Some k when k > 0 -> k
+              | _ -> default)
+         | None -> default
+       in
+       shadow126_write ~dir
+         ~funcs_cap:(cap "SA_EMIT_C_TU126_FUNCS" 64)
+         ~bytes_cap:(cap "SA_EMIT_C_TU126_BYTES" 262144)
+         full_text blocks
    | _ -> ());
   result
 
