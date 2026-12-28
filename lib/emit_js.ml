@@ -32022,6 +32022,27 @@ let e1_rename =
 
 let e1_renamed = ref false
 
+(* [$S2]->[$4] rename (js106 audit, A/B default
+   off; SA_JS_S2_RENAME=1 enables): [$S2] is a
+   fixed-offset store helper with 1,855 sites on
+   the js105 connect 2,593,352 B; [$4] is free in
+   code by default (the js103 [$S8]->[$4] and
+   js104 [$e1]->[$4] opt-ins stacked
+   brotli-positive; the standalone guard makes
+   the [$4] renames mutually exclusive).  Text
+   sim raw -1,855 / gzip9 -8 / brotli11 -83
+   three-negative on the js105 default, where
+   earlier clusters measured it brotli-positive.
+   Same digit_rename guards; strip word rename
+   gated [s2_renamed], prune seed [$S2].  Please
+   BEAR review. *)
+let s2_rename =
+  match Sys.getenv_opt "SA_JS_S2_RENAME" with
+  | Some "1" -> true
+  | _ -> false
+
+let s2_renamed = ref false
+
 (* Raw-pool spelling held aside while body passes run:
    the raw text can contain guard trigger substrings
    ([catch]/[try{]/[$A] as const data), which would
@@ -32551,6 +32572,7 @@ let strip_runtime_text ?(allow_alias = fun _ -> true) s =
         else if word = "$L7" && !l7_renamed then Some "$$"
         else if word = "$S8" && !s8_renamed then Some "$4"
         else if word = "$e1" && !e1_renamed then Some "$4"
+        else if word = "$S2" && !s2_renamed then Some "$4"
         else if
           word = "atob" && raw_pool && next_sig = '('
           && next_sig2 = 'b' && !j + 3 <= n
@@ -37412,6 +37434,10 @@ let s8_rename_body body =
 let e1_rename_body body =
   digit_rename_body ~enabled:e1_rename ~flag:e1_renamed
     ~old:"$e1" ~new_name:"$4" body
+
+let s2_rename_body body =
+  digit_rename_body ~enabled:s2_rename ~flag:s2_renamed
+    ~old:"$S2" ~new_name:"$4" body
 
 (* Refcount-decrement helper pass (js102 audit; switch
    above [strip_runtime_text]): runs outermost, after
@@ -44700,7 +44726,10 @@ let prune_runtime ?(seed_text = "") body =
       let toks =
         if !s8_renamed then "$S8" :: toks else toks
       in
-      if !e1_renamed then "$e1" :: toks else toks
+      let toks =
+        if !e1_renamed then "$e1" :: toks else toks
+      in
+      if !s2_renamed then "$S2" :: toks else toks
     in
     (* Store-run helpers (js76): [$B]/[$N]/[$I] body
        tokens are only the helper definitions' (the pass
@@ -44888,6 +44917,7 @@ let prune_runtime ?(seed_text = "") body =
     if !l7_renamed then Queue.add "$L7" queue;
     if !s8_renamed then Queue.add "$S8" queue;
     if !e1_renamed then Queue.add "$e1" queue;
+    if !s2_renamed then Queue.add "$S2" queue;
     if !store_pair_active then begin
       Queue.add "__i64" queue;
       Queue.add "$S0" queue
@@ -52003,6 +52033,7 @@ let emit_js ?(test_mode = false) m ~format =
   let body =
     assign_inline_body
       (refdec_body
+      (s2_rename_body
       (e1_rename_body
       (s8_rename_body
       (l8_rename_body
@@ -52051,7 +52082,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
