@@ -32240,6 +32240,38 @@ let mu_af =
   | Some "0" -> false
   | _ -> true
 
+(* Band-zero cond (js128 audit, A/B default off;
+   SA_JS_BAND0=1 enables): [if((x=H(args))!=0)]
+   -> [if(x=H(args))] and [==0] twin ->
+   [if(!(x=H(args)))] for the single helper H
+   defined exactly as [const H=x=>$b(x,1);]
+   (H=_t on connect), 604 sites on the js127
+   connect 2,436,878 B; sim raw -2,534 /
+   gzip9 -301 / brotli11 -238 three-negative
+   (all-helper form incl. direct [$b]/[$Z] sites
+   sims brotli11 +281 and is not taken).
+   Semantics exact only because H provably
+   returns a BigInt: [$b] is the runtime i64 AND
+   [__i64(a)&__i64(b)]; BigInt truthiness is exactly
+   [!=0] (0n falsy, every nonzero BigInt truthy
+   and [!=0]), unlike the general [x!=0]->[x]
+   (null/undefined differ, rejected before).
+   [x] assignment, evaluation order and throw
+   points are unchanged.  Guards: exact [_t]/[$Z]
+   definition text exactly once in body, runtime
+   [$b] definition exact, no assignment to or
+   function/let/var declaration of H in body
+   (binding proof), args paren-balanced with no
+   [;{}], quote, backtick or [=>], strings/
+   comments verbatim, dynamic surface/template/
+   regex shape aborts, <30 sites unchanged.
+   Outermost body pass.  Please BEAR review the
+   BigInt-return and binding arguments. *)
+let band0 =
+  match Sys.getenv_opt "SA_JS_BAND0" with
+  | Some "1" -> true
+  | _ -> false
+
 (* Fallthrough-next (js107 audit, default on since
    2026-12-28 per muse DM98039 three-negative rule
    after harness 24/24 default/fallnext;
@@ -32365,6 +32397,264 @@ let if_brace3 =
    dynamic surface / template / regex shape
    aborts unchanged; fewer than 30 sites leaves
    the body unchanged.  Please BEAR review. *)
+(* See switch comment above (js128). *)
+let band0_body body =
+  if not band0 then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let count sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i acc =
+        if i + ls > m then acc
+        else if String.sub s i ls = sub then
+          go (i + ls) (acc + 1)
+        else go (i + 1) acc
+      in
+      go 0 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      (* Binding proof: find the unique helper
+         defined exactly as [const H=x=>$b(x,1);]. *)
+      let count_assign h =
+        let sub = h ^ "=" in
+        let ls = String.length sub in
+        let is_id c =
+          (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        in
+        let rec go i acc =
+          if i + ls > n then acc
+          else if
+            String.sub body i ls = sub
+            && (i = 0 || not (is_id body.[i - 1]))
+          then go (i + ls) (acc + 1)
+          else go (i + 1) acc
+        in
+        go 0 0
+      in
+      let helpers =
+        let marker = "=x=>$b(x,1);" in
+        let lm = String.length marker in
+        let rec find i acc =
+          if i + lm > n then acc
+          else if String.sub body i lm = marker then
+            find (i + lm) (i :: acc)
+          else find (i + 1) acc
+        in
+        match find 0 [] with
+        | [ pos ] ->
+            let j = ref (pos - 1) in
+            let is_id c =
+              (c >= 'a' && c <= 'z')
+              || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9') || c = '_'
+              || c = '$'
+            in
+            while !j >= 0 && is_id body.[!j] do
+              decr j
+            done;
+            let h =
+              String.sub body (!j + 1) (pos - !j - 1)
+            in
+            if
+              h <> ""
+              && count ("const " ^ h ^ marker) body = 1
+              && count_assign h = 1
+              && count ("function " ^ h) body = 0
+              && not (contains ("let " ^ h ^ ",") body)
+              && not (contains ("let " ^ h ^ ";") body)
+              && not (contains ("let " ^ h ^ "=") body)
+              && not (contains ("var " ^ h) body)
+            then [ h ]
+            else []
+        | _ -> []
+      in
+      if helpers = [] then body
+      else begin
+        let is_ident c =
+          (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        in
+        let is_digit c = c >= '0' && c <= '9' in
+        let abort = ref false in
+        let sites = ref 0 in
+        let out = Buffer.create n in
+        let i = ref 0 in
+        let prev_sig = ref '\000' in
+        let starts_with_at pos sub =
+          let ls = String.length sub in
+          pos + ls <= n && String.sub body pos ls = sub
+        in
+        while (not !abort) && !i < n do
+          let c = body.[!i] in
+          if c = '"' || c = '\'' then begin
+            let start = !i in
+            incr i;
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = body.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = c then closed := true
+              else if d = '\n' then i := n + 1
+            done;
+            if not !closed then abort := true
+            else begin
+              Buffer.add_substring out body start
+                (!i - start);
+              prev_sig := '"'
+            end
+          end
+          else if
+            c = '/' && !i + 1 < n
+            && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+          then begin
+            let start = !i in
+            if body.[!i + 1] = '/' then begin
+              while !i < n && body.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < n do
+                if body.[!i] = '*' && body.[!i + 1] = '/'
+                then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then abort := true
+            end;
+            Buffer.add_substring out body start (!i - start);
+            prev_sig := '/'
+          end
+          else if c = '/' then begin
+            if
+              not
+                (is_ident !prev_sig || !prev_sig = ')'
+                 || !prev_sig = ']')
+            then abort := true;
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+          else if
+            starts_with_at !i "if(("
+            && not (is_ident !prev_sig)
+            && !prev_sig <> '.'
+          then begin
+            (* [if((x=H(args))OP0)]: scan ident, [=],
+               proven [H], balanced args, [)OP0)] *)
+            let j = ref (!i + 4) in
+            let matched = ref false in
+            if
+              !j < n && is_ident body.[!j]
+              && not (is_digit body.[!j])
+            then begin
+              let xstart = !j in
+              while !j < n && is_ident body.[!j] do
+                incr j
+              done;
+              let x = String.sub body xstart (!j - xstart) in
+              if
+                x <> "if" && !j + 1 < n && body.[!j] = '='
+                && body.[!j + 1] <> '='
+                && body.[!j + 1] <> '>'
+              then begin
+                incr j;
+                let hstart = !j in
+                while !j < n && is_ident body.[!j] do
+                  incr j
+                done;
+                let h =
+                  String.sub body hstart (!j - hstart)
+                in
+                if
+                  List.mem h helpers && !j < n
+                  && body.[!j] = '('
+                then begin
+                  incr j;
+                  let depth = ref 1 in
+                  let ok = ref true in
+                  while !ok && !depth > 0 && !j < n do
+                    let d = body.[!j] in
+                    if d = '(' then begin
+                      incr depth;
+                      incr j
+                    end
+                    else if d = ')' then begin
+                      decr depth;
+                      if !depth > 0 then incr j
+                    end
+                    else if
+                      d = ';' || d = '{' || d = '}'
+                      || d = '"' || d = '\'' || d = '`'
+                      || starts_with_at !j "=>"
+                    then ok := false
+                    else incr j
+                  done;
+                  if !ok && !depth = 0 && !j < n then begin
+                    let call_end = !j in
+                    let op =
+                      if starts_with_at (!j + 1) ")!=0)"
+                      then "!="
+                      else if starts_with_at (!j + 1) ")==0)"
+                      then "=="
+                      else ""
+                    in
+                    if op <> "" then begin
+                      Buffer.add_string out
+                        (if op = "!=" then "if("
+                         else "if(!(");
+                      Buffer.add_substring out body
+                        (!i + 4) (call_end - (!i + 4) + 1);
+                      Buffer.add_string out
+                        (if op = "!=" then ")" else "))");
+                      i := !j + 6;
+                      prev_sig := ')';
+                      incr sites;
+                      matched := true
+                    end
+                  end
+                end
+              end
+            end;
+            if not !matched then begin
+              Buffer.add_char out c;
+              prev_sig := c;
+              incr i
+            end
+          end
+          else begin
+            Buffer.add_char out c;
+            if c <> ' ' && c <> '\n' && c <> '\t' then
+              prev_sig := c;
+            incr i
+          end
+        done;
+        if !abort || !sites < 30 then body
+        else Buffer.contents out
+      end
+    end
+  end
+
 let mu_af_body body =
   if not mu_af then body
   else begin
@@ -57149,7 +57439,7 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    mu_af_body
+    band0_body (mu_af_body
     (ifbreak_some_body
     (helper_rename5_body
     (helper_rename4_body
@@ -57222,7 +57512,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
