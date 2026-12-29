@@ -6722,6 +6722,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadBase64"; "fsWriteBase64";
         "fsReadHex"; "fsWriteHex";
         "fsReadYaml"; "fsWriteYaml";
+        "fsReadXml"; "fsWriteXml";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6839,6 +6840,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteHex" line
                 || starts "    fsReadYaml" line
                 || starts "    fsWriteYaml" line
+                || starts "    fsReadXml" line
+                || starts "    fsWriteXml" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -14557,6 +14560,444 @@ function saDefaultHost(ctx) {
       options, false);
     return { ...r, keyCount, text };
   };
+  // fsReadXml/fsWriteXml (cluster 87): XML config
+  // face pairing fsReadYaml/fsReadToml/fsReadJson.
+  // Plain-object mapping (@attr / #text / repeated
+  // elements as arrays); DOCTYPE loud EINVAL, never
+  // silent.  Serialize fully before any write.
+  const fsXmlCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxElements", 10000),
+      cap("maxDepth", 100)];
+  };
+  const fsXmlNameRe =
+    /^[\p{L}_:][\p{L}\p{N}_\-.:]*$/u;
+  const fsXmlParse = (face, rawText, maxElements,
+      maxDepth) => {
+    const text = rawText.replace(/\r\n|\r/g, "\n");
+    let pos = 0;
+    let elementCount = 0;
+    const lineAt = (at) => {
+      let ln = 1;
+      for (let i = 0; i < at && i < text.length; i++)
+        if (text[i] === "\n") ln++;
+      return ln;
+    };
+    const bad = (msg, at) => {
+      const ln = lineAt(at === undefined ? pos : at);
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + ln + ": " + msg);
+      err.line = ln;
+      return err;
+    };
+    const decode = (s, at) => {
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s))
+        throw bad("control character in content", at);
+      let out = "";
+      let i = 0;
+      for (;;) {
+        const amp = s.indexOf("&", i);
+        if (amp < 0) { out += s.slice(i); break; }
+        out += s.slice(i, amp);
+        const semi = s.indexOf(";", amp);
+        if (semi < 0 || semi - amp > 12)
+          throw bad("bare & (use &amp;)", at + amp);
+        const ent = s.slice(amp + 1, semi);
+        const named = { amp: "&", lt: "<", gt: ">",
+          apos: "'", quot: '"' };
+        if (ent in named) out += named[ent];
+        else if (/^#[0-9]+$/.test(ent)
+            || /^#x[0-9a-fA-F]+$/.test(ent)) {
+          const cp = ent[1] === "x"
+            ? parseInt(ent.slice(2), 16)
+            : parseInt(ent.slice(1), 10);
+          if (!(cp === 9 || cp === 10 || cp === 13
+              || (cp >= 0x20 && cp <= 0xd7ff)
+              || (cp >= 0xe000 && cp <= 0xfffd)
+              || (cp >= 0x10000 && cp <= 0x10ffff)))
+            throw bad("character reference &#" + cp
+              + "; is not a valid XML character",
+              at + amp);
+          out += String.fromCodePoint(cp);
+        } else
+          throw bad("unknown entity &" + ent + ";",
+            at + amp);
+        i = semi + 1;
+      }
+      return out;
+    };
+    const skipWs = () => {
+      while (pos < text.length
+          && " \t\n".includes(text[pos])) pos++;
+    };
+    // comments / PIs / declaration; returns true when
+    // one was consumed
+    const skipMiscOne = (allowDecl) => {
+      if (text.startsWith("<!--", pos)) {
+        const end = text.indexOf("-->", pos + 4);
+        if (end < 0)
+          throw bad("unterminated comment");
+        if (text.slice(pos + 4, end).includes("--"))
+          throw bad("-- inside comment");
+        pos = end + 3;
+        return true;
+      }
+      if (text.startsWith("<?", pos)) {
+        const end = text.indexOf("?>", pos + 2);
+        if (end < 0)
+          throw bad("unterminated processing "
+            + "instruction");
+        const target = /^<\?([^\s?]+)/
+          .exec(text.slice(pos, end));
+        if (target
+            && target[1].toLowerCase() === "xml"
+            && !allowDecl)
+          throw bad("XML declaration only at the "
+            + "start of the document");
+        pos = end + 2;
+        return true;
+      }
+      if (text.startsWith("<!DOCTYPE", pos))
+        throw bad("DOCTYPE unsupported (no DTD / "
+          + "entity expansion)");
+      if (text.startsWith("<!", pos))
+        throw bad("unsupported markup declaration");
+      return false;
+    };
+    const parseName = () => {
+      const m = /^[^\s\/>=<]+/.exec(text.slice(pos));
+      if (!m || !fsXmlNameRe.test(m[0]))
+        throw bad("invalid element/attribute name "
+          + JSON.stringify(m ? m[0] : ""));
+      pos += m[0].length;
+      return m[0];
+    };
+    const parseElement = (depth) => {
+      const start = pos;
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth,
+          start);
+      elementCount++;
+      if (elementCount > maxElements)
+        throw bad("elements over maxElements "
+          + maxElements, start);
+      pos++; // <
+      const name = parseName();
+      const attrs = {};
+      for (;;) {
+        const beforeWs = pos;
+        skipWs();
+        if (text.startsWith("/>", pos)) {
+          pos += 2;
+          return [name, buildValue(attrs, [], [])];
+        }
+        if (text[pos] === ">") { pos++; break; }
+        if (pos >= text.length)
+          throw bad("unterminated start tag <" + name
+            + ">", start);
+        if (pos === beforeWs)
+          throw bad("expected whitespace before "
+            + "attribute in <" + name + ">");
+        const attrName = parseName();
+        if (Object.hasOwn(attrs, "@" + attrName))
+          throw bad("duplicate attribute " + attrName);
+        skipWs();
+        if (text[pos] !== "=")
+          throw bad("expected = after attribute "
+            + attrName);
+        pos++;
+        skipWs();
+        const q = text[pos];
+        if (q !== '"' && q !== "'")
+          throw bad("attribute " + attrName
+            + " value must be quoted");
+        const valStart = pos + 1;
+        const valEnd = text.indexOf(q, valStart);
+        if (valEnd < 0)
+          throw bad("unterminated attribute value",
+            valStart);
+        const rawVal = text.slice(valStart, valEnd);
+        if (rawVal.includes("<"))
+          throw bad("< in attribute value", valStart);
+        attrs["@" + attrName] = decode(
+          rawVal.replace(/[\t\n]/g, " "), valStart);
+        pos = valEnd + 1;
+      }
+      const children = [];
+      const chunks = [];
+      for (;;) {
+        if (pos >= text.length)
+          throw bad("unclosed element <" + name + ">",
+            start);
+        if (text.startsWith("</", pos)) {
+          pos += 2;
+          const close = parseName();
+          skipWs();
+          if (text[pos] !== ">")
+            throw bad("expected > in closing tag");
+          pos++;
+          if (close !== name)
+            throw bad("mismatched closing tag </"
+              + close + "> for <" + name + ">", start);
+          return [name,
+            buildValue(attrs, children, chunks)];
+        }
+        if (text.startsWith("<![CDATA[", pos)) {
+          const end = text.indexOf("]]>", pos + 9);
+          if (end < 0)
+            throw bad("unterminated CDATA section");
+          const raw = text.slice(pos + 9, end);
+          if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(raw))
+            throw bad("control character in CDATA");
+          chunks.push(raw);
+          pos = end + 3;
+          continue;
+        }
+        if (skipMiscOne(false)) continue;
+        if (text[pos] === "<") {
+          children.push(parseElement(depth + 1));
+          continue;
+        }
+        const next = text.indexOf("<", pos);
+        const raw = text.slice(pos,
+          next < 0 ? text.length : next);
+        if (raw.includes("]]>"))
+          throw bad("]]> in text content");
+        chunks.push(decode(raw, pos));
+        pos = next < 0 ? text.length : next;
+      }
+    };
+    const buildValue = (attrs, children, chunks) => {
+      const textVal = chunks.map((c) => c.trim())
+        .filter((c) => c !== "").join(" ");
+      if (Object.keys(attrs).length === 0
+          && children.length === 0)
+        return textVal;
+      const obj = { ...attrs };
+      for (const [childName, childVal] of children) {
+        if (Object.hasOwn(obj, childName)) {
+          if (Array.isArray(obj[childName]))
+            obj[childName].push(childVal);
+          else obj[childName] = [obj[childName],
+            childVal];
+        } else obj[childName] = childVal;
+      }
+      if (textVal !== "") obj["#text"] = textVal;
+      return obj;
+    };
+    // document framing
+    skipWs();
+    let first = true;
+    for (;;) {
+      if (!skipMiscOne(first)) break;
+      first = false;
+      skipWs();
+    }
+    if (pos >= text.length)
+      throw bad("empty document (no root element)");
+    if (text[pos] !== "<")
+      throw bad("text outside the root element");
+    const [root, content] = parseElement(1);
+    skipWs();
+    for (;;) {
+      if (!skipMiscOne(false)) break;
+      skipWs();
+    }
+    if (pos < text.length)
+      throw bad(text[pos] === "<"
+        ? "multiple root elements"
+        : "text outside the root element");
+    return { root, value: { [root]: content },
+      elementCount };
+  };
+  ctx.fsReadXml = (path, options = {}) => {
+    const face = "fsReadXml";
+    const [maxBytes, maxElements, maxDepth] =
+      fsXmlCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const parsed = fsXmlParse(face, text,
+      maxElements, maxDepth);
+    return { path: norm, size: got.bytes.length,
+      root: parsed.root, value: parsed.value,
+      elementCount: parsed.elementCount };
+  };
+  ctx.fsWriteXml = (path, value, options = {}) => {
+    const face = "fsWriteXml";
+    const [maxBytes, maxElements, maxDepth] =
+      fsXmlCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8, got "
+        + indentOpt);
+    const isPlain = (v) => {
+      if (v === null || typeof v !== "object"
+          || Array.isArray(v)) return false;
+      const proto = Object.getPrototypeOf(v);
+      return proto === Object.prototype
+        || proto === null;
+    };
+    const isScalar = (v) => v === null
+      || ["boolean", "number", "string"]
+        .includes(typeof v);
+    const checkText = (s) => {
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s))
+        throw bad("control character in text/attribute "
+          + "value");
+      return s;
+    };
+    const escText = (s) => checkText(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    const escAttr = (s) => checkText(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    let elementCount = 0;
+    const seen = new Set();
+    const emit = (name, content, level, depth) => {
+      if (!fsXmlNameRe.test(name))
+        throw bad("invalid element name "
+          + JSON.stringify(name));
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth
+          + "; raise the cap");
+      elementCount++;
+      const pad = " ".repeat(indentOpt * level);
+      if (Array.isArray(content))
+        throw bad("array content for <" + name
+          + "> (arrays repeat a child element; the "
+          + "root cannot repeat)");
+      if (isScalar(content)) {
+        const t = content === null
+          ? "" : String(content);
+        if (t === "") return [pad + "<" + name + "/>"];
+        return [pad + "<" + name + ">" + escText(t)
+          + "</" + name + ">"];
+      }
+      if (!isPlain(content))
+        throw bad("unsupported value type "
+          + (content === null ? "null"
+            : typeof content) + " for <" + name + ">");
+      if (seen.has(content))
+        throw bad("circular object value at <" + name
+          + ">");
+      seen.add(content);
+      let attrText = "";
+      let textVal = "";
+      const childLines = [];
+      for (const [k, v] of Object.entries(content)) {
+        if (k.startsWith("@")) {
+          const attrName = k.slice(1);
+          if (!fsXmlNameRe.test(attrName))
+            throw bad("invalid attribute name "
+              + JSON.stringify(k));
+          if (!isScalar(v) || v === null)
+            throw bad("attribute " + k
+              + " needs a scalar value");
+          attrText += " " + attrName + "=\""
+            + escAttr(String(v)) + "\"";
+        } else if (k === "#text") {
+          if (!isScalar(v))
+            throw bad("#text needs a scalar value");
+          textVal = v === null ? "" : String(v);
+        } else if (Array.isArray(v)) {
+          if (seen.has(v))
+            throw bad("circular array value at <"
+              + k + ">");
+          seen.add(v);
+          for (const item of v) {
+            if (Array.isArray(item))
+              throw bad("nested array at <" + k + ">");
+            childLines.push(...emit(k, item,
+              level + 1, depth + 1));
+          }
+          seen.delete(v);
+        } else {
+          childLines.push(...emit(k, v,
+            level + 1, depth + 1));
+        }
+      }
+      seen.delete(content);
+      const open = pad + "<" + name + attrText;
+      if (childLines.length === 0) {
+        if (textVal === "")
+          return [open + "/>"];
+        return [open + ">" + escText(textVal)
+          + "</" + name + ">"];
+      }
+      const lines = [open + ">"];
+      if (textVal !== "")
+        lines.push(" ".repeat(indentOpt * (level + 1))
+          + escText(textVal));
+      lines.push(...childLines);
+      lines.push(pad + "</" + name + ">");
+      return lines;
+    };
+    if (!isPlain(value))
+      throw bad("value must be a plain object with "
+        + "exactly one root element key");
+    const roots = Object.keys(value);
+    if (roots.length !== 1)
+      throw bad("value must have exactly one root "
+        + "element key, got " + roots.length);
+    const lines = emit(roots[0], value[roots[0]],
+      0, 1);
+    if (elementCount > maxElements)
+      throw bad(elementCount
+        + " elements over maxElements " + maxElements
+        + "; raise the cap");
+    let text = (options.declaration === false
+        ? "" : "<?xml version=\"1.0\" "
+          + "encoding=\"UTF-8\"?>"
+          + (indentOpt > 0 ? "\n" : ""))
+      + lines.join(indentOpt > 0 ? "\n" : "");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, elementCount, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -20307,6 +20748,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteHex(path, text, options) { if (!ctx.fsWriteHex) throw new Error("sa-wasm: fsWriteHex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteHex(path, text, options); },
     fsReadYaml(path, options) { if (!ctx.fsReadYaml) throw new Error("sa-wasm: fsReadYaml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadYaml(path, options); },
     fsWriteYaml(path, value, options) { if (!ctx.fsWriteYaml) throw new Error("sa-wasm: fsWriteYaml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteYaml(path, value, options); },
+    fsReadXml(path, options) { if (!ctx.fsReadXml) throw new Error("sa-wasm: fsReadXml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadXml(path, options); },
+    fsWriteXml(path, value, options) { if (!ctx.fsWriteXml) throw new Error("sa-wasm: fsWriteXml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteXml(path, value, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

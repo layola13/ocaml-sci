@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 275000
+     && String.length e2e_glue < 290000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9263,6 +9263,44 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadYaml('s/dup.yaml'))+','+err(()=>api.fsReadYaml('s/tab.yaml'))+','+err(()=>api.fsReadYaml('s/alias.yaml'))+','+err(()=>api.fsReadYaml('s/tag.yaml'))+','+err(()=>api.fsReadYaml('s/multi.yaml'))+','+err(()=>api.fsReadYaml('s/complex.yaml'))+','+err(()=>api.fsReadYaml('s/unterm.yaml'))+','+err(()=>api.fsReadYaml('s/badindent.yaml'))+','+err(()=>api.fsWriteYaml('s/ok.yaml',circ))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:1n}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:undefined}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:new Date(0)}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:1},{indent:0}))+','+err(()=>api.fsReadYaml('s/ok.yaml',{maxKeys:0}))+','+err(()=>api.fsReadYaml('s/ok.yaml',{maxBytes:2}))+','+err(()=>api.fsReadYaml('s/bin.dat'))+','+api.fsReadYaml('s/ok.yaml').value.a+','+err(()=>api.fsReadYaml('s'))+','+err(()=>api.fsReadYaml('nope'))+','+err(()=>api.fsReadYaml('dangle'))+','+err(()=>api.fsReadYaml('loop')))")
     "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 87: fsReadXml/fsWriteXml XML
+     config face. *)
+  check_glue "xml87 read attrs repeated cdata entities write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'xml87a',webFsFiles:{'s/app.xml':String.fromCharCode(0xfeff)+'<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n<!-- c --><?pi data?>\\n<cfg ver=\"1\" name=\"a&amp;b\"><host>example.test</host><port>8080</port><item>one</item><item id=\"2\">two</item><empty/><note><![CDATA[x < y & z]]></note><esc>&lt;tag&gt; &#65;&#x42; &quot;q&quot; &apos;s&apos;</esc><mix>pre <b>bold</b> post</mix><ns:item xmlns:ns=\"urn:x\">nsv</ns:item></cfg>\\n'}});"
+     ^ "const r=api.fsReadXml('s/app.xml');const v=r.value.cfg;"
+     ^ "const w=api.fsWriteXml('s/out.xml',{cfg:{'@ver':'2',host:'h',item:['a',{'@id':'3','#text':'b'}],empty:'',nothing:null,n:42,ok:true,esc:'<x> & \"q\"'}});"
+     ^ "const back=api.fsReadXml('s/out.xml').value.cfg;"
+     ^ "console.log(r.root+','+v['@ver']+','+v['@name']+','+v.host+'/'+v.port+','+v.item.length+'/'+v.item[0]+'/'+v.item[1]['@id']+'/'+v.item[1]['#text']+','+JSON.stringify(v.empty)+','+v.note+','+v.esc+','+v.mix['#text']+'/'+v.mix.b+','+v['ns:item']['@xmlns:ns']+'/'+v['ns:item']['#text']+','+r.elementCount+','+w.created+'/'+w.elementCount+','+JSON.stringify(w.text)+','+back['@ver']+'/'+back.host+'/'+back.item[1]['#text']+'/'+JSON.stringify(back.empty)+'/'+JSON.stringify(back.nothing)+'/'+back.n+'/'+back.ok+'/'+back.esc)")
+    "cfg,1,a&b,example.test/8080,2/one/2/two,\"\",x < y & z,<tag> AB \"q\" 's',pre post/bold,urn:x/nsv,11,true/9,\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<cfg ver=\\\"2\\\">\\n  <host>h</host>\\n  <item>a</item>\\n  <item id=\\\"3\\\">b</item>\\n  <empty/>\\n  <nothing/>\\n  <n>42</n>\\n  <ok>true</ok>\\n  <esc>&lt;x&gt; &amp; \\\"q\\\"</esc>\\n</cfg>\\n\",2/h/b/\"\"/\"\"/42/true/<x> & \"q\"";
+  check_glue "xml87 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'xml87b',webFsFiles:{'s/app.xml':'<cfg><a>1</a></cfg>\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.xml','s/link.xml');"
+     ^ "api.fsLink('s/app.xml','s/hard.xml');"
+     ^ "api.fsChmod('s/app.xml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteXml('s/link.xml',{cfg:{b:'y',sub:{z:2}}});"
+     ^ "const w2=api.fsWriteXml('new/deep/cfg.xml',{cfg:{k:'v'}},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadXml('s/app.xml').value.cfg.b+','+api.fsReadXml('s/hard.xml').value.cfg.sub.z+','+api.fsStat('s/app.xml').mode.toString(8)+','+w2.created+','+api.fsReadXml('new/deep/cfg.xml').value.cfg.k+','+seen.join('|'))")
+    "false,y,2,640,true,v,modify:s/app.xml|modify:s/hard.xml|create:new|create:new/deep|create:new/deep/cfg.xml";
+  check_glue "xml87 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'xml87c',webFsFiles:{'s/ok.xml':'<cfg><a>1</a></cfg>\\n','s/doctype.xml':'<!DOCTYPE cfg [<!ENTITY x \"y\">]><cfg>&x;</cfg>\\n','s/mismatch.xml':'<cfg><a>1</b></cfg>\\n','s/dupattr.xml':'<cfg a=\"1\" a=\"2\"/>\\n','s/entity.xml':'<cfg>&nope;</cfg>\\n','s/tworoots.xml':'<a/><b/>\\n','s/unclosed.xml':'<cfg><a>1\\n','s/badname.xml':'<1cfg/>\\n','s/outside.xml':'junk<cfg/>\\n','s/bare.xml':'<cfg>a & b</cfg>\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={cfg:{}};circ.cfg.self=circ.cfg;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadXml('s/mismatch.xml'))+','+err(()=>api.fsReadXml('s/doctype.xml'))+','+err(()=>api.fsReadXml('s/dupattr.xml'))+','+err(()=>api.fsReadXml('s/entity.xml'))+','+err(()=>api.fsReadXml('s/tworoots.xml'))+','+err(()=>api.fsReadXml('s/unclosed.xml'))+','+err(()=>api.fsReadXml('s/badname.xml'))+','+err(()=>api.fsReadXml('s/outside.xml'))+','+err(()=>api.fsReadXml('s/bare.xml'))+','+err(()=>api.fsWriteXml('s/ok.xml',circ))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:1n}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:undefined}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:new Date(0)}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{a:1,b:2}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:[1,2]}))+','+err(()=>api.fsWriteXml('s/ok.xml',{'1bad':1}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{'@a':{}}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:1}},{indent:9}))+','+err(()=>api.fsReadXml('s/ok.xml',{maxElements:1}))+','+err(()=>api.fsReadXml('s/ok.xml',{maxBytes:2}))+','+err(()=>api.fsReadXml('s/bin.dat'))+','+api.fsReadXml('s/ok.xml').value.cfg.a+','+err(()=>api.fsReadXml('s'))+','+err(()=>api.fsReadXml('nope'))+','+err(()=>api.fsReadXml('dangle'))+','+err(()=>api.fsReadXml('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9322,7 +9360,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 265000)
+     && String.length g_fs < 280000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

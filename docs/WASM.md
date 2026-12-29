@@ -1717,6 +1717,49 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   跟随，目录 EISDIR:6、缺失/悬空 ENOENT:3、
   成环 ELOOP:40。授权/OPFS 走 overlay。glue
   上限 e2e<275000（268654）、fs-only<265000。
+- **JS XML 配置面（cluster 87，本地分支待集成）**：
+  `api.fsReadXml(path,{maxBytes?,maxElements?,
+  maxDepth?})` 回 `{path,size,root,value,
+  elementCount}`：plain-object 映射
+  `value={根名:内容}`，属性 `@name`（字符串值
+  不定型）、有属性/子元素时文本入 `#text`、
+  纯文本元素回 trim 后字符串、空元素回 `""`、
+  重复子元素成数组（单个不包数组）、混合内容
+  文本块 trim 后空格拼接（与子元素相对序不保
+  已披露）。XML 声明/注释/处理指令跳过；实体
+  仅预定义 amp/lt/gt/apos/quot + 十进制/十六
+  进制字符引用，CDATA 字面；命名空间前缀按
+  字面保留（`ns:tag`/`@xmlns:ns`，不做命名
+  空间解析已披露）；CRLF/CR 归一 LF，属性值
+  字面 tab/换行归一空格（字符引用保留）。
+  DOCTYPE 大声 EINVAL:1（无 DTD/实体展开）；
+  未知实体、裸 `&`、重复属性、标签不配对/
+  未闭合、多根、根外非空白文本、非法名、控制
+  字符皆 EINVAL:1 带 `e.line` 无部分。
+  `api.fsWriteXml(path,value,{indent?,
+  declaration?,newline?,maxBytes?,maxElements?,
+  maxDepth?,createParents?,mode?,uid?,gid?,
+  lastModified?})` 回 `{path,size,written,
+  created,elementCount,text}`：value 须恰一根
+  键的 plain object（数组根 EINVAL:1），嵌套
+  对象为子元素、数组为重复元素、`@name` 为
+  属性（标量值）、`#text` 为文本，number/
+  boolean 经 String()，null/空串/空对象自闭合
+  （null 不往返、读回 `""` 已披露）；文本转义
+  `&<>`、属性转义 `&<"` 且 tab/换行/CR 写字符
+  引用；indent 整数 0..8（0 紧凑），declaration
+  缺省写 UTF-8 XML 声明。非法元素/属性名、循环/
+  undefined/function/symbol/bigint/Date/非 plain、
+  嵌套数组、控制字符 EINVAL:1，先完整序列化后
+  写、目标不变。maxBytes 缺省 1048576、
+  maxElements 10000、maxDepth 100，超限
+  EINVAL:1 无部分。BOM 剥、NUL 二进制
+  EINVAL:1。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、mode/owner
+  保真、watch。symlink 跟随，目录 EISDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40。授权/
+  OPFS 走 overlay。glue 上限 e2e<290000
+  （283804）、fs-only<280000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
