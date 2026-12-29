@@ -14825,8 +14825,39 @@ function __dup_fd(fd) {
     mode = info.flags & 3;
     if (info.flags & 1024) mode |= fs.constants.O_APPEND;
   }
-  try { return fs.openSync("/proc/self/fd/" + fd, mode); }
-  catch (e) { return -1; }
+  /* A fifo reopen must not wait for a partner: dup of a
+     pipe end whose peer already closed is legal (reads
+     answer EOF), but a blocking reopen of /proc/self/fd/N
+     sleeps in wait_for_partner forever -- measured on
+     ococ serve, where spawn's fork-ENOSYS error path
+     closes the pipe write end and then dups the read end
+     (js144).  Open fifo ends O_NONBLOCK and clear it
+     again when the original was blocking; a write end
+     with no reader answers ENXIO under O_NONBLOCK, so
+     fall back to O_RDWR there (that dup then also reads,
+     disclosed) rather than fail a dup the kernel grants. */
+  let isFifo = false;
+  try { isFifo = fs.fstatSync(fd).isFIFO(); } catch (e) {}
+  if (!isFifo) {
+    try { return fs.openSync("/proc/self/fd/" + fd, mode); }
+    catch (e) { return -1; }
+  }
+  let dup;
+  try {
+    dup = fs.openSync("/proc/self/fd/" + fd,
+      mode | fs.constants.O_NONBLOCK);
+  } catch (e) {
+    if (!e || e.code !== "ENXIO") return -1;
+    try {
+      dup = fs.openSync("/proc/self/fd/" + fd,
+        fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+    } catch (e2) { return -1; }
+  }
+  if ((!info || !(info.flags & 2048)) && !__make_blocking(dup)) {
+    try { fs.closeSync(dup); } catch (e) {}
+    return -1;
+  }
+  return dup;
 }
 function __entry_for_fd(fd) {
   /* latest entry wins: an fd number can be reused after
