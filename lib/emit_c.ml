@@ -9153,6 +9153,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-146 batches stay
      cut during shadow *)
   let extern_core_tls_server_cut = true in
+  (* segment148 (105690/105770): extern core-link
+     twelfth batch (sa_std_process arms, the largest
+     remaining uncovered family: 11 entries/4
+     cases/5 names of the 55) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-147 batches stay
+     cut during shadow *)
+  let extern_core_process_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13336,6 +13345,12 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      single-helper value, no prelude, no status
      arm; the largest remaining uncovered family
      of the 78 (23 entries/3 cases).
+     segment148 (105690/105770): twelfth batch --
+     the sa_std_process corpus group (5:
+     spawn/child_id/send_signal/close/id), all
+     single-helper value, no prelude, no status
+     arm; the largest remaining uncovered family
+     of the 55 (11 entries/4 cases).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14193,6 +14208,21 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_server_cut)
       | "sa_std_tls_server_close" when n >= 1 ->
           Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_server_cut)
+      (* segment148 (105690/105770): sa_std_process
+         corpus group, all single-helper value,
+         no prelude, no status arm (spawn via
+         proc_simple/proc_arm_call, child_id,
+         send_signal, close, id unguarded) *)
+      | "sa_std_process_spawn" when n >= 3 ->
+          Some ([ "sa_cx_proc_arm" ], false, extern_core_process_cut)
+      | "sa_std_process_child_id" when n >= 2 ->
+          Some ([ "sa_cx_proc_child_id" ], false, extern_core_process_cut)
+      | "sa_std_process_send_signal" when n >= 2 ->
+          Some ([ "sa_cx_proc_signal" ], false, extern_core_process_cut)
+      | "sa_std_process_close" when n >= 1 ->
+          Some ([ "sa_cx_proc_close" ], false, extern_core_process_cut)
+      | "sa_std_process_id" when n >= 0 ->
+          Some ([ "sa_cx_proc_id_field" ], false, extern_core_process_cut)
       | _ -> None
     in
     match arm with
