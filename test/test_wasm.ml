@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 595000
+     && String.length e2e_glue < 610000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10373,6 +10373,42 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadGitmodules('dup.gitmodules'))+','+err(()=>api.fsReadGitmodules('nourl.gitmodules'))+','+err(()=>api.fsReadGitmodules('other.gitmodules'))+','+err(()=>api.fsReadGitmodules('badupd.gitmodules'))+','+err(()=>api.fsReadGitmodules('dupkey.gitmodules'))+','+err(()=>api.fsReadGitmodules('badesc.gitmodules'))+','+err(()=>api.fsWriteGitmodules('ok.gitmodules',[{name:'x',path:'x',url:'u',ignore:'bogus'}]))+','+err(()=>api.fsWriteGitmodules('ok.gitmodules',[{name:'x',url:'u'}]))+','+err(()=>api.fsWriteGitmodules('ok.gitmodules',{bogus:1}))+','+err(()=>api.fsWriteGitmodules('ok.gitmodules',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadGitmodules('ok.gitmodules',{maxSubmodules:0}))+','+err(()=>api.fsReadGitmodules('ok.gitmodules',{maxKeys:0}))+','+err(()=>api.fsReadGitmodules('ok.gitmodules',{maxBytes:2}))+','+err(()=>api.fsReadGitmodules('bin.dat'))+','+api.fsReadGitmodules('ok.gitmodules').submoduleCount+','+err(()=>api.fsReadGitmodules('nope'))+','+err(()=>api.fsReadGitmodules('dangle'))+','+err(()=>api.fsReadGitmodules('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
+  (* Cluster 113: fsReadNetrc/fsWriteNetrc face. *)
+  check_glue "netrc113 read fields write"
+    lk55_src
+    (shim_js
+     ^ "const N='machine example.com login alice\\n\\tpassword s3cret account main\\nmachine ftp.test login bob password hunter2\\ndefault login anon password anon@x.test\\nmacdef init\\ncd pub\\nbinary\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'nr113a',webFsFiles:{'.netrc':N}});"
+     ^ "const r=api.fsReadNetrc('.netrc');"
+     ^ "const w=api.fsWriteNetrc('out.netrc',r);"
+     ^ "const back=api.fsReadNetrc('out.netrc');"
+     ^ "const w2=api.fsWriteNetrc('arr.netrc',[{name:'x.test',login:'u',password:'p'}]);"
+     ^ "console.log([r.machineCount,r.macroCount,r.machines[0].name,r.machines[0].login,r.machines[0].account,r.default.login,r.macros[0].name,back.machines[0].password,back.default.password,back.macros[0].body.replace(/\\n/g,'/'),w.created,JSON.stringify(w2.text)].join('|'))")
+    "2|1|example.com|alice|main|anon|init|s3cret|anon@x.test|cd pub/binary|true|\"machine x.test\\n\\tlogin u\\n\\tpassword p\\n\"";
+  check_glue "netrc113 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'nr113b',webFsFiles:{'s/.netrc':'machine a login u\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('.netrc','s/link.netrc');"
+     ^ "api.fsLink('s/.netrc','s/hard.netrc');"
+     ^ "api.fsChmod('s/.netrc',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteNetrc('s/link.netrc',[{name:'b',login:'v'}]);"
+     ^ "const w2=api.fsWriteNetrc('new/deep/.netrc',[{name:'c',login:'w'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadNetrc('s/.netrc').machines[0].name+','+api.fsReadNetrc('s/hard.netrc').machines[0].login+','+api.fsStat('s/.netrc').mode.toString(8)+','+w2.created+','+api.fsReadNetrc('new/deep/.netrc').machines[0].name+','+seen.join('|'))")
+    "false,b,v,640,true,c,modify:s/.netrc|modify:s/hard.netrc|create:new|create:new/deep|create:new/deep/.netrc";
+  check_glue "netrc113 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'nr113c',webFsFiles:{'ok.netrc':'machine a login u\\n','dup.netrc':'machine a login u\\nmachine a login v\\n','unknown.netrc':'machine a frobnicate u\\n','dupkey.netrc':'machine a login u login v\\n','outside.netrc':'login u\\n','noval.netrc':'machine a login\\n','dupdef.netrc':'default login u\\ndefault login v\\n','macjunk.netrc':'macdef init extra\\ncd pub\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadNetrc('dup.netrc'))+','+err(()=>api.fsReadNetrc('unknown.netrc'))+','+err(()=>api.fsReadNetrc('dupkey.netrc'))+','+err(()=>api.fsReadNetrc('outside.netrc'))+','+err(()=>api.fsReadNetrc('noval.netrc'))+','+err(()=>api.fsReadNetrc('dupdef.netrc'))+','+err(()=>api.fsReadNetrc('macjunk.netrc'))+','+err(()=>api.fsWriteNetrc('ok.netrc',[{name:'x',password:'a b'}]))+','+err(()=>api.fsWriteNetrc('ok.netrc',{bogus:1}))+','+err(()=>api.fsWriteNetrc('ok.netrc',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadNetrc('ok.netrc',{maxMachines:0}))+','+err(()=>api.fsWriteNetrc('ok.netrc',{macros:[{name:'m',body:'x'}]},{maxMacros:0}))+','+err(()=>api.fsReadNetrc('ok.netrc',{maxBytes:2}))+','+err(()=>api.fsReadNetrc('bin.dat'))+','+api.fsReadNetrc('ok.netrc').machineCount+','+err(()=>api.fsReadNetrc('nope'))+','+err(()=>api.fsReadNetrc('dangle'))+','+err(()=>api.fsReadNetrc('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10432,7 +10468,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 590000)
+     && String.length g_fs < 605000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

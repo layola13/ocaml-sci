@@ -2960,6 +2960,54 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   text、submoduleCount 与 keyCount。
   glue 上限 e2e<595000（587104）、
   fs-only<590000。
+- **JS netrc 面（cluster 113）**：
+  `api.fsReadNetrc(path,{maxBytes?,
+  maxMachines?,maxMacros?})` 回
+  `{path,size,machines,default,macros,
+  machineCount,macroCount}`，machine 为
+  `{name,login,password,account,entries,
+  values,line}`，default 同形 name 为
+  null（无则 default 为 null），macro 为
+  `{name,body,lines,line}`。仅解析/写回、
+  无凭据查找或网络使用（已披露）；无
+  引号与注释语法、token 为空白分隔
+  原样词（已披露）；BOM 剥，NUL
+  EINVAL:1；`machine <name>`/`default`
+  开条目，`login`/`password`/`account`
+  各取一 token 值（可跨行），缺项回
+  null（已披露），`macdef <name>` 后
+  原样行至空行或 EOF 为 macro body；
+  重复 machine/default/键/macro、条目
+  外键、未知 token、缺值、macdef 名后
+  junk 皆 EINVAL:1 带 `e.line` 无部分；
+  空文件零 machine（已披露）。caps
+  maxBytes 1048576、maxMachines 1000、
+  maxMacros 1000，超 EINVAL:1；EISDIR:6、
+  ENOENT:3、ELOOP:40。
+  `api.fsWriteNetrc(path,data,
+  {lineEnding?,newline?,maxBytes?,
+  maxMachines?,maxMacros?,
+  createParents?})`：data 为 machine
+  数组/`{machines,default,macros}`/读回
+  结果；条目 `{name,login?,password?,
+  account?,entries?|values?}`，entries
+  与 values/字段两给须一致否则 EINVAL
+  （已披露），未知键 EINVAL，name/值须
+  非空无空白 token（含空白密码不可
+  表示，已披露），macro `{name,body?|
+  lines?}` 两给须一致、body 无空行；
+  写序 machines、default、macros
+  （交错序不保留，已披露），tab 缩进
+  `key value`，macro 后空行分隔。
+  lineEnding 缺省 LF 或 CRLF，newline
+  缺省尾换行（空数据写空文件）；先
+  序列化后写目标不变。写走
+  fsWriteCommon（createParents、符号
+  链接写穿、硬链接共享 inode、
+  mode/owner、watch），回写结果加
+  text、machineCount 与 macroCount。
+  glue 上限 e2e<610000（599263）、
+  fs-only<605000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

@@ -7853,6 +7853,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadBibtex"; "fsWriteBibtex";
         "fsReadDesktop"; "fsWriteDesktop";
         "fsReadGitmodules"; "fsWriteGitmodules";
+        "fsReadNetrc"; "fsWriteNetrc";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -8020,6 +8021,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteDesktop" line
                 || starts "    fsReadGitmodules" line
                 || starts "    fsWriteGitmodules" line
+                || starts "    fsReadNetrc" line
+                || starts "    fsWriteNetrc" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -24502,6 +24505,345 @@ function saDefaultHost(ctx) {
     return { ...r, text,
       submoduleCount: rawSubs.length, keyCount };
   };
+  // fsReadNetrc/fsWriteNetrc (cluster 113):
+  // .netrc face (machine/default/macdef tokens).
+  // Parse/write only; no credential lookup or
+  // network use (disclosed). No quoting and no
+  // comment syntax: tokens are verbatim whitespace-
+  // separated words (disclosed). Serialize fully
+  // before any write.
+  const fsNetrcCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxMachines", 1000),
+      cap("maxMacros", 1000)];
+  };
+  const fsNetrcFinish = (entry) => {
+    entry.login = entry.values.login ?? null;
+    entry.password = entry.values.password ?? null;
+    entry.account = entry.values.account ?? null;
+    return entry;
+  };
+  ctx.fsReadNetrc = (path, options = {}) => {
+    const face = "fsReadNetrc";
+    const [maxBytes, maxMachines, maxMacros] =
+      fsNetrcCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    const machines = [];
+    const macros = [];
+    const seenMachines = new Set();
+    const seenMacros = new Set();
+    let dflt = null;
+    let cur = null;
+    let pending = null;
+    const rawLines = text.split(/\r\n|\r|\n/);
+    for (let li = 0; li < rawLines.length; li++) {
+      const line = li + 1;
+      const tokens = rawLines[li].split(/[ \t]+/)
+        .filter((t) => t !== "");
+      for (let ti = 0; ti < tokens.length; ti++) {
+        const tok = tokens[ti];
+        if (/[\x00-\x1f\x7f]/.test(tok))
+          throw bad("control character in token",
+            line);
+        if (pending) {
+          if (Object.hasOwn(cur.values, pending))
+            throw bad("duplicate key " + pending
+              + " in entry", line);
+          cur.entries.push({ key: pending,
+            value: tok, line });
+          cur.values[pending] = tok;
+          pending = null;
+          continue;
+        }
+        if (tok === "machine") {
+          const name = tokens[++ti];
+          if (name === undefined)
+            throw bad("machine needs a name", line);
+          if (seenMachines.has(name))
+            throw bad("duplicate machine " + name,
+              line);
+          if (machines.length >= maxMachines)
+            throw bad("over maxMachines "
+              + maxMachines, line);
+          seenMachines.add(name);
+          cur = { name, entries: [], values: {},
+            line };
+          machines.push(cur);
+        } else if (tok === "default") {
+          if (dflt)
+            throw bad("duplicate default entry",
+              line);
+          cur = { name: null, entries: [],
+            values: {}, line };
+          dflt = cur;
+        } else if (tok === "login"
+            || tok === "password"
+            || tok === "account") {
+          if (!cur)
+            throw bad(tok
+              + " outside any machine/default entry",
+              line);
+          pending = tok;
+        } else if (tok === "macdef") {
+          const name = tokens[++ti];
+          if (name === undefined)
+            throw bad("macdef needs a name", line);
+          if (ti + 1 < tokens.length)
+            throw bad("junk after macdef name",
+              line);
+          if (seenMacros.has(name))
+            throw bad("duplicate macdef " + name,
+              line);
+          if (macros.length >= maxMacros)
+            throw bad("over maxMacros " + maxMacros,
+              line);
+          seenMacros.add(name);
+          const bodyLines = [];
+          while (li + 1 < rawLines.length
+              && rawLines[li + 1].trim() !== "")
+            bodyLines.push(rawLines[++li]);
+          macros.push({ name,
+            body: bodyLines.join("\n"),
+            lines: bodyLines, line });
+        } else {
+          throw bad("unknown token " + tok, line);
+        }
+      }
+    }
+    if (pending)
+      throw bad(pending + " needs a value",
+        rawLines.length);
+    for (const m of machines) fsNetrcFinish(m);
+    if (dflt) fsNetrcFinish(dflt);
+    return { path: norm, size: got.bytes.length,
+      machines, default: dflt, macros,
+      machineCount: machines.length,
+      macroCount: macros.length };
+  };
+  ctx.fsWriteNetrc = (path, data, options = {}) => {
+    const face = "fsWriteNetrc";
+    const [maxBytes, maxMachines, maxMacros] =
+      fsNetrcCap(face, options);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw fsDirErr("EINVAL", 1, face
+        + " lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    let rawMachines;
+    let rawDefault = null;
+    let rawMacros = [];
+    if (Array.isArray(data)) rawMachines = data;
+    else if (data && typeof data === "object") {
+      for (const k of Object.keys(data))
+        if (!["machines", "default", "macros",
+            "path", "size", "machineCount",
+            "macroCount"].includes(k))
+          throw bad("unknown top-level key " + k);
+      rawMachines = data.machines ?? [];
+      rawDefault = data.default ?? null;
+      rawMacros = data.macros ?? [];
+      if (!Array.isArray(rawMachines)
+          || !Array.isArray(rawMacros))
+        throw bad("data must be a machine array,"
+          + " {machines,default,macros} or a"
+          + " read-back result");
+    } else throw bad("data must be a machine array,"
+      + " {machines,default,macros} or a"
+      + " read-back result");
+    if (rawMachines.length > maxMachines)
+      throw bad("over maxMachines " + maxMachines);
+    if (rawMacros.length > maxMacros)
+      throw bad("over maxMacros " + maxMacros);
+    const token = (what, value) => {
+      if (typeof value !== "string" || value === ""
+          || /[ \t\r\n\x00-\x1f\x7f]/.test(value))
+        throw bad(what
+          + " must be a non-empty token without"
+          + " whitespace or control characters");
+      return value;
+    };
+    const entryLines = (raw, isDefault) => {
+      if (!raw || typeof raw !== "object"
+          || Array.isArray(raw))
+        throw bad("entry must be an object");
+      for (const k of Object.keys(raw))
+        if (!["name", "login", "password",
+            "account", "entries", "values",
+            "line"].includes(k))
+          throw bad("unknown entry key " + k);
+      let entries;
+      if (raw.entries !== undefined) {
+        if (!Array.isArray(raw.entries))
+          throw bad("entries must be an array");
+        entries = raw.entries.map((e) => {
+          if (!e || typeof e !== "object")
+            throw bad("entry item must be an object");
+          for (const k of Object.keys(e))
+            if (!["key", "value", "line"].includes(k))
+              throw bad("unknown entry item key "
+                + k);
+          if (!["login", "password", "account"]
+              .includes(e.key))
+            throw bad("bad key " + e.key);
+          return { key: e.key,
+            value: token(e.key, e.value) };
+        });
+      } else entries = [];
+      const have = new Map(entries.map(
+        (e) => [e.key, e.value]));
+      const extra = (key, value) => {
+        if (value === undefined || value === null)
+          return;
+        token(key, value);
+        if (have.has(key)) {
+          if (have.get(key) !== value)
+            throw bad(key
+              + " disagrees with entries");
+        } else {
+          entries.push({ key, value });
+          have.set(key, value);
+        }
+      };
+      if (raw.values !== undefined) {
+        if (!raw.values
+            || typeof raw.values !== "object"
+            || Array.isArray(raw.values))
+          throw bad("values must be an object");
+        for (const [k, value]
+            of Object.entries(raw.values)) {
+          if (!["login", "password", "account"]
+              .includes(k))
+            throw bad("bad key " + k);
+          extra(k, value);
+        }
+      }
+      for (const k of ["login", "password",
+          "account"])
+        extra(k, raw[k]);
+      const seen = new Set();
+      for (const e of entries) {
+        if (seen.has(e.key))
+          throw bad("duplicate key " + e.key);
+        seen.add(e.key);
+      }
+      const head = isDefault ? "default"
+        : "machine " + token("machine name",
+            raw.name);
+      if (isDefault && raw.name !== undefined
+          && raw.name !== null)
+        throw bad("default entry must not carry"
+          + " a machine name");
+      return [head,
+        ...entries.map((e) =>
+          "\t" + e.key + " " + e.value)];
+    };
+    const out = [];
+    const seenMachines = new Set();
+    for (const m of rawMachines) {
+      const lines = entryLines(m, false);
+      if (seenMachines.has(m.name))
+        throw bad("duplicate machine " + m.name);
+      seenMachines.add(m.name);
+      out.push(...lines);
+    }
+    if (rawDefault !== null)
+      out.push(...entryLines(rawDefault, true));
+    const seenMacros = new Set();
+    for (const mac of rawMacros) {
+      if (!mac || typeof mac !== "object"
+          || Array.isArray(mac))
+        throw bad("macro must be an object");
+      for (const k of Object.keys(mac))
+        if (!["name", "body", "lines",
+            "line"].includes(k))
+          throw bad("unknown macro key " + k);
+      const name = token("macdef name", mac.name);
+      if (seenMacros.has(name))
+        throw bad("duplicate macdef " + name);
+      seenMacros.add(name);
+      let bodyLines;
+      if (mac.lines !== undefined) {
+        if (!Array.isArray(mac.lines)
+            || mac.lines.some(
+              (l) => typeof l !== "string"))
+          throw bad("macro lines must be strings");
+        bodyLines = mac.lines;
+      } else if (mac.body !== undefined) {
+        if (typeof mac.body !== "string")
+          throw bad("macro body must be a string");
+        bodyLines = mac.body === "" ? []
+          : mac.body.split(/\r\n|\r|\n/);
+      } else bodyLines = [];
+      if (mac.lines !== undefined
+          && mac.body !== undefined
+          && bodyLines.join("\n") !== mac.body)
+        throw bad("macro body disagrees with lines");
+      for (const l of bodyLines) {
+        if (l.trim() === "")
+          throw bad("macro body must not contain"
+            + " a blank line");
+        if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+            .test(l))
+          throw bad("macro body has a control"
+            + " character");
+      }
+      out.push("macdef " + name, ...bodyLines, "");
+    }
+    let text = out.length ? out.join("\n") + "\n" : "";
+    text = text.replace(/\n\n$/, "\n");
+    if (options.newline === false)
+      text = text.replace(/\n+$/, "");
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      machineCount: rawMachines.length,
+      macroCount: rawMacros.length };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -31613,6 +31955,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteDesktop(path, data, options) { if (!ctx.fsWriteDesktop) throw new Error("sa-wasm: fsWriteDesktop needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteDesktop(path, data, options); },
     fsReadGitmodules(path, options) { if (!ctx.fsReadGitmodules) throw new Error("sa-wasm: fsReadGitmodules needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadGitmodules(path, options); },
     fsWriteGitmodules(path, data, options) { if (!ctx.fsWriteGitmodules) throw new Error("sa-wasm: fsWriteGitmodules needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteGitmodules(path, data, options); },
+    fsReadNetrc(path, options) { if (!ctx.fsReadNetrc) throw new Error("sa-wasm: fsReadNetrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadNetrc(path, options); },
+    fsWriteNetrc(path, data, options) { if (!ctx.fsWriteNetrc) throw new Error("sa-wasm: fsWriteNetrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteNetrc(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
