@@ -9189,6 +9189,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-150 batches stay
      cut during shadow *)
   let extern_core_http2_cut = true in
+  (* segment152 (105690/106069): extern core-link
+     sixteenth batch (sa_std_net arms, the largest
+     remaining uncovered family: 5 entries/3
+     cases/5 names of the 23) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-151 batches stay
+     cut during shadow *)
+  let extern_core_net_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13400,6 +13409,14 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      single-helper value, no prelude, no status
      arm; a largest remaining uncovered family
      of the 28 (5 entries/1 case).
+     segment152 (105690/106069): sixteenth
+     batch -- the sa_std_net corpus group (5:
+     interface_addresses_json,
+     to_socket_addr_first, unix_listen,
+     unix_connect, tcp_stream_write), all
+     single-helper value, no prelude, no status
+     arm; the largest remaining uncovered family
+     of the 23 (5 entries/3 cases).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14338,6 +14355,34 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_probe_free" ], false,
              extern_core_http2_cut)
+      (* segment152 (105690/106069): sa_std_net
+         corpus group, all single-helper value, no
+         prelude, no status arm (interface
+         addresses, socket addr, unix listen/
+         connect and tcp stream write via the
+         net helpers) *)
+      | "sa_std_net_interface_addresses_json"
+        when n >= 1 ->
+          Some
+            ([ "sa_cx_net_ifaddrs_json" ], false,
+             extern_core_net_cut)
+      | "sa_std_net_to_socket_addr_first"
+        when n >= 4 ->
+          Some
+            ([ "sa_cx_net_to_addr_first" ], false,
+             extern_core_net_cut)
+      | "sa_std_net_unix_listen" when n >= 3 ->
+          Some
+            ([ "sa_cx_net_unix_listen_path" ], false,
+             extern_core_net_cut)
+      | "sa_std_net_unix_connect" when n >= 3 ->
+          Some
+            ([ "sa_cx_net_unix_connect_path" ], false,
+             extern_core_net_cut)
+      | "sa_std_net_tcp_stream_write" when n >= 4 ->
+          Some
+            ([ "sa_cx_net_stream_write_std" ], false,
+             extern_core_net_cut)
       | _ -> None
     in
     match arm with
