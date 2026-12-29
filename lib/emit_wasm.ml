@@ -6707,6 +6707,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
+        "fsReplace";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6790,6 +6791,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsGrep" line
                 || starts "    fsDiff" line
                 || starts "    fsPatch" line
+                || starts "    fsReplace" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -10421,6 +10423,206 @@ function saDefaultHost(ctx) {
     if (!norm || options.dryRun === true)
       out.text = resultText;
     return out;
+  };
+  // fsReplace(pattern, replacement, {path, regex,
+  // ignoreCase, wholeWord, dryRun, followSymlinks,
+  // maxReplacements, maxFiles, maxFileBytes}):
+  // search-replace face pairing with fsGrep
+  // (cluster 68).  Pattern is literal unless
+  // {regex:true} or a RegExp; {wholeWord:true}
+  // wraps \b(?:..)\b (literal escaped first).
+  // Replacement string is verbatim in literal mode
+  // ($ not special) and JS $1/$$ expansion in regex
+  // mode; a function is called (match, ...groups,
+  // offset, text, path) and must return a string.
+  // Matching is over the whole file text (may span
+  // lines).  path names a file, a subtree, or ""
+  // for the root; missing is ENOENT:3.  Tree scans
+  // skip symlinks (skippedLinks) unless
+  // {followSymlinks:true}; an explicitly named
+  // symlink file is followed and written through.
+  // Hardlink paths and followed links to an already
+  // processed target are deduplicated (inode /
+  // resolved-path key) so content replaces once.
+  // NUL files count skippedBinary, oversize count
+  // skippedLarge.  Everything is computed before
+  // any write: over maxReplacements / maxFiles
+  // refuses loud with zero writes, never truncates;
+  // {dryRun:true} writes nothing and changed files
+  // carry a text preview.  Unchanged text is not
+  // rewritten (no mtime/watch churn); writes keep
+  // mode/owner and emit one modify watch each.
+  ctx.fsReplace = (pattern, replacement,
+      options = {}) => {
+    const rerr = (msg) => fsDirErr("EINVAL", 1,
+      "fsReplace " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw rerr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxReplacements = capN("maxReplacements",
+      options.maxReplacements, 10000);
+    const maxFiles = capN("maxFiles",
+      options.maxFiles, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 1048576);
+    if (typeof replacement !== "string"
+        && typeof replacement !== "function")
+      throw rerr("replacement must be a string "
+        + "or function");
+    if (typeof replacement === "string"
+        && replacement.includes("\0"))
+      throw rerr("replacement contains NUL");
+    const isRe = pattern instanceof RegExp
+      || options.regex === true;
+    let src;
+    if (isRe) {
+      src = pattern instanceof RegExp
+        ? pattern.source : pattern;
+      if (typeof src !== "string" || !src)
+        throw rerr("pattern must be a non-empty "
+          + "string or RegExp");
+    } else {
+      if (typeof pattern !== "string" || !pattern)
+        throw rerr("pattern must be a non-empty "
+          + "string or RegExp");
+      src = pattern.replace(
+        /[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+    if (options.wholeWord === true)
+      src = "\\b(?:" + src + ")\\b";
+    let flags = "g";
+    if (options.ignoreCase === true
+        || (pattern instanceof RegExp
+            && pattern.ignoreCase))
+      flags += "i";
+    if (pattern instanceof RegExp
+        && pattern.multiline) flags += "m";
+    if (pattern instanceof RegExp
+        && pattern.dotAll) flags += "s";
+    if (pattern instanceof RegExp
+        && pattern.unicode) flags += "u";
+    let re;
+    try { re = new RegExp(src, flags); }
+    catch (e) {
+      throw rerr("invalid regex " + src + ": "
+        + e.message);
+    }
+    const norm = fsNormArg("fsReplace",
+      options.path ?? "", true);
+    const raw = norm ? vfsGetRaw(norm) : null;
+    const under = vfsList().filter((e) => !norm
+      || e.path === norm
+      || e.path.startsWith(norm + "/"));
+    if (norm && !raw && !under.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsReplace no such path: " + norm);
+    const explicitFile = !!(raw && !raw.dir);
+    const cands = under.filter((e) => !e.dir);
+    if (cands.length > maxFiles)
+      throw rerr((norm || ".") + " has "
+        + cands.length + " candidate files over "
+        + "maxFiles " + maxFiles
+        + "; raise the cap or narrow the path");
+    let filesScanned = 0, skippedBinary = 0,
+      skippedLarge = 0, skippedLinks = 0;
+    const seen = new Set();
+    const plan = [];
+    let total = 0;
+    for (const e of cands) {
+      let bytes = null, key = null;
+      if (e.symlink) {
+        if (!(explicitFile && e.path === norm)
+            && options.followSymlinks !== true) {
+          skippedLinks++; continue;
+        }
+        const r = vfsResolve(e.path);
+        if (r.loop || !r.got || r.got.dir) {
+          skippedLinks++; continue;
+        }
+        bytes = r.got.bytes;
+        key = "path:" + r.path;
+      } else {
+        const got = vfsGetRaw(e.path);
+        if (!got || got.dir) continue;
+        bytes = got.bytes;
+        key = e.inode !== null && e.inode !== undefined
+          ? "inode:" + e.inode : "path:" + e.path;
+      }
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (bytes.length > maxFileBytes) {
+        skippedLarge++; continue;
+      }
+      if (bytes.includes(0)) {
+        skippedBinary++; continue;
+      }
+      filesScanned++;
+      const text = new TextDecoder().decode(bytes);
+      const count = [...text.matchAll(
+        new RegExp(re.source, re.flags))].length;
+      let next = text;
+      if (count && typeof replacement === "function")
+        next = text.replace(re, (...args) => {
+          const groups = args.slice(1, -2);
+          const offset = args[args.length - 2];
+          const out = replacement(args[0],
+            ...groups, offset, text, e.path);
+          if (typeof out !== "string"
+              || out.includes("\0"))
+            throw rerr("replacement function must "
+              + "return a string without NUL");
+          return out;
+        });
+      else if (count && isRe)
+        next = text.replace(re, replacement);
+      else if (count)
+        next = text.replace(re, () => replacement);
+      if (!count) continue;
+      total += count;
+      if (total > maxReplacements)
+        throw rerr("replacements over "
+          + "maxReplacements " + maxReplacements
+          + "; raise the cap or narrow the path");
+      plan.push({ path: e.path, replacements: count,
+        changed: next !== text, text: next });
+    }
+    const written = [];
+    if (options.dryRun !== true) {
+      for (const p of plan) {
+        if (!p.changed) continue;
+        const rc = vfsSet(p.path,
+          new TextEncoder().encode(p.text),
+          false, undefined, undefined);
+        if (rc !== 0) {
+          const e2 = new Error("sa-wasm: fsReplace "
+            + "failed (code " + rc + ") at "
+            + p.path + ": "
+            + (ctx.lastError || "quota"));
+          e2.written = written.slice();
+          throw e2;
+        }
+        written.push(p.path);
+      }
+    }
+    return { replacements: total,
+      filesChanged: plan.filter((p) =>
+        p.changed).length,
+      filesScanned, skippedBinary, skippedLarge,
+      skippedLinks,
+      files: plan.map((p) => {
+        const o = { path: p.path,
+          replacements: p.replacements,
+          changed: p.changed };
+        if (options.dryRun === true && p.changed)
+          o.text = p.text;
+        return o;
+      }) };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -16138,6 +16340,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsGrep(pattern, options) { if (!ctx.fsGrep) throw new Error("sa-wasm: fsGrep needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGrep(pattern, options); },
     fsDiff(left, right, options) { if (!ctx.fsDiff) throw new Error("sa-wasm: fsDiff needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDiff(left, right, options); },
     fsPatch(target, patch, options) { if (!ctx.fsPatch) throw new Error("sa-wasm: fsPatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsPatch(target, patch, options); },
+    fsReplace(pattern, replacement, options) { if (!ctx.fsReplace) throw new Error("sa-wasm: fsReplace needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReplace(pattern, replacement, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

@@ -1174,6 +1174,35 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   另一路径同 inode 见新内容）；授权/OPFS 走
   overlay，flush 语义不变。glue 上限
   e2e<130000（124506）、fs-only<125000。
+- **JS 文本查找替换面（cluster 68，本地分支待集成）**：
+  `api.fsReplace(pattern,replacement,{path?,regex?,
+  ignoreCase?,wholeWord?,dryRun?,followSymlinks?,
+  maxReplacements?,maxFiles?,maxFileBytes?})`
+  （配 cluster 65 fsGrep：pattern 字面缺省、
+  `{regex:true}` 或 RegExp，`wholeWord` 以
+  `\b(?:..)\b` 包裹且字面先转义；replacement
+  字符串字面模式逐字 `$` 不特殊、正则模式 JS
+  `$1`/`$$` 展开，函数形
+  `(match,...groups,offset,text,path)` 回值须
+  无 NUL 字符串，空串删。整文件文本匹配可跨行。
+  path 文件/子树/`""` 全根，缺失 ENOENT:3；
+  树扫 symlink 缺省跳过计 skippedLinks、
+  `followSymlinks` 跟随，显式命名 symlink 文件
+  跟随写穿；硬链接/同目标去重只替换一次。
+  NUL 计 skippedBinary、超 maxFileBytes（缺省
+  1MiB）计 skippedLarge。全量预计算后才写：
+  超 maxReplacements（缺省 10000）/maxFiles
+  （缺省 10000）响亮拒零写不截断，dryRun 零写
+  且改动文件带 text 预览；无变化不重写
+  （mtime/watch 不动），落盘保留 mode/owner、
+  每改文件单个 modify watch，写中途失败错误带
+  `e.written`。回 `{replacements,filesChanged,
+  filesScanned,skippedBinary,skippedLarge,
+  skippedLinks,files:[{path,replacements,changed,
+  text?}]}`（files 按 path 序只含命中）。
+  空 pattern/非法正则/含 NUL replacement
+  EINVAL:1。授权/OPFS 走 overlay。glue 上限
+  e2e<135000（130551）、fs-only<125000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
