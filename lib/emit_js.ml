@@ -60343,6 +60343,473 @@ let vtload_body orig =
     end
   end
 
+(* Thunk vtable index (js143 audit, opt-in checkpoint;
+   SA_JS_THUNK_VTIDX=1 enables, default off at
+   checkpoint): assembled-output pass after vtload.
+   A thunk template [NAME=(a,b,c,µ0,...)=>{...}] (or
+   the js138 pdrop form [(c,µ0,...)]) whose body reads
+   [µ0] exactly once, in the single form [ae(µ0)], and
+   whose wrappers all pass the vtable element
+   [(a,b,c)=>NAME(a,b,c,_V[N],...)] (or the pdrop
+   forwarding [(a,b,c)=>NAME(c,_V[N],...)]) instead
+   passes the index [N] and the template reads
+   [rho(µ0)], reusing the js139 helper
+   [const rho=n=>$9(_V[n]);] (8 templates / 611
+   wrappers on the js142 connect, saving 4 bytes per
+   wrapper; [ae] -> [rho] is byte-length neutral).
+   Text sim on the js142 connect measures raw -2,444 /
+   gzip9 -294 / brotli11 -372.  Semantics: [ae(x)] is
+   [$9(x)] and [rho(n)] is [$9(_V[n])], so the value
+   reaching [$9] is the same array element; the array
+   read moves from wrapper entry to the [ae(µ0)] point
+   inside the template.  That move is unobservable
+   under the guards below: [_V] is assigned exactly
+   once (its [let _V=$V(...)] definition), no [_V[...]]
+   element assignment exists anywhere in the output,
+   and [ae]/[rho] are never reassigned, so the element
+   read is a plain-array read of an already-initialized
+   binding with no getter and no intervening write;
+   if the template throws before [rho(µ0)], the skipped
+   read had no effect.  Wrapper and template arity are
+   unchanged.  Guards: dynamic surface ([eval(],
+   [new Function], [globalThis[]) abort, template
+   literal abort, strings/comments/regex literals
+   masked verbatim before scanning, exact unique [ae]
+   definition, exact unique [rho] helper (so disabling
+   vtload also disables this pass), exact unique
+   [let _V=$V(], no [_V] reassignment or element
+   assignment, no [ae]/[rho] reassignment, template
+   params [a,b,c,µ0,µ...] or [c,µ0,µ...] with [µ0]
+   read exactly once as [ae(µ0)] and no other [ae] or
+   [rho] token in the body, template name census =
+   wrappers + 1, every wrapper passing [_V[digits]]
+   as the [µ0] argument, at least 30 wrappers total.
+   Please BEAR review the read-move / immutability
+   argument. *)
+let thunk_vtidx =
+  match Sys.getenv_opt "SA_JS_THUNK_VTIDX" with
+  | Some "1" -> true
+  | _ -> false
+
+let thunk_vtidx_body orig =
+  if not thunk_vtidx then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis["
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let count_occ sub =
+          let ls = String.length sub in
+          let cnt = ref 0 in
+          let i = ref 0 in
+          while !i + ls <= n do
+            if starts_with_at m !i sub then begin
+              incr cnt;
+              i := !i + ls
+            end
+            else incr i
+          done;
+          !cnt
+        in
+        let token_count name =
+          let cnt = ref 0 in
+          let j = ref 0 in
+          while !j < n do
+            if is_ident m.[!j] && not (is_digit m.[!j])
+            then begin
+              let start = !j in
+              while !j < n && is_ident m.[!j] do incr j done;
+              if String.sub m start (!j - start) = name
+              then incr cnt
+            end
+            else incr j
+          done;
+          !cnt
+        in
+        (* Assignment census: token followed by a single
+           [=] (not [==] / [=>]). *)
+        let assign_count name =
+          let cnt = ref 0 in
+          let j = ref 0 in
+          while !j < n do
+            if is_ident m.[!j] && not (is_digit m.[!j])
+            then begin
+              let start = !j in
+              while !j < n && is_ident m.[!j] do incr j done;
+              if String.sub m start (!j - start) = name
+              then begin
+                let k = ref !j in
+                while !k < n && m.[!k] = ' ' do incr k done;
+                if
+                  !k < n && m.[!k] = '='
+                  && not
+                       (!k + 1 < n
+                        && (m.[!k + 1] = '='
+                            || m.[!k + 1] = '>'))
+                then incr cnt
+              end
+            end
+            else incr j
+          done;
+          !cnt
+        in
+        let elem_assign =
+          let found = ref false in
+          let j = ref 0 in
+          while !j + 3 <= n do
+            if
+              starts_with_at m !j "_V["
+              && (!j = 0 || not (is_ident m.[!j - 1]))
+            then begin
+              let k = ref (!j + 3) in
+              while !k < n && m.[!k] <> ']' do incr k done;
+              if !k < n then begin
+                let q = ref (!k + 1) in
+                while !q < n && m.[!q] = ' ' do incr q done;
+                if
+                  !q < n && m.[!q] = '='
+                  && not
+                       (!q + 1 < n
+                        && (m.[!q + 1] = '='
+                            || m.[!q + 1] = '>'))
+                then found := true
+              end;
+              j := !k + 1
+            end
+            else incr j
+          done;
+          !found
+        in
+        if
+          count_occ "function ae(a){let b;return $9(a)}"
+          <> 1
+          || count_occ "const \xcf\x81=n=>$9(_V[n]);" <> 1
+          || count_occ "let _V=$V(" <> 1
+          || assign_count "_V" <> 1
+          || assign_count "ae" <> 0
+          || assign_count "\xcf\x81" <> 1
+          || elem_assign
+        then orig
+        else begin
+          let mu0 = "\xc2\xb50" in
+          let edits = ref [] in
+          let total_wrappers = ref 0 in
+          let j = ref 0 in
+          while !j < n do
+            if
+              m.[!j] = '_'
+              && (!j = 0 || not (is_ident m.[!j - 1]))
+            then begin
+              let start = !j in
+              while !j < n && is_ident m.[!j] do incr j done;
+              let name = String.sub m start (!j - start) in
+              if starts_with_at m !j "=(" then begin
+                let p0 = !j + 2 in
+                let p = ref p0 in
+                while !p < n && m.[!p] <> ')' do incr p done;
+                if !p < n && starts_with_at m !p ")=>{"
+                then begin
+                  let plist =
+                    String.split_on_char ','
+                      (String.sub m p0 (!p - p0))
+                  in
+                  let rest =
+                    match plist with
+                    | "a" :: "b" :: "c" :: r -> Some r
+                    | "c" :: r -> Some r
+                    | _ -> None
+                  in
+                  let mu_ok =
+                    match rest with
+                    | Some (first :: others) ->
+                        first = mu0
+                        && List.for_all
+                             (fun q ->
+                               String.length q >= 3
+                               && q.[0] = '\xc2'
+                               && q.[1] = '\xb5')
+                             others
+                    | _ -> false
+                  in
+                  if mu_ok then begin
+                    let b0 = !p + 3 in
+                    let depth = ref 0 in
+                    let q = ref b0 in
+                    let closed = ref false in
+                    while (not !closed) && !q < n do
+                      (match m.[!q] with
+                       | '{' -> incr depth
+                       | '}' ->
+                           decr depth;
+                           if !depth = 0 then
+                             closed := true
+                       | _ -> ());
+                      incr q
+                    done;
+                    if !closed then begin
+                      let body_end = !q in
+                      (* Count [ae(µ0)], [µ0] tokens,
+                         [ae] tokens, [rho] tokens in
+                         the body (masked text). *)
+                      let ae_mu = ref 0 in
+                      let ae_mu_pos = ref (-1) in
+                      let mu_tok = ref 0 in
+                      let ae_tok = ref 0 in
+                      let rho_tok = ref 0 in
+                      let k = ref b0 in
+                      while !k < body_end do
+                        if
+                          starts_with_at m !k
+                            ("ae(" ^ mu0 ^ ")")
+                          && (!k = 0
+                              || not (is_ident m.[!k - 1]))
+                        then begin
+                          incr ae_mu;
+                          ae_mu_pos := !k;
+                          k := !k + 3
+                        end
+                        else if
+                          is_ident m.[!k]
+                          && not (is_digit m.[!k])
+                        then begin
+                          let st = !k in
+                          while
+                            !k < body_end && is_ident m.[!k]
+                          do
+                            incr k
+                          done;
+                          let tok =
+                            String.sub m st (!k - st)
+                          in
+                          if tok = mu0 then incr mu_tok
+                          else if tok = "ae" then
+                            incr ae_tok
+                          else if tok = "\xcf\x81" then
+                            incr rho_tok
+                        end
+                        else incr k
+                      done;
+                      if
+                        !ae_mu = 1 && !mu_tok = 1
+                        && !ae_tok = 0 && !rho_tok = 0
+                      then begin
+                        let wpats =
+                          [ "(a,b,c)=>" ^ name
+                            ^ "(a,b,c,_V[";
+                            "(a,b,c)=>" ^ name ^ "(c,_V[" ]
+                        in
+                        let sites = ref [] in
+                        List.iter
+                          (fun wpat ->
+                            let lw = String.length wpat in
+                            let k = ref 0 in
+                            while !k + lw <= n do
+                              if starts_with_at m !k wpat
+                              then begin
+                                let d0 = !k + lw in
+                                let d = ref d0 in
+                                while
+                                  !d < n
+                                  && is_digit m.[!d]
+                                do
+                                  incr d
+                                done;
+                                if
+                                  !d > d0 && !d < n
+                                  && m.[!d] = ']'
+                                  && !d + 1 < n
+                                  && (m.[!d + 1] = ','
+                                      || m.[!d + 1] = ')')
+                                then
+                                  sites :=
+                                    (d0 - 3, !d) :: !sites;
+                                k := !k + lw
+                              end
+                              else incr k
+                            done)
+                          wpats;
+                        let sites = !sites in
+                        if
+                          sites <> []
+                          && token_count name
+                             = List.length sites + 1
+                        then begin
+                          total_wrappers :=
+                            !total_wrappers
+                            + List.length sites;
+                          edits :=
+                            (!ae_mu_pos, 2, "\xcf\x81")
+                            :: !edits;
+                          List.iter
+                            (fun (vpos, bracket) ->
+                              edits :=
+                                (vpos, 3, "")
+                                :: (bracket, 1, "")
+                                :: !edits)
+                            sites
+                        end
+                      end
+                    end
+                  end
+                end
+              end
+            end
+            else incr j
+          done;
+          if !total_wrappers < 30 then orig
+          else begin
+            let edits =
+              List.sort
+                (fun (a, _, _) (b, _, _) -> compare a b)
+                !edits
+            in
+            let out = Buffer.create n in
+            let last = ref 0 in
+            List.iter
+              (fun (pos, len, repl) ->
+                Buffer.add_substring out s !last
+                  (pos - !last);
+                Buffer.add_string out repl;
+                last := pos + len)
+              edits;
+            Buffer.add_substring out s !last (n - !last);
+            Buffer.contents out
+          end
+        end
+      end
+    end
+  end
+
+
 (* Dispatch strip (js140 audit, default on since
    2026-12-29 per muse DM98039 three-negative rule
    after harness 24/24 strip;
@@ -61746,7 +62213,7 @@ let emit_js ?(test_mode = false) m ~format =
   in
   strip1_body
     (dispatch_strip3_body
-    (dispatch_strip_body (vtload_body (thunk_pdrop_body (tailmerge_body
+    (dispatch_strip_body (thunk_vtidx_body (vtload_body (thunk_pdrop_body (tailmerge_body
     (fixedgen_body
     (asm_compact_body
     (semi_brace3_body
@@ -61757,4 +62224,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body)))))))))
+    ^ join_body body))))))))))
