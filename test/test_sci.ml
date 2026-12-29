@@ -236833,7 +236833,8 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
      Util.contains main_c
        "sa_const_VT_RT[] = { (uint64_t)(uintptr_t)\
         rt_add }"
-     && Util.contains main_c "rt_add(uint64_t a"
+     && Util.contains main_c
+       "SA_WEAK int64_t rt_add(int64_t sa_p0"
      && not !Emit_c.stream130_active
      && !Emit_c.stream130_foreign = []);
   (* stream144 (105022): a plain (non-@export)
