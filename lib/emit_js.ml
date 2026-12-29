@@ -32735,6 +32735,34 @@ let thunk_arrow =
   | Some "0" -> false
   | _ -> true
 
+(* Thunk affine slot drop (js131 audit, A/B
+   default off; SA_JS_THUNK_AFFINE=1 enables):
+   within a thunk group, a varying slot whose
+   values are a constant offset from an earlier
+   kept numeric slot in every unit (21 slots /
+   1,403 wrapper args on connect, e.g. struct
+   offsets 139528/139536/139544 = base/+8/+16)
+   is dropped from template params and wrapper
+   args; the template body reads [µj+d] instead.
+   Identical token sequences (same C/F ref or
+   equal numbers) drop to the earlier [µj].
+   Semantics: values are plain decimal integers
+   (<=9 digits, exact in double), [µj+d] in a
+   call-argument position (prev token [(] or
+   [,], next [,] or [)] -- the only context
+   allowed for offset drops) evaluates to
+   exactly the dropped literal, no side effect,
+   no throw; identical-sequence drops substitute
+   one pure param read for another holding the
+   same value.  Per-slot raw-profit gate
+   (wrapper arg bytes + param bytes vs body
+   expression growth).  Please BEAR review the
+   integer-exactness/context argument. *)
+let thunk_affine =
+  match Sys.getenv_opt "SA_JS_THUNK_AFFINE" with
+  | Some "1" -> true
+  | _ -> false
+
 let thunk_body body =
   if not thunk then body
   else begin
@@ -33017,17 +33045,139 @@ let thunk_body body =
               match !free_names with
               | [] -> ()
               | name :: rest ->
-                  let pnames =
-                    List.init nv (fun vi ->
-                        "\194\181" ^ string_of_int vi)
+                  let pname vi =
+                    "\194\181" ^ string_of_int vi
                   in
+                  (* affine / identical slot drops *)
+                  let varr = Array.of_list varying in
+                  let vals_of vi =
+                    List.map
+                      (fun (_, toks) ->
+                        let t, _, _ = toks.(varr.(vi)) in
+                        t)
+                      g
+                  in
+                  let parse_int t =
+                    let m = String.length t in
+                    if
+                      m = 0 || m > 9
+                      || not
+                           (let rec go i =
+                              i >= m
+                              || (is_digit t.[i]
+                                  && go (i + 1))
+                            in
+                            go 0)
+                    then None
+                    else Some (int_of_string t)
+                  in
+                  let drop_expr = Array.make nv None in
+                  if thunk_affine then
+                    for vi = 0 to nv - 1 do
+                      let vals_i = vals_of vi in
+                      let k = varr.(vi) in
+                      let arg_ctx =
+                        k > 0 && k + 1 < ntok
+                        && (let p, _, _ = toks0.(k - 1) in
+                            p = "(" || p = ",")
+                        && (let nx, _, _ = toks0.(k + 1) in
+                            nx = "," || nx = ")")
+                      in
+                      let best = ref None in
+                      for vj = 0 to vi - 1 do
+                        if drop_expr.(vj) = None then begin
+                          let vals_j = vals_of vj in
+                          let expr =
+                            if vals_i = vals_j then
+                              Some (pname vj)
+                            else if arg_ctx then
+                              match
+                                ( List.map parse_int vals_i,
+                                  List.map parse_int vals_j )
+                              with
+                              | ii, jj
+                                when List.for_all
+                                       (fun x -> x <> None)
+                                       ii
+                                     && List.for_all
+                                          (fun x ->
+                                            x <> None)
+                                          jj ->
+                                  let diffs =
+                                    List.map2
+                                      (fun a b ->
+                                        match (a, b) with
+                                        | Some a, Some b ->
+                                            a - b
+                                        | _ -> 0)
+                                      ii jj
+                                  in
+                                  (match diffs with
+                                   | d :: _
+                                     when d <> 0
+                                          && List.for_all
+                                               (fun x ->
+                                                 x = d)
+                                               diffs ->
+                                       Some
+                                         (pname vj
+                                          ^ (if d > 0 then
+                                               "+"
+                                               ^ string_of_int
+                                                   d
+                                             else
+                                               "-"
+                                               ^ string_of_int
+                                                   (-d)))
+                                   | _ -> None)
+                              | _ -> None
+                            else None
+                          in
+                          match expr with
+                          | None -> ()
+                          | Some e ->
+                              let saving =
+                                List.fold_left
+                                  (fun acc t ->
+                                    acc + String.length t
+                                    + 1)
+                                  0 vals_i
+                                + String.length (pname vi)
+                                + 1
+                                - (String.length e
+                                   - String.length
+                                       (pname vi))
+                              in
+                              if saving > 0 then
+                                match !best with
+                                | Some (s0, _)
+                                  when s0 >= saving ->
+                                    ()
+                                | _ ->
+                                    best :=
+                                      Some (saving, e)
+                        end
+                      done;
+                      match !best with
+                      | Some (_, e) ->
+                          drop_expr.(vi) <- Some e
+                      | None -> ()
+                    done;
+                  let keep_vis =
+                    List.filter
+                      (fun vi -> drop_expr.(vi) = None)
+                      (List.init nv (fun x -> x))
+                  in
+                  let pnames = List.map pname keep_vis in
                   let wrapper_of toks =
                     let vals =
                       List.map
-                        (fun k ->
-                          let t, _, _ = toks.(k) in
+                        (fun vi ->
+                          let t, _, _ =
+                            toks.(varr.(vi))
+                          in
                           t)
-                        varying
+                        keep_vis
                     in
                     if arrow then
                       "(" ^ params ^ ")=>" ^ name ^ "("
@@ -33102,7 +33252,9 @@ let thunk_body body =
                         Buffer.add_substring templates u0
                           !last (a - !last);
                         Buffer.add_string templates
-                          (List.nth pnames vi);
+                          (match drop_expr.(vi) with
+                           | Some e -> e
+                           | None -> pname vi);
                         last := b)
                       varying;
                     Buffer.add_substring templates u0 !last
