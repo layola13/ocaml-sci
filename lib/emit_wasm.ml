@@ -6707,7 +6707,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
-        "fsReplace"; "fsHash";
+        "fsReplace"; "fsHash"; "fsDuplicates";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6793,6 +6793,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsPatch" line
                 || starts "    fsReplace" line
                 || starts "    fsHash" line
+                || starts "    fsDuplicates" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -10757,6 +10758,93 @@ function saDefaultHost(ctx) {
     return { algorithm, files,
       filesHashed: files.length,
       skippedLinks, skippedLarge };
+  };
+  // fsDuplicates(path, {minSize, followSymlinks,
+  // maxFiles, maxFileBytes, maxGroups}): duplicate
+  // cleanup face (cluster 70) over fsHash tree
+  // digests.  Groups by size+digest; copies counts
+  // distinct inodes so hardlink paths waste 0.
+  ctx.fsDuplicates = (path = "", options = {}) => {
+    const derr = (msg) => fsDirErr("EINVAL", 1,
+      "fsDuplicates " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw derr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    if (typeof path !== "string")
+      throw derr("path must be a string, got "
+        + typeof path);
+    const minSize = capN("minSize",
+      options.minSize, 1);
+    const maxGroups = capN("maxGroups",
+      options.maxGroups, 1000);
+    let norm = fsNormArg("fsDuplicates", path, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsDuplicates symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsDuplicates no such path: " + norm);
+      if (!r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsDuplicates not a directory: " + norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsDuplicates not a directory: " + norm);
+    const tree = ctx.fsHash(norm, {
+      followSymlinks: options.followSymlinks,
+      maxFiles: options.maxFiles,
+      maxFileBytes: options.maxFileBytes });
+    const inodeOf = new Map(vfsList()
+      .map((e) => [e.path, e.inode ?? null]));
+    const byKey = new Map();
+    for (const f of tree.files) {
+      if (f.size < minSize) continue;
+      const key = f.size + ":" + f.digest;
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(f);
+    }
+    const groups = [];
+    for (const fs of byKey.values()) {
+      if (fs.length < 2) continue;
+      const paths = fs.map((f) => f.path).sort();
+      const inodes = new Set(paths.map((p) =>
+        inodeOf.get(p) ?? ("path:" + p)));
+      const copies = inodes.size;
+      groups.push({ digest: fs[0].digest,
+        size: fs[0].size, paths,
+        count: paths.length, copies,
+        wastedBytes: fs[0].size * (copies - 1),
+        hardlinkOnly: copies === 1 });
+    }
+    groups.sort((a, b) =>
+      b.wastedBytes - a.wastedBytes
+      || b.size - a.size
+      || (a.digest < b.digest ? -1 : 1));
+    if (groups.length > maxGroups)
+      throw derr(groups.length
+        + " duplicate groups over maxGroups "
+        + maxGroups + "; raise the cap or narrow"
+        + " the path");
+    return { groups,
+      groupCount: groups.length,
+      duplicateFiles: groups.reduce(
+        (n, g) => n + g.count, 0),
+      totalWastedBytes: groups.reduce(
+        (n, g) => n + g.wastedBytes, 0),
+      filesScanned: tree.filesHashed,
+      skippedLinks: tree.skippedLinks,
+      skippedLarge: tree.skippedLarge };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -16476,6 +16564,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsPatch(target, patch, options) { if (!ctx.fsPatch) throw new Error("sa-wasm: fsPatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsPatch(target, patch, options); },
     fsReplace(pattern, replacement, options) { if (!ctx.fsReplace) throw new Error("sa-wasm: fsReplace needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReplace(pattern, replacement, options); },
     fsHash(target, options) { if (!ctx.fsHash) throw new Error("sa-wasm: fsHash needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsHash(target, options); },
+    fsDuplicates(path, options) { if (!ctx.fsDuplicates) throw new Error("sa-wasm: fsDuplicates needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDuplicates(path, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

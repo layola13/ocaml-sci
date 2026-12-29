@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 140000
+     && String.length e2e_glue < 145000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -7914,6 +7914,66 @@ L_ENTRY:
      ^ "{encoding:'rot13'}))+','"
      ^ "+err(()=>api.fsHash(5)))")
     "1,1,0,EINVAL,EINVAL,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL,EINVAL";
+  (* Cluster 70: fsDuplicates cleanup face. *)
+  check_glue "dup70 groups wasted order"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dup70a',"
+     ^ "webFsFiles:{'a.txt':'abc','sub/b.txt':'abc',"
+     ^ "'c.txt':'abc','x.bin':'12345','y.bin':'12345',"
+     ^ "'solo.txt':'unique','e1':'','e2':''}});"
+     ^ "const d=api.fsDuplicates();"
+     ^ "const d0=api.fsDuplicates('',{minSize:0});"
+     ^ "console.log(d.groupCount+','+d.duplicateFiles"
+     ^ "+','+d.totalWastedBytes+','+d.filesScanned+','"
+     ^ "+d.groups.map(g=>g.size+':'+g.count+':'"
+     ^ "+g.wastedBytes+':'+g.paths.join('|')).join(';')"
+     ^ "+','+d0.groupCount)")
+    ("2,5,11,8,3:3:6:a.txt|c.txt|sub/b.txt;5:2:5:x.bin|y.bin,3");
+  check_glue "dup70 hardlink link follow"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dup70b',"
+     ^ "webFsFiles:{'proj/a.txt':'abc',"
+     ^ "'proj/b.txt':'abc'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "const d=api.fsDuplicates('proj');"
+     ^ "const f=api.fsDuplicates('proj',"
+     ^ "{followSymlinks:true});"
+     ^ "const g=d.groups[0];"
+     ^ "console.log(d.groupCount+','+g.count+','"
+     ^ "+g.copies+','+g.wastedBytes+','+g.hardlinkOnly"
+     ^ "+','+d.skippedLinks+','+f.groups[0].count+','"
+     ^ "+f.skippedLinks+','+g.digest.slice(0,12))")
+    "1,3,2,3,false,1,4,0,ba7816bf8f01";
+  check_glue "dup70 caps errors readonly"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dup70c',"
+     ^ "webFsFiles:{'a.txt':'abc','b.txt':'abc',"
+     ^ "'big.bin':'123456','big2.bin':'123456'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const d=api.fsDuplicates('',{maxFileBytes:3});"
+     ^ "console.log(d.groupCount+','+d.skippedLarge+','"
+     ^ "+d.skippedLinks+','+ev.length+','"
+     ^ "+err(()=>api.fsDuplicates('',{maxGroups:1}))"
+     ^ "+','+err(()=>api.fsDuplicates('a.txt'))+','"
+     ^ "+err(()=>api.fsDuplicates('nope'))+','"
+     ^ "+err(()=>api.fsDuplicates('dangle'))+','"
+     ^ "+err(()=>api.fsDuplicates('loop'))+','"
+     ^ "+err(()=>api.fsDuplicates('',{minSize:-1}))"
+     ^ "+','+err(()=>api.fsDuplicates(5)))")
+    "1,2,2,0,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";

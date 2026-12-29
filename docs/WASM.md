@@ -1225,6 +1225,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   只读：不发 watch、不动 mtime/mode/owner。
   授权/OPFS 走 overlay。glue 上限
   e2e<140000（137064）、fs-only<130000。
+- **JS 重复文件计量面（cluster 70，本地分支待集成）**：
+  `api.fsDuplicates(path?,{minSize?,followSymlinks?,
+  maxFiles?,maxFileBytes?,maxGroups?})`（在 fsHash
+  树 digest 上按 size+SHA-256 分组，组内 paths
+  排序；`copies` 按 distinct inode 计，硬链接多
+  路径只算一副本，`wastedBytes=size*(copies-1)`
+  诚实计量，纯硬链接组 wasted 0 且
+  `hardlinkOnly:true`。`minSize` 缺省 1 排除空
+  文件，`minSize:0` 纳入。组按 wastedBytes 降序、
+  size 降序、digest 升序；超 maxGroups（缺省
+  1000）响亮拒 EINVAL:1 无部分结果。回
+  `{groups:[{digest,size,paths,count,copies,
+  wastedBytes,hardlinkOnly}],groupCount,
+  duplicateFiles,totalWastedBytes,filesScanned,
+  skippedLinks,skippedLarge}`。path 缺省全根，
+  文件 ENOTDIR:6、缺失 ENOENT:3、显式 symlink
+  跟随（悬空 ENOENT:3、成环 ELOOP:40），树扫
+  symlink 缺省跳过计 skippedLinks。只读，
+  授权/OPFS 走 overlay。glue 上限
+  e2e<145000（140087）、fs-only<130000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
