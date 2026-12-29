@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 495000
+     && String.length e2e_glue < 505000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10119,6 +10119,43 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadRobots('nocolon.txt'))+','+err(()=>api.fsReadRobots('rulefirst.txt'))+','+err(()=>api.fsReadRobots('badagent.txt'))+','+err(()=>api.fsReadRobots('relpath.txt'))+','+err(()=>api.fsReadRobots('dupdelay.txt'))+','+err(()=>api.fsReadRobots('badsitemap.txt'))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgents:['*'],rules:[{type:'block',path:'/'}]}]))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgents:[]}]))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgent:'A',userAgents:['B']}]))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgents:['*'],crawlDelay:-1}]))+','+err(()=>api.fsWriteRobots('ok.txt',{sitemaps:['/rel']}))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgents:['*'],extensions:[{name:'Allow',value:'/x'}]}]))+','+err(()=>api.fsWriteRobots('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadRobots('ok.txt',{maxGroups:1}))+','+err(()=>api.fsReadRobots('ok.txt',{maxRules:1}))+','+err(()=>api.fsReadRobots('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadRobots('bin.dat'))+','+api.fsReadRobots('ok.txt').groupCount+','+err(()=>api.fsReadRobots('nope'))+','+err(()=>api.fsReadRobots('dangle'))+','+err(()=>api.fsReadRobots('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,ENOENT,ENOENT,ELOOP";
+  (* Cluster 106: fsReadGitignore/fsWriteGitignore face. *)
+  check_glue "gitignore106 read patterns write"
+    lk55_src
+    (shim_js
+     ^ "const GI='# comment\\n*.log\\n!important.log\\nbuild/\\n/root.txt\\ndoc/frotz\\n\\n**/temp\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'gi106a',webFsFiles:{'.gitignore':GI}});"
+     ^ "const r=api.fsReadGitignore('.gitignore');"
+     ^ "const w=api.fsWriteGitignore('out.txt',r);"
+     ^ "const back=api.fsReadGitignore('out.txt');"
+     ^ "const strip=(ps)=>ps.map((p)=>[p.pattern,p.negated,p.dirOnly,p.anchored].join(':')).join('|');"
+     ^ "const w2=api.fsWriteGitignore('arr.txt',['*.tmp',{pattern:'dist',dirOnly:true},{pattern:'keep.log',negated:true}],{lineEnding:'CRLF'});"
+     ^ "console.log([r.patternCount,r.negatedCount,r.dirOnlyCount,r.anchoredCount,r.commentCount,r.blankCount,r.patterns[1].pattern,r.patterns[2].dirOnly,r.patterns[4].anchored,r.patterns[0].line,w.created,strip(back.patterns)===strip(r.patterns),JSON.stringify(w2.text)].join('|'))")
+    "6|1|1|3|1|1|important.log|true|true|2|true|true|\"*.tmp\\r\\ndist/\\r\\n!keep.log\\r\\n\"";
+  check_glue "gitignore106 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'gi106b',webFsFiles:{'s/.gitignore':'*.log\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('.gitignore','s/link.txt');"
+     ^ "api.fsLink('s/.gitignore','s/hard.txt');"
+     ^ "api.fsChmod('s/.gitignore',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteGitignore('s/link.txt',['*.tmp']);"
+     ^ "const w2=api.fsWriteGitignore('new/deep/.gitignore',['build/'],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadGitignore('s/.gitignore').patterns[0].pattern+','+api.fsReadGitignore('s/hard.txt').patterns[0].pattern+','+api.fsStat('s/.gitignore').mode.toString(8)+','+w2.created+','+api.fsReadGitignore('new/deep/.gitignore').patterns[0].pattern+','+seen.join('|'))")
+    "false,*.tmp,*.tmp,640,true,build,modify:s/.gitignore|modify:s/hard.txt|create:new|create:new/deep|create:new/deep/.gitignore";
+  check_glue "gitignore106 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'gi106c',webFsFiles:{'ok.txt':'*.log\\nbuild/\\n','bang.txt':'!\\n','slash.txt':'/\\n','trailbs.txt':'abc\\\\\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadGitignore('bang.txt'))+','+err(()=>api.fsReadGitignore('slash.txt'))+','+err(()=>api.fsReadGitignore('trailbs.txt'))+','+err(()=>api.fsWriteGitignore('ok.txt',['# comment']))+','+err(()=>api.fsWriteGitignore('ok.txt',['']))+','+err(()=>api.fsWriteGitignore('ok.txt',[{pattern:'x/'}]))+','+err(()=>api.fsWriteGitignore('ok.txt',[{pattern:'/x',anchored:false}]))+','+err(()=>api.fsWriteGitignore('ok.txt',[{pattern:'x',bogus:1}]))+','+err(()=>api.fsWriteGitignore('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadGitignore('ok.txt',{maxPatterns:1}))+','+err(()=>api.fsReadGitignore('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadGitignore('bin.dat'))+','+api.fsReadGitignore('ok.txt').patternCount+','+err(()=>api.fsReadGitignore('nope'))+','+err(()=>api.fsReadGitignore('dangle'))+','+err(()=>api.fsReadGitignore('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10178,7 +10215,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 485000)
+     && String.length g_fs < 500000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
