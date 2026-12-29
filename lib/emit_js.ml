@@ -62750,8 +62750,11 @@ let strip0_body orig =
   end
 
 (* Dispatch dead-segment deletion (js148 audit,
-   opt-in checkpoint; SA_JS_DEADSEG=1 enables,
-   default off): assembled-output pass, outermost
+   default on since 2026-12-30 per muse DM98039
+   three-negative rule after harness 24/24
+   deadseg; SA_JS_DEADSEG=0 disables, restoring
+   the js147 default verbatim):
+   assembled-output pass, outermost
    (after strip0).  In a dispatch unit
    [{let ...,_=ENTRY;for(;;)try{switch(_){...}
    }catch(e){_=$A(e)}}] a [case+N:] segment is
@@ -62795,8 +62798,8 @@ let strip0_body orig =
    reachability/fallthrough argument. *)
 let deadseg =
   match Sys.getenv_opt "SA_JS_DEADSEG" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let deadseg_body orig =
   if not deadseg then orig
