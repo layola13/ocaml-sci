@@ -63426,6 +63426,401 @@ let deadseg_body orig =
     end
   end
 
+
+(* RetR merge + semi-brace final (js149 audit,
+   opt-in checkpoint, default off;
+   SA_JS_RETR=1 enables): assembled-output pass,
+   outermost (after deadseg).  Two stacked cuts.
+   (1) [$R(a,b,d);$(c);return a;] (188 sites on
+   connect, a/b/d plain identifiers, [c] the exn
+   context local) becomes [return _R(a,b,d,c);]
+   with one inserted helper
+   [const _R=(a,b,d,c)=>($R(a,b,d),$(c),a);]
+   right after the exact [$R] definition.
+   (2) A [;] immediately before [}] is deleted
+   when the statement it terminates is
+   [return <word>;] (565 sites) or a call
+   statement [..);] whose callee head is not a
+   control keyword (17 sites); 582 total.
+   Text sim on the js148 connect for the combo:
+   raw -1,610 / gzip9 -179 / brotli11 -195
+   three-negative.  Each part alone: semi-brace
+   -582/-67/-165 three-negative, retR merge
+   -1,028/-114/+142 brotli-positive, so the
+   stacking is empirical and disclosed for BEAR
+   review (helper placement after the [$R]
+   definition measured best of three anchors).
+   Semantics (1): the helper evaluates [$R] then
+   the exn check [$(c)] then reads [a], exactly
+   the original order; [a]/[b]/[d]/[c] are plain
+   identifier reads, none of which [$R] or [$(c)]
+   can mutate (they write linear memory / throw
+   the exn sentinel), so reading [c] as an
+   argument before [$R] runs is unobservable,
+   and a sentinel throw from [$(c)] propagates
+   identically (the [return] never executes).
+   TDZ: [_R] is a top-level [const] initialized
+   at the [$R] definition point in the runtime
+   region; every rewritten site sits at brace
+   depth >= 1 inside a function body, and no
+   user function is called during module
+   top-level execution before that point (the
+   same argument vtload relies on).  Semantics
+   (2): ASI terminates the statement at [}]
+   identically; the restricted forms exclude
+   bare control heads ([if(x);}] would break),
+   which the callee-head keyword check and the
+   [return <word>] shape guarantee.  Guards:
+   dynamic surface abort, template literal
+   abort, strings/comments/regex masked
+   verbatim, [$R] and [$] definitions exact and
+   unique, [_R] token absent from masked text,
+   at least 30 retR sites.  Please BEAR review
+   the TDZ and bare-head arguments. *)
+let retr =
+  match Sys.getenv_opt "SA_JS_RETR" with
+  | Some "1" -> true
+  | _ -> false
+
+let retr_body orig =
+  if not retr then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    let count_occ str sub =
+      let ls = String.length sub in
+      let cnt = ref 0 in
+      let i = ref 0 in
+      while !i + ls <= String.length str do
+        if starts_with_at str !i sub then begin
+          incr cnt;
+          i := !i + ls
+        end
+        else incr i
+      done;
+      !cnt
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis["
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let r_def =
+          "function $R(p,a,b){p=$B(p)?$N(p):p;\
+           __.setBigInt64(p,$I(a),!0);\
+           __.setBigInt64(p+8,$I(b),!0)}"
+        in
+        let exn_def = "function $(x){if($p(x))throw $X}" in
+        (* [_R] token must be absent from masked text. *)
+        let token_bad = ref false in
+        let j = ref 0 in
+        while !j < n do
+          if is_ident m.[!j] && not (is_digit m.[!j]) then begin
+            let start = !j in
+            while !j < n && is_ident m.[!j] do incr j done;
+            if String.sub m start (!j - start) = "_R" then
+              token_bad := true
+          end
+          else incr j
+        done;
+        if
+          !token_bad
+          || count_occ m r_def <> 1
+          || count_occ m exn_def <> 1
+        then orig
+        else begin
+          let depth_at = Array.make (n + 1) 0 in
+          let d = ref 0 in
+          for k = 0 to n - 1 do
+            depth_at.(k) <- !d;
+            (match m.[k] with
+             | '{' -> incr d
+             | '}' -> decr d
+             | _ -> ())
+          done;
+          depth_at.(n) <- !d;
+          let parse_ident p =
+            if p < n && is_ident m.[p] && not (is_digit m.[p])
+            then begin
+              let q = ref p in
+              while !q < n && is_ident m.[!q] do incr q done;
+              Some (String.sub m p (!q - p), !q)
+            end
+            else None
+          in
+          let edits = ref [] in
+          let ret_sites = ref 0 in
+          let semi_sites = ref 0 in
+          (* (1) retR sites. *)
+          let j = ref 0 in
+          while !j + 3 <= n do
+            let matched = ref false in
+            if
+              starts_with_at m !j "$R("
+              && (!j = 0
+                  || (not (is_ident m.[!j - 1])
+                      && m.[!j - 1] <> '.'))
+              && depth_at.(!j) >= 1
+            then begin
+              match parse_ident (!j + 3) with
+              | Some (a, p1) when p1 < n && m.[p1] = ',' ->
+                  (match parse_ident (p1 + 1) with
+                   | Some (b, p2)
+                     when p2 < n && m.[p2] = ',' ->
+                       (match parse_ident (p2 + 1) with
+                        | Some (dd, p3)
+                          when starts_with_at m p3
+                                 ");$(c);return " ->
+                            let p4 = p3 + 14 in
+                            (match parse_ident p4 with
+                             | Some (a2, p5)
+                               when a2 = a && p5 < n
+                                    && m.[p5] = ';' ->
+                                 let drop_semi =
+                                   p5 + 1 < n
+                                   && m.[p5 + 1] = '}'
+                                 in
+                                 edits :=
+                                   ( !j,
+                                     p5 + 1 - !j,
+                                     "return _R(" ^ a ^ ","
+                                     ^ b ^ "," ^ dd ^ ",c)"
+                                     ^ if drop_semi then ""
+                                       else ";" )
+                                   :: !edits;
+                                 incr ret_sites;
+                                 matched := true;
+                                 j := p5 + 1
+                             | _ -> ())
+                        | _ -> ())
+                   | _ -> ())
+              | _ -> ()
+            end;
+            if not !matched then incr j
+          done;
+          (* (2) semi-brace sites. *)
+          let j = ref 0 in
+          while !j + 1 < n do
+            if m.[!j] = ';' && m.[!j + 1] = '}' then begin
+              let ok = ref false in
+              if !j > 0 && m.[!j - 1] = ')' then begin
+                (* Matching '(' backward; callee head
+                   must not be a control keyword. *)
+                let depth = ref 0 in
+                let p = ref (!j - 1) in
+                let found = ref (-1) in
+                while !p >= 0 && !found < 0 do
+                  (match m.[!p] with
+                   | ')' -> incr depth
+                   | '(' ->
+                       decr depth;
+                       if !depth = 0 then found := !p
+                   | _ -> ());
+                  decr p
+                done;
+                if !found > 0 && is_ident m.[!found - 1] then begin
+                  let q = ref (!found - 1) in
+                  while !q >= 0 && is_ident m.[!q] do
+                    decr q
+                  done;
+                  let head =
+                    String.sub m (!q + 1)
+                      (!found - !q - 1)
+                  in
+                  if
+                    not
+                      (List.mem head
+                         [ "if"; "while"; "for"; "with";
+                           "switch"; "catch" ])
+                  then ok := true
+                end
+                else if !found >= 0 then ok := true
+              end
+              else if !j > 0 && is_ident m.[!j - 1] then begin
+                let q = ref (!j - 1) in
+                while !q >= 0 && is_ident m.[!q] do decr q done;
+                (* [!q] is the char before the word;
+                   require [return ] before it. *)
+                if
+                  !q >= 7
+                  && String.sub m (!q - 6) 7 = "return "
+                  && not (is_ident m.[!q - 7])
+                then ok := true
+              end;
+              if !ok then begin
+                edits := (!j, 1, "") :: !edits;
+                incr semi_sites
+              end
+            end;
+            incr j
+          done;
+          if !ret_sites < 30 then orig
+          else begin
+            let r_pos =
+              let p = ref 0 in
+              while
+                !p + String.length r_def <= n
+                && not (starts_with_at m !p r_def)
+              do
+                incr p
+              done;
+              !p
+            in
+            let insert_at = r_pos + String.length r_def in
+            let all =
+              List.sort
+                (fun (a, _, _) (b, _, _) -> compare a b)
+                (( insert_at,
+                   0,
+                   "const _R=(a,b,d,c)=>($R(a,b,d),\
+                    $(c),a);" )
+                 :: !edits)
+            in
+            let out = Buffer.create n in
+            let last = ref 0 in
+            List.iter
+              (fun (pos, len, repl) ->
+                if pos >= !last then begin
+                  Buffer.add_substring out s !last
+                    (pos - !last);
+                  Buffer.add_string out repl;
+                  last := pos + len
+                end)
+              all;
+            Buffer.add_substring out s !last (n - !last);
+            Buffer.contents out
+          end
+        end
+      end
+    end
+  end
+
 (* Dispatch strip round 1 (js142 audit, default
    on; SA_JS_DISPATCH_STRIP1=0 disables):
    a third strip pass at [min_labels = 1] over
@@ -63850,7 +64245,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  deadseg_body
+  retr_body
+    (deadseg_body
     (strip0_body
     (fixed_load_ext_body
     (strip1_body
@@ -63866,4 +64262,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body)))))))))))))
+    ^ join_body body))))))))))))))
