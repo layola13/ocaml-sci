@@ -1612,6 +1612,47 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
   走 overlay。glue 上限 e2e<220000（219260）、
   fs-only<210000（209083）。）
+- **JS TOML 配置面（cluster 84，本地分支待集成）**：
+  `api.fsReadToml(path,{maxBytes?,maxKeys?,
+  maxDepth?})` 回 `{path,size,value,keyCount}`：
+  BOM 剥除，CRLF/LF/CR，字符串外 `#` 注释；
+  `[table]`/`[[array-table]]` 头、点分 key（裸/
+  双引号/单引号段）、`key = value`。值：基本
+  字符串（转义含 `\uXXXX`/`\UXXXXXXXX`）、
+  字面字符串、多行基本/字面字符串（首换行
+  剥除，基本串行尾反斜杠续行）、整数（十/
+  十六/八/二进制、下划线、符号）、浮点（指数、
+  `inf`、`nan`）、布尔、数组（嵌套、内含注释/
+  换行、尾逗号）、内联表（内含点分 key）、
+  日期时间（offset/local date-time、local
+  date、local time）按源字符串读回——明示：
+  本面无 JS Date，写回时引作字符串。重复
+  key、表重定义、标量/表冲突、坏值、未闭合
+  字符串/数组/内联表 EINVAL:1 带行号
+  （`e.line`），无部分结果；NUL EINVAL:1。
+  `api.fsWriteToml(path,value,{newline?,
+  createParents?,mode?,uid?,gid?,lastModified?,
+  maxBytes?,maxKeys?,maxDepth?})` 回
+  `{path,size,written,created,keyCount,text}`：
+  value 须为 plain object；嵌套 plain object
+  成 `[table]` 节（空对象为空表头），当前表
+  标量/数组先于子表写。数组写 TOML 数组
+  （内含对象作内联表，故 `[[x]]` 读回写成
+  `x = [{...}]`，语义等价）。字符串 JSON
+  转义基本串；整数十进制；浮点保留小数/
+  指数形态，`inf`/`nan` 照拼。key 合
+  `[A-Za-z0-9_-]+` 裸写否则引号。null/
+  undefined/函数/symbol/bigint/Date/非 plain/
+  循环 EINVAL:1，先完整校验序列化后写，
+  目标不变。maxBytes 缺省 1048576、maxKeys
+  缺省 10000、maxDepth 缺省 100，超限
+  EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink
+  跟随，目录 EISDIR:6、缺失/悬空 ENOENT:3、
+  成环 ELOOP:40。授权/OPFS 走 overlay。glue
+  上限 e2e<240000（235917）、fs-only<230000
+  （225740）。）
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

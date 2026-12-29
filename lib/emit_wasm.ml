@@ -6718,6 +6718,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadEnv"; "fsWriteEnv";
         "fsReadNdjson"; "fsWriteNdjson";
         "fsAppendNdjson";
+        "fsReadToml"; "fsWriteToml";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6827,6 +6828,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsReadNdjson" line
                 || starts "    fsWriteNdjson" line
                 || starts "    fsAppendNdjson" line
+                || starts "    fsReadToml" line
+                || starts "    fsWriteToml" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -13065,6 +13068,524 @@ function saDefaultHost(ctx) {
       options, true);
     return { ...r, recordCount: out.length, text };
   };
+  // fsReadToml/fsWriteToml (cluster 84): TOML config
+  // face pairing fsReadIni/fsReadEnv/fsReadJson.
+  // Recursive-descent parse; serialize fully before
+  // any write, so a bad value never clobbers target.
+  // Datetimes read as source strings (disclosed).
+  const fsTomlCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000),
+      cap("maxDepth", 100)];
+  };
+  const fsTomlParse = (face, text, maxKeys,
+      maxDepth) => {
+    let pos = 0;
+    let keyCount = 0;
+    const root = {};
+    const definedTables = new Set();
+    const dottedTables = new Set();
+    let current = root;
+    let currentPath = [];
+    const lineOf = (p) =>
+      text.slice(0, p).split("\n").length;
+    const bad = (msg, p) => {
+      const ln = lineOf(p ?? pos);
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + ln + ": " + msg);
+      err.line = ln;
+      return err;
+    };
+    const peek = () => text[pos] ?? "";
+    const skipWs = () => {
+      while (peek() === " " || peek() === "\t")
+        pos++;
+    };
+    const skipWsCommentsNewlines = () => {
+      for (;;) {
+        const c = peek();
+        if (c === " " || c === "\t" || c === "\n"
+            || c === "\r") { pos++; continue; }
+        if (c === "#") {
+          while (peek() && peek() !== "\n") pos++;
+          continue;
+        }
+        return;
+      }
+    };
+    const expectEol = () => {
+      skipWs();
+      if (peek() === "#")
+        while (peek() && peek() !== "\n") pos++;
+      if (pos < text.length && peek() !== "\n"
+          && peek() !== "\r")
+        throw bad("expected end of line, got "
+          + JSON.stringify(peek()));
+      while (peek() === "\n" || peek() === "\r")
+        pos++;
+    };
+    const parseBasicString = (multi) => {
+      const start = pos;
+      pos += multi ? 3 : 1;
+      if (multi && peek() === "\r"
+          && text[pos + 1] === "\n") pos += 2;
+      else if (multi && peek() === "\n") pos++;
+      let out = "";
+      for (;;) {
+        if (pos >= text.length)
+          throw bad("unterminated string", start);
+        if (multi && text.startsWith('"""', pos)) {
+          pos += 3;
+          // up to two extra quotes belong to value
+          let extra = 0;
+          while (peek() === '"' && extra < 2) {
+            out += '"'; pos++; extra++;
+          }
+          return out;
+        }
+        const c = text[pos++];
+        if (!multi && c === '"') return out;
+        if (!multi && (c === "\n" || c === "\r"))
+          throw bad("newline in string", start);
+        if (c === "\\") {
+          if (multi) {
+            const save = pos;
+            skipWs();
+            if (peek() === "\n" || peek() === "\r") {
+              skipWsCommentsNewlines();
+              continue;
+            }
+            pos = save;
+          }
+          const e = text[pos++];
+          const esc = { b: "\b", t: "\t", n: "\n",
+            f: "\f", r: "\r", '"': '"', "\\": "\\",
+            e: "\x1b" };
+          if (e in esc) { out += esc[e]; continue; }
+          if (e === "u" || e === "U") {
+            const n = e === "u" ? 4 : 8;
+            const hex = text.slice(pos, pos + n);
+            if (!new RegExp("^[0-9A-Fa-f]{"
+                + n + "}$").test(hex))
+              throw bad("bad unicode escape", start);
+            const cp = parseInt(hex, 16);
+            if (cp > 0x10ffff
+                || (cp >= 0xd800 && cp <= 0xdfff))
+              throw bad("bad unicode code point",
+                start);
+            out += String.fromCodePoint(cp);
+            pos += n;
+            continue;
+          }
+          throw bad("bad escape \\" + e, start);
+        }
+        out += c;
+      }
+    };
+    const parseLiteralString = (multi) => {
+      const start = pos;
+      pos += multi ? 3 : 1;
+      if (multi && peek() === "\r"
+          && text[pos + 1] === "\n") pos += 2;
+      else if (multi && peek() === "\n") pos++;
+      let out = "";
+      for (;;) {
+        if (pos >= text.length)
+          throw bad("unterminated string", start);
+        if (multi && text.startsWith("'''", pos)) {
+          pos += 3;
+          let extra = 0;
+          while (peek() === "'" && extra < 2) {
+            out += "'"; pos++; extra++;
+          }
+          return out;
+        }
+        const c = text[pos++];
+        if (!multi && c === "'") return out;
+        if (!multi && (c === "\n" || c === "\r"))
+          throw bad("newline in string", start);
+        out += c;
+      }
+    };
+    const parseKeySegment = () => {
+      skipWs();
+      if (peek() === '"')
+        return parseBasicString(false);
+      if (peek() === "'")
+        return parseLiteralString(false);
+      const m = /^[A-Za-z0-9_-]+/.exec(
+        text.slice(pos));
+      if (!m) throw bad("expected a key");
+      pos += m[0].length;
+      return m[0];
+    };
+    const parseDottedKey = () => {
+      const segs = [parseKeySegment()];
+      for (;;) {
+        skipWs();
+        if (peek() !== ".") return segs;
+        pos++;
+        segs.push(parseKeySegment());
+      }
+    };
+    const isPlainObj = (v) => v !== null
+      && typeof v === "object" && !Array.isArray(v);
+    const assign = (table, segs, value, p,
+        pathPrefix) => {
+      let node = table;
+      for (let i = 0; i < segs.length - 1; i++) {
+        const k = segs[i];
+        if (!(k in node)) {
+          node[k] = {};
+          dottedTables.add(
+            [...pathPrefix, ...segs.slice(0, i + 1)]
+              .join("\0"));
+        } else if (Array.isArray(node[k])) {
+          const last = node[k][node[k].length - 1];
+          if (!isPlainObj(last))
+            throw bad("key " + k
+              + " conflicts with array value", p);
+          node = last;
+          continue;
+        } else if (!isPlainObj(node[k])) {
+          throw bad("key " + k
+            + " conflicts with scalar value", p);
+        }
+        node = node[k];
+      }
+      const last = segs[segs.length - 1];
+      if (last in node)
+        throw bad("duplicate key " + last, p);
+      node[last] = value;
+      keyCount++;
+      if (keyCount > maxKeys)
+        throw bad("over maxKeys " + maxKeys
+          + "; raise the cap", p);
+    };
+    const parseValue = (depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      skipWs();
+      const start = pos;
+      const c = peek();
+      if (c === '"')
+        return parseBasicString(
+          text.startsWith('"""', pos));
+      if (c === "'")
+        return parseLiteralString(
+          text.startsWith("'''", pos));
+      if (c === "[") {
+        pos++;
+        const arr = [];
+        for (;;) {
+          skipWsCommentsNewlines();
+          if (peek() === "]") { pos++; return arr; }
+          if (pos >= text.length)
+            throw bad("unterminated array", start);
+          arr.push(parseValue(depth + 1));
+          skipWsCommentsNewlines();
+          if (peek() === ",") { pos++; continue; }
+          if (peek() === "]") { pos++; return arr; }
+          throw bad("expected , or ] in array");
+        }
+      }
+      if (c === "{") {
+        pos++;
+        const obj = {};
+        skipWs();
+        if (peek() === "}") { pos++; return obj; }
+        for (;;) {
+          const segs = parseDottedKey();
+          skipWs();
+          if (peek() !== "=")
+            throw bad("expected = in inline table");
+          pos++;
+          const v = parseValue(depth + 1);
+          assign(obj, segs, v, start, []);
+          skipWs();
+          if (peek() === ",") {
+            pos++;
+            skipWs();
+            if (peek() === "}")
+              throw bad("trailing comma in"
+                + " inline table");
+            continue;
+          }
+          if (peek() === "}") { pos++; return obj; }
+          throw bad("expected , or } in"
+            + " inline table");
+        }
+      }
+      // bare token: bool / number / datetime
+      let end = pos;
+      while (end < text.length
+          && !" \t\r\n,]}#".includes(text[end]))
+        end++;
+      // datetime may contain a space before time
+      let tok = text.slice(pos, end);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(tok)
+          && text[end] === " "
+          && /^\d{2}:\d{2}/.test(
+            text.slice(end + 1, end + 6))) {
+        let e2 = end + 1;
+        while (e2 < text.length
+            && !" \t\r\n,]}#".includes(text[e2]))
+          e2++;
+        tok = text.slice(pos, e2);
+        end = e2;
+      }
+      if (!tok) throw bad("expected a value", start);
+      pos = end;
+      if (tok === "true") return true;
+      if (tok === "false") return false;
+      const dt = /^(\d{4}-\d{2}-\d{2}([Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?)?|\d{2}:\d{2}:\d{2}(\.\d+)?)$/;
+      if (dt.test(tok)) return tok;
+      const num = tok.replace(/_/g, "");
+      if (/^[+-]?0x[0-9A-Fa-f]+$/.test(num)
+          || /^[+-]?0o[0-7]+$/.test(num)
+          || /^[+-]?0b[01]+$/.test(num)) {
+        const sign = num.startsWith("-") ? -1 : 1;
+        const body = num.replace(/^[+-]/, "");
+        const radix = body[1] === "x" ? 16
+          : body[1] === "o" ? 8 : 2;
+        return sign * parseInt(body.slice(2), radix);
+      }
+      if (/^[+-]?(inf|nan)$/.test(num))
+        return num.includes("nan") ? NaN
+          : (num.startsWith("-") ? -Infinity
+            : Infinity);
+      if (/^[+-]?(\d+(\.\d+)?([eE][+-]?\d+)?|\d+[eE][+-]?\d+)$/
+          .test(num)
+          && !/^[+-]?0\d/.test(num)
+          && !tok.includes("__")
+          && !tok.startsWith("_")
+          && !tok.endsWith("_")
+          && !/[.eE]_|_[.eE]/.test(tok))
+        return Number(num);
+      throw bad("invalid value " + tok, start);
+    };
+    const openTable = (segs, isArray, p) => {
+      let node = root;
+      for (let i = 0; i < segs.length; i++) {
+        const k = segs[i];
+        const lastSeg = i === segs.length - 1;
+        const pathKey = segs.slice(0, i + 1)
+          .join("\0");
+        if (lastSeg && isArray) {
+          if (!(k in node)) node[k] = [];
+          if (!Array.isArray(node[k]))
+            throw bad("table " + segs.join(".")
+              + " conflicts with earlier value", p);
+          const item = {};
+          node[k].push(item);
+          return item;
+        }
+        if (!(k in node)) {
+          node[k] = {};
+        } else if (Array.isArray(node[k])) {
+          const last = node[k][node[k].length - 1];
+          if (!isPlainObj(last))
+            throw bad("table " + segs.join(".")
+              + " conflicts with array value", p);
+          node = last;
+          continue;
+        } else if (!isPlainObj(node[k])) {
+          throw bad("table " + segs.join(".")
+            + " conflicts with scalar value", p);
+        }
+        if (lastSeg) {
+          if (definedTables.has(pathKey)
+              || dottedTables.has(pathKey))
+            throw bad("duplicate table "
+              + segs.join("."), p);
+          definedTables.add(pathKey);
+        }
+        node = node[k];
+      }
+      return node;
+    };
+    for (;;) {
+      skipWs();
+      if (pos >= text.length) break;
+      const c = peek();
+      if (c === "\n" || c === "\r" || c === "#") {
+        expectEol();
+        continue;
+      }
+      const start = pos;
+      if (c === "[") {
+        const isArray = text[pos + 1] === "[";
+        pos += isArray ? 2 : 1;
+        const segs = parseDottedKey();
+        skipWs();
+        if (isArray) {
+          if (!text.startsWith("]]", pos))
+            throw bad("expected ]]", start);
+          pos += 2;
+        } else {
+          if (peek() !== "]")
+            throw bad("expected ]", start);
+          pos++;
+        }
+        current = openTable(segs, isArray, start);
+        currentPath = segs;
+        expectEol();
+        continue;
+      }
+      const segs = parseDottedKey();
+      skipWs();
+      if (peek() !== "=")
+        throw bad("expected = after key", start);
+      pos++;
+      const value = parseValue(0);
+      assign(current, segs, value, start,
+        currentPath);
+      expectEol();
+    }
+    return { value: root, keyCount };
+  };
+  ctx.fsReadToml = (path, options = {}) => {
+    const face = "fsReadToml";
+    const [maxBytes, maxKeys, maxDepth] =
+      fsTomlCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const parsed = fsTomlParse(face, text, maxKeys,
+      maxDepth);
+    return { path: norm, size: got.bytes.length,
+      value: parsed.value,
+      keyCount: parsed.keyCount };
+  };
+  ctx.fsWriteToml = (path, value,
+      options = {}) => {
+    const face = "fsWriteToml";
+    const [maxBytes, maxKeys, maxDepth] =
+      fsTomlCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const isPlain = (v) => {
+      if (v === null || typeof v !== "object"
+          || Array.isArray(v)) return false;
+      const proto = Object.getPrototypeOf(v);
+      return proto === Object.prototype
+        || proto === null;
+    };
+    if (!isPlain(value))
+      throw bad("value must be a plain object");
+    let keyCount = 0;
+    const seen = new Set();
+    const keyText = (k) =>
+      /^[A-Za-z0-9_-]+$/.test(k) ? k
+        : JSON.stringify(k);
+    const scalarText = (v, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (typeof v === "string")
+        return JSON.stringify(v);
+      if (typeof v === "boolean")
+        return v ? "true" : "false";
+      if (typeof v === "number") {
+        if (Number.isNaN(v)) return "nan";
+        if (v === Infinity) return "inf";
+        if (v === -Infinity) return "-inf";
+        return String(v);
+      }
+      if (Array.isArray(v)) {
+        if (seen.has(v))
+          throw bad("circular array value");
+        seen.add(v);
+        const parts = v.map((item) =>
+          scalarText(item, depth + 1));
+        seen.delete(v);
+        return "[" + parts.join(", ") + "]";
+      }
+      if (isPlain(v)) {
+        if (seen.has(v))
+          throw bad("circular object value");
+        seen.add(v);
+        const parts = Object.entries(v).map(
+          ([k, item]) => {
+            keyCount++;
+            return keyText(k) + " = "
+              + scalarText(item, depth + 1);
+          });
+        seen.delete(v);
+        return "{" + parts.join(", ") + "}";
+      }
+      throw bad("unsupported value type "
+        + (v === null ? "null" : typeof v)
+        + " (TOML has no null/undefined/bigint)");
+    };
+    const lines = [];
+    const emitTable = (obj, pathSegs, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (seen.has(obj))
+        throw bad("circular object value");
+      seen.add(obj);
+      if (pathSegs.length)
+        lines.push("[" + pathSegs.map(keyText)
+          .join(".") + "]");
+      const entries = Object.entries(obj);
+      for (const [k, v] of entries) {
+        if (isPlain(v)) continue;
+        keyCount++;
+        lines.push(keyText(k) + " = "
+          + scalarText(v, depth + 1));
+      }
+      for (const [k, v] of entries) {
+        if (!isPlain(v)) continue;
+        emitTable(v, [...pathSegs, k], depth + 1);
+      }
+      seen.delete(obj);
+    };
+    emitTable(value, [], 0);
+    if (keyCount > maxKeys)
+      throw bad(keyCount + " keys over maxKeys "
+        + maxKeys + "; raise the cap");
+    let text = lines.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -18807,6 +19328,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsReadNdjson(path, options) { if (!ctx.fsReadNdjson) throw new Error("sa-wasm: fsReadNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadNdjson(path, options); },
     fsWriteNdjson(path, records, options) { if (!ctx.fsWriteNdjson) throw new Error("sa-wasm: fsWriteNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteNdjson(path, records, options); },
     fsAppendNdjson(path, records, options) { if (!ctx.fsAppendNdjson) throw new Error("sa-wasm: fsAppendNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAppendNdjson(path, records, options); },
+    fsReadToml(path, options) { if (!ctx.fsReadToml) throw new Error("sa-wasm: fsReadToml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadToml(path, options); },
+    fsWriteToml(path, value, options) { if (!ctx.fsWriteToml) throw new Error("sa-wasm: fsWriteToml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteToml(path, value, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

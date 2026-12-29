@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 220000
+     && String.length e2e_glue < 240000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9143,6 +9143,45 @@ L_ENTRY:
     ("EINVAL:2,EINVAL,2,1,EINVAL,EINVAL,EINVAL,"
      ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
      ^ "EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 84: fsReadToml/fsWriteToml TOML
+     config face. *)
+  check_glue "toml84 read tables dotted arrays inline write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'tm84a',webFsFiles:{'s/app.toml':String.fromCharCode(0xfeff)+'# c\\ntitle = \"App #1\"\\ncount = 0x10\\nratio = 1.5e2\\nok = true\\nwhen = 2026-12-28T10:00:00Z\\nday = 2026-12-28\\ntags = [\"a\", \\'b\\', 3, # comment\\n 4,]\\npoint = {x = 1, y = 2}\\nowner.name = \"Tom\"\\nowner.age = 3\\n[server]\\nhost = \"example.test\"\\nport = 8080\\n[server.tls]\\nenabled = false\\n[[items]]\\nname = \"one\"\\n[[items]]\\nname = \"two\"\\nval = 2\\nnote = \"\"\"\\nline1\\nline2\"\"\"\\n'}});"
+     ^ "const r=api.fsReadToml('s/app.toml');"
+     ^ "const v=r.value;"
+     ^ "const w=api.fsWriteToml('s/out.toml',{name:'x\\ny',n:2,f:2.5,arr:[1,'a'],srv:{host:'h',opts:{tls:true}},empty:{},objs:[{a:1},{a:2}]});"
+     ^ "const back=api.fsReadToml('s/out.toml').value;"
+     ^ "console.log(v.title+','+v.count+','+v.ratio+','+v.ok+','+v.when+','+v.day+','+v.tags.join('-')+','+v.point.x+'/'+v.point.y+','+v.owner.name+'/'+v.owner.age+','+v.server.host+'/'+v.server.port+'/'+v.server.tls.enabled+','+v.items.length+'/'+v.items[0].name+'/'+v.items[1].name+'/'+v.items[1].val+','+JSON.stringify(v.items[1].note)+','+r.keyCount+','+w.created+','+JSON.stringify(w.text)+','+back.srv.opts.tls+','+back.objs[1].a+','+Object.keys(back.empty).length+','+JSON.stringify(back.name))")
+    "App #1,16,150,true,2026-12-28T10:00:00Z,2026-12-28,a-b-3-4,1/2,Tom/3,example.test/8080/false,2/one/two/2,\"line1\\nline2\",19,true,\"name = \\\"x\\\\ny\\\"\\nn = 2\\nf = 2.5\\narr = [1, \\\"a\\\"]\\nobjs = [{a = 1}, {a = 2}]\\n[srv]\\nhost = \\\"h\\\"\\n[srv.opts]\\ntls = true\\n[empty]\\n\",true,2,0,\"x\\ny\"";
+  check_glue "toml84 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'tm84b',webFsFiles:{'s/app.toml':'A = 1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.toml','s/link.toml');"
+     ^ "api.fsLink('s/app.toml','s/hard.toml');"
+     ^ "api.fsChmod('s/app.toml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteToml('s/link.toml',{B:'y',cfg:{z:2}});"
+     ^ "const w2=api.fsWriteToml('new/deep/cfg.toml',{K:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadToml('s/app.toml').value.B+','+api.fsReadToml('s/hard.toml').value.cfg.z+','+api.fsStat('s/app.toml').mode.toString(8)+','+w2.created+','+api.fsReadToml('new/deep/cfg.toml').value.K+','+seen.join('|'))")
+    "false,y,2,640,true,v,modify:s/app.toml|modify:s/hard.toml|create:new|create:new/deep|create:new/deep/cfg.toml";
+  check_glue "toml84 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'tm84c',webFsFiles:{'s/ok.toml':'a = 1\\n','s/dup.toml':'a = 1\\na = 2\\n','s/duptab.toml':'[t]\\nx = 1\\n[t]\\ny = 2\\n','s/conf.toml':'a = 1\\n[a]\\nb = 2\\n','s/bad.toml':'a = 01\\n','s/unterm.toml':'a = \"x\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={};circ.self=circ;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadToml('s/dup.toml'))+','+err(()=>api.fsReadToml('s/duptab.toml'))+','+err(()=>api.fsReadToml('s/conf.toml'))+','+err(()=>api.fsReadToml('s/bad.toml'))+','+err(()=>api.fsReadToml('s/unterm.toml'))+','+err(()=>api.fsWriteToml('s/ok.toml',{a:null}))+','+err(()=>api.fsWriteToml('s/ok.toml',{a:1n}))+','+err(()=>api.fsWriteToml('s/ok.toml',circ))+','+err(()=>api.fsWriteToml('s/ok.toml',[1]))+','+err(()=>api.fsReadToml('s/ok.toml',{maxKeys:0}))+','+err(()=>api.fsReadToml('s/ok.toml',{maxBytes:2}))+','+err(()=>api.fsReadToml('s/bin.dat'))+','+api.fsReadToml('s/ok.toml').value.a+','+err(()=>api.fsReadToml('s'))+','+err(()=>api.fsReadToml('nope'))+','+err(()=>api.fsReadToml('dangle'))+','+err(()=>api.fsReadToml('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9202,7 +9241,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 210000)
+     && String.length g_fs < 230000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
