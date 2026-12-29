@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 565000
+     && String.length e2e_glue < 580000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10301,6 +10301,42 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadBibtex('dup.bib'))+','+err(()=>api.fsReadBibtex('undef.bib'))+','+err(()=>api.fsReadBibtex('unbal.bib'))+','+err(()=>api.fsReadBibtex('outside.bib'))+','+err(()=>api.fsWriteBibtex('ok.bib',[{type:'misc',key:'a',fields:{title:'{unbal'}}]))+','+err(()=>api.fsWriteBibtex('ok.bib',[{type:'string',key:'a'}]))+','+err(()=>api.fsWriteBibtex('ok.bib',[{type:'misc',key:'a',bogus:1}]))+','+err(()=>api.fsWriteBibtex('ok.bib',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadBibtex('ok.bib',{maxEntries:0}))+','+err(()=>api.fsReadBibtex('ok.bib',{maxFields:0}))+','+err(()=>api.fsReadBibtex('ok.bib',{maxBytes:2}))+','+err(()=>api.fsReadBibtex('bin.dat'))+','+api.fsReadBibtex('ok.bib').entryCount+','+err(()=>api.fsReadBibtex('nope'))+','+err(()=>api.fsReadBibtex('dangle'))+','+err(()=>api.fsReadBibtex('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
+  (* Cluster 111: fsReadDesktop/fsWriteDesktop face. *)
+  check_glue "desktop111 read localized write"
+    lk55_src
+    (shim_js
+     ^ "const D='# c\\n[Desktop Entry]\\nType=Application\\nName=My App\\nName[zh_CN]=Mine\\nExec=myapp %U\\nTerminal=false\\nCategories=Utility;TextEditor;\\nKeywords=a\\\\;b;c;\\nComment=l1\\\\nl2\\nActions=new-window;\\n\\n[Desktop Action new-window]\\nName=New Window\\nExec=myapp --new\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'desk111a',webFsFiles:{'app.desktop':D}});"
+     ^ "const r=api.fsReadDesktop('app.desktop');"
+     ^ "const w=api.fsWriteDesktop('out.desktop',r);"
+     ^ "const back=api.fsReadDesktop('out.desktop');"
+     ^ "const w2=api.fsWriteDesktop('arr.desktop',{values:{Type:'Link',Name:'Site',URL:'https://x.test/',Categories:['Network']}});"
+     ^ "console.log([r.groupCount,r.keyCount,r.values.Name,r.localized.Name.zh_CN,r.values.Terminal,r.values.Categories.join('/'),r.values.Keywords.join('/'),JSON.stringify(r.values.Comment),r.actions.join('/'),back.groups[1].values.Exec,w.created,JSON.stringify(w2.text)].join('|'))")
+    "2|11|My App|Mine|false|Utility/TextEditor|a;b/c|\"l1\\nl2\"|new-window|myapp --new|true|\"[Desktop Entry]\\nType=Link\\nName=Site\\nURL=https://x.test/\\nCategories=Network;\\n\"";
+  check_glue "desktop111 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'desk111b',webFsFiles:{'s/app.desktop':'[Desktop Entry]\\nName=A\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.desktop','s/link.desktop');"
+     ^ "api.fsLink('s/app.desktop','s/hard.desktop');"
+     ^ "api.fsChmod('s/app.desktop',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteDesktop('s/link.desktop',{values:{Name:'B'}});"
+     ^ "const w2=api.fsWriteDesktop('new/deep/app.desktop',{values:{Name:'C'}},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadDesktop('s/app.desktop').values.Name+','+api.fsReadDesktop('s/hard.desktop').values.Name+','+api.fsStat('s/app.desktop').mode.toString(8)+','+w2.created+','+api.fsReadDesktop('new/deep/app.desktop').values.Name+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/app.desktop|modify:s/hard.desktop|create:new|create:new/deep|create:new/deep/app.desktop";
+  check_glue "desktop111 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'desk111c',webFsFiles:{'ok.desktop':'[Desktop Entry]\\nName=A\\n','dup.desktop':'[Desktop Entry]\\nName=A\\nName=B\\n','first.desktop':'[Desktop Action x]\\nName=A\\n','badgrp.desktop':'[Foo]\\nName=A\\n','badbool.desktop':'[Desktop Entry]\\nTerminal=yes\\n','noeq.desktop':'[Desktop Entry]\\nName\\n','badesc.desktop':'[Desktop Entry]\\nName=a\\\\q\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadDesktop('dup.desktop'))+','+err(()=>api.fsReadDesktop('first.desktop'))+','+err(()=>api.fsReadDesktop('badgrp.desktop'))+','+err(()=>api.fsReadDesktop('badbool.desktop'))+','+err(()=>api.fsReadDesktop('noeq.desktop'))+','+err(()=>api.fsReadDesktop('badesc.desktop'))+','+err(()=>api.fsWriteDesktop('ok.desktop',{values:{Terminal:'yes'}}))+','+err(()=>api.fsWriteDesktop('ok.desktop',[{name:'Desktop Action x',values:{Name:'A'}}]))+','+err(()=>api.fsWriteDesktop('ok.desktop',{bogus:1}))+','+err(()=>api.fsWriteDesktop('ok.desktop',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadDesktop('ok.desktop',{maxGroups:0}))+','+err(()=>api.fsReadDesktop('ok.desktop',{maxKeys:0}))+','+err(()=>api.fsReadDesktop('ok.desktop',{maxBytes:2}))+','+err(()=>api.fsReadDesktop('bin.dat'))+','+api.fsReadDesktop('ok.desktop').groupCount+','+err(()=>api.fsReadDesktop('nope'))+','+err(()=>api.fsReadDesktop('dangle'))+','+err(()=>api.fsReadDesktop('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10360,7 +10396,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 560000)
+     && String.length g_fs < 575000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

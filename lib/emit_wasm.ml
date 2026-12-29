@@ -7851,6 +7851,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadEditorconfig"; "fsWriteEditorconfig";
         "fsReadGitattributes"; "fsWriteGitattributes";
         "fsReadBibtex"; "fsWriteBibtex";
+        "fsReadDesktop"; "fsWriteDesktop";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -8014,6 +8015,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteGitattributes" line
                 || starts "    fsReadBibtex" line
                 || starts "    fsWriteBibtex" line
+                || starts "    fsReadDesktop" line
+                || starts "    fsWriteDesktop" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -23708,6 +23711,391 @@ function saDefaultHost(ctx) {
       commentCount: rawComments.length,
       fieldCount };
   };
+  // fsReadDesktop/fsWriteDesktop (cluster 111):
+  // freedesktop .desktop entry face. Parse/write
+  // only; no Exec launching or icon lookup
+  // (disclosed). Serialize fully before any write.
+  const fsDesktopCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxGroups", 1000),
+      cap("maxKeys", 10000)];
+  };
+  const fsDesktopKeyRe =
+    /^[A-Za-z0-9-]+(?:\[([A-Za-z0-9_@.-]+)\])?$/;
+  const fsDesktopGroupRe =
+    /^(?:Desktop Entry|Desktop Action [A-Za-z0-9_-]+|X-[A-Za-z0-9 _-]+)$/;
+  const fsDesktopBoolKeys = new Set(["Terminal",
+    "NoDisplay", "Hidden", "StartupNotify",
+    "DBusActivatable", "PrefersNonDefaultGPU",
+    "SingleMainWindow"]);
+  const fsDesktopListKeys = new Set(["Categories",
+    "Keywords", "MimeType", "Actions", "OnlyShowIn",
+    "NotShowIn", "Implements"]);
+  const fsDesktopUnescape = (bad, s, line) => {
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c !== "\\") { out += c; continue; }
+      const n = s[++i];
+      if (n === "s") out += " ";
+      else if (n === "n") out += "\n";
+      else if (n === "t") out += "\t";
+      else if (n === "r") out += "\r";
+      else if (n === "\\") out += "\\";
+      else if (n === ";") out += ";";
+      else throw bad("bad escape \\" + (n ?? ""), line);
+    }
+    return out;
+  };
+  const fsDesktopEscape = (s, list) => {
+    let out = "";
+    for (const c of s) {
+      if (c === "\\") out += "\\\\";
+      else if (c === "\n") out += "\\n";
+      else if (c === "\t") out += "\\t";
+      else if (c === "\r") out += "\\r";
+      else if (c === ";" && list) out += "\\;";
+      else out += c;
+    }
+    if (out.startsWith(" "))
+      out = "\\s" + out.slice(1);
+    if (out.endsWith(" ") && out.length > 1)
+      out = out.slice(0, -1) + "\\s";
+    return out;
+  };
+  const fsDesktopSplitList = (bad, s, line) => {
+    if (s === "") return [];
+    const parts = [];
+    let cur = "";
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === "\\" && s[i + 1] !== undefined) {
+        cur += c + s[++i];
+      } else if (c === ";") {
+        parts.push(cur); cur = "";
+      } else cur += c;
+    }
+    parts.push(cur);
+    if (parts[parts.length - 1] === "")
+      parts.pop();
+    return parts.map((p) =>
+      fsDesktopUnescape(bad, p, line));
+  };
+  ctx.fsReadDesktop = (path, options = {}) => {
+    const face = "fsReadDesktop";
+    const [maxBytes, maxGroups, maxKeys] =
+      fsDesktopCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    const groups = [];
+    const seenGroups = new Set();
+    let cur = null;
+    let keyCount = 0;
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let li = 0; li < lines.length; li++) {
+      const line = li + 1;
+      const raw = lines[li];
+      const t = raw.trim();
+      if (t === "" || t.startsWith("#")) continue;
+      if (t.startsWith("[")) {
+        const m = /^\[(.+)\]$/.exec(t);
+        if (!m)
+          throw bad("malformed group header", line);
+        const name = m[1];
+        if (!fsDesktopGroupRe.test(name))
+          throw bad("unsupported group " + name
+            + " (want Desktop Entry, Desktop Action"
+            + " <id> or X-*)", line);
+        if (groups.length === 0
+            && name !== "Desktop Entry")
+          throw bad("first group must be"
+            + " [Desktop Entry]", line);
+        if (seenGroups.has(name))
+          throw bad("duplicate group " + name, line);
+        seenGroups.add(name);
+        if (groups.length >= maxGroups)
+          throw bad("over maxGroups " + maxGroups,
+            line);
+        cur = { name, entries: [], values: {},
+          localized: {}, line };
+        groups.push(cur);
+        continue;
+      }
+      if (!cur)
+        throw bad("key outside any group", line);
+      const eq = raw.indexOf("=");
+      if (eq < 0)
+        throw bad("expected Key=Value", line);
+      const keyRaw = raw.slice(0, eq).trim();
+      const km = fsDesktopKeyRe.exec(keyRaw);
+      if (!km)
+        throw bad("bad key " + keyRaw, line);
+      const key = keyRaw.replace(/\[.*\]$/, "");
+      const locale = km[1] ?? null;
+      const dupId = key + "\0" + (locale ?? "");
+      if (cur.entries.some((e) =>
+          e.key + "\0" + (e.locale ?? "") === dupId))
+        throw bad("duplicate key " + keyRaw, line);
+      if (keyCount >= maxKeys)
+        throw bad("over maxKeys " + maxKeys, line);
+      keyCount++;
+      let vraw = raw.slice(eq + 1);
+      if (vraw.startsWith(" "))
+        vraw = vraw.slice(1);
+      vraw = vraw.replace(/ +$/, "");
+      let value;
+      if (!locale && fsDesktopBoolKeys.has(key)) {
+        if (vraw !== "true" && vraw !== "false")
+          throw bad(key + " must be true or false",
+            line);
+        value = vraw === "true";
+      } else if (!locale
+          && fsDesktopListKeys.has(key)) {
+        value = fsDesktopSplitList(bad, vraw, line);
+      } else {
+        value = fsDesktopUnescape(bad, vraw, line);
+      }
+      cur.entries.push({ key, locale, value, line });
+      if (locale) {
+        if (!cur.localized[key])
+          cur.localized[key] = {};
+        cur.localized[key][locale] = value;
+      } else cur.values[key] = value;
+    }
+    if (groups.length === 0)
+      throw bad("no [Desktop Entry] group");
+    const main = groups[0];
+    const actions = groups
+      .filter((g) => g.name.startsWith(
+        "Desktop Action "))
+      .map((g) => g.name.slice(15));
+    return { path: norm, size: got.bytes.length,
+      groups, entry: main, values: main.values,
+      localized: main.localized, actions,
+      groupCount: groups.length, keyCount };
+  };
+  ctx.fsWriteDesktop = (path, data,
+      options = {}) => {
+    const face = "fsWriteDesktop";
+    const [maxBytes, maxGroups, maxKeys] =
+      fsDesktopCap(face, options);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw fsDirErr("EINVAL", 1, face
+        + " lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    let rawGroups;
+    if (Array.isArray(data)) rawGroups = data;
+    else if (data && typeof data === "object"
+        && !Array.isArray(data)) {
+      if (Array.isArray(data.groups))
+        rawGroups = data.groups;
+      else if (data.values || data.entries
+          || data.localized)
+        rawGroups = [data];
+      else {
+        for (const k of Object.keys(data))
+          if (!["groups", "entry", "values",
+              "localized", "actions", "path",
+              "size", "groupCount", "keyCount"]
+              .includes(k))
+            throw bad("unknown top-level key " + k);
+        rawGroups = [{ name: "Desktop Entry",
+          values: data.values ?? {},
+          localized: data.localized ?? {} }];
+      }
+    } else throw bad("data must be a group array,"
+      + " {groups}, {values} or a read-back result");
+    if (rawGroups.length === 0)
+      throw bad("at least one group is required");
+    if (rawGroups.length > maxGroups)
+      throw bad("over maxGroups " + maxGroups);
+    const out = [];
+    const seenGroups = new Set();
+    let keyCount = 0;
+    const fmtValue = (key, locale, value) => {
+      if (!locale && fsDesktopBoolKeys.has(key)) {
+        if (typeof value !== "boolean")
+          throw bad(key + " must be a boolean");
+        return value ? "true" : "false";
+      }
+      if (!locale && fsDesktopListKeys.has(key)) {
+        if (!Array.isArray(value))
+          throw bad(key + " must be a string array");
+        for (const v of value)
+          if (typeof v !== "string")
+            throw bad(key + " items must be strings");
+        return value.length === 0 ? ""
+          : value.map((v) =>
+              fsDesktopEscape(v, true)).join(";")
+            + ";";
+      }
+      if (typeof value === "boolean")
+        return value ? "true" : "false";
+      if (typeof value === "number") {
+        if (!Number.isFinite(value))
+          throw bad(key + " must be finite");
+        return String(value);
+      }
+      if (typeof value !== "string")
+        throw bad(key + " must be a string");
+      for (const c of value)
+        if (c.charCodeAt(0) < 32
+            && c !== "\n" && c !== "\t" && c !== "\r")
+          throw bad(key
+            + " has a control character");
+      return fsDesktopEscape(value, false);
+    };
+    rawGroups.forEach((g, gi) => {
+      if (!g || typeof g !== "object"
+          || Array.isArray(g))
+        throw bad("group " + gi + " must be an object");
+      for (const k of Object.keys(g))
+        if (!["name", "entries", "values",
+            "localized", "line"].includes(k))
+          throw bad("unknown group key " + k);
+      const name = g.name ?? (gi === 0
+        ? "Desktop Entry" : null);
+      if (typeof name !== "string"
+          || !fsDesktopGroupRe.test(name))
+        throw bad("unsupported group " + name);
+      if (gi === 0 && name !== "Desktop Entry")
+        throw bad("first group must be"
+          + " [Desktop Entry]");
+      if (seenGroups.has(name))
+        throw bad("duplicate group " + name);
+      seenGroups.add(name);
+      let entries;
+      if (g.entries !== undefined) {
+        if (!Array.isArray(g.entries))
+          throw bad(name + " entries must be an array");
+        entries = g.entries.map((e) => {
+          if (!e || typeof e !== "object")
+            throw bad(name + " entry must be an object");
+          for (const k of Object.keys(e))
+            if (!["key", "locale", "value", "line"]
+                .includes(k))
+              throw bad("unknown entry key " + k);
+          return { key: e.key,
+            locale: e.locale ?? null, value: e.value };
+        });
+        if (g.values || g.localized) {
+          const derived = {};
+          const dloc = {};
+          for (const e of entries) {
+            if (e.locale) {
+              if (!dloc[e.key]) dloc[e.key] = {};
+              dloc[e.key][e.locale] = e.value;
+            } else derived[e.key] = e.value;
+          }
+          const same = (a, b) =>
+            JSON.stringify(a) === JSON.stringify(b);
+          if (g.values && !same(g.values, derived))
+            throw bad(name
+              + " values disagree with entries");
+          if (g.localized
+              && !same(g.localized, dloc))
+            throw bad(name
+              + " localized disagree with entries");
+        }
+      } else {
+        entries = [];
+        const values = g.values ?? {};
+        if (!values || typeof values !== "object"
+            || Array.isArray(values))
+          throw bad(name + " values must be an object");
+        for (const [key, value]
+            of Object.entries(values))
+          entries.push({ key, locale: null, value });
+        const localized = g.localized ?? {};
+        if (!localized
+            || typeof localized !== "object"
+            || Array.isArray(localized))
+          throw bad(name
+            + " localized must be an object");
+        for (const [key, byLocale]
+            of Object.entries(localized)) {
+          if (!byLocale || typeof byLocale
+              !== "object" || Array.isArray(byLocale))
+            throw bad(name + " localized." + key
+              + " must be an object");
+          for (const [locale, value]
+              of Object.entries(byLocale))
+            entries.push({ key, locale, value });
+        }
+      }
+      out.push("[" + name + "]");
+      const seenKeys = new Set();
+      for (const e of entries) {
+        const keyRaw = e.locale
+          ? e.key + "[" + e.locale + "]" : e.key;
+        if (typeof e.key !== "string"
+            || !fsDesktopKeyRe.test(keyRaw))
+          throw bad("bad key " + keyRaw);
+        if (seenKeys.has(keyRaw))
+          throw bad("duplicate key " + keyRaw);
+        seenKeys.add(keyRaw);
+        if (keyCount >= maxKeys)
+          throw bad("over maxKeys " + maxKeys);
+        keyCount++;
+        out.push(keyRaw + "="
+          + fmtValue(e.key, e.locale, e.value));
+      }
+      out.push("");
+    });
+    let text = out.join("\n");
+    if (options.newline === false)
+      text = text.replace(/\n+$/, "");
+    else if (!text.endsWith("\n")) text += "\n";
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      groupCount: rawGroups.length, keyCount };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -30815,6 +31203,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteGitattributes(path, data, options) { if (!ctx.fsWriteGitattributes) throw new Error("sa-wasm: fsWriteGitattributes needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteGitattributes(path, data, options); },
     fsReadBibtex(path, options) { if (!ctx.fsReadBibtex) throw new Error("sa-wasm: fsReadBibtex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadBibtex(path, options); },
     fsWriteBibtex(path, data, options) { if (!ctx.fsWriteBibtex) throw new Error("sa-wasm: fsWriteBibtex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteBibtex(path, data, options); },
+    fsReadDesktop(path, options) { if (!ctx.fsReadDesktop) throw new Error("sa-wasm: fsReadDesktop needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadDesktop(path, options); },
+    fsWriteDesktop(path, data, options) { if (!ctx.fsWriteDesktop) throw new Error("sa-wasm: fsWriteDesktop needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteDesktop(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

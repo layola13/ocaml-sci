@@ -2849,6 +2849,58 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   写结果加 text 与各计数。
   glue 上限 e2e<565000（558639）、
   fs-only<560000。
+- **JS desktop 面（cluster 111）**：
+  `api.fsReadDesktop(path,{maxBytes?,
+  maxGroups?,maxKeys?})` 回
+  `{path,size,groups,entry,values,
+  localized,actions,groupCount,keyCount}`，
+  group 为 `{name,entries,values,
+  localized,line}`，entry 为
+  `{key,locale,value,line}`。仅解析/
+  写回、无 Exec 启动/icon 查找（已
+  披露）；BOM 剥，NUL EINVAL:1；
+  首组须 `[Desktop Entry]`，其余组
+  须 `Desktop Action <id>` 或 `X-*`
+  （已披露），重复组/键 EINVAL，
+  注释 `#` 与空行跳过不保留（已
+  披露）；`Key[locale]=` 入 localized，
+  values 只收无 locale 键；布尔键
+  Terminal/NoDisplay/Hidden/
+  StartupNotify/DBusActivatable/
+  PrefersNonDefaultGPU/SingleMainWindow
+  须 true/false 回 boolean，列表键
+  Categories/Keywords/MimeType/
+  Actions/OnlyShowIn/NotShowIn/
+  Implements 按未转义 `;` 切分回
+  数组（已披露），其余值字符串；
+  转义 `\s \n \t \r \\ \;`
+  解码、坏转义 EINVAL 带 `e.line`
+  无部分；空文件 EINVAL（已披露）。
+  caps maxBytes 1048576、maxGroups
+  1000、maxKeys 10000，超 EINVAL:1；
+  EISDIR:6、ENOENT:3、ELOOP:40。
+  `api.fsWriteDesktop(path,data,
+  {lineEnding?,newline?,maxBytes?,
+  maxGroups?,maxKeys?,createParents?})`：
+  data 为 group 数组/`{groups}`/
+  `{values,localized?}`/读回结果；
+  group `{name?,entries?|values?,
+  localized?}`，entries 与
+  values/localized 两给须一致否则
+  EINVAL（已披露）；布尔键须 boolean、
+  列表键须字符串数组（写回尾 `;`），
+  其余字符串（number/boolean 裸写，
+  已披露），未知键 EINVAL；写序
+  组序原样、组间空行，注释不保留
+  （已披露）。lineEnding 缺省 LF 或
+  CRLF，newline 缺省尾换行；先
+  序列化后写目标不变。写走
+  fsWriteCommon（createParents、
+  符号链接写穿、硬链接共享 inode、
+  mode/owner、watch），回写结果加
+  text、groupCount 与 keyCount。
+  glue 上限 e2e<580000（572620）、
+  fs-only<575000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
