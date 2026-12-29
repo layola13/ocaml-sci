@@ -1242,9 +1242,9 @@ let parse_base_offset tok ~file ~lineno =
 
 let dummy_inst =
   { body = Early_return; source_line = 0; expanded_line = 0;
-    upstream = None; origin_file = ""; raw_text = ""; from_macro = false }
+    upstream = None; origin_file = ""; from_macro = false }
 
-let append_inst ctx ln body raw =
+let append_inst ctx ln body _raw =
   ctx.expanded_counter <- ctx.expanded_counter + 1;
   let inst =
     { body;
@@ -1252,7 +1252,10 @@ let append_inst ctx ln body raw =
       expanded_line = ctx.expanded_counter;
       upstream = ctx.pending_upstream;
       origin_file = ln.file;
-      raw_text = raw;
+      (* raw line text is not retained (compile peak: one
+         string per instruction); Dce scans structured body
+         fields instead of raw tokens, trace/dump print the
+         instruction kind.  [raw] stays for signature compat. *)
       from_macro = ctx.macro_depth > 0 }
   in
   ctx.pending_upstream <- None;
@@ -3113,7 +3116,7 @@ let rec classify_line ctx ln =
           | None -> (None, None)
         in
         let decl =
-          { cname = nm; literal_text = lit; ckind; cbytes = bytes;
+          { cname = nm; ckind; cbytes = bytes;
             crepeat_count = rep_count; crepeat_byte = rep_byte;
             vtable_slots;
             const_source_line = ln.lineno;
@@ -3670,13 +3673,17 @@ let materialize_target_native ?known lines =
   List.rev !out
   end
 
-let rec emit_lines ctx ~depth lines =
+let dummy_line = { text = ""; file = ""; lineno = 0 }
+
+(* Emit from an array, clearing each consumed slot: the line
+   list (cons cells + line records + texts) used to stay live
+   in the caller's frame for the whole emit, on top of the
+   growing instruction array -- a large slice of compile peak
+   on generated SA.  Slots behind the cursor are dead (REP/IF
+   bodies sit ahead of it), so clearing is safe. *)
+let rec emit_array ctx ~depth arr =
   let prev_depth = ctx.macro_depth in
   ctx.macro_depth <- depth;
-  (* Array.of_list first so the budget charge is Array.length
-     instead of a separate List.length pass over every expansion
-     (compile perf); trap order budget-then-depth is unchanged *)
-  let arr = Array.of_list lines in
   let n = Array.length arr in
   ctx.expanded_lines <- ctx.expanded_lines + n;
   if ctx.expanded_lines > 10_000_000 then
@@ -3690,6 +3697,7 @@ let rec emit_lines ctx ~depth lines =
          ~message:"macro expansion depth exceeded 256" ());
   let i = ref 0 in
   while !i < n do
+    if !i > 0 then arr.(!i - 1) <- dummy_line;
     let ln = arr.(!i) in
     (* only [REP/[IF/[ELSE]/... and EXPAND lines need the trimmed
        text here; ordinary lines go straight to classify_line,
@@ -3765,7 +3773,7 @@ let rec emit_lines ctx ~depth lines =
              let renamed_lines =
                Util.map2 (fun bl tx -> { bl with text = tx }) subst_lines renamed_texts
              in
-             emit_lines ctx ~depth:(depth + 1) renamed_lines
+             emit_array ctx ~depth:(depth + 1) (Array.of_list renamed_lines)
            done;
            i := stop + 1)
     end
@@ -3803,7 +3811,7 @@ let rec emit_lines ctx ~depth lines =
              | None ->
                  (Array.sub arr (!i + 1) (stop - !i - 1) |> Array.to_list, [])
            in
-           emit_lines ctx ~depth:(depth + 1) (if cond then then_lines else else_lines);
+           emit_array ctx ~depth:(depth + 1) (Array.of_list (if cond then then_lines else else_lines));
            i := stop + 1)
     end
     else if starts_word t "EXPAND" then begin
@@ -4020,7 +4028,7 @@ let rec emit_lines ctx ~depth lines =
                          let inc_lines =
                            collect_defs ctx ?known:def_known inc_lines
                          in
-                         emit_lines ctx ~depth:(depth + 1) inc_lines
+                         emit_array ctx ~depth:(depth + 1) (Array.of_list inc_lines)
                        with exn ->
                          ctx.include_stack <- List.tl ctx.include_stack;
                          raise exn);
@@ -4152,7 +4160,7 @@ let rec emit_lines ctx ~depth lines =
                 let new_lines =
                   Util.map (fun tx -> { ln with text = tx }) renamed
                 in
-                emit_lines ctx ~depth:(depth + 1) new_lines;
+                emit_array ctx ~depth:(depth + 1) (Array.of_list new_lines);
                 incr i) end);
     end
     else if t = "[ELSE]" || t = "[END_IF]" || t = "[END_REP]" || t = "[END_MACRO]" then
@@ -4167,6 +4175,9 @@ let rec emit_lines ctx ~depth lines =
     ctx.macro_depth <- prev_depth;
     raise exn);
   ctx.macro_depth <- prev_depth
+
+let emit_lines ctx ~depth lines =
+  emit_array ctx ~depth (Array.of_list lines)
 
 (* ---------------- public entry points ---------------- *)
 
@@ -4233,7 +4244,7 @@ let flatten_lines ?contents ~extra_paths root_lines =
   let after_defs = collect_defs ctx ?known:def_known after_macros in
   report "collect_defs" td0 after_defs;
   let t1 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
-  emit_lines ctx ~depth:0 after_defs;
+  emit_array ctx ~depth:0 (Array.of_list after_defs);
   if profile_enabled () then begin
     let elapsed = Unix.gettimeofday () -. t1 in
     Printf.eprintf "[profile] emit %.3fs insts~%d\n%!"
@@ -4298,7 +4309,16 @@ let parse_file ?(extra_paths = []) ?contents ?root_lines path =
     Printf.eprintf "[profile] collect_file %.3fs lines=%d\n%!"
       elapsed (List.length lines)
   end;
-  flatten_lines ~contents:ctx0.contents ~extra_paths lines
+  (* Compile peak: when the caller did not hand in a contents
+     table (build-asm cache path), do not carry every closure
+     file's full text into flatten -- INCLUDE expansion simply
+     re-reads on demand.  The handed-in table is kept so the
+     cache path compiles exactly the bytes its key covered. *)
+  flatten_lines
+    ~contents:(match contents with
+               | Some _ -> ctx0.contents
+               | None -> Hashtbl.create 8)
+    ~extra_paths lines
 
 (* Dependency closure for the build-asm content cache: every file
    a load of [path] would read (the file itself, @import targets

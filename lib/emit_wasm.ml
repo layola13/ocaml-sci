@@ -7,8 +7,9 @@
    1024, 8-aligned, zero-filled, memory.grow on demand.
    Word = i64 (tagged int unchanged); ptr = i64 register
    holding a zero-extended i32 linear offset; null = 0.
-   Bounds violations trap, never wrap.  Release is a no-op
-   (bump never reclaims; page-growth debt disclosed).
+   Bounds violations trap, never wrap.  Release of a
+   provenance root reclaims into the free list (runtime-mem
+   slim 2, Release_prov boundary); other releases no-op.
    Cluster 3 (xiaohuoche, 2026-12-26): control flow via
    basic-block dispatch (loop + br_table on a pc local; all
    values live in locals so void branches are stack-balanced
@@ -75,8 +76,8 @@
      glue makeClosure(name|index, captures) bump-allocates
      a closure object via the exported sa_heap_ptr global;
      arenaCheckpoint/arenaRestore save/restore that global
-     (minimal arena checkpoint; SA Release stays a no-op
-     and stack/arena alloc still bump -- debt disclosed).
+     (minimal arena checkpoint; stack/arena alloc still bump,
+     heap alloc/release reuse via free list -- see below).
    - Memory: maximum 16384 pages (1 GiB) declared and
      instantiation-verified; grow past it traps via the
      existing grow-failure nail.
@@ -89,7 +90,7 @@
    safe form: a function bump-allocating only via stack_alloc
    (no heap/arena Alloc, no call) checkpoints the heap
    pointer on entry and rewinds on return; wider shapes stay
-   bump-only (release no-op debt disclosed).
+   bump-only (heap release reuse is Release_prov-bounded).
    Cluster 7 (xiaohuoche, 2026-12-26): emission census over
    the in-repo SA corpus (303 samples: test_sci/test_wasm
    embedded sources + examples) drove the fixes.  Top emit
@@ -377,8 +378,25 @@ let peephole_body (src : string) : string =
       else if shift >= bits then raise Exit
       else go (shift + 7) acc in
     go 0 0L in
-  (* construct kinds: 0 func 1 block 2 loop 3 if/try *)
-  let stack = ref [ 0 ] in
+  (* construct kinds: 0 func 1 block 2 loop 3 if/try;
+     array stack: structured mega functions nest one
+     construct per forward target, so br-depth kind lookup
+     must be O(1), not List.nth over the nesting depth *)
+  let stack_arr = ref (Array.make 64 0) in
+  let stack_sp = ref 1 in
+  let stack_push k =
+    if !stack_sp = Array.length !stack_arr then begin
+      let bigger = Array.make (2 * !stack_sp) 0 in
+      Array.blit !stack_arr 0 bigger 0 !stack_sp;
+      stack_arr := bigger
+    end;
+    !stack_arr.(!stack_sp) <- k; incr stack_sp in
+  let stack_pop () =
+    if !stack_sp = 0 then raise Exit;
+    decr stack_sp; !stack_arr.(!stack_sp) in
+  let stack_top () =
+    if !stack_sp = 0 then raise Exit;
+    !stack_arr.(!stack_sp - 1) in
   let decode () =
     let acc = ref [] in
     while !pos < n do
@@ -390,18 +408,11 @@ let peephole_body (src : string) : string =
       (match op with
        | 0x00 | 0x01 | 0x0a | 0x0f | 0x19 | 0x1a | 0x1b
        | 0xd1 -> ()
-       | 0x05 ->
-           (match !stack with
-            | 3 :: rest -> stack := 3 :: rest
-            | _ -> raise Exit)
-       | 0x0b ->
-           (match !stack with
-            | _ :: rest -> stack := rest
-            | [] -> raise Exit)
+       | 0x05 -> if stack_top () <> 3 then raise Exit
+       | 0x0b -> ignore (stack_pop ())
        | 0x02 | 0x03 | 0x04 | 0x06 ->
            ignore (sleb_r 33);
-           stack := (match op with 0x03 -> 2 | 0x02 -> 1 | _ -> 3)
-                    :: !stack
+           stack_push (match op with 0x03 -> 2 | 0x02 -> 1 | _ -> 3)
        | 0x1f ->
            ignore (sleb_r 33);
            let cnt = uleb_r () in
@@ -410,16 +421,15 @@ let peephole_body (src : string) : string =
              if kind = 0 || kind = 1 then ignore (uleb_r ());
              ignore (uleb_r ())
            done;
-           stack := 3 :: !stack
+           stack_push 3
        | 0x07 | 0x08 | 0x09 -> arg := uleb_r ()
        | 0x18 ->
-           arg := uleb_r ();
-           (match !stack with
-            | _ :: rest -> stack := rest | [] -> raise Exit)
+           arg := uleb_r (); ignore (stack_pop ())
        | 0x0c | 0x0d ->
            arg := uleb_r ();
-           aux := (match List.nth_opt !stack !arg with
-                   | Some k -> k | None -> raise Exit)
+           aux := (if !arg < !stack_sp
+                   then !stack_arr.(!stack_sp - 1 - !arg)
+                   else raise Exit)
        | 0x0e ->
            let cnt = uleb_r () in
            for _ = 0 to cnt do ignore (uleb_r ()) done
@@ -454,7 +464,7 @@ let peephole_body (src : string) : string =
                praw = String.sub src start (!pos - start) }
              :: !acc
     done;
-    if !stack <> [] then raise Exit;
+    if !stack_sp <> 0 then raise Exit;
     List.rev !acc in
   let mk op arg =
     let b = Buffer.create 8 in
@@ -544,130 +554,133 @@ let peephole_body (src : string) : string =
                                  (Int64.logand b 0xffffffffL) >= 0
                            then 1L else 0L))
     | _ -> None in
-  let rec rewrite = function
-    | [] -> []
+  (* tail-recursive accumulator form: mega functions
+     have 100k+ instructions; the cons-recursive form
+     stack-overflowed at ococ scale *)
+  let rec rewrite acc = function
+    | [] -> List.rev acc
     | { pop = 0x01; _ } :: rest ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x7d | 0x85 -> true | _ -> false) ->
-        incr peephole_rewrites; mkc64 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc64 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x6b | 0x73 -> true | _ -> false) ->
-        incr peephole_rewrites; mkc32 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x51 | 0x46 | 0x57 | 0x58 | 0x59 | 0x5a
                | 0x4c | 0x4d | 0x4e | 0x4f -> true
                | _ -> false) ->
-        incr peephole_rewrites; mkc32 1L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 1L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x52 | 0x47 | 0x53 | 0x54 | 0x55 | 0x56
                | 0x48 | 0x49 | 0x4a | 0x4b -> true
                | _ -> false) ->
-        incr peephole_rewrites; mkc32 0L :: rewrite rest
+        incr peephole_rewrites; rewrite (mkc32 0L :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x20 && b.pop = 0x20 && a.parg = b.parg
            && (match c.pop with
                | 0x83 | 0x84 | 0x71 | 0x72 -> true
                | _ -> false) ->
-        incr peephole_rewrites; a :: rewrite rest
+        incr peephole_rewrites; rewrite (a :: acc) rest
     | a :: b :: c :: rest
       when a.pop = 0x42 && b.pop = 0x42 ->
         (match fold64 c.pop a.parg64 b.parg64 with
          | Some r
            when String.length r.praw
                 <= String.length a.praw + String.length b.praw + 1 ->
-             incr peephole_rewrites; r :: rewrite rest
-         | _ -> a :: rewrite (b :: c :: rest))
+             incr peephole_rewrites; rewrite (r :: acc) rest
+         | _ -> rewrite (a :: acc) (b :: c :: rest))
     | a :: b :: c :: rest
       when a.pop = 0x41 && b.pop = 0x41 ->
         (match fold32 c.pop a.parg64 b.parg64 with
          | Some r
            when String.length r.praw
                 <= String.length a.praw + String.length b.praw + 1 ->
-             incr peephole_rewrites; r :: rewrite rest
-         | _ -> a :: rewrite (b :: c :: rest))
+             incr peephole_rewrites; rewrite (r :: acc) rest
+         | _ -> rewrite (a :: acc) (b :: c :: rest))
     | a :: b :: rest
       when a.pop = 0x21 && b.pop = 0x20 && a.parg = b.parg ->
-        incr peephole_rewrites; mk 0x22 a.parg :: rewrite rest
+        incr peephole_rewrites; rewrite (mk 0x22 a.parg :: acc) rest
     | a :: b :: rest
       when a.pop = 0x20 && b.pop = 0x21 && a.parg = b.parg ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest when a.pop = 0x22 && b.pop = 0x1a ->
-        incr peephole_rewrites; mk 0x21 a.parg :: rewrite rest
+        incr peephole_rewrites; rewrite (mk 0x21 a.parg :: acc) rest
     | a :: b :: rest
       when b.pop = 0x1a
            && (match a.pop with
                | 0x20 | 0x23 | 0x41 | 0x42 | 0x43 | 0x44 | 0xd2
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x0c && a.parg = 0 && a.paux <> 2
            && b.pop = 0x0b ->
-        incr peephole_rewrites; b :: rewrite rest
+        incr peephole_rewrites; rewrite (b :: acc) rest
     | a :: b :: rest
       when a.pop = 0x42 && a.parg64 = 0L
            && (match b.pop with
                | 0x7c | 0x7d | 0x84 | 0x85 | 0x86 | 0x87 | 0x88
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x42 && a.parg64 = -1L && b.pop = 0x83 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x41 && a.parg64 = 0L
            && (match b.pop with
                | 0x6a | 0x6b | 0x72 | 0x73 | 0x74 | 0x75 | 0x76
                  -> true
                | _ -> false) ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when a.pop = 0x41 && a.parg64 = -1L && b.pop = 0x71 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest
       when (a.pop = 0xac || a.pop = 0xad) && b.pop = 0xa7 ->
-        incr peephole_rewrites; rewrite rest
+        incr peephole_rewrites; rewrite acc rest
     | a :: b :: rest when a.pop = 0xa7 && b.pop = 0xac ->
-        incr peephole_rewrites; mkop 0xc2 :: rewrite rest
+        incr peephole_rewrites; rewrite (mkop 0xc2 :: acc) rest
     | a :: b :: rest
       when a.pop = b.pop
            && (match a.pop with
                | 0xc0 | 0xc1 | 0xc2 | 0xc3 | 0xc4 -> true
                | _ -> false) ->
-        incr peephole_rewrites; a :: rewrite rest
+        incr peephole_rewrites; rewrite (a :: acc) rest
     | a :: b :: rest when a.pop = 0x41 && b.pop = 0xad ->
         incr peephole_rewrites;
-        mkc64 (Int64.logand a.parg64 0xffffffffL) :: rewrite rest
+  rewrite (mkc64 (Int64.logand a.parg64 0xffffffffL) :: acc) rest
     | a :: b :: rest when a.pop = 0x41 && b.pop = 0xac ->
         incr peephole_rewrites;
-        mkc64 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xa7 ->
         incr peephole_rewrites;
-        mkc32 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc32 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc0 ->
         incr peephole_rewrites;
-        mkc64 (sext 8 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 8 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc1 ->
         incr peephole_rewrites;
-        mkc64 (sext 16 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 16 a.parg64) :: acc) rest
     | a :: b :: rest when a.pop = 0x42 && b.pop = 0xc2 ->
         incr peephole_rewrites;
-        mkc64 (sext 32 a.parg64) :: rewrite rest
+  rewrite (mkc64 (sext 32 a.parg64) :: acc) rest
     | a :: b :: rest
       when (a.pop = 0x42 && b.pop = 0x50)
            || (a.pop = 0x41 && b.pop = 0x45) ->
         incr peephole_rewrites;
-        mkc32 (if a.parg64 = 0L then 1L else 0L) :: rewrite rest
-    | a :: rest -> a :: rewrite rest in
+  rewrite (mkc32 (if a.parg64 = 0L then 1L else 0L) :: acc) rest
+    | a :: rest -> rewrite (a :: acc) rest in
   (* Cluster 22 propagation.  known: slot -> `C64 v | `C32 v
      | `Copy src.  A store invalidates copies of its slot. *)
   let propagate_enabled =
@@ -840,7 +853,7 @@ let peephole_body (src : string) : string =
     let instrs = decode () in
     let rec fixpoint rounds cur =
       let before = !peephole_rewrites in
-      let next = rewrite (propagate cur) in
+      let next = rewrite [] (propagate cur) in
       if !peephole_rewrites = before || rounds >= 16 then next
       else fixpoint (rounds + 1) next in
     let out = Buffer.create n in
@@ -1249,110 +1262,257 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
   let preds = Array.make nblocks [] in
   Array.iteri (fun bi ts ->
     List.iter (fun t -> preds.(t) <- bi :: preds.(t)) ts) succ;
+  (* Code-section slim: structured analysis must scale to
+     ococ-size functions.  The previous form kept an
+     nblocks x nblocks dominator matrix and rescanned loop
+     lists per block/edge -- a synthetic 8k-diamond function
+     (24k blocks) OOMed at ~5.9GiB even with
+     SA_WASM_NO_STRUCTURED=1 (analysis ran before the env
+     check), which is why large programs had to stay on the
+     dispatch form (+30B/function measured on syn20k).
+     Replacement, same eligibility semantics: Cooper et al.
+     iterative idom over reverse postorder + tin/tout
+     dominance queries, timestamped natural-loop walks
+     (count/min/max instead of a bool array per header),
+     interval sweeps for laminar/region checks, and hash
+     lookups for header/latch/target/depth.  All iterative:
+     no recursion depth proportional to block count. *)
   let reachable = Array.make nblocks false in
-  let rec reach i =
-    if not reachable.(i) then begin
-      reachable.(i) <- true; List.iter reach succ.(i)
-    end in
-  reach 0;
-  (* dominators, iterative over reachable blocks *)
-  let dom = Array.init nblocks (fun i ->
-    Array.init nblocks (fun j -> i = 0 && j = 0 || i <> 0)) in
-  let dom_changed = ref true in
-  while !dom_changed do
-    dom_changed := false;
-    for i = 1 to nblocks - 1 do
-      if reachable.(i) then begin
-        let rp = List.filter (fun p -> reachable.(p)) preds.(i) in
-        (match rp with
-         | [] -> ()
-         | p0 :: rest ->
-             let nd = Array.copy dom.(p0) in
-             List.iter (fun p ->
-               for j = 0 to nblocks - 1 do
-                 nd.(j) <- nd.(j) && dom.(p).(j)
-               done) rest;
-             nd.(i) <- true;
-             if nd <> dom.(i) then begin
-               dom.(i) <- nd; dom_changed := true
-             end)
-      end
+  let rpo_rev = ref [] in
+  if nblocks > 0 then begin
+    (* iterative DFS: postorder list, reversed = RPO *)
+    let stack = ref [ (0, false) ] in
+    reachable.(0) <- true;
+    while !stack <> [] do
+      match !stack with
+      | [] -> ()
+      | (i, true) :: rest ->
+          stack := rest; rpo_rev := i :: !rpo_rev
+      | (i, false) :: rest ->
+          stack := (i, true) :: rest;
+          List.iter (fun t ->
+            if not reachable.(t) then begin
+              reachable.(t) <- true;
+              stack := (t, false) :: !stack
+            end) succ.(i)
     done
-  done;
-  (* natural loops from back edges (target dominates source) *)
-  let loop_body : (int, bool array) Hashtbl.t = Hashtbl.create 8 in
+  end;
+  let rpo = !rpo_rev in
+  let rpo_pos = Array.make nblocks (-1) in
+  List.iteri (fun i b -> rpo_pos.(b) <- i) rpo;
+  let idom = Array.make nblocks (-1) in
+  if nblocks > 0 then begin
+    idom.(0) <- 0;
+    let intersect a b =
+      let a = ref a and b = ref b in
+      while !a <> !b do
+        while rpo_pos.(!a) > rpo_pos.(!b) do a := idom.(!a) done;
+        while rpo_pos.(!b) > rpo_pos.(!a) do b := idom.(!b) done
+      done;
+      !a in
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      List.iter (fun b ->
+        if b <> 0 then begin
+          let new_idom = ref (-1) in
+          List.iter (fun pr ->
+            if reachable.(pr) && idom.(pr) >= 0 then
+              new_idom :=
+                (if !new_idom < 0 then pr
+                 else intersect pr !new_idom)) preds.(b);
+          if !new_idom >= 0 && idom.(b) <> !new_idom then begin
+            idom.(b) <- !new_idom; changed := true
+          end
+        end) rpo
+    done
+  end;
+  (* tin/tout on the idom tree for O(1) dominance queries *)
+  let dom_tin = Array.make nblocks (-1) in
+  let dom_tout = Array.make nblocks (-1) in
+  if nblocks > 0 then begin
+    let children = Array.make nblocks [] in
+    for i = 1 to nblocks - 1 do
+      if idom.(i) >= 0 then
+        children.(idom.(i)) <- i :: children.(idom.(i))
+    done;
+    let timer = ref 0 in
+    let stack = ref [ (0, false) ] in
+    while !stack <> [] do
+      match !stack with
+      | [] -> ()
+      | (i, true) :: rest ->
+          stack := rest; dom_tout.(i) <- !timer
+      | (i, false) :: rest ->
+          dom_tin.(i) <- !timer; incr timer;
+          stack := (i, true) :: rest;
+          List.iter (fun c -> stack := (c, false) :: !stack)
+            children.(i)
+    done
+  end;
+  let dominates t bi =
+    dom_tin.(t) >= 0 && dom_tin.(t) <= dom_tin.(bi)
+    && dom_tout.(bi) <= dom_tout.(t) in
+  (* natural loops from back edges (target dominates source);
+     per header keep only (gen, count, min, max) over a shared
+     timestamp array -- no bool array per header *)
+  let loop_seen = Array.make nblocks 0 in
+  let loop_gen = ref 0 in
+  let loop_acc : (int, int * int ref * int ref * int ref) Hashtbl.t =
+    Hashtbl.create 8 in
   Array.iteri (fun bi ts ->
     List.iter (fun t ->
-      if reachable.(bi) && dom.(bi).(t) && t <= bi then begin
-        let body = match Hashtbl.find_opt loop_body t with
-          | Some b -> b
-          | None -> let b = Array.make nblocks false in
-                    Hashtbl.replace loop_body t b; b in
-        body.(t) <- true;
-        let rec walk i =
-          if not body.(i) then begin
-            body.(i) <- true;
-            List.iter walk preds.(i)
-          end in
-        walk bi
+      if reachable.(bi) && t <= bi && dominates t bi then begin
+        let (gen, count, mn, mx) =
+          match Hashtbl.find_opt loop_acc t with
+          | Some a -> a
+          | None ->
+              incr loop_gen;
+              let a = (!loop_gen, ref 0, ref t, ref t) in
+              Hashtbl.replace loop_acc t a; a in
+        let stack = ref [ bi ] in
+        if loop_seen.(t) <> gen then begin
+          loop_seen.(t) <- gen; incr count
+        end;
+        while !stack <> [] do
+          match !stack with
+          | [] -> ()
+          | i :: rest ->
+              stack := rest;
+              if loop_seen.(i) <> gen then begin
+                loop_seen.(i) <- gen; incr count;
+                if i < !mn then mn := i;
+                if i > !mx then mx := i;
+                stack := preds.(i) @ !stack
+              end
+        done
       end) ts) succ;
+  (* loops as (header, latch, body_count, body_min), sorted
+     by header; latch = max body block (old semantics) *)
   let loops =
-    Hashtbl.fold (fun h body acc ->
-      let s = ref h in
-      Array.iteri (fun i inb -> if inb && i > !s then s := i) body;
-      (h, !s, body) :: acc) loop_body []
+    Hashtbl.fold (fun h (_, count, mn, mx) acc ->
+      (h, !mx, !count, !mn) :: acc) loop_acc []
     |> List.sort compare in
   let structured_ok = ref
     (Sys.getenv_opt "SA_WASM_NO_STRUCTURED" = None
      && Array.for_all (fun r -> r) reachable) in
-  (* loop ranges contiguous and laminar *)
-  List.iter (fun (h, s, body) ->
-    for i = h to s do
-      if not body.(i) then structured_ok := false
-    done) loops;
-  List.iter (fun (h1, s1, _) ->
-    List.iter (fun (h2, s2, _) ->
-      if h1 < h2 && h2 <= s1 && s1 < s2 then
-        structured_ok := false) loops) loops;
-  let is_header t = List.exists (fun (h, _, _) -> h = t) loops in
-  let in_loop i (h, s, _) = h <= i && i <= s in
+  (* loop ranges contiguous: body blocks are distinct ints
+     in [min, latch]; contiguous on [h, latch] with nothing
+     outside iff min = h and count = latch - h + 1 *)
+  List.iter (fun (h, s, count, mn) ->
+    if mn <> h || count <> s - h + 1 then
+      structured_ok := false) loops;
+  (* laminar: interval sweep over header-sorted loops *)
+  let () =
+    let stack = ref [] in
+    List.iter (fun (h, s, _, _) ->
+      let rec pop () =
+        match !stack with
+        | (_, ps) :: rest when ps < h -> stack := rest; pop ()
+        | _ -> () in
+      pop ();
+      (match !stack with
+       | (_, ps) :: _ when s > ps -> structured_ok := false
+       | _ -> ());
+      stack := (h, s) :: !stack) loops in
+  let header_latch : (int, int) Hashtbl.t = Hashtbl.create 8 in
+  List.iter (fun (h, s, _, _) ->
+    Hashtbl.replace header_latch h s) loops;
+  (* innermost loop region containing block t as a non-header
+     member (h < t <= latch); None = top region.  Sweep with
+     a nesting stack; exact under laminar ranges, and
+     non-laminar already forces dispatch above. *)
+  let region_of_block : (int * int) option array =
+    Array.make nblocks None in
+  let () =
+    let pending = ref loops in
+    let stack = ref [] in
+    for t = 0 to nblocks - 1 do
+      let rec add () =
+        match !pending with
+        | (h, s, _, _) :: rest when h < t ->
+            pending := rest; stack := (h, s) :: !stack; add ()
+        | _ -> () in
+      add ();
+      let rec pop () =
+        match !stack with
+        | (_, s) :: rest when s < t -> stack := rest; pop ()
+        | _ -> () in
+      pop ();
+      region_of_block.(t) <-
+        (match !stack with top :: _ -> Some top | [] -> None)
+    done in
   Array.iteri (fun bi ts ->
     List.iter (fun t ->
       if t <= bi
-         && not (is_header t
-                 && List.exists (fun lp ->
-                      fst3 lp = t && in_loop bi lp) loops)
+         && not (match Hashtbl.find_opt header_latch t with
+                 | Some s -> bi <= s
+                 | None -> false)
       then structured_ok := false;
-      (* entry into a loop middle from outside the loop *)
-      List.iter (fun ((h, s, _) as lp) ->
-        if h < t && t <= s && not (in_loop bi lp)
-        then structured_ok := false) loops) ts) succ;
+      (* entry into a loop middle from outside the loop:
+         the innermost loop containing t as a non-header
+         member must also contain bi (ancestors then do) *)
+      (match region_of_block.(t) with
+       | Some (h, s) when not (h <= bi && bi <= s) ->
+           structured_ok := false
+       | _ -> ())) ts) succ;
   let structured = !structured_ok in
   if preassign = None then
     (if structured then incr structured_funcs else incr dispatch_funcs);
   (* forward targets needing a block construct *)
-  let fwd_targets =
-    let acc = ref [] in
-    Array.iteri (fun bi ts ->
-      List.iter (fun t ->
-        if t > bi + 1 && not (List.mem t !acc) then acc := t :: !acc) ts)
-      succ;
-    !acc in
-  (* innermost loop region containing target block t as a
-     non-header member; None = top region *)
-  let region_of t =
-    let best = ref None in
-    List.iter (fun (h, s, _) ->
-      if h < t && t <= s then
-        (match !best with
-         | Some (bh, _) when bh >= h -> ()
-         | _ -> best := Some (h, s))) loops;
-    !best in
+  let is_fwd_target = Array.make nblocks false in
+  let fwd_targets = ref [] in
+  Array.iteri (fun bi ts ->
+    List.iter (fun t ->
+      if t > bi + 1 && not is_fwd_target.(t) then begin
+        is_fwd_target.(t) <- true;
+        fwd_targets := t :: !fwd_targets
+      end) ts) succ;
+  (* targets grouped by region header (-1 = top), each list
+     descending (outermost/largest target opens first) *)
+  let targets_by_region : (int, int list) Hashtbl.t =
+    Hashtbl.create 8 in
+  List.iter (fun t ->
+    let key =
+      match region_of_block.(t) with
+      | Some (h, _) -> h | None -> -1 in
+    let cur =
+      match Hashtbl.find_opt targets_by_region key with
+      | Some l -> l | None -> [] in
+    Hashtbl.replace targets_by_region key (t :: cur)) !fwd_targets;
+  Hashtbl.iter (fun k l ->
+    Hashtbl.replace targets_by_region k
+      (List.sort (fun a b -> compare b a) l)) targets_by_region;
   let targets_in_region region =
-    List.filter (fun t -> region_of t = region) fwd_targets
-    |> List.sort (fun a b -> compare b a) in
-  (* open construct stack, innermost first: (is_loop, id) *)
+    let key = match region with Some (h, _) -> h | None -> -1 in
+    match Hashtbl.find_opt targets_by_region key with
+    | Some l -> l | None -> [] in
+  (* loops by latch, headers descending (innermost first) *)
+  let loops_by_latch : (int, int list) Hashtbl.t =
+    Hashtbl.create 8 in
+  List.iter (fun (h, s, _, _) ->
+    let cur =
+      match Hashtbl.find_opt loops_by_latch s with
+      | Some l -> l | None -> [] in
+    Hashtbl.replace loops_by_latch s (h :: cur)) loops;
+  Hashtbl.iter (fun k l ->
+    Hashtbl.replace loops_by_latch k
+      (List.sort (fun a b -> compare b a) l)) loops_by_latch;
+  (* open construct stack, innermost first: (is_loop, id);
+     position map gives O(1) br depth (stack can hold one
+     construct per forward target in mega functions) *)
   let cstack : (bool * int) list ref = ref [] in
+  let cstack_pos : (bool * int, int) Hashtbl.t = Hashtbl.create 16 in
+  let cstack_size = ref 0 in
+  let cpush c =
+    Hashtbl.replace cstack_pos c !cstack_size;
+    incr cstack_size; cstack := c :: !cstack in
+  let cpop () =
+    match !cstack with
+    | c :: rest ->
+        Hashtbl.remove cstack_pos c;
+        decr cstack_size; cstack := rest; Some c
+    | [] -> None in
   let pc = if structured then -1 else declare "$pc" I32 in
   let saw_return = ref false in
   let b_ c = Buffer.add_char body (Char.chr c) in
@@ -1362,7 +1522,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
      escape -- checkpoint the heap pointer on entry and rewind
      it on return, so repeated calls reuse the same region
      instead of growing pages.  Wider shapes stay bump-only
-     (release no-op debt disclosed): rewinding past a heap
+     (wider shapes stay bump): rewinding past a heap
      object that escaped would corrupt it. *)
   let stack_restore =
     let has_stack = ref false and unsafe = ref false in
@@ -1388,7 +1548,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     (* open top-region forward-target blocks, outermost
        (largest target) first *)
     List.iter (fun t ->
-      b_ 0x02; b_ 0x40; cstack := (false, t) :: !cstack)
+      b_ 0x02; b_ 0x40; cpush (false, t))
       (targets_in_region None)
   end else begin
     b_ 0x03; b_ 0x40;
@@ -1404,19 +1564,19 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          before its code, then open a loop construct if this
          block is a natural-loop header, with the loop
          region's target blocks inside it *)
-      if List.mem bi fwd_targets then begin
-        (match !cstack with
-         | (false, t) :: rest when t = bi -> cstack := rest
+      if is_fwd_target.(bi) then begin
+        (match cpop () with
+         | Some (false, t) when t = bi -> ()
          | _ -> err ("structured block stack mismatch in " ^ sg.fname));
         b_ 0x0b
       end;
-      List.iter (fun (h, s, _) ->
-        if h = bi then begin
-          b_ 0x03; b_ 0x40; cstack := (true, h) :: !cstack;
-          List.iter (fun t ->
-            b_ 0x02; b_ 0x40; cstack := (false, t) :: !cstack)
-            (targets_in_region (Some (h, s)))
-        end) loops
+      (match Hashtbl.find_opt header_latch bi with
+       | Some s ->
+           b_ 0x03; b_ 0x40; cpush (true, bi);
+           List.iter (fun t ->
+             b_ 0x02; b_ 0x40; cpush (false, t))
+             (targets_in_region (Some (bi, s)))
+       | None -> ())
     end else b_ 0x0b;
     (* Cluster 17 fallthrough: block bi's code sits just before
        block bi+1's code (nested-block dispatch layout), so a
@@ -1431,12 +1591,13 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
              back edge: br to the loop construct (continue) *)
           let construct =
             if target <= bi then (true, target) else (false, target) in
-          let rec depth d = function
-            | [] -> err ("structured goto target not open in "
-                         ^ sg.fname)
-            | x :: _ when x = construct -> d
-            | _ :: rest -> depth (d + 1) rest in
-          b_ 0x0c; uleb body (depth 0 !cstack + extra)
+          let depth =
+            match Hashtbl.find_opt cstack_pos construct with
+            | Some pos -> !cstack_size - 1 - pos
+            | None ->
+                err ("structured goto target not open in "
+                     ^ sg.fname) in
+          b_ 0x0c; uleb body (depth + extra)
         end else begin
           b_ 0x41; sleb64 body (Int64.of_int target);
           b_ 0x21; uleb body pc;
@@ -1795,6 +1956,75 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                     else op in
                   Buffer.add_char body (Char.chr (binop_byte w op)));
              Buffer.add_char body '\x21'; uleb body di)
+    | Call { dst; func; args }
+      when func = "sa_wasm_mem_reserve"
+           || func = "sa_wasm_mem_commit" ->
+        (* mmap lazy commit primops (runtime-mem): reserve
+           advances the heap frontier (global 0) 16-aligned
+           without memory.grow, so a PROT_NONE reserve at
+           the tail does not count in byteLength; commit
+           grows linear memory to addr+len (segment commit
+           via mprotect).  Interior reserves are covered
+           when a later allocation grows past them --
+           linear memory is contiguous, disclosed. *)
+        let b c = Buffer.add_char body (Char.chr c) in
+        let lg i = b 0x20; uleb body i in
+        let ls i = b 0x21; uleb body i in
+        let imm64 v = b 0x42; sleb64 body v in
+        if func = "sa_wasm_mem_reserve" then begin
+          (match args, dst with
+           | [ a ], Some d ->
+               set_prim d Sa_types.Ptr;
+               let len = declare "$rsv_len" I64 in
+               let base = declare "$rsv_base" I64 in
+               let nw = declare "$rsv_new" I64 in
+               let di = declare d I64 in
+               emit_value I64 a.aval; ls len;
+               b 0x23; uleb body 0; b 0xad;
+               imm64 15L; b 0x7c; imm64 (-16L); b 0x83; ls base;
+               lg base; lg len; b 0x7c; ls nw;
+               lg nw; imm64 4294967296L; b 0x55;
+               lg nw; lg base; b 0x53; b 0x72;
+               b 0x04; b 0x40;
+               imm64 0L; ls di;
+               b 0x05;
+               lg nw; b 0xa7; b 0x24; uleb body 0;
+               lg base; ls di;
+               b 0x0b
+           | _ -> err "sa_wasm_mem_reserve arity")
+        end else begin
+          (match args, dst with
+           | [ a; l ], Some d ->
+               set_prim d Sa_types.I32;
+               let addr = declare "$cmt_addr" I64 in
+               let ende = declare "$cmt_end" I64 in
+               let cur = declare "$cmt_cur" I64 in
+               let di = declare d I32 in
+               emit_value I64 a.aval; ls addr;
+               lg addr; emit_value I64 l.aval; b 0x7c; ls ende;
+               lg ende; imm64 4294967296L; b 0x55;
+               lg ende; lg addr; b 0x53; b 0x72;
+               b 0x04; b 0x40;
+               b 0x41; sleb64 body (-1L); ls di;
+               b 0x05;
+               b 0x3f; b 0x00; b 0xad; imm64 65536L; b 0x7e; ls cur;
+               lg ende; lg cur; b 0x55;
+               b 0x04; b 0x40;
+               lg ende; lg cur; b 0x7d;
+               imm64 65535L; b 0x7c; imm64 65536L; b 0x80;
+               b 0xa7; b 0x40; b 0x00;
+               b 0x41; sleb64 body (-1L); b 0x46;
+               b 0x04; b 0x40;
+               b 0x41; sleb64 body (-1L); ls di;
+               b 0x05;
+               b 0x41; sleb64 body 0L; ls di;
+               b 0x0b;
+               b 0x05;
+               b 0x41; sleb64 body 0L; ls di;
+               b 0x0b;
+               b 0x0b
+           | _ -> err "sa_wasm_mem_commit arity")
+        end
     | Call { dst; func; args } ->
         (match dst, Hashtbl.find_opt sigs func with
          | Some d, Some callee -> set_prim d callee.return_ty
@@ -1875,14 +2105,16 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | Some tag ->
              (* block $catch (result i64)
                   try_table (result i64)
-                    (catch thr_tag $catch) ... *)
+                    (catch thr_tag $catch) ...
+                catch depth excludes the try_table itself:
+                $catch is depth 0, not 1 (muse 102583) *)
              Buffer.add_char body '\x02';
              Buffer.add_char body '\x7e';
              Buffer.add_char body '\x1f';
              Buffer.add_char body '\x7e';
              Buffer.add_char body '\x01';
              Buffer.add_char body '\x00';
-             uleb body tag; uleb body 1
+             uleb body tag; uleb body 0
          | None -> ());
         List.iter2 (fun arg w -> emit_value w arg.aval) args param_wtys;
         let code = declare "$closure_code" I64 in
@@ -2344,15 +2576,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     if structured then
       (* close loop constructs whose latch is this block,
          innermost (largest header) first *)
-      List.iter (fun (h, s, _) ->
-        if s = bi then begin
-          (match !cstack with
-           | (true, t) :: rest when t = h -> cstack := rest
-           | _ -> err ("structured loop stack mismatch in "
-                       ^ sg.fname));
-          b_ 0x0b
-        end)
-        (List.sort (fun (a, _, _) (b, _, _) -> compare b a) loops)
+      List.iter (fun h ->
+        (match cpop () with
+         | Some (true, t) when t = h -> ()
+         | _ -> err ("structured loop stack mismatch in "
+                     ^ sg.fname));
+        b_ 0x0b)
+        (match Hashtbl.find_opt loops_by_latch bi with
+         | Some l -> l | None -> [])
   ) blocks;
   if not !saw_return then err ("no return in " ^ sg.fname);
   if structured then begin
@@ -2425,19 +2656,20 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     emit_func_gen None m sigs index_of const_addr indirect
       table_size try_table_form thr_tag sg in
   locals_before := !locals_before + List.length slots;
-  (* cluster 28: coalesce cost is superlinear in slot count
-     (list-set liveness/interference); skip it for large
-     functions (SA_WASM_COALESCE_MAX_SLOTS, default 128) --
-     on the 54571-line shape it cost ~90% of build time for
-     no volume win.  Small functions keep cluster 19. *)
+  (* cluster 28 cap, revisited in code-section slim: the
+     list-set liveness/interference below was superlinear,
+     so large functions skipped coalescing -- but those are
+     exactly where local indices exceed one uleb byte and
+     slot reuse pays per get/set.  Interval coloring (below)
+     is near-linear, so the default cap rises to 32768. *)
   (* cluster 30 (lion 98333 #5): caps are clamped, so a huge
      env value cannot turn a performance knob into unbounded
      compile time/memory; semantics unchanged at any cap. *)
   let coalesce_max =
     match Sys.getenv_opt "SA_WASM_COALESCE_MAX_SLOTS" with
     | Some v -> (match int_of_string_opt v with
-        | Some n -> max 0 (min 1024 n) | None -> 128)
-    | None -> 128 in
+        | Some n -> max 0 (min 131072 n) | None -> 32768)
+    | None -> 32768 in
   if Sys.getenv_opt "SA_WASM_NO_COALESCE" <> None
      || List.length slots > coalesce_max then begin
     locals_after := !locals_after + List.length slots; out1
@@ -2528,6 +2760,9 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
       | Rdtsc dst -> ([], [ dst ])
       | Label _ | Native _ -> ([], [])
     in
+    if List.length slots <= 128 then begin
+    (* small functions: exact interference graph
+       (cluster 19) merges more than intervals *)
     (* backward liveness at block granularity with in-block
        replay for interference: live_out[bi], then walk the
        block backwards; at each def, the defined name
@@ -2657,7 +2892,172 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
         emit_func_gen (Some preassign) m sigs index_of const_addr
           indirect table_size try_table_form thr_tag sg in
       out2
+    end else begin
+    (* Code-section slim: interval coloring replaces the
+       list-set liveness/interference graph (superlinear in
+       names x blocks; capped at 128 slots, so mega
+       functions kept 2-3 byte local indices on every
+       get/set).  Each name gets a conservative live
+       interval over layout instruction order:
+       [first def (0 if read before def), last use],
+       extended to the latch of any loop (back-edge range)
+       containing a use -- a value used in a loop may be
+       needed again next iteration, so it stays live to
+       the latch even past its last textual use.  Two names
+       whose intervals do not overlap are never both needed
+       at one program point (any path from the later def
+       back to the earlier use crosses a back edge whose
+       latch would have extended the earlier interval past
+       the later def), so they may share a slot.  This
+       over-approximates interference vs the old graph
+       (copy-source exclusion is dropped): it can merge
+       less, never unsoundly.  Coloring is greedy by
+       interval start per width class. *)
+    let block_off = Array.make (nblocks + 1) 0 in
+    Array.iteri (fun bi insts ->
+      block_off.(bi + 1) <- block_off.(bi) + List.length insts)
+      blocks;
+    (* loop ranges: header -> max back-edge source *)
+    let loop_latch : (int, int) Hashtbl.t = Hashtbl.create 8 in
+    Array.iteri (fun bi ts ->
+      List.iter (fun t ->
+        if t <= bi then
+          let cur = match Hashtbl.find_opt loop_latch t with
+            | Some l -> l | None -> t in
+          if bi > cur then Hashtbl.replace loop_latch t bi) ts)
+      succ;
+    (* per block: max latch among loop ranges covering it,
+       via sweep events + segment tree over latch values *)
+    let block_extend = Array.make nblocks (-1) in
+    if Hashtbl.length loop_latch > 0 && nblocks > 0 then begin
+      let size = ref 1 in
+      while !size < nblocks do size := !size * 2 done;
+      let seg = Array.make (2 * !size) 0 in
+      let seg_add latch delta =
+        let i = ref (latch + !size) in
+        seg.(!i) <- seg.(!i) + delta;
+        i := !i / 2;
+        while !i >= 1 do
+          seg.(!i) <- seg.(2 * !i) + seg.(2 * !i + 1);
+          i := !i / 2
+        done in
+      let seg_max () =
+        if seg.(1) = 0 then -1
+        else begin
+          let i = ref 1 in
+          while !i < !size do
+            i := if seg.(2 * !i + 1) > 0 then 2 * !i + 1
+                 else 2 * !i
+          done;
+          !i - !size
+        end in
+      let starts = Array.make nblocks [] in
+      let ends = Array.make nblocks [] in
+      Hashtbl.iter (fun h latch ->
+        starts.(h) <- latch :: starts.(h);
+        if latch + 1 < nblocks then
+          ends.(latch + 1) <- latch :: ends.(latch + 1))
+        loop_latch;
+      for bi = 0 to nblocks - 1 do
+        List.iter (fun l -> seg_add l (-1)) ends.(bi);
+        List.iter (fun l -> seg_add l 1) starts.(bi);
+        block_extend.(bi) <- seg_max ()
+      done
+    end;
+    (* name intervals *)
+    let iv_start : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let iv_end : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let iv_def : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    Array.iteri (fun bi insts ->
+      List.iteri (fun ii inst ->
+        let idx = block_off.(bi) + ii in
+        let (u, d) = uses_defs inst in
+        List.iter (fun x ->
+          if not (Hashtbl.mem iv_start x) then
+            Hashtbl.replace iv_start x
+              (match Hashtbl.find_opt iv_def x with
+               | Some _ -> idx | None -> 0);
+          let e = match Hashtbl.find_opt iv_end x with
+            | Some e -> e | None -> idx in
+          let e = max e idx in
+          let e =
+            if block_extend.(bi) >= 0 then
+              max e (block_off.(block_extend.(bi) + 1) - 1)
+            else e in
+          Hashtbl.replace iv_end x e) u;
+        List.iter (fun x ->
+          if not (Hashtbl.mem iv_def x) then begin
+            Hashtbl.replace iv_def x idx;
+            if not (Hashtbl.mem iv_start x) then
+              Hashtbl.replace iv_start x idx
+          end;
+          (* last def extends the interval too: a later
+             redefinition overwrites a merged slot *)
+          let e = match Hashtbl.find_opt iv_end x with
+            | Some e -> max e idx | None -> idx in
+          Hashtbl.replace iv_end x e) d)
+        insts) blocks;
+    let interval nm =
+      (match Hashtbl.find_opt iv_start nm with
+       | Some s -> s | None -> 0),
+      (match Hashtbl.find_opt iv_end nm with
+       | Some e -> e | None -> 0) in
+    (* coloring: params and '$' slots pinned at their index;
+       other slots greedy by interval start, same-wty
+       classes colored independently *)
+    let pinned (nm, i) =
+      i < n_params || String.contains nm '$' in
+    let preassign : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    let next_idx = ref n_params in
+    let fresh_idx () =
+      let i = !next_idx in incr next_idx; i in
+    List.iter (fun (key, nm, _w, i) ->
+      if pinned (nm, i) then
+        Hashtbl.replace preassign key
+          (if i < n_params then i else fresh_idx ())) slots;
+    let rest =
+      List.filter (fun (_key, nm, _w, i) -> not (pinned (nm, i))) slots
+      |> List.sort (fun (_, a, _, _) (_, b, _, _) ->
+           compare (fst (interval a)) (fst (interval b))) in
+    (* color classes: (wty, index, last interval end) *)
+    let classes : (wty * int * int) list ref = ref [] in
+    List.iter (fun (key, nm, w, _i) ->
+      let (st, en) = interval nm in
+      let rec pick best = function
+        | [] -> best
+        | (w', i, last_end) :: tl ->
+            let best =
+              if w' = w && last_end < st then
+                match best with
+                | Some (_, be) when be >= last_end -> best
+                | _ -> Some (i, last_end)
+              else best in
+            pick best tl in
+      let idx =
+        match pick None !classes with
+        | Some (i, _) -> i
+        | None -> fresh_idx () in
+      classes :=
+        (match List.find_opt (fun (w', i, _) -> w' = w && i = idx)
+                 !classes with
+         | Some _ ->
+             List.map (fun (w', i, last_end) ->
+               if w' = w && i = idx then (w', i, en)
+               else (w', i, last_end)) !classes
+         | None -> (w, idx, en) :: !classes);
+      Hashtbl.replace preassign key idx) rest;
+    let distinct =
+      Hashtbl.fold (fun _ i acc ->
+        if List.mem i acc then acc else i :: acc) preassign [] in
+    locals_after := !locals_after + List.length distinct;
+    if List.length distinct >= List.length slots then out1
+    else
+      let (out2, _, _) =
+        emit_func_gen (Some preassign) m sigs index_of const_addr
+          indirect table_size try_table_form thr_tag sg in
+      out2
   end
+    end
 
 (* Extern capability imports (cluster 3b; classification
    extended cluster 13).  Capability mask aligned with
@@ -2683,7 +3083,13 @@ let wasm_extern_cap_mask name =
     && String.sub name 0 (String.length p) = p in
   let mask = ref 0 in
   if starts "fd_" || starts "sqlite3_"
-     || List.mem name [ "dlopen"; "dlsym"; "dlclose" ]
+     || List.mem name [ "dlopen"; "dlsym"; "dlclose";
+          (* komodo FS extern batch 2026-12-28 *)
+          "sa_access"; "sa_chmod"; "sa_dup2";
+          "sa_fchmod"; "sa_fcntl"; "sa_fstat";
+          "sa_ioctl"; "sa_lstat"; "sa_pipe"; "sa_stat";
+          "sa_std_fd_dup_raw";
+          "sa_std_fd_is_terminal" ]
   then mask := !mask lor Cap_contract.cap_fs_bit;
   if starts "npm_" || starts "sa_js_" || starts "sa_env_"
      || starts "sa_time_" || starts "sa_modstate_"
@@ -2826,7 +3232,7 @@ let items_of m =
    analogue); main tid is 1, not the pid; chan capacity is
    recorded, not enforced (interp queue is unbounded). *)
 let thread_runtime_src =
-  let zeros = String.concat "" (List.init 96 (fun _ -> "\\x00")) in
+  let zeros = String.concat "" (List.init 192 (fun _ -> "\\x00")) in
   "@const SA_WASM_THR_STATE = hex:" ^ zeros ^ "\n"
   ^ "@const SA_WASM_CHAN_CLOSED_MSG = utf8:\"sa_task: send on closed channel\"\n"
   ^ {|
@@ -3776,31 +4182,446 @@ L_ENTRY:
 L_ENTRY:
     memcpy dst, src, n
     return dst
-@realloc(p: ptr, size: u64) -> ptr:
+@sa_wasm_mem_class(size: u64) -> i64:
 L_ENTRY:
-    br_null p -> L_ALLOC, L_COPY
-L_ALLOC:
-    q = alloc size
+    c0 = ult size, 17
+    br c0 -> L_R0, L_C1
+L_R0:
+    return 0
+L_C1:
+    c1 = ult size, 33
+    br c1 -> L_R1, L_C2
+L_R1:
+    return 1
+L_C2:
+    c2 = ult size, 65
+    br c2 -> L_R2, L_C3
+L_R2:
+    return 2
+L_C3:
+    c3 = ult size, 129
+    br c3 -> L_R3, L_C4
+L_R3:
+    return 3
+L_C4:
+    c4 = ult size, 257
+    br c4 -> L_R4, L_C5
+L_R4:
+    return 4
+L_C5:
+    c5 = ult size, 513
+    br c5 -> L_R5, L_C6
+L_R5:
+    return 5
+L_C6:
+    c6 = ult size, 1025
+    br c6 -> L_R6, L_C7
+L_R6:
+    return 6
+L_C7:
+    c7 = ult size, 2049
+    br c7 -> L_R7, L_C8
+L_R7:
+    return 7
+L_C8:
+    c8 = ult size, 4097
+    br c8 -> L_R8, L_C9
+L_R8:
+    return 8
+L_C9:
+    c9 = ult size, 8193
+    br c9 -> L_R9, L_C10
+L_R9:
+    return 9
+L_C10:
+    c10 = ult size, 16385
+    br c10 -> L_R10, L_C11
+L_R10:
+    return 10
+L_C11:
+    c11 = ult size, 32769
+    br c11 -> L_R11, L_C12
+L_R11:
+    return 11
+L_C12:
+    c12 = ult size, 65537
+    br c12 -> L_R12, L_R13
+L_R12:
+    return 12
+L_R13:
+    return 13
+@sa_wasm_mem_push(p: ptr, size: u64) -> void:
+L_ENTRY:
+    cur = add p, 0
+    cursize = add size, 0
+    tomun = add 0, 0
+    jmp L_SCAN
+L_SCAN:
+    idx = add 0, 0
+    jmp L_BLOOP
+L_BLOOP:
+    over = sgt idx, 13
+    br over -> L_MSCAN, L_BSLOT
+L_BSLOT:
+    st = &SA_WASM_THR_STATE
+    off = mul idx, 8
+    slot0 = add st, 80
+    prev = ptr_add slot0, off
+    node = load prev+0 as i64
+    jmp L_NLOOP
+L_NLOOP:
+    br_null node -> L_NEXTB, L_NCHK
+L_NCHK:
+    cap = load node+8 as i64
+    curend = add cur, cursize
+    nodehdr = sub node, 8
+    adj1 = eq curend, nodehdr
+    br adj1 -> L_MERGE, L_ADJ2
+L_ADJ2:
+    nodeend = add node, cap
+    curhdr = sub cur, 8
+    adj2 = eq nodeend, curhdr
+    br adj2 -> L_MERGE, L_NNEXT
+L_NNEXT:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_NLOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BLOOP
+L_MERGE:
+    nxt = load node+0 as i64
+    store prev+0, nxt as i64
+    lt = ult node, cur
+    br lt -> L_MLO, L_MSIZE
+L_MLO:
+    cur = add node, 0
+    jmp L_MSIZE
+L_MSIZE:
+    cursize = add cursize, cap
+    cursize = add cursize, 8
+    jmp L_SCAN
+L_MSCAN:
+    st3 = &SA_WASM_THR_STATE
+    mprev = add st3, 64
+    mnode = load mprev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null mnode -> L_DECIDE, L_MCHK
+L_MCHK:
+    mlen = load mnode+8 as i64
+    curlo = sub cur, 8
+    curhi = add cur, cursize
+    mhi = add mnode, mlen
+    madj1 = eq curhi, mnode
+    br madj1 -> L_MMERGE, L_MADJ2
+L_MADJ2:
+    madj2 = eq mhi, curlo
+    br madj2 -> L_MMERGE, L_MOVL
+L_MOVL:
+    mo1 = ult curlo, mhi
+    mo2 = ult mnode, curhi
+    movl = and mo1, mo2
+    br movl -> L_ABORT, L_MNEXT
+L_MNEXT:
+    mprev = add mnode, 0
+    mnode = load mnode+0 as i64
+    jmp L_MLOOP
+L_MMERGE:
+    mnxt = load mnode+0 as i64
+    store mprev+0, mnxt as i64
+    mlt = ult mnode, curlo
+    br mlt -> L_MLO1, L_MLO2
+L_MLO1:
+    mlo = add mnode, 0
+    jmp L_MHI
+L_MLO2:
+    mlo = add curlo, 0
+    jmp L_MHI
+L_MHI:
+    mgt = ugt mhi, curhi
+    br mgt -> L_MHI1, L_MHI2
+L_MHI1:
+    mtop = add mhi, 0
+    jmp L_MSET
+L_MHI2:
+    mtop = add curhi, 0
+    jmp L_MSET
+L_MSET:
+    cursize = sub mtop, mlo
+    cursize = sub cursize, 8
+    cur = add mlo, 8
+    tomun = add 0, 1
+    jmp L_SCAN
+L_DECIDE:
+    br tomun -> L_MINSERT, L_INSERT
+L_MINSERT:
+    mlo2 = sub cur, 8
+    mlen2 = add cursize, 8
+    mhead = load st3+64 as i64
+    store mlo2+0, mhead as i64
+    store mlo2+8, mlen2 as i64
+    store st3+64, mlo2 as i64
+    return
+L_ABORT:
+    return
+L_INSERT:
+    idx2 = call @sa_wasm_mem_class(cursize)
+    st2 = &SA_WASM_THR_STATE
+    off2 = mul idx2, 8
+    slot02 = add st2, 80
+    slot = ptr_add slot02, off2
+    head = load slot+0 as i64
+    store cur+0, head as i64
+    store cur+8, cursize as i64
+    store slot+0, cur as i64
+    hdr = sub cur, 8
+    one = add 0, 1
+    sign = shl one, 63
+    marked = or cursize, sign
+    store hdr+0, marked as i64
+    return
+@sa_wasm_mem_give(p: ptr) -> void:
+L_ENTRY:
+    br_null p -> L_RET, L_HDR
+L_HDR:
+    hdr = sub p, 8
+    size = load hdr+0 as u64
+    dup = slt size, 0
+    br dup -> L_RET, L_SMALL
+L_SMALL:
+    small = ult size, 16
+    br small -> L_RET, L_PUSH
+L_PUSH:
+    call @sa_wasm_mem_push(p, size)
+    return
+L_RET:
+    return
+@sa_wasm_mem_arena_restore(ptr: u64) -> void:
+L_ENTRY:
+    st = &SA_WASM_THR_STATE
+    prev = add st, 64
+    node = load prev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null node -> L_BUCKETS, L_MCHK
+L_MCHK:
+    nlen = load node+8 as i64
+    nend = add node, nlen
+    mdrop = ult ptr, nend
+    br mdrop -> L_MDROP, L_MKEEP
+L_MKEEP:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_MLOOP
+L_MDROP:
+    mnxt = load node+0 as i64
+    store prev+0, mnxt as i64
+    node = add mnxt, 0
+    jmp L_MLOOP
+L_BUCKETS:
+    idx = add 0, 0
+    jmp L_BLOOP
+L_BLOOP:
+    over = sgt idx, 13
+    br over -> L_RET, L_BSLOT
+L_BSLOT:
+    off = mul idx, 8
+    slot0 = add st, 80
+    bprev = ptr_add slot0, off
+    bnode = load bprev+0 as i64
+    jmp L_NLOOP
+L_NLOOP:
+    br_null bnode -> L_NEXTB, L_NCHK
+L_NCHK:
+    cap = load bnode+8 as i64
+    bend = add bnode, cap
+    bdrop = ult ptr, bend
+    br bdrop -> L_NDROP, L_NKEEP
+L_NKEEP:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_NLOOP
+L_NDROP:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    bnode = add bnxt, 0
+    jmp L_NLOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BLOOP
+L_RET:
+    return
+@sa_wasm_mem_take(size: u64) -> ptr:
+L_ENTRY:
+    tiny = ult size, 16
+    br tiny -> L_MIN, L_IDX
+L_MIN:
+    size = add 0, 16
+    jmp L_IDX
+L_IDX:
+    idx = call @sa_wasm_mem_class(size)
+    st = &SA_WASM_THR_STATE
+    jmp L_BUCKET
+L_BUCKET:
+    over = sgt idx, 13
+    br over -> L_MSCAN, L_SLOT
+L_SLOT:
+    off = mul idx, 8
+    slot0 = add st, 80
+    prev = ptr_add slot0, off
+    node = load prev+0 as i64
+    jmp L_LOOP
+L_LOOP:
+    br_null node -> L_NEXTB, L_CHK
+L_CHK:
+    cap = load node+8 as i64
+    fits = uge cap, size
+    br fits -> L_TAKE, L_NEXT
+L_NEXT:
+    prev = add node, 0
+    node = load node+0 as i64
+    jmp L_LOOP
+L_NEXTB:
+    idx = add idx, 1
+    jmp L_BUCKET
+L_TAKE:
+    nxt = load node+0 as i64
+    store prev+0, nxt as i64
+    t = add size, 7
+    used = and t, -8
+    rem = sub cap, used
+    split = uge rem, 24
+    br split -> L_SPLIT, L_WHOLE
+L_SPLIT:
+    rbase = add node, used
+    robj = add rbase, 8
+    rcap = sub rem, 8
+    store rbase+0, rcap as i64
+    call @sa_wasm_mem_push(robj, rcap)
+    hdr = sub node, 8
+    store hdr+0, used as i64
+    return node
+L_WHOLE:
+    hdr2 = sub node, 8
+    store hdr2+0, cap as i64
+    return node
+L_MSCAN:
+    mprev = add st, 64
+    mnode = load mprev+0 as i64
+    jmp L_MLOOP
+L_MLOOP:
+    br_null mnode -> L_NONE, L_MCHK
+L_MCHK:
+    mlen = load mnode+8 as i64
+    mneed = add size, 8
+    mfit = uge mlen, mneed
+    br mfit -> L_MALIGN, L_MNEXT
+L_MALIGN:
+    mal = and mnode, 7
+    br mal -> L_MNEXT, L_MTAKE
+L_MNEXT:
+    mprev = add mnode, 0
+    mnode = load mnode+0 as i64
+    jmp L_MLOOP
+L_MTAKE:
+    mnxt = load mnode+0 as i64
+    store mprev+0, mnxt as i64
+    mt = add size, 7
+    mused = and mt, -8
+    mcmt = add mused, 32
+    mcap = sub mlen, 8
+    mrem = sub mcap, mused
+    mhasrem = uge mrem, 24
+    br mhasrem -> L_MCMT, L_MCMTALL
+L_MCMTALL:
+    mcmt = add mlen, 0
+    jmp L_MCMT
+L_MCMT:
+    mc = call @sa_wasm_mem_commit(mnode, mcmt)
+    mbadc = ne mc, 0
+    br mbadc -> L_NONE, L_MHDR
+L_MHDR:
+    br mhasrem -> L_MSPLIT, L_MWHOLE
+L_MSPLIT:
+    store mnode+0, mused as i64
+    mrstart = add mnode, 8
+    mrstart = add mrstart, mused
+    store mrstart+0, 0 as i64
+    mrobj = add mrstart, 8
+    mrcap = sub mrem, 8
+    call @sa_wasm_mem_push(mrobj, mrcap)
+    mobj = add mnode, 8
+    return mobj
+L_MWHOLE:
+    store mnode+0, mcap as i64
+    mobj2 = add mnode, 8
+    return mobj2
+L_NONE:
+    return 0
+@sa_wasm_mem_alloc(size: u64, nozero: i64) -> ptr:
+L_ENTRY:
+    small = ult size, 16
+    br small -> L_MIN, L_EFF
+L_MIN:
+    eff = add 0, 16
+    jmp L_GO
+L_EFF:
+    eff = add size, 0
+    jmp L_GO
+L_GO:
+    q = call @sa_wasm_mem_take(eff)
+    br_null q -> L_BUMP, L_HAVE
+L_BUMP:
+    q = alloc eff
+    jmp L_HAVE
+L_HAVE:
+    br_null nozero -> L_ZERO, L_RET
+L_ZERO:
     memset q, 0, size
     return q
-L_COPY:
+L_RET:
+    return q
+@realloc(p: ptr, size: u64) -> ptr:
+L_ENTRY:
+    zero = eq size, 0
+    br zero -> L_ZERO, L_NONZERO
+L_ZERO:
+    br_null p -> L_ALLOC, L_KEEP
+L_KEEP:
+    return p
+L_NONZERO:
+    br_null p -> L_ALLOC, L_OLD
+L_OLD:
     hdr = sub p, 8
     old = load hdr+0 as u64
-    big = ugt old, size
-    br big -> L_SHRINK, L_GROW
-L_SHRINK:
-    q2 = alloc size
-    memcpy q2, p, size
-    return q2
-L_GROW:
-    q3 = alloc size
-    memcpy q3, p, old
-    tail = add q3, old
+    fits = uge old, size
+    br fits -> L_KEEP, L_MOVE
+L_MOVE:
+    q = call @sa_wasm_mem_take(size)
+    br_null q -> L_BUMP, L_COPY
+L_BUMP:
+    q = call @sa_wasm_mem_alloc(size, 1)
+    jmp L_COPY
+L_COPY:
+    memcpy q, p, old
+    tail = add q, old
     tlen = sub size, old
     memset tail, 0, tlen
-    return q3
+    call @sa_wasm_mem_give(p)
+    return q
+L_ALLOC:
+    q2 = call @sa_wasm_mem_take(size)
+    br_null q2 -> L_BUMP2, L_ZEROIT
+L_BUMP2:
+    q2 = call @sa_wasm_mem_alloc(size, 1)
+    jmp L_ZEROIT
+L_ZEROIT:
+    memset q2, 0, size
+    return q2
 @sa_mem_free(p: ptr) -> void:
 L_ENTRY:
+    call @sa_wasm_mem_give(p)
     return
 @sa_time_sleep_ns(ns: u64) -> i32:
 L_ENTRY:
@@ -3820,14 +4641,22 @@ L_LEN:
     br badlen -> L_ENOMEM, L_ZERO
 L_ZERO:
     zerolen = eq len, 0
-    br zerolen -> L_EINVAL, L_SCAN
+    br zerolen -> L_EINVAL, L_PROT
+L_PROT:
+    isnone = eq prot, 0
+    br isnone -> L_RESERVE, L_SCAN
+L_RESERVE:
+    q = call @sa_wasm_mem_reserve(len)
+    br_null q -> L_ENOMEM, L_RETQ
+L_RETQ:
+    return q
 L_SCAN:
     st = &SA_WASM_THR_STATE
     prev = add st, 64
     node = load prev+0 as i64
     jmp L_LOOP
 L_LOOP:
-    br_null node -> L_ALLOC, L_CHK
+    br_null node -> L_BSCAN, L_CHK
 L_CHK:
     nlen = load node+8 as i64
     fits = uge nlen, len
@@ -3852,8 +4681,67 @@ L_SPLIT:
     store st+64, rnode as i64
     jmp L_ZEROIT
 L_ZEROIT:
+    c = call @sa_wasm_mem_commit(node, len)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_MEMSET
+L_MEMSET:
     memset node, 0, len
     return node
+L_BSCAN:
+    bidx = add 0, 0
+    jmp L_BBLOOP
+L_BBLOOP:
+    bover = sgt bidx, 13
+    br bover -> L_ALLOC, L_BBSLOT
+L_BBSLOT:
+    boff = mul bidx, 8
+    bslot0 = add st, 80
+    bprev = ptr_add bslot0, boff
+    bnode = load bprev+0 as i64
+    jmp L_BNLOOP
+L_BNLOOP:
+    br_null bnode -> L_BNEXTB, L_BNCHK
+L_BNCHK:
+    bcap = load bnode+8 as i64
+    bspan = add bcap, 8
+    bfit = uge bspan, len
+    br bfit -> L_BTAKE, L_BNNEXT
+L_BNNEXT:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_BNLOOP
+L_BNEXTB:
+    bidx = add bidx, 1
+    jmp L_BBLOOP
+L_BTAKE:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    baddr = sub bnode, 8
+    bt = add len, 15
+    balen = and bt, -16
+    brem = sub bspan, balen
+    bhasrem = sge brem, 24
+    br bhasrem -> L_BSPLIT, L_BREM16
+L_BSPLIT:
+    brstart = add baddr, balen
+    store brstart+0, 0 as i64
+    brobj = add brstart, 8
+    brcap = sub brem, 8
+    call @sa_wasm_mem_push(brobj, brcap)
+    jmp L_BZERO
+L_BREM16:
+    bhas16 = sge brem, 16
+    br bhas16 -> L_BNODE, L_BZERO
+L_BNODE:
+    brstart2 = add baddr, balen
+    bhead = load st+64 as i64
+    store brstart2+0, bhead as i64
+    store brstart2+8, brem as i64
+    store st+64, brstart2 as i64
+    jmp L_BZERO
+L_BZERO:
+    memset baddr, 0, len
+    return baddr
 L_ALLOC:
     q = alloc len
     memset q, 0, len
@@ -3885,7 +4773,7 @@ L_SCAN:
     node = load prev+0 as i64
     jmp L_LOOP
 L_LOOP:
-    br_null node -> L_PUSH, L_CHK
+    br_null node -> L_BSCAN, L_CHK
 L_CHK:
     nlen = load node+8 as i64
     cend = add cur, curlen
@@ -3915,7 +4803,59 @@ L_MLO:
 L_MLEN:
     curlen = add curlen, nlen
     jmp L_SCAN
+L_BSCAN:
+    bidx = add 0, 0
+    jmp L_BBLOOP
+L_BBLOOP:
+    bover = sgt bidx, 13
+    br bover -> L_PUSH, L_BBSLOT
+L_BBSLOT:
+    boff = mul bidx, 8
+    bslot0 = add st, 80
+    bprev = ptr_add bslot0, boff
+    bnode = load bprev+0 as i64
+    jmp L_BNLOOP
+L_BNLOOP:
+    br_null bnode -> L_BNEXTB, L_BNCHK
+L_BNCHK:
+    bcap = load bnode+8 as i64
+    blo = sub bnode, 8
+    bhi = add bnode, bcap
+    bcend = add cur, curlen
+    badj1 = eq bcend, blo
+    br badj1 -> L_BMERGE, L_BADJ2
+L_BADJ2:
+    badj2 = eq bhi, cur
+    br badj2 -> L_BMERGE, L_BOVL
+L_BOVL:
+    bo1 = ult cur, bhi
+    bo2 = ult blo, bcend
+    bovl = and bo1, bo2
+    br bovl -> L_BAD, L_BNNEXT
+L_BNNEXT:
+    bprev = add bnode, 0
+    bnode = load bnode+0 as i64
+    jmp L_BNLOOP
+L_BNEXTB:
+    bidx = add bidx, 1
+    jmp L_BBLOOP
+L_BMERGE:
+    bnxt = load bnode+0 as i64
+    store bprev+0, bnxt as i64
+    blt = ult blo, cur
+    br blt -> L_BMLO, L_BMLEN
+L_BMLO:
+    cur = add blo, 0
+    jmp L_BMLEN
+L_BMLEN:
+    curlen = add curlen, bcap
+    curlen = add curlen, 8
+    jmp L_SCAN
 L_PUSH:
+    c = call @sa_wasm_mem_commit(cur, 16)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_NODE
+L_NODE:
     head = load st+64 as i64
     store cur+0, head as i64
     store cur+8, curlen as i64
@@ -3926,6 +4866,34 @@ L_OK:
 L_BAD:
     st2 = &SA_WASM_THR_STATE
     store st2+72, 22 as i64
+    return -1
+L_ENOMEM:
+    st3 = &SA_WASM_THR_STATE
+    store st3+72, 12 as i64
+    return -1
+@mprotect(addr: ptr, len: u64, prot: i32) -> i32:
+L_ENTRY:
+    badaddr = eq addr, 0
+    br badaddr -> L_EINVAL, L_LEN
+L_LEN:
+    zerolen = eq len, 0
+    br zerolen -> L_EINVAL, L_PROT
+L_PROT:
+    isnone = eq prot, 0
+    br isnone -> L_OK, L_COMMIT
+L_COMMIT:
+    c = call @sa_wasm_mem_commit(addr, len)
+    badc = ne c, 0
+    br badc -> L_ENOMEM, L_OK
+L_OK:
+    return 0
+L_EINVAL:
+    st = &SA_WASM_THR_STATE
+    store st+72, 22 as i64
+    return -1
+L_ENOMEM:
+    st2 = &SA_WASM_THR_STATE
+    store st2+72, 12 as i64
     return -1
 @sa_wasm_last_errno() -> i32:
 L_ENTRY:
@@ -5536,10 +6504,91 @@ let thread_runtime_deps = function
   | _ -> []
 
 let is_thread_helper name =
-  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_thr_"
+  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_mem_"
+  || String.length name >= 12 && String.sub name 0 12 = "sa_wasm_thr_"
   || String.length name >= 13 && String.sub name 0 13 = "sa_wasm_chan_"
   || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_cz_"
   || String.length name >= 11 && String.sub name 0 11 = "sa_wasm_mp_"
+
+(* Runtime-mem slim 2 (alloc/release reuse): heap [Alloc]
+   lowers to a call to sa_wasm_mem_alloc (free-list take or
+   bump, zeroed unless nozero, minimum 16 bytes so every
+   block can hold a free-list node), and [Release] of a
+   provenance root lowers to sa_wasm_mem_give.  The boundary
+   is Release_prov, shared with ASM/interp so the routes
+   cannot drift: a register defined exactly once by a heap
+   Alloc (not stack, not arena), plus home-slot loads that
+   inherit that provenance, with multi-release alias groups
+   pruned (ABA).  Everything else -- stack/arena alloc,
+   borrow, scalar, assign, call result, param, @const --
+   keeps Release a no-op: leak but safe.  Stack alloc stays
+   bump (stack-exit restore rewinds it); arena alloc stays
+   bump (ownership already transferred to the arena/GC).
+   Rewriting to plain Calls keeps Dce/inline/recheck seeing
+   the helper edges. *)
+let alloc_roots_of (sg : func_sig) (insts : instruction list) =
+  let arr = Array.of_list insts in
+  let defs : (string, int) Hashtbl.t = Hashtbl.create 32 in
+  let bump_def r =
+    Hashtbl.replace defs r
+      ((match Hashtbl.find_opt defs r with Some n -> n | None -> 0) + 1)
+  in
+  List.iter (fun prm -> bump_def prm.pname) sg.params;
+  Array.iter (fun inst ->
+      match inst.body with
+      | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+      | Atomic_rmw { dst; _ } | Borrow { dst; _ } | Assign { dst; _ }
+      | Op { dst; _ } | Ptr_add { dst; _ } | Try_op { dst; _ }
+      | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+      | Assume_borrow { dst; _ } | Rdtsc dst -> bump_def dst
+      | Cmpxchg { dst; ok; _ } ->
+          bump_def dst;
+          (match ok with Some o -> bump_def o | None -> ())
+      | Call { dst = Some d; _ } | Call_indirect { dst = Some d; _ } ->
+          bump_def d
+      | _ -> ()) arr;
+  let roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  Array.iter (fun inst ->
+      match inst.body with
+      | Alloc { dst; stack = false; arena = false; _ }
+        when Hashtbl.find_opt defs dst = Some 1 ->
+          Hashtbl.replace roots dst ()
+      | _ -> ()) arr;
+  Release_prov.extend
+    ~single:(fun r -> Hashtbl.find_opt defs r = Some 1)
+    ~roots arr 0 (Array.length arr);
+  roots
+
+let is_mem_helper name =
+  String.length name >= 12 && String.sub name 0 12 = "sa_wasm_mem_"
+
+(* Rewrite one function body; returns (body, mem_needed).
+   The mem helpers themselves keep the bump primitive. *)
+let rewrite_mem_body (sg : func_sig) (insts : instruction list) =
+  if is_mem_helper sg.fname || not (has_body sg)
+     || sg.fkind = Test_func then (insts, false)
+  else begin
+    let roots = alloc_roots_of sg insts in
+    let needed = ref false in
+    let arg aval = { acap = By_value; aval } in
+    let body =
+      List.map (fun inst ->
+          match inst.body with
+          | Alloc { dst; size; stack = false; arena = false; nozero } ->
+              needed := true;
+              { inst with body =
+                  Call { dst = Some dst; func = "sa_wasm_mem_alloc";
+                         args = [ arg size;
+                                  arg (Imm (if nozero then 1L else 0L)) ] } }
+          | Release r when Hashtbl.mem roots r ->
+              needed := true;
+              { inst with body =
+                  Call { dst = None; func = "sa_wasm_mem_give";
+                         args = [ arg (Reg r) ] } }
+          | _ -> inst) insts
+    in
+    (body, !needed)
+  end
 
 let inject_thread_runtime (m : module_) : module_ =
   let defined = defined_of m in
@@ -5631,7 +6680,26 @@ let inject_thread_runtime (m : module_) : module_ =
         | Some canon when sig_key sg = sig_key canon -> Some sg.fname
         | _ -> None) called
   in
-  if wanted = [] then m
+  (* alloc/release reuse needs the mem helpers even when no
+     runtime extern is called; then only the mem
+     helpers + state const are injected, not the whole
+     thread runtime. *)
+  let user_rewritten =
+    List.map (fun (sg, body) ->
+        let (body, needed) = rewrite_mem_body sg body in
+        (sg, body, needed)) (items_of m) in
+  let mem_needed =
+    List.exists (fun (_, _, needed) -> needed) user_rewritten in
+  (* Glue free-list: host-side allocations (allocBytes /
+     allocZero / descriptor / makeClosure) take the same
+     free list as sa_mem_free / alloc-release, so the mem
+     helpers are also injected (and alloc/give exported
+     for the glue) whenever the module imports any extern
+     a default-host face may allocate for.  Pure modules
+     with no extern and no heap alloc/release keep the
+     old shape (free list would be empty anyway). *)
+  let glue_needed = called <> [] in
+  if wanted = [] && not mem_needed && not glue_needed then m
   else begin
     let rt = Lazy.force rt in
     if List.exists (fun s -> is_thread_helper s.fname) m.sigs
@@ -5646,15 +6714,26 @@ let inject_thread_runtime (m : module_) : module_ =
           (thread_runtime_deps n)) wanted;
     let rt_items =
       List.filter_map (fun sg ->
-          if is_thread_helper sg.fname || List.mem sg.fname !keep
-          then Some (sg, body_insts rt sg) else None) rt.sigs in
+          if (wanted <> [] && is_thread_helper sg.fname)
+             || is_mem_helper sg.fname
+             || List.mem sg.fname !keep
+          then
+            let (body, _) =
+              rewrite_mem_body sg (body_insts rt sg) in
+            Some (sg, body)
+          else None) rt.sigs in
+    let rt_consts =
+      if wanted <> [] then rt.consts
+      else List.filter (fun c -> c.cname = "SA_WASM_THR_STATE")
+          rt.consts in
     let user_items =
-      List.filter (fun (sg, _) -> not (List.mem sg.fname wanted))
-        (items_of m) in
+      List.filter_map (fun (sg, body, _) ->
+          if List.mem sg.fname wanted then None
+          else Some (sg, body)) user_rewritten in
     let items = user_items @ rt_items in
     let items =
       List.mapi (fun i (sg, body) -> ({ sg with fid = i }, body)) items in
-    rebuild m items (m.consts @ rt.consts)
+    rebuild m items (m.consts @ rt_consts)
   end
 
 (* Stage 1: reachability.  Test functions are not wasm
@@ -5669,13 +6748,20 @@ let shrink_reachable (p : prepared) : prepared =
       m.consts
   in
   let dce = Dce.analyze no_test Dce.Full in
+  (* Mem helpers are glue entry points (alloc/give exported
+     for host allocation) even when no in-module call
+     reaches them; keep them and their state const. *)
   let kept =
     List.filter (fun (sg, _) ->
-        not (has_body sg) || not (Hashtbl.mem dce.Dce.dead_fids sg.fid))
+        is_mem_helper sg.fname
+        || not (has_body sg)
+        || not (Hashtbl.mem dce.Dce.dead_fids sg.fid))
       (items_of no_test)
   in
   let consts =
-    List.filter (fun c -> not (Hashtbl.mem dce.Dce.dead_consts c.cname))
+    List.filter (fun c ->
+        c.cname = "SA_WASM_THR_STATE"
+        || not (Hashtbl.mem dce.Dce.dead_consts c.cname))
       no_test.consts
   in
   let kept_names =
@@ -6007,8 +7093,7 @@ let shrink_dedup (p : prepared) : prepared =
       match inst.body with
       | Call ({ func; _ } as c) ->
           (match Hashtbl.find_opt rename func with
-           | Some f -> { inst with body = Call { c with func = f };
-                                   raw_text = "" }
+           | Some f -> { inst with body = Call { c with func = f } }
            | None -> inst)
       | _ -> inst
     in
@@ -6199,7 +7284,7 @@ let shrink_inline (p : prepared) : prepared =
           let end_label () = !prefix ^ "END" in
           let synth body =
             { body; source_line = 0; expanded_line = 0; upstream = None;
-              origin_file = ""; raw_text = ""; from_macro = false } in
+              origin_file = ""; from_macro = false } in
           let rename_value = function
             | Reg r -> Reg (rename_reg r)
             | v -> v in
@@ -6456,7 +7541,9 @@ let shrink_recheck (p : prepared) : prepared =
       List.iter (fun inst ->
           (match inst.body with
            | Call { func; _ } ->
-               if not (Hashtbl.mem names func) then
+               if func <> "sa_wasm_mem_reserve"
+                  && func <> "sa_wasm_mem_commit"
+                  && not (Hashtbl.mem names func) then
                  err ("shrink recheck: call to missing " ^ func)
            | _ -> ());
           let check_value = function
@@ -6491,6 +7578,16 @@ let prepare (stage : int) (m0 : module_) : prepared =
     else
       List.map (fun sg -> (sg.fname, sg.fname)) defined
   in
+  (* Glue entry points: export mem alloc/give whenever the
+     helpers were injected, without making them wasm roots
+     (a library unit keeps every definition exported). *)
+  let exports =
+    List.fold_left (fun acc name ->
+        if List.exists (fun sg -> sg.fname = name) defined
+           && not (List.mem_assoc name acc)
+        then acc @ [ (name, name) ] else acc)
+      exports [ "sa_wasm_mem_alloc"; "sa_wasm_mem_give";
+                "sa_wasm_mem_arena_restore" ] in
   let p = { pmodule = m; pexports = exports } in
   if stage <= 0 then p
   else if stage = 1 then shrink_reachable p
@@ -6608,12 +7705,21 @@ let glue_filter_default_host (extern_names : string list)
                   || has_prefix "sa_http_websocket"
                   || has "sa_http_fetch_bytes" in
   let need_auth = has_prefix "fd_" || has_prefix "sa_fd_"
-                  || has_prefix "sa_fs_" in
+                  || has_prefix "sa_fs_"
+                  || has_prefix "sa_std_fs_"
+                  || has_prefix "sa_std_fd_"
+                  || List.exists has
+                       [ "sa_access"; "sa_chmod"; "sa_dup2";
+                         "sa_fchmod"; "sa_fcntl";
+                         "sa_fstat"; "sa_ioctl";
+                         "sa_lstat"; "sa_pipe";
+                         "sa_stat" ] in
   let need_ws = has_prefix "sa_http_websocket"
                 || has "sa_http_client_websocket_connect"
                 || has "sa_http_client_websocket_connect_v2" in
   let need_server = has_prefix "sa_http_server" in
   let need_sha = has "hash_digest" || need_auth in
+  let need_md5 = has "sa_md5" in
   (* cluster 31: preamble segment reachability *)
   let ident_char c =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -7084,6 +8190,9 @@ let glue_filter_default_host (extern_names : string list)
              end else if starts "function saSha256" line
                          && not need_sha then
                go `Skip_sha rest
+             else if starts "function saMd5" line
+                         && not need_md5 then
+               go `Skip_sha rest
              else if starts "function saDefaultHost" line
                      && kept = [] then
                go `Skip_host rest
@@ -7144,9 +8253,9 @@ let glue_filter_default_host (extern_names : string list)
   go `Normal lines;
   (Buffer.contents out, auth_chunk)
 
-let emit_glue_files_stage_exn (stage : int) (try_table_form : bool)
-    (m0 : module_) : string * string option =
-  let m = (prepare stage m0).pmodule in
+let emit_glue_files_prepared (try_table_form : bool)
+    (prepared : prepared) : string * string option =
+  let m = prepared.pmodule in
   let defined = defined_of m in
   let externs = collect_externs m defined in
   begin
@@ -7206,6 +8315,15 @@ export const defaultHostExterns = [
   "sa_fs_copy_file","sa_fs_metadata","sa_fs_metadata_json",
   "sa_fs_metadata_len","sa_fs_metadata_is_file",
   "sa_fs_metadata_is_directory","sa_fs_metadata_free",
+  "sa_fs_create_dir_mode","sa_fs_set_times_ms",
+  "sa_fs_dir_entries_len","sa_fs_dir_entries_entry",
+  "sa_std_fd_dup_raw","sa_std_fd_is_terminal",
+  "sa_std_fs_canonicalize","sa_std_fs_open_options",
+  "sa_std_fs_read_dir_entries","sa_std_fs_read_link",
+  "sa_std_fs_remove","sa_std_fs_exists",
+  "sa_access","sa_chmod","sa_dup2","sa_fchmod",
+  "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+  "sa_pipe","sa_stat","sa_md5","sa_last_errno",
   "sa_http_client_new","sa_http_client_new_v2",
   "sa_http_client_req_new","sa_http_client_req_new_v2",
   "sa_http_client_req_add_header","sa_http_client_req_add_header_v2",
@@ -7292,6 +8410,52 @@ function saSha256(bytes) {
   h.forEach((v, i) => odv.setUint32(4 * i, v >>> 0));
   return out;
 }
+function saMd5(bytes) {
+  const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+    5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+    4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+    6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+  const K = [];
+  for (let i = 0; i < 64; i++)
+    K.push(Math.floor(Math.abs(Math.sin(i + 1))
+      * 4294967296) | 0);
+  const bitLen = bytes.length * 8;
+  const total = (((bytes.length + 9 + 63) >> 6) << 6);
+  const msg = new Uint8Array(total);
+  msg.set(bytes); msg[bytes.length] = 0x80;
+  const dv = new DataView(msg.buffer);
+  dv.setUint32(total - 8, bitLen >>> 0, true);
+  dv.setUint32(total - 4,
+    Math.floor(bitLen / 4294967296), true);
+  let a0 = 0x67452301 | 0, b0 = 0xefcdab89 | 0;
+  let c0 = 0x98badcfe | 0, d0 = 0x10325476 | 0;
+  const rl = (x, n) => (x << n) | (x >>> (32 - n));
+  for (let off = 0; off < total; off += 64) {
+    const M = [];
+    for (let i = 0; i < 16; i++)
+      M.push(dv.getInt32(off + 4 * i, true));
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) {
+        F = (D & B) | (~D & C); g = (5 * i + 1) & 15;
+      } else if (i < 48) {
+        F = B ^ C ^ D; g = (3 * i + 5) & 15;
+      } else { F = C ^ (B | ~D); g = (7 * i) & 15; }
+      F = (F + A + K[i] + M[g]) | 0;
+      A = D; D = C; C = B;
+      B = (B + rl(F, S[i])) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0;
+    c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  const out = new Uint8Array(16);
+  const odv = new DataView(out.buffer);
+  odv.setInt32(0, a0, true); odv.setInt32(4, b0, true);
+  odv.setInt32(8, c0, true); odv.setInt32(12, d0, true);
+  return out;
+}
 function saDefaultHost(ctx) {
   const opts = ctx.options || {};
   const node = ctx.node || {};
@@ -7330,22 +8494,44 @@ function saDefaultHost(ctx) {
       .setBigUint64(Number(ptr), BigInt(v), true);
   };
   const newHandle = (v) => { const h = nextHandle++; handles.set(h, v); return BigInt(h); };
-  // Bump-allocate bytes in linear memory (same heap pointer the
-  // module uses; grow failure throws, never wraps).
+  // Host allocations take the module free list (same pool
+  // as sa_mem_free / alloc-release) via the exported
+  // sa_wasm_mem_alloc/give helpers when present: 8-aligned,
+  // minimum 16 bytes, 8-byte size header at ptr-8, zeroed
+  // unless nozero.  Freed host blocks (sa_env_buffer_free,
+  // api.memFree, program sa_mem_free) return to the pool;
+  // double-free is rejected by the give header mark.
+  // Modules without the helpers (pure, no extern/alloc)
+  // keep the bump fallback; their free list is empty.
+  const memAllocRaw = (n, nozero) => {
+    const f = ctx.instance.exports.sa_wasm_mem_alloc;
+    return f ? Number(f(BigInt(n), BigInt(nozero))) : 0;
+  };
+  const freeBytes = (ptr) => {
+    const f = ctx.instance.exports.sa_wasm_mem_give;
+    if (f && ptr) f(BigInt(ptr));
+  };
   const allocBytes = (bytes) => {
-    const heap = ctx.instance.exports.sa_heap_ptr;
-    const ptr = heap.value;
-    const end = ptr + bytes.length;
-    const have = ctx.instance.exports.memory.buffer.byteLength;
-    if (end > have) {
-      const pages = Math.ceil((end - have) / 65536);
-      let grown;
-      try { grown = ctx.instance.exports.memory.grow(pages); }
-      catch (e) { grown = -1; }
-      if (grown === -1)
-        throw new Error("sa-wasm: memory grow failed in default host");
+    let ptr;
+    try { ptr = memAllocRaw(bytes.length, 1); }
+    catch (e) {
+      throw new Error("sa-wasm: memory grow failed in default host");
     }
-    heap.value = (end + 7) & ~7;
+    if (!ptr) {
+      const heap = ctx.instance.exports.sa_heap_ptr;
+      ptr = heap.value;
+      const end = ptr + bytes.length;
+      const have = ctx.instance.exports.memory.buffer.byteLength;
+      if (end > have) {
+        const pages = Math.ceil((end - have) / 65536);
+        let grown;
+        try { grown = ctx.instance.exports.memory.grow(pages); }
+        catch (e) { grown = -1; }
+        if (grown === -1)
+          throw new Error("sa-wasm: memory grow failed in default host");
+      }
+      heap.value = (end + 7) & ~7;
+    }
     mem().set(bytes, ptr);
     return ptr;
   };
@@ -7379,10 +8565,15 @@ function saDefaultHost(ctx) {
   // reserves are not enforced -- the frontend wasm profile
   // must shrink GC reservations, host cannot fake them).
   const allocZero = (n) => {
+    if (!(n >= 0) || n > 1073741824) return 0;
+    try {
+      const p = memAllocRaw(n, 0);
+      if (p) return p;
+    } catch (e) { return 0; }
     const heap = ctx.instance.exports.sa_heap_ptr;
     const ptr = heap.value;
     const end = ptr + n;
-    if (!(n >= 0) || end > 1073741824) return 0;
+    if (end > 1073741824) return 0;
     const have = ctx.instance.exports.memory.buffer.byteLength;
     if (end > have) {
       const pages = Math.ceil((end - have) / 65536);
@@ -7423,7 +8614,8 @@ function saDefaultHost(ctx) {
     throw e;
   };
   // env descriptor (interp shape): [len u64][pad][bytes],
-  // data at ptr+16, bump-allocated (free is a no-op).
+  // data at ptr+16, free-list allocated;
+  // sa_env_buffer_free returns the block to the pool.
   const descriptorAlloc = (bytes) => {
     const buf = new Uint8Array(16 + bytes.length);
     new DataView(buf.buffer).setBigUint64(0,
@@ -7483,6 +8675,15 @@ function saDefaultHost(ctx) {
         inode: v.slice(3), bytes: new Uint8Array(0),
         lastModified: null, mode: null,
         uid: null, gid: null };
+    if (v.startsWith("d4:")) {
+      const f = v.slice(3).split(":");
+      return { dir: true, bytes: new Uint8Array(0),
+        lastModified: /^\d+$/.test(f[0])
+          ? Number(f[0]) : null,
+        mode: validMode(parseInt(f[1], 8)),
+        uid: validOwnerId(Number(f[2])),
+        gid: validOwnerId(Number(f[3])) };
+    }
     if (v.startsWith("d3:")) {
       const f = v.slice(3).split(":");
       return { dir: true, bytes: new Uint8Array(0),
@@ -8023,10 +9224,13 @@ function saDefaultHost(ctx) {
     // entry's mode (fresh writes / rename do not strip
     // permissions); an explicit number sets it, null
     // clears it.
-    const lastModified = isDir ? null
+    const prevEntry = vfsGetRaw(norm);
+    const lastModified = isDir
+      ? (mtime === undefined
+          ? (prevEntry?.lastModified ?? null)
+          : validMtime(mtime))
       : mtime === undefined ? Date.now()
       : validMtime(mtime);
-    const prevEntry = vfsGetRaw(norm);
     const hint = fsWatchHint; fsWatchHint = null;
     const keepMode = mode === undefined
       ? ((prevEntry || {}).mode ?? null)
@@ -8101,7 +9305,11 @@ function saDefaultHost(ctx) {
     const hasOwner = owner.uid !== null
       || owner.gid !== null;
     const val = isDir
-      ? hasOwner
+      ? lastModified !== null
+        ? "d4:" + lastModified + ":"
+          + (keepMode ?? 0o755).toString(8) + ":"
+          + (owner.uid ?? "") + ":" + (owner.gid ?? "")
+        : hasOwner
         ? "d3:" + (keepMode ?? 0o755).toString(8)
           + ":" + (owner.uid ?? "") + ":"
           + (owner.gid ?? "")
@@ -23688,6 +24896,18 @@ function saDefaultHost(ctx) {
       : code === "EINVAL" ? 1 : code === "EBADF" ? 2
       : code === "EEXIST" ? 6 : 6;
   };
+  const posixErrOf = (e) => {
+    ctx.lastError = String(e && e.message ? e.message : e);
+    const table = { EPERM: 1, ENOENT: 2, EIO: 5,
+      EBADF: 9, EAGAIN: 11, ENOMEM: 12, EACCES: 13,
+      EEXIST: 17, EXDEV: 18, ENODEV: 19, ENOTDIR: 20,
+      EISDIR: 21, EINVAL: 22, ENFILE: 23, EMFILE: 24,
+      ENOTTY: 25, EFBIG: 27, ENOSPC: 28, ESPIPE: 29,
+      EROFS: 30, EPIPE: 32, ENAMETOOLONG: 36,
+      ENOTEMPTY: 39, ELOOP: 40 };
+    const v = table[e && e.code];
+    return v === undefined ? 5 : v;
+  };
   const nodePath = (path) => {
     if (!opts.fsRoot) return path;
     const root = node.path.resolve(opts.fsRoot);
@@ -23734,6 +24954,34 @@ function saDefaultHost(ctx) {
     try { node.fs.writeFileSync(full, Buffer.from(bytes)); return 0; }
     catch (e) { return fsErr(e); }
   };
+  // Shared fd table discipline (komodo batch):
+  // lowest-free allocation, stdio 0/1/2 materialized
+  // on demand (closed stdio stays closed until an
+  // alloc/dup2 reuses the slot), per-fd cloexec map,
+  // refcounted open-file descriptions for dup/pipe.
+  const fdCloexec = new Set();
+  const closedStdio = new Set();
+  // Virtual fds closed through the table: the Node
+  // raw-fd fallback must not resurrect the number
+  // (Node may have reused it internally).
+  const closedFds = new Set();
+  const ensureStdio = () => {
+    for (let fd = 0; fd < 3; fd++)
+      if (!fds.has(fd) && !closedStdio.has(fd))
+        fds.set(fd, { kind: "stdio", fd, pos: 0,
+          readable: fd === 0, writable: fd !== 0,
+          append: false, refs: 1, borrowed: true,
+          mode: 0o666 });
+  };
+  const allocFd = (min) => {
+    ensureStdio();
+    let fd = Math.max(0, min | 0);
+    while (fds.has(fd)) fd++;
+    closedStdio.delete(fd);
+    closedFds.delete(fd);
+    if (fd >= nextFd) nextFd = fd + 1;
+    return fd;
+  };
   // Open-file entries in the shared fds table: {kind:"web",
   // path,pos,readable,writable,append} | {kind:"node",real} |
   // {kind:"null"}.  flags: read 1, write 2, create 4, trunc 8,
@@ -23743,8 +24991,10 @@ function saDefaultHost(ctx) {
     const writable = (flags & 18) !== 0;
     const append = (flags & 16) !== 0;
     if (path === "/dev/null") {
-      const fd = nextFd++;
-      fds.set(fd, { kind: "null", pos: 0, readable, writable, append });
+      const fd = allocFd(0);
+      fds.set(fd, { kind: "null", pos: 0, readable,
+        writable, append, refs: 1, path: "/dev/null",
+        mode: 0o666 });
       return { fd };
     }
     if (webMode()) {
@@ -23760,10 +25010,16 @@ function saDefaultHost(ctx) {
         got = vfsGet(norm);
       }
       if (!got) return { err: 3 };
-      const fd = nextFd++;
+      const fd = allocFd(0);
       fds.set(fd, { kind: "web", path: norm,
         pos: append ? got.bytes.length : 0,
-        readable, writable, append });
+        readable, writable, append, refs: 1,
+        snapshot: got.bytes.slice(),
+        size: got.bytes.length,
+        mode: got.mode ?? null,
+        lastModified: got.lastModified ?? null,
+        uid: got.uid ?? null, gid: got.gid ?? null,
+        inode: got.inode ?? null });
       return { fd };
     }
     const full = nodePath(path);
@@ -23774,59 +25030,191 @@ function saDefaultHost(ctx) {
       : "r";
     try {
       const real = node.fs.openSync(full, mode);
-      const fd = nextFd++;
+      const fd = allocFd(0);
       fds.set(fd, { kind: "node", real,
         pos: append ? node.fs.fstatSync(real).size : 0,
-        readable, writable, append });
+        readable, writable, append, refs: 1,
+        path: full, positional: true });
       return { fd };
     } catch (e) { return { err: fsErr(e) }; }
   };
+  // entryRead: {bytes} or {err: compressed sa_fs
+  // status, errno: raw POSIX}.  Direction is enforced
+  // (read write-end / write read-end = EBADF).
   const entryRead = (entry, cap) => {
-    if (cap <= 0) return new Uint8Array(0);
-    if (entry.kind === "null") return new Uint8Array(0);
+    if (cap <= 0) return { bytes: new Uint8Array(0) };
+    if (entry.pathOnly || !entry.readable)
+      return { err: 2, errno: 9 };
+    if (entry.kind === "null")
+      return { bytes: new Uint8Array(0) };
+    if (entry.kind === "dir" || entry.isDir)
+      return { err: 6, errno: 21 };
+    if (entry.kind === "pipe-w")
+      return { err: 2, errno: 9 };
+    if (entry.kind === "pipe-r") {
+      const pipe = entry.pipe;
+      if (!pipe.bytes)
+        return pipe.writers > 0
+          ? { err: 6, errno: 11 }
+          : { bytes: new Uint8Array(0) };
+      const out = new Uint8Array(
+        Math.min(cap, pipe.bytes));
+      let filled = 0;
+      while (filled < out.length) {
+        const chunk = pipe.chunks[0];
+        const take = Math.min(chunk.length,
+          out.length - filled);
+        out.set(chunk.slice(0, take), filled);
+        filled += take;
+        if (take === chunk.length) pipe.chunks.shift();
+        else pipe.chunks[0] = chunk.slice(take);
+      }
+      pipe.bytes -= out.length;
+      return { bytes: out };
+    }
+    if (entry.kind === "stdio") {
+      if (entry.fd !== 0) return { err: 2, errno: 9 };
+      if (opts.stdin !== undefined) {
+        if (stdinBytes === null)
+          stdinBytes = typeof opts.stdin === "string"
+            ? new TextEncoder().encode(opts.stdin)
+            : new Uint8Array(opts.stdin);
+        const got = stdinBytes.slice(stdinPos,
+          stdinPos + cap);
+        stdinPos += got.length;
+        return { bytes: got };
+      }
+      if (!webMode()) {
+        try {
+          const scratch = Buffer.alloc(cap);
+          const n = node.fs.readSync(0, scratch, 0,
+            cap, null);
+          return { bytes: new Uint8Array(
+            scratch.slice(0, n)) };
+        } catch (e) {
+          return { err: fsErr(e),
+            errno: posixErrOf(e) };
+        }
+      }
+      return { bytes: new Uint8Array(0) };
+    }
     if (entry.kind === "web") {
       const got = vfsGet(entry.path);
-      if (!got || got.dir) return null;
-      const slice = got.bytes.slice(entry.pos, entry.pos + cap);
+      const bytes = got && !got.dir ? got.bytes
+        : entry.snapshot;
+      if (!bytes) return { err: 2, errno: 9 };
+      const slice = bytes.slice(entry.pos,
+        entry.pos + cap);
       entry.pos += slice.length;
-      return slice;
+      return { bytes: slice };
     }
-    const scratch = Buffer.alloc(cap);
-    const n = node.fs.readSync(entry.real, scratch, 0, cap,
-      entry.pos);
-    entry.pos += n;
-    return new Uint8Array(scratch.slice(0, n));
+    try {
+      const scratch = Buffer.alloc(cap);
+      let n;
+      try {
+        n = node.fs.readSync(entry.real, scratch, 0,
+          cap, entry.positional ? entry.pos : null);
+      } catch (e) {
+        if (e && e.code === "ESPIPE"
+            && entry.positional) {
+          entry.positional = false;
+          n = node.fs.readSync(entry.real, scratch, 0,
+            cap, null);
+        } else throw e;
+      }
+      entry.pos += n;
+      return { bytes: new Uint8Array(
+        scratch.slice(0, n)) };
+    } catch (e) {
+      return { err: fsErr(e), errno: posixErrOf(e) };
+    }
   };
   const entryWrite = (entry, bytes) => {
-    if (!entry.writable) return { err: 2 };
-    if (entry.kind === "null") return { n: bytes.length };
+    if (entry.pathOnly || !entry.writable)
+      return { err: 2, errno: 9 };
+    if (entry.kind === "null")
+      return { n: bytes.length };
+    if (entry.kind === "dir")
+      return { err: 6, errno: 21 };
+    if (entry.kind === "pipe-r")
+      return { err: 2, errno: 9 };
+    if (entry.kind === "pipe-w") {
+      const pipe = entry.pipe;
+      if (!pipe.readers) return { err: 6, errno: 32 };
+      if (pipe.bytes + bytes.length > 67108864)
+        return { err: 6, errno: 11 };
+      if (bytes.length) {
+        pipe.chunks.push(bytes.slice());
+        pipe.bytes += bytes.length;
+        pipe.mtimeMs = Date.now();
+      }
+      return { n: bytes.length };
+    }
+    if (entry.kind === "stdio") {
+      if (entry.fd === 0) return { err: 2, errno: 9 };
+      stdoutWrite(bytes, entry.fd);
+      return { n: bytes.length };
+    }
     if (entry.kind === "web") {
       const got = vfsGet(entry.path);
-      if (!got || got.dir) return { err: 2 };
-      if (entry.append) entry.pos = got.bytes.length;
+      const base = got && !got.dir ? got.bytes
+        : entry.snapshot;
+      if (!base) return { err: 2, errno: 9 };
+      if (entry.append) entry.pos = base.length;
       const end = entry.pos + bytes.length;
-      const merged = new Uint8Array(Math.max(got.bytes.length, end));
-      merged.set(got.bytes);
+      const merged = new Uint8Array(
+        Math.max(base.length, end));
+      merged.set(base);
       merged.set(bytes, entry.pos);
       const st = vfsSet(entry.path, merged, false);
-      if (st) return { err: st };
+      if (st) return { err: st,
+        errno: st === 4 ? 13 : 5 };
       entry.pos = end;
+      entry.snapshot = merged;
+      entry.size = merged.length;
+      entry.lastModified = Date.now();
       return { n: bytes.length };
     }
     try {
-      const n = node.fs.writeSync(entry.real, Buffer.from(bytes),
-        0, bytes.length, entry.append ? null : entry.pos);
+      let n;
+      try {
+        n = node.fs.writeSync(entry.real,
+          Buffer.from(bytes), 0, bytes.length,
+          entry.append || !entry.positional
+            ? null : entry.pos);
+      } catch (e) {
+        if (e && e.code === "ESPIPE"
+            && entry.positional) {
+          entry.positional = false;
+          n = node.fs.writeSync(entry.real,
+            Buffer.from(bytes), 0, bytes.length, null);
+        } else throw e;
+      }
       entry.pos += n;
       return { n };
-    } catch (e) { return { err: fsErr(e) }; }
+    } catch (e) {
+      return { err: fsErr(e), errno: posixErrOf(e) };
+    }
   };
   const entryClose = (fd) => {
-    const entry = fds.get(Number(fd));
+    const n = Number(fd);
+    const entry = fds.get(n);
     if (!entry) return -1;
-    fds.delete(Number(fd));
-    if (entry.kind === "node") {
+    fds.delete(n);
+    fdCloexec.delete(n);
+    closedFds.add(n);
+    if (n < 3) closedStdio.add(n);
+    entry.refs = (entry.refs ?? 1) - 1;
+    if (entry.refs > 0) return 0;
+    if (entry.kind === "pipe-r") entry.pipe.readers--;
+    if (entry.kind === "pipe-w") entry.pipe.writers--;
+    if (entry.kind === "node" && !entry.borrowed) {
       try { node.fs.closeSync(entry.real); }
-      catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
+      catch (e) {
+        ctx.lastError = String(e && e.message || e);
+        ctx.lastErrno = posixErrOf(e);
+        return -1;
+      }
     }
     return 0;
   };
@@ -24178,6 +25566,925 @@ function saDefaultHost(ctx) {
     }
     writeU64(outPtr, h); return 0;
   };
+  // Komodo FS extern batch (2026-12-28, user: full
+  // cooperation, komodo test-using): the 22 FS/stat/fd
+  // externs + sa_md5 from komodo's semantics table, on
+  // the shared fd table.  Two return conventions, never
+  // mixed: status i64 (0 ok, nonzero fail, sa_last_errno
+  // raw POSIX) vs negated-errno i32.  Handles out are
+  // fd + 1000000; string descriptors len+0 / bytes+16.
+  // Web: simulated + overlay vfs; Node: real syscalls
+  // where Node exposes them, virtual dup/pipe/fcntl.
+  const komodoFs = (() => {
+    const EPERM = 1, ENOENT = 2, EIO = 5, EBADF = 9;
+    const EAGAIN = 11, EACCES = 13, EEXIST = 17;
+    const ENOTDIR = 20, EISDIR = 21, EINVAL = 22;
+    const ENOTTY = 25, ENOSPC = 28, EPIPE = 32;
+    const ENAMETOOLONG = 36, ENOTEMPTY = 39, ELOOP = 40;
+    const setErr = (e) => {
+      ctx.lastErrno = e;
+      ctx.lastError = "sa-wasm: fs errno " + e;
+      return e;
+    };
+    const sFail = (e) => { setErr(e); return BigInt(e); };
+    const nFail = (e) => { setErr(e); return -e; };
+    const memOk = (ptr, len) => {
+      const p = Number(ptr), n = Number(len);
+      return Number.isInteger(p) && Number.isInteger(n)
+        && p >= 0 && n >= 0
+        && p + n <= ctx.instance.exports.memory
+          .buffer.byteLength;
+    };
+    const pathArg = (ptr, len) => {
+      if (!memOk(ptr, len)) return { errno: EINVAL };
+      const bytes = readBytes(ptr, len);
+      if (bytes.includes(0)) return { errno: EINVAL };
+      const path = new TextDecoder("utf-8").decode(bytes);
+      if (path === "") return { errno: ENOENT };
+      if (path.length > 4096)
+        return { errno: ENAMETOOLONG };
+      return { path };
+    };
+    const implicitDir = (norm) => norm !== ""
+      && vfsList().some((e) =>
+          e.path.startsWith(norm + "/"));
+    const parentErrno = (norm) => {
+      const parts = norm.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const prefix = parts.slice(0, i).join("/");
+        const r = vfsResolve(prefix);
+        if (r.loop) return ELOOP;
+        if (r.got && !r.got.dir) return ENOTDIR;
+        if (!r.got && !implicitDir(prefix))
+          return ENOENT;
+      }
+      return 0;
+    };
+    // Web lookup: {got,path,implicit} or {errno}.
+    // follow=false keeps the final symlink raw.
+    const webLookup = (path, follow) => {
+      if (path === "/dev/null")
+        return { devNull: true, path };
+      const norm0 = normPath(path);
+      if (norm0 === null) return { errno: EACCES };
+      const norm = norm0.normalize("NFC");
+      if (norm === "")
+        return { got: vfsGet(""), path: "", implicit: true };
+      const pe = parentErrno(norm);
+      if (pe) return { errno: pe };
+      const base = resolveParent(norm);
+      if (follow) {
+        const r = vfsResolve(base);
+        if (r.loop) return { errno: ELOOP };
+        if (r.got) return { got: r.got, path: r.path };
+        if (implicitDir(base))
+          return { got: { dir: true,
+              bytes: new Uint8Array(0),
+              lastModified: null, mode: null },
+            path: base, implicit: true };
+        return { errno: ENOENT };
+      }
+      const raw = vfsGetRaw(norm);
+      if (raw) return { got: raw, path: base };
+      if (implicitDir(base))
+        return { got: { dir: true,
+            bytes: new Uint8Array(0),
+            lastModified: null, mode: null },
+          path: base, implicit: true };
+      return { errno: ENOENT };
+    };
+    const inoOf = (s) => {
+      let h = 2166136261;
+      for (let i = 0; i < s.length; i++) {
+        h = (h ^ s.charCodeAt(i)) >>> 0;
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+      return h + 1;
+    };
+    const statShape = (o) => {
+      const ms = o.mtimeMs || 0;
+      const sec = Math.floor(ms / 1000);
+      return { dev: BigInt(o.dev ?? 1),
+        ino: BigInt(o.ino ?? 1),
+        nlink: BigInt(o.nlink ?? 1),
+        mode: o.mode | 0, uid: o.uid ?? 0,
+        gid: o.gid ?? 0, rdev: BigInt(o.rdev ?? 0),
+        size: BigInt(o.size ?? 0),
+        blksize: BigInt(o.blksize ?? 4096),
+        blocks: BigInt(o.blocks
+          ?? Math.ceil((o.size ?? 0) / 512)),
+        atimeSec: BigInt(o.atimeSec ?? sec),
+        atimeNsec: BigInt(o.atimeNsec
+          ?? (ms - sec * 1000) * 1000000),
+        mtimeSec: BigInt(o.mtimeSec ?? sec),
+        mtimeNsec: BigInt(o.mtimeNsec
+          ?? (ms - sec * 1000) * 1000000),
+        ctimeSec: BigInt(o.ctimeSec ?? sec),
+        ctimeNsec: BigInt(o.ctimeNsec
+          ?? (ms - sec * 1000) * 1000000) };
+    };
+    const webStatShape = (lk) => {
+      if (lk.devNull)
+        return statShape({ ino: inoOf("/dev/null"),
+          mode: 0o020666, rdev: 0x103, size: 0 });
+      const got = lk.got;
+      const type = got.dir ? 0o040000
+        : got.symlink ? 0o120000 : 0o100000;
+      const perm = got.mode ?? (got.dir ? 0o755
+        : got.symlink ? 0o777 : 0o644);
+      const nlink = got.dir ? 2
+        : got.inode ? vfsList().filter((e) =>
+            e.inode === got.inode).length : 1;
+      return statShape({
+        ino: got.inode ? inoOf("inode|" + got.inode)
+          : inoOf("/" + lk.path),
+        nlink, mode: type | perm,
+        uid: got.uid ?? 0, gid: got.gid ?? 0,
+        size: got.dir ? 0 : got.bytes.length,
+        mtimeMs: got.lastModified ?? 0 });
+    };
+    const nodeStatShape = (st) => {
+      const split = (ns) => [ns / 1000000000n,
+        ns - (ns / 1000000000n) * 1000000000n];
+      const [as, an] = split(st.atimeNs);
+      const [ms2, mn] = split(st.mtimeNs);
+      const [cs, cn] = split(st.ctimeNs);
+      return statShape({ dev: st.dev, ino: st.ino,
+        nlink: st.nlink, mode: Number(st.mode),
+        uid: Number(st.uid), gid: Number(st.gid),
+        rdev: st.rdev, size: st.size,
+        blksize: st.blksize, blocks: st.blocks,
+        atimeSec: as, atimeNsec: an,
+        mtimeSec: ms2, mtimeNsec: mn,
+        ctimeSec: cs, ctimeNsec: cn });
+    };
+    const writeStat = (out, st) => {
+      if (!memOk(out, 144)) return false;
+      const buf = ctx.instance.exports.memory.buffer;
+      mem().fill(0, Number(out), Number(out) + 144);
+      const dv = new DataView(buf, Number(out), 144);
+      dv.setBigInt64(0, st.dev, true);
+      dv.setBigInt64(8, st.ino, true);
+      dv.setBigInt64(16, st.nlink, true);
+      dv.setInt32(24, st.mode, true);
+      dv.setInt32(28, st.uid, true);
+      dv.setInt32(32, st.gid, true);
+      dv.setBigInt64(40, st.rdev, true);
+      dv.setBigInt64(48, st.size, true);
+      dv.setBigInt64(56, st.blksize, true);
+      dv.setBigInt64(64, st.blocks, true);
+      dv.setBigInt64(72, st.atimeSec, true);
+      dv.setBigInt64(80, st.atimeNsec, true);
+      dv.setBigInt64(88, st.mtimeSec, true);
+      dv.setBigInt64(96, st.mtimeNsec, true);
+      dv.setBigInt64(104, st.ctimeSec, true);
+      dv.setBigInt64(112, st.ctimeNsec, true);
+      return true;
+    };
+    const descriptor = (bytes, outHandle) => {
+      if (!memOk(outHandle, 8)) return false;
+      writeU64(outHandle, descriptorAlloc(bytes));
+      return true;
+    };
+    const getEntry = (fd) => {
+      const n = Number(fd);
+      if (!Number.isInteger(n) || n < 0) return null;
+      ensureStdio();
+      const e = fds.get(n);
+      if (e) return e;
+      if (!webMode() && n > 2) {
+        try {
+          node.fs.fstatSync(n);
+          const adopted = { kind: "node", real: n,
+            borrowed: true, refs: 1, pos: 0,
+            readable: true, writable: true,
+            append: false, path: null,
+            positional: false };
+          fds.set(n, adopted);
+          return adopted;
+        } catch (err) { return null; }
+      }
+      return null;
+    };
+    const permOk = (got, want) => {
+      // want bits r=4 w=2 x=1; any-class, mode null
+      // unrestricted (api.fsAccess shape).
+      if (!got || got.mode === null
+          || got.mode === undefined) return true;
+      const m = got.mode;
+      if ((want & 4) && !(m & 0o444)) return false;
+      if ((want & 2) && !(m & 0o222)) return false;
+      if ((want & 1) && !(m & 0o111)) return false;
+      return true;
+    };
+    const dirSnaps = new Map();
+    let nextDirSnap = 1;
+    let nextPipeIno = 1;
+    const openOptions = (pathPtr, pathLen, flags,
+        createMode, customFlags, outHandle) => {
+      const pa = pathArg(pathPtr, pathLen);
+      if (pa.errno) return sFail(pa.errno);
+      if (!memOk(outHandle, 8)) return sFail(EINVAL);
+      const fl = Number(flags) >>> 0;
+      const cf = Number(customFlags) >>> 0;
+      if (fl & ~31) return sFail(EINVAL);
+      const known = 64 | 128 | 256 | 512 | 1024 | 2048
+        | 4096 | 65536 | 524288 | 1052672 | 2097152 | 3;
+      if (cf & ~known) return sFail(EINVAL);
+      const cacc = cf & 3;
+      if (cacc === 3) return sFail(EINVAL);
+      let readable = (fl & 1) !== 0 || !(fl & 2);
+      let writable = (fl & 2) !== 0;
+      if (cf & 3) {
+        const cr = cacc !== 1, cw = cacc !== 0;
+        if ((fl & 3) && (cr !== readable
+            || cw !== writable))
+          return sFail(EINVAL);
+        readable = cr; writable = cw;
+      }
+      const create = (fl & 4) !== 0 || (cf & 64) !== 0;
+      const excl = (cf & 128) !== 0;
+      const trunc = (fl & 8) !== 0 || (cf & 512) !== 0;
+      const append = (fl & 16) !== 0
+        || (cf & 1024) !== 0;
+      const directory = (cf & 65536) !== 0;
+      const pathOnly = (cf & 2097152) !== 0;
+      if (pathOnly && (create || trunc || append))
+        return sFail(EINVAL);
+      if (trunc && !writable && !pathOnly)
+        return sFail(EINVAL);
+      const mode = (Number(createMode) >>> 0) & 0o7777;
+      const finish = (entry) => {
+        entry.refs = 1;
+        entry.cloexecHint = (cf & 524288) !== 0;
+        const fd = allocFd(0);
+        fds.set(fd, entry);
+        if (entry.cloexecHint) fdCloexec.add(fd);
+        writeU64(outHandle, fd + 1000000);
+        return 0n;
+      };
+      if (pa.path === "/dev/null") {
+        if (directory) return sFail(ENOTDIR);
+        return finish({ kind: "null", pos: 0,
+          readable: !pathOnly && readable,
+          writable: !pathOnly && writable,
+          append, pathOnly, path: "/dev/null",
+          mode: 0o666 });
+      }
+      if (!webMode()) {
+        const full = nodePath(pa.path);
+        if (full === null) return sFail(EACCES);
+        const C = node.fs.constants;
+        let nf = writable
+          ? (readable ? C.O_RDWR : C.O_WRONLY)
+          : C.O_RDONLY;
+        if (create) nf |= C.O_CREAT;
+        if (excl) nf |= C.O_EXCL;
+        if (trunc) nf |= C.O_TRUNC;
+        if (append) nf |= C.O_APPEND;
+        if (directory) nf |= C.O_DIRECTORY;
+        if (cf & 256) nf |= C.O_NOCTTY;
+        if (cf & 2048) nf |= C.O_NONBLOCK;
+        if (cf & 4096) nf |= C.O_DSYNC;
+        if (cf & 524288) nf |= C.O_CLOEXEC;
+        if (cf & 1052672) nf |= C.O_SYNC;
+        if (pathOnly && C.O_PATH) nf |= C.O_PATH;
+        let real;
+        try {
+          real = node.fs.openSync(full, nf,
+            mode || 0o666);
+        } catch (e) { return sFail(posixErrOf(e)); }
+        let isDir = false, size = 0;
+        try {
+          const st = node.fs.fstatSync(real);
+          isDir = st.isDirectory(); size = st.size;
+        } catch (e) { /* fstat face reports */ }
+        return finish({ kind: "node", real, pos: append
+            ? size : 0,
+          readable: !pathOnly && readable,
+          writable: !pathOnly && writable,
+          append, pathOnly, path: full,
+          positional: !pathOnly, isDir });
+      }
+      // Web layer.
+      const norm0 = normPath(pa.path);
+      if (norm0 === null) return sFail(EACCES);
+      const norm = norm0.normalize("NFC");
+      if (norm === "") {
+        if (writable && !pathOnly) return sFail(EISDIR);
+        return finish({ kind: "dir", path: "",
+          pos: 0, readable: !pathOnly,
+          writable: false, append: false, pathOnly,
+          mode: 0o755, implicit: true });
+      }
+      const pe = parentErrno(norm);
+      if (pe) return sFail(pe);
+      const raw = vfsGetRaw(norm);
+      if (excl && create && (raw || implicitDir(norm)))
+        return sFail(EEXIST);
+      const lk = webLookup(pa.path, true);
+      if (lk.errno && lk.errno !== ENOENT)
+        return sFail(lk.errno);
+      if (lk.errno === ENOENT) {
+        if (!create && !pathOnly) return sFail(ENOENT);
+        if (pathOnly) return sFail(ENOENT);
+        // Create (through a dangling link if present:
+        // vfsSet writes the target, creating it).
+        const parent = norm.includes("/")
+          ? norm.slice(0, norm.lastIndexOf("/")) : "";
+        if (parent) {
+          const pg = vfsGet(parent);
+          if (!pg && !implicitDir(parent))
+            return sFail(ENOENT);
+          if (pg && !pg.dir) return sFail(ENOTDIR);
+        }
+        const st = vfsSet(norm, new Uint8Array(0),
+          false, undefined,
+          (mode || 0o666) & ~0o022);
+        if (st) return sFail(st === 4 ? EACCES : EIO);
+        const got2 = vfsGet(norm);
+        return finish({ kind: "web",
+          path: vfsResolve(resolveParent(norm)).path,
+          pos: 0, readable, writable, append,
+          pathOnly: false, snapshot: new Uint8Array(0),
+          size: 0, mode: got2 ? got2.mode : null });
+      }
+      const got = lk.got;
+      if (directory && !got.dir) return sFail(ENOTDIR);
+      if (!pathOnly) {
+        if (got.dir && writable) return sFail(EISDIR);
+        if (!got.dir && readable && !permOk(got, 4))
+          return sFail(EACCES);
+        if (!got.dir && writable && !permOk(got, 2))
+          return sFail(EACCES);
+        if (got.dir && readable && !permOk(got, 4)
+            && !lk.implicit) return sFail(EACCES);
+      }
+      if (trunc && !got.dir) {
+        const st = vfsSet(lk.path, new Uint8Array(0),
+          false);
+        if (st) return sFail(st === 4 ? EACCES : EIO);
+      }
+      if (got.dir)
+        return finish({ kind: "dir", path: lk.path,
+          pos: 0, readable: !pathOnly,
+          writable: false, append: false, pathOnly,
+          mode: got.mode ?? 0o755,
+          implicit: !!lk.implicit,
+          lastModified: got.lastModified ?? null,
+          uid: got.uid ?? null, gid: got.gid ?? null });
+      const fresh = trunc ? vfsGet(lk.path) : got;
+      return finish({ kind: "web", path: lk.path,
+        pos: append ? fresh.bytes.length : 0,
+        readable: !pathOnly && readable,
+        writable: !pathOnly && writable,
+        append, pathOnly,
+        snapshot: fresh.bytes.slice(),
+        size: fresh.bytes.length,
+        mode: fresh.mode ?? null,
+        lastModified: fresh.lastModified ?? null,
+        uid: fresh.uid ?? null,
+        gid: fresh.gid ?? null,
+        inode: fresh.inode ?? null });
+    };
+    const statFace = (follow) =>
+      (pathPtr, pathLen, out) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        if (!memOk(out, 144)) return nFail(EINVAL);
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            const st = follow
+              ? node.fs.statSync(full, { bigint: true })
+              : node.fs.lstatSync(full,
+                  { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, follow);
+        if (lk.errno) return nFail(lk.errno);
+        writeStat(out, webStatShape(lk));
+        return 0;
+      };
+    const entryStatShape = (entry) => {
+      if (entry.kind === "pipe-r"
+          || entry.kind === "pipe-w")
+        return statShape({ ino: entry.pipe.ino,
+          mode: 0o010000 | entry.pipe.mode, size: 0,
+          mtimeMs: entry.pipe.mtimeMs });
+      if (entry.kind === "null")
+        return statShape({ ino: inoOf("/dev/null"),
+          mode: 0o020666, rdev: 0x103, size: 0 });
+      if (entry.kind === "stdio")
+        return statShape({ ino: inoOf("stdio"
+            + entry.fd),
+          mode: 0o020000 | (entry.mode ?? 0o666),
+          rdev: 0x500 + entry.fd, size: 0 });
+      if (entry.kind === "dir")
+        return statShape({ ino: inoOf("/" + entry.path),
+          nlink: 2, mode: 0o040000
+            | (entry.mode ?? 0o755), size: 0,
+          uid: entry.uid ?? 0, gid: entry.gid ?? 0,
+          mtimeMs: entry.lastModified ?? 0 });
+      // web file: live path if present, else snapshot
+      const got = entry.path ? vfsGet(entry.path)
+        : null;
+      if (got && !got.dir)
+        return webStatShape({ got, path: entry.path });
+      return statShape({
+        ino: entry.inode
+          ? inoOf("inode|" + entry.inode)
+          : inoOf("/" + (entry.path || "")),
+        mode: 0o100000 | (entry.mode ?? 0o644),
+        uid: entry.uid ?? 0, gid: entry.gid ?? 0,
+        size: entry.size ?? 0,
+        mtimeMs: entry.lastModified ?? 0 });
+    };
+    return {
+      openOptions,
+      stat: statFace(true),
+      lstat: statFace(false),
+      fstat: (fd, out) => {
+        if (!memOk(out, 144)) return nFail(EINVAL);
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        if (entry.kind === "node") {
+          try {
+            const st = node.fs.fstatSync(entry.real,
+              { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "stdio" && !webMode()) {
+          try {
+            const st = node.fs.fstatSync(entry.fd,
+              { bigint: true });
+            writeStat(out, nodeStatShape(st));
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        writeStat(out, entryStatShape(entry));
+        return 0;
+      },
+      exists: (pathPtr, pathLen) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return 1n;
+        if (pa.path === "/dev/null") return 0n;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return 1n;
+          try {
+            node.fs.statSync(full);
+            return 0n;
+          } catch (e) { return 1n; }
+        }
+        const lk = webLookup(pa.path, true);
+        return lk.errno ? 1n : 0n;
+      },
+      remove: (pathPtr, pathLen) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            const st = node.fs.lstatSync(full);
+            if (st.isDirectory()) return sFail(EISDIR);
+            node.fs.unlinkSync(full);
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const norm0 = normPath(pa.path);
+        if (norm0 === null) return sFail(EACCES);
+        const norm = norm0.normalize("NFC");
+        if (norm === "") return sFail(EISDIR);
+        const pe = parentErrno(norm);
+        if (pe) return sFail(pe);
+        const raw = vfsGetRaw(norm);
+        if (!raw)
+          return sFail(implicitDir(norm)
+            ? EISDIR : ENOENT);
+        if (raw.dir) return sFail(EISDIR);
+        vfsRemove(norm);
+        return 0n;
+      },
+      createDirMode: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            node.fs.mkdirSync(full, { mode: m || 0o777 });
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const norm0 = normPath(pa.path);
+        if (norm0 === null) return sFail(EACCES);
+        const norm = norm0.normalize("NFC");
+        if (norm === "") return sFail(EEXIST);
+        const pe = parentErrno(norm);
+        if (pe) return sFail(pe);
+        if (vfsGetRaw(norm) || implicitDir(norm))
+          return sFail(EEXIST);
+        const parent = norm.includes("/")
+          ? norm.slice(0, norm.lastIndexOf("/")) : "";
+        if (parent) {
+          const pg = vfsGet(parent);
+          if (!pg && !implicitDir(parent))
+            return sFail(ENOENT);
+          if (pg && !pg.dir) return sFail(ENOTDIR);
+        }
+        const st = vfsSet(norm, new Uint8Array(0),
+          true, null, m || 0o777);
+        return st ? sFail(st === 4 ? EACCES : EIO) : 0n;
+      },
+      setTimesMs: (pathPtr, pathLen, accessedMs,
+          modifiedMs) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        const at = Number(accessedMs);
+        const mt = Number(modifiedMs);
+        if (!Number.isFinite(at) || !Number.isFinite(mt)
+            || at < 0 || mt < 0)
+          return sFail(EINVAL);
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            node.fs.utimesSync(full,
+              new Date(at), new Date(mt));
+            return 0n;
+          } catch (e) { return sFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return sFail(lk.errno);
+        if (lk.devNull) return 0n;
+        if (lk.implicit && lk.path !== "")
+          return sFail(ENOENT);
+        const got = lk.got;
+        // atime is not stored in the web layer
+        // (disclosed); mtime is exact, epoch included.
+        const st = vfsSet(lk.path, got.bytes, got.dir,
+          Math.floor(mt), got.mode ?? undefined);
+        return st ? sFail(st === 4 ? EACCES : EIO) : 0n;
+      },
+      canonicalize: (pathPtr, pathLen, outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        let out;
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try { out = node.fs.realpathSync(full); }
+          catch (e) { return sFail(posixErrOf(e)); }
+        } else if (pa.path === "/dev/null") {
+          out = "/dev/null";
+        } else {
+          const lk = webLookup(pa.path, true);
+          if (lk.errno) return sFail(lk.errno);
+          out = "/" + lk.path;
+        }
+        return descriptor(new TextEncoder().encode(out),
+          outHandle) ? 0n : sFail(EINVAL);
+      },
+      readLink: (pathPtr, pathLen, outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        let target;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try { target = node.fs.readlinkSync(full); }
+          catch (e) { return sFail(posixErrOf(e)); }
+        } else {
+          const norm0 = normPath(pa.path);
+          if (norm0 === null) return sFail(EACCES);
+          const norm = norm0.normalize("NFC");
+          const pe = norm ? parentErrno(norm) : 0;
+          if (pe) return sFail(pe);
+          const raw = norm ? vfsGetRaw(norm) : null;
+          if (!raw) return sFail(ENOENT);
+          if (!raw.symlink) return sFail(EINVAL);
+          target = raw.target;
+        }
+        return descriptor(
+          new TextEncoder().encode(target), outHandle)
+          ? 0n : sFail(EINVAL);
+      },
+      readDirEntries: (pathPtr, pathLen, maxEntries,
+          outHandle) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return sFail(pa.errno);
+        if (!memOk(outHandle, 8)) return sFail(EINVAL);
+        const cap = Math.max(0,
+          Math.min(Number(maxEntries) || 0, 1000000));
+        let entries;
+        if (!webMode() && pa.path !== "/dev/null") {
+          const full = nodePath(pa.path);
+          if (full === null) return sFail(EACCES);
+          try {
+            entries = node.fs.readdirSync(full,
+              { withFileTypes: true }).map((d) => ({
+                name: d.name,
+                kind: d.isDirectory() ? 4
+                  : d.isSymbolicLink() ? 10
+                  : d.isFile() ? 8 : 0 }));
+          } catch (e) { return sFail(posixErrOf(e)); }
+        } else {
+          const lk = webLookup(pa.path, true);
+          if (lk.errno) return sFail(lk.errno);
+          if (lk.devNull || !lk.got.dir)
+            return sFail(ENOTDIR);
+          const prefix = lk.path === ""
+            ? "" : lk.path + "/";
+          const seen = new Map();
+          for (const e of vfsList()) {
+            if (prefix && !e.path.startsWith(prefix))
+              continue;
+            const rest = e.path.slice(prefix.length);
+            if (!rest) continue;
+            const name = rest.split("/")[0];
+            const deep = rest.includes("/");
+            if (!seen.has(name))
+              seen.set(name, { name,
+                kind: deep ? 4 : e.symlink ? 10
+                  : e.dir ? 4 : 8 });
+            else if (deep)
+              seen.get(name).kind = 4;
+          }
+          entries = [...seen.values()];
+        }
+        entries = entries.slice(0, cap).map((e) => ({
+          bytes: new TextEncoder().encode(e.name),
+          kind: e.kind }));
+        const id = nextDirSnap++;
+        dirSnaps.set(id, entries);
+        while (dirSnaps.size > 8)
+          dirSnaps.delete(dirSnaps.keys().next().value);
+        writeU64(outHandle, id);
+        return 0n;
+      },
+      dirEntriesLen: (entries) => {
+        const snap = dirSnaps.get(Number(entries));
+        return BigInt(snap ? snap.length : 0);
+      },
+      dirEntriesEntry: (entries, index, outNamePtr,
+          outNameLen, outKind) => {
+        const snap = dirSnaps.get(Number(entries));
+        const i = Number(index);
+        if (!snap || !Number.isInteger(i)
+            || i < 0 || i >= snap.length
+            || !memOk(outNamePtr, 8)
+            || !memOk(outNameLen, 8)
+            || !memOk(outKind, 8))
+          return sFail(EINVAL);
+        const e = snap[i];
+        writeU64(outNamePtr, allocBytes(e.bytes));
+        writeU64(outNameLen, e.bytes.length);
+        writeU64(outKind, e.kind);
+        return 0n;
+      },
+      access: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        const m = Number(mode);
+        if (!Number.isInteger(m) || m < 0 || m > 7)
+          return nFail(EINVAL);
+        if (pa.path === "/dev/null") return 0;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            node.fs.accessSync(full, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return nFail(lk.errno);
+        return permOk(lk.got, m) ? 0 : nFail(EACCES);
+      },
+      chmod: (pathPtr, pathLen, mode) => {
+        const pa = pathArg(pathPtr, pathLen);
+        if (pa.errno) return nFail(pa.errno);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (pa.path === "/dev/null") return 0;
+        if (!webMode()) {
+          const full = nodePath(pa.path);
+          if (full === null) return nFail(EACCES);
+          try {
+            node.fs.chmodSync(full, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        const lk = webLookup(pa.path, true);
+        if (lk.errno) return nFail(lk.errno);
+        const got = lk.got;
+        const st = vfsSet(lk.path, got.bytes, got.dir,
+          got.lastModified ?? null, m);
+        return st ? nFail(st === 4 ? EACCES : EIO) : 0;
+      },
+      fchmod: (fd, mode) => {
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        const m = (Number(mode) >>> 0) & 0o7777;
+        if (entry.kind === "node") {
+          try {
+            node.fs.fchmodSync(entry.real, m);
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "stdio" && !webMode()) {
+          try {
+            node.fs.fchmodSync(entry.fd, m);
+            entry.mode = m;
+            return 0;
+          } catch (e) { return nFail(posixErrOf(e)); }
+        }
+        if (entry.kind === "pipe-r"
+            || entry.kind === "pipe-w") {
+          entry.pipe.mode = m;
+          return 0;
+        }
+        if (entry.kind === "web" || entry.kind === "dir") {
+          entry.mode = m;
+          const got = entry.path === ""
+            ? null : vfsGet(entry.path);
+          if (got) {
+            const st = vfsSet(entry.path, got.bytes,
+              got.dir, got.lastModified ?? null, m);
+            if (st)
+              return nFail(st === 4 ? EACCES : EIO);
+          }
+          return 0;
+        }
+        entry.mode = m;
+        return 0;
+      },
+      dupRaw: (fd, outHandle) => {
+        if (!memOk(outHandle, 8)) return sFail(EINVAL);
+        const entry = getEntry(fd);
+        if (!entry) return sFail(EBADF);
+        const nfd = allocFd(0);
+        entry.refs = (entry.refs ?? 1) + 1;
+        fds.set(nfd, entry);
+        writeU64(outHandle, nfd + 1000000);
+        return 0n;
+      },
+      dup2: (oldfd, newfd, flags) => {
+        const o = Number(oldfd), n = Number(newfd);
+        const fl = Number(flags);
+        if (fl !== 0 && fl !== 524288)
+          return nFail(EINVAL);
+        if (!Number.isInteger(o) || !Number.isInteger(n)
+            || o < 0 || n < 0 || n > 1048576)
+          return nFail(EBADF);
+        if (o === n && fl === 0) return n;
+        const entry = getEntry(o);
+        if (!entry) return nFail(EBADF);
+        if (o === n) {
+          if (fl) fdCloexec.add(n);
+          return n;
+        }
+        if (fds.has(n)) entryClose(n);
+        entry.refs = (entry.refs ?? 1) + 1;
+        fds.set(n, entry);
+        closedStdio.delete(n);
+        closedFds.delete(n);
+        if (fl) fdCloexec.add(n);
+        else fdCloexec.delete(n);
+        return n;
+      },
+      fcntl: (fd, cmd, arg) => {
+        const entry = getEntry(fd);
+        if (!entry) return nFail(EBADF);
+        const n = Number(fd), c = Number(cmd);
+        const a = Number(arg);
+        if (c === 2) { // F_SETFD
+          if (a !== 0 && a !== 1) return nFail(EINVAL);
+          if (a) fdCloexec.add(n);
+          else fdCloexec.delete(n);
+          return 0;
+        }
+        if (c === 1) // F_GETFD
+          return fdCloexec.has(n) ? 1 : 0;
+        if (c === 0 || c === 1030) { // F_DUPFD[_CLOEXEC]
+          if (!Number.isInteger(a) || a < 0
+              || a > 1048576)
+            return nFail(EINVAL);
+          const nfd = allocFd(a);
+          entry.refs = (entry.refs ?? 1) + 1;
+          fds.set(nfd, entry);
+          if (c === 1030) fdCloexec.add(nfd);
+          return nfd;
+        }
+        if (c === 3) { // F_GETFL
+          let v = entry.writable
+            ? (entry.readable ? 2 : 1) : 0;
+          if (entry.append) v |= 1024;
+          if (entry.nonblock) v |= 2048;
+          if (entry.pathOnly) v |= 2097152;
+          return v;
+        }
+        if (c === 4) { // F_SETFL: append/nonblock only
+          entry.append = (a & 1024) !== 0;
+          entry.nonblock = (a & 2048) !== 0;
+          return 0;
+        }
+        return nFail(EINVAL);
+      },
+      pipe: (out, flags) => {
+        const fl = Number(flags);
+        if (fl !== 0 && fl !== 524288)
+          return nFail(EINVAL);
+        if (!memOk(out, 8)) return nFail(EINVAL);
+        const pipe = { chunks: [], bytes: 0,
+          readers: 1, writers: 1, mode: 0o600,
+          ino: inoOf("pipe" + (nextPipeIno++)),
+          mtimeMs: Date.now() };
+        const rfd = allocFd(0);
+        fds.set(rfd, { kind: "pipe-r", pipe, pos: 0,
+          readable: true, writable: false,
+          append: false, refs: 1 });
+        const wfd = allocFd(0);
+        fds.set(wfd, { kind: "pipe-w", pipe, pos: 0,
+          readable: false, writable: true,
+          append: false, refs: 1 });
+        if (fl) {
+          fdCloexec.add(rfd); fdCloexec.add(wfd);
+        }
+        const dv = new DataView(
+          ctx.instance.exports.memory.buffer);
+        dv.setInt32(Number(out), rfd, true);
+        dv.setInt32(Number(out) + 4, wfd, true);
+        return 0;
+      },
+      ioctl: (fd, request, arg) => {
+        const entry = getEntry(fd);
+        if (!entry) { setErr(EBADF); return -9n; }
+        const req = Number(request);
+        if (req === 0x541b) { // FIONREAD
+          if (!memOk(arg, 4)) {
+            setErr(EINVAL); return -22n;
+          }
+          let avail = 0;
+          if (entry.kind === "pipe-r")
+            avail = entry.pipe.bytes;
+          else if (entry.kind === "web") {
+            const got = vfsGet(entry.path);
+            const size = got && !got.dir
+              ? got.bytes.length : (entry.size ?? 0);
+            avail = Math.max(0, size - entry.pos);
+          } else if (entry.kind === "node") {
+            try {
+              avail = Math.max(0,
+                node.fs.fstatSync(entry.real).size
+                  - entry.pos);
+            } catch (e) { avail = 0; }
+          }
+          new DataView(ctx.instance.exports.memory
+            .buffer).setInt32(Number(arg), avail, true);
+          return 0n;
+        }
+        if (req === 0x5401 || req === 0x5402
+            || req === 0x5403 || req === 0x5404
+            || req === 0x540b || req === 0x5413
+            || req === 0x5414 || req === 0x540e
+            || req === 0x5422) {
+          // Terminal requests: no tty in the web
+          // model, Node exposes no ioctl.  Honest
+          // ENOTTY, never fake termios success.
+          setErr(ENOTTY);
+          return -25n;
+        }
+        setErr(EINVAL);
+        return -22n;
+      },
+      isTerminal: (handle, out) => {
+        if (!memOk(out, 8)) return sFail(EINVAL);
+        let h = Number(handle);
+        if (h >= 1000000) h -= 1000000;
+        else if (h >= 1 && h <= 3) h -= 1;
+        const entry = getEntry(h);
+        if (!entry) return sFail(EBADF);
+        let tty = 0;
+        if (!webMode() && entry.kind === "stdio"
+            && typeof process !== "undefined") {
+          const stream = entry.fd === 0
+            ? process.stdin : entry.fd === 1
+            ? process.stdout : process.stderr;
+          tty = stream && stream.isTTY ? 1 : 0;
+        }
+        writeU64(out, tty);
+        return 0n;
+      },
+    };
+  })();
   const freeFrom = (map) => (h) =>
     map.delete(Number(h)) ? 0 : 2;
   return {
@@ -24284,7 +26591,8 @@ function saDefaultHost(ctx) {
       if (!entry) return -1;
       try {
         const got = entryRead(entry, 4096);
-        return got === null ? -1 : got.length;
+        if (got.err) { ctx.lastErrno = got.errno; return -1; }
+        return got.bytes.length;
       } catch (e) { ctx.lastError = String(e && e.message || e); return -1; }
     },
     fd_write: (fd, buf, len) => {
@@ -24332,7 +26640,8 @@ function saDefaultHost(ctx) {
       if (!ptr) return 0n;
       try {
         const got = entryRead(entry, n);
-        if (got) writeBytes(ptr, got);
+        if (got.bytes && got.bytes.length)
+          writeBytes(ptr, got.bytes);
       } catch (e) { ctx.lastError = String(e && e.message || e); }
       return BigInt(ptr);
     },
@@ -24343,59 +26652,91 @@ function saDefaultHost(ctx) {
       if (entry) {
         try {
           const got = entryRead(entry, Number(cap));
-          if (got === null) return -1n;
-          if (got.length) writeBytes(buf, got);
-          return BigInt(got.length);
+          if (got.err) {
+            ctx.lastErrno = got.errno;
+            return -1n;
+          }
+          if (got.bytes.length)
+            writeBytes(buf, got.bytes);
+          return BigInt(got.bytes.length);
         } catch (e) {
           ctx.lastError = String(e && e.message || e); return -1n;
         }
       }
       if (webMode()) {
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_read on unknown fd " + fd +
           " in web mode (no raw fds; stdin is not seeded)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try {
+        node.fs.fstatSync(Number(fd));
         const scratch = Buffer.alloc(Number(cap));
         const n = node.fs.readSync(Number(fd), scratch, 0, Number(cap), null);
         writeBytes(buf, scratch.slice(0, n));
         return BigInt(n);
-      } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      } catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     sa_fd_write: (fd, buf, len) => {
       if (Number(len) < 0) return -1n;
       const entry = fds.get(Number(fd));
       if (entry) {
         const r = entryWrite(entry, readBytes(buf, len));
+        if (r.err) ctx.lastErrno = r.errno;
         return r.err ? -1n : BigInt(r.n);
       }
       if (webMode()) {
-        if (Number(fd) === 1 || Number(fd) === 2) {
+        if ((Number(fd) === 1 || Number(fd) === 2)
+            && !closedStdio.has(Number(fd))) {
           const text = new TextDecoder("utf-8")
             .decode(readBytes(buf, len));
           if (opts.onStdout) opts.onStdout(text, Number(fd));
           else if (typeof console !== "undefined") console.log(text);
           return BigInt(Number(len));
         }
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_write on unknown fd " + fd +
           " in web mode (no raw fds)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try {
+        node.fs.fstatSync(Number(fd));
         return BigInt(node.fs.writeSync(Number(fd),
           Buffer.from(readBytes(buf, len))));
-      } catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      } catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     sa_fd_close: (fd) => {
       if (fds.has(Number(fd)))
         return entryClose(fd) === 0 ? 0n : -1n;
       if (webMode()) {
+        ctx.lastErrno = 9;
         ctx.lastError = "sa-wasm: sa_fd_close on unknown fd " + fd +
           " in web mode (no raw fds)";
         return -1n;
       }
+      if (closedFds.has(Number(fd))) {
+        ctx.lastErrno = 9;
+        return -1n;
+      }
       try { node.fs.closeSync(Number(fd)); return 0n; }
-      catch (e) { ctx.lastError = String(e && e.message || e); return -1n; }
+      catch (e) {
+        ctx.lastErrno = posixErrOf(e);
+        return -1n;
+      }
     },
     // sa_fs_* core faces (cluster 25): same shapes as interp
     // (fs_err_code numbering, fallible [status, handle] for
@@ -24414,8 +26755,9 @@ function saDefaultHost(ctx) {
       if (!entry) return 2;
       try {
         const got = entryRead(entry, Number(cap));
-        if (got === null) return 2;
-        if (got.length) writeBytes(buf, got);
+        if (got.err) return got.err;
+        if (got.bytes.length)
+          writeBytes(buf, got.bytes);
         return 0;
       } catch (e) { return fsErr(e); }
     },
@@ -24424,8 +26766,10 @@ function saDefaultHost(ctx) {
       if (!entry) return 2;
       try {
         const got = entryRead(entry, Number(len));
-        if (!got || got.length < Number(len)) return 6;
-        if (got.length) writeBytes(buf, got);
+        if (got.err) return got.err;
+        if (got.bytes.length < Number(len)) return 6;
+        if (got.bytes.length)
+          writeBytes(buf, got.bytes);
         return 0;
       } catch (e) { return fsErr(e); }
     },
@@ -24452,7 +26796,12 @@ function saDefaultHost(ctx) {
         if (!got || got.dir) return 2;
         const next = new Uint8Array(Number(newSize));
         next.set(got.bytes.slice(0, Number(newSize)));
-        return vfsSet(entry.path, next, false);
+        const st = vfsSet(entry.path, next, false);
+        if (!st) {
+          entry.snapshot = next;
+          entry.size = next.length;
+        }
+        return st;
       }
       if (entry.kind === "node") {
         try { node.fs.ftruncateSync(entry.real, Number(newSize)); return 0; }
@@ -24840,6 +27189,46 @@ function saDefaultHost(ctx) {
     sa_fs_metadata_free: (metadata) => {
       readBuffers.delete(Number(metadata)); return [0n, 0];
     },
+    // Komodo FS extern batch (2026-12-28): see
+    // komodoFs segment for the two return conventions.
+    sa_fs_create_dir_mode: komodoFs.createDirMode,
+    sa_fs_set_times_ms: komodoFs.setTimesMs,
+    sa_fs_dir_entries_len: komodoFs.dirEntriesLen,
+    sa_fs_dir_entries_entry: komodoFs.dirEntriesEntry,
+    sa_std_fd_dup_raw: komodoFs.dupRaw,
+    sa_std_fd_is_terminal: komodoFs.isTerminal,
+    sa_std_fs_canonicalize: komodoFs.canonicalize,
+    sa_std_fs_open_options: komodoFs.openOptions,
+    sa_std_fs_read_dir_entries: komodoFs.readDirEntries,
+    sa_std_fs_read_link: komodoFs.readLink,
+    sa_std_fs_remove: komodoFs.remove,
+    sa_std_fs_exists: komodoFs.exists,
+    sa_access: komodoFs.access,
+    sa_chmod: komodoFs.chmod,
+    sa_dup2: komodoFs.dup2,
+    sa_fchmod: komodoFs.fchmod,
+    sa_fcntl: komodoFs.fcntl,
+    sa_fstat: komodoFs.fstat,
+    sa_ioctl: komodoFs.ioctl,
+    sa_lstat: komodoFs.lstat,
+    sa_pipe: komodoFs.pipe,
+    sa_stat: komodoFs.stat,
+    sa_md5: (dataPtr, len, out) => {
+      const n = Number(len);
+      if (!(n >= 0)
+          || Number(dataPtr) + n
+            > ctx.instance.exports.memory
+              .buffer.byteLength
+          || Number(out) + 16
+            > ctx.instance.exports.memory
+              .buffer.byteLength) {
+        ctx.lastErrno = 22;
+        return -22n;
+      }
+      writeBytes(out, saMd5(readBytes(dataPtr, n)));
+      return 0n;
+    },
+    sa_last_errno: () => ctx.lastErrno || 0,
     sa_http_client_new: (useTls, outPtr) => httpNew(outPtr),
     sa_http_client_new_v2: (useTls, caPtr, caLen, outPtr) => httpNew(outPtr),
     sa_http_client_req_new: httpReqNew,
@@ -25101,7 +27490,7 @@ function saDefaultHost(ctx) {
           .getBigUint64(Number(buf), true),
     sa_env_buffer_data: (buf) => !buf ? 0n
       : BigInt(Number(buf) + 16),
-    sa_env_buffer_free: (buf) => 0,
+    sa_env_buffer_free: (buf) => { freeBytes(Number(buf)); return 0; },
     sa_modstate_get_u64: (key) => {
       const cell = modstate.get(BigInt(key).toString());
       if (cell === undefined) return 0n;
@@ -25295,7 +27684,53 @@ function saDefaultHost(ctx) {
     sa_http_server_free: freeFrom(httpServers),
   };
 }
-export async function instantiateSaWasm(bytes, host = {}, grants = [],
+// Source: bytes (legacy), WebAssembly.Module (no
+// Buffer retained, reuse for many instances),
+// Response/Promise<Response> (streaming), ReadableStream,
+// Blob, or string/URL (fetch+streaming); else loud.
+async function saWasmResolveSource(source) {
+  let src = source;
+  while (src && typeof src.then === "function") src = await src;
+  if (typeof src === "string" || src instanceof URL) {
+    if (typeof fetch !== "function")
+      throw new Error("sa-wasm: wasm source URL needs fetch");
+    src = await fetch(src);
+  }
+  return src;
+}
+function saWasmStreamingResponse(src) {
+  const ct = { headers: { "Content-Type": "application/wasm" } };
+  if (typeof Response !== "undefined" && src instanceof Response)
+    return src;
+  if (typeof ReadableStream !== "undefined"
+      && src instanceof ReadableStream)
+    return new Response(src, ct);
+  if (typeof Blob !== "undefined" && src instanceof Blob
+      && src.stream)
+    return new Response(src.stream(), ct);
+  return null;
+}
+function saWasmIsBytes(src) {
+  return src instanceof ArrayBuffer || ArrayBuffer.isView(src);
+}
+function saWasmBadSource() {
+  return new Error("sa-wasm: unsupported wasm source " +
+    "(want bytes, WebAssembly.Module, Response, " +
+    "ReadableStream, Blob, or URL)");
+}
+export async function compileSaWasmModule(source) {
+  const src = await saWasmResolveSource(source);
+  if (src instanceof WebAssembly.Module) return src;
+  const resp = saWasmStreamingResponse(src);
+  if (resp) {
+    if (!WebAssembly.compileStreaming)
+      throw new Error("sa-wasm: wasm source streaming unavailable");
+    return WebAssembly.compileStreaming(resp);
+  }
+  if (saWasmIsBytes(src)) return WebAssembly.compile(src);
+  throw saWasmBadSource();
+}
+export async function instantiateSaWasm(source, host = {}, grants = [],
     options = {}) {
   for (const cap of requiredCapabilities) {
     if (!grants.includes(cap))
@@ -25315,15 +27750,24 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
       throw new Error("sa-wasm: sync http server unavailable in " +
         "glue default host (accept cannot block): " + server +
         "; seed options.httpServerRequests or supply host." + server);
-    const needFs = names.some((n) => /^(fd_|sa_fd_|sa_fs_)/.test(n)
-      || n === "mmap" || n === "munmap");
+    const needFs = names.some((n) =>
+      /^(fd_|sa_fd_|sa_fs_|sa_std_fs_|sa_std_fd_)/.test(n)
+      || ["sa_access","sa_chmod","sa_dup2","sa_fchmod",
+          "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+          "sa_pipe","sa_stat","mmap","munmap"]
+          .includes(n));
     const needHttp = names.some((n) => n.startsWith("sa_http_client")
       || n.startsWith("sa_http_websocket") || n === "sa_http_fetch_bytes");
     const needOs = names.some((n) => n.startsWith("npm_") || n === "os_user_info");
     // Web mode: forced, or localStorage fallback; neither = loud.
     const webHost = options.webHost === true || !!options.localStorage;
     const fsName = names.find((n) => n.startsWith("fd_")
-      || n.startsWith("sa_fd_") || n.startsWith("sa_fs_") || n === "mmap");
+      || n.startsWith("sa_fd_") || n.startsWith("sa_fs_")
+      || n.startsWith("sa_std_fs_")
+      || n.startsWith("sa_std_fd_")
+      || ["sa_access","sa_chmod","sa_dup2","sa_fchmod",
+          "sa_fcntl","sa_fstat","sa_ioctl","sa_lstat",
+          "sa_pipe","sa_stat","mmap"].includes(n));
     if ((needFs || needHttp || needOs) && !webHost) {
       try {
         if (needFs) {
@@ -25367,11 +27811,30 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
       }
     };
   }
-  const { instance } = await WebAssembly.instantiate(bytes, imports);
+  const src = await saWasmResolveSource(source);
+  let module, instance;
+  if (src instanceof WebAssembly.Module) {
+    module = src;
+    instance = new WebAssembly.Instance(module, imports);
+  } else {
+    const resp = saWasmStreamingResponse(src);
+    if (resp) {
+      if (typeof WebAssembly.instantiateStreaming !== "function")
+        throw new Error("sa-wasm: wasm source streaming unavailable");
+      ({ module, instance } =
+        await WebAssembly.instantiateStreaming(resp, imports));
+    } else if (saWasmIsBytes(src)) {
+      ({ module, instance } =
+        await WebAssembly.instantiate(src, imports));
+    } else {
+      throw saWasmBadSource();
+    }
+  }
   ctx.instance = instance;
   const decoder = new TextDecoder("utf-8");
   return {
     instance,
+    module,
     readString(ptr, len) {
       const view = new Uint8Array(instance.exports.memory.buffer,
         Number(ptr), Number(len));
@@ -25379,27 +27842,39 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     },
     tagInt, untagInt,
     // Closure layout {code_index, ncaptures, captures...}:
-    // bump-allocate via exported sa_heap_ptr, growing memory
-    // on demand (grow failure throws, never wraps).
+    // free-list allocate via exported sa_wasm_mem_alloc
+    // when present (same pool as sa_mem_free/release),
+    // else bump via sa_heap_ptr (grow failure throws,
+    // never wraps).
     makeClosure(target, captures = []) {
       const idx = typeof target === "string"
         ? closureTargets[target] : target;
       if (!Number.isInteger(idx) || idx < 0)
         throw new Error("sa-wasm: unknown closure target: " + target);
       const size = 16 + 8 * captures.length;
-      const heap = instance.exports.sa_heap_ptr;
-      const ptr = heap.value;
-      const end = ptr + size;
-      const have = instance.exports.memory.buffer.byteLength;
-      if (end > have) {
-        const pages = Math.ceil((end - have) / 65536);
-        let grown;
-        try { grown = instance.exports.memory.grow(pages); }
-        catch (e) { grown = -1; }
-        if (grown === -1)
+      let ptr = 0;
+      const memAlloc = instance.exports.sa_wasm_mem_alloc;
+      if (memAlloc) {
+        try { ptr = Number(memAlloc(BigInt(size), 1n)); }
+        catch (e) {
           throw new Error("sa-wasm: memory grow failed in makeClosure");
+        }
       }
-      heap.value = (end + 7) & ~7;
+      if (!ptr) {
+        const heap = instance.exports.sa_heap_ptr;
+        ptr = heap.value;
+        const end = ptr + size;
+        const have = instance.exports.memory.buffer.byteLength;
+        if (end > have) {
+          const pages = Math.ceil((end - have) / 65536);
+          let grown;
+          try { grown = instance.exports.memory.grow(pages); }
+          catch (e) { grown = -1; }
+          if (grown === -1)
+            throw new Error("sa-wasm: memory grow failed in makeClosure");
+        }
+        heap.value = (end + 7) & ~7;
+      }
       const view = new DataView(instance.exports.memory.buffer);
       view.setBigInt64(ptr, BigInt(idx), true);
       view.setBigInt64(ptr + 8, BigInt(captures.length), true);
@@ -25409,9 +27884,51 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     },
     // Minimal arena checkpoint: save/restore the bump heap
     // pointer.  Caller guarantees no live references into
-    // the rewound region (SA Release stays a no-op).
+    // the rewound region.  Restore first drops free-list /
+    // munmap-pool nodes not entirely below ptr (stale
+    // nodes would alias bump reallocation); nodes entirely
+    // below stay reusable.  Helper-less modules have no
+    // pool, so the plain rewind is exact there.
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
-    arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
+    arenaRestore(ptr) {
+      const f = instance.exports.sa_wasm_mem_arena_restore;
+      if (f) f(BigInt(ptr));
+      instance.exports.sa_heap_ptr.value = ptr;
+    },
+    // Host block allocation from the module free list
+    // (same pool as sa_mem_free / alloc-release / host
+    // descriptor churn): 8-aligned, minimum 16 bytes,
+    // zeroed, size header at ptr-8.  memFree returns the
+    // block; double-free is rejected by the header mark.
+    // Helper-less modules (pure, no extern/alloc) bump
+    // and memFree is a no-op (leak but safe, empty pool).
+    memAlloc(size) {
+      const n = Number(size);
+      if (!Number.isInteger(n) || n < 0)
+        throw new Error("sa-wasm: memAlloc bad size: " + size);
+      const f = instance.exports.sa_wasm_mem_alloc;
+      if (f) return f(BigInt(n), 0n);
+      const heap = instance.exports.sa_heap_ptr;
+      const ptr = heap.value;
+      const end = ptr + Math.max(16, n);
+      const have = instance.exports.memory.buffer.byteLength;
+      if (end > have) {
+        const pages = Math.ceil((end - have) / 65536);
+        let grown;
+        try { grown = instance.exports.memory.grow(pages); }
+        catch (e) { grown = -1; }
+        if (grown === -1)
+          throw new Error("sa-wasm: memory grow failed in memAlloc");
+      }
+      heap.value = (end + 7) & ~7;
+      new Uint8Array(instance.exports.memory.buffer)
+        .fill(0, ptr, end);
+      return BigInt(ptr);
+    },
+    memFree(ptr) {
+      const f = instance.exports.sa_wasm_mem_give;
+      if (f && ptr) f(BigInt(ptr));
+    },
     hostError() { return ctx.lastError; },
     // Cluster 57 (lion 99765 #1): fs errno numbering is
     // the interp compressed sa_fs status table
@@ -25584,6 +28101,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
        else ""))
   end
 
+let emit_glue_files_stage_exn (stage : int) (try_table_form : bool)
+    (m0 : module_) : string * string option =
+  emit_glue_files_prepared try_table_form (prepare stage m0)
+
 let emit_glue_stage_exn (stage : int) (try_table_form : bool)
     (m0 : module_) : string =
   fst (emit_glue_files_stage_exn stage try_table_form m0)
@@ -25598,14 +28119,13 @@ let emit_authfs_chunk_stage_exn (stage : int)
 let emit_glue_stage (stage : int) (m0 : module_) : string =
   emit_glue_stage_exn stage false m0
 
-let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
-    (m0 : module_) : string =
+let emit_wasm_prepared (try_table_form : bool)
+    (prepared : prepared) : string =
   let cf_structured0 = !structured_funcs in
   let cf_dispatch0 = !dispatch_funcs in
   let cf_locals_before0 = !locals_before in
   let cf_locals_after0 = !locals_after in
   let cf_peephole0 = !peephole_rewrites in
-  let prepared = prepare stage m0 in
   let m = prepared.pmodule in
   let defined = defined_of m in
   let externs = collect_externs m defined in
@@ -26092,8 +28612,17 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
      so V8/inspector stacks map wasm-function[N] back
      to SA function names (imports first, then defined
      in index order -- the fragment index space).
-     SA_WASM_NAMES=0 strips it for size. *)
-  if Sys.getenv_opt "SA_WASM_NAMES" <> Some "0" then begin
+     SA_WASM_NAMES=0 / build-wasm --strip-names
+     strips it for size; unknown values fail loud. *)
+  let keep_names =
+    match Sys.getenv_opt "SA_WASM_NAMES" with
+    | None | Some "1" -> true
+    | Some "0" -> false
+    | Some other ->
+        raise (Emit_error
+                 ("SA_WASM_NAMES=" ^ other
+                  ^ " unknown (want 0 or 1)")) in
+  if keep_names then begin
     let payload = Buffer.create 256 in
     name payload "name";
     let sub = Buffer.create 64 in
@@ -26119,6 +28648,22 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
       !const_bytes_before !const_bytes_after
       (!peephole_rewrites - cf_peephole0);
   Buffer.contents out
+
+let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
+    (m0 : module_) : string =
+  emit_wasm_prepared try_table_form (prepare stage m0)
+
+(* Single prepare for both outputs (compile peak/time: the
+   shrink chain used to run twice, once per output, with the
+   first prepared module still in the heap during the second).
+   build-wasm uses this; the separate entries stay for tests. *)
+let emit_wasm_and_glue_files_stage_exn (stage : int)
+    (try_table_form : bool) (m0 : module_)
+    : string * (string * string option) =
+  let prepared = prepare stage m0 in
+  let wasm = emit_wasm_prepared try_table_form prepared in
+  let glue = emit_glue_files_prepared try_table_form prepared in
+  (wasm, glue)
 
 let emit_wasm_stage (stage : int) (m0 : module_) : string =
   emit_wasm_stage_exn stage false m0

@@ -18,6 +18,14 @@ const api = await instantiateSaWasm(fs.readFileSync('prog.wasm'), host, grants);
 const rc = api.instance.exports.main();
 ```
 
+`instantiateSaWasm` 的 source 也可传已编译
+`WebAssembly.Module`、`Response`（流式实例化）、
+`ReadableStream`/`Blob`/URL，避免调用方驻留整份
+wasm Buffer；`compileSaWasmModule(source)` 单独编译、
+`api.module` 回已编译 Module（见文末小节）。
+name section 缺省保留，`build-wasm --strip-names`
+剥离省体积。
+
 glue 做 marshalling + 默认 host（cluster 14）：capability grant 检查、
 缺 host 响亮报错（不静默 stub）、host throw 包裹为 JS throw、
 `readString(ptr,len)`（ptr+len UTF-8，重取 view）、BigInt `tagInt/untagInt`、
@@ -147,8 +155,8 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   `sa_env_buffer_len/data/free`（descriptor `[len][pad][bytes]`，
   `options.env` 缺省 process.env）、`sa_modstate_get_u64/set_u64/slot`
   （64 槽上限同 interp）、`memset/memmove/memcpy/memcmp/strlen`、
-  `mprotect`（披露的 no-op 0：wasm 线性内存恒 RW，PROT_NONE 预留
-  不强制）、`time`/`sa_time_unix_s/ms/ns`/`sa_time_instant_ns`/
+  `mprotect`（canonical 形内建运行时分段 commit，见
+  mmap 懒提交条；签名不符形落 glue no-op 0）、`time`/`sa_time_unix_s/ms/ns`/`sa_time_instant_ns`/
   `sa_time_cpu_ns`、`getpid`、`signal`（合成句柄表）。env/argv/exit/
   modstate/time/mprotect/signal 归 `cap_host`，grant 须含之。
 - **mmap**：canonical 6 参形是内建运行时面，签名不符形落默认 host
@@ -161,10 +169,9 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
 
 ### GC 预留 profile + 大程序编译缩放（cluster 28）
 
-- **预留是已提交内存**：wasm 线性内存无 PROT_NONE 虚拟预留，
-  `mmap` 匿名形成功即 bump + `memory.grow` 真占页（64MiB 预留
-  实测 pages 1→1025）。前端 wasm profile 必须把 OCaml GC 预留
-  缩到预算内，host 不伪造未提交基址。
+- **预留懒提交（2026-12-28 修订，见文末条）**：`PROT_NONE`
+  reserve 只推进 VA 前沿不 grow，`mprotect` 分段 commit
+  才 grow；RW 匿名形仍成功即 bump + grow 真占页。
 - **profile 口径**：emit 期 `SA_WASM_GC_RESERVE_MIB=<1..960>`
   （默认 512）封顶内建运行时单次匿名 mmap；签名不符落默认
   host 的形由 glue `options.gcReserveMiB` 同口径封顶。
@@ -178,7 +185,7 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   `sa_wasm_last_errno()` 读：超 profile 上限 `ENOMEM(12)`；
   固定地址/`MAP_FIXED`/文件映射/零长/坏 munmap `EINVAL(22)`，
   一律 `MAP_FAILED(-1)` 响亮不静默近似。`PROT_NONE(prot=0)`
-  仍是已提交零填充页（不强制不可访问，同 mprotect no-op 披露）。
+  懒预留、mprotect 分段 commit（文末条）。
   默认 512 是**单次上限非立即提交**，不 mmap 不占页；ococ
   轻量口径建议 profile 显式调小（如 64/128）。
 - **caps 只影响性能（cluster 29）**：coalesce 槽上限/inline
@@ -192,9 +199,9 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   fetch 同步命中 + mmap 复用，一程序 Chrome 159 真机
   main=42、跨实例持久 main2=42（headless 句柄/IDB 注入披露）。
 - **lion 98333 七项（cluster 30）**：
-  1. `PROT_NONE` **保护不强制**：prot=0 的映射已提交零填充且
-     可读写不 fault，guard page 不护；`mprotect` no-op 同。
-     与 POSIX 语义分歧明示，探针入 test_wasm（写后读回）。
+  1. `PROT_NONE` 懒预留（2026-12-28 修订）：未 commit 段
+     不占 byteLength，mprotect 分段 commit 后读写；guard
+     page 仍不护（已 commit 段内 prot 变化不强制）。
   2. 部分 `munmap` 已支持：子区间释放、余块 split（16 对齐，
      余 >=16 回 free list）、相邻块 coalesce（含桥接两块）、
      跨相邻映射整段释放；与已有 free 块重叠/重复 munmap
@@ -1000,6 +1007,13 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   try_table 只接内部 tag；正常 finish、深栈 exit、
   嵌套 create、join result 皆探针覆盖，panic
   穿透（默认 trap / try_table 形 sa_exn_tag 不被接）。
+  catch label depth 不计 try_table 自身，紧邻外层
+  $catch 为 depth 0（曾误发 1 跳过 $catch 落再外层
+  构造，thr58 因外层同为 i64 结果假绿；NO_STRUCTURED
+  dispatch 形下 depth 1 落 0-operand 构造、实例化即
+  CompileError，科莫多 stage1 实测；muse 102583
+  一字订正 1→0，字节探针 + NO_STRUCTURED 功能探针
+  thrdepth 入 test_wasm）。
 - **JS 目录面（cluster 59）**：`api.fsReaddir(path,
   {recursive?,maxEntries?})`（直子缺省、隐式父目录
   合成标 `implicit`、条目带 stat 元数据、超
@@ -2478,6 +2492,46 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   为位模式（store/return 7 as f64 = bits 7 的
   denormal，非 7.0），NaN payload 与 -0.0 位级直通；
   cluster 58 的数值口径与 test 期望已订正。
+- **komodo FS extern 批（2026-12-28，用户「全力配合
+  komodo、它开始测试用了」）**：22 个 FS/stat/fd extern
+  + `sa_md5` 落 default host（此前缺面响亮抛错），另补
+  两缺面 `sa_last_errno()`（单槽、成功不清除）与
+  `sa_std_fd_is_terminal(handle,&out)`（web 恒 0、Node
+  stdio isTTY）。两套返回约定不混：status 家族 i64
+  （0 成功、非零失败且 `sa_last_errno` 为原始 POSIX
+  errno：create_dir_mode/set_times_ms/dup_raw/
+  canonicalize/open_options/read_dir_entries/read_link/
+  remove；dir_entries_len 直回计数、entry 写三 i64 槽；
+  exists 0=存在跟随 symlink）与负 errno 家族 i32
+  （access/chmod/dup2/fchmod/fcntl/fstat/lstat/pipe/
+  stat）；`sa_ioctl` 原始形（FIONREAD 真值、终端请求
+  `-ENOTTY` 不假成功）；`sa_md5` 恰写 16 字节。
+  handle 编码 `fd+1000000`，与 sa_fd/sa_fs_file 共用
+  fd 表（最低空闲分配、stdio 0/1/2 按需实体化、关后
+  不复活、dup/dup2/fcntl 别名同一打开描述共享 pos
+  且引用计数关、pipe 真方向/EOF/EPIPE、空读
+  EAGAIN 同步模型不阻塞披露）；字符串描述符
+  len+0/bytes+16。open_options：sa_std 位
+  1/2/4/8/16 + custom Linux 位（CREAT/EXCL/NOCTTY/
+  TRUNC/APPEND/NONBLOCK/DSYNC/DIRECTORY/CLOEXEC/
+  SYNC/O_PATH，未知位 EINVAL 响亮；NONBLOCK 对普通
+  文件/目录无读行为变化故接受，web 无 FIFO、Node
+  真标志入核）；O_PATH 只读元数据 fd（跟随 symlink、
+  断链 ENOENT、000 可、+O_DIRECTORY 非目录
+  ENOTDIR=20、fstat 可、read/write EBADF）；目录 fd
+  read EISDIR。stat/lstat/fstat 填 144B x86-64 布局
+  （web 合成稳定 dev/ino、硬链接身份、nlink、mode
+  类型位、atime=ctime=mtime 因 web 只存 mtime 披露、
+  隐式目录作目录、pipe FIFO/stdio 字符设备形；Node
+  bigint 真字段）。dir_entries 快照（跳 dot/dotdot、
+  max_entries 硬截断、kind d_type 形、保留最近 8
+  快照回收）。canonicalize 断链 ENOENT 不抄 native
+  谎言、read_link 全长不截断。set_times 目录 mtime
+  落新 d4 格式、atime web 不存披露。新面 cap_fs
+  分类（未授权响亮）；glue 瘦身：新代码单
+  komodoFs 段 + saMd5 函数，未导入即整段丢弃。
+  net/pty/fork/exec 未动、无假成功。112 项程序内
+  探针 web/Node 双跑同程序。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
@@ -2716,3 +2770,228 @@ payload 为 `v1 adt8 arr16 clo16 mem16384 heap1024 kind<<56`，
 return_call 尾调用已评估暂不落地：Node v24/Chrome 159 支持，
 但引擎支持面不齐（Safari/Firefox 未验）且 MoonBit 亦以
 contification 替代，模块级校验失败风险大于收益。
+
+编译内存 profile（komodo stage1 定位，2026-12-28）：5.45M 行
+前端 SA 编译峰值约 3GB。合成 ococ 形程序（分支/调用/字符串
+const）三档实测峰值随行数线性：44 万行 stage1 275MiB、
+132 万行 696MiB，外推 5.45M 行约 3.0GB 与 komodo 实测吻合。
+峰值大头是 parse+verify 的活数据（check 单独 132 万行
+545MiB），stage/structured/coalesce/name-section 杠杆对峰值
+几乎无影响（只影响耗时与体积）。`build-wasm` 默认把 GC
+`space_overhead` 设为 30（默认 120）：132 万行峰值
+697→534MiB（-23%），墙钟个位数百分比代价；显式
+`OCAMLRUNPARAM` 优先、不覆盖。外推 ococ stage1 峰值约
+3.0→2.3GB。更深压峰值需动 parse/verify 表示（字符串驻留、
+指令记录瘦身）或流式分段，属后续小节。
+
+parse/verify 表示瘦身（2026-12-28，续上）：指令不再保留
+raw 源行文本（`instruction.raw_text` 字段删除；Dce 改为扫描
+结构化 body 全部标识符/文本字段保活，注释-only 引用不再
+保活，trace/dump 改打印指令 kind+文件:行），const 不再保留
+只写不读的 `literal_text`；非缓存路径 flatten 前释放闭包
+文件全文 contents（INCLUDE 按需重读，缓存路径仍用入参表
+保证与缓存键同字节）；emit 改数组消费并逐行清槽，行表
+不再整表驻留到 emit 结束；build-wasm 的 wasm+glue 共用
+单次 prepare（shrink 链只跑一遍）。合成同口径实测：
+132 万行 stage1 峰值 534→385MiB（-28%）、墙钟 24.8→12.5s，
+check 545→397MiB；44 万行 stage1 180→138MiB。wasm/glue
+与瘦身前逐字节相同。外推 ococ stage1 峰值约 2.3→1.7GB。
+
+运行内存第一压（2026-12-28，服务器版 Node byteLength 口径）：
+linear memory byteLength = 初始页（静态区）+ bump 分配总量，
+后端隐藏池约 0，memory max 声明/glue/Node 对 byteLength 贡献 0；
+mmap reserve 申请即全额 grow、永不 shrink，munmap free-list 复用。
+`sa_mem_free`/`realloc` 改走独立 free list（first-fit + split，
+double-free 扫描拒绝，realloc 缩小/容量内原地、放大搬移后旧块入列，
+realloc(0) 清零语义不变）：合成 churn 64×1MiB realloc+free 的
+byteLength 65.0625→2.0625 MiB，reserve 形 194.0625 不变。
+残余：SA `alloc` 对象 `release` 仍 no-op 不复用（下一池子，
+需先定 release 边界）；free list first-fit 线性扫描、无 size class；
+mmap 新鲜区全量 memset 使 RSS≈byteLength（RSS 池子，非 byteLength）。
+
+运行内存第二压（2026-12-28，alloc 对象 release 复用）：
+heap `alloc` 改走 `sa_wasm_mem_alloc`（free-list take 或 bump，
+清零语义不变、`alloc_nozero` 不清零，最小 16 字节保证每块
+可容 free-list 节点），`release`（`!r`）对 provenance root
+改走 `sa_wasm_mem_give` 入同一 free list，与
+`sa_mem_free`/`realloc`/`munmap` 共池。边界即 Release_prov
+（ASM/interp 共用，防三路漂移）：单定义 heap Alloc root +
+home-slot load 继承，多次 release 的 alias 组整组剔除
+（ABA 防护）；stack/arena alloc、borrow、scalar、assign、
+call 结果、param、@const 的 release 仍 no-op（漏但安全）。
+stack alloc 仍 bump（stack-exit restore 回绕），arena alloc
+仍 bump（所有权已转 arena/GC）。无 runtime extern 调用时
+只注入三个 mem helper + 状态 const，不带整套 thread runtime。
+合成同口径：64×1MiB alloc+release churn byteLength
+65.0625→2.0625 MiB；100000×24B 小对象 churn
+3.0625→0.0625 MiB。残余：free list first-fit 线性扫描、
+无 size class（长链 alloc 扫描成本）；glue bump 分配
+（allocBytes/makeClosure/descriptor）不取 free list；
+arenaRestore 回绕后 free-list 节点可能被 glue bump 覆盖
+重用（既有 arena 债）；mmap 新鲜区 memset 的 RSS 池子不变。
+
+运行内存第三压（2026-12-28，free list size class 分级）：
+单链 first-fit 改 14 桶（16B–64KiB 幂二分级 + >64KiB
+大块独立桶，桶头在状态 const 偏移 80 起，状态 96→192B）。
+take 从请求尺寸所属桶起向上找首个合身块（桶内 first-fit，
+split 余块按自身尺寸入对应桶），小请求不再切碎链头大块、
+大请求不再扫小块长链；split/coalesce 语义不变（本池
+仍无 coalesce，munmap 池独立不变）。double-free 拒绝改
+header 高位标记 O(1)（入列置位、take 清位），不再全链
+扫描，拒绝语义不变。合成同口径：5000 个 4096B 块入列后
+2000 次 1MiB alloc/free，Node 墙钟 2032.7→240.4ms，
+byteLength 20.625MiB 不变；64×1MiB churn 2.0625MiB、
+小对象 churn 0.0625MiB 均不回退。残余：桶内仍
+first-fit（同级碎片不合并）；glue bump 不取 free list；
+arenaRestore 陈旧节点债不变。
+
+code section 瘦身（2026-12-28，structured/coalesce 打通
+ococ 规模）：structured 分析原为 nblocks² dominator
+矩阵 + 逐块重扫 loop 表，合成 8k 菱形函数（24k 块）
+46s OOM 5.9GiB（NO_STRUCTURED 也付，分析在 env 检查前），
+大程序只能走 dispatch 形（syn20k 实测 +30B/函数，
+code +22%）。改 Cooper idom + tin/tout 支配查询、
+时间戳 natural-loop 走（count/min/max）、区间扫掠
+laminar/region、header/latch/target/depth 哈希查找，
+全迭代无块数级递归；peephole rewrite 改尾递归累加器、
+decode 构造栈改数组 O(1) br 深度查询。资格语义不变：
+syn20k 七组合体积与改前逐字节同量，mega8k structured
+6.9s/68MiB、417290B vs dispatch 608595B（-31%）。
+coalesce：>128 slots 改保守 live-interval 着色
+（区间 [首定义, 末使用]，使用在 loop 内延到 latch，
+末定义也延区间；小函数保留精确干涉图），默认 cap
+128→32768（SA_WASM_COALESCE_MAX_SLOTS 可调，钳
+131072）。mega8k structured+coalesce 353459B
+（vs 不 coalesce 417290B，-15%；编译时间约翻倍，
+第二遍 emit）。残余：interval 比干涉图保守（同级
+合并更少）。
+
+name section 剥离 + glue 流式入口（2026-12-28，komodo
+排队项）：name section 缺省保留（trace 映射
+wasm-function[N]→SA 函数名）；`build-wasm
+--strip-names` 显式剥离省体积、`--names` 强制保留，
+flag 胜 `SA_WASM_NAMES=0|1` env，两 flag 同给或 env
+未知值响亮报错（不再静默保留）。小探针实测
+324→290B（-34B），ococ 规模 name section 约
+1.27MiB（komodo 读数）整段可省；剥离后实例化/运行
+不变（探针覆盖）。glue `instantiateSaWasm(source,
+host, grants, options)` 的 source 除旧 bytes
+（BufferSource，兼容不变）外接受已编译
+`WebAssembly.Module`（glue 不驻留整份 wasm Buffer，
+一 Module 多实例、内存互不共享）、`Response`/
+`Promise<Response>`（instantiateStreaming，需
+application/wasm）、`ReadableStream`/`Blob`（包成
+流式 Response）、string/URL（fetch 后流式）；其余
+形状响亮报错。新增 `compileSaWasmModule(source)`
+同形入口（Module 直通、Response 走
+compileStreaming、bytes 走 compile），返回值
+`api.module` 暴露已编译 Module 供复用。
+
+mmap reserve 懒提交（2026-12-28，PROT_NONE 分段
+commit）：canonical `mmap(prot=0)` 只推进堆 VA 前沿
+（16 对齐）不 `memory.grow`、不清零，尾部 64MiB
+reserve byteLength 实测 64.0625→0.0625MiB；内建
+`mprotect(addr,len,prot!=0)` 分段 commit（grow 到
+段尾，8+8MiB 两段实测 16.0625MiB，commit 段零填充
+由 grow 新页保证）；`mprotect(prot=0)` 不 de-commit
+（memory 不能 shrink，披露），坏 addr/len=0 EINVAL、
+grow 失败 ENOMEM。边界（探针钉死）：线性内存连续，
+reserve 之后再分配越过它时 grow 覆盖整段
+byteLength 回到 64.0625MiB——interior reserve 不省
+byteLength（RSS 仍页懒，未触页不驻留），只有尾部
+reserve / 前缀分段 commit 省；gc_init 交错预留形
+须把大 reserve 排尾或接受 byteLength 全额。
+相容：RW mmap 复用 free 块先 commit 再清零；
+munmap 入列先 commit 16B 节点头（尾部 reserve
+munmap 至多 grow 一页）；prot=0 不取 free list
+（恒新 VA，churn 循环 VA 只进，披露）；未 commit
+段直接读写 trap（旧「已提交零填充可写」语义作废，
+探针改先 mprotect）。
+
+glue 分配取 free list（2026-12-28，运行内存第四压）：
+host 侧分配（`allocBytes`/`allocZero`/env descriptor/
+`makeClosure`）改走导出的 `sa_wasm_mem_alloc`/
+`sa_wasm_mem_give`，与 `sa_mem_free`/`realloc`/
+alloc-release 同一 size-class free list 共池：8 对齐、
+最小 16 字节、ptr-8 处 8 字节尺寸 header，`allocZero`
+与 `api.memAlloc(size)` 清零，`allocBytes`/`makeClosure`
+写入前不清零（内容全覆盖）。`sa_env_buffer_free`
+不再 no-op，descriptor 块入池复用；程序对 host 块
+`sa_mem_free` 同样有效；double-free 由 give 的
+header 高位标记拒绝，语义不变。mem helpers 的注入
+条件扩到「模块 import 任意 extern」（default-host 面
+可能分配），alloc/give 导出供 glue；纯模块（无
+extern、无 heap alloc/release）不注入，glue 走旧
+bump fallback（free list 本为空）、`api.memFree`
+no-op（漏但安全）。新增 `api.memAlloc(size)`/
+`api.memFree(ptr)` host 入口。合成同口径：64×
+sa_env_get 1MiB descriptor + buffer_free churn
+byteLength 64.0625→1.0625MiB；程序 release 的块
+被 `api.memAlloc`/`makeClosure` 原址复用（探针
+覆盖）。残余：arenaRestore 回绕后 free-list 节点
+陈旧债不变；handle 型 buffer（read/dir/metadata）
+的 data 块靠程序 `sa_mem_free` 回收，handle free
+本身只删 JS 表项。
+
+arenaRestore 陈旧节点清理（2026-12-28，运行内存第五压）：
+`arenaRestore(ptr)` 回绕 bump 前沿前先调用导出的
+`sa_wasm_mem_arena_restore(ptr)`，过滤 14 个 size-class
+free-list 桶与 munmap 池：节点块不完全在 ptr 以下
+（块尾 > ptr，含跨界节点）一律摘除——回绕后 bump
+再分配会与陈旧块别名（探针红：checkpoint 上方
+alloc/free 后 restore，两次 memAlloc 返回同址）；
+完全在 ptr 以下的节点保留复用（探针覆盖原址复用）。
+munmap 节点同口径（块尾 > ptr 摘除）。helper-less
+纯模块无池，glue 只回绕 heap 指针即精确。调用方仍须
+保证无活引用指向回绕区（arena 语义不变）；restore 到
+任意 ptr（非 checkpoint 值）同规则过滤。残余：handle 型
+buffer data 块回收口径不变（见上）。
+
+free-list 相邻块合并（2026-12-28，运行内存第六压）：
+`sa_wasm_mem_push` 入列前扫描全部 14 个 size-class 桶，
+与物理相邻的 free 块合并（块跨度为 ptr-8 header 起、
+ptr+size 止；相邻即一端恰接另一端 header），合并回收
+中间 8 字节 header，重复扫描至无相邻块（桥接两块、
+链式多块一次入列全合并），合并后按新尺寸入对应桶
+（跨桶迁移）。take split 的余块入列同走合并。double-free
+语义不变：合并块 header 高位标记拒绝重复 give，被吸收
+块的旧 header 留在合并块内部仍带标记，其 ptr 重复
+free 同样拒绝（探针覆盖）。arenaRestore 过滤相容：
+合并节点按合并后块尾判定，跨界整节点摘除（此前两
+节点时 ptr 以下那块可保留，合并后整块摘除，安全但
+少复用，披露）。合成碎片 churn 同口径：64 轮
+alloc 2×512KiB、free 两块、alloc 1MiB、free，
+byteLength 65.0625→1.0625MiB（无合并时 1MiB 每轮
+bump）。残余：入列扫描全桶为 O(池节点数)，take 仍
+桶内 first-fit；munmap 池与 free-list 桶之间不跨池
+合并（mmap 块与 alloc 块相邻不拼）。
+
+munmap 池与 free-list 跨池相邻合并（2026-12-28，
+运行内存第七压）：入列扫描两池——`sa_wasm_mem_push`
+（alloc free/release/take split 余块）扫描 munmap 池，
+`munmap` 扫描 14 个 size-class 桶；物理相邻（alloc 块
+跨度 ptr-8..ptr+size 与 munmap 节点 addr..addr+len
+一端恰接另一端）即吸收合并，重复扫描至无相邻
+（桥接两池多块一次全合并）。合并块归属 munmap 池
+（节点跨度为合并全跨度）；alloc take 桶内无合身块时
+跨池扫描 munmap 节点（addr 8 对齐、len>=size+8，
+header 占 8 字节，commit 到取用段+余块头，余块经
+mem_push 再入列可继续合并），mmap 池内无合身节点时
+跨池扫描桶块（跨度 cap+8>=len，返回 header 起址，
+余块同走 mem_push，16..23 字节余块入 munmap 节点）。
+语义边界：与任一池节点重叠（非相邻）入列拒绝——
+alloc double-free 跨池合并后重复 give 拒绝、重复
+munmap 合并区 EINVAL（探针覆盖）；未 commit 的
+reserve 段被 alloc 跨池取用时先 commit 取用段
+（grow 到该段尾，懒提交收益保留在未取用余段）；
+addr 非 8 对齐的 munmap 节点不供 alloc 取用（仍供
+mmap）。arenaRestore 过滤相容：合并节点在 munmap
+池按合并块尾判定，跨界整节点摘除。合成跨池碎片
+churn 同口径：64 轮 mmap 512KiB+相邻 alloc 512KiB、
+munmap+free、alloc 1MiB、free，byteLength
+2.0625→1.0625MiB、合并复用 64/64（无跨池合并时
+两池各自复用但 1MiB 块另占一跨度）。残余：入列
+扫描两池 O(池节点数)，take 桶内/池内 first-fit；
+mmap bump 块 header 8 字节在 munmap 节点跨度之外，
+与前邻 alloc 块之间留 8 字节缝不拼（mmap 块后邻
+alloc 块无缝可拼）。

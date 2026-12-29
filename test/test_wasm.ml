@@ -226,7 +226,8 @@ let () =
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n    q = alloc 8\n"
      ^ "    store p+0, 5 as i64\n    a = load q+0 as i64\n"
      ^ "    d = sub q, p\n    s = add a, d\n    return s\n")
-    "console.log(e.f().toString())" "16";
+    (* stride 24 = 8 header + 16 minimum heap block *)
+    "console.log(e.f().toString())" "24";
   check_run "widths sign/zero extend"
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
      ^ "    store p+0, -1 as i8\n    a = load p+0 as i8\n"
@@ -271,7 +272,7 @@ let () =
      ^ "    store p+2, 255 as u8\n    c = load p+2 as i8\n"
      ^ "    s = add a, b\n    t = add s, c\n    return t\n")
     "console.log(e.f().toString())" "128";
-  check_run "bump pages reading (release debt)"
+  check_run "alloc release reuse pages bounded"
     (let buf = Buffer.create 4096 in
      Buffer.add_string buf "@f() -> i64:\nL_ENTRY:\n";
      for i = 0 to 49 do
@@ -280,7 +281,8 @@ let () =
      done;
      Buffer.add_string buf "    return 0\n";
      Buffer.contents buf)
-    "e.f();console.log(e.memory.buffer.byteLength)" "262144";
+    (* 50x alloc 4096 + release reuses one block: one page *)
+    "e.f();console.log(e.memory.buffer.byteLength)" "65536";
   (* browser caliber (BEAR six nails): no WASI assumed,
      memory exported as "memory", non-shared; JS glue only
      marshals.  Verified via Node V8 WebAssembly +
@@ -295,7 +297,7 @@ let () =
      ^ "const r=e.f();const after=e.memory.buffer.byteLength;"
      ^ "const view=new DataView(e.memory.buffer);"
      ^ "console.log(before+','+after+','+r.toString()+','"
-     ^ "+view.getBigInt64(1032,true).toString())")
+     ^ "+view.getBigInt64(1224,true).toString())")
     "65536,262144,77,77";
   check_run "bigint untag large"
     ("@f(a: i64) -> i64:\nL_ENTRY:\n    s = add a, 1\n"
@@ -425,7 +427,8 @@ let () =
      ^ "    a = load p+0 as u8\n    b = load p+4 as u8\n"
      ^ "    q = alloc 8\n    d = sub q, p\n"
      ^ "    s = add a, b\n    t = add s, d\n    return t\n")
-    "console.log(e.f().toString())" "231";
+    (* heap after MSG + 192B mem-helper state const (size-class buckets) *)
+    "console.log(e.f().toString())" "423";
   check_run "large static const heap disjoint"
     (let big = String.make 5000 'A' in
      "@const BIG = utf8:\"" ^ big ^ "\"\n"
@@ -553,6 +556,38 @@ let () =
     "{}"
     "console.log(e.dup_a(1n).toString()+','+e.unused(1n).toString())"
     "2,3" [];
+  (* compile-memory slim: Dce structured body scan replaces the
+     raw-line token net (raw text no longer retained).  A helper
+     referenced only through forms the old structured match did
+     not model must stay live; an unreferenced one still dies. *)
+  let dce_is_dead src fname =
+    let m = Flattener.parse_string src in
+    let r = Dce.analyze m Dce.Full in
+    List.exists
+      (fun s -> s.Syntax.fname = fname
+                && Hashtbl.mem r.Dce.dead_fids s.Syntax.fid)
+      m.Syntax.sigs
+  in
+  let dce_live name src fname =
+    report name (not (dce_is_dead src fname)) (fname ^ " pruned, want live")
+  in
+  let dce_dead name src fname =
+    report name (dce_is_dead src fname) (fname ^ " live, want pruned")
+  in
+  dce_live "slim dce borrow-only ref keeps helper"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    p = borrow helper\n"
+     ^ "    return 42\n")
+    "helper";
+  dce_live "slim dce text-dispatch token keeps helper"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n"
+     ^ "    s = \"dispatch helper please\"\n    return 42\n")
+    "helper";
+  dce_dead "slim dce unreferenced helper still pruned"
+    ("@helper(x: i64) -> i64:\nL_ENTRY:\n    return x\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    return 42\n")
+    "helper";
   (* cluster 5: ADT/closure layout, memory maximum, arena *)
   check_run "vtable call_indirect closure object"
     ("@const VT = vtable { call = @dbl }\n"
@@ -2074,8 +2109,11 @@ L_ENTRY:
     return 42
 |} in
   report "glue slim no-extern drops default host"
-    (* 6015 at cluster 27: exitCode() api line added *)
-    (String.length g0 < 6400
+    (* 6015 at cluster 27; names/glue-stream source-form
+       helpers (Module/streaming entry) add ~1.8k;
+       glue free-list api.memAlloc/memFree adds ~0.9k,
+       measured 9492 *)
+    (String.length g0 < 9800
      && not (glue_has g0 "saDefaultHost")
      && not (glue_has g0 "saSha256")
      && glue_has g0 "defaultHostExterns = []")
@@ -2295,6 +2333,30 @@ L_DONE:
     "console.log(e.main())" "42";
   check_cf "irreducible counted dispatch" irreducible_src
     "s=0 d=1";
+  (* Code-section slim: mega function (600 diamonds, 1800+
+     blocks, >128 slots) must stay structured and coalesce
+     via interval coloring -- the old dominator matrix /
+     list-set interference made ococ-scale functions OOM
+     or skip both passes. *)
+  let mega_src =
+    let b = Buffer.create 65536 in
+    Buffer.add_string b
+      "@main() -> i32:\nL_ENTRY:\n    acc = add 0, 0\n";
+    for i = 0 to 599 do
+      Printf.bprintf b
+        "    ok%d = sgt acc, %d\n    br ok%d -> L_Y%d, L_N%d\n"
+        i (i mod 97) i i i;
+      Printf.bprintf b "L_Y%d:\n    a%d = add acc, 1\n    jmp L_J%d\n"
+        i i i;
+      Printf.bprintf b "L_N%d:\n    a%d = add acc, 1\n" i i;
+      Printf.bprintf b "L_J%d:\n    acc = add a%d, 0\n" i i
+    done;
+    Buffer.add_string b
+      "    r = sub acc, 558\n    !acc\n    return r\n";
+    Buffer.contents b in
+  check_run "mega structured interval-coalesce runs" mega_src
+    "console.log(e.main())" "42";
+  check_cf "mega counted structured" mega_src "s=1 d=0";
   (* Cluster 19: locals coalescing -- disjoint-lifetime temps
      share one slot (counted in sa.controlflow), simultaneously
      live names never merge. *)
@@ -2604,6 +2666,10 @@ L_NO:
      ^ "const r=b.instance.exports.read_it();"
      ^ "console.log(w1+','+w2+','+err+','+r)")
     "0,6,true,42";
+  (* flags 15 = read|write|create|truncate: the program
+     writes, seeks back and reads, so it needs the read bit
+     now that fd direction is enforced (write-only 14 +
+     sa_fd_read = EBADF, matching interp O_WRONLY). *)
   check_glue "web fs fd sa_fd sa_fs_file faces"
     {|
 @const P = utf8:"a.txt"
@@ -2620,7 +2686,7 @@ L_NO:
 @main() -> i32:
 L_ENTRY:
     buf = stack_alloc 16
-    fd = call @sa_fs_file_open(&P, 5, 14)
+    fd = call @sa_fs_file_open(&P, 5, 15)
     ok1 = sgt fd, 2
     fdw = zext fd as u64
     nw = call @sa_fd_write(fdw, &DATA, 5)
@@ -3341,8 +3407,9 @@ L_ENTRY:
   (* Cluster 28: GC reserve profile.  Canonical mmap is the
      builtin runtime face; emit-time SA_WASM_GC_RESERVE_MIB
      caps it (checked in evidence with a 1MiB profile).
-     Here: a 64MiB PROT_NONE-style reserve (prot=0) succeeds
-     as committed zeroed linear memory, tail write/read works,
+     Here: a 64MiB PROT_NONE reserve (prot=0) is lazy
+     (no grow until mprotect commits it), tail write/read
+     works after commit,
      memoryPages reports the grown size, and the glue option
      gcReserveMiB is readable.  Over-cap (8GiB) stays
      MAP_FAILED -- never a fake reserve base. *)
@@ -3356,6 +3423,8 @@ L_ENTRY:
     bad = slt p, 0
     br bad -> L_NO, L_OK
 L_OK:
+    pp = ptr_add p, 0
+    mp = call @mprotect(&pp, 67108864, 3)
     tail = add p, 67108856
     store tail+0, 4242 as i64
     v = load tail+0 as i64
@@ -3382,11 +3451,13 @@ L_NO:
   (* Cluster 29 (lion 98299 probes): mmap/munmap reuse via
      free list (memory cannot shrink; pages must not grow on
      remap), errno ENOMEM/EINVAL via sa_wasm_last_errno,
-     MAP_FIXED loud MAP_FAILED, PROT_NONE committed zeroed. *)
+     MAP_FIXED loud MAP_FAILED, PROT_NONE lazy reserve
+     committed via mprotect. *)
   check_glue "mmap munmap reuse errno fixed"
     {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
 @extern munmap(addr: ptr, len: u64) -> i32
+@extern mprotect(addr: ptr, len: u64, prot: i32) -> i32
 @extern sa_wasm_last_errno() -> i32
 @main() -> i32:
 L_ENTRY:
@@ -3394,6 +3465,7 @@ L_ENTRY:
     bad = slt p, 0
     br bad -> L_NO, L_W
 L_W:
+    mp = call @mprotect(p, 4096, 3)
     store p+0, 99 as i64
     u = call @munmap(p, 67108864)
     q = call @mmap(0, 67108864, 3, 34, -1, 0)
@@ -3463,8 +3535,9 @@ L_NO:
   Unix.putenv "SA_WASM_INLINE_MAX_BODY" "256";
 
   (* Cluster 30 (lion 98333 seven, muse 98360): PROT_NONE
-     protection NOT enforced (read/write succeed -- POSIX
-     divergence, guard pages do not guard), partial munmap +
+     reserve lazy-committed via mprotect before use (the
+     old committed-zeroed reading superseded by runtime-mem
+     lazy commit), partial munmap +
      split remainder + adjacent coalesce (incl. bridging),
      overlapping/double munmap EINVAL, zeroing at reuse not
      at munmap, errno preserved across successful calls
@@ -3479,6 +3552,7 @@ L_NO:
 L_ENTRY:
     e0 = call @sa_wasm_last_errno()
     p = call @mmap(0, 2097152, 0, 34, -1, 0)
+    mp0 = call @mprotect(p, 2097152, 3)
     store p+0, 11 as i64
     hi = add p, 1048576
     store hi+0, 22 as i64
@@ -3666,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 465000
+     && String.length e2e_glue < 475000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -6906,6 +6980,31 @@ L_ENTRY:
     ("try{e.main();console.log('notrap')}catch(err){"
      ^ "console.log(e.sa_exn_flag.value+','+e.sa_exn_code.value)}")
     "1,77";
+  (* try_table catch depth (muse 102583): catch label
+     depth does not count the try_table itself, so the
+     immediately enclosing $catch block is depth 0.
+     Depth 1 skips $catch and lands on the next enclosing
+     construct (thr58 stayed green only because that
+     construct also yields i64).  Byte-assert the wrap
+     sequence block/try_table/catch tag0 depth0. *)
+  let thrdepth_wasm =
+    Emit_wasm.emit_wasm (Flattener.parse_string
+      ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+       ^ "@extern sa_thr_exit(result: u64) -> i32\n"
+       ^ "@const E_VT = vtable { call = @exit_fn }\n"
+       ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+       ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
+       ^ "@main() -> i64:\nL_ENTRY:\n"
+       ^ "    slot = alloc 8\n    blk = alloc 8\n"
+       ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
+       ^ "    raw = *cell\n    safe = assume_safe raw\n"
+       ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+       ^ "    return c\n")) in
+  report "thrdepth try_table catch depth zero"
+    (contains thrdepth_wasm "\x02\x7e\x1f\x7e\x01\x00\x00\x00"
+     && not (contains thrdepth_wasm
+               "\x02\x7e\x1f\x7e\x01\x00\x00\x01"))
+    "catch depth byte is not 0 ($catch skipped)";
   (* Cluster 59: JS directory faces fsReaddir /
      fsMkdir / fsCopyFile / fsRename. *)
   check_glue "dir59 readdir implicit mkdir recursive"
@@ -9956,7 +10055,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 455000)
+     && String.length g_fs < 465000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
@@ -9976,5 +10075,1234 @@ L_ENTRY:
      && not (glue_has g_mmap "function httpSend")
      && String.length g_mmap < 15000)
     (Printf.sprintf "mmap glue %d bytes" (String.length g_mmap));
+
+  (* Komodo FS extern batch (2026-12-28): 22 FS/stat/fd
+     faces + sa_md5 + sa_last_errno/is_terminal, 112
+     in-program checks, same program web + Node. *)
+  let fsx86_src = {|@const D = utf8:"proj"
+@const F = utf8:"proj/a.txt"
+@const G = utf8:"proj/b.txt"
+@const L = utf8:"proj/link"
+@const TGT = utf8:"a.txt"
+@const MISS = utf8:"proj/nope.txt"
+@const DATA = utf8:"hello"
+@const ABC = utf8:"abc"
+@extern sa_fs_create_dir_mode(&path: ptr, path_len: u64, mode: u32) -> i64
+@extern sa_fs_set_times_ms(&path: ptr, path_len: u64, accessed_ms: i64, modified_ms: i64) -> i64
+@extern sa_fs_dir_entries_len(entries: u64) -> i64
+@extern sa_fs_dir_entries_entry(entries: u64, index: u64, &out_name_ptr: ptr, &out_name_len: ptr, &out_kind: ptr) -> i64
+@extern sa_std_fd_dup_raw(fd: i32, &out_handle: ptr) -> i64
+@extern sa_std_fd_is_terminal(handle: u64, &out: ptr) -> i64
+@extern sa_std_fs_canonicalize(&path: ptr, path_len: u64, &out_handle: ptr) -> i64
+@extern sa_std_fs_open_options(&path: ptr, path_len: u64, flags: u32, create_mode: u32, custom_flags: u32, &out_handle: ptr) -> i64
+@extern sa_std_fs_read_dir_entries(&path: ptr, path_len: u64, max_entries: u64, &out_handle: ptr) -> i64
+@extern sa_std_fs_read_link(&path: ptr, path_len: u64, &out_handle: ptr) -> i64
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i64
+@extern sa_std_fs_exists(&path: ptr, path_len: u64) -> i64
+@extern sa_access(&path: ptr, path_len: u64, mode: i32) -> i32
+@extern sa_chmod(&path: ptr, path_len: u64, mode: i32) -> i32
+@extern sa_dup2(oldfd: i32, newfd: i32, flags: i32) -> i32
+@extern sa_fchmod(fd: i32, mode: i32) -> i32
+@extern sa_fcntl(fd: i32, cmd: i32, arg: i64) -> i32
+@extern sa_fstat(fd: i32, &out: ptr) -> i32
+@extern sa_ioctl(fd: i64, request: i64, arg: i64) -> i64
+@extern sa_lstat(&path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_pipe(&out: ptr, flags: i32) -> i32
+@extern sa_stat(&path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_md5(&data: ptr, len: u64, &out: ptr) -> i64
+@extern sa_last_errno() -> i32
+@extern sa_fd_read(fd: i64, &buf: ptr, cap: u64) -> i64
+@extern sa_fd_write(fd: i64, &buf: ptr, len: u64) -> i64
+@extern sa_fd_close(fd: i64) -> i64
+@extern sa_fs_file_seek(file: u64, whence: u32, offset: i64) -> i32
+@extern sa_fs_symlink(&target_path: ptr, target_len: u64, &link_path: ptr, link_len: u64) -> i64
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 256
+    slot = stack_alloc 64
+    bo = ptr_add buf, 0
+    so = ptr_add slot, 0
+    r = call @sa_fs_create_dir_mode(&D, 4, 493)
+    ok1 = eq r, 0
+    r = call @sa_fs_create_dir_mode(&D, 4, 493)
+    ok2 = sgt r, 0
+    en = call @sa_last_errno()
+    ok3 = eq en, 17
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&F, 10, 7, 420, 0, &so)
+    ok4 = eq r, 0
+    h = load slot+0 as u64
+    ok5 = sgt h, 999999
+    fd = sub h, 1000000
+    nw = call @sa_fd_write(fd, &DATA, 5)
+    ok6 = eq nw, 5
+    store slot+0, 0 as u64
+    fdi = trunc fd as i32
+    r = call @sa_std_fd_dup_raw(fdi, &so)
+    ok7 = eq r, 0
+    h2 = load slot+0 as u64
+    fd2 = sub h2, 1000000
+    ok8 = sgt fd2, 2
+    fd2i = trunc fd2 as i32
+    fc = call @sa_fcntl(fd2i, 2, 1)
+    ok9 = eq fc, 0
+    fc = call @sa_fcntl(fd2i, 1, 0)
+    ok10 = eq fc, 1
+    sk = call @sa_fs_file_seek(fd, 0, 0)
+    ok11 = eq sk, 0
+    nr = call @sa_fd_read(fd2, &bo, 16)
+    ok12 = eq nr, 5
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok13 = eq w0, 104
+    sr = call @sa_stat(&F, 10, &bo)
+    ok14 = eq sr, 0
+    mode = load buf+24 as i32
+    mt = and mode, 61440
+    ok15 = eq mt, 32768
+    sz = load buf+48 as u64
+    ok16 = eq sz, 5
+    nl = load buf+16 as u64
+    ok17 = sgt nl, 0
+    sr = call @sa_lstat(&F, 10, &bo)
+    ok18 = eq sr, 0
+    sr = call @sa_fstat(fdi, &bo)
+    ok19 = eq sr, 0
+    sz = load buf+48 as u64
+    ok20 = eq sz, 5
+    r = call @sa_std_fs_exists(&F, 10)
+    ok21 = eq r, 0
+    r = call @sa_std_fs_exists(&MISS, 13)
+    ok22 = sgt r, 0
+    ac = call @sa_access(&F, 10, 6)
+    ok23 = eq ac, 0
+    ac = call @sa_access(&MISS, 13, 0)
+    ok24 = eq ac, -2
+    en = call @sa_last_errno()
+    ok25 = eq en, 2
+    r = call @sa_std_fs_exists(&F, 10)
+    en = call @sa_last_errno()
+    ok26 = eq en, 2
+    cm = call @sa_chmod(&F, 10, 384)
+    ok27 = eq cm, 0
+    sr = call @sa_stat(&F, 10, &bo)
+    mode = load buf+24 as i32
+    pm = and mode, 511
+    ok28 = eq pm, 384
+    cm = call @sa_fchmod(fdi, 420)
+    ok29 = eq cm, 0
+    r = call @sa_fs_set_times_ms(&F, 10, 1000000, 2000000)
+    ok30 = eq r, 0
+    sr = call @sa_stat(&F, 10, &bo)
+    mts = load buf+88 as u64
+    ok31 = eq mts, 2000
+    r = call @sa_fs_symlink(&TGT, 5, &L, 9)
+    ok32 = eq r, 0
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_read_link(&L, 9, &so)
+    ok33 = eq r, 0
+    desc = load slot+0 as u64
+    dl = load desc+0 as u64
+    ok34 = eq dl, 5
+    b0 = load desc+16 as u8
+    w0 = zext b0 as u64
+    ok35 = eq w0, 97
+    sr = call @sa_lstat(&L, 9, &bo)
+    ok36 = eq sr, 0
+    mode = load buf+24 as i32
+    mt = and mode, 61440
+    ok37 = eq mt, 40960
+    sr = call @sa_stat(&L, 9, &bo)
+    sz = load buf+48 as u64
+    ok38 = eq sz, 5
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_canonicalize(&L, 9, &so)
+    ok39 = eq r, 0
+    desc = load slot+0 as u64
+    dl = load desc+0 as u64
+    ok40 = sgt dl, 5
+    lp = add desc, dl
+    lp = add lp, 15
+    b0 = load lp+0 as u8
+    w0 = zext b0 as u64
+    ok41 = eq w0, 116
+    r = call @sa_std_fs_canonicalize(&MISS, 13, &so)
+    ok42 = sgt r, 0
+    en = call @sa_last_errno()
+    ok43 = eq en, 2
+    r = call @sa_std_fs_read_link(&F, 10, &so)
+    ok44 = sgt r, 0
+    en = call @sa_last_errno()
+    ok45 = eq en, 22
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_read_dir_entries(&D, 4, 10, &so)
+    ok46 = eq r, 0
+    ent = load slot+0 as u64
+    cnt = call @sa_fs_dir_entries_len(ent)
+    ok47 = eq cnt, 2
+    s8 = ptr_add slot, 8
+    s16 = ptr_add slot, 16
+    s24 = ptr_add slot, 24
+    r = call @sa_fs_dir_entries_entry(ent, 0, &s8, &s16, &s24)
+    ok48 = eq r, 0
+    nl2 = load slot+16 as u64
+    ok49 = sgt nl2, 0
+    kind = load slot+24 as u64
+    ok50 = sgt kind, 0
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&L, 9, 1, 420, 0, &so)
+    ok51 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    nr = call @sa_fd_read(fd3, &bo, 16)
+    ok52 = eq nr, 5
+    cl = call @sa_fd_close(fd3)
+    ok53 = eq cl, 0
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&D, 4, 1, 420, 65536, &so)
+    ok54 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    nr = call @sa_fd_read(fd3, &bo, 16)
+    ok55 = eq nr, -1
+    en = call @sa_last_errno()
+    ok56 = eq en, 21
+    fd3i = trunc fd3 as i32
+    sr = call @sa_fstat(fd3i, &bo)
+    ok57 = eq sr, 0
+    mode = load buf+24 as i32
+    mt = and mode, 61440
+    ok58 = eq mt, 16384
+    cl = call @sa_fd_close(fd3)
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&F, 10, 0, 420, 2097152, &so)
+    ok59 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    nr = call @sa_fd_read(fd3, &bo, 16)
+    ok60 = eq nr, -1
+    en = call @sa_last_errno()
+    ok61 = eq en, 9
+    fd3i = trunc fd3 as i32
+    sr = call @sa_fstat(fd3i, &bo)
+    ok62 = eq sr, 0
+    cl = call @sa_fd_close(fd3)
+    r = call @sa_std_fs_open_options(&MISS, 13, 0, 420, 2097152, &so)
+    ok63 = sgt r, 0
+    en = call @sa_last_errno()
+    ok64 = eq en, 2
+    r = call @sa_std_fs_open_options(&F, 10, 7, 420, 192, &so)
+    ok65 = sgt r, 0
+    en = call @sa_last_errno()
+    ok66 = eq en, 17
+    r = call @sa_std_fs_open_options(&F, 10, 1, 420, 2048, &so)
+    ok67 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    cl = call @sa_fd_close(fd3)
+    r = call @sa_std_fs_open_options(&F, 10, 1, 420, 1073741824, &so)
+    ok68 = sgt r, 0
+    en = call @sa_last_errno()
+    ok69 = eq en, 22
+    pr = call @sa_pipe(&so, 524288)
+    ok70 = eq pr, 0
+    rfdi = load slot+0 as i32
+    wfdi = load slot+4 as i32
+    rfd = zext rfdi as u64
+    wfd = zext wfdi as u64
+    fc = call @sa_fcntl(rfdi, 1, 0)
+    ok71 = eq fc, 1
+    nw = call @sa_fd_write(wfd, &DATA, 5)
+    ok72 = eq nw, 5
+    store slot+8, 0 as u64
+    io = call @sa_ioctl(rfd, 21531, s8)
+    ok73 = eq io, 0
+    avail = load slot+8 as i32
+    ok74 = eq avail, 5
+    nr = call @sa_fd_read(rfd, &bo, 16)
+    ok75 = eq nr, 5
+    nw = call @sa_fd_write(rfd, &DATA, 5)
+    ok76 = eq nw, -1
+    en = call @sa_last_errno()
+    ok77 = eq en, 9
+    nr = call @sa_fd_read(wfd, &bo, 16)
+    ok78 = eq nr, -1
+    cl = call @sa_fd_close(wfd)
+    ok79 = eq cl, 0
+    nr = call @sa_fd_read(rfd, &bo, 16)
+    ok80 = eq nr, 0
+    cl = call @sa_fd_close(rfd)
+    pr = call @sa_pipe(&so, 0)
+    ok81 = eq pr, 0
+    rfdi = load slot+0 as i32
+    wfdi = load slot+4 as i32
+    rfd = zext rfdi as u64
+    wfd = zext wfdi as u64
+    cl = call @sa_fd_close(rfd)
+    nw = call @sa_fd_write(wfd, &DATA, 5)
+    ok82 = eq nw, -1
+    en = call @sa_last_errno()
+    ok83 = eq en, 32
+    cl = call @sa_fd_close(wfd)
+    d2 = call @sa_dup2(fdi, 40, 0)
+    ok84 = eq d2, 40
+    sk = call @sa_fs_file_seek(fd, 0, 0)
+    nr = call @sa_fd_read(40, &bo, 16)
+    ok85 = eq nr, 5
+    d2 = call @sa_dup2(9999, 41, 0)
+    ok86 = eq d2, -9
+    d2 = call @sa_dup2(9999, 9999, 0)
+    ok87 = eq d2, 9999
+    d2 = call @sa_dup2(9999, 9999, 524288)
+    ok88 = eq d2, -9
+    cl = call @sa_fd_close(40)
+    fc = call @sa_fcntl(fdi, 1030, 50)
+    ok89 = sgt fc, 49
+    fci = add fc, 0
+    fc2 = call @sa_fcntl(fci, 1, 0)
+    ok90 = eq fc2, 1
+    fcw = zext fci as u64
+    cl = call @sa_fd_close(fcw)
+    io = call @sa_ioctl(fd, 21505, s8)
+    ok91 = eq io, -25
+    io = call @sa_ioctl(9999, 21531, s8)
+    ok92 = eq io, -9
+    io = call @sa_ioctl(fd, 12345, 0)
+    ok93 = eq io, -22
+    store slot+8, 9 as u64
+    r = call @sa_std_fd_is_terminal(h, &s8)
+    ok94 = eq r, 0
+    tv = load slot+8 as u64
+    ok95 = eq tv, 0
+    store buf+16, 171 as u8
+    b16 = ptr_add buf, 16
+    r = call @sa_md5(&ABC, 3, &bo)
+    ok96 = eq r, 0
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok97 = eq w0, 144
+    b0 = load buf+15 as u8
+    w0 = zext b0 as u64
+    ok98 = eq w0, 114
+    b0 = load buf+16 as u8
+    w0 = zext b0 as u64
+    ok99 = eq w0, 171
+    store slot+0, 0 as u64
+    r = call @sa_std_fs_open_options(&G, 10, 7, 420, 0, &so)
+    ok100 = eq r, 0
+    h3 = load slot+0 as u64
+    fd3 = sub h3, 1000000
+    cl = call @sa_fd_close(fd3)
+    r = call @sa_std_fs_remove(&G, 10)
+    ok101 = eq r, 0
+    r = call @sa_std_fs_exists(&G, 10)
+    ok102 = sgt r, 0
+    r = call @sa_std_fs_remove(&D, 4)
+    ok103 = sgt r, 0
+    en = call @sa_last_errno()
+    ok104 = eq en, 21
+    r = call @sa_std_fs_remove(&MISS, 13)
+    ok105 = sgt r, 0
+    en = call @sa_last_errno()
+    ok106 = eq en, 2
+    sr = call @sa_stat(&MISS, 13, &bo)
+    ok107 = eq sr, -2
+    cm = call @sa_chmod(&MISS, 13, 420)
+    ok108 = eq cm, -2
+    cl = call @sa_fd_close(fd2)
+    ok109 = eq cl, 0
+    cl = call @sa_fd_close(fd)
+    ok110 = eq cl, 0
+    nr = call @sa_fd_read(fd, &bo, 16)
+    ok111 = eq nr, -1
+    en = call @sa_last_errno()
+    ok112 = eq en, 9
+    sum = add ok1, ok2
+    sum = add sum, ok3
+    sum = add sum, ok4
+    sum = add sum, ok5
+    sum = add sum, ok6
+    sum = add sum, ok7
+    sum = add sum, ok8
+    sum = add sum, ok9
+    sum = add sum, ok10
+    sum = add sum, ok11
+    sum = add sum, ok12
+    sum = add sum, ok13
+    sum = add sum, ok14
+    sum = add sum, ok15
+    sum = add sum, ok16
+    sum = add sum, ok17
+    sum = add sum, ok18
+    sum = add sum, ok19
+    sum = add sum, ok20
+    sum = add sum, ok21
+    sum = add sum, ok22
+    sum = add sum, ok23
+    sum = add sum, ok24
+    sum = add sum, ok25
+    sum = add sum, ok26
+    sum = add sum, ok27
+    sum = add sum, ok28
+    sum = add sum, ok29
+    sum = add sum, ok30
+    sum = add sum, ok31
+    sum = add sum, ok32
+    sum = add sum, ok33
+    sum = add sum, ok34
+    sum = add sum, ok35
+    sum = add sum, ok36
+    sum = add sum, ok37
+    sum = add sum, ok38
+    sum = add sum, ok39
+    sum = add sum, ok40
+    sum = add sum, ok41
+    sum = add sum, ok42
+    sum = add sum, ok43
+    sum = add sum, ok44
+    sum = add sum, ok45
+    sum = add sum, ok46
+    sum = add sum, ok47
+    sum = add sum, ok48
+    sum = add sum, ok49
+    sum = add sum, ok50
+    sum = add sum, ok51
+    sum = add sum, ok52
+    sum = add sum, ok53
+    sum = add sum, ok54
+    sum = add sum, ok55
+    sum = add sum, ok56
+    sum = add sum, ok57
+    sum = add sum, ok58
+    sum = add sum, ok59
+    sum = add sum, ok60
+    sum = add sum, ok61
+    sum = add sum, ok62
+    sum = add sum, ok63
+    sum = add sum, ok64
+    sum = add sum, ok65
+    sum = add sum, ok66
+    sum = add sum, ok67
+    sum = add sum, ok68
+    sum = add sum, ok69
+    sum = add sum, ok70
+    sum = add sum, ok71
+    sum = add sum, ok72
+    sum = add sum, ok73
+    sum = add sum, ok74
+    sum = add sum, ok75
+    sum = add sum, ok76
+    sum = add sum, ok77
+    sum = add sum, ok78
+    sum = add sum, ok79
+    sum = add sum, ok80
+    sum = add sum, ok81
+    sum = add sum, ok82
+    sum = add sum, ok83
+    sum = add sum, ok84
+    sum = add sum, ok85
+    sum = add sum, ok86
+    sum = add sum, ok87
+    sum = add sum, ok88
+    sum = add sum, ok89
+    sum = add sum, ok90
+    sum = add sum, ok91
+    sum = add sum, ok92
+    sum = add sum, ok93
+    sum = add sum, ok94
+    sum = add sum, ok95
+    sum = add sum, ok96
+    sum = add sum, ok97
+    sum = add sum, ok98
+    sum = add sum, ok99
+    sum = add sum, ok100
+    sum = add sum, ok101
+    sum = add sum, ok102
+    sum = add sum, ok103
+    sum = add sum, ok104
+    sum = add sum, ok105
+    sum = add sum, ok106
+    sum = add sum, ok107
+    sum = add sum, ok108
+    sum = add sum, ok109
+    sum = add sum, ok110
+    sum = add sum, ok111
+    sum = add sum, ok112
+    ok = eq sum, 112
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    rsum = trunc sum as i32
+    return rsum
+|} in
+  check_glue "fsx86 komodo fs extern web"
+    fsx86_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'fsx86'});"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+Object.keys(api.webFsFiles()).sort().join('|'))")
+    "42,proj/a.txt|proj/link";
+  check_glue "fsx86 komodo fs extern node"
+    fsx86_src
+    ("import {mkdtempSync,readdirSync} from 'node:fs';"
+     ^ "import {tmpdir} from 'node:os';"
+     ^ "import {join} from 'node:path';"
+     ^ "const root=mkdtempSync(join(tmpdir(),"
+     ^ "'sa-wasm-fsx86-'));"
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{fsRoot:root});"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+readdirSync(join(root,'proj')).sort().join('|'))")
+    "42,a.txt|link";
+  check_glue "fsx86 ungranted cap_fs loud"
+    fsx86_src
+    (shim_js
+     ^ "try{await instantiateSaWasm(bytes,{},[],"
+     ^ "{localStorage:shim,fsRoot:'fsx86u'});"
+     ^ "console.log('no-throw')}"
+     ^ "catch(e){console.log(e.message.includes("
+     ^ "'capability not granted: cap_fs'))}")
+    "true";
+  let g_md5 = glue_of {|
+@const ABC = utf8:"abc"
+@extern sa_md5(&data: ptr, len: u64, &out: ptr) -> i64
+@main() -> i32:
+L_ENTRY:
+    buf = stack_alloc 16
+    bo = ptr_add buf, 0
+    r = call @sa_md5(&ABC, 3, &bo)
+    b0 = load buf+0 as u8
+    w0 = zext b0 as u64
+    ok = eq w0, 144
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|} in
+  report "glue slim md5-only no fs segment"
+    (glue_has g_md5 "function saMd5"
+     && glue_has g_md5 "sa_md5:"
+     && not (glue_has g_md5 "komodoFs")
+     && not (glue_has g_md5 "authOverlay")
+     && not (glue_has g_md5 "saSha256")
+     && String.length g_md5 < 14000)
+    (Printf.sprintf "md5 glue %d bytes"
+       (String.length g_md5));
+  (* runtime-mem slim: sa_mem_free/realloc free-list reuse.
+     byteLength is the server metric: churn must not grow
+     linear memory once a block is freed. *)
+  check_glue "mem free reuse zeroed split"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 1048576)
+    store p+0, 99 as u64
+    call @sa_mem_free(p)
+    q = call @realloc(0, 524288)
+    same = eq q, p
+    z = load q+0 as u64
+    okz = eq z, 0
+    r = call @realloc(0, 262144)
+    store r+0, 5 as u64
+    v = load r+0 as u64
+    okv = eq v, 5
+    total = add same, okz
+    total = add total, okv
+    ok = eq total, 3
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 1.0625";
+  check_glue "mem churn byteLength bounded"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 1048576)
+    store p+0, 7 as u64
+    n = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    q = call @realloc(0, 1048576)
+    store q+0, n as u64
+    call @sa_mem_free(q)
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    v = load p+0 as u64
+    r = trunc v as i32
+    return r
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "7 2.0625";
+  check_glue "mem realloc inplace move doublefree"
+    {|
+@extern realloc(p: ptr, size: u64) -> ptr
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = call @realloc(0, 4096)
+    store p+0, 11 as u64
+    q = call @realloc(p, 1024)
+    same = eq q, p
+    v = load q+0 as u64
+    okv = eq v, 11
+    big = call @realloc(q, 1048576)
+    moved = ne big, q
+    w = load big+0 as u64
+    okw = eq w, 11
+    t = load big+1048568 as u64
+    okt = eq t, 0
+    call @sa_mem_free(big)
+    call @sa_mem_free(big)
+    a = call @realloc(0, 1048576)
+    b = call @realloc(0, 1048576)
+    diff = ne a, b
+    total = add same, okv
+    total = add total, moved
+    total = add total, okw
+    total = add total, okt
+    total = add total, diff
+    ok = eq total, 6
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  (* runtime-mem slim 2: SA alloc/release reuse.  Boundary is
+     Release_prov (shared ASM/interp): single-def heap Alloc
+     roots + home-slot loads, multi-release alias groups
+     pruned; stack/arena/borrow/assign/call-result release
+     stays a no-op.  Churn must not grow byteLength. *)
+  check_glue "mem alloc release churn bounded"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 1048576
+    store p+0, 7 as u64
+    n = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    q = alloc 1048576
+    store q+0, n as u64
+    !q
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    v = load p+0 as u64
+    r = trunc v as i32
+    return r
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "7 2.0625";
+  check_glue "mem alloc release reuse zeroed homeslot"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 8
+    store p+0, 99 as u64
+    !p
+    q = alloc 8
+    same1 = eq q, p
+    z1 = load q+0 as u64
+    okz1 = eq z1, 0
+    buf = alloc 65536
+    store buf+0, 5 as u64
+    home = alloc 24
+    store home+0, buf as ptr
+    old = load home+0 as ptr
+    !old
+    r = alloc 65536
+    same2 = eq r, buf
+    z2 = load r+0 as u64
+    okz2 = eq z2, 0
+    total = add same1, okz1
+    total = add total, same2
+    total = add total, okz2
+    ok = eq total, 4
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  check_glue "mem release nonroot noop"
+    {|
+@mk() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 13 as u64
+    return p
+@main() -> i32:
+L_ENTRY:
+    s = stack_alloc 64
+    store s+0, 11 as u64
+    !s
+    a = alloc 64
+    store a+0, 3 as u64
+    vs = load s+0 as u64
+    oks = eq vs, 11
+    d = alloc 4096
+    store d+0, 7 as u64
+    !d
+    !d
+    b = alloc 4096
+    store b+0, 9 as u64
+    vd = load d+0 as u64
+    okd = eq vd, 7
+    c = call @mk()
+    !c
+    e = alloc 4096
+    store e+0, 4 as u64
+    vc = load c+0 as u64
+    okc = eq vc, 13
+    total = add oks, okd
+    total = add total, okc
+    ok = eq total, 3
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  (* runtime-mem slim 3: free-list size classes.  A small
+     request must take the exact-class bucket, not split a
+     large block that happens to head the list; the large
+     block then still serves a large request without
+     growing byteLength.  Double-free stays rejected in
+     the small buckets too. *)
+  check_glue "mem sizeclass exact bucket preserves large"
+    {|
+@main() -> i32:
+L_ENTRY:
+    big = alloc 1048576
+    store big+0, 7 as u64
+    guard = alloc 4096
+    store guard+0, 5 as u64
+    small = alloc 4096
+    store small+0, 9 as u64
+    !small
+    !big
+    a = alloc 4096
+    samea = eq a, small
+    b = alloc 1048576
+    sameb = eq b, big
+    total = add samea, sameb
+    ok = eq total, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 1.0625";
+  check_glue "mem sizeclass doublefree small rejected"
+    {|
+@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 11 as u64
+    call @sa_mem_free(p)
+    call @sa_mem_free(p)
+    a = alloc 4096
+    samea = eq a, p
+    b = alloc 4096
+    diff = ne a, b
+    total = add samea, diff
+    ok = eq total, 2
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},[],{});console.log(api.instance.exports.main())"
+    "42";
+  (* runtime-mem mmap lazy commit: a PROT_NONE reserve
+     advances the VA frontier without growing linear
+     memory; mprotect commits segments (grow to segment
+     end).  Boundary: linear memory is contiguous, so a
+     later allocation past an interior reserve grows over
+     it and byteLength then covers the reserve (RSS stays
+     page-lazy); only tail/prefix-commit shapes save
+     byteLength. *)
+  check_glue "mem mmap prot-none reserve lazy no grow"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    bad = slt p, 0
+    br bad -> L_NO, L_YES
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 0.0625";
+  check_glue "mem mprotect commit segments grow prefix"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern mprotect(addr: ptr, len: u64, prot: i32) -> i32
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    c1 = call @mprotect(p, 8388608, 3)
+    store p+0, 11 as u64
+    hi = add p, 8388600
+    store hi+0, 22 as u64
+    mid = add p, 8388608
+    c2 = call @mprotect(mid, 8388608, 3)
+    store mid+0, 33 as u64
+    v1 = load p+0 as u64
+    v2 = load hi+0 as u64
+    v3 = load mid+0 as u64
+    sum = add v1, v2
+    sum = add sum, v3
+    sum = add sum, c1
+    sum = add sum, c2
+    ok = eq sum, 66
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 16.0625";
+  check_glue "mem mmap interior reserve covered by later alloc"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@main() -> i32:
+L_ENTRY:
+    p = call @mmap(0, 67108864, 0, 34, -1, 0)
+    q = alloc 4096
+    store q+0, 7 as u64
+    v = load q+0 as u64
+    !q
+    ok = eq v, 7
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    "const api=await instantiateSaWasm(bytes,{},['cap_host'],{});console.log(api.instance.exports.main()+' '+(api.instance.exports.memory.buffer.byteLength/1048576))"
+    "42 64.0625";
+  (* names/glue-stream: glue accepts a compiled Module,
+     a Response (instantiateStreaming), a ReadableStream
+     and a Blob without the caller retaining the whole
+     wasm Buffer; bytes entry stays compatible.  The
+     compiled module is exposed for instance reuse. *)
+  check_glue "glue module streaming source forms"
+    {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|}
+    ("const g=await import('./glue.mjs');"
+     ^ "const mod=await g.compileSaWasmModule(bytes);"
+     ^ "const a=await instantiateSaWasm(mod,{},[],{});"
+     ^ "const resp=new Response(bytes,{headers:"
+     ^ "{'Content-Type':'application/wasm'}});"
+     ^ "const b=await instantiateSaWasm(resp,{},[],{});"
+     ^ "const stream=new Response(bytes).body;"
+     ^ "const c=await instantiateSaWasm(stream,{},[],{});"
+     ^ "const blob=new Blob([bytes],"
+     ^ "{type:'application/wasm'});"
+     ^ "const d=await instantiateSaWasm(blob,{},[],{});"
+     ^ "const e=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "let bad='none';"
+     ^ "try{await instantiateSaWasm(42,{},[],{})}"
+     ^ "catch(err){bad=err.message.includes('source')?'loud':err.message}"
+     ^ "console.log([a,b,c,d,e].map(x=>"
+     ^ "x.instance.exports.main()).join(',')+','"
+     ^ "+(a.module===mod)+','"
+     ^ "+(b.module instanceof WebAssembly.Module)+','+bad)")
+    "42,42,42,42,42,true,true,loud";
+  check_glue "glue module reuse two instances"
+    {|
+@main() -> i32:
+L_ENTRY:
+    p = alloc 8
+    v = load p+0 as u64
+    n = add v, 1
+    store p+0, n as u64
+    r = add n, 41
+    return r
+|}
+    ("const mod=await WebAssembly.compile(bytes);"
+     ^ "const a=await instantiateSaWasm(mod,{},[],{});"
+     ^ "const b=await instantiateSaWasm(mod,{},[],{});"
+     ^ "new Uint8Array(a.instance.exports.memory.buffer)[2048]=7;"
+     ^ "console.log(a.instance.exports.main()+','"
+     ^ "+new Uint8Array(a.instance.exports.memory.buffer)[2048]+','"
+     ^ "+new Uint8Array(b.instance.exports.memory.buffer)[2048]+','"
+     ^ "+b.instance.exports.main())")
+    "42,7,0,42";
+  (* name section strip: default keeps names for traces,
+     SA_WASM_NAMES=0 strips, stripped module still
+     instantiates and runs identically, unknown env
+     value fails loudly instead of silently keeping. *)
+  let names_src = {|
+@helper() -> i32:
+L_ENTRY:
+    return 42
+@main() -> i32:
+L_ENTRY:
+    r = call @helper()
+    return r
+|} in
+  Unix.putenv "SA_WASM_NAMES" "1";
+  let named_ns =
+    Emit_wasm.emit_wasm (Flattener.parse_string names_src) in
+  Unix.putenv "SA_WASM_NAMES" "0";
+  let stripped_ns =
+    Emit_wasm.emit_wasm (Flattener.parse_string names_src) in
+  Unix.putenv "SA_WASM_NAMES" "bogus";
+  let bogus_ns =
+    try
+      ignore (Emit_wasm.emit_wasm
+                (Flattener.parse_string names_src));
+      "emitted"
+    with Emit_wasm.Emit_error _ -> "loud" in
+  Unix.putenv "SA_WASM_NAMES" "1";
+  let ns_status, ns_out =
+    run_node stripped_ns "console.log(e.main())" in
+  report "names strip runs identical invalid loud"
+    (contains named_ns "helper"
+     && not (contains stripped_ns "helper")
+     && String.length named_ns > String.length stripped_ns
+     && ns_status = Unix.WEXITED 0 && ns_out = "42"
+     && bogus_ns = "loud")
+    (Printf.sprintf "named=%d stripped=%d out=%S bogus=%s"
+       (String.length named_ns)
+       (String.length stripped_ns) ns_out bogus_ns);
+  (* glue free-list: host-side allocations (descriptor /
+     allocBytes / makeClosure) take the same free list as
+     sa_mem_free / alloc-release, so host churn does not
+     grow byteLength.  sa_env_buffer_free returns the
+     descriptor block to the pool (double-free rejected
+     by the give header mark). *)
+  check_glue "glue host descriptor churn bounded"
+    {|
+@const KEY = utf8:"V"
+@extern sa_env_get(&key: ptr, klen: u64) -> ptr
+@extern sa_env_buffer_len(buf: ptr) -> u64
+@extern sa_env_buffer_free(buf: ptr) -> i32
+@main() -> i32:
+L_ENTRY:
+    n = add 0, 0
+    ok = add 0, 0
+    jmp L_LOOP
+L_LOOP:
+    done = sge n, 64
+    br done -> L_END, L_BODY
+L_BODY:
+    buf = call @sa_env_get(&KEY, 1)
+    len = call @sa_env_buffer_len(buf)
+    good = eq len, 1048576
+    ok = add ok, good
+    st = call @sa_env_buffer_free(buf)
+    n = add n, 1
+    jmp L_LOOP
+L_END:
+    all = eq ok, 64
+    br all -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},['cap_host'],"
+     ^ "{env:{V:'x'.repeat(1048576)}});"
+     ^ "console.log(api.instance.exports.main()+' '"
+     ^ "+(api.instance.exports.memory.buffer.byteLength/1048576))")
+    "42 1.0625";
+  check_glue "glue memAlloc takes program freed doublefree"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 65536
+    store p+0, 99 as u64
+    !p
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const p=api.instance.exports.main();"
+     ^ "const q=api.memAlloc(65536);"
+     ^ "const same=q===p;"
+     ^ "const z=new DataView(api.instance.exports.memory.buffer)"
+     ^ ".getBigUint64(Number(q),true);"
+     ^ "api.memFree(q);api.memFree(q);"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "console.log((same&&z===0n&&a===q&&b!==a)?42:0)")
+    "42";
+  check_glue "glue makeClosure reuses freed block"
+    {|
+@export addcap(&self: ptr) -> i64:
+L_ENTRY:
+    n = load self+8 as i64
+    a = load self+16 as i64
+    b = load self+24 as i64
+    s = add a, b
+    t = add s, n
+    return t
+@export apply(f: ptr) -> i64:
+L_ENTRY:
+    v = call_indirect f(&f)
+    return v
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    store p+0, 7 as u64
+    !p
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const p=api.instance.exports.main();"
+     ^ "const c=api.makeClosure('addcap',[40n,0n]);"
+     ^ "const r=api.instance.exports.apply(c);"
+     ^ "console.log((c===p&&r===42n)?42:0)")
+    "42";
+  (* arenaRestore stale-node debt: a free-list node freed
+     above the checkpoint must not survive the rewind --
+     bump reallocation would alias the stale block.  A
+     node entirely below the restore point stays reusable. *)
+  check_glue "arena restore drops stale free node keeps below"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const x=api.memAlloc(64);api.memFree(x);"
+     ^ "const guard=api.memAlloc(128);"
+     ^ "const cp=api.arenaCheckpoint();"
+     ^ "const a=api.memAlloc(65536);api.memFree(a);"
+     ^ "api.arenaRestore(cp);"
+     ^ "const b=api.memAlloc(65536);"
+     ^ "const c=api.memAlloc(65536);"
+     ^ "const y=api.memAlloc(64);"
+     ^ "console.log((b!==c&&y===x)?42:0)")
+    "42";
+  check_glue "arena restore drops stale munmap node"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map1m() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 1048576, 3, 34, -1, 0)
+    return p
+@export unmap1m(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 1048576)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const cp=api.arenaCheckpoint();"
+     ^ "const p=api.instance.exports.map1m();"
+     ^ "api.instance.exports.unmap1m(p);"
+     ^ "api.arenaRestore(cp);"
+     ^ "const a=api.memAlloc(1048576);"
+     ^ "const q=api.instance.exports.map1m();"
+     ^ "console.log((q>=a+1048576n)?42:0)")
+    "42";
+  check_glue "arena restore drops straddling free node"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);api.memFree(a);"
+     ^ "api.arenaRestore(Number(a)+32768);"
+     ^ "const b=api.memAlloc(65536);"
+     ^ "const c=api.memAlloc(65536);"
+     ^ "console.log((c>=b+65536n)?42:0)")
+    "42";
+  (* free-list adjacent coalescing: two physically adjacent
+     freed blocks must merge (reclaiming the interior header)
+     so a larger alloc reuses them instead of bumping. *)
+  check_glue "mem coalesce adjacent pair serves large"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "const c=api.memAlloc(131072);"
+     ^ "console.log((c===a)?42:0)")
+    "42";
+  check_glue "mem coalesce bridge three blocks"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(32768);const b=api.memAlloc(32768);"
+     ^ "const c=api.memAlloc(32768);"
+     ^ "api.memFree(a);api.memFree(c);api.memFree(b);"
+     ^ "const d=api.memAlloc(98304);"
+     ^ "console.log((d===a)?42:0)")
+    "42";
+  check_glue "mem coalesce doublefree merged rejected"
+    {|
+@main() -> ptr:
+L_ENTRY:
+    p = alloc 4096
+    return p
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const a=api.memAlloc(65536);const b=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "api.memFree(a);api.memFree(b);"
+     ^ "const c=api.memAlloc(131072);const d=api.memAlloc(131072);"
+     ^ "console.log((c===a&&d!==a)?42:0)")
+    "42";
+  (* cross-pool coalescing: a munmap-pool node physically
+     adjacent to a free-list bucket block must merge across
+     pools, so a larger alloc (or mmap) reuses the combined
+     span instead of bumping.  mmap obj is followed directly
+     by the next bump header, so map-then-alloc are adjacent. *)
+  check_glue "mem crosspool munmap alloc merge serves large alloc"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.instance.exports.unmap64k(m);api.memFree(a);"
+     ^ "const c=api.memAlloc(131072);"
+     ^ "console.log((c===m+8n)?42:0)")
+    "42";
+  check_glue "mem crosspool alloc munmap merge serves large mmap"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@export map128k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 131072, 3, 34, -1, 0)
+    return p
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.memFree(a);api.instance.exports.unmap64k(m);"
+     ^ "const c=api.instance.exports.map128k();"
+     ^ "console.log((c===m)?42:0)")
+    "42";
+  check_glue "mem crosspool merged doublefree doubleunmap rejected"
+    {|
+@extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
+@extern munmap(addr: ptr, len: u64) -> i32
+@export map64k() -> ptr:
+L_ENTRY:
+    p = call @mmap(0, 65536, 3, 34, -1, 0)
+    return p
+@export unmap64k(p: ptr) -> i32:
+L_ENTRY:
+    u = call @munmap(p, 65536)
+    return u
+@main() -> i64:
+L_ENTRY:
+    return 0
+|}
+    ("const api=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const m=api.instance.exports.map64k();"
+     ^ "const a=api.memAlloc(65536);"
+     ^ "api.instance.exports.unmap64k(m);api.memFree(a);"
+     ^ "api.memFree(a);"
+     ^ "const u2=api.instance.exports.unmap64k(m);"
+     ^ "const c=api.memAlloc(131072);const d=api.memAlloc(131072);"
+     ^ "console.log((u2===-1&&c===m+8n&&d!==c)?42:0)")
+    "42";
+  (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
+     form -- depth 1 there targets a 0-operand construct,
+     so instantiation itself CompileErrors in
+     sa_wasm_thr_run_i64 (catch generates 1 operand,
+     target expects 0).  Functional probe: create/join
+     an exiting thread under dispatch, join reads 42.
+     Last in suite: putenv "" still reads as Some, so
+     this must not precede structured probes. *)
+  Unix.putenv "SA_WASM_NO_STRUCTURED" "1";
+  check_run "thrdepth NO_STRUCTURED create join exit"
+    ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+     ^ "@extern sa_thr_join(handle: ptr, out_result: ptr) -> i32\n"
+     ^ "@extern sa_thr_exit(result: u64) -> i32\n"
+     ^ "@const E_VT = vtable { call = @exit_fn }\n"
+     ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n"
+     ^ "    slot = alloc 8\n    res = alloc 8\n"
+     ^ "    blk = alloc 8\n"
+     ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+     ^ "    h = load slot+0 as i64\n"
+     ^ "    c = call @sa_thr_join(h, res)\n"
+     ^ "    v = load res+0 as i64\n    return v\n")
+    "console.log(e.main().toString())" "42";
+  Unix.putenv "SA_WASM_NO_STRUCTURED" "";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
+
   if !failed > 0 then exit 1

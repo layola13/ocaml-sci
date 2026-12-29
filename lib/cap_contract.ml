@@ -396,7 +396,7 @@ let check (m : module_) =
              if lo < Array.length m.insts then m.insts.(lo)
              else
                { body = Label ""; source_line = 0; expanded_line = 0;
-                 upstream = None; origin_file = ""; raw_text = "";
+                 upstream = None; origin_file = "";
                  from_macro = false }
            in
            fail_at s inst
