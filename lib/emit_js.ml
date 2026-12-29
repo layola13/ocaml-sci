@@ -32735,8 +32735,10 @@ let thunk_arrow =
   | Some "0" -> false
   | _ -> true
 
-(* Thunk affine slot drop (js131 audit, A/B
-   default off; SA_JS_THUNK_AFFINE=1 enables):
+(* Thunk affine slot drop (js131 audit, default
+   on since 2026-12-29 per muse DM98039
+   three-negative rule after harness 24/24
+   affine; SA_JS_THUNK_AFFINE=0 disables):
    within a thunk group, a varying slot whose
    values are a constant offset from an earlier
    kept numeric slot in every unit (21 slots /
@@ -32760,8 +32762,8 @@ let thunk_arrow =
    integer-exactness/context argument. *)
 let thunk_affine =
   match Sys.getenv_opt "SA_JS_THUNK_AFFINE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let thunk_body body =
   if not thunk then body
