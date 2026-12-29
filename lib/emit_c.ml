@@ -9162,6 +9162,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-147 batches stay
      cut during shadow *)
   let extern_core_process_cut = true in
+  (* segment149 (105690/105866): extern core-link
+     thirteenth batch (sa_std_ws arms, the largest
+     remaining uncovered family: 9 entries/2
+     cases/9 names of the 44) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-148 batches stay
+     cut during shadow *)
+  let extern_core_ws_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13351,6 +13360,13 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      single-helper value, no prelude, no status
      arm; the largest remaining uncovered family
      of the 55 (11 entries/4 cases).
+     segment149 (105690/105866): thirteenth batch --
+     the sa_std_ws corpus group (9: frame_parse
+     plus ws_client supported/connect/add_ca_file/
+     recv/send_text/send_binary/ping/close), all
+     single-helper value, no prelude, no status
+     arm; the largest remaining uncovered family
+     of the 44 (9 entries/2 cases).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14223,6 +14239,30 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_proc_close" ], false, extern_core_process_cut)
       | "sa_std_process_id" when n >= 0 ->
           Some ([ "sa_cx_proc_id_field" ], false, extern_core_process_cut)
+      (* segment149 (105690/105866): sa_std_ws corpus
+         group, all single-helper value, no prelude,
+         no status arm (frame_parse, oi1 client
+         supported/connect/add_ca_file/recv, and
+         send_text/send_binary/ping/close via
+         oi1_bad) *)
+      | "sa_std_ws_frame_parse" when n >= 9 ->
+          Some ([ "sa_cx_ws_frame_parse" ], false, extern_core_ws_cut)
+      | "sa_std_ws_client_supported" when n >= 1 ->
+          Some ([ "sa_cx_oi1_supported" ], false, extern_core_ws_cut)
+      | "sa_std_ws_client_connect" when n >= 3 ->
+          Some ([ "sa_cx_oi1_connect" ], false, extern_core_ws_cut)
+      | "sa_std_ws_client_add_ca_file" when n >= 2 ->
+          Some ([ "sa_cx_oi1_add_ca" ], false, extern_core_ws_cut)
+      | "sa_std_ws_client_recv" when n >= 3 ->
+          Some ([ "sa_cx_oi1_recv" ], false, extern_core_ws_cut)
+      | "sa_std_ws_client_send_text" when n >= 1 ->
+          Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
+      | "sa_std_ws_client_send_binary" when n >= 1 ->
+          Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
+      | "sa_std_ws_client_ping" when n >= 1 ->
+          Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
+      | "sa_std_ws_client_close" when n >= 1 ->
+          Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
       | _ -> None
     in
     match arm with
