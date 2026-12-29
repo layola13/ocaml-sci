@@ -65278,8 +65278,8 @@ let aliasinline_body orig =
 
 
 (* Multi-deadassign deletion (js153 audit,
-   opt-in checkpoint; SA_JS_MULTIDEAD=1 enables,
-   default off): assembled-output pass, outermost
+   default on; SA_JS_MULTIDEAD=0 disables,
+   restoring the js152 default verbatim): assembled-output pass, outermost
    (after aliasinline).  Generalizes js150
    deadassign: a let-bound local occurring at
    least twice in the rest of a [{let <names>;
@@ -65307,8 +65307,8 @@ let aliasinline_body orig =
    shadowing argument. *)
 let multidead =
   match Sys.getenv_opt "SA_JS_MULTIDEAD" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let multidead_body orig =
   if not multidead then orig
