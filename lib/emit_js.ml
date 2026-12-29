@@ -59286,6 +59286,411 @@ let fixedgen_body orig =
     end
   end
 
+(* Dispatch tail merge (js137 audit, opt-in checkpoint;
+   SA_JS_TAILMERGE=1 enables): assembled-output pass
+   after fixedgen.  A dispatch switch tail
+   [;case+0:return N;default:$z(_)}}] (848 sites on
+   the js136 connect, N a plain number/ident token)
+   becomes [;default:return _?$z(_):N}}], saving
+   5 bytes/site; text sim on the js136 default
+   measures raw -4,240 / gzip9 -1 / brotli11 -211
+   (gzip margin is a single byte, disclosed).
+   Semantics: [$z] is the bad-pc trap
+   [function $z(p){throw new Error("sa-js: bad pc "+p)}],
+   so it never returns; the merged form throws
+   exactly when [_] is truthy and returns [N]
+   exactly when [_] is falsy.  The original returns
+   [N] exactly when [_] strictly equals [+0] and
+   throws otherwise, so equivalence needs [_] to
+   always be a number (then falsy iff [+0]/[-0],
+   both of which match [case+0]).  [_] is the
+   emitter pc variable: the census guard below
+   requires every standalone [_] assignment in the
+   assembled output to have a numeric-literal,
+   [$A(e)] (which returns [0]), or
+   [cond?num:num] right-hand side, and aborts on
+   [++] / [--] / compound assignment, on [_] as a
+   plain function/arrow parameter, catch binding,
+   destructuring binding, or rest element.  [N] is
+   evaluated only on the falsy branch, exactly as
+   in the [case+0] branch, and [$z(_)] only on the
+   truthy branch, exactly as in [default].
+   Guards: exact site shape with a plain token [N],
+   at least 30 sites, strings/comments/regex
+   literals masked verbatim before scanning,
+   template literal and dynamic surface ([eval(],
+   [new Function], [globalThis[]) abort.
+   Please BEAR review the pc-is-a-number census
+   argument. *)
+let tailmerge =
+  match Sys.getenv_opt "SA_JS_TAILMERGE" with
+  | Some "1" -> true
+  | _ -> false
+
+let tailmerge_body orig =
+  if not tailmerge then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis["
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      (* Mask strings/comments/regex literals to spaces,
+         preserving length and positions. *)
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let bad_patterns =
+          [ "(_)=>"; ",_)=>"; "(_,"; ",_,"; "{_}";
+            "{_,"; ",_}"; "[_]"; "[_,"; ",_]"; "..._";
+            "catch(_"; "catch (_" ]
+        in
+        if List.exists (contains m) bad_patterns then orig
+        else begin
+          (* [_] as a plain function parameter aborts. *)
+          let fn_param_bad = ref false in
+          let j = ref 0 in
+          while !j + 8 <= n do
+            if
+              starts_with_at m !j "function"
+              && (!j = 0 || not (is_ident m.[!j - 1]))
+              && (!j + 8 >= n || not (is_ident m.[!j + 8]))
+            then begin
+              let k = ref (!j + 8) in
+              while
+                !k < n
+                && (m.[!k] = ' ' || m.[!k] = '*')
+              do
+                incr k
+              done;
+              while !k < n && is_ident m.[!k] do incr k done;
+              while !k < n && m.[!k] = ' ' do incr k done;
+              if !k < n && m.[!k] = '(' then begin
+                let depth = ref 0 in
+                let p = ref !k in
+                let closed = ref false in
+                while (not !closed) && !p < n do
+                  let d = m.[!p] in
+                  if d = '(' then incr depth
+                  else if d = ')' then begin
+                    decr depth;
+                    if !depth = 0 then closed := true
+                  end
+                  else if
+                    d = '_' && !p > 0
+                    && not (is_ident m.[!p - 1])
+                    && (!p + 1 >= n
+                        || not (is_ident m.[!p + 1]))
+                  then fn_param_bad := true;
+                  incr p
+                done
+              end
+            end;
+            incr j
+          done;
+          if !fn_param_bad then orig
+          else begin
+            (* Census of standalone [_] assignments. *)
+            let trim str =
+              let a = ref 0 in
+              let b = ref (String.length str) in
+              while
+                !a < !b
+                && (str.[!a] = ' ' || str.[!a] = '\n'
+                    || str.[!a] = '\t')
+              do
+                incr a
+              done;
+              while
+                !b > !a
+                && (str.[!b - 1] = ' '
+                    || str.[!b - 1] = '\n'
+                    || str.[!b - 1] = '\t')
+              do
+                decr b
+              done;
+              String.sub str !a (!b - !a)
+            in
+            let all_digits str =
+              String.length str > 0
+              && begin
+                   let ok = ref true in
+                   String.iter
+                     (fun c ->
+                       if not (is_digit c) then ok := false)
+                     str;
+                   !ok
+                 end
+            in
+            let rhs_ok rhs =
+              let rhs = trim rhs in
+              if all_digits rhs || rhs = "$A(e)" then true
+              else begin
+                (* cond?num:num with the [?] at depth 0 *)
+                let len = String.length rhs in
+                let depth = ref 0 in
+                let q = ref (-1) in
+                for k = 0 to len - 1 do
+                  let d = rhs.[k] in
+                  if d = '(' || d = '[' || d = '{' then
+                    incr depth
+                  else if d = ')' || d = ']' || d = '}'
+                  then decr depth
+                  else if d = '?' && !depth = 0 && !q < 0
+                  then q := k
+                done;
+                if !q < 0 then false
+                else begin
+                  let rest =
+                    String.sub rhs (!q + 1) (len - !q - 1)
+                  in
+                  match String.split_on_char ':' rest with
+                  | [ a; b ] ->
+                      all_digits (trim a)
+                      && all_digits (trim b)
+                  | _ -> false
+                end
+              end
+            in
+            let census_bad = ref false in
+            let j = ref 0 in
+            while !j < n do
+              if
+                m.[!j] = '_'
+                && (!j = 0
+                    || (not (is_ident m.[!j - 1])
+                        && m.[!j - 1] <> '.'))
+                && (!j + 1 >= n
+                    || not (is_ident m.[!j + 1]))
+              then begin
+                let after = !j + 1 in
+                if
+                  starts_with_at m after "++"
+                  || starts_with_at m after "--"
+                  || starts_with_at m after "+="
+                  || starts_with_at m after "-="
+                  || starts_with_at m after "*="
+                  || starts_with_at m after "/="
+                  || starts_with_at m after "%="
+                  || starts_with_at m after "&="
+                  || starts_with_at m after "|="
+                  || starts_with_at m after "^="
+                  || starts_with_at m after "<<="
+                  || starts_with_at m after ">>="
+                  || (!j >= 2
+                      && (String.sub m (!j - 2) 2 = "++"
+                          || String.sub m (!j - 2) 2 = "--"))
+                then census_bad := true
+                else if
+                  after < n && m.[after] = '='
+                  && not (starts_with_at m after "==")
+                  && not (starts_with_at m after "=>")
+                then begin
+                  let depth = ref 0 in
+                  let p = ref (after + 1) in
+                  let stop = ref false in
+                  while (not !stop) && !p < n do
+                    let d = m.[!p] in
+                    if d = '(' || d = '[' || d = '{' then
+                      incr depth
+                    else if d = ')' || d = ']' || d = '}'
+                    then begin
+                      if !depth = 0 then stop := true
+                      else decr depth
+                    end
+                    else if
+                      (d = ';' || d = ',') && !depth = 0
+                    then stop := true;
+                    if not !stop then incr p
+                  done;
+                  let rhs =
+                    String.sub m (after + 1)
+                      (!p - after - 1)
+                  in
+                  if not (rhs_ok rhs) then
+                    census_bad := true
+                end
+              end;
+              incr j
+            done;
+            if !census_bad then orig
+            else begin
+              let prefix = ";case+0:return " in
+              let suffix = ";default:$z(_)}}" in
+              let lp = String.length prefix in
+              let ls = String.length suffix in
+              let sites = ref [] in
+              let j = ref 0 in
+              while !j + lp <= n do
+                if starts_with_at m !j prefix then begin
+                  let t0 = !j + lp in
+                  let p = ref t0 in
+                  while !p < n && is_ident m.[!p] do
+                    incr p
+                  done;
+                  if
+                    !p > t0
+                    && starts_with_at m !p suffix
+                  then begin
+                    let tok = String.sub m t0 (!p - t0) in
+                    sites :=
+                      (!j, tok, !p + ls - !j) :: !sites;
+                    j := !p + ls
+                  end
+                  else incr j
+                end
+                else incr j
+              done;
+              let sites = List.rev !sites in
+              if List.length sites < 30 then orig
+              else begin
+                let out = Buffer.create n in
+                let last = ref 0 in
+                List.iter
+                  (fun (pos, tok, len) ->
+                    Buffer.add_substring out s !last
+                      (pos - !last);
+                    Buffer.add_string out
+                      (";default:return _?$z(_):" ^ tok
+                       ^ "}}");
+                    last := pos + len)
+                  sites;
+                Buffer.add_substring out s !last
+                  (n - !last);
+                Buffer.contents out
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
 let emit_js ?(test_mode = false) m ~format =
   let ctx =
     {
@@ -59680,7 +60085,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  fixedgen_body
+  tailmerge_body
+    (fixedgen_body
     (asm_compact_body
     (semi_brace3_body
     ("// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
@@ -59690,4 +60096,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body)))
+    ^ join_body body))))
