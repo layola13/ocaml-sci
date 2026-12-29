@@ -9216,6 +9216,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-153 batches stay
      cut during shadow *)
   let extern_core_signal_cut = true in
+  (* segment155 (105690/106393): extern core-link
+     nineteenth batch (sa_aes_gcm_encrypt/decrypt
+     arms, a largest remaining uncovered family:
+     2 entries/1 case/2 names of the 12) cut
+     flag; shadow first, cut after the dual
+     comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-154
+     batches stay cut during shadow *)
+  let extern_core_aes_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13446,6 +13455,12 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      no status arm; the largest remaining
      uncovered family of the 15 (3 entries/3
      cases).
+     segment155 (105690/106393): nineteenth
+     batch -- the sa_aes_gcm_encrypt/decrypt
+     corpus entries (2 names), both
+     single-helper value, no prelude, no status
+     arm; a largest remaining uncovered family
+     of the 12 (2 entries/1 case).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14429,6 +14444,19 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_signal_pending" ], false,
              extern_core_signal_cut)
+      (* segment155 (105690/106393):
+         sa_aes_gcm_encrypt/decrypt corpus
+         entries, both single-helper value, no
+         prelude, no status arm (AES-GCM via the
+         shared aes helper) *)
+      | "sa_aes_gcm_encrypt" when n >= 10 ->
+          Some
+            ([ "sa_cx_aes_gcm" ], false,
+             extern_core_aes_cut)
+      | "sa_aes_gcm_decrypt" when n >= 10 ->
+          Some
+            ([ "sa_cx_aes_gcm" ], false,
+             extern_core_aes_cut)
       | _ -> None
     in
     match arm with
