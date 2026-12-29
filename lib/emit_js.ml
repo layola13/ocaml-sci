@@ -62269,7 +62269,10 @@ let fixed_load_ext_body orig =
   end
 
 (* Dispatch strip entry-0 plain (js146 audit,
-   opt-in checkpoint; SA_JS_STRIP0=1 enables):
+   default on since 2026-12-30 per muse DM98039
+   three-negative rule after harness 24/24 strip0;
+   SA_JS_STRIP0=0 disables, restoring the js145
+   default verbatim):
    assembled-output pass, outermost.  A dispatch
    unit [{let <plain names>,_=0;for(;;)try{switch(_){
    case+0:BODY default:$z(_)}}catch(e){_=$A(e)}}]
@@ -62318,8 +62321,8 @@ let fixed_load_ext_body orig =
    sentinel-unreachability argument. *)
 let strip0 =
   match Sys.getenv_opt "SA_JS_STRIP0" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let strip0_body orig =
   if not strip0 then orig
