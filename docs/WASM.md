@@ -1497,6 +1497,43 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
   走 overlay。glue 上限 e2e<200000（196239）、
   fs-only<190000。）
+- **JS INI 配置面（cluster 81，本地分支待集成）**：
+  `api.fsReadIni(path,{maxBytes?,maxSections?,
+  maxKeys?,duplicate?})` 回 `{path,size,global,
+  sections,sectionNames,keyCount}`：BOM 剥除，
+  CRLF/LF/CR 行界，空行与整行 `;`/`#` 注释跳过
+  （不做行内注释剥离，值内 `;`/`#` 是数据）。
+  `[section]` 名 trim 非空无 `]`，重复 section
+  并入首个；`key=value` 或 `key:value`（首个
+  分隔符为准）key/value trim，无分隔符裸 key
+  作 true，空值作 ""；双引号值解转义
+  (`\"` `\\` `\n` `\t` `\r`，坏转义/未闭合/
+  闭引号后杂字 EINVAL:1）。首个 section 前的
+  key 入 global。同 section 重复 key 缺省
+  EINVAL:1，`duplicate:"last"` 保留末个。坏行/
+  空 key/坏 section EINVAL:1 带行号无部分；
+  NUL EINVAL:1。`api.fsWriteIni(path,data,
+  {newline?,createParents?,mode?,uid?,gid?,
+  lastModified?,maxBytes?,maxSections?,
+  maxKeys?})` 回 `{path,size,written,created,
+  sectionCount,keyCount,text}`：data 为
+  `{global,sections}` 或嵌套 map（标量顶层作
+  global、对象作 section）。值 string/有限
+  number/boolean/null（空）；global 先写、
+  section 块空行分隔、`key=value` 行；首尾
+  空格、首字 `;`/`#`、含引号/反斜杠的值加
+  双引号转义，读回精确。key 非空无
+  `[ ] = : ; #`，section 名无 `[ ]`，值含
+  换行 EINVAL:1 不静默重编码。先完整校验
+  后写，非法 EINVAL:1 目标不变。maxBytes
+  缺省 1048576、maxSections 缺省 1000、
+  maxKeys 缺省 10000，超限 EINVAL:1 无部分。
+  写走 fsWriteCommon：createParents、symlink
+  写穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/
+  悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
+  走 overlay。glue 上限 e2e<210000（204211）、
+  fs-only<200000（194034）。）
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

@@ -6714,6 +6714,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadJson"; "fsWriteJson";
         "fsReadLines"; "fsWriteLines";
         "fsReadCsv"; "fsWriteCsv";
+        "fsReadIni"; "fsWriteIni";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6816,6 +6817,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteLines" line
                 || starts "    fsReadCsv" line
                 || starts "    fsWriteCsv" line
+                || starts "    fsReadIni" line
+                || starts "    fsWriteIni" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -12422,6 +12425,222 @@ function saDefaultHost(ctx) {
     const r = fsWriteCommon(face, path, text,
       options, false);
     return { ...r, count: rows.length, header, text };
+  };
+  // fsReadIni/fsWriteIni (cluster 81): INI config
+  // face pairing fsReadJson/fsReadCsv. Sections,
+  // global keys, comments, quoted values; validate
+  // fully before any write.
+  const fsIniCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxSections", 1000),
+      cap("maxKeys", 10000)];
+  };
+  ctx.fsReadIni = (path, options = {}) => {
+    const face = "fsReadIni";
+    const [maxBytes, maxSections, maxKeys] =
+      fsIniCap(face, options);
+    const duplicate = options.duplicate ?? "error";
+    if (duplicate !== "error" && duplicate !== "last")
+      throw fsDirErr("EINVAL", 1, face
+        + " duplicate must be \"error\" or \"last\"");
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (ln, msg) => fsDirErr("EINVAL", 1,
+      face + " line " + ln + ": " + msg
+      + " at " + norm);
+    const global = {}, sections = {};
+    const sectionNames = [];
+    let cur = global, curName = null, keyCount = 0;
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const ln = i + 1, raw = lines[i].trim();
+      if (raw === "" || raw[0] === ";"
+          || raw[0] === "#") continue;
+      if (raw[0] === "[") {
+        if (!raw.endsWith("]") || raw.length < 3)
+          throw bad(ln, "malformed section header");
+        const name = raw.slice(1, -1).trim();
+        if (name === "" || name.includes("]")
+            || name.includes("["))
+          throw bad(ln, "bad section name");
+        if (!sections[name]) {
+          if (sectionNames.length >= maxSections)
+            throw bad(ln, "over maxSections "
+              + maxSections + "; raise the cap");
+          sections[name] = {};
+          sectionNames.push(name);
+        }
+        cur = sections[name]; curName = name;
+        continue;
+      }
+      const eq = raw.search(/[=:]/);
+      let key, value;
+      if (eq < 0) { key = raw; value = true; }
+      else {
+        key = raw.slice(0, eq).trim();
+        value = raw.slice(eq + 1).trim();
+        if (value.startsWith("\"")) {
+          let out = "", j = 1, closed = false;
+          for (; j < value.length; j++) {
+            const c = value[j];
+            if (c === "\\") {
+              const n = value[++j];
+              if (n === "\"" || n === "\\") out += n;
+              else if (n === "n") out += "\n";
+              else if (n === "t") out += "\t";
+              else if (n === "r") out += "\r";
+              else throw bad(ln,
+                "bad escape in quoted value");
+            } else if (c === "\"") {
+              closed = true; j++; break;
+            } else out += c;
+          }
+          if (!closed)
+            throw bad(ln, "unterminated quoted value");
+          if (value.slice(j).trim() !== "")
+            throw bad(ln,
+              "junk after closing quote");
+          value = out;
+        }
+      }
+      if (key === "" || /[\[\]=:;#]/.test(key))
+        throw bad(ln, "bad key "
+          + JSON.stringify(key));
+      if (key in cur && duplicate === "error")
+        throw bad(ln, "duplicate key " + key
+          + (curName ? " in [" + curName + "]"
+                     : " in global"));
+      if (!(key in cur)) {
+        keyCount++;
+        if (keyCount > maxKeys)
+          throw bad(ln, "over maxKeys " + maxKeys
+            + "; raise the cap");
+      }
+      cur[key] = value;
+    }
+    return { path: norm, size: got.bytes.length,
+      global, sections, sectionNames, keyCount };
+  };
+  ctx.fsWriteIni = (path, data, options = {}) => {
+    const face = "fsWriteIni";
+    const [maxBytes, maxSections, maxKeys] =
+      fsIniCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("data must be an object");
+    let global = {}, sections = {};
+    if ("global" in data || "sections" in data) {
+      for (const k of Object.keys(data))
+        if (k !== "global" && k !== "sections")
+          throw bad("unknown top-level key: " + k);
+      global = data.global ?? {};
+      sections = data.sections ?? {};
+    } else {
+      for (const [k, v] of Object.entries(data))
+        if (v && typeof v === "object"
+            && !Array.isArray(v)) sections[k] = v;
+        else global[k] = v;
+    }
+    const isMap = (v) => v && typeof v === "object"
+      && !Array.isArray(v);
+    if (!isMap(global) || !isMap(sections))
+      throw bad("global/sections must be objects");
+    const secNames = Object.keys(sections);
+    if (secNames.length > maxSections)
+      throw bad(secNames.length
+        + " sections over maxSections " + maxSections
+        + "; raise the cap");
+    let keyCount = 0;
+    const val = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean") return String(v);
+      if (typeof v === "number"
+          && Number.isFinite(v)) return String(v);
+      if (typeof v !== "string")
+        throw bad("values must be string, finite"
+          + " number, boolean or null");
+      if (v.includes("\n") || v.includes("\r")
+          || v.includes("\0"))
+        throw bad("value contains newline/NUL");
+      if (v !== v.trim() || v.startsWith(";")
+          || v.startsWith("#") || v.includes("\"")
+          || v.includes("\\"))
+        return "\"" + v.replaceAll("\\", "\\\\")
+          .replaceAll("\"", "\\\"") + "\"";
+      return v;
+    };
+    const block = (map, secName) => {
+      if (!isMap(map))
+        throw bad("section " + secName
+          + " must be an object");
+      const out = [];
+      for (const [k, v] of Object.entries(map)) {
+        if (k === "" || k !== k.trim()
+            || /[\[\]=:;#\r\n\0]/.test(k))
+          throw bad("bad key "
+            + JSON.stringify(k));
+        keyCount++;
+        if (keyCount > maxKeys)
+          throw bad("over maxKeys " + maxKeys
+            + "; raise the cap");
+        out.push(k + "=" + val(v));
+      }
+      return out;
+    };
+    const parts = [];
+    const g = block(global, null);
+    if (g.length) parts.push(g.join("\n"));
+    for (const name of secNames) {
+      if (name === "" || name !== name.trim()
+          || /[\[\]\r\n\0]/.test(name))
+        throw bad("bad section name "
+          + JSON.stringify(name));
+      const b = block(sections[name], name);
+      parts.push("[" + name + "]"
+        + (b.length ? "\n" + b.join("\n") : ""));
+    }
+    let text = parts.join("\n\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, sectionCount: secNames.length,
+      keyCount, text };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -18158,6 +18377,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteLines(path, lines, options) { if (!ctx.fsWriteLines) throw new Error("sa-wasm: fsWriteLines needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteLines(path, lines, options); },
     fsReadCsv(path, options) { if (!ctx.fsReadCsv) throw new Error("sa-wasm: fsReadCsv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadCsv(path, options); },
     fsWriteCsv(path, rows, options) { if (!ctx.fsWriteCsv) throw new Error("sa-wasm: fsWriteCsv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteCsv(path, rows, options); },
+    fsReadIni(path, options) { if (!ctx.fsReadIni) throw new Error("sa-wasm: fsReadIni needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadIni(path, options); },
+    fsWriteIni(path, data, options) { if (!ctx.fsWriteIni) throw new Error("sa-wasm: fsWriteIni needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteIni(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

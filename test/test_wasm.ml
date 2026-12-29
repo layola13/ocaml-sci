@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 200000
+     && String.length e2e_glue < 210000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8783,6 +8783,113 @@ L_ENTRY:
      ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
      ^ "EINVAL,EINVAL,1|2,"
      ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 81: fsReadIni/fsWriteIni INI config face. *)
+  check_glue "ini81 read sections global quoted write roundtrip"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'ini81a',"
+     ^ "webFsFiles:{'s/app.ini':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'; comment\\ntitle = My App\\nflag\\n'"
+     ^ "+'[server]\\nhost=example.test\\n'"
+     ^ "+'port: 8080\\nnote=\"a;b #c\"\\nempty=\\n'"
+     ^ "+'[server]\\ndebug=true\\n'"
+     ^ "+'[ui]\\ntheme = dark ; kept\\n'}});"
+     ^ "const r=api.fsReadIni('s/app.ini');"
+     ^ "const w=api.fsWriteIni('s/out.ini',"
+     ^ "{global:{title:' x ',n:2},"
+     ^ "sections:{s:{a:';semi',b:true,c:null}}});"
+     ^ "const back=api.fsReadIni('s/out.ini');"
+     ^ "console.log(r.global.title+','+r.global.flag"
+     ^ "+','+r.sectionNames.join('|')+','+r.keyCount"
+     ^ "+','+r.sections.server.host+','"
+     ^ "+r.sections.server.port+','"
+     ^ "+r.sections.server.note+','"
+     ^ "+JSON.stringify(r.sections.server.empty)+','"
+     ^ "+r.sections.server.debug+','"
+     ^ "+r.sections.ui.theme+','+w.created+','"
+     ^ "+w.sectionCount+','+w.keyCount+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+JSON.stringify(back.global.title)+','"
+     ^ "+back.sections.s.a+','+back.sections.s.b)")
+    ("My App,true,server|ui,8,example.test,8080,"
+     ^ "a;b #c,\"\",true,dark ; kept,true,1,5,"
+     ^ "\"title=\\\" x \\\"\\nn=2\\n\\n[s]\\n"
+     ^ "a=\\\";semi\\\"\\nb=true\\nc=\\n\","
+     ^ "\" x \",;semi,true");
+  check_glue "ini81 symlink hardlink parents mode nested"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'ini81b',"
+     ^ "webFsFiles:{'s/app.ini':'[a]\\nx=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.ini','s/link.ini');"
+     ^ "api.fsLink('s/app.ini','s/hard.ini');"
+     ^ "api.fsChmod('s/app.ini',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteIni('s/link.ini',"
+     ^ "{title:'t',a:{x:'y z'}});"
+     ^ "const w2=api.fsWriteIni('new/deep/app.ini',"
+     ^ "{s:{k:'v'}},{createParents:true});"
+     ^ "console.log(w.created+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+api.fsReadIni('s/app.ini').sections.a.x+','"
+     ^ "+api.fsReadIni('s/hard.ini').global.title+','"
+     ^ "+api.fsStat('s/app.ini').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadIni('new/deep/app.ini')"
+     ^ ".sections.s.k+','+seen.join('|'))")
+    ("false,\"title=t\\n\\n[a]\\nx=y z\\n\",y z,t,640,"
+     ^ "true,v,modify:s/app.ini|modify:s/hard.ini"
+     ^ "|create:new|create:new/deep"
+     ^ "|create:new/deep/app.ini");
+  check_glue "ini81 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'ini81c',"
+     ^ "webFsFiles:{'s/ok.ini':'[a]\\nx=1\\n',"
+     ^ "'s/dup.ini':'[a]\\nx=1\\nx=2\\n',"
+     ^ "'s/bad.ini':'[a\\nx=1\\n',"
+     ^ "'s/quote.ini':'x=\"unterminated\\n',"
+     ^ "'s/key.ini':'=v\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadIni('s/dup.ini'))"
+     ^ "+','+api.fsReadIni('s/dup.ini',"
+     ^ "{duplicate:'last'}).sections.a.x+','"
+     ^ "+err(()=>api.fsReadIni('s/bad.ini'))+','"
+     ^ "+err(()=>api.fsReadIni('s/quote.ini'))+','"
+     ^ "+err(()=>api.fsReadIni('s/key.ini'))+','"
+     ^ "+err(()=>api.fsWriteIni('s/ok.ini',"
+     ^ "{a:{x:'bad\\nline'}}))+','"
+     ^ "+err(()=>api.fsWriteIni('s/ok.ini',"
+     ^ "{sections:{'bad]':{x:1}}}))+','"
+     ^ "+err(()=>api.fsWriteIni('s/ok.ini',"
+     ^ "{global:{},extra:1}))+','"
+     ^ "+err(()=>api.fsWriteIni('s/ok.ini',"
+     ^ "{a:{x:undefined}}))+','"
+     ^ "+err(()=>api.fsReadIni('s/ok.ini',"
+     ^ "{maxKeys:0}))+','"
+     ^ "+err(()=>api.fsReadIni('s/ok.ini',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadIni('s/bin.dat'))+','"
+     ^ "+api.fsReadIni('s/ok.ini').sections.a.x+','"
+     ^ "+err(()=>api.fsReadIni('s'))+','"
+     ^ "+err(()=>api.fsReadIni('nope'))+','"
+     ^ "+err(()=>api.fsReadIni('dangle'))+','"
+     ^ "+err(()=>api.fsReadIni('loop')))")
+    ("EINVAL,2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8842,7 +8949,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 190000)
+     && String.length g_fs < 200000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
