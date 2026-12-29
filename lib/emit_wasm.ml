@@ -6725,6 +6725,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadXml"; "fsWriteXml";
         "fsReadProperties"; "fsWriteProperties";
         "fsReadQuery"; "fsWriteQuery";
+        "fsReadCookie"; "fsWriteCookie";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6848,6 +6849,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteProperties" line
                 || starts "    fsReadQuery" line
                 || starts "    fsWriteQuery" line
+                || starts "    fsReadCookie" line
+                || starts "    fsWriteCookie" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -15379,6 +15382,300 @@ function saDefaultHost(ctx) {
     return { ...r, keyCount: entries.length,
       pairCount: out.length, text };
   };
+  // fsReadCookie/fsWriteCookie (cluster 90): Cookie
+  // header config face pairing fsReadQuery.
+  // Serialize fully before any write.
+  const fsCookieCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxCookies", 10000)];
+  };
+  const fsCookieAttrs = {
+    path: "path", domain: "domain",
+    expires: "expires", "max-age": "maxAge",
+    secure: "secure", httponly: "httpOnly",
+    samesite: "sameSite", partitioned: "partitioned",
+  };
+  const fsCookieToken =
+    /^[!#$%%&'*+\-.^_`|~0-9A-Za-z]+$/;
+  ctx.fsReadCookie = (path, options = {}) => {
+    const face = "fsReadCookie";
+    const [maxBytes, maxCookies] =
+      fsCookieCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    text = text.trim();
+    const label = /^(?:set-)?cookie\s*:/i.exec(text);
+    if (label) text = text.slice(label[0].length);
+    const bad = (seg, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " segment " + seg + ": " + msg
+        + " at " + norm);
+      err.segment = seg;
+      return err;
+    };
+    const segs = [];
+    let cur = "", quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted && c === "\\" && i + 1 < text.length)
+        cur += c + text[++i];
+      else if (c === '"') {
+        quoted = !quoted;
+        cur += c;
+      } else if (c === ";" && !quoted) {
+        segs.push(cur);
+        cur = "";
+      } else cur += c;
+    }
+    if (quoted)
+      throw bad(segs.length + 1,
+        "unterminated quoted value");
+    segs.push(cur);
+    const parseValue = (raw, seg) => {
+      const v = raw.trim();
+      if (v.startsWith('"')) {
+        if (v.length < 2 || !v.endsWith('"'))
+          throw bad(seg, "unterminated quoted value");
+        let out = "";
+        for (let i = 1; i < v.length - 1; i++) {
+          const c = v[i];
+          if (c === "\\") {
+            if (i + 1 >= v.length - 1)
+              throw bad(seg, "trailing backslash");
+            out += v[++i];
+          } else if (c === '"')
+            throw bad(seg, "unescaped quote in value");
+          else out += c;
+        }
+        if (/[\x00-\x1f\x7f]/.test(out))
+          throw bad(seg, "control character in value");
+        return out;
+      }
+      if (/[\x00-\x20\x7f",;\\]/.test(v))
+        throw bad(seg, "bad character in value");
+      return v;
+    };
+    const cookies = [], values = Object.create(null);
+    const keys = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i].trim();
+      if (seg === "") continue;
+      const eq = seg.indexOf("=");
+      const name = (eq < 0 ? seg
+        : seg.slice(0, eq)).trim();
+      const raw = eq < 0 ? null : seg.slice(eq + 1);
+      if (!fsCookieToken.test(name))
+        throw bad(i + 1, "bad cookie name " + name);
+      const attr = fsCookieAttrs[name.toLowerCase()];
+      if (attr) {
+        const last = cookies[cookies.length - 1];
+        if (!last)
+          throw bad(i + 1, "attribute " + name
+            + " before any cookie");
+        if (attr in last.attributes)
+          throw bad(i + 1, "duplicate attribute "
+            + name);
+        if (attr === "secure" || attr === "httpOnly"
+            || attr === "partitioned") {
+          if (raw !== null)
+            throw bad(i + 1, "flag attribute " + name
+              + " takes no value");
+          last.attributes[attr] = true;
+        } else {
+          if (raw === null || raw.trim() === "")
+            throw bad(i + 1, "attribute " + name
+              + " needs a value");
+          const v = attr === "expires"
+            ? raw.trim() : parseValue(raw, i + 1);
+          if (/[\x00-\x1f\x7f]/.test(v))
+            throw bad(i + 1, "control character");
+          if (attr === "maxAge") {
+            if (!/^-?[0-9]+$/.test(v))
+              throw bad(i + 1, "bad Max-Age " + v);
+            last.attributes.maxAge = Number(v);
+          } else if (attr === "sameSite") {
+            const ss = { strict: "Strict",
+              lax: "Lax", none: "None" }
+              [v.toLowerCase()];
+            if (!ss)
+              throw bad(i + 1, "bad SameSite " + v);
+            last.attributes.sameSite = ss;
+          } else if (attr === "expires") {
+            if (Number.isNaN(Date.parse(v)))
+              throw bad(i + 1, "bad Expires " + v);
+            last.attributes.expires = v;
+          } else last.attributes[attr] = v;
+        }
+        continue;
+      }
+      if (cookies.length >= maxCookies)
+        throw bad(i + 1, "over maxCookies "
+          + maxCookies + "; raise the cap");
+      const value = raw === null ? ""
+        : parseValue(raw, i + 1);
+      cookies.push({ name, value, attributes: {} });
+      if (!(name in values)) {
+        keys.push(name);
+        values[name] = value;
+      } else if (Array.isArray(values[name]))
+        values[name].push(value);
+      else values[name] = [values[name], value];
+    }
+    return { path: norm, size: got.bytes.length,
+      cookies, values, keys, keyCount: keys.length,
+      cookieCount: cookies.length };
+  };
+  ctx.fsWriteCookie = (path, data, options = {}) => {
+    const face = "fsWriteCookie";
+    const [maxBytes, maxCookies] =
+      fsCookieCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (options.header !== undefined
+        && options.header !== "cookie"
+        && options.header !== "set-cookie")
+      throw bad("header must be cookie or set-cookie");
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    let list;
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object") {
+      let entries = Object.entries(data);
+      if (options.sort)
+        entries = entries.slice()
+          .sort((a, b) => a[0] < b[0] ? -1
+            : a[0] > b[0] ? 1 : 0);
+      list = [];
+      for (const [name, v] of entries)
+        for (const item of (Array.isArray(v)
+            ? v : [v]))
+          list.push({ name, value: item });
+    } else throw bad("data must be an object or"
+      + " array of {name,value,attributes}");
+    if (list.length > maxCookies)
+      throw bad(list.length + " cookies over"
+        + " maxCookies " + maxCookies
+        + "; raise the cap");
+    const encValue = (s) => {
+      if (/[\x00-\x1f\x7f]/.test(s))
+        throw bad("value contains control character");
+      if (/^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*$/
+          .test(s))
+        return s;
+      return '"' + s.replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"') + '"';
+    };
+    const attrText = (attrs) => {
+      if (attrs === undefined) return "";
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad("attributes must be an object");
+      let out = "";
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "path" || k === "domain") {
+          if (typeof v !== "string" || v === "")
+            throw bad(k + " attribute needs a string");
+          out += "; " + (k === "path" ? "Path"
+            : "Domain") + "=" + encValue(v);
+        } else if (k === "expires") {
+          const d = v instanceof Date ? v
+            : typeof v === "number"
+              && Number.isFinite(v) ? new Date(v)
+            : typeof v === "string"
+              && !Number.isNaN(Date.parse(v))
+              ? new Date(v) : null;
+          if (!d || Number.isNaN(d.getTime()))
+            throw bad("bad expires attribute");
+          out += "; Expires=" + d.toUTCString();
+        } else if (k === "maxAge") {
+          if (!Number.isInteger(v))
+            throw bad("maxAge must be an integer");
+          out += "; Max-Age=" + v;
+        } else if (k === "sameSite") {
+          const ss = typeof v === "string" && {
+            strict: "Strict", lax: "Lax",
+            none: "None" }[v.toLowerCase()];
+          if (!ss) throw bad("bad sameSite attribute");
+          out += "; SameSite=" + ss;
+        } else if (k === "secure" || k === "httpOnly"
+            || k === "partitioned") {
+          if (v === true)
+            out += "; " + { secure: "Secure",
+              httpOnly: "HttpOnly",
+              partitioned: "Partitioned" }[k];
+          else if (v !== false)
+            throw bad(k + " attribute must be boolean");
+        } else throw bad("unknown attribute " + k);
+      }
+      return out;
+    };
+    const parts = [], seen = new Set();
+    for (const item of list) {
+      if (!item || typeof item !== "object"
+          || Array.isArray(item))
+        throw bad("cookie entries must be objects");
+      const { name, value, attributes } = item;
+      if (typeof name !== "string"
+          || !fsCookieToken.test(name)
+          || fsCookieAttrs[name.toLowerCase()])
+        throw bad("bad or reserved cookie name "
+          + name);
+      seen.add(name);
+      parts.push(name + "="
+        + encValue(scalar(value))
+        + attrText(attributes));
+    }
+    let text = (options.header === "cookie"
+        ? "Cookie: " : options.header === "set-cookie"
+        ? "Set-Cookie: " : "") + parts.join("; ");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: seen.size,
+      cookieCount: parts.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -21135,6 +21432,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteProperties(path, values, options) { if (!ctx.fsWriteProperties) throw new Error("sa-wasm: fsWriteProperties needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteProperties(path, values, options); },
     fsReadQuery(path, options) { if (!ctx.fsReadQuery) throw new Error("sa-wasm: fsReadQuery needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadQuery(path, options); },
     fsWriteQuery(path, values, options) { if (!ctx.fsWriteQuery) throw new Error("sa-wasm: fsWriteQuery needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteQuery(path, values, options); },
+    fsReadCookie(path, options) { if (!ctx.fsReadCookie) throw new Error("sa-wasm: fsReadCookie needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadCookie(path, options); },
+    fsWriteCookie(path, data, options) { if (!ctx.fsWriteCookie) throw new Error("sa-wasm: fsWriteCookie needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteCookie(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

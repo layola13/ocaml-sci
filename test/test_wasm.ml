@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 300000
+     && String.length e2e_glue < 315000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9377,6 +9377,43 @@ L_ENTRY:
      ^ "const errS=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.segment}};"
      ^ "console.log(errS(()=>api.fsReadQuery('s/badpct.query'))+','+err(()=>api.fsReadQuery('s/shortpct.query'))+','+err(()=>api.fsReadQuery('s/badutf.query'))+','+err(()=>api.fsReadQuery('s/interior.query'))+','+err(()=>api.fsReadQuery('s/ctrl.query'))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:{}}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:[{}]}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:1n}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:undefined}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:new Date(0)}))+','+err(()=>api.fsWriteQuery('s/ok.query',[1]))+','+api.fsWriteQuery('s/prefix.query',{a:'1'},{prefix:true}).text.trim()+','+err(()=>api.fsReadQuery('s/ok.query',{maxPairs:0}))+','+err(()=>api.fsReadQuery('s/ok.query',{maxBytes:2}))+','+err(()=>api.fsReadQuery('s/bin.dat'))+','+api.fsReadQuery('s/ok.query').values.a+','+err(()=>api.fsReadQuery('s'))+','+err(()=>api.fsReadQuery('nope'))+','+err(()=>api.fsReadQuery('dangle'))+','+err(()=>api.fsReadQuery('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,?a=1,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 90: fsReadCookie/fsWriteCookie
+     Cookie header config face. *)
+  check_glue "cookie90 read attrs dup quoted write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'cookie90a',webFsFiles:{'s/app.cookie':'Set-Cookie: sid=abc; Path=/app; Domain=example.test; Max-Age=3600; Secure; HttpOnly; SameSite=Lax; tag=one; tag=\"two words; x=y\"; bare; empty=; uni=\"é\"\\n'}});"
+     ^ "const r=api.fsReadCookie('s/app.cookie');const v=r.values;const a=r.cookies[0].attributes;"
+     ^ "const w=api.fsWriteCookie('s/out.cookie',[{name:'sid',value:'h/1',attributes:{path:'/app',maxAge:60,secure:true,sameSite:'strict'}},{name:'note',value:'a; b=\"c\"'}],{header:'set-cookie'});"
+     ^ "const back=api.fsReadCookie('s/out.cookie');"
+     ^ "console.log(v.sid+','+a.path+'/'+a.domain+'/'+a.maxAge+'/'+a.secure+'/'+a.httpOnly+'/'+a.sameSite+','+v.tag.join('/')+','+JSON.stringify(v.bare)+','+JSON.stringify(v.empty)+','+v.uni+','+r.keyCount+'/'+r.cookieCount+','+w.created+'/'+w.keyCount+'/'+w.cookieCount+','+JSON.stringify(w.text)+','+back.values.sid+'/'+back.cookies[0].attributes.sameSite+'/'+back.values.note)")
+    "abc,/app/example.test/3600/true/true/Lax,one/two words; x=y,\"\",\"\",é,5/6,true/2/2,\"Set-Cookie: sid=h/1; Path=/app; Max-Age=60; Secure; SameSite=Strict; note=\\\"a; b=\\\\\\\"c\\\\\\\"\\\"\\n\",h/1/Strict/a; b=\"c\"";
+  check_glue "cookie90 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'cookie90b',webFsFiles:{'s/app.cookie':'a=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.cookie','s/link.cookie');"
+     ^ "api.fsLink('s/app.cookie','s/hard.cookie');"
+     ^ "api.fsChmod('s/app.cookie',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteCookie('s/link.cookie',{b:'y'});"
+     ^ "const w2=api.fsWriteCookie('new/deep/cfg.cookie',{k:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadCookie('s/app.cookie').values.b+','+api.fsReadCookie('s/hard.cookie').values.b+','+api.fsStat('s/app.cookie').mode.toString(8)+','+w2.created+','+api.fsReadCookie('new/deep/cfg.cookie').values.k+','+seen.join('|'))")
+    "false,y,y,640,true,v,modify:s/app.cookie|modify:s/hard.cookie|create:new|create:new/deep|create:new/deep/cfg.cookie";
+  check_glue "cookie90 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'cookie90c',webFsFiles:{'s/ok.cookie':'a=1\\n','s/attrfirst.cookie':'Path=/; a=1\\n','s/badname.cookie':'a b=1\\n','s/unterm.cookie':'a=\"x\\n','s/badage.cookie':'a=1; Max-Age=x\\n','s/badss.cookie':'a=1; SameSite=Bad\\n','s/flagval.cookie':'a=1; Secure=yes\\n','s/dupattr.cookie':'a=1; Path=/; Path=/x\\n','s/badexp.cookie':'a=1; Expires=notdate\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errS=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.segment}};"
+     ^ "console.log(errS(()=>api.fsReadCookie('s/attrfirst.cookie'))+','+err(()=>api.fsReadCookie('s/badname.cookie'))+','+err(()=>api.fsReadCookie('s/unterm.cookie'))+','+err(()=>api.fsReadCookie('s/badage.cookie'))+','+err(()=>api.fsReadCookie('s/badss.cookie'))+','+err(()=>api.fsReadCookie('s/flagval.cookie'))+','+err(()=>api.fsReadCookie('s/dupattr.cookie'))+','+err(()=>api.fsReadCookie('s/badexp.cookie'))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{Path:'/x'}))+','+err(()=>api.fsWriteCookie('s/ok.cookie',[{name:'a',value:'1',attributes:{bogus:1}}]))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{a:1n}))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{a:undefined}))+','+api.fsWriteCookie('s/hdr.cookie',{a:'1'},{header:'cookie'}).text.trim()+','+err(()=>api.fsReadCookie('s/ok.cookie',{maxCookies:0}))+','+err(()=>api.fsReadCookie('s/ok.cookie',{maxBytes:2}))+','+err(()=>api.fsReadCookie('s/bin.dat'))+','+api.fsReadCookie('s/ok.cookie').values.a+','+err(()=>api.fsReadCookie('s'))+','+err(()=>api.fsReadCookie('nope'))+','+err(()=>api.fsReadCookie('dangle'))+','+err(()=>api.fsReadCookie('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,Cookie: a=1,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9436,7 +9473,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 290000)
+     && String.length g_fs < 300000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

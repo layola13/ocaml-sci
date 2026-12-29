@@ -1826,7 +1826,55 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   inode、mode/owner 保真、watch。symlink 跟随，
   目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
   ELOOP:40。授权/OPFS 走 overlay。glue 上限
-  e2e<300000（296799）、fs-only<290000。
+  e2e<315000（307757）、fs-only<300000。
+- **JS Cookie 配置面（cluster 90，本地分支待集成）**：
+  `api.fsReadCookie(path,{maxBytes?,maxCookies?})`
+  回 `{path,size,cookies,values,keys,keyCount,
+  cookieCount}`，cookies 为
+  `[{name,value,attributes}]` 出现序，值恒字符串，
+  重复名成数组。文件形：可选前导
+  `Cookie:`/`Set-Cookie:` 标签剥（大小写不敏感）；
+  段以 `;` 分（尊重双引号值）、空段跳过、段
+  trim、BOM 剥。段 `name[=value]`，裸名回 `""`，
+  名须 RFC7230 token；值 raw cookie-octet
+  （不 percent 解码，已披露）或双引号形
+  （反斜杠转义下一字符，可含 `;`/`=`/空格/
+  UTF-8）。属性段（Path/Domain/Expires/Max-Age/
+  Secure/HttpOnly/SameSite/Partitioned，大小写
+  不敏感）挂前一 cookie，无前置 EINVAL；未知
+  名作 cookie（Cookie 头形，已披露）。
+  Path/Domain/Expires 须有值（Expires 保字符串
+  须 Date.parse）；Max-Age 整数可负；SameSite
+  Strict/Lax/None 归一；Secure/HttpOnly/
+  Partitioned 为 flag，带值 EINVAL；同 cookie
+  重复属性 EINVAL。attributes 键
+  path/domain/expires/maxAge/secure/httpOnly/
+  sameSite/partitioned。坏名/坏值/控制字符/
+  未闭合引号皆 EINVAL:1 带 `e.segment` 无部分。
+  NUL EINVAL:1。空文件零 cookie。
+  `api.fsWriteCookie(path,data,{header?,sort?,
+  newline?,maxBytes?,maxCookies?,createParents?,
+  mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,keyCount,
+  cookieCount,text}`：data 为扁平对象
+  name->scalar/数组（重复名）或
+  `[{name,value,attributes?}]`；scalar string/
+  有限 number/boolean/null（null 写空）。值
+  cookie-octet 安全直写、否则双引号转义
+  `\` 与 `"`，控制/NUL EINVAL。属性同读侧
+  校验（expires string/Date/有限 number 写
+  UTC 串；maxAge 整数；sameSite 枚举；flag
+  须 boolean，false 省略；未知属性键 EINVAL；
+  保留属性名作 cookie 名 EINVAL）。
+  `{header:"cookie"|"set-cookie"}` 写标签前缀。
+  先完整序列化后写、目标不变。maxBytes 缺省
+  1048576、maxCookies 10000，超限 EINVAL:1
+  无部分。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、mode/owner
+  保真、watch。symlink 跟随，目录 EISDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40。
+  授权/OPFS 走 overlay。glue 上限
+  e2e<315000（307757）、fs-only<300000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
