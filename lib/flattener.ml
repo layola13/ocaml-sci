@@ -2977,7 +2977,7 @@ let classify_fast ctx ln t a b =
         then begin
           (* panic(code) / panic code / panic_msg(code,msg,len);
              strict operands only, else slow classify_direct *)
-          let is_msg = w1_end = 9 in
+          let is_msg = w1_end - a = 9 in
           let arg =
             if i < n && t.[i] = '(' then cf_skip_ws t n (i + 1) else i
           in

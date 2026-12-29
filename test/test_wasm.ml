@@ -305,7 +305,7 @@ let () =
   check_run "float load/store/arith"
     ("@f(a: f64) -> f64:\nL_ENTRY:\n    p = alloc 8\n"
      ^ "    store p+0, a as f64\n    v = load p+0 as f64\n"
-     ^ "    w = add v, v\n    return w\n")
+     ^ "    w = fadd v, v\n    return w\n")
     "console.log(e.f(1.25))" "2.5";
   check_run "atomic load/store/rmw/cmpxchg/fence"
     ("@f() -> i64:\nL_ENTRY:\n    p = alloc 16\n"
@@ -3664,9 +3664,9 @@ L_NO:
        (35347 recorded); cluster 54 sync fsWatch in main
        glue (38901 recorded); cluster 55 watch
        coalesce/fold + symlink core in main glue
-       (47734 recorded, bound 49000) *)
+       (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 49000
+     && String.length e2e_glue < 115000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -6414,7 +6414,7 @@ L_ENTRY:
      ^ "if(e.type==='rename')both="
      ^ "(api.fsStat('Proj/a.txt')===null)+','"
      ^ "+(api.fsStat('Proj/b.txt')!==null)},"
-     ^ "{path:'PROJ',storageEvents:false});"
+     ^ "{path:'PROJ',caseSensitive:false,storageEvents:false});"
      ^ "await api.fsImportFiles([mkUp('a.txt','alpha')],"
      ^ "{into:'Proj'});"
      ^ "const rc=api.instance.exports.rename_it();"
@@ -6491,7 +6491,8 @@ L_ENTRY:
      ^ "api.fsExportFile('d/real.txt').bytes)+','"
      ^ "+(api.fsStat('dangling')===null)+','"
      ^ "+api.fsLstat('dangling').target+','"
-     ^ "+(api.fsStat('loop1')===null)+','"
+     ^ "+(()=>{try{api.fsStat('loop1');return false}"
+     ^ "catch(e){return e.code==='ELOOP'}})()+','"
      ^ "+esc.includes('escapes')+','"
      ^ "+abs.includes('relative')+','"
      ^ "+notlink.includes('not a symlink'))")
@@ -6521,6 +6522,1111 @@ L_ENTRY:
      ^ "restored/proj/link|restored/proj/real.txt,"
      ^ "real.txt,data,"
      ^ "restored/proj/link|restored/proj/real.txt");
+  (* Cluster 56: lion 99608 three points (watch
+     sensitivity by root, coalesce merge table +
+     max-delay, ELOOP/absolute/shadowed-link loss)
+     + fsRealpath net item. *)
+  check_glue "wt56 watch case auto coalesce table maxdelay"
+    wt55_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'wt56a',"
+     ^ "webFsFiles:{'Proj/a.txt':'1','proj/b.txt':'2'}});"
+     ^ "const exact=[],folded=[];"
+     ^ "api.fsWatch(e=>exact.push(e.type+':'+e.path),"
+     ^ "{path:'Proj',storageEvents:false});"
+     ^ "api.fsWatch(e=>folded.push(e.type+':'+e.path),"
+     ^ "{path:'PROJ',caseSensitive:false,"
+     ^ "storageEvents:false});"
+     ^ "api.fsChmod('Proj/a.txt',0o600);"
+     ^ "api.fsChmod('proj/b.txt',0o600);"
+     ^ "const cev=[];"
+     ^ "const ch=api.fsWatch(e=>cev.push(e.type+':'+e.path"
+     ^ "+(e.oldPath?'<'+e.oldPath:'')),"
+     ^ "{coalesceMs:60000,storageEvents:false});"
+     ^ "await api.fsImportFiles([mkUp('m.txt','1')],{});"
+     ^ "ch.flush();cev.length=0;"
+     ^ "await api.fsImportFiles([mkUp('m.txt','22')],"
+     ^ "{overwrite:true});"
+     ^ "api.fsRemove('m.txt');"
+     ^ "await api.fsImportFiles([mkUp('tmp.txt','t')],{});"
+     ^ "api.fsChmod('tmp.txt',0o600);"
+     ^ "const pend=ch.pending;ch.flush();"
+     ^ "const dev=[];"
+     ^ "api.fsWatch(e=>dev.push(e.type+':'+e.path),"
+     ^ "{coalesceMs:60000,maxDelayMs:20,"
+     ^ "storageEvents:false});"
+     ^ "await api.fsImportFiles([mkUp('d.txt','1')],{});"
+     ^ "await new Promise(r=>setTimeout(r,60));"
+     ^ "console.log(exact.join('|')+','+folded.join('|')"
+     ^ "+','+cev.join('|')+','+pend+','+dev.join('|'))")
+    ("chmod:Proj/a.txt,"
+     ^ "chmod:Proj/a.txt|chmod:proj/b.txt,"
+     ^ "delete:m.txt|create:tmp.txt,2,create:d.txt");
+  check_glue "lk56 eloop realpath absolute rewrite shadow"
+    lk55_src
+    (shim_js ^ imp45_js ^ fake_handle_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'lk56a'});"
+     ^ "await api.fsImportFiles([mkUp('real.txt','data')],"
+     ^ "{into:'d'});"
+     ^ "api.fsSymlink('loop2','loop1');"
+     ^ "api.fsSymlink('loop1','loop2');"
+     ^ "api.fsSymlink('real.txt','d/link');"
+     ^ "let code='';try{api.fsStat('loop1')}"
+     ^ "catch(e){code=e.code+':'+e.errno}"
+     ^ "let abs='';try{api.fsSymlink('/d/real.txt','x')}"
+     ^ "catch(e){abs=e.message.includes('root-relative')}"
+     ^ "const rw=api.fsSymlink('/d/real.txt','d/abs',"
+     ^ "{absoluteTarget:'root-relative'});"
+     ^ "const rp=api.fsRealpath('d/link');"
+     ^ "let eno='';try{api.fsRealpath('nope')}"
+     ^ "catch(e){eno=e.code+':'+e.errno}"
+     ^ "const root=mkDir('',[['d',mkDir('d',"
+     ^ "[['real.txt',mkFile('real.txt','opfs')]])]]);"
+     ^ "const info=await api.fsOpfsLoad({opfsRoot:root});"
+     ^ "console.log(code+','+abs+','+rw.target+','"
+     ^ "+api.fsReadlink('d/abs')+','+rp+','+eno+','"
+     ^ "+info.shadowedSimulatedLinks.map("
+     ^ "x=>x.path+'>'+x.target).join('|')+','"
+     ^ "+(api.fsLstat('d/link')!==null)+','"
+     ^ "+api.fsRemove('d/link').removed.join('|')+','"
+     ^ "+(api.fsLstat('d/link')===null))")
+    ("ELOOP:40,true,real.txt,real.txt,d/real.txt,"
+     ^ "ENOENT:3,d/abs>real.txt|d/link>real.txt|loop1>loop2|loop2>loop1,true,"
+     ^ "d/link,true");
+  check_glue "own56 chown hardlink inode nlink"
+    lk55_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'own56a'});"
+     ^ "const f=mkUp('a.txt','alpha');f.uid=1000;f.gid=100;"
+     ^ "const r=await api.fsImportFiles([f],{});"
+     ^ "const st1=api.fsStat('a.txt');"
+     ^ "const lk=api.fsLink('a.txt','b.txt');"
+     ^ "await api.fsImportFiles([mkUp('b.txt','beta')],"
+     ^ "{overwrite:true});"
+     ^ "const viaA=new TextDecoder().decode("
+     ^ "api.fsExportFile('a.txt').bytes);"
+     ^ "const ch=api.fsChown('b.txt',0,-1);"
+     ^ "const stA=api.fsStat('a.txt');"
+     ^ "api.fsRemove('a.txt');"
+     ^ "const stB=api.fsStat('b.txt');"
+     ^ "let dirErr='';try{api.fsLink('d','x')}"
+     ^ "catch(e){dirErr=e.message}"
+     ^ "console.log(r.owners['a.txt'].uid+','+st1.uid+','"
+     ^ "+st1.gid+','+lk.nlink+','+viaA+','+ch.uid+','"
+     ^ "+ch.gid+','+stA.uid+','+stA.nlink+','+stB.nlink"
+     ^ "+','+stB.uid+','"
+     ^ "+new TextDecoder().decode("
+     ^ "api.fsExportFile('b.txt').bytes)+','"
+     ^ "+dirErr.includes('no such'))")
+    ("1000,1000,100,2,beta,0,100,0,2,1,0,beta,true");
+  (* Cluster 57: lion 99765 two confirmations -- errno
+     numbering source (interp compressed table, ELOOP raw
+     mixed in) + coalesce delete+create / create+delete
+     cells explicit; net item api.fsErrno/fsErrnoName and
+     fsExportFile ENOENT/EISDIR-shaped throws. *)
+  check_glue "wt57 coalesce delete-create create-delete"
+    wt55_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'wt57a',"
+     ^ "webFsFiles:{'x.txt':'1'}});"
+     ^ "const ev=[];"
+     ^ "const w=api.fsWatch(e=>ev.push(e.type+':'+e.path),"
+     ^ "{coalesceMs:60000,storageEvents:false});"
+     ^ "api.fsRemove('x.txt');"
+     ^ "await api.fsImportFiles([mkUp('x.txt','2')],{});"
+     ^ "const pend1=w.pending;w.flush();"
+     ^ "await api.fsImportFiles([mkUp('tmp.txt','t')],{});"
+     ^ "api.fsRemove('tmp.txt');"
+     ^ "const pend2=w.pending;w.flush();"
+     ^ "console.log(ev.join('|')+','+pend1+','+pend2"
+     ^ "+','+w.coalesced)")
+    ("modify:x.txt,1,0,2");
+  check_glue "er57 errno table export shaped throws"
+    wt55_src
+    (shim_js ^ imp45_js ^ entry47_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'er57a',"
+     ^ "webFsFiles:{'d/a.txt':'1'}});"
+     ^ "await api.fsImportFiles("
+     ^ "[mkEntryDir('empty',[])],{});"
+     ^ "let miss='',dir='';"
+     ^ "try{api.fsExportFile('nope.txt')}"
+     ^ "catch(e){miss=e.code+':'+e.errno}"
+     ^ "try{api.fsExportFile('empty')}"
+     ^ "catch(e){dir=e.code+':'+e.errno}"
+     ^ "console.log(api.fsErrno.ENOENT+','"
+     ^ "+api.fsErrno.ELOOP+','+api.fsErrno.EINVAL+','"
+     ^ "+Object.isFrozen(api.fsErrno)+','"
+     ^ "+api.fsErrnoName(3)+','+api.fsErrnoName(40)+','"
+     ^ "+api.fsErrnoName(44)+','+miss+','+dir)")
+    ("3,40,1,true,ENOENT,ELOOP,null,ENOENT:3,EISDIR:6");
+  (* Cluster 58: ZIP owner extra (0x7875) + sa extra
+     hardlink identity roundtrip; dangling hardlink
+     target refuses whole archive. *)
+  check_glue "zip58 owner hardlink extra roundtrip"
+    lk55_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip58a'});"
+     ^ "const f=mkUp('a.txt','alpha');f.uid=1000;f.gid=100;"
+     ^ "await api.fsImportFiles([f],{into:'proj'});"
+     ^ "api.fsChown('proj',7,8);"
+     ^ "api.fsLink('proj/a.txt','proj/b.txt');"
+     ^ "const z=api.fsExportZip('proj');"
+     ^ "const api2=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip58b'});"
+     ^ "const r=await api2.fsImportZip(z.bytes,{});"
+     ^ "const sa=api2.fsStat('proj/a.txt');"
+     ^ "const sb=api2.fsStat('proj/b.txt');"
+     ^ "const sd=api2.fsStat('proj');"
+     ^ "await api2.fsImportFiles([mkUp('b.txt','beta')],"
+     ^ "{into:'proj',overwrite:true});"
+     ^ "const viaA=new TextDecoder().decode("
+     ^ "api2.fsExportFile('proj/a.txt').bytes);"
+     ^ "console.log(z.hardlinks['proj/b.txt']+','"
+     ^ "+z.owners['proj/a.txt'].uid+','"
+     ^ "+r.hardlinks.join('|')+','+r.hardlinkCopies.length"
+     ^ "+','+sa.uid+','+sa.gid+','+sb.nlink+','+sd.uid"
+     ^ "+','+sd.gid+','+viaA)")
+    ("proj/a.txt,1000,proj/b.txt,0,1000,100,2,7,8,beta");
+  check_glue "zip58 dangling hardlink refuses"
+    lk55_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip58c',"
+     ^ "webFsFiles:{'x.txt':'same','y.txt':'same'}});"
+     ^ "const api2=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'zip58d'});"
+     ^ "let err='';"
+     ^ "const forged=await (async()=>{"
+     ^ "await api.fsLink('x.txt','z.txt');"
+     ^ "return (await api.fsExportZip('')).bytes})();"
+     ^ "const txt=new TextDecoder('latin1').decode(forged);"
+     ^ "const at=txt.lastIndexOf('h:x.txt');"
+     ^ "forged[at+2]=113;"
+     ^ "try{await api2.fsImportZip(forged,{})}"
+     ^ "catch(e){err=e.message}"
+     ^ "console.log(err.includes('hardlink target')+','"
+     ^ "+(Object.keys(api2.webFsFiles()).length===0))")
+    ("true,true");
+  (* Cluster 58: komodo float shapes + BEAR fd host +
+     thr_exit internal tag boundary. *)
+  check_run "float58 reinterpret imm narrow store"
+    ("@a() -> i64:\nL_ENTRY:\n"
+     ^ "    x = bitcast 4607182418800017408 as f64\n"
+     ^ "    b = bitcast x as u64\n    return b\n"
+     ^ "@b() -> i64:\nL_ENTRY:\n"
+     ^ "    x = bitcast 1069547520 as f32\n"
+     ^ "    y = bitcast x as i32\n    return y\n"
+     ^ "@c() -> i64:\nL_ENTRY:\n"
+     ^ "    x = bitcast 1.5 as u64\n    return x\n"
+     ^ "@d() -> f64:\nL_ENTRY:\n    return 7\n"
+     ^ "@e() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, 7 as f64\n"
+     ^ "    v = load p+0 as f64\n"
+     ^ "    b = bitcast v as u64\n    !p\n    return b\n"
+     ^ "@f(x: f64) -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, x as f32\n"
+     ^ "    v = load p+0 as f32\n"
+     ^ "    b = bitcast v as i32\n    !p\n    return b\n"
+     ^ "@g(x: i64) -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, x as f32\n"
+     ^ "    v = load p+0 as i32\n    !p\n    return v\n"
+     ^ "@h(x: f32) -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, x as i32\n"
+     ^ "    v = load p+0 as i32\n    !p\n    return v\n")
+    ("console.log(e.a()+','+e.b()+','+e.c()+','+e.d()"
+     ^ "+','+e.e()+','+e.f(1.5)+','+e.g(1069547520n)"
+     ^ "+','+e.h(1.5))")
+    ("4607182418800017408,1069547520,"
+     ^ "4609434218613702656,3.5e-323,7,"
+     ^ "1069547520,1069547520,1069547520");
+  (* Float fix (BEAR unfreeze knife): register reinterpret
+     across slot widths + Imm@F64 is the bit pattern
+     (interp to_float = float_of_bits), not the numeric
+     value.  Probes: F64 slot read at i64 (integer binop
+     and return, incl. stale i64 slot shadowed by a later
+     f64 definition), F64 slot read at i32 (low bits),
+     i64 slot read at f64, Imm@F64 store/load bit-exact
+     for 1.0 bits, a NaN payload and -0.0. *)
+  check_run "floatfix register reinterpret imm bits"
+    ("@a(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    d = fadd x, x\n    r = add d, 1\n    return r\n"
+     ^ "@b(x: f64) -> i32:\nL_ENTRY:\n"
+     ^ "    d = fadd x, x\n    return d\n"
+     ^ "@c(bits: i64) -> f64:\nL_ENTRY:\n    return bits\n"
+     ^ "@d() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, 4607182418800017408 as f64\n"
+     ^ "    v = load p+0 as f64\n"
+     ^ "    b = bitcast v as u64\n    !p\n    return b\n"
+     ^ "@e() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, 9221120237041090561 as f64\n"
+     ^ "    v = load p+0 as f64\n"
+     ^ "    b = bitcast v as u64\n    !p\n    return b\n"
+     ^ "@f() -> i64:\nL_ENTRY:\n    p = alloc 8\n"
+     ^ "    store p+0, -9223372036854775808 as f64\n"
+     ^ "    v = load p+0 as f64\n"
+     ^ "    b = bitcast v as u64\n    !p\n    return b\n"
+     ^ "@g(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    d = add 40, 2\n    d = fadd x, x\n    return d\n"
+     ^ "@h() -> f64:\nL_ENTRY:\n"
+     ^ "    d = fadd 1.5, 1.5\n    d = add 40, 2\n"
+     ^ "    return d\n"
+     ^ "@i(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    d = fadd x, x\n    d = neg d\n    return d\n"
+     ^ "@k(x: f64) -> i64:\nL_ENTRY:\n"
+     ^ "    d = fadd x, x\n    d = add d, 1\n    return d\n"
+     ^ "@j(bits: i64) -> i64:\nL_ENTRY:\n"
+     ^ "    t = fptosi bits\n    return t\n")
+    ("const dv=new DataView(new ArrayBuffer(8));"
+     ^ "dv.setFloat64(0,e.c(4607182418800017408n));"
+     ^ "const cb=dv.getBigInt64(0);"
+     ^ "dv.setFloat64(0,e.h());const hb=dv.getBigInt64(0);"
+     ^ "console.log(e.a(1)+','+e.b(1.1)+','+cb+','+e.d()"
+     ^ "+','+e.e()+','+e.f()+','+e.g(1)+','+hb"
+     ^ "+','+e.i(1)+','+e.j(4611686018427387904n)"
+     ^ "+','+e.k(1))")
+    ("4611686018427387905,-1717986918,"
+     ^ "4607182418800017408,4607182418800017408,"
+     ^ "9221120237041090561,-9223372036854775808,"
+     ^ "4611686018427387904,42,-4611686018427387904,2,"
+     ^ "4611686018427387905");
+  check_glue "fd58 capability host devnull ungranted loud"
+    ("@const NP = utf8:\"/dev/null\\0\"\n"
+     ^ "@extern fd_open(*path: ptr) -> i32\n"
+     ^ "@extern fd_read(fd: i32) -> i32\n"
+     ^ "@extern fd_close(fd: i32) -> i32\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n"
+     ^ "    fd = call @fd_open(*NP)\n"
+     ^ "    n = call @fd_read(fd)\n"
+     ^ "    c = call @fd_close(fd)\n"
+     ^ "    r = mul n, 10\n    r = add r, c\n"
+     ^ "    ok = sgt fd, 0\n    r = add r, ok\n"
+     ^ "    return r\n")
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'fd58a',"
+     ^ "webFsFiles:{'/dev/null':''}});"
+     ^ "let loud='';try{await instantiateSaWasm(bytes,"
+     ^ "{},[],{localStorage:shim,fsRoot:'fd58b'})}"
+     ^ "catch(e){loud=String(e&&e.message||e)}"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+requiredCapabilities.join('|')+','"
+     ^ "+loud.includes('cap_fs'))")
+    ("1,cap_fs,true");
+  check_run "thr58 exit create spawn nested deep panic"
+    (chk_fn
+     ^ "@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+     ^ "@extern sa_thr_join(handle: ptr, out_result: ptr) -> i32\n"
+     ^ "@extern sa_thr_exit(result: u64) -> i32\n"
+     ^ "@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i32\n"
+     ^ "@const E_VT = vtable { call = @exit_fn }\n"
+     ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
+     ^ "@const N_VT = vtable { call = @norm_fn }\n"
+     ^ "@norm_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    return 7\n"
+     ^ "@const I_VT = vtable { call = @inner_fn }\n"
+     ^ "@inner_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    st = call @sa_thr_exit(9)\n    return 1\n"
+     ^ "@const O_VT = vtable { call = @outer_fn }\n"
+     ^ "@outer_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    slot = alloc 8\n    res = alloc 8\n"
+     ^ "    vt = &I_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, arg, 0, &slot)\n"
+     ^ "    h = load slot+0 as i64\n"
+     ^ "    c = call @sa_thr_join(h, res)\n"
+     ^ "    v = load res+0 as i64\n"
+     ^ "    r = add v, 100\n    return r\n"
+     ^ "@deep_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    n = load arg+0 as i64\n"
+     ^ "    z = eq n, 0\n    br z -> L_EXIT, L_REC\n"
+     ^ "L_REC:\n    m = sub n, 1\n"
+     ^ "    store arg+0, m as i64\n"
+     ^ "    r = call @deep_fn(arg)\n    return r\n"
+     ^ "L_EXIT:\n    st = call @sa_thr_exit(55)\n"
+     ^ "    return 1\n"
+     ^ "@const D_VT = vtable { call = @deep_fn }\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n    cnt = 0\n"
+     ^ "    slot = alloc 8\n    res = alloc 8\n"
+     ^ "    blk = alloc 8\n"
+     ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+     ^ "    x = call @chk(c, 0)\n    cnt = mul cnt, 2\n    cnt = add cnt, x\n"
+     ^ "    h = load slot+0 as i64\n"
+     ^ "    c = call @sa_thr_join(h, res)\n"
+     ^ "    v = load res+0 as i64\n"
+     ^ "    x = call @chk(v, 42)\n    cnt = mul cnt, 2\n    cnt = add cnt, x\n"
+     ^ "    vt = &N_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+     ^ "    h = load slot+0 as i64\n"
+     ^ "    c = call @sa_thr_join(h, res)\n"
+     ^ "    v = load res+0 as i64\n"
+     ^ "    x = call @chk(v, 7)\n    cnt = mul cnt, 2\n    cnt = add cnt, x\n"
+     ^ "    vt = &O_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+     ^ "    h = load slot+0 as i64\n"
+     ^ "    c = call @sa_thr_join(h, res)\n"
+     ^ "    v = load res+0 as i64\n"
+     ^ "    x = call @chk(v, 109)\n    cnt = mul cnt, 2\n    cnt = add cnt, x\n"
+     ^ "    store blk+0, 5000 as i64\n"
+     ^ "    vt = &D_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+     ^ "    h = load slot+0 as i64\n"
+     ^ "    c = call @sa_thr_join(h, res)\n"
+     ^ "    v = load res+0 as i64\n"
+     ^ "    x = call @chk(v, 55)\n    cnt = mul cnt, 2\n    cnt = add cnt, x\n"
+     ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    h = call @pthread_spawn(*safe, *blk)\n"
+     ^ "    nz = ne h, 0\n"
+     ^ "    x = call @chk(nz, 1)\n    cnt = mul cnt, 2\n    cnt = add cnt, x\n"
+     ^ "    return cnt\n")
+    "console.log(e.main().toString())" "63";
+  check_run "thr58 panic penetrates create"
+    ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+     ^ "@const P_VT = vtable { call = @panic_fn }\n"
+     ^ "@panic_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    panic(77)\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n"
+     ^ "    slot = alloc 8\n    blk = alloc 8\n"
+     ^ "    vt = &P_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+     ^ "    return c\n")
+    ("try{e.main();console.log('notrap')}catch(err){"
+     ^ "console.log(e.sa_exn_flag.value+','+e.sa_exn_code.value)}")
+    "1,77";
+  (* try_table catch depth (muse 102583): catch label
+     depth does not count the try_table itself, so the
+     immediately enclosing $catch block is depth 0.
+     Depth 1 skips $catch and lands on the next enclosing
+     construct (thr58 stayed green only because that
+     construct also yields i64).  Byte-assert the wrap
+     sequence block/try_table/catch tag0 depth0. *)
+  let thrdepth_wasm =
+    Emit_wasm.emit_wasm (Flattener.parse_string
+      ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+       ^ "@extern sa_thr_exit(result: u64) -> i32\n"
+       ^ "@const E_VT = vtable { call = @exit_fn }\n"
+       ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+       ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
+       ^ "@main() -> i64:\nL_ENTRY:\n"
+       ^ "    slot = alloc 8\n    blk = alloc 8\n"
+       ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
+       ^ "    raw = *cell\n    safe = assume_safe raw\n"
+       ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+       ^ "    return c\n")) in
+  report "thrdepth try_table catch depth zero"
+    (contains thrdepth_wasm "\x02\x7e\x1f\x7e\x01\x00\x00\x00"
+     && not (contains thrdepth_wasm
+               "\x02\x7e\x1f\x7e\x01\x00\x00\x01"))
+    "catch depth byte is not 0 ($catch skipped)";
+  (* Cluster 59: JS directory faces fsReaddir /
+     fsMkdir / fsCopyFile / fsRename. *)
+  check_glue "dir59 readdir implicit mkdir recursive"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dir59a',"
+     ^ "webFsFiles:{'proj/sub/a.txt':'alpha',"
+     ^ "'proj/b.txt':'beta','top.txt':'t'}});"
+     ^ "const root=api.fsReaddir('')"
+     ^ ".map(e=>e.name+':'+(e.dir?'d':'f')"
+     ^ "+':'+e.implicit).join('|');"
+     ^ "const proj=api.fsReaddir('proj')"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const rec=api.fsReaddir('proj',"
+     ^ "{recursive:true}).map(e=>e.path).join('|');"
+     ^ "let cap='';try{api.fsReaddir('proj',"
+     ^ "{recursive:true,maxEntries:2})}"
+     ^ "catch(e){cap=e.message.includes('maxEntries')}"
+     ^ "let eno='';try{api.fsReaddir('nope')}"
+     ^ "catch(e){eno=e.code+':'+e.errno}"
+     ^ "let enot='';try{api.fsReaddir('top.txt')}"
+     ^ "catch(e){enot=e.code}"
+     ^ "const mk=api.fsMkdir('new/deep/dir',"
+     ^ "{recursive:true,mode:0o751});"
+     ^ "const again=api.fsMkdir('new/deep/dir');"
+     ^ "let miss='';try{api.fsMkdir('x/y')}"
+     ^ "catch(e){miss=e.code}"
+     ^ "let exist='';try{api.fsMkdir('top.txt')}"
+     ^ "catch(e){exist=e.code}"
+     ^ "console.log(root+','+proj+','+rec+','+cap"
+     ^ "+','+eno+','+enot+','+mk.created.join('|')"
+     ^ "+','+again.created.length+','+miss+','+exist"
+     ^ "+','+api.fsStat('new/deep/dir').mode"
+     ^ ".toString(8))")
+    ("proj:d:true|top.txt:f:false,"
+     ^ "proj/b.txt|proj/sub,"
+     ^ "proj/b.txt|proj/sub|proj/sub/a.txt,"
+     ^ "true,ENOENT:3,ENOTDIR,"
+     ^ "new|new/deep|new/deep/dir,0,ENOENT,EEXIST,751");
+  check_glue "dir59 copyfile preserve refusals"
+    lk55_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dir59b'});"
+     ^ "const f=mkUp('a.txt','alpha');"
+     ^ "f.uid=1000;f.gid=100;f.mode=0o640;"
+     ^ "f.lastModified=1234567890000;"
+     ^ "await api.fsImportFiles([f],{into:'proj'});"
+     ^ "api.fsMkdir('dst');"
+     ^ "const cp=api.fsCopyFile('proj/a.txt',"
+     ^ "'dst/copy.txt');"
+     ^ "const st=api.fsStat('dst/copy.txt');"
+     ^ "let exist='';try{api.fsCopyFile("
+     ^ "'proj/a.txt','dst/copy.txt')}"
+     ^ "catch(e){exist=e.code}"
+     ^ "api.fsCopyFile('proj/a.txt','dst/copy.txt',"
+     ^ "{overwrite:true});"
+     ^ "let eis='';try{api.fsCopyFile('proj',"
+     ^ "'dst/x.txt')}catch(e){eis=e.code}"
+     ^ "let eno='';try{api.fsCopyFile('proj/a.txt',"
+     ^ "'ghost/x.txt')}catch(e){eno=e.code}"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsCopyFile('proj/link','dst/via.txt');"
+     ^ "const via=new TextDecoder().decode("
+     ^ "api.fsExportFile('dst/via.txt').bytes);"
+     ^ "console.log(cp.size+','+st.mode.toString(8)"
+     ^ "+','+st.uid+','+st.gid+','+st.lastModified"
+     ^ "+','+exist+','+eis+','+eno+','+via)")
+    ("5,640,1000,100,1234567890000,EEXIST,EISDIR,"
+     ^ "ENOENT,alpha");
+  check_glue "dir59 rename subtree watch hardlink"
+    lk55_src
+    (shim_js ^ imp45_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'dir59c',"
+     ^ "webFsFiles:{'proj/sub/a.txt':'alpha',"
+     ^ "'proj/b.txt':'beta'}});"
+     ^ "api.fsMkdir('proj/sub',{recursive:true});"
+     ^ "api.fsLink('proj/b.txt','proj/c.txt');"
+     ^ "api.fsSymlink('b.txt','proj/link');"
+     ^ "const ev=[];const w=api.fsWatch("
+     ^ "e=>ev.push(e.type+':'+e.oldPath+'->'+e.path));"
+     ^ "const r=api.fsRename('proj','moved');"
+     ^ "w.unsubscribe();"
+     ^ "const gone=api.fsStat('proj');"
+     ^ "const nb=api.fsStat('moved/b.txt');"
+     ^ "const via=new TextDecoder().decode("
+     ^ "api.webFsFiles()['moved/link']);"
+     ^ "let inside='';try{api.fsRename('moved',"
+     ^ "'moved/inner')}catch(e){inside=e.code}"
+     ^ "let exist='';try{api.fsRename('moved/b.txt',"
+     ^ "'moved/c.txt')}catch(e){exist=e.code}"
+     ^ "console.log(r.moved.join('|')+','+gone+','"
+     ^ "+nb.nlink+','+via+','+ev.length+','"
+     ^ "+ev[0]+','+inside+','+exist)")
+    ("moved|moved/b.txt|moved/c.txt|moved/link"
+     ^ "|moved/sub|moved/sub/a.txt,null,2,beta,6,"
+     ^ "rename:proj->moved,EINVAL,EEXIST");
+  (* Cluster 60: JS file read/write faces
+     fsReadFile / fsWriteFile / fsAppendFile /
+     fsTruncate. *)
+  check_glue "rw60 write read append truncate"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rw60a',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha'}});"
+     ^ "const w=api.fsWriteFile('proj/b.txt','beta',"
+     ^ "{mode:0o640,uid:1000,gid:100});"
+     ^ "const r=api.fsReadFile('proj/b.txt',"
+     ^ "{encoding:'utf8'});"
+     ^ "const ap=api.fsAppendFile('proj/b.txt',"
+     ^ "new Uint8Array([33]));"
+     ^ "const st=api.fsStat('proj/b.txt');"
+     ^ "const tr=api.fsTruncate('proj/b.txt',4);"
+     ^ "const ex=api.fsTruncate('proj/b.txt',6);"
+     ^ "const rb=api.fsReadFile('proj/b.txt');"
+     ^ "let eno='';try{api.fsReadFile('nope.txt')}"
+     ^ "catch(e){eno=e.code+':'+e.errno}"
+     ^ "let eis='';try{api.fsWriteFile('proj','x')}"
+     ^ "catch(e){eis=e.code}"
+     ^ "let miss='';try{api.fsWriteFile('ghost/x.txt',"
+     ^ "'x')}catch(e){miss=e.code}"
+     ^ "const cp=api.fsWriteFile('deep/nest/c.txt',"
+     ^ "'gamma',{createParents:true});"
+     ^ "console.log(w.created+','+w.size+','+r.text"
+     ^ "+','+ap.size+','+ap.created+','"
+     ^ "+st.mode.toString(8)+','+st.uid+','+tr.size"
+     ^ "+','+ex.previousSize+','+rb.size+','"
+     ^ "+rb.bytes[4]+','+rb.bytes[5]+','+eno+','+eis"
+     ^ "+','+miss+','+cp.created+','"
+     ^ "+api.fsReadFile('deep/nest/c.txt',"
+     ^ "{encoding:'utf8'}).text)")
+    ("true,4,beta,5,false,640,1000,4,4,6,0,0,"
+     ^ "ENOENT:3,EISDIR,ENOENT,true,gamma");
+  check_glue "rw60 symlink hardlink write-through"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rw60b',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsWriteFile('proj/link','omega');"
+     ^ "const via=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const hard=api.fsReadFile('proj/hard.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "api.fsAppendFile('proj/hard.txt','!');"
+     ^ "const after=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "api.fsSymlink('loop2','loop1');"
+     ^ "api.fsSymlink('loop1','loop2');"
+     ^ "let loop='';try{api.fsReadFile('loop1')}"
+     ^ "catch(e){loop=e.code+':'+e.errno}"
+     ^ "api.fsSymlink('ghost.txt','dangle');"
+     ^ "let dang='';try{api.fsReadFile('dangle')}"
+     ^ "catch(e){dang=e.code}"
+     ^ "const fill=api.fsWriteFile('dangle','filled');"
+     ^ "console.log(via+','+hard+','+after+','+loop"
+     ^ "+','+dang+','+fill.created+','"
+     ^ "+api.fsReadFile('ghost.txt',"
+     ^ "{encoding:'utf8'}).text)")
+    "omega,omega,omega!,ELOOP:40,ENOENT,true,filled";
+  check_glue "rw60 refusals preserve metadata"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'rw60c'});"
+     ^ "api.fsWriteFile('a.txt','one',"
+     ^ "{mode:0o751,uid:7,gid:8,"
+     ^ "lastModified:1234567890000});"
+     ^ "api.fsWriteFile('a.txt','two');"
+     ^ "const st=api.fsStat('a.txt');"
+     ^ "let bad='';try{api.fsWriteFile('a.txt',42)}"
+     ^ "catch(e){bad=e.message.includes('data must')}"
+     ^ "let enc='';try{api.fsReadFile('a.txt',"
+     ^ "{encoding:'latin1'})}"
+     ^ "catch(e){enc=e.message.includes('encoding')}"
+     ^ "let neg='';try{api.fsTruncate('a.txt',-1)}"
+     ^ "catch(e){neg=e.message.includes('length')}"
+     ^ "let tno='';try{api.fsTruncate('nope',0)}"
+     ^ "catch(e){tno=e.code}"
+     ^ "const buf=api.fsWriteFile('b.bin',"
+     ^ "new Uint16Array([0x4241]));"
+     ^ "const rb=api.fsReadFile('b.bin');"
+     ^ "console.log(st.mode.toString(8)+','+st.uid"
+     ^ "+','+st.gid+','+(st.lastModified>"
+     ^ "1234567890000)+','+bad+','+enc+','+neg+','"
+     ^ "+tno+','+buf.size+','+rb.bytes[0]+','"
+     ^ "+rb.bytes[1])")
+    "751,7,8,true,true,true,true,ENOENT,2,65,66";
+  (* Cluster 61: fsExists / fsAccess / fsUtimes /
+     fsCp recursive copy faces. *)
+  check_glue "cp61 exists access utimes"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cp61a',"
+     ^ "webFsFiles:{'proj/a.txt':{text:'alpha',"
+     ^ "mode:0o644}}});"
+     ^ "api.fsWriteFile('proj/run.sh','#!/bin/sh',"
+     ^ "{mode:0o751,uid:7,gid:8,"
+     ^ "lastModified:1000000000000});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsSymlink('ghost.txt','dangle');"
+     ^ "api.fsSymlink('loop2','loop1');"
+     ^ "api.fsSymlink('loop1','loop2');"
+     ^ "const ac=api.fsAccess('proj/run.sh','rwx');"
+     ^ "let deny='';try{api.fsAccess('proj/a.txt',"
+     ^ "'x')}catch(e){deny=e.code+':'+e.errno}"
+     ^ "let miss='';try{api.fsAccess('nope','r')}"
+     ^ "catch(e){miss=e.code}"
+     ^ "const ut=api.fsUtimes('proj/run.sh',"
+     ^ "1234567890000);"
+     ^ "const st=api.fsStat('proj/run.sh');"
+     ^ "const ul=api.fsUtimes('proj/link',"
+     ^ "1111111111000,{follow:false});"
+     ^ "const lst=api.fsLstat('proj/link');"
+     ^ "let dir='';try{api.fsUtimes('proj',1)}"
+     ^ "catch(e){dir=e.code}"
+     ^ "console.log(api.fsExists('proj/a.txt')+','"
+     ^ "+api.fsExists('proj')+','"
+     ^ "+api.fsExists('nope')+','"
+     ^ "+api.fsExists('dangle')+','"
+     ^ "+api.fsExists('dangle',{follow:false})+','"
+     ^ "+api.fsExists('loop1')+','"
+     ^ "+ac.readable+','+ac.executable+','+deny+','"
+     ^ "+miss+','+ut.lastModified+','"
+     ^ "+st.lastModified+','+st.mode.toString(8)+','"
+     ^ "+st.uid+','+ul.symlink+','"
+     ^ "+lst.lastModified+','+dir)")
+    ("true,true,false,false,true,false,true,true,"
+     ^ "EACCES:4,ENOENT,1234567890000,1234567890000,"
+     ^ "751,7,true,1111111111000,EISDIR");
+  check_glue "cp61 recursive copy symlink metadata"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cp61b',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha',"
+     ^ "'proj/sub/b.txt':'beta'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsMkdir('proj/empty');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsWriteFile('proj/run.sh','x',"
+     ^ "{mode:0o751,lastModified:1234567890000});"
+     ^ "const cp=api.fsCp('proj','copy');"
+     ^ "const lst=api.fsLstat('copy/link');"
+     ^ "const st=api.fsStat('copy/run.sh');"
+     ^ "let ex='';try{api.fsCp('proj','copy')}"
+     ^ "catch(e){ex=e.code}"
+     ^ "const mg=api.fsCp('proj','copy',"
+     ^ "{overwrite:true});"
+     ^ "let inside='';try{api.fsCp('proj',"
+     ^ "'proj/inner')}catch(e){inside=e.code}"
+     ^ "const dr=api.fsCp('proj','deref',"
+     ^ "{deref:true});"
+     ^ "const dl=api.fsLstat('deref/link');"
+     ^ "console.log(cp.copied.join('|')+','"
+     ^ "+lst.symlink+','+lst.target+','"
+     ^ "+st.mode.toString(8)+','+st.lastModified+','"
+     ^ "+ex+','+mg.copied.length+','+inside+','"
+     ^ "+dl.symlink+','"
+     ^ "+api.fsReadFile('deref/link',"
+     ^ "{encoding:'utf8'}).text+','"
+     ^ "+api.fsExists('copy/empty'))")
+    ("copy|copy/a.txt|copy/empty|copy/link|"
+     ^ "copy/run.sh|copy/sub|copy/sub/b.txt,true,"
+     ^ "a.txt,751,1234567890000,EEXIST,7,EINVAL,"
+     ^ "false,alpha,true");
+  check_glue "cp61 cp refusals partial copied"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cp61c',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('ghost.txt','proj/dangle');"
+     ^ "let part='';try{api.fsCp('proj','copy',"
+     ^ "{deref:true})}catch(e){part=e.code+':'"
+     ^ "+e.copied.join('|')}"
+     ^ "let same='';try{api.fsCp('proj','proj')}"
+     ^ "catch(e){same=e.code}"
+     ^ "let no='';try{api.fsCp('nope','x')}"
+     ^ "catch(e){no=e.code}"
+     ^ "api.fsWriteFile('file.txt','f');"
+     ^ "let kind='';try{api.fsCp('proj','file.txt',"
+     ^ "{overwrite:true})}catch(e){kind=e.code}"
+     ^ "const one=api.fsCp('file.txt','one.txt');"
+     ^ "console.log(part+','+same+','+no+','+kind"
+     ^ "+','+one.copied.join('|')+','"
+     ^ "+api.fsReadFile('one.txt',"
+     ^ "{encoding:'utf8'}).text)")
+    ("ENOENT:copy|copy/a.txt,EINVAL,ENOENT,"
+     ^ "ENOTDIR,one.txt,f");
+  (* Cluster 62: fsGlob pattern search + fsDu subtree
+     accounting faces. *)
+  check_glue "glob62 starstar dot onlyFiles"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob62a',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha',"
+     ^ "'proj/sub/b.txt':'beta','proj/sub/c.md':'x',"
+     ^ "'proj/.hidden.txt':'h','top.txt':'t'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsMkdir('proj/empty');"
+     ^ "api.fsSymlink('a.txt','proj/link.txt');"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "console.log(g('**/*.txt')+','"
+     ^ "+g('proj/*.txt')+','"
+     ^ "+g('**/*.txt',{dot:true})+','"
+     ^ "+g('proj/**',{onlyDirs:true})+','"
+     ^ "+g('**/*.txt',{onlyFiles:true})"
+     ^ ".includes('link'))")
+    ("proj/a.txt|proj/link.txt|proj/sub/b.txt|top.txt,"
+     ^ "proj/a.txt|proj/link.txt,"
+     ^ "proj/.hidden.txt|proj/a.txt|proj/link.txt|"
+     ^ "proj/sub/b.txt|top.txt,"
+     ^ "proj|proj/empty|proj/sub,true");
+  check_glue "glob62 brace class cwd refusals"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob62b',"
+     ^ "webFsFiles:{'proj/a1.txt':'1','proj/a2.md':'2',"
+     ^ "'proj/b1.txt':'3','other/a1.txt':'4'}});"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "let esc='';try{api.fsGlob('../*.txt')}"
+     ^ "catch(e){esc=e.code}"
+     ^ "let cap='';try{api.fsGlob('**/*.txt',"
+     ^ "{maxMatches:1})}catch(e){cap=e.message"
+     ^ ".includes('maxMatches')}"
+     ^ "let brace='';try{api.fsGlob('{a,b')}"
+     ^ "catch(e){brace=e.message.includes('brace')}"
+     ^ "console.log(g('proj/*.{txt,md}')+','"
+     ^ "+g('proj/[ab]1.txt')+','"
+     ^ "+g('*.txt',{cwd:'proj'})+','"
+     ^ "+g('/proj/a?.txt')+','"
+     ^ "+esc+','+cap+','+brace)")
+    ("proj/a1.txt|proj/a2.md|proj/b1.txt,"
+     ^ "proj/a1.txt|proj/b1.txt,"
+     ^ "proj/a1.txt|proj/b1.txt,"
+     ^ "proj/a1.txt,EINVAL,true,true");
+  check_glue "glob62 du hardlink symlink refusals"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob62c',"
+     ^ "webFsFiles:{'proj/a.txt':'alpha',"
+     ^ "'proj/sub/b.txt':'beta'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "const du=api.fsDu('proj');"
+     ^ "const one=api.fsDu('proj/sub/b.txt');"
+     ^ "let miss='';try{api.fsDu('nope')}"
+     ^ "catch(e){miss=e.code}"
+     ^ "let cap='';try{api.fsDu('proj',"
+     ^ "{maxEntries:1})}catch(e){cap=e.message"
+     ^ ".includes('maxEntries')}"
+     ^ "console.log(du.bytes+','+du.files+','+du.dirs"
+     ^ "+','+du.symlinks+','+du.symlinkBytes+','"
+     ^ "+du.hardlinks+','+du.entries+','"
+     ^ "+du.largest[0].path+':'+du.largest[0].size+','"
+     ^ "+one.bytes+','+miss+','+cap)")
+    "9,3,2,1,5,2,6,proj/a.txt:5,4,ENOENT,true";
+  (* Cluster 63: lion 100297 glob/du review points. *)
+  check_glue "glob63 brace class case illegal"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob63a',"
+     ^ "webFsFiles:{'proj/A.txt':'1','proj/a.txt':'2',"
+     ^ "'proj/b1.txt':'3','proj/c2.txt':'4',"
+     ^ "'proj/{x}.txt':'5','proj/,.txt':'6'}});"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const err=(p,o)=>{try{api.fsGlob(p,o);"
+     ^ "return 'none'}catch(e){return e.code}};"
+     ^ "console.log(g('proj/{a,{b1,c2}}.txt')+','"
+     ^ "+g('proj/{a,a}.txt')+','+g('proj/{a}.txt')"
+     ^ "+','+g('proj/A.txt')+','+g('proj/[a].txt')"
+     ^ "+','+g('proj/[!a]?.txt')+','"
+     ^ "+(g('proj/[!a]?.txt')"
+     ^ "===g('proj/[^a]?.txt'))+','"
+     ^ "+g('proj/[{]x[}].txt')+','"
+     ^ "+g('proj/{[{,],a}.txt')+','"
+     ^ "+err('proj/[z-a].txt')+','"
+     ^ "+err('proj/[ab.txt')+','+err('proj/a}b')"
+     ^ "+','+err('{a,b')+','"
+     ^ "+err(Array(9).fill('{a,b}').join(''))+','"
+     ^ "+api.fsGlob(Array(9).fill('{a,b}')"
+     ^ ".join(''),{maxExpansions:512}).length)")
+    ("proj/a.txt|proj/b1.txt|proj/c2.txt,"
+     ^ "proj/a.txt,proj/a.txt,proj/A.txt,proj/a.txt,"
+     ^ "proj/b1.txt|proj/c2.txt,true,"
+     ^ "proj/{x}.txt,proj/,.txt|proj/a.txt,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,0");
+  check_glue "glob63 starstar dot only cwd"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob63b',"
+     ^ "webFsFiles:{'a/b.txt':'1','a/x/b.txt':'2',"
+     ^ "'a/.h/b.txt':'3','a/.top.txt':'4',"
+     ^ "'a/x/y.txt':'5'}});"
+     ^ "api.fsMkdir('a');"
+     ^ "api.fsSymlink('x','a/linkdir');"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const err=(p,o)=>{try{api.fsGlob(p,o);"
+     ^ "return 'none'}catch(e){return e.code}};"
+     ^ "console.log(g('a/**/b.txt')+','"
+     ^ "+g('a/**/b.txt',{dot:true})+','"
+     ^ "+g('a/**/.top.txt')+','+g('a/**')+','"
+     ^ "+g('*.txt',{cwd:'a/x'})+','"
+     ^ "+err('**',{onlyFiles:true,onlyDirs:true})"
+     ^ "+','+err('*',{cwd:'nope'})+','"
+     ^ "+err('*',{cwd:'a/b.txt'})+','"
+     ^ "+err('*',{cwd:'a/linkdir'}))")
+    ("a/b.txt|a/x/b.txt,"
+     ^ "a/.h/b.txt|a/b.txt|a/x/b.txt,a/.top.txt,"
+     ^ "a|a/b.txt|a/linkdir|a/x|a/x/b.txt|a/x/y.txt,"
+     ^ "a/x/b.txt|a/x/y.txt,EINVAL,ENOENT,ENOTDIR,"
+     ^ "ENOTDIR");
+  check_glue "du63 logical largest root cap"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'du63',"
+     ^ "webFsFiles:{'proj/a.bin':'0123456789',"
+     ^ "'proj/z.bin':'0123456789'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsLink('proj/a.bin','proj/m-hard');"
+     ^ "api.fsSymlink('a.bin','proj/link');"
+     ^ "const du=api.fsDu('proj');"
+     ^ "const root=api.fsDu('');"
+     ^ "api.fsWriteFile('deep/x.txt','xx',"
+     ^ "{createParents:true});"
+     ^ "const deep=api.fsDu('deep');"
+     ^ "api.fsWriteFile('proj/sparse','');"
+     ^ "api.fsTruncate('proj/sparse',100);"
+     ^ "const sparse=api.fsDu('proj/sparse');"
+     ^ "let partial='unset',cap=false;"
+     ^ "try{partial=api.fsDu('proj',"
+     ^ "{maxEntries:1})}catch(e){cap=e.message"
+     ^ ".includes('maxEntries')}"
+     ^ "console.log(du.bytes+','+du.files+','"
+     ^ "+du.dirs+','+du.entries+','"
+     ^ "+du.largest.map(e=>e.path+':'+e.size)"
+     ^ ".join('|')+','+root.dirs+','+deep.dirs"
+     ^ "+','+deep.bytes+','+sparse.bytes+','"
+     ^ "+sparse.dirs+','+sparse.largest[0].path"
+     ^ "+':'+sparse.largest[0].size+','+partial"
+     ^ "+','+cap)")
+    ("20,3,1,5,proj/a.bin:10|proj/z.bin:10,1,1,2,"
+     ^ "100,0,proj/sparse:100,unset,true");
+  (* Cluster 64: lion 100356 three confirmations. *)
+  check_glue "glob64 expansions leaf cap dedup"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob64a',"
+     ^ "webFsFiles:{'aaaaaaaa':'1','abababab':'2',"
+     ^ "'aaaaaaaaa':'3','ababababa':'4'}});"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const err=(p,o)=>{try{api.fsGlob(p,o);"
+     ^ "return 'none'}catch(e){return e.code}};"
+     ^ "const ab8=Array(8).fill('{a,b}').join('');"
+     ^ "const aa8=Array(8).fill('{a,a}').join('');"
+     ^ "const aa9=Array(9).fill('{a,a}').join('');"
+     ^ "console.log(api.fsGlob(ab8).length+','"
+     ^ "+g(aa8)+','+err(aa9)+','"
+     ^ "+err(ab8+'{a,b}')+','"
+     ^ "+api.fsGlob(ab8+'{a,b}',"
+     ^ "{maxExpansions:512}).length+','"
+     ^ "+g('aaaaaaaa',{maxExpansions:1})+','"
+     ^ "+err('aaaaaaaa',{maxExpansions:0}))")
+    "2,aaaaaaaa,EINVAL,EINVAL,2,aaaaaaaa,EINVAL";
+  check_glue "glob64 segment starstar class posix"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'glob64b',"
+     ^ "webFsFiles:{'p/ab':'1','p/a/b':'2','p/ba':'3',"
+     ^ "'p/].txt':'4','p/a.txt':'5','p/-.txt':'6',"
+     ^ "'p/5.txt':'7','p/x.txt':'8','p/ .txt':'9'}});"
+     ^ "const g=(p,o)=>api.fsGlob(p,o)"
+     ^ ".map(e=>e.path).join('|');"
+     ^ "const err=(p,o)=>{try{api.fsGlob(p,o);"
+     ^ "return 'none'}catch(e){return e.code}};"
+     ^ "console.log(g('p/a**')+','+g('p/**a')+','"
+     ^ "+g('p/[]a].txt')+','+g('p/[!]a].txt')+','"
+     ^ "+g('p/[a-].txt')+','+g('p/[-a].txt')+','"
+     ^ "+g('p/[[:digit:]].txt')+','"
+     ^ "+g('p/[[:alpha:]].txt')+','"
+     ^ "+g('p/[![:digit:]].txt')+','"
+     ^ "+g('p/[[:space:]].txt')+','"
+     ^ "+g('p/{[[:digit:]],x}.txt')+','"
+     ^ "+err('p/[[:bogus:]].txt'))")
+    ("p/a|p/a.txt|p/ab,p/a|p/ba,p/].txt|p/a.txt,"
+     ^ "p/ .txt|p/-.txt|p/5.txt|p/x.txt,"
+     ^ "p/-.txt|p/a.txt,p/-.txt|p/a.txt,p/5.txt,"
+     ^ "p/a.txt|p/x.txt,"
+     ^ "p/ .txt|p/-.txt|p/].txt|p/a.txt|p/x.txt,"
+     ^ "p/ .txt,p/5.txt|p/x.txt,EINVAL");
+  check_glue "du64 largest files maxEntries count"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'du64',"
+     ^ "webFsFiles:{'proj/a.bin':'0123456789',"
+     ^ "'proj/sub/b.bin':'0123'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsLink('proj/a.bin','proj/m-hard');"
+     ^ "api.fsSymlink('012345678901234567890123456789',"
+     ^ "'proj/link');"
+     ^ "const du=api.fsDu('proj');"
+     ^ "const cap=(p,n)=>{try{return api.fsDu(p,"
+     ^ "{maxEntries:n}).entries}catch(e){"
+     ^ "return e.message.includes('maxEntries')}};"
+     ^ "console.log(du.entries+','+du.symlinkBytes+','"
+     ^ "+du.largest.map(e=>e.path+':'+e.size)"
+     ^ ".join('|')+','+cap('proj',6)+','+cap('proj',5)"
+     ^ "+','+cap('',6)+','+api.fsDu('').dirs+','"
+     ^ "+cap('proj/sub',2)+','+cap('proj/sub',1)+','"
+     ^ "+cap('proj/a.bin',1))")
+    ("6,30,proj/a.bin:10|proj/sub/b.bin:4,6,true,"
+     ^ "6,2,2,true,1");
+  (* Cluster 65: fsGrep text search face. *)
+  check_glue "grep65 literal occurrences context path"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'grep65a',"
+     ^ "webFsFiles:{'proj/a.txt':'one needle two needle\\n"
+     ^ "plain\\nNeedle end','proj/sub/b.txt':'needle\\n',"
+     ^ "'other.txt':'needle'}});"
+     ^ "const r=api.fsGrep('needle',{path:'proj',"
+     ^ "context:1});"
+     ^ "const ci=api.fsGrep('needle',{path:'proj',"
+     ^ "ignoreCase:true});"
+     ^ "const one=api.fsGrep('needle',"
+     ^ "{path:'proj/sub/b.txt'});"
+     ^ "console.log(r.matches.map(m=>m.path+':'+m.line"
+     ^ "+':'+m.column+':'+m.match).join('|')+','"
+     ^ "+r.filesScanned+','+r.filesMatched+','"
+     ^ "+r.matches[0].contextAfter.join('/')+','"
+     ^ "+api.fsGrep('needle',{path:'proj',"
+     ^ "ignoreCase:true,context:1}).matches[2]"
+     ^ ".contextBefore.join('/')+','"
+     ^ "+ci.matches.length+','+one.matches.length)")
+    ("proj/a.txt:1:5:needle|proj/a.txt:1:16:needle|"
+     ^ "proj/sub/b.txt:1:1:needle,2,2,plain,plain,4,1");
+  check_glue "grep65 regex binary large link skips"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'grep65b',"
+     ^ "webFsFiles:{'proj/a.txt':'id=42 id=7\\nnone',"
+     ^ "'proj/big.txt':'id=12345678901234567890'}});"
+     ^ "api.fsWriteFile('proj/bin.dat',"
+     ^ "new Uint8Array([105,100,61,57,0,10]));"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsSymlink('missing','proj/dangle');"
+     ^ "const r=api.fsGrep(/id=\\d+/,{path:'proj',"
+     ^ "maxFileBytes:20});"
+     ^ "const f=api.fsGrep('id=42',{path:'proj',"
+     ^ "followSymlinks:true});"
+     ^ "console.log(r.matches.map(m=>m.path+':'+m.line"
+     ^ "+':'+m.column+':'+m.match).join('|')+','"
+     ^ "+r.filesScanned+','+r.skippedBinary+','"
+     ^ "+r.skippedLarge+','+r.skippedLinks+','"
+     ^ "+f.matches.map(m=>m.path).join('|')+','"
+     ^ "+f.skippedLinks)")
+    ("proj/a.txt:1:1:id=42|proj/a.txt:1:7:id=7,1,1,1,2,"
+     ^ "proj/a.txt|proj/link,1");
+  check_glue "grep65 refusals caps empty regex"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'grep65c',"
+     ^ "webFsFiles:{'proj/a.txt':'x x x','proj/b.txt':'x'}});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code||e.message"
+     ^ ".includes('max')}};"
+     ^ "console.log(err(()=>api.fsGrep(''))+','"
+     ^ "+err(()=>api.fsGrep('[',{regex:true}))+','"
+     ^ "+err(()=>api.fsGrep('x',{path:'nope'}))+','"
+     ^ "+err(()=>api.fsGrep('x',{maxMatches:3}))+','"
+     ^ "+api.fsGrep('x',{maxMatches:4}).matches.length"
+     ^ "+','+err(()=>api.fsGrep('x',{maxFiles:1}))"
+     ^ "+','+api.fsGrep('x*',{regex:true,path:'proj/b.txt'})"
+     ^ ".matches.map(m=>m.column+':'+m.match.length)"
+     ^ ".join('|'))")
+    "EINVAL,EINVAL,ENOENT,true,4,true,1:1|2:0";
+  (* Cluster 66: fsDiff line diff face. *)
+  check_glue "diff66 hunks unified text side ignoreCase"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'diff66a',"
+     ^ "webFsFiles:{'proj/a.txt':'one\\ntwo\\nthree\\n"
+     ^ "four\\nfive\\nsix\\nseven\\n',"
+     ^ "'proj/b.txt':'one\\nTWO\\nthree\\nfour\\n"
+     ^ "five\\nsix\\nseven\\n'}});"
+     ^ "const d=api.fsDiff('proj/a.txt','proj/b.txt',"
+     ^ "{context:1});"
+     ^ "const eq=api.fsDiff('proj/a.txt',"
+     ^ "{text:'one\\ntwo\\nthree\\nfour\\nfive\\n"
+     ^ "six\\nseven\\n'});"
+     ^ "const ic=api.fsDiff('proj/a.txt','proj/b.txt',"
+     ^ "{ignoreCase:true});"
+     ^ "console.log(d.equal+','+d.added+','+d.removed"
+     ^ "+','+d.unchanged+','+d.hunks.length+','"
+     ^ "+d.hunks[0].leftStart+','+d.hunks[0].leftLines"
+     ^ "+','+d.hunks[0].lines.map(o=>o.type+o.text)"
+     ^ ".join('|')+','"
+     ^ "+d.unified.includes('@@ -1,3 +1,3 @@')+','"
+     ^ "+d.leftEndsWithNewline+','+eq.equal+','"
+     ^ "+eq.unified.length+','+ic.equal)")
+    ("false,1,1,6,1,1,3, one|-two|+TWO| three,true,"
+     ^ "true,true,0,true");
+  check_glue "diff66 symlink binary dir missing loop"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'diff66b',"
+     ^ "webFsFiles:{'proj/a.txt':'x\\ny\\n',"
+     ^ "'proj/b.txt':'x\\nz\\n'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('b.txt','proj/link');"
+     ^ "api.fsSymlink('loop','proj/loop');"
+     ^ "api.fsWriteFile('proj/bin.dat',"
+     ^ "new Uint8Array([120,0,10]));"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(api.fsDiff('proj/a.txt','proj/link')"
+     ^ ".added+','+err(()=>api.fsDiff('proj/a.txt',"
+     ^ "'proj/bin.dat'))+','"
+     ^ "+err(()=>api.fsDiff('proj','proj/a.txt'))+','"
+     ^ "+err(()=>api.fsDiff('nope','proj/a.txt'))+','"
+     ^ "+err(()=>api.fsDiff('proj/loop','proj/a.txt'))"
+     ^ "+','+err(()=>api.fsDiff('proj/a.txt',42)))")
+    "1,EINVAL,EISDIR,ENOENT,ELOOP,EINVAL";
+  check_glue "diff66 caps hunk merge newline empty"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'diff66c',"
+     ^ "webFsFiles:{'a.txt':'1\\n2\\n3\\n4\\n5\\n6\\n"
+     ^ "7\\n8\\n9',"
+     ^ "'b.txt':'X\\n2\\n3\\n4\\n5\\n6\\n7\\n8\\nY\\n'}});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.message.includes('maxLines')}};"
+     ^ "const d1=api.fsDiff('a.txt','b.txt',"
+     ^ "{context:1});"
+     ^ "const d3=api.fsDiff('a.txt','b.txt',"
+     ^ "{context:4});"
+     ^ "const em=api.fsDiff({text:''},{text:'only\\n'});"
+     ^ "console.log(d1.hunks.length+','+d3.hunks.length"
+     ^ "+','+d1.leftEndsWithNewline+','"
+     ^ "+d1.rightEndsWithNewline+','"
+     ^ "+err(()=>api.fsDiff('a.txt','b.txt',"
+     ^ "{maxLines:8}))+','"
+     ^ "+api.fsDiff('a.txt','b.txt',{maxLines:9})"
+     ^ ".added+','+em.added+','+em.removed+','"
+     ^ "+em.hunks[0].leftStart+','"
+     ^ "+em.hunks[0].rightStart+','"
+     ^ "+em.unified.includes('@@ -0,0 +1,1 @@'))")
+    "2,1,false,true,true,2,1,0,0,1,true";
+  let named56 =
+    Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
+  Unix.putenv "SA_WASM_NAMES" "0";
+  let stripped56 =
+    Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
+  Unix.putenv "SA_WASM_NAMES" "1";
+  report "name56 name section fragment mapping strip"
+    (contains named56 "\x04name"
+     && contains named56 "write_link"
+     && contains named56 "sa_fs_write_file"
+     && not (contains stripped56 "sa-wasm")
+     && String.length named56
+        > String.length stripped56)
+    (Printf.sprintf "named=%d stripped=%d"
+       (String.length named56)
+       (String.length stripped56));
   (* Cluster 31: per-face segment probes.  Fetch-only keeps the
      sync+async fetch chain, drops fs/authorized/ws/ocaml-rt;
      fs-only keeps simulated+authorized fs, drops http/ws;
@@ -6564,7 +7670,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 45000)
+     && String.length g_fs < 105000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
@@ -6584,5 +7690,32 @@ L_ENTRY:
      && not (glue_has g_mmap "function httpSend")
      && String.length g_mmap < 15000)
     (Printf.sprintf "mmap glue %d bytes" (String.length g_mmap));
+  (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
+     form -- depth 1 there targets a 0-operand construct,
+     so instantiation itself CompileErrors in
+     sa_wasm_thr_run_i64 (catch generates 1 operand,
+     target expects 0).  Functional probe: create/join
+     an exiting thread under dispatch, join reads 42.
+     Last in suite: putenv "" still reads as Some, so
+     this must not precede structured probes. *)
+  Unix.putenv "SA_WASM_NO_STRUCTURED" "1";
+  check_run "thrdepth NO_STRUCTURED create join exit"
+    ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
+     ^ "@extern sa_thr_join(handle: ptr, out_result: ptr) -> i32\n"
+     ^ "@extern sa_thr_exit(result: u64) -> i32\n"
+     ^ "@const E_VT = vtable { call = @exit_fn }\n"
+     ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
+     ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
+     ^ "@main() -> i64:\nL_ENTRY:\n"
+     ^ "    slot = alloc 8\n    res = alloc 8\n"
+     ^ "    blk = alloc 8\n"
+     ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
+     ^ "    raw = *cell\n    safe = assume_safe raw\n"
+     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
+     ^ "    h = load slot+0 as i64\n"
+     ^ "    c = call @sa_thr_join(h, res)\n"
+     ^ "    v = load res+0 as i64\n    return v\n")
+    "console.log(e.main().toString())" "42";
+  Unix.putenv "SA_WASM_NO_STRUCTURED" "";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

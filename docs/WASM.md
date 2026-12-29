@@ -59,7 +59,7 @@ Node 探针即此形）。同步 Storage 与同步 extern 面天然对齐，无�
   `remove_file/rename/make_dir/create_dir/mkdir_p/remove_dir/remove_dir_all/
   remove_path/copy_file`、`sa_fs_metadata/metadata_json/len/is_file/
   is_directory/free`。错误码同 interp fs_err_code（ENOENT 3、EACCES 4、
-  EINVAL 1、EBADF 2、其余 6）。watch 已填（cluster 54/55）；chown/link 面未填，缺面响亮；symlink 模拟层已填（cluster 55），授权面响亮拒。
+  EINVAL 1、EBADF 2、其余 6）。watch 已填（cluster 54/55/56）；chown/hardlink 模拟层已填（cluster 56），授权面 overlay-only/响亮拒；symlink 模拟层已填（cluster 55），授权面响亮拒。
 - 键前缀隔离：`sa-fs:<fsRoot>|<规范化路径>`（`{fsPrefix}` 可覆写），
   值 `f:`+base64 文件 / `d:` 目录标记；`..` 越根拒绝（4），`/dev/null` 空文件。
   同源同 fsRoot 跨实例/跨会话持久；不同 fsRoot 互不可见。
@@ -905,6 +905,268 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   BROWSER_OK main=42 link=a.txt linkBytes=alpha
   zipLink=a.txt cev=create:c.txt pend=1 coal=2
   aBack=echo hi lsProjKeys=0。
+- **lion 三点 + chown/hardlink（cluster 56）**：lion
+  99608 三点亲核修：①watch 折叠按根敏感性——
+  `caseSensitive:"auto"`（缺省）模拟 localStorage 与
+  OPFS 名大小写敏感走 NFC 精确匹配、仅大小写不同的
+  文件不互投，用户授权目录底层敏感性不可知走折叠；
+  `{caseSensitive:true|false}` 可钉死。②coalesce
+  合并表全述（create+delete 抵消、delete+create=
+  modify、create+modify/chmod/rename=create、
+  modify/chmod+delete=delete、modify+chmod 与
+  chmod+modify=modify、delete+modify/chmod 保持
+  delete、rename+delete=delete 留 oldPath、
+  delete+rename=rename、rename+modify/chmod 保持
+  rename、modify/chmod+rename=rename）；定时器自
+  首个 pending 事件起不重置，`{maxDelayMs}` 封顶
+  交付延迟 `min(coalesceMs,maxDelayMs)`，连续写入
+  不饿死。③成环 follow 是 ELOOP（errno 40，原始
+  POSIX 值混入压缩表，出处见 cluster 57 条；
+  程序面 sa_fs_read/open 返 40，fsStat/
+  fsExportFile/fsRealpath 抛 `code:"ELOOP"`），悬空
+  仍 ENOENT（3）；绝对 symlink 目标缺省拒、
+  `{absoluteTarget:"root-relative"}` 显式改写为
+  限根相对目标；授权/OPFS 全根 load 覆盖模拟
+  symlink 是**丢失**（碰撞路径预载清 localStorage
+  条目、其余被 overlay 遮蔽且不可 flush 成 link），
+  load 结果回 `shadowedSimulatedLinks:[{path,target}]`
+  明示。自选净项：`api.fsRealpath`（限根规范路径）、
+  `api.fsRemove(path,{recursive?,missingOk?})`、
+  chown/hardlink 填实——`api.fsChown(path,uid,gid,
+  {follow?})`（-1/null 保留该侧；模拟层 f3/d3/l3
+  值形存 uid/gid、import 保 owner 回 `owners`、
+  fsStat/fsExportFile/watch 事件带 uid/gid；授权面
+  overlay-only `flushApplies:false` 不冒充真文件）；
+  `api.fsLink(existing,path)` 模拟层硬链接共享
+  inode（`h2:<id>`→`\0inode|<id>` 本体，任一 link
+  写全见、nlink 计数、删末 link 清 inode、rename
+  保 link；目录/symlink/授权根响亮拒；ZIP 导出
+  硬链接按普通文件复制字节、不保 link 身份，
+  披露）；程序面 `sa_fs_hard_link`/`sa_fs_symlink`
+  按 komodo 99648 签名落 host（Node 真 fs 同形）。
+  标准 name section 缺省 emit（module + function
+  names，imports 在前、defined 按 index，V8 栈
+  `wasm-function[N]` 可映射回 SA 函数名，komodo
+  99728 trace 需）；`SA_WASM_NAMES=0` 剥离省体积。
+- **errno 出处 + coalesce 两格（cluster 57）**：lion
+  99765 两确认。①fs errno 编号是 interp 压缩状态表
+  （`lib/interp.ml` `fs_err_code`：EINVAL 1、EBADF 2、
+  ENOENT 3、EACCES/EPERM 4、ENOMEM 5、EEXIST 及其余
+  6），**不是 POSIX**（ENOENT 2）**也不是 WASI**
+  （ENOENT 44），消费方勿用 POSIX/WASI 表解码。
+  ELOOP 40 是唯一混入的原始 POSIX 值（interp
+  `errno_of_unix_error` 表；interp 压缩面会把成环折
+  成 6，wasm 程序面/抛错面保 40 以区别悬空 ENOENT
+  3，此为与 interp 压缩面的明示分歧）。原始 errno
+  逃生口：程序内 `sa_last_errno()`（ENOENT 原始 2，
+  成功不清除）。JS 面 `api.fsErrno`（冻结表）+
+  `api.fsErrnoName(code)`（规范名，未知回 null；
+  4→EACCES、6→EIO 为规范名，EPERM/EEXIST 同值别名
+  在表内）；`fsExportFile` 缺失/目录抛错补
+  `code/errno` 形（ENOENT:3 / EISDIR:6），与
+  fsRealpath/fsRemove/eloop 一致。②coalesce 两格
+  wt57 显式覆盖：delete+create 同路径合并 modify、
+  create+delete 抵消无事件（pending 归零），
+  `coalesced` 两格各计 1。
+- **ZIP owner/hardlink + float/fd/thr_exit（cluster 58）**：
+  ZIP 导出盖 owner extra `0x7875`（Info-ZIP Unix
+  UID/GID v1，含目录；单侧 owner 以 sa extra
+  `0x7361` 的 `o:u|o:g` 掩码保真）与硬链接身份
+  （首 link 为正本，后续条目 sa extra `h:<条目名>`；
+  条目字节仍完整，外部 unzip 得普通文件，身份仅
+  sa 往返保真）；导入校验硬链接目标为同包同字节
+  文件条目（悬空/异字节整包拒零导入），模拟层
+  relink 共享 inode（`hardlinks` 回报），授权/OPFS
+  根不能建硬链接则保留副本并回 `hardlinkCopies`
+  不隐藏；`{preserveOwner:false}` 关 owner 应用。
+  根路径导出名与 inode 本体条目两真洞同簇修。
+  float 四形（komodo）：bitcast imm→f32 低 32 位、
+  Imm@F64（cluster 58 当时误作数值 7.0，float 修复
+  刀订正为位模式，见下）、窄 store 浮点/整数位模式
+  互转（f32/f64 store 收整数位模式、窄整数 store
+  收浮点低位）。fd 面（BEAR 裁定②）：fd_open/
+  fd_read/fd_close 按 capability import（cap_fs，
+  未授权 LinkError 响亮失败），授权后 host 等价
+  （/dev/null 读 0），与 interp 桩 3 的 DIFF 不排除、
+  差分如实计。差分口径（BEAR）：interp-timeout
+  单列 verdict 不进 match_count，seeded-302 为
+  弱对照子计数（`seeded-302-weak`/
+  `weak_match_count`），口径读数 1926 match
+  （含 2 弱）+2 interp-timeout+2 DIFF+6 build-fail。
+  sa_thr_exit 边界：内部 tag（i64 result，仅线程
+  运行时入模块时 emit，普通模块无 exn 要求）+
+  create/spawn（sa_thr_create/pthread_spawn(_detached)/
+  sa_task_spawn(_supervised)）经 run helper
+  try_table 只接内部 tag；正常 finish、深栈 exit、
+  嵌套 create、join result 皆探针覆盖，panic
+  穿透（默认 trap / try_table 形 sa_exn_tag 不被接）。
+  catch label depth 不计 try_table 自身，紧邻外层
+  $catch 为 depth 0（曾误发 1 跳过 $catch 落再外层
+  构造，thr58 因外层同为 i64 结果假绿；NO_STRUCTURED
+  dispatch 形下 depth 1 落 0-operand 构造、实例化即
+  CompileError，科莫多 stage1 实测；muse 102583
+  一字订正 1→0，字节探针 + NO_STRUCTURED 功能探针
+  thrdepth 入 test_wasm）。
+- **JS 目录面（cluster 59）**：`api.fsReaddir(path,
+  {recursive?,maxEntries?})`（直子缺省、隐式父目录
+  合成标 `implicit`、条目带 stat 元数据、超
+  maxEntries 缺省 10000 响亮拒不截断）、
+  `api.fsMkdir(path,{recursive?,mode?,uid?,gid?})`
+  （已存在目录 ok、文件挡路 EEXIST 形、缺父
+  ENOENT 形）、`api.fsCopyFile(src,dst,{overwrite?})`
+  （字节+mode/mtime/owner 保真，symlink 跟随目标，
+  硬链接复制为新文件不共享身份）、
+  `api.fsRename(src,dst,{overwrite?})`（整子树移动，
+  symlink 作 link 移、硬链接保 inode、watch 每条目
+  一 rename 事件；目标在源子树内 EINVAL 形拒）。
+  授权/OPFS 路径走 overlay（flush dirty/tombstone
+  语义不变）；symlink 移入授权根响亮拒（模拟层
+  限定），硬链接移入授权根落副本不保身份。
+- **JS 文件读写面（cluster 60）**：`api.fsReadFile(path,
+  {encoding?:"utf8"})`（bytes 副本+元数据，symlink 跟随，
+  成环 ELOOP:40、悬空 ENOENT:3、目录 EISDIR 形）、
+  `api.fsWriteFile(path,data,{mode?,uid?,gid?,
+  lastModified?,createParents?})` 与
+  `api.fsAppendFile(...)`（data string/Uint8Array/
+  ArrayBuffer/typed array，缺父 ENOENT 形或
+  createParents 建链，symlink 写穿透、硬链接共享
+  inode，未给 mode/owner 保留原值）、
+  `api.fsTruncate(path,length=0)`（缩短/零扩展，
+  元数据保留）。授权/OPFS 路径走 overlay，flush
+  语义不变。
+- **JS 存在/访问/时间/递归复制面（cluster 61）**：
+  `api.fsExists(path,{follow?})`（悬空/成环跟随形
+  false、`follow:false` 看 link 本身、隐式目录
+  true）、`api.fsAccess(path,mode)`（mode 为
+  `rwx` 子集串或 4/2/1 掩码；web 层无进程 uid，
+  任一类权限位授予即算有，mode null 视为无限制；
+  缺失 ENOENT:3、成环 ELOOP:40、拒绝 EACCES:4）、
+  `api.fsUtimes(path,lastModified,{follow?})`
+  （只盖 mtime 不动字节/mode/owner，`follow:false`
+  盖 link 本身；目录无存储 mtime 响亮 EISDIR 形拒；
+  授权面盖 overlay，flush 后真文件 mtime 为回写
+  时刻）、`api.fsCp(src,dst,{overwrite?,deref?})`
+  （整子树递归复制含隐式/空目录，symlink 缺省作
+  link 复制、`deref:true` 跟随，硬链接落新文件，
+  目标在源子树内 EINVAL 形拒，已存在需
+  overwrite 且目录合并、文件/目录种类冲突响亮拒；
+  中途失败抛错带 `e.copied` 明示已落地部分）。
+  授权/OPFS 路径走 overlay，flush 语义不变。
+- **JS 模式查找/子树计量面（cluster 62）**：
+  `api.fsGlob(pattern,{cwd?,dot?,onlyFiles?,
+  onlyDirs?,maxMatches?})`（段内 `*`/`?`/`[...]`
+  字符类、整段 `**` 跨零或多段、`{a,b}` 交替；
+  dot 名只被 dot 开头段或 `{dot:true}` 匹配；
+  `..` 段 EINVAL 形拒、首 `/` 为根相对；隐式
+  目录是候选、symlink 作 link 匹配不跟随；
+  超 maxMatches 缺省 10000 响亮拒不截断）、
+  `api.fsDu(path="",{maxEntries?})`（子树字节
+  计量：硬链接 inode 只计一次，symlink 存储
+  字节单列 `symlinkBytes` 不跟随，隐式目录计
+  dirs，回 files/dirs/symlinks/hardlinks/
+  entries 与 largest 前五；文件路径计自身，
+  缺失 ENOENT:3）。授权/OPFS 路径走 overlay，
+  flush 语义不变。glue 上限 e2e<100000（97512）、
+  fs-only<90000（87335）。
+- **lion 审点补明（cluster 63，lion 100297）**：
+  `api.fsGlob` 花括号可嵌套、空交替允许、`{a}`
+  即 a，展开叶数上限 `maxExpansions` 缺省 256
+  防组合爆炸（超限 EINVAL:1）；`[...]` 内
+  花括号/逗号为字面，取反 `[!...]` 与 `[^...]`
+  均可，未闭合花括号/字符类、反向区间等非法
+  pattern 一律 EINVAL:1；匹配大小写敏感、反斜杠
+  为字面无转义形；`a/**/b` 含零段 `a/b`，尾随
+  `a/**` 含 a 本身，`**` 不跨 dot 段（除非
+  dot:true）但其后显式 dot 段可匹配；结果按
+  path 码元序排序、`{a,a}` 去重；onlyFiles 与
+  onlyDirs 同真 EINVAL:1；cwd 须为已存在真/隐式
+  目录，缺失 ENOENT:3、文件/symlink ENOTDIR:6
+  不跟随。`api.fsDu` 字节为逻辑长度（模拟层存
+  真字节，零扩展文件按全长计，无稀疏/分配
+  计量）；largest 按 size 降序、path 升序破平，
+  硬链接 inode 只以字典序首路径入榜一次，
+  symlink/目录不入榜；超 maxEntries 响亮拒无
+  部分结果；命名根为目录（真/隐式）时计入
+  dirs，虚拟根 `""` 本身不计。
+- **lion 三点确认闭合（cluster 64，lion
+  100356）**：① `maxExpansions` 按展开叶计数、
+  去重在计数之后——恰等于上限放行、上限+1
+  EINVAL:1，`{a,a}` 重复即使去重后只剩一个
+  pattern 也先撞上限（`maxExpansions:0` 连无
+  花括号 pattern 也拒）。② `**` 只作整段时
+  跨段；段内 `a**`/`**a` 只是两个段内 `*`，
+  不跨 `/`。字符类边缘：首位 `]` 为字面成员
+  （`[]a]`/`[!]a]`，此前首位 `]` 实际不匹配，
+  本节修）、首/尾 `-` 为字面、POSIX 类
+  `[:alpha:]`/`[:digit:]`/`[:alnum:]`/
+  `[:upper:]`/`[:lower:]`/`[:xdigit:]`/
+  `[:space:]`/`[:blank:]`/`[:cntrl:]`/
+  `[:print:]`/`[:graph:]`/`[:punct:]`
+  （ASCII 集）已支持，未知 POSIX 名 EINVAL:1。
+  ③ `api.fsDu` largest 只含普通文件（硬链接
+  inode 一条），symlink 本体字节不入榜、只计
+  `symlinkBytes`；`maxEntries` 计子树内全部
+  入账条目（文件/symlink/真+隐式目录/命名根
+  本身），虚拟根 `""` 不计，无过滤选项故子树
+  内无排除项、子树外条目不计。
+- **JS 文本搜索面（cluster 65）**：
+  `api.fsGrep(pattern,{path?,regex?,ignoreCase?,
+  context?,followSymlinks?,maxMatches?,maxFiles?,
+  maxFileBytes?})`（项目内查找：pattern 缺省字面
+  字符串，`{regex:true}` 或传 RegExp 按正则；逐行
+  匹配（`\n` 分行、尾 `\r` 剥），每处命中一条
+  `{path,line,column,text,match}`，line/column
+  均为 1 起（column 为码元序），按 path/line/
+  column 排序；`context:n` 附 contextBefore/
+  contextAfter 行数组。path 可指文件（搜自身）、
+  目录子树或 `""` 全根，缺失 ENOENT:3。symlink
+  缺省不跟随计 skippedLinks，`followSymlinks`
+  跟随、悬空/成环仍只计数；硬链接各路径分别搜。
+  含 NUL 字节计 skippedBinary 不搜，超
+  maxFileBytes（缺省 1MiB）计 skippedLarge；回
+  filesScanned/filesMatched 与三类 skipped 计数。
+  超 maxMatches（缺省 1000）/maxFiles（缺省
+  10000 候选文件）响亮拒无部分结果不截断；
+  空 pattern/非法正则 EINVAL:1。授权/OPFS
+  路径走 overlay，flush 语义不变。
+- **JS 文本差异面（cluster 66）**：
+  `api.fsDiff(left,right,{context?,ignoreCase?,
+  ignoreWhitespace?,maxLines?,leftLabel?,
+  rightLabel?})`（网页编辑/审阅闭环：每侧为路径
+  字符串（模拟+overlay 层、symlink 跟随）或
+  `{text}` 字面缓冲（未保存编辑区对已存文件）；
+  `\n` 分行、尾 `\r` 剥、尾随换行不造幻影行且
+  以 leftEndsWithNewline/rightEndsWithNewline
+  明示。LCS 动态规划，maxLines 缺省每侧 5000
+  + 单元格上限，超限响亮拒不挂页面。回
+  `{equal,left,right,leftLines,rightLines,added,
+  removed,unchanged,hunks,unified}`：hunk 为
+  `{leftStart,leftLines,rightStart,rightLines,
+  lines:[{type,text,leftLine,rightLine}]}`，
+  type `" "/"-"/"+"`、行号 1 起缺侧 null，
+  context 缺省 3、相距 ≤2*context 的变更合并
+  一 hunk；unified 为同 hunk 的 unified-diff
+  文本（`---`/`+++`/`@@` 头），equal 时空串。
+  缺失 ENOENT:3、目录 EISDIR:6、symlink 成环
+  ELOOP:40、含 NUL 二进制 EINVAL:1，不猜 diff。
+  授权/OPFS 路径走 overlay，flush 语义不变。
+- **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
+  寄存器跨槽宽读一律位模式 reinterpret（interp
+  统一表示：VFloat 按整数读为 bits、VInt 按浮点读
+  为 float_of_bits），读当前（末次定义）槽不读被
+  影子的旧同宽槽：f64 槽→i64 `i64.reinterpret_f64`、
+  f64 槽→i32 低 32 位、i64 槽→f64
+  `f64.reinterpret_i64`、i32 槽→f64（f32 prim 走
+  f32 位模式 promote，其余按 prim 符号/零扩展后
+  reinterpret）。整数 op（含 neg/not/trunc/zext/
+  sext、整数比较、br 条件判零）作用于 f64 槽操作
+  数时走 bits（`d = fadd x, x; r = add d, 1` 不再
+  width mix，ocaml_round 形）；fptosi/fptrunc 的
+  整数槽操作数先 reinterpret 为浮点、sitofp/uitofp
+  的 f64 槽操作数先 reinterpret 为整数。Imm@F64
+  为位模式（store/return 7 as f64 = bits 7 的
+  denormal，非 7.0），NaN payload 与 -0.0 位级直通；
+  cluster 58 的数值口径与 test 期望已订正。
 - **54571 行形读数**（合成链式 5456 函数，komodo 全 hello
   源码/计数不在手，披露）：修复前 build-wasm >240s 未完
   （dedup 全局 refine O(函数²) + 无上限单用内联造巨函数 +
@@ -1041,7 +1303,7 @@ fallible 多值 `(status, value)`；`?` 在 fallible 帧传播 status；
 | cap_host | 965–968 npm handle | `ee_*`/`os_user_info`/`ui_username`/`hash_*`/`buf_length`/`sa_js_*` | 默认 host JS 句柄表（cluster 14） |
 
 真 host 残余（默认 host 不做、须调用方供给）：真 OS 信号投递、真动态加载、
-真 sqlite、http server 真 socket accept、sa_fs chown/link 面（watch cluster 54/55、symlink 模拟层 cluster 55 已落地）。
+真 sqlite、http server 真 socket accept、sa_fs chown/link 授权面（watch cluster 54/55/56、symlink/chown/hardlink 模拟层 cluster 55/56 已落地）。
 websocket/SSE 在 1936 语料中无 demo（计数为 0），cluster 25 已给异步句柄表形。
 
 ## 性能读数（cluster 15，Node v24.22.1，stage 0 vs 4）

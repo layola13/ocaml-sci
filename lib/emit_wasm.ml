@@ -858,6 +858,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                 int * wty list * wty list * bool *
                 Sa_types.prim_type option)
     (table_size : int) (try_table_form : bool)
+    (thr_tag : int option)
     (sg : func_sig) : Buffer.t * (string * string * wty * int) list * int =
   let body = Buffer.create 256 in
   (* Cluster 7: locals keyed by (name, width) -- one SA
@@ -932,34 +933,72 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | None, None, None ->
              err ("undefined register " ^ nm ^ " in " ^ sg.fname))
   in
+  (* Width conversion on the stack: float/integer crossings
+     are bit reinterprets (interp uniform representation). *)
+  let convert_width nm cur w =
+    match cur, w with
+    | I64, I32 | F64, I32 ->
+        if cur = F64 then Buffer.add_char body '\xbd';
+        Buffer.add_char body '\xa7'
+    | I32, I64 ->
+        (* widen by prim signedness (interp value semantics;
+           unsigned/ptr zero-extend, signed i8/i16/i32
+           sign-extend, cluster 11) *)
+        Buffer.add_char body
+          (match prim_of_reg nm with
+           | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 -> '\xac'
+           | _ -> '\xad')
+    | F64, I64 -> Buffer.add_char body '\xbd'
+    | I64, F64 -> Buffer.add_char body '\xbf'
+    | I32, F64 ->
+        if prim_of_reg nm = Sa_types.F32 then begin
+          Buffer.add_char body '\xbe';
+          Buffer.add_char body '\xbb'
+        end else begin
+          Buffer.add_char body
+            (match prim_of_reg nm with
+             | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 -> '\xac'
+             | _ -> '\xad');
+          Buffer.add_char body '\xbf'
+        end
+    | _ -> ()
+  in
   let emit_value w = function
     | Reg nm ->
-        (match find_slot nm w with
-         | Some (i, _) ->
+        (* Read the register's current (last-defined) slot and
+           convert to the requested width.  Float/integer
+           crossings are bit reinterprets, never numeric
+           conversions: interp's uniform representation reads
+           a VFloat at integer width as its bits (to_int64)
+           and a VInt at float width as float_of_bits
+           (to_float).  Reading a stale same-width slot
+           instead would resurrect a shadowed definition. *)
+        (match find_slot nm I64, find_slot nm I32,
+               find_slot nm F64 with
+         | None, None, None ->
+             let i = declare nm w in
              Buffer.add_char body '\x20'; uleb body i
-         | None ->
-             (match w, find_slot nm I32, find_slot nm I64 with
-              | I64, Some (i, _), _ ->
-                  (* i32 -> i64 widen by prim signedness (interp
-                     value semantics; unsigned/ptr zero-extend,
-                     signed i8/i16/i32 sign-extend, cluster 11) *)
-                  Buffer.add_char body '\x20'; uleb body i;
-                  Buffer.add_char body
-                    (match prim_of_reg nm with
-                     | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 ->
-                         '\xac'
-                     | _ -> '\xad')
-              | I32, _, Some (i, _) ->
-                  Buffer.add_char body '\x20'; uleb body i;
-                  Buffer.add_char body '\xa7'
-              | _ ->
-                  if find_slot nm F64 <> None || w = F64 then
-                    err ("register " ^ nm
-                         ^ " float/integer width mix in " ^ sg.fname);
-                  let i = declare nm w in
-                  Buffer.add_char body '\x20'; uleb body i))
+         | _ ->
+             let cur = type_of_reg nm in
+             let (i, _) = Option.get (find_slot nm cur) in
+             Buffer.add_char body '\x20'; uleb body i;
+             convert_width nm cur w)
     | Imm v | Imm_u v ->
-        if w = I32 then begin
+        if w = F64 then begin
+          (* Imm@F64: the immediate is the f64 bit pattern
+             (interp to_float = float_of_bits on a VInt),
+             not the numeric value; NaN payloads and -0.0
+             pass through bit-exact. *)
+          Buffer.add_char body '\x44';
+          let bits = v in
+          for i = 0 to 7 do
+            Buffer.add_char body
+              (Char.chr (Int64.to_int
+                           (Int64.logand
+                              (Int64.shift_right_logical
+                                 bits (8 * i)) 0xffL)))
+          done
+        end else if w = I32 then begin
           Buffer.add_char body '\x41';
           sleb64 body (Int64.of_int32 (Int64.to_int32 v))
         end else begin
@@ -971,12 +1010,11 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
              if w = I32 then begin
                Buffer.add_char body '\x41'; sleb64 body (Int64.of_int addr)
              end else begin
-               Buffer.add_char body '\x42'; sleb64 body (Int64.of_int addr)
+               Buffer.add_char body '\x42'; sleb64 body (Int64.of_int addr);
+               if w = F64 then Buffer.add_char body '\xbf'
              end
          | None -> err ("undefined const &" ^ nm ^ " in " ^ sg.fname))
     | Float_lit f ->
-        if w <> F64 then
-          err ("float literal at integer width in " ^ sg.fname);
         Buffer.add_char body '\x44';
         let bits = Int64.bits_of_float f in
         for i = 0 to 7 do
@@ -985,9 +1023,26 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                          (Int64.logand
                             (Int64.shift_right_logical bits (8 * i))
                             0xffL)))
-        done
+        done;
+        if w = I64 then Buffer.add_char body '\xbd'
+        else if w = I32 then begin
+          Buffer.add_char body '\xbd';
+          Buffer.add_char body '\xa7'
+        end
     | Text_lit _ ->
         err ("text literal value outside wasm cluster 7 in " ^ sg.fname)
+  in
+  (* Read a register from a width snapshotted before the
+     destination slot was declared: [declare dst] updates
+     last_width, so when dst reuses an operand name at a
+     new width, a plain emit_value would read the fresh
+     (zero/stale) dst slot instead of the operand. *)
+  let emit_value_from srcw w = function
+    | Reg nm when find_slot nm srcw <> None ->
+        let (i, _) = Option.get (find_slot nm srcw) in
+        Buffer.add_char body '\x20'; uleb body i;
+        convert_width nm srcw w
+    | v -> emit_value w v
   in
   let value_width = function
     | Reg nm -> type_of_reg nm
@@ -1065,14 +1120,52 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
     | Some op ->
         let memarg = emit_checked_addr base offset in
         if op = 0x38 then begin
-          emit_value F64 value;
-          Buffer.add_char body '\xb6' (* f64.demote_f32 *)
+          (* narrow f32 store: float value demotes,
+             integer value is the bit pattern *)
+          if value_width value = F64
+             || (match value with Imm _ | Imm_u _ -> true
+                 | _ -> false) then begin
+            emit_value F64 value;
+            Buffer.add_char body '\xb6'
+          end else begin
+            emit_value I32 value;
+            Buffer.add_char body '\xbe'
+          end
         end
-        else if op = 0x39 then emit_value F64 value
-        else if op = 0x37 then emit_value I64 value
+        else if op = 0x39 then begin
+          if value_width value = F64
+             || (match value with Imm _ | Imm_u _ -> true
+                 | _ -> false)
+          then emit_value F64 value
+          else begin
+            emit_value I64 value;
+            Buffer.add_char body '\xbf'
+          end
+        end
+        else if op = 0x37 then begin
+          if value_width value = F64 then begin
+            emit_value F64 value;
+            Buffer.add_char body '\xbd'
+          end else emit_value I64 value
+        end
         else begin
-          emit_value (value_width value) value;
-          if value_width value = I64 then Buffer.add_char body '\xa7'
+          if value_width value = F64 then begin
+            (* narrow int store of a float: low bits
+               of the f64 pattern (f32 source demotes
+               first, matching bitcast) *)
+            emit_value F64 value;
+            if prim_of_value value = Sa_types.F32 then begin
+              Buffer.add_char body '\xb6';
+              Buffer.add_char body '\xbc'
+            end else begin
+              Buffer.add_char body '\xbd';
+              Buffer.add_char body '\xa7'
+            end
+          end else begin
+            emit_value (value_width value) value;
+            if value_width value = I64
+            then Buffer.add_char body '\xa7'
+          end
         end;
         Buffer.add_char body (Char.chr op);
         uleb body 0; uleb body (Int64.to_int memarg)
@@ -1366,7 +1459,7 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
         set_prim dst (prim_of_value src);
         let w = value_width src in
         let di = declare dst w in
-        emit_value w src;
+        emit_value_from w w src;
         Buffer.add_char body '\x21'; uleb body di
     | Op { dst; op; a; b; c; target_ty } ->
         if c <> None then err "ternary op outside wasm cluster 1";
@@ -1394,20 +1487,19 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | None ->
              let aw = value_width a in
              (match op with
-              | Op_neg when aw = F64 ->
-                  let di = declare dst aw in
-                  emit_value aw a;
-                  Buffer.add_char body '\x9a';
-                  Buffer.add_char body '\x21'; uleb body di
               | Op_neg ->
-                  let di = declare dst aw in
-                  emit_value aw (Imm 0L); emit_value aw a;
-                  Buffer.add_char body (Char.chr (binop_byte aw Op_sub));
+                  (* integer neg on the bit pattern when the
+                     operand sits in an f64 slot (interp iv) *)
+                  let dw = if aw = F64 then I64 else aw in
+                  let di = declare dst dw in
+                  emit_value dw (Imm 0L); emit_value_from aw dw a;
+                  Buffer.add_char body (Char.chr (binop_byte dw Op_sub));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_not ->
-                  let di = declare dst aw in
-                  emit_value aw a; emit_value aw (Imm (-1L));
-                  Buffer.add_char body (Char.chr (binop_byte aw Op_xor));
+                  let dw = if aw = F64 then I64 else aw in
+                  let di = declare dst dw in
+                  emit_value_from aw dw a; emit_value dw (Imm (-1L));
+                  Buffer.add_char body (Char.chr (binop_byte dw Op_xor));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_trunc | Op_zext | Op_sext ->
                   (* no target: interp width=None is 64, so trunc/sext
@@ -1417,12 +1509,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                     | Some ty -> wty_of_prim_exn sg.fname ty
                     | None -> aw in
                   let di = declare dst tw in
-                  emit_value aw a;
+                  (* f64-slot operand: work on its i64 bits *)
+                  let srcw = if aw = F64 then I64 else aw in
+                  emit_value_from aw srcw a;
                   (match op with
-                   | Op_trunc when aw <> F64 && target_ty <> None ->
+                   | Op_trunc when target_ty <> None ->
                        (* interp: mask to target width, sign-extend
                           signed targets (cluster 11) *)
-                       if aw = I32 then Buffer.add_char body '\xac';
+                       if srcw = I32 then Buffer.add_char body '\xac';
                        let t = Option.get target_ty in
                        let bits = Sa_types.prim_type_bits t in
                        if bits < 64 then begin
@@ -1437,10 +1531,11 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                            (if signed then '\x87' else '\x88')
                        end;
                        if tw = I32 then Buffer.add_char body '\xa7'
-                   | Op_zext when aw <> F64 ->
+                       else if tw = F64 then Buffer.add_char body '\xbf'
+                   | Op_zext ->
                        (* interp: mask to the *source* prim width
                           (i16 load -1 zexts to 65535, cluster 11) *)
-                       if aw = I32 then Buffer.add_char body '\xad';
+                       if srcw = I32 then Buffer.add_char body '\xad';
                        let bits = Sa_types.prim_type_bits lhs_ty in
                        if bits < 64 then begin
                          Buffer.add_char body '\x42';
@@ -1449,20 +1544,24 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                          Buffer.add_char body '\x83'
                        end;
                        if tw = I32 then Buffer.add_char body '\xa7'
+                       else if tw = F64 then Buffer.add_char body '\xbf'
                    | _ ->
-                  (match aw, tw, op with
+                  (match srcw, tw, op with
                    | I64, I32, _ -> Buffer.add_char body '\xa7'
                    | I32, I64, Op_sext -> Buffer.add_char body '\xac'
                    | I32, I64, _ -> Buffer.add_char body '\xad'
-                   | F64, I64, _ -> Buffer.add_char body '\xb0'
-                   | F64, I32, _ -> Buffer.add_char body '\xaa'
-                   | I64, F64, _ -> Buffer.add_char body '\xb9'
-                   | I32, F64, _ -> Buffer.add_char body '\xb7'
+                   | I64, F64, _ -> Buffer.add_char body '\xbf'
+                   | I32, F64, Op_sext ->
+                       Buffer.add_char body '\xac';
+                       Buffer.add_char body '\xbf'
+                   | I32, F64, _ ->
+                       Buffer.add_char body '\xad';
+                       Buffer.add_char body '\xbf'
                    | _ -> ()));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_fneg ->
                   let di = declare dst F64 in
-                  emit_value aw a;
+                  emit_value_from aw aw a;
                   if aw = I64 then Buffer.add_char body '\xbf'
                   else if aw = I32 then begin
                     Buffer.add_char body '\xbe';
@@ -1477,7 +1576,15 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                     | Some ty -> wty_of_prim_exn sg.fname ty
                     | None -> aw in
                   let di = declare dst tw in
-                  emit_value aw a;
+                  (match a, target_ty with
+                   | (Imm v | Imm_u v), Some Sa_types.F32 ->
+                       (* imm bits -> f32 (cluster 58):
+                          low 32 bits, not f64 denormal *)
+                       emit_value I32 (Imm v);
+                       Buffer.add_char body '\xbe';
+                       Buffer.add_char body '\xbb'
+                   | _ ->
+                  emit_value_from aw aw a;
                   (match tw with
                    | F64 ->
                        if aw = I64 then Buffer.add_char body '\xbf'
@@ -1514,20 +1621,45 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                                 (if signed then '\x87' else '\x88')
                             end
                         | None -> ());
-                       if tw = I32 then Buffer.add_char body '\xa7');
+                       if tw = I32 then Buffer.add_char body '\xa7'));
                   Buffer.add_char body '\x21'; uleb body di
               | Op_fptosi | Op_sitofp | Op_uitofp | Op_fptrunc | Op_fpext ->
                   let tw = match op with
                     | Op_fptosi -> I64 | _ -> F64 in
                   let di = declare dst tw in
-                  emit_value aw a;
+                  emit_value_from aw aw a;
+                  (* operand in the wrong slot kind reinterprets
+                     first: an i64 operand of fptosi/fptrunc is
+                     float bits, an f64 operand of sitofp/uitofp
+                     is the integer bit pattern *)
                   (match op, aw with
                    | Op_fptosi, F64 ->
                        (* trunc_sat: interp saturates, plain trunc traps *)
                        Buffer.add_char body '\xfc';
                        Buffer.add_char body '\x06'
-                   | Op_fptosi, I32 -> Buffer.add_char body '\xad'
-                   | Op_fptosi, I64 -> ()
+                   | Op_fptosi, I32 ->
+                       Buffer.add_char body '\xad';
+                       Buffer.add_char body '\xbf';
+                       Buffer.add_char body '\xfc';
+                       Buffer.add_char body '\x06'
+                   | Op_fptosi, I64 ->
+                       Buffer.add_char body '\xbf';
+                       Buffer.add_char body '\xfc';
+                       Buffer.add_char body '\x06'
+                   | Op_sitofp, F64 when target_ty = Some Sa_types.F32 ->
+                       Buffer.add_char body '\xbd';
+                       Buffer.add_char body '\xb4';
+                       Buffer.add_char body '\xbb'
+                   | Op_uitofp, F64 when target_ty = Some Sa_types.F32 ->
+                       Buffer.add_char body '\xbd';
+                       Buffer.add_char body '\xb5';
+                       Buffer.add_char body '\xbb'
+                   | Op_sitofp, F64 ->
+                       Buffer.add_char body '\xbd';
+                       Buffer.add_char body '\xb9'
+                   | Op_uitofp, F64 ->
+                       Buffer.add_char body '\xbd';
+                       Buffer.add_char body '\xba'
                    | Op_sitofp, I64 when target_ty = Some Sa_types.F32 ->
                        Buffer.add_char body '\xb4';
                        Buffer.add_char body '\xbb'
@@ -1547,11 +1679,20 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                    | Op_fptrunc, F64 ->
                        Buffer.add_char body '\xb6';
                        Buffer.add_char body '\xbb'
+                   | Op_fptrunc, I64 ->
+                       Buffer.add_char body '\xbf';
+                       Buffer.add_char body '\xb6';
+                       Buffer.add_char body '\xbb'
+                   | Op_fptrunc, I32 ->
+                       Buffer.add_char body '\xbe';
+                       Buffer.add_char body '\xbb';
+                       Buffer.add_char body '\xb6';
+                       Buffer.add_char body '\xbb'
                    | Op_fpext, I32 ->
                        Buffer.add_char body '\xbe';
                        Buffer.add_char body '\xbb'
                    | Op_fpext, I64 -> Buffer.add_char body '\xbf'
-                   | _, F64 -> ()
+                   | Op_fpext, F64 -> ()
                    | _ -> err ("fp conversion shape outside wasm cluster 9 in "
                                ^ sg.fname));
                   Buffer.add_char body '\x21'; uleb body di
@@ -1563,8 +1704,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
                | Op_fcmp_eq | Op_fcmp_ne | Op_fcmp_lt | Op_fcmp_le
                | Op_fcmp_gt | Op_fcmp_ge | Op_fadd | Op_fsub
                | Op_fmul | Op_fdiv -> true | _ -> false in
-             let w = if is_fcmp || aw = F64 || bw = F64 then F64
-                     else if aw = I64 || bw = I64 then I64 else I32 in
+             (* Only float ops compute at f64 width.  An
+                integer op on an f64-slot operand works on
+                its bits (interp iv; ocaml_round shape
+                [d = fadd x, x; r = add d, 1]). *)
+             let w = if is_fcmp then F64
+                     else if aw = I64 || bw = I64
+                             || aw = F64 || bw = F64 then I64
+                     else I32 in
              let rw = if is_compare op then I32 else w in
              let di = declare dst rw in
              (* cluster 9 const fold: both-immediate integer binop
@@ -1609,20 +1756,18 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
               | None ->
                   (* widths snapshot before declare: dst may be an
                      operand name gaining a wider slot (cluster 7) *)
-                  let emit_widened vw prim v =
-                    emit_value vw v;
-                    if vw = I32 && w = I64 then
-                      Buffer.add_char body
-                        (match prim with
-                         | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 ->
-                             '\xac'
-                         | _ -> '\xad')
-                    else if is_fcmp && vw = I64 then
-                      Buffer.add_char body '\xbf'
-                    else if is_fcmp && vw = I32 then begin
+                  let emit_widened vw _prim v =
+                    if is_fcmp && vw = I32 then begin
+                      (* i32 operand of a float op: f32 bits,
+                         promoted *)
+                      emit_value_from vw vw v;
                       Buffer.add_char body '\xbe';
                       Buffer.add_char body '\xbb'
-                    end
+                    end else
+                      (* emit_value converts across slot kinds
+                         by reinterpret (f64 bits at i64 width,
+                         i64 bits at f64 width, imm@f64 bits) *)
+                      emit_value_from vw w v
                   in
                   emit_widened aw lhs_ty a;
                   (* interp: div/rem/shr/lt/gt aliases are
@@ -1720,6 +1865,27 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | Some d, None, [ I64; F64 ] -> set_prim d Sa_types.F64
          | Some d, None, _ -> set_prim d Sa_types.I64
          | None, _, _ -> ());
+        let thr_wrap =
+          match sg.fname, thr_tag with
+          | ("sa_wasm_thr_run_i64" | "sa_wasm_thr_run_i32"
+             | "sa_wasm_thr_run_void"), Some tag ->
+              Some tag
+          | _ -> None in
+        (match thr_wrap with
+         | Some tag ->
+             (* block $catch (result i64)
+                  try_table (result i64)
+                    (catch thr_tag $catch) ...
+                catch depth excludes the try_table itself:
+                $catch is depth 0, not 1 (muse 102583) *)
+             Buffer.add_char body '\x02';
+             Buffer.add_char body '\x7e';
+             Buffer.add_char body '\x1f';
+             Buffer.add_char body '\x7e';
+             Buffer.add_char body '\x01';
+             Buffer.add_char body '\x00';
+             uleb body tag; uleb body 0
+         | None -> ());
         List.iter2 (fun arg w -> emit_value w arg.aval) args param_wtys;
         let code = declare "$closure_code" I64 in
         emit_checked_base fn;
@@ -1739,6 +1905,18 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
         Buffer.add_char body '\x20'; uleb body code;
         Buffer.add_char body '\xa7';
         Buffer.add_char body '\x11'; uleb body type_idx; uleb body 0;
+        (match thr_wrap, result_wtys with
+         | Some _, [] ->
+             Buffer.add_char body '\x42'; sleb64 body 0L;
+             Buffer.add_char body '\x0b';
+             Buffer.add_char body '\x0b';
+             Buffer.add_char body '\x1a'
+         | Some _, [ I64 ] ->
+             Buffer.add_char body '\x0b';
+             Buffer.add_char body '\x0b'
+         | Some _, _ ->
+             err ("thr spawn result shape in " ^ sg.fname)
+         | None, _ -> ());
         (match result_wtys, dst, fallible with
          | [], None, _ -> ()
          | [ w ], Some d, false ->
@@ -1780,29 +1958,23 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
            dispatch only on the other side, fallthrough otherwise *)
         if tb = bi + 1 && eb = bi + 1 then ()
         else if eb = bi + 1 then begin
-          emit_value (type_of_reg cond) (Reg cond);
-          if type_of_reg cond = I64 then begin
-            Buffer.add_char body '\x42'; sleb64 body 0L;
-            Buffer.add_char body '\x52'
-          end;
+          emit_value I64 (Reg cond);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x52';
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           goto ~extra:1 tb;
           Buffer.add_char body '\x0b'
         end else if tb = bi + 1 then begin
-          emit_value (type_of_reg cond) (Reg cond);
-          if type_of_reg cond = I64 then begin
-            Buffer.add_char body '\x42'; sleb64 body 0L;
-            Buffer.add_char body '\x51'
-          end else Buffer.add_char body '\x45';
+          emit_value I64 (Reg cond);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x51';
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           goto ~extra:1 eb;
           Buffer.add_char body '\x0b'
         end else if structured then begin
-          emit_value (type_of_reg cond) (Reg cond);
-          if type_of_reg cond = I64 then begin
-            Buffer.add_char body '\x42'; sleb64 body 0L;
-            Buffer.add_char body '\x52'
-          end;
+          emit_value I64 (Reg cond);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x52';
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           goto ~extra:1 tb;
           Buffer.add_char body '\x05';
@@ -1810,11 +1982,9 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
           Buffer.add_char body '\x0b';
           Buffer.add_char body '\x00'
         end else begin
-          emit_value (type_of_reg cond) (Reg cond);
-          if type_of_reg cond = I64 then begin
-            Buffer.add_char body '\x42'; sleb64 body 0L;
-            Buffer.add_char body '\x52'
-          end;
+          emit_value I64 (Reg cond);
+          Buffer.add_char body '\x42'; sleb64 body 0L;
+          Buffer.add_char body '\x52';
           Buffer.add_char body '\x04'; Buffer.add_char body '\x40';
           b_ 0x41; sleb64 body (Int64.of_int tb);
           b_ 0x21; uleb body pc;
@@ -1868,12 +2038,19 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
         emit_value I64 code; b_ 0x24; uleb body 2;
         b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 3;
         b_ 0x42; sleb64 body 0L; b_ 0x24; uleb body 4;
+        (match sg.fname, thr_tag with
+         | "sa_thr_exit", Some tag ->
+             (* cluster 58: internal thr-exit tag(result);
+                create/spawn try_table catches only this,
+                panic/trap penetrate *)
+             b_ 0x23; uleb body 2; b_ 0x08; uleb body tag
+         | _ ->
         if try_table_form then begin
           (* second form: throw sa_exn_tag(code, 0, 0);
              exn globals already set for flag readers *)
           b_ 0x23; uleb body 2; b_ 0x23; uleb body 3;
           b_ 0x23; uleb body 4; b_ 0x08; uleb body 0
-        end else b_ 0x00
+        end else b_ 0x00)
     | Panic_msg { code; msg; len } ->
         saw_return := true; terminated := true;
         b_ 0x41; sleb64 body 1L; b_ 0x24; uleb body 1;
@@ -2244,10 +2421,11 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
                 int * wty list * wty list * bool *
                 Sa_types.prim_type option)
     (table_size : int) (try_table_form : bool)
+    (thr_tag : int option)
     (sg : func_sig) : Buffer.t =
   let (out1, slots, n_params) =
     emit_func_gen None m sigs index_of const_addr indirect
-      table_size try_table_form sg in
+      table_size try_table_form thr_tag sg in
   locals_before := !locals_before + List.length slots;
   (* cluster 28: coalesce cost is superlinear in slot count
      (list-set liveness/interference); skip it for large
@@ -2479,7 +2657,7 @@ let emit_func (m : module_) (sigs : (string, func_sig) Hashtbl.t)
     else
       let (out2, _, _) =
         emit_func_gen (Some preassign) m sigs index_of const_addr
-          indirect table_size try_table_form sg in
+          indirect table_size try_table_form thr_tag sg in
       out2
   end
 
@@ -2662,6 +2840,14 @@ L_ENTRY:
 L_ENTRY:
     r = call_indirect arg(arg) : (ptr) -> i64
     return r
+@sa_wasm_thr_run_i64(*entry: ptr, arg: ptr) -> i64:
+L_ENTRY:
+    r = call_indirect entry(arg) : (ptr) -> i64
+    return r
+@sa_wasm_thr_run_void(*entry: ptr, arg: ptr) -> void:
+L_ENTRY:
+    call_indirect entry(arg) : (ptr) -> void
+    return
 @sa_wasm_thr_check(h: i64, kind: i64) -> i64:
 L_ENTRY:
     dummy = eq kind, 999999
@@ -2833,7 +3019,7 @@ L_ENTRY:
 L_GO:
     h = call @sa_wasm_thr_new(1, 32)
     store out_handle+0, h as u64
-    call_indirect entry(arg) : (ptr) -> void
+    call @sa_wasm_thr_run_void(*entry, arg)
     obj = call @sa_wasm_thr_check(h, 1)
     br_null obj -> L_OK, L_DONE
 L_DONE:
@@ -2849,7 +3035,7 @@ L_ENTRY:
 L_GO:
     h = call @sa_wasm_thr_new(1, 32)
     store out_handle+0, h as u64
-    call_indirect entry(arg) : (ptr) -> void
+    call @sa_wasm_thr_run_void(*entry, arg)
     obj = call @sa_wasm_thr_check(h, 1)
     br_null obj -> L_OK, L_DONE
 L_DONE:
@@ -3298,7 +3484,7 @@ L_OK:
 L_ENTRY:
     br_null entry -> L_ZERO, L_CALL
 L_CALL:
-    result = call_indirect entry(arg) : (ptr) -> i64
+    result = call @sa_wasm_thr_run_i64(*entry, arg)
     jmp L_REG
 L_ZERO:
     result = 0
@@ -3313,7 +3499,7 @@ L_ENTRY:
     t = call @sa_wasm_thr_check(0, 0)
     br_null entry -> L_OK, L_CALL
 L_CALL:
-    result = call_indirect entry(arg) : (ptr) -> i64
+    result = call @sa_wasm_thr_run_i64(*entry, arg)
     jmp L_OK
 L_OK:
     return 0
@@ -3436,7 +3622,7 @@ L_TID:
     store st+40, tid as i64
     store st+32, tid as i64
     store st+24, 0 as i64
-    result = call_indirect entry(arg) : (ptr) -> i64
+    result = call @sa_wasm_thr_run_i64(*entry, arg)
     store st+24, saved_tls as i64
     store st+32, saved_tid as i64
     h = call @sa_wasm_thr_new(7, 32)
@@ -5388,8 +5574,8 @@ let inject_thread_runtime (m : module_) : module_ =
   let runtime_src0 =
     if not entry_i32 then thread_runtime_src
     else begin
-      let needle = "result = call_indirect entry(arg) : (ptr) -> i64" in
-      let repl = "result = call_indirect entry(arg) : (ptr) -> i32" in
+      let needle = "result = call @sa_wasm_thr_run_i64(*entry, arg)" in
+      let repl = "result = call @sa_wasm_thr_run_i32(*entry, arg)" in
       let buf = Buffer.create (String.length thread_runtime_src) in
       let n = String.length needle and len = String.length thread_runtime_src in
       let replaced = ref 0 in
@@ -5402,7 +5588,20 @@ let inject_thread_runtime (m : module_) : module_ =
           Buffer.add_char buf thread_runtime_src.[!i]; incr i
         end
       done;
-      Buffer.contents buf
+      let patched = Buffer.contents buf in
+      let anchor = "@sa_wasm_thr_run_void" in
+      let helper =
+        "@sa_wasm_thr_run_i32(*entry: ptr, arg: ptr) -> i64:\n"
+        ^ "L_ENTRY:\n"
+        ^ "    r = call_indirect entry(arg) : (ptr) -> i32\n"
+        ^ "    return r\n" in
+      let rec find i =
+        if i + String.length anchor <= String.length patched
+           && String.sub patched i (String.length anchor) = anchor
+        then i else find (i + 1) in
+      let at = find 0 in
+      String.sub patched 0 at ^ helper
+      ^ String.sub patched at (String.length patched - at)
     end in
   let runtime_src =
     if gc_reserve_cap = 536870912 then runtime_src0
@@ -6504,7 +6703,12 @@ let glue_filter_default_host (extern_names : string list)
         "fsInstallAutoFlush"; "fsCheckExternal";
         "fsReloadExternal"; "fsInstallCrossTab";
         "fsImportFiles"; "fsExportFile"; "fsStat"; "fsChmod"; "fsWatch";
-        "fsSymlink"; "fsReadlink"; "fsLstat";
+        "fsSymlink"; "fsReadlink"; "fsLstat"; "fsRealpath";
+        "fsRemove"; "fsChown"; "fsLink";
+        "fsReaddir"; "fsMkdir"; "fsCopyFile"; "fsRename";
+        "fsReadFile"; "fsWriteFile"; "fsAppendFile";
+        "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
+        "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6567,6 +6771,26 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsSymlink" line
                 || starts "    fsReadlink" line
                 || starts "    fsLstat" line
+                || starts "    fsRealpath" line
+                || starts "    fsRemove" line
+                || starts "    fsChown" line
+                || starts "    fsLink" line
+                || starts "    fsReaddir" line
+                || starts "    fsMkdir" line
+                || starts "    fsCopyFile" line
+                || starts "    fsRename" line
+                || starts "    fsReadFile" line
+                || starts "    fsWriteFile" line
+                || starts "    fsAppendFile" line
+                || starts "    fsTruncate" line
+                || starts "    fsExists" line
+                || starts "    fsAccess" line
+                || starts "    fsUtimes" line
+                || starts "    fsCp" line
+                || starts "    fsGlob" line
+                || starts "    fsDu" line
+                || starts "    fsGrep" line
+                || starts "    fsDiff" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -6594,7 +6818,8 @@ let glue_filter_default_host (extern_names : string list)
     ["idbOpen"; "idbPut"; "idbGetAll"; "idbDelete";
      "authPerm"; "authCaps"; "authExclude"; "foldPathKey";
      "bytesEqual";
-     "authPreload"; "authPersist"; "fsAuthorizeFile";
+     "authPreload"; "authPersist";
+     "shadowedSimulatedLinks"; "fsAuthorizeFile";
      "fsAuthorizeDirectory"; "opfsPaths"; "opfsLoaded";
      "fsFlushAuthorized";
      "fsRestoreAuthorized"; "fsRevokeAuthorized";
@@ -6663,6 +6888,8 @@ let glue_filter_default_host (extern_names : string list)
          "          authRoots, underAuthRoot, storage, fsPrefix,";
          "          vfsSet, vfsGet, vfsGetRaw, vfsSetRaw, vfsSetLink,\n"
          ^ "          linkTargetPath, isAuthPath, validMtime, validMode,\n"
+         ^ "          validOwnerId, setFsOwnerHint, vfsResolve,\n"
+         ^ "          eloopError,\n"
          ^ "          emitFsWatch });";
          "      } catch (e) {";
          "        for (const n of faces)";
@@ -6734,7 +6961,9 @@ let glue_filter_default_host (extern_names : string list)
         ^ "    underAuthRoot,\n"
         ^ "    storage, fsPrefix, vfsSet, vfsGet, vfsGetRaw,\n"
         ^ "    vfsSetRaw, vfsSetLink, linkTargetPath, isAuthPath,\n"
-        ^ "    validMtime, validMode, emitFsWatch } = env;\n"
+        ^ "    validMtime, validMode, validOwnerId,\n"
+        ^ "    setFsOwnerHint, vfsResolve, eloopError,\n"
+        ^ "    emitFsWatch } = env;\n"
         ^ "  let authDirHandle = null;\n"
         ^ String.concat "\n" (List.rev !chunk_lines)
         ^ "\n  return ctx;\n}\n" in
@@ -7146,7 +7375,42 @@ function saDefaultHost(ctx) {
   const validMode = (v) =>
     (Number.isInteger(v) && v >= 0 && v <= 0o7777)
       ? v : null;
+  // Owner (cluster 56 chown): uid/gid 0..2^32-1.
+  const validOwnerId = (v) =>
+    (Number.isInteger(v) && v >= 0
+     && v <= 4294967295) ? v : null;
+  let fsOwnerHint = undefined;
+  const setFsOwnerHint = (v) => { fsOwnerHint = v; };
   const parseStored = (v) => {
+    if (v.startsWith("h2:"))
+      return { dir: false, hardlink: true,
+        inode: v.slice(3), bytes: new Uint8Array(0),
+        lastModified: null, mode: null,
+        uid: null, gid: null };
+    if (v.startsWith("d3:")) {
+      const f = v.slice(3).split(":");
+      return { dir: true, bytes: new Uint8Array(0),
+        lastModified: null,
+        mode: validMode(parseInt(f[0], 8)),
+        uid: validOwnerId(Number(f[1])),
+        gid: validOwnerId(Number(f[2])) };
+    }
+    if (v.startsWith("f3:") || v.startsWith("l3:")) {
+      const link = v[0] === "l";
+      const rest = v.slice(3);
+      const f = rest.split(":");
+      if (f.length < 5) return null;
+      const bytes = b64dec(f.slice(4).join(":"));
+      const base = { dir: false, bytes,
+        lastModified: /^\d+$/.test(f[0])
+          ? Number(f[0]) : null,
+        mode: validMode(parseInt(f[1], 8)),
+        uid: validOwnerId(Number(f[2])),
+        gid: validOwnerId(Number(f[3])) };
+      if (link) { base.symlink = true;
+        base.target = new TextDecoder().decode(bytes); }
+      return base;
+    }
     if (v.startsWith("d2:"))
       return { dir: true, bytes: new Uint8Array(0),
         lastModified: null,
@@ -7291,12 +7555,36 @@ function saDefaultHost(ctx) {
   // cumulative per subscription, never shared.
   const foldWatch = (p) =>
     p.normalize("NFC").toLowerCase();
+  // Cluster 56 (lion 99608 #1): folding follows the
+  // root.  Simulated (localStorage keys) and OPFS names
+  // are case-sensitive, so auto mode matches NFC-exact
+  // there -- case-only-distinct files never cross-
+  // deliver.  A user-authorized directory's underlying
+  // filesystem sensitivity is unknowable from the
+  // handle, so auto folds under such a root (the
+  // conservative direction for a real disk).
+  // {caseSensitive:true|false} pins either behaviour.
+  const watchRootFolds = (path) => {
+    let best = null;
+    for (const r of authRoots)
+      if ((r.prefix === "" || path === r.prefix
+           || path.startsWith(r.prefix + "/"))
+          && (!best
+              || r.prefix.length > best.prefix.length))
+        best = r;
+    return !!(best && !best.opfs);
+  };
+  const watchKey = (w, path) =>
+    (w.caseSensitive === true
+     || (w.caseSensitive === "auto"
+         && !watchRootFolds(path)))
+      ? path.normalize("NFC") : foldWatch(path);
   const fsWatchMatch = (w, path) => {
     if (w.path === "") return true;
-    const f = foldWatch(path);
-    return f === w.fold
-      || (w.recursive
-          && f.startsWith(w.fold + "/"));
+    const f = watchKey(w, path);
+    const base = watchKey(w, w.path);
+    return f === base
+      || (w.recursive && f.startsWith(base + "/"));
   };
   const fsWatchFire = (w, ev) => {
     try { w.cb(ev); }
@@ -7317,26 +7605,47 @@ function saDefaultHost(ctx) {
              && fsWatchMatch(w, ev.oldPath)))
       return;
     if (!w.coalesceMs) { fsWatchFire(w, ev); return; }
-    const key = foldWatch(ev.path);
+    const key = watchKey(w, ev.path);
     const prev = w.pending.get(key);
     if (prev) {
       w.coalesced++;
+      // Cluster 56 (lion 99608 #2) merge table, latest
+      // state wins: create+delete cancels;
+      // delete+create=modify; create+modify/chmod/
+      // rename=create; modify/chmod+delete=delete;
+      // modify+chmod and chmod+modify=modify;
+      // delete+modify/chmod stays delete (stale);
+      // rename+delete=delete (oldPath kept);
+      // delete+rename=rename; rename+modify/chmod
+      // stays rename; modify/chmod+rename=rename.
       if (prev.type === "create"
           && ev.type === "delete") {
         w.pending.delete(key);
         return;
       }
-      const type = prev.type === "create"
-          && ev.type !== "delete" ? "create"
+      const type = prev.type === "create" ? "create"
         : prev.type === "delete"
           && ev.type === "create" ? "modify"
+        : prev.type === "delete"
+          && (ev.type === "modify"
+              || ev.type === "chmod") ? "delete"
+        : prev.type === "rename"
+          && ev.type !== "delete" ? "rename"
+        : (prev.type === "modify"
+           || prev.type === "chmod")
+          && ev.type === "chmod" ? "modify"
         : ev.type;
       w.pending.set(key, { ...ev, type,
         oldPath: ev.oldPath ?? prev.oldPath });
     } else w.pending.set(key, ev);
     if (w.timer === null) {
+      // The timer starts at the FIRST pending event and
+      // is never reset by later ones, so delivery is
+      // bounded by min(coalesceMs, maxDelayMs) even
+      // under continuous writes (no starvation).
       w.timer = setTimeout(
-        () => fsWatchFlush(w), w.coalesceMs);
+        () => fsWatchFlush(w),
+        Math.min(w.coalesceMs, w.maxDelayMs));
       if (w.timer && w.timer.unref) w.timer.unref();
     }
   };
@@ -7351,6 +7660,8 @@ function saDefaultHost(ctx) {
       lastModified: got ? (got.lastModified ?? null)
         : null,
       mode: got ? (got.mode ?? null) : null,
+      uid: got ? (got.uid ?? null) : null,
+      gid: got ? (got.gid ?? null) : null,
       source: source || "local" };
     if (oldPath) ev.oldPath = oldPath;
     for (const w of [...fsWatchers])
@@ -7369,6 +7680,21 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: fsWatch coalesceMs "
         + "must be a non-negative integer, got "
         + coalesceMs);
+    const maxDelayMs = options.maxDelayMs ?? Infinity;
+    if (!(maxDelayMs === Infinity
+        || (Number.isInteger(maxDelayMs)
+            && maxDelayMs >= 0)))
+      throw new Error("sa-wasm: fsWatch maxDelayMs "
+        + "must be a non-negative integer, got "
+        + maxDelayMs);
+    const caseSensitive = options.caseSensitive
+      ?? "auto";
+    if (!(caseSensitive === "auto"
+        || caseSensitive === true
+        || caseSensitive === false))
+      throw new Error("sa-wasm: fsWatch caseSensitive "
+        + "must be true, false or \"auto\", got "
+        + caseSensitive);
     const norm0 = normPath(options.path ?? "");
     if (norm0 === null)
       throw new Error("sa-wasm: fsWatch path escapes "
@@ -7376,7 +7702,8 @@ function saDefaultHost(ctx) {
     const w = { cb, path: norm0.normalize("NFC"),
       fold: foldWatch(norm0),
       recursive: options.recursive !== false,
-      coalesceMs, pending: new Map(), timer: null,
+      coalesceMs, maxDelayMs, caseSensitive,
+      pending: new Map(), timer: null,
       coalesced: 0, errors: 0, off: null };
     fsWatchers.add(w);
     const target = options.eventTarget
@@ -7417,7 +7744,7 @@ function saDefaultHost(ctx) {
     }
     let live = true;
     return { path: w.path, recursive: w.recursive,
-      coalesceMs,
+      coalesceMs, maxDelayMs, caseSensitive,
       get errors() { return w.errors; },
       get coalesced() { return w.coalesced; },
       get pending() { return w.pending.size; },
@@ -7443,11 +7770,22 @@ function saDefaultHost(ctx) {
     if (ov) return ov.deleted ? null
       : { dir: ov.dir, bytes: ov.bytes.slice(),
           lastModified: ov.lastModified ?? null,
-          mode: ov.mode ?? null };
+          mode: ov.mode ?? null,
+          uid: ov.uid ?? null, gid: ov.gid ?? null };
     if (!storage) return undefined;
     const v = storage.getItem(fsPrefix + norm);
     if (v === null || v === undefined) return null;
-    return parseStored(v);
+    const parsed = parseStored(v);
+    if (parsed && parsed.hardlink) {
+      const iv = storage.getItem(
+        fsPrefix + "\0inode|" + parsed.inode);
+      if (iv === null || iv === undefined) return null;
+      const body = parseStored(iv);
+      if (!body) return null;
+      return { ...body, hardlink: true,
+        inode: parsed.inode };
+    }
+    return parsed;
   };
   // Symlinks (cluster 55): simulated layer only --
   // File System Access / OPFS cannot create them, so
@@ -7488,13 +7826,36 @@ function saDefaultHost(ctx) {
   };
   const vfsGetRaw = (norm) =>
     vfsGetDirect(resolveParent(norm));
-  const vfsGet = (norm, depth = 0) => {
+  // Cluster 56 (lion 99608 #3): a loop is ELOOP (40,
+  // interp numbering), not the same absent as a
+  // dangling link (ENOENT 3).  vfsResolve reports the
+  // distinction; vfsGet keeps its null shape for the
+  // many existence callers but records lastFsErrno.
+  const vfsResolve = (norm, depth = 0) => {
     const got = vfsGetRaw(norm);
-    if (!got || !got.symlink) return got;
-    if (depth >= 40) return null;
+    if (!got || !got.symlink)
+      return { got, path: norm, loop: false };
+    if (depth >= 40)
+      return { got: null, path: norm, loop: true };
     const dest = linkTargetPath(norm, got.target);
-    if (!dest) return null;
-    return vfsGet(dest, depth + 1);
+    if (!dest)
+      return { got: null, path: norm, loop: false };
+    return vfsResolve(dest, depth + 1);
+  };
+  const vfsGet = (norm) => {
+    const r = vfsResolve(norm);
+    if (r.loop) {
+      ctx.lastFsErrno = 40;
+      ctx.lastError = "sa-wasm: symlink loop (ELOOP) "
+        + "at " + norm;
+    }
+    return r.got;
+  };
+  const eloopError = (norm) => {
+    const e = new Error("sa-wasm: symlink loop "
+      + "(ELOOP) at " + norm);
+    e.code = "ELOOP"; e.errno = 40;
+    return e;
   };
   const vfsSet = (norm, bytes, isDir, mtime, mode,
       depth = 0) => {
@@ -7531,8 +7892,19 @@ function saDefaultHost(ctx) {
       ? Date.now() : validMtime(mtime);
     const keepMode = validMode(mode) ?? 0o777;
     const prevEntry = vfsGetRaw(norm);
-    const val = "l2:" + (lastModified ?? "") + ":"
-      + keepMode.toString(8) + ":" + b64enc(bytes);
+    const owner = fsOwnerHint !== undefined
+      ? fsOwnerHint
+      : { uid: prevEntry?.uid ?? null,
+          gid: prevEntry?.gid ?? null };
+    fsOwnerHint = undefined;
+    const val = (owner.uid !== null
+        || owner.gid !== null)
+      ? "l3:" + (lastModified ?? "") + ":"
+        + keepMode.toString(8) + ":"
+        + (owner.uid ?? "") + ":" + (owner.gid ?? "")
+        + ":" + b64enc(bytes)
+      : "l2:" + (lastModified ?? "") + ":"
+        + keepMode.toString(8) + ":" + b64enc(bytes);
     try { storage.setItem(fsPrefix + norm, val); }
     catch (e) {
       ctx.lastError = "sa-wasm: web fs quota "
@@ -7541,7 +7913,8 @@ function saDefaultHost(ctx) {
     }
     emitFsWatch(prevEntry ? "modify" : "create",
       norm, { dir: false, symlink: true, bytes,
-        lastModified, mode: keepMode });
+        lastModified, mode: keepMode,
+        uid: owner.uid, gid: owner.gid });
     return 0;
   };
   const vfsSetRaw = (normIn, bytes, isDir, mtime,
@@ -7562,6 +7935,48 @@ function saDefaultHost(ctx) {
     const keepMode = mode === undefined
       ? ((prevEntry || {}).mode ?? null)
       : validMode(mode);
+    const owner = fsOwnerHint !== undefined
+      ? fsOwnerHint
+      : { uid: prevEntry?.uid ?? null,
+          gid: prevEntry?.gid ?? null };
+    fsOwnerHint = undefined;
+    // Hardlink (cluster 56): a write to any link
+    // writes the shared inode; every other link sees
+    // it (and gets a modify watch event).
+    if (prevEntry && prevEntry.hardlink && !isDir
+        && !isAuthPath(norm) && storage) {
+      const ival = (owner.uid !== null
+          || owner.gid !== null)
+        ? "f3:" + (lastModified ?? "") + ":"
+          + (keepMode ?? 0o644).toString(8) + ":"
+          + (owner.uid ?? "") + ":"
+          + (owner.gid ?? "") + ":" + b64enc(bytes)
+        : keepMode !== null
+          ? "f2:" + (lastModified ?? "") + ":"
+            + keepMode.toString(8) + ":"
+            + b64enc(bytes)
+          : lastModified === null
+            ? "f:" + b64enc(bytes)
+            : "f:" + lastModified + ":" + b64enc(bytes);
+      try {
+        storage.setItem(
+          fsPrefix + "\0inode|" + prevEntry.inode,
+          ival);
+      } catch (e) {
+        ctx.lastError = "sa-wasm: web fs quota "
+          + "exceeded writing " + norm;
+        return 6;
+      }
+      const got2 = { dir: false, bytes,
+        lastModified, mode: keepMode,
+        uid: owner.uid, gid: owner.gid };
+      emitFsWatch(hint || "modify", norm, got2);
+      for (const e of vfsList())
+        if (e.path !== norm && e.inode
+            === prevEntry.inode)
+          emitFsWatch("modify", e.path, got2);
+      return 0;
+    }
     if (isAuthPath(norm)) {
       const prev = authOverlay.get(norm);
       if (prev && prev.deleted
@@ -7571,12 +7986,14 @@ function saDefaultHost(ctx) {
       authOverlay.set(norm,
         { dir: !!isDir, bytes: bytes.slice(),
           deleted: false, lastModified,
-          mode: keepMode });
+          mode: keepMode,
+          uid: owner.uid, gid: owner.gid });
       if (storage) storage.removeItem(fsPrefix + norm);
       emitFsWatch(hint || (prevEntry ? "modify"
           : "create"), norm,
         { dir: !!isDir, bytes, lastModified,
-          mode: keepMode });
+          mode: keepMode,
+          uid: owner.uid, gid: owner.gid });
       return 0;
     }
     if (!storage) {
@@ -7585,9 +8002,20 @@ function saDefaultHost(ctx) {
       return 4;
     }
     const key = fsPrefix + norm;
+    const hasOwner = owner.uid !== null
+      || owner.gid !== null;
     const val = isDir
-      ? (keepMode === null ? "d:"
-         : "d2:" + keepMode.toString(8))
+      ? hasOwner
+        ? "d3:" + (keepMode ?? 0o755).toString(8)
+          + ":" + (owner.uid ?? "") + ":"
+          + (owner.gid ?? "")
+        : (keepMode === null ? "d:"
+           : "d2:" + keepMode.toString(8))
+      : hasOwner
+        ? "f3:" + (lastModified ?? "") + ":"
+          + (keepMode ?? 0o644).toString(8) + ":"
+          + (owner.uid ?? "") + ":"
+          + (owner.gid ?? "") + ":" + b64enc(bytes)
       : keepMode !== null
         ? "f2:" + (lastModified ?? "") + ":"
           + keepMode.toString(8) + ":" + b64enc(bytes)
@@ -7617,7 +8045,8 @@ function saDefaultHost(ctx) {
     emitFsWatch(hint || (prevEntry ? "modify"
         : "create"), norm,
       { dir: !!isDir, bytes, lastModified,
-        mode: keepMode });
+        mode: keepMode,
+        uid: owner.uid, gid: owner.gid });
     return 0;
   };
   const vfsList = () => {
@@ -7627,26 +8056,32 @@ function saDefaultHost(ctx) {
         const k = storage.key(i);
         if (!k || !k.startsWith(fsPrefix)) continue;
         const path = k.slice(fsPrefix.length);
+        if (path.startsWith("\0inode|")) continue;
         if (authOverlay.has(path)) continue;
-        const parsed = parseStored(
-          String(storage.getItem(k) || ""));
-        if (!parsed) continue;
-        out.push({ path, dir: parsed.dir,
-          symlink: !!parsed.symlink,
-          target: parsed.symlink ? parsed.target
+        const direct = vfsGetDirect(path);
+        if (!direct) continue;
+        out.push({ path, dir: direct.dir,
+          symlink: !!direct.symlink,
+          hardlink: !!direct.hardlink,
+          inode: direct.inode ?? null,
+          target: direct.symlink ? direct.target
             : null,
-          size: parsed.dir ? 0 : parsed.bytes.length,
-          lastModified: parsed.lastModified,
-          mode: parsed.mode ?? null });
+          size: direct.dir ? 0
+            : direct.bytes.length,
+          lastModified: direct.lastModified,
+          mode: direct.mode ?? null,
+          uid: direct.uid ?? null,
+          gid: direct.gid ?? null });
       }
     }
     for (const [path, ov] of authOverlay) {
       if (ov.deleted) continue;
       out.push({ path, dir: ov.dir, symlink: false,
-        target: null,
+        hardlink: false, inode: null, target: null,
         size: ov.dir ? 0 : ov.bytes.length,
         lastModified: ov.lastModified ?? null,
-        mode: ov.mode ?? null });
+        mode: ov.mode ?? null,
+        uid: ov.uid ?? null, gid: ov.gid ?? null });
     }
     return out.sort((a, b) => a.path < b.path ? -1 : 1);
   };
@@ -7669,6 +8104,11 @@ function saDefaultHost(ctx) {
         bytes: new Uint8Array(0), deleted: true });
     }
     if (storage) storage.removeItem(fsPrefix + norm);
+    if (storage && prevEntry && prevEntry.hardlink
+        && !vfsList().some((e) =>
+            e.inode === prevEntry.inode))
+      storage.removeItem(
+        fsPrefix + "\0inode|" + prevEntry.inode);
     if (prevEntry)
       emitFsWatch("delete", norm, prevEntry);
   };
@@ -7782,6 +8222,9 @@ function saDefaultHost(ctx) {
     const norm = norm0.normalize("NFC");
     const raw = vfsGetRaw(norm);
     if (!raw) return null;
+    if (options.follow !== false
+        && vfsResolve(norm).loop)
+      throw eloopError(norm);
     const got = options.follow === false ? raw
       : vfsGet(norm);
     if (!got) return null;
@@ -7791,6 +8234,12 @@ function saDefaultHost(ctx) {
       size: got.dir ? 0 : got.bytes.length,
       lastModified: got.lastModified ?? null,
       mode: got.mode ?? null,
+      uid: got.uid ?? null, gid: got.gid ?? null,
+      hardlink: !!got.hardlink,
+      inode: got.inode ?? null,
+      nlink: got.inode
+        ? vfsList().filter((e) =>
+            e.inode === got.inode).length : 1,
       executable: got.mode !== null
         && got.mode !== undefined
         && (got.mode & 0o111) !== 0 };
@@ -7803,7 +8252,6 @@ function saDefaultHost(ctx) {
         + "web mode (browser localStorage or "
         + "{webHost:true})");
     if (typeof target !== "string" || !target
-        || target.startsWith("/")
         || /^[a-zA-Z]:/.test(target)
         || target.includes("\\"))
       throw new Error("sa-wasm: fsSymlink target "
@@ -7813,6 +8261,35 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: fsSymlink path "
         + "escapes root / is the root: " + path);
     const norm = norm0.normalize("NFC");
+    // Cluster 56: absolute targets are REJECTED by
+    // default (never silently rewritten);
+    // {absoluteTarget:"root-relative"} opts in to
+    // interpreting /a/b as root-relative and storing
+    // the equivalent confined relative target.
+    if (target.startsWith("/")) {
+      if (options.absoluteTarget !== "root-relative")
+        throw new Error("sa-wasm: fsSymlink target "
+          + "must be a relative path, got " + target
+          + " (pass {absoluteTarget:\"root-relative\"} "
+          + "to rewrite it confined to the root)");
+      const dest = normPath(target);
+      if (!dest)
+        throw new Error("sa-wasm: fsSymlink target "
+          + target + " escapes root from " + norm);
+      const parentParts = norm.includes("/")
+        ? norm.slice(0, norm.lastIndexOf("/"))
+            .split("/") : [];
+      const destParts = dest.split("/");
+      let common = 0;
+      while (common < parentParts.length
+          && common < destParts.length
+          && parentParts[common] === destParts[common])
+        common++;
+      target = "../".repeat(
+          parentParts.length - common)
+        + destParts.slice(common).join("/");
+      if (!target) target = ".";
+    }
     if (!linkTargetPath(norm, target))
       throw new Error("sa-wasm: fsSymlink target "
         + target + " escapes root from " + norm);
@@ -7859,6 +8336,1720 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: fsReadlink not a "
         + "symlink: " + norm);
     return raw.target;
+  };
+  // fsRealpath (cluster 56 net item): canonical
+  // confined path after link resolution; dangling
+  // throws ENOENT-shaped, loop throws ELOOP-shaped.
+  ctx.fsRealpath = (path) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsRealpath() needs "
+        + "web mode (browser localStorage or "
+        + "{webHost:true})");
+    const norm0 = normPath(path ?? "");
+    if (norm0 === null)
+      throw new Error("sa-wasm: fsRealpath path "
+        + "escapes root: " + path);
+    const norm = norm0.normalize("NFC");
+    const r = vfsResolve(norm);
+    if (r.loop) throw eloopError(norm);
+    if (!r.got) {
+      const e = new Error("sa-wasm: fsRealpath no "
+        + "such path (ENOENT): " + norm);
+      e.code = "ENOENT"; e.errno = 3;
+      throw e;
+    }
+    return r.path;
+  };
+  // fsRemove (cluster 56 net item): the delete face
+  // the import/watch faces lacked.  Acts on a symlink
+  // itself, never its target; authorized paths
+  // tombstone (flush pendingDeletes / confirmDeletes
+  // semantics unchanged); non-empty dir needs
+  // {recursive:true}, deepest-first.
+  ctx.fsRemove = (path, options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsRemove() needs "
+        + "web mode (browser localStorage or "
+        + "{webHost:true})");
+    const norm0 = normPath(path ?? "");
+    if (!norm0)
+      throw new Error("sa-wasm: fsRemove path escapes "
+        + "root / is the root: " + path);
+    const norm = norm0.normalize("NFC");
+    const raw = vfsGetRaw(norm);
+    if (!raw) {
+      if (options.missingOk) return { removed: [] };
+      const e = new Error("sa-wasm: fsRemove no such "
+        + "path (ENOENT): " + norm);
+      e.code = "ENOENT"; e.errno = 3;
+      throw e;
+    }
+    const kids = vfsList().filter((e) =>
+      e.path.startsWith(norm + "/"))
+      .map((e) => e.path)
+      .sort((a, b) => b.length - a.length);
+    if (raw.dir && kids.length
+        && options.recursive !== true)
+      throw new Error("sa-wasm: fsRemove " + norm
+        + " is a non-empty directory (pass "
+        + "{recursive:true})");
+    const removed = [];
+    for (const k of kids) { vfsRemove(k); removed.push(k); }
+    vfsRemove(norm); removed.push(norm);
+    return { removed };
+  };
+  // fsChown (cluster 56): owner metadata the web
+  // faces can carry (simulated f3/d3/l3 + overlay);
+  // FSA/OPFS have no chown, authorized paths record
+  // overlay-only and say flushApplies:false.  uid/gid
+  // -1 or null keeps that side (POSIX shape).
+  ctx.fsChown = (path, uid, gid, options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsChown() needs web "
+        + "mode (browser localStorage or "
+        + "{webHost:true})");
+    for (const [name, v] of [["uid", uid],
+        ["gid", gid]])
+      if (!(v === null || v === undefined || v === -1
+          || validOwnerId(v) !== null))
+        throw new Error("sa-wasm: fsChown " + name
+          + " must be an integer 0..4294967295, -1 or "
+          + "null, got " + v);
+    const norm0 = normPath(path ?? "");
+    if (!norm0)
+      throw new Error("sa-wasm: fsChown path escapes "
+        + "root / is the root: " + path);
+    const norm = norm0.normalize("NFC");
+    const raw = vfsGetRaw(norm);
+    if (!raw)
+      throw new Error("sa-wasm: fsChown no such "
+        + "path: " + norm);
+    const follow = options.follow !== false
+      && raw.symlink;
+    if (follow && vfsResolve(norm).loop)
+      throw eloopError(norm);
+    const got = follow ? vfsGet(norm) : raw;
+    if (!got)
+      throw new Error("sa-wasm: fsChown no such "
+        + "path: " + norm);
+    const next = {
+      uid: (uid === null || uid === undefined
+        || uid === -1) ? (got.uid ?? null) : uid,
+      gid: (gid === null || gid === undefined
+        || gid === -1) ? (got.gid ?? null) : gid };
+    const target = follow
+      ? vfsResolve(norm).path : norm;
+    fsWatchHint = "chown";
+    fsOwnerHint = next;
+    const rc = raw.symlink && !follow
+      ? vfsSetLink(norm, raw.target,
+          raw.lastModified ?? null, raw.mode ?? null)
+      : vfsSet(target, got.bytes, got.dir,
+          got.lastModified ?? null, got.mode ?? null);
+    fsOwnerHint = undefined;
+    if (rc !== 0)
+      throw new Error("sa-wasm: fsChown write failed "
+        + "(code " + rc + ") at " + norm + ": "
+        + (ctx.lastError || "quota"));
+    const auth = isAuthPath(target);
+    return { path: norm, uid: next.uid,
+      gid: next.gid,
+      appliedTo: auth ? "overlay" : "simulated",
+      flushApplies: !auth };
+  };
+  // fsLink (cluster 56 hardlink): simulated layer
+  // only -- FSA/OPFS cannot create hardlinks, refused
+  // loudly there.  Links share one inode entry
+  // (h2:<id> -> \0inode|<id> body): writes through
+  // any link are visible at all, nlink counts links,
+  // deleting the last link drops the inode.
+  ctx.fsLink = (existing, path, options = {}) => {
+    if (!webMode())
+      throw new Error("sa-wasm: fsLink() needs web "
+        + "mode (browser localStorage or "
+        + "{webHost:true})");
+    const src0 = normPath(existing ?? "");
+    const dst0 = normPath(path ?? "");
+    if (!src0 || !dst0)
+      throw new Error("sa-wasm: fsLink path escapes "
+        + "root / is the root");
+    const src = src0.normalize("NFC");
+    const dst = dst0.normalize("NFC");
+    if (isAuthPath(src) || isAuthPath(dst))
+      throw new Error("sa-wasm: fsLink is "
+        + "simulated-layer only (authorized/OPFS "
+        + "roots cannot create hardlinks)");
+    const raw = vfsGetRaw(src);
+    if (!raw)
+      throw new Error("sa-wasm: fsLink no such path: "
+        + src);
+    if (raw.dir)
+      throw new Error("sa-wasm: fsLink cannot link "
+        + "a directory: " + src);
+    if (raw.symlink)
+      throw new Error("sa-wasm: fsLink cannot link "
+        + "a symlink (link its target): " + src);
+    const parent = dst.includes("/")
+      ? dst.slice(0, dst.lastIndexOf("/")) : "";
+    if (parent) {
+      const pg = vfsGet(parent);
+      if (!pg || !pg.dir)
+        throw new Error("sa-wasm: fsLink parent is "
+          + "not a directory: " + parent);
+    }
+    if (vfsGetRaw(dst) && options.overwrite !== true)
+      throw new Error("sa-wasm: fsLink target path "
+        + "already exists (pass {overwrite:true}): "
+        + dst);
+    if (!storage)
+      throw new Error("sa-wasm: fsLink needs "
+        + "localStorage");
+    let inode = raw.inode;
+    if (!inode) {
+      inode = Date.now().toString(36) + "-"
+        + Math.random().toString(36).slice(2, 10);
+      const body = (raw.uid != null || raw.gid != null)
+        ? "f3:" + (raw.lastModified ?? "") + ":"
+          + (raw.mode ?? 0o644).toString(8) + ":"
+          + (raw.uid ?? "") + ":" + (raw.gid ?? "")
+          + ":" + b64enc(raw.bytes)
+        : raw.mode !== null && raw.mode !== undefined
+          ? "f2:" + (raw.lastModified ?? "") + ":"
+            + raw.mode.toString(8) + ":"
+            + b64enc(raw.bytes)
+          : raw.lastModified === null
+            || raw.lastModified === undefined
+            ? "f:" + b64enc(raw.bytes)
+            : "f:" + raw.lastModified + ":"
+              + b64enc(raw.bytes);
+      try {
+        storage.setItem(fsPrefix + "\0inode|" + inode,
+          body);
+        storage.setItem(fsPrefix + src, "h2:" + inode);
+      } catch (e) {
+        throw new Error("sa-wasm: fsLink quota "
+          + "exceeded at " + src);
+      }
+    }
+    try {
+      storage.setItem(fsPrefix + dst, "h2:" + inode);
+    } catch (e) {
+      throw new Error("sa-wasm: fsLink quota "
+        + "exceeded at " + dst);
+    }
+    const got = vfsGetRaw(dst);
+    emitFsWatch("create", dst, got);
+    return { path: dst, existing: src, inode,
+      nlink: vfsList().filter((e) =>
+        e.inode === inode).length,
+      appliedTo: "simulated", flushApplies: false };
+  };
+  // Directory faces (cluster 59): the JS surface had
+  // stat/remove/import/export but no way to list a
+  // directory, create one, copy a file, or rename a
+  // subtree without going through a program.  These
+  // four close the file-manager loop on the same
+  // simulated + overlay layers (authorized paths go
+  // through the overlay, so flush semantics are the
+  // existing dirty/tombstone ones, nothing new).
+  const fsDirErr = (code, errno, msg) => {
+    const e = new Error("sa-wasm: " + msg);
+    e.code = code; e.errno = errno;
+    return e;
+  };
+  const fsNormArg = (face, path, allowRoot) => {
+    if (!webMode())
+      throw new Error("sa-wasm: " + face
+        + "() needs web mode (browser localStorage "
+        + "or {webHost:true})");
+    const norm0 = normPath(path ?? "");
+    if (norm0 === null || (!allowRoot && !norm0))
+      throw new Error("sa-wasm: " + face
+        + " path escapes root"
+        + (allowRoot ? "" : " / is the root")
+        + ": " + path);
+    return norm0.normalize("NFC");
+  };
+  const fsParentOf = (norm) => norm.includes("/")
+    ? norm.slice(0, norm.lastIndexOf("/")) : "";
+  const fsRequireParent = (face, norm) => {
+    const parent = fsParentOf(norm);
+    if (!parent) return;
+    const pg = vfsGet(parent);
+    if (!pg)
+      throw fsDirErr("ENOENT", 3, face
+        + " parent does not exist: " + parent);
+    if (!pg.dir)
+      throw fsDirErr("ENOTDIR", 6, face
+        + " parent is not a directory: " + parent);
+  };
+  // fsReaddir: direct children by default (implicit
+  // parent dirs synthesized from descendant paths, so
+  // seeded files list correctly), {recursive:true}
+  // for the whole subtree.  Entries carry the same
+  // metadata fsStat reports; {maxEntries} (default
+  // 10000) refuses loud instead of truncating.
+  ctx.fsReaddir = (path = "", options = {}) => {
+    const norm = fsNormArg("fsReaddir", path, true);
+    const cap = options.maxEntries ?? 10000;
+    if (!(cap === Infinity
+        || (Number.isInteger(cap) && cap >= 0)))
+      throw new Error("sa-wasm: fsReaddir "
+        + "maxEntries must be a non-negative integer, "
+        + "got " + cap);
+    const self = vfsGet(norm);
+    if (!self && norm && !vfsList().some((e) =>
+        e.path.startsWith(norm + "/")))
+      throw fsDirErr("ENOENT", 3,
+        "fsReaddir no such path: " + (norm || "."));
+    if (self && !self.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsReaddir not a directory: " + norm);
+    const prefix = norm ? norm + "/" : "";
+    const byPath = new Map();
+    for (const e of vfsList()) {
+      if (!e.path.startsWith(prefix)) continue;
+      const rest = e.path.slice(prefix.length);
+      if (!rest) continue;
+      if (options.recursive === true) {
+        byPath.set(e.path, e);
+        // Synthesize implicit intermediate dirs.
+        const parts = rest.split("/");
+        for (let i = 1; i < parts.length; i++) {
+          const ip = prefix
+            + parts.slice(0, i).join("/");
+          if (!byPath.has(ip)
+              && !vfsGetRaw(ip))
+            byPath.set(ip, { path: ip, dir: true,
+              symlink: false, hardlink: false,
+              inode: null, target: null, size: 0,
+              lastModified: null, mode: null,
+              uid: null, gid: null, implicit: true });
+        }
+      } else if (!rest.includes("/")) {
+        byPath.set(e.path, e);
+      } else {
+        const child = prefix + rest.split("/")[0];
+        if (!byPath.has(child) && !vfsGetRaw(child))
+          byPath.set(child, { path: child, dir: true,
+            symlink: false, hardlink: false,
+            inode: null, target: null, size: 0,
+            lastModified: null, mode: null,
+            uid: null, gid: null, implicit: true });
+      }
+    }
+    const entries = [...byPath.values()]
+      .sort((a, b) => a.path < b.path ? -1 : 1)
+      .map((e) => ({ name: e.path.includes("/")
+          ? e.path.slice(e.path.lastIndexOf("/") + 1)
+          : e.path,
+        path: e.path, dir: !!e.dir,
+        symlink: !!e.symlink,
+        target: e.target ?? null,
+        size: e.size ?? 0,
+        lastModified: e.lastModified ?? null,
+        mode: e.mode ?? null,
+        uid: e.uid ?? null, gid: e.gid ?? null,
+        hardlink: !!e.hardlink,
+        inode: e.inode ?? null,
+        implicit: !!e.implicit }));
+    if (entries.length > cap)
+      throw new Error("sa-wasm: fsReaddir "
+        + (norm || ".") + " has " + entries.length
+        + " entries over maxEntries " + cap
+        + "; raise the cap or list a subdirectory");
+    return entries;
+  };
+  // fsMkdir: explicit directory entry (mode/owner
+  // carried like import dirs).  Existing directory
+  // is ok ({created:[]}); a file/symlink in the way
+  // is EEXIST-shaped; {recursive:true} creates
+  // missing ancestors, without it a missing parent
+  // is ENOENT-shaped.
+  ctx.fsMkdir = (path, options = {}) => {
+    const norm = fsNormArg("fsMkdir", path, false);
+    if (options.mode !== undefined
+        && options.mode !== null
+        && validMode(options.mode) === null)
+      throw new Error("sa-wasm: fsMkdir mode must "
+        + "be an integer 0..0o7777 or null, got "
+        + options.mode);
+    const raw = vfsGetRaw(norm);
+    if (raw && raw.dir) return { path: norm,
+      created: [] };
+    if (raw)
+      throw fsDirErr("EEXIST", 6,
+        "fsMkdir path exists and is not a "
+        + "directory: " + norm);
+    const parts = norm.split("/");
+    const chain = [];
+    for (let i = 1; i <= parts.length; i++)
+      chain.push(parts.slice(0, i).join("/"));
+    const missing = chain.filter((p) => !vfsGetRaw(p));
+    for (const p of chain) {
+      const g = vfsGetRaw(p);
+      if (g && !g.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsMkdir ancestor is not a directory: "
+          + p);
+    }
+    if (missing.length > 1
+        && options.recursive !== true)
+      throw fsDirErr("ENOENT", 3,
+        "fsMkdir parent does not exist: "
+        + fsParentOf(norm)
+        + " (pass {recursive:true})");
+    const created = [];
+    for (const p of missing) {
+      if (options.uid !== undefined
+          || options.gid !== undefined)
+        fsOwnerHint = {
+          uid: options.uid ?? null,
+          gid: options.gid ?? null };
+      const rc = vfsSetRaw(p, new Uint8Array(0),
+        true, null,
+        p === norm ? (options.mode ?? null) : null);
+      fsOwnerHint = undefined;
+      if (rc !== 0)
+        throw new Error("sa-wasm: fsMkdir failed "
+          + "(code " + rc + ") at " + p + ": "
+          + (ctx.lastError || "quota"));
+      created.push(p);
+    }
+    return { path: norm, created };
+  };
+  // fsCopyFile: bytes + mode/mtime/owner preserved;
+  // a symlink source copies its target's bytes
+  // (follow, like cp without -P); hardlink source
+  // copies bytes to a NEW file (identity not shared
+  // -- fsLink is the sharing face).  Existing
+  // destination refused unless {overwrite:true};
+  // a directory on either side is EISDIR-shaped.
+  ctx.fsCopyFile = (src, dst, options = {}) => {
+    const s = fsNormArg("fsCopyFile", src, false);
+    const d = fsNormArg("fsCopyFile", dst, false);
+    if (vfsResolve(s).loop) throw eloopError(s);
+    const got = vfsGet(s);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsCopyFile no such path: " + s);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        "fsCopyFile source is a directory: " + s);
+    fsRequireParent("fsCopyFile", d);
+    const prev = vfsGetRaw(d);
+    if (prev && prev.dir)
+      throw fsDirErr("EISDIR", 6,
+        "fsCopyFile destination is a directory: "
+        + d);
+    if (prev && options.overwrite !== true)
+      throw fsDirErr("EEXIST", 6,
+        "fsCopyFile destination exists (pass "
+        + "{overwrite:true}): " + d);
+    fsOwnerHint = { uid: got.uid ?? null,
+      gid: got.gid ?? null };
+    const rc = vfsSetRaw(d, got.bytes.slice(), false,
+      got.lastModified ?? null, got.mode ?? null);
+    fsOwnerHint = undefined;
+    if (rc !== 0)
+      throw new Error("sa-wasm: fsCopyFile failed "
+        + "(code " + rc + ") at " + d + ": "
+        + (ctx.lastError || "quota"));
+    return { path: d, from: s,
+      size: got.bytes.length };
+  };
+  // fsRename: whole-subtree move (the program face
+  // moves one entry; a JS file manager needs the
+  // tree).  Symlinks move as links, hardlinks keep
+  // their inode identity, metadata rides along;
+  // watch sees one rename event per moved entry
+  // after both sides land.  Destination inside the
+  // source subtree and existing destination (unless
+  // {overwrite:true} on a file/empty-dir) refuse.
+  ctx.fsRename = (src, dst, options = {}) => {
+    const s = fsNormArg("fsRename", src, false);
+    const d = fsNormArg("fsRename", dst, false);
+    const raw = vfsGetRaw(s);
+    if (!raw)
+      throw fsDirErr("ENOENT", 3,
+        "fsRename no such path: " + s);
+    if (s === d) return { path: d, from: s,
+      moved: [] };
+    if (d.startsWith(s + "/"))
+      throw fsDirErr("EINVAL", 1,
+        "fsRename destination is inside the "
+        + "source subtree: " + d);
+    fsRequireParent("fsRename", d);
+    const prev = vfsGetRaw(d);
+    if (prev) {
+      const prevKids = vfsList().some((e) =>
+        e.path.startsWith(d + "/"));
+      if (options.overwrite !== true || prevKids
+          || (prev.dir && !raw.dir)
+          || (!prev.dir && raw.dir))
+        throw fsDirErr("EEXIST", 6,
+          "fsRename destination exists (pass "
+          + "{overwrite:true} for a file or empty "
+          + "directory): " + d);
+    }
+    const entries = vfsList().filter((e) =>
+      e.path === s || e.path.startsWith(s + "/"))
+      .sort((a, b) => a.path < b.path ? -1 : 1);
+    if (!entries.some((e) => e.path === s))
+      entries.unshift({ path: s, dir: !!raw.dir,
+        symlink: !!raw.symlink,
+        target: raw.target ?? null,
+        size: raw.dir ? 0 : raw.bytes.length,
+        lastModified: raw.lastModified ?? null,
+        mode: raw.mode ?? null,
+        uid: raw.uid ?? null, gid: raw.gid ?? null,
+        hardlink: !!raw.hardlink,
+        inode: raw.inode ?? null });
+    // Snapshot bytes before mutating (overlay copies).
+    const snap = entries.map((e) => {
+      const g = vfsGetRaw(e.path);
+      return { ...e, bytes: g && !g.dir
+          ? g.bytes.slice() : new Uint8Array(0) };
+    });
+    const moved = [];
+    fsWatchMute++;
+    try {
+      if (prev) vfsRemove(d);
+      for (const e of snap) {
+        const nd = d + e.path.slice(s.length);
+        let rc;
+        if (e.symlink) {
+          fsOwnerHint = { uid: e.uid ?? null,
+            gid: e.gid ?? null };
+          rc = vfsSetLink(nd, e.target,
+            e.lastModified ?? null, e.mode ?? null);
+          fsOwnerHint = undefined;
+        } else if (e.hardlink && storage
+            && !isAuthPath(nd)) {
+          try {
+            storage.setItem(fsPrefix + nd,
+              "h2:" + e.inode);
+            rc = 0;
+          } catch (err) { rc = 6; }
+        } else {
+          fsOwnerHint = { uid: e.uid ?? null,
+            gid: e.gid ?? null };
+          rc = vfsSetRaw(nd, e.bytes, !!e.dir,
+            e.lastModified ?? null, e.mode ?? null);
+          fsOwnerHint = undefined;
+        }
+        if (rc !== 0)
+          throw new Error("sa-wasm: fsRename failed "
+            + "(code " + rc + ") at " + nd + ": "
+            + (ctx.lastError || "quota")
+            + "; already moved: "
+            + moved.join(","));
+        moved.push(nd);
+      }
+      for (const e of [...snap].reverse())
+        vfsRemove(e.path);
+    } finally { fsWatchMute--; }
+    for (const e of snap) {
+      const nd = d + e.path.slice(s.length);
+      emitFsWatch("rename", nd,
+        { dir: !!e.dir, symlink: !!e.symlink,
+          bytes: e.bytes,
+          lastModified: e.lastModified ?? null,
+          mode: e.mode ?? null,
+          uid: e.uid ?? null, gid: e.gid ?? null },
+        "local", e.path);
+    }
+    return { path: d, from: s, moved };
+  };
+  // File read/write faces (cluster 60): directory
+  // faces landed in 59, but a JS file manager still
+  // could not read or write a file's bytes without
+  // export/import round-trips.  Same simulated +
+  // overlay layers; symlinks follow (write-through),
+  // hardlinks share the inode, metadata preserved
+  // unless explicitly overridden.
+  const fsDataBytes = (face, data) => {
+    if (typeof data === "string")
+      return new TextEncoder().encode(data);
+    if (data instanceof Uint8Array) return data.slice();
+    if (data instanceof ArrayBuffer)
+      return new Uint8Array(data.slice(0));
+    if (ArrayBuffer.isView(data))
+      return new Uint8Array(data.buffer.slice(
+        data.byteOffset,
+        data.byteOffset + data.byteLength));
+    throw new Error("sa-wasm: " + face
+      + " data must be a string, Uint8Array, "
+      + "ArrayBuffer, or typed array");
+  };
+  const fsWriteCommon = (face, path, data, options,
+      append) => {
+    const norm = fsNormArg(face, path, false);
+    const bytes = fsDataBytes(face, data);
+    if (options.mode !== undefined
+        && options.mode !== null
+        && validMode(options.mode) === null)
+      throw new Error("sa-wasm: " + face
+        + " mode must be an integer 0..0o7777 or "
+        + "null, got " + options.mode);
+    if (vfsResolve(norm).loop) throw eloopError(norm);
+    const prev = vfsGet(norm);
+    if ((prev && prev.dir) || (!prev
+        && vfsList().some((e) =>
+          e.path.startsWith(norm + "/"))))
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (!prev) {
+      const parent = fsParentOf(norm);
+      const pg = parent ? vfsGet(parent) : null;
+      const implicit = parent && !pg
+        && vfsList().some((e) =>
+          e.path.startsWith(parent + "/"));
+      if (parent && !pg && !implicit) {
+        if (options.createParents !== true)
+          throw fsDirErr("ENOENT", 3, face
+            + " parent does not exist: " + parent
+            + " (pass {createParents:true})");
+        ctx.fsMkdir(parent, { recursive: true });
+      } else if (parent && pg && !pg.dir)
+        throw fsDirErr("ENOTDIR", 6, face
+          + " parent is not a directory: " + parent);
+    }
+    const out = append && prev
+      ? (() => { const o = new Uint8Array(
+          prev.bytes.length + bytes.length);
+          o.set(prev.bytes); o.set(bytes,
+            prev.bytes.length); return o; })()
+      : bytes;
+    if (options.uid !== undefined
+        || options.gid !== undefined)
+      fsOwnerHint = { uid: options.uid ?? null,
+        gid: options.gid ?? null };
+    const rc = vfsSet(norm, out, false,
+      options.lastModified, options.mode);
+    fsOwnerHint = undefined;
+    if (rc !== 0)
+      throw new Error("sa-wasm: " + face
+        + " failed (code " + rc + ") at " + norm
+        + ": " + (ctx.lastError || "quota"));
+    return { path: norm, size: out.length,
+      written: bytes.length, created: !prev };
+  };
+  ctx.fsReadFile = (path, options = {}) => {
+    const norm = fsNormArg("fsReadFile", path, false);
+    if (options.encoding !== undefined
+        && options.encoding !== "utf8"
+        && options.encoding !== "utf-8")
+      throw new Error("sa-wasm: fsReadFile encoding "
+        + "must be \"utf8\" when given, got "
+        + options.encoding);
+    if (vfsResolve(norm).loop) throw eloopError(norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsReadFile no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        "fsReadFile path is a directory: " + norm);
+    const bytes = got.bytes.slice();
+    const r = { path: norm, size: bytes.length,
+      bytes, lastModified: got.lastModified ?? null,
+      mode: got.mode ?? null };
+    if (options.encoding)
+      r.text = new TextDecoder().decode(bytes);
+    return r;
+  };
+  ctx.fsWriteFile = (path, data, options = {}) =>
+    fsWriteCommon("fsWriteFile", path, data, options,
+      false);
+  ctx.fsAppendFile = (path, data, options = {}) =>
+    fsWriteCommon("fsAppendFile", path, data,
+      options, true);
+  ctx.fsTruncate = (path, length = 0) => {
+    const norm = fsNormArg("fsTruncate", path, false);
+    if (!(Number.isInteger(length) && length >= 0))
+      throw new Error("sa-wasm: fsTruncate length "
+        + "must be a non-negative integer, got "
+        + length);
+    if (vfsResolve(norm).loop) throw eloopError(norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsTruncate no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        "fsTruncate path is a directory: " + norm);
+    const out = new Uint8Array(length);
+    out.set(got.bytes.subarray(0,
+      Math.min(length, got.bytes.length)));
+    const rc = vfsSet(norm, out, false,
+      undefined, undefined);
+    if (rc !== 0)
+      throw new Error("sa-wasm: fsTruncate failed "
+        + "(code " + rc + ") at " + norm + ": "
+        + (ctx.lastError || "quota"));
+    return { path: norm, size: length,
+      previousSize: got.bytes.length };
+  };
+  // Existence/access/utimes/cp faces (cluster 61):
+  // the JS surface could stat/read/write/rename but
+  // had no exists/access probe, no way to stamp a
+  // file's mtime without rewriting bytes, and no
+  // recursive directory copy (fsCopyFile is one
+  // file).  Same simulated + overlay layers.
+  ctx.fsExists = (path, options = {}) => {
+    const norm = fsNormArg("fsExists", path, true);
+    if (!norm) return true;
+    const raw = vfsGetRaw(norm);
+    if (!raw)
+      return vfsList().some((e) =>
+        e.path.startsWith(norm + "/"));
+    if (options.follow === false) return true;
+    return !!vfsGet(norm);
+  };
+  // fsAccess: mode is a subset string of "rwx" or a
+  // numeric mask (4 read / 2 write / 1 execute, Node
+  // constants shape).  There is no process uid in
+  // the web layer, so a bit counts when ANY class
+  // (owner/group/other) grants it; a stored mode of
+  // null means no restriction was recorded and every
+  // bit reads accessible.  Missing path ENOENT:3,
+  // loop ELOOP:40, denied EACCES:4 (compressed
+  // table, cluster 57).
+  ctx.fsAccess = (path, mode = "") => {
+    const norm = fsNormArg("fsAccess", path, true);
+    let want = 0;
+    if (typeof mode === "string") {
+      for (const c of mode) {
+        if (c === "r") want |= 4;
+        else if (c === "w") want |= 2;
+        else if (c === "x") want |= 1;
+        else throw new Error("sa-wasm: fsAccess "
+          + "mode must be a subset of \"rwx\" or a "
+          + "numeric 4/2/1 mask, got " + mode);
+      }
+    } else if (Number.isInteger(mode)
+        && mode >= 0 && mode <= 7) {
+      want = mode;
+    } else {
+      throw new Error("sa-wasm: fsAccess mode must "
+        + "be a subset of \"rwx\" or a numeric 4/2/1 "
+        + "mask, got " + mode);
+    }
+    let got = null;
+    if (!norm) {
+      got = { dir: true, mode: 0o755 };
+    } else {
+      if (vfsResolve(norm).loop)
+        throw eloopError(norm);
+      got = vfsGet(norm);
+      if (!got && vfsList().some((e) =>
+          e.path.startsWith(norm + "/")))
+        got = { dir: true, mode: null };
+    }
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsAccess no such path: " + norm);
+    const m = got.mode ?? null;
+    const has = (bit) => m === null
+      || (m & (bit << 6 | bit << 3 | bit)) !== 0;
+    const out = { path: norm, dir: !!got.dir,
+      mode: m, readable: has(4), writable: has(2),
+      executable: has(1) };
+    if ((want & 4 && !out.readable)
+        || (want & 2 && !out.writable)
+        || (want & 1 && !out.executable))
+      throw fsDirErr("EACCES", 4,
+        "fsAccess denied (mode "
+        + (m === null ? "null" : m.toString(8))
+        + "): " + norm);
+    return out;
+  };
+  // fsUtimes: stamp lastModified without touching
+  // bytes/mode/owner.  Follows symlinks by default;
+  // {follow:false} stamps the link itself (simulated
+  // layer).  Directories carry no stored mtime in
+  // this layer, so a dir stamp refuses loud instead
+  // of pretending.  Authorized/OPFS paths stamp the
+  // overlay; flush writes bytes back and the real
+  // file mtime becomes the flush instant (FSA has
+  // no utimes, cluster 52 disclosure stands).
+  ctx.fsUtimes = (path, lastModified,
+      options = {}) => {
+    const norm = fsNormArg("fsUtimes", path, false);
+    const stamp = validMtime(lastModified);
+    if (stamp === null)
+      throw new Error("sa-wasm: fsUtimes "
+        + "lastModified must be a finite number "
+        + ">= 0 (ms), got " + lastModified);
+    const raw = vfsGetRaw(norm);
+    if (!raw)
+      throw fsDirErr("ENOENT", 3,
+        "fsUtimes no such path: " + norm);
+    if (options.follow === false && raw.symlink) {
+      fsOwnerHint = { uid: raw.uid ?? null,
+        gid: raw.gid ?? null };
+      const rc = vfsSetLink(norm, raw.target,
+        stamp, raw.mode ?? null);
+      fsOwnerHint = undefined;
+      if (rc !== 0)
+        throw new Error("sa-wasm: fsUtimes failed "
+          + "(code " + rc + ") at " + norm + ": "
+          + (ctx.lastError || "quota"));
+      return { path: norm, lastModified: stamp,
+        symlink: true };
+    }
+    if (vfsResolve(norm).loop)
+      throw eloopError(norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        "fsUtimes no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        "fsUtimes directories carry no stored "
+        + "mtime in this layer: " + norm);
+    const dest = vfsResolve(norm).path;
+    fsOwnerHint = { uid: got.uid ?? null,
+      gid: got.gid ?? null };
+    const rc = vfsSetRaw(dest, got.bytes.slice(),
+      false, stamp, got.mode ?? null);
+    fsOwnerHint = undefined;
+    if (rc !== 0)
+      throw new Error("sa-wasm: fsUtimes failed "
+        + "(code " + rc + ") at " + norm + ": "
+        + (ctx.lastError || "quota"));
+    return { path: dest, lastModified: stamp,
+      symlink: false };
+  };
+  // fsCp: recursive copy.  Files copy like
+  // fsCopyFile (metadata preserved, hardlinks land
+  // as new files); directories copy the whole
+  // subtree including implicit dirs and empty dirs;
+  // symlinks copy as links unless {deref:true}.
+  // Destination inside the source subtree refuses
+  // EINVAL; an existing destination needs
+  // {overwrite:true} (a non-empty destination dir
+  // merges entry-wise under overwrite, a file over
+  // a dir or dir over a file always refuses).
+  // A mid-copy failure throws with e.copied naming
+  // what already landed (no silent partial).
+  ctx.fsCp = (src, dst, options = {}) => {
+    const s = fsNormArg("fsCp", src, false);
+    const d = fsNormArg("fsCp", dst, false);
+    if (s === d)
+      throw fsDirErr("EINVAL", 1,
+        "fsCp source and destination are the "
+        + "same path: " + s);
+    if (d.startsWith(s + "/"))
+      throw fsDirErr("EINVAL", 1,
+        "fsCp destination is inside the source "
+        + "subtree: " + d);
+    const raw = vfsGetRaw(s);
+    const kids = vfsList().filter((e) =>
+      e.path.startsWith(s + "/"));
+    if (!raw && !kids.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsCp no such path: " + s);
+    const srcDir = raw ? !!raw.dir : true;
+    if (raw && raw.symlink
+        && options.deref !== true) {
+      fsRequireParent("fsCp", d);
+      const prev = vfsGetRaw(d);
+      if (prev && options.overwrite !== true)
+        throw fsDirErr("EEXIST", 6,
+          "fsCp destination exists (pass "
+          + "{overwrite:true}): " + d);
+      if (prev && prev.dir)
+        throw fsDirErr("EISDIR", 6,
+          "fsCp destination is a directory: " + d);
+      fsOwnerHint = { uid: raw.uid ?? null,
+        gid: raw.gid ?? null };
+      const rc = vfsSetLink(d, raw.target,
+        raw.lastModified ?? null, raw.mode ?? null);
+      fsOwnerHint = undefined;
+      if (rc !== 0)
+        throw new Error("sa-wasm: fsCp failed "
+          + "(code " + rc + ") at " + d + ": "
+          + (ctx.lastError || "quota"));
+      return { path: d, from: s, copied: [d] };
+    }
+    if (!srcDir) {
+      const one = ctx.fsCopyFile(s, d,
+        { overwrite: options.overwrite === true });
+      return { path: d, from: s,
+        copied: [one.path] };
+    }
+    fsRequireParent("fsCp", d);
+    const prev = vfsGetRaw(d);
+    if (prev && !prev.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsCp destination is not a directory: "
+        + d);
+    if (prev && options.overwrite !== true)
+      throw fsDirErr("EEXIST", 6,
+        "fsCp destination exists (pass "
+        + "{overwrite:true} to merge): " + d);
+    // Snapshot the subtree before mutating.
+    const entries = [];
+    const seen = new Set();
+    const pushEntry = (e) => {
+      if (seen.has(e.path)) return;
+      seen.add(e.path); entries.push(e);
+    };
+    if (raw) pushEntry({ path: s, dir: true,
+      symlink: false, target: null,
+      lastModified: raw.lastModified ?? null,
+      mode: raw.mode ?? null, uid: raw.uid ?? null,
+      gid: raw.gid ?? null });
+    else pushEntry({ path: s, dir: true,
+      symlink: false, target: null,
+      lastModified: null, mode: null,
+      uid: null, gid: null });
+    for (const e of kids) {
+      const parts = e.path.slice(s.length + 1)
+        .split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const ip = s + "/"
+          + parts.slice(0, i).join("/");
+        if (!vfsGetRaw(ip))
+          pushEntry({ path: ip, dir: true,
+            symlink: false, target: null,
+            lastModified: null, mode: null,
+            uid: null, gid: null });
+      }
+      pushEntry(e);
+    }
+    entries.sort((a, b) =>
+      a.path < b.path ? -1 : 1);
+    const snap = entries.map((e) => {
+      const g = vfsGetRaw(e.path);
+      return { ...e,
+        bytes: g && !g.dir && !g.symlink
+          ? g.bytes.slice() : new Uint8Array(0) };
+    });
+    const copied = [];
+    try {
+      for (const e of snap) {
+        const nd = d + e.path.slice(s.length);
+        const ex = vfsGetRaw(nd);
+        if (ex && options.overwrite !== true)
+          throw fsDirErr("EEXIST", 6,
+            "fsCp destination exists (pass "
+            + "{overwrite:true}): " + nd);
+        if (ex && !!ex.dir !== !!e.dir)
+          throw fsDirErr(ex.dir ? "EISDIR"
+            : "ENOTDIR", 6,
+            "fsCp destination kind mismatch: "
+            + nd);
+        let rc;
+        if (e.symlink && options.deref !== true) {
+          fsOwnerHint = { uid: e.uid ?? null,
+            gid: e.gid ?? null };
+          rc = vfsSetLink(nd, e.target,
+            e.lastModified ?? null,
+            e.mode ?? null);
+          fsOwnerHint = undefined;
+        } else if (e.symlink) {
+          if (vfsResolve(e.path).loop)
+            throw eloopError(e.path);
+          const g = vfsGet(e.path);
+          if (!g)
+            throw fsDirErr("ENOENT", 3,
+              "fsCp dangling symlink: " + e.path);
+          fsOwnerHint = { uid: g.uid ?? null,
+            gid: g.gid ?? null };
+          rc = vfsSetRaw(nd, g.bytes.slice(),
+            !!g.dir, g.lastModified ?? null,
+            g.mode ?? null);
+          fsOwnerHint = undefined;
+        } else {
+          fsOwnerHint = { uid: e.uid ?? null,
+            gid: e.gid ?? null };
+          rc = vfsSetRaw(nd, e.bytes, !!e.dir,
+            e.lastModified ?? null,
+            e.mode ?? null);
+          fsOwnerHint = undefined;
+        }
+        if (rc !== 0)
+          throw new Error("sa-wasm: fsCp failed "
+            + "(code " + rc + ") at " + nd + ": "
+            + (ctx.lastError || "quota"));
+        copied.push(nd);
+      }
+    } catch (err) {
+      err.copied = copied;
+      throw err;
+    }
+    return { path: d, from: s, copied };
+  };
+  // Glob/du faces (cluster 62): the JS surface could
+  // list one directory (fsReaddir) but a web file
+  // manager still had no pattern search across the
+  // tree and no subtree size accounting for quota
+  // display.  Same simulated + overlay layers;
+  // implicit dirs are candidates, symlinks match as
+  // links (never followed into), hardlink inodes
+  // count once in fsDu.
+  // Cluster 63 (lion 100297): brace nesting is
+  // supported but expansion is capped (default
+  // 256 leaves, {maxExpansions}) so {a,b} repeated
+  // cannot explode combinatorially; braces/commas
+  // inside [...] are literal.  Unbalanced braces
+  // and unterminated/invalid classes (incl. a
+  // reversed range) refuse EINVAL:1.  Class
+  // negation is [!...] or [^...]; matching is
+  // exact case-sensitive, backslash is literal
+  // (no escape form).
+  // Cluster 64 (lion 100356 three confirmations):
+  // maxExpansions counts expansion LEAVES before
+  // any dedup -- exactly cap leaves pass, cap+1
+  // refuses, and {a,a} repeated hits the cap even
+  // though the deduped result is one pattern.
+  // `**` spans segments only as a whole segment;
+  // inside a segment (a**, **a) it is just two
+  // `*` wildcards and never crosses `/`.  Class
+  // edges: a leading `]` is a literal member
+  // ([]a], [!]a]), a leading/trailing `-` is
+  // literal, and POSIX classes [:alpha:] etc.
+  // inside [...] are supported (ASCII sets);
+  // an unknown POSIX name refuses EINVAL:1.
+  const fsGlobClassEnd = (s, i) => {
+    let j = i + 1;
+    if (s[j] === "!" || s[j] === "^") j++;
+    if (s[j] === "]") j++;
+    while (j < s.length && s[j] !== "]") {
+      if (s[j] === "[" && s[j + 1] === ":") {
+        const k = s.indexOf(":]", j + 2);
+        if (k >= 0) { j = k + 2; continue; }
+      }
+      j++;
+    }
+    return j < s.length ? j : -1;
+  };
+  const fsGlobPosix = {
+    alpha: "A-Za-z", digit: "0-9",
+    alnum: "A-Za-z0-9", upper: "A-Z",
+    lower: "a-z", xdigit: "A-Fa-f0-9",
+    space: " \\t\\n\\v\\f\\r", blank: " \\t",
+    cntrl: "\\x00-\\x1f\\x7f",
+    print: "\\x20-\\x7e", graph: "\\x21-\\x7e",
+    punct: "!-/:-@\\[-`{-~" };
+  const fsGlobExpand = (pat, budget) => {
+    let open = -1;
+    for (let i = 0; i < pat.length; i++) {
+      if (pat[i] === "[") {
+        const j = fsGlobClassEnd(pat, i);
+        if (j < 0) break;
+        i = j;
+      } else if (pat[i] === "{") { open = i; break; }
+      else if (pat[i] === "}")
+        throw fsDirErr("EINVAL", 1,
+          "fsGlob unbalanced brace in pattern: "
+          + pat);
+    }
+    if (open < 0) {
+      if (++budget.n > budget.cap)
+        throw fsDirErr("EINVAL", 1,
+          "fsGlob brace expansion over "
+          + "maxExpansions " + budget.cap
+          + " in pattern: " + budget.pat);
+      return [pat];
+    }
+    let depth = 0, close = -1;
+    for (let i = open; i < pat.length; i++) {
+      if (pat[i] === "[") {
+        const j = fsGlobClassEnd(pat, i);
+        if (j < 0) break;
+        i = j;
+      } else if (pat[i] === "{") depth++;
+      else if (pat[i] === "}" && --depth === 0) {
+        close = i; break; }
+    }
+    if (close < 0)
+      throw fsDirErr("EINVAL", 1,
+        "fsGlob unbalanced brace in pattern: "
+        + pat);
+    const inner = pat.slice(open + 1, close);
+    const alts = [];
+    let d = 0, start = 0;
+    for (let i = 0; i <= inner.length; i++) {
+      if (i < inner.length && inner[i] === "[") {
+        const j = fsGlobClassEnd(inner, i);
+        if (j >= 0) { i = j; continue; }
+      }
+      if (i === inner.length
+          || (inner[i] === "," && d === 0)) {
+        alts.push(inner.slice(start, i));
+        start = i + 1;
+      } else if (inner[i] === "{") d++;
+      else if (inner[i] === "}") d--;
+    }
+    const out = [];
+    for (const a of alts)
+      for (const rest of fsGlobExpand(
+          pat.slice(0, open) + a
+          + pat.slice(close + 1), budget))
+        out.push(rest);
+    return out;
+  };
+  const fsGlobSegRe = (seg) => {
+    let re = "^";
+    for (let i = 0; i < seg.length; i++) {
+      const c = seg[i];
+      if (c === "*") re += "[^/]*";
+      else if (c === "?") re += "[^/]";
+      else if (c === "[") {
+        const j = fsGlobClassEnd(seg, i);
+        if (j < 0)
+          throw fsDirErr("EINVAL", 1,
+            "fsGlob unterminated character class "
+            + "in pattern segment: " + seg);
+        let cls = seg.slice(i + 1, j);
+        let neg = "";
+        if (cls.startsWith("!")
+            || cls.startsWith("^")) {
+          neg = "^"; cls = cls.slice(1);
+        }
+        let body = "";
+        for (let k = 0; k < cls.length; k++) {
+          if (cls[k] === "[" && cls[k + 1] === ":") {
+            const e = cls.indexOf(":]", k + 2);
+            if (e >= 0) {
+              const name = cls.slice(k + 2, e);
+              if (!(name in fsGlobPosix))
+                throw fsDirErr("EINVAL", 1,
+                  "fsGlob unknown POSIX class [:"
+                  + name + ":] in pattern segment: "
+                  + seg);
+              body += fsGlobPosix[name];
+              k = e + 1;
+              continue;
+            }
+          }
+          body += (cls[k] === "]"
+              || cls[k] === "\\")
+            ? "\\" + cls[k] : cls[k];
+        }
+        re += "[" + neg + body + "]";
+        i = j;
+      } else
+        re += c.replace(/[.+^${}()|\\]/g, "\\$&");
+    }
+    try { return new RegExp(re + "$"); }
+    catch (e) {
+      throw fsDirErr("EINVAL", 1,
+        "fsGlob invalid character class in "
+        + "pattern segment: " + seg);
+    }
+  };
+  // fsGlob(pattern, {cwd, dot, onlyFiles, onlyDirs,
+  // maxMatches, maxExpansions}): `*`/`?`/`[...]`
+  // within a segment, `**` as a whole segment
+  // spans zero or more segments (a/**/b matches
+  // a/b; trailing a/** also matches a itself),
+  // `{a,b}` alternation (nested, empty alternative
+  // allowed, {a} is a).  Dot-names match only a
+  // dot-led segment or {dot:true}; `**` never
+  // crosses a dot segment without dot:true, but
+  // an explicit dot-led segment after it matches.
+  // `..` segments refuse EINVAL; a leading `/` is
+  // root-relative.  onlyFiles+onlyDirs together
+  // refuse EINVAL; cwd must be an existing real
+  // or implicit directory (missing ENOENT:3,
+  // file/symlink ENOTDIR:6, never followed).
+  // Results sort by path (code-unit order) and
+  // duplicate expansions ({a,a}) dedup to one
+  // entry.  Over maxMatches (default 10000)
+  // refuses loud, never truncates.
+  // maxExpansions (default 256) counts leaves
+  // before dedup: exactly cap passes, cap+1
+  // refuses EINVAL even if all leaves dedup to
+  // one.  `**` inside a segment (a**, **a) is
+  // two segment-local `*`, never crossing `/`.
+  // Classes: leading `]` literal member,
+  // leading/trailing `-` literal, POSIX
+  // [:alpha:]/[:digit:]/... supported (ASCII),
+  // unknown POSIX name EINVAL:1.
+  ctx.fsGlob = (pattern, options = {}) => {
+    if (typeof pattern !== "string" || !pattern)
+      throw new Error("sa-wasm: fsGlob pattern must "
+        + "be a non-empty string, got " + pattern);
+    const cwd = options.cwd === undefined
+      ? "" : fsNormArg("fsGlob", options.cwd, true);
+    const cap = options.maxMatches ?? 10000;
+    if (!(cap === Infinity
+        || (Number.isInteger(cap) && cap >= 0)))
+      throw new Error("sa-wasm: fsGlob maxMatches "
+        + "must be a non-negative integer, got "
+        + cap);
+    const xcap = options.maxExpansions ?? 256;
+    if (!(xcap === Infinity
+        || (Number.isInteger(xcap) && xcap >= 0)))
+      throw new Error("sa-wasm: fsGlob "
+        + "maxExpansions must be a non-negative "
+        + "integer, got " + xcap);
+    if (options.onlyFiles === true
+        && options.onlyDirs === true)
+      throw fsDirErr("EINVAL", 1,
+        "fsGlob onlyFiles and onlyDirs are "
+        + "mutually exclusive");
+    let pat = pattern.normalize("NFC");
+    if (pat.startsWith("/")) pat = pat.slice(1);
+    if (pat.startsWith("./")) pat = pat.slice(2);
+    const expanded = fsGlobExpand(pat,
+      { n: 0, cap: xcap, pat: pattern });
+    const pats = expanded.map((q) => {
+      const segs = q.split("/").filter((x) => x);
+      if (segs.some((x) => x === ".."))
+        throw fsDirErr("EINVAL", 1,
+          "fsGlob pattern escapes root: "
+          + pattern);
+      return segs.map((x) => x === "**"
+        ? "**" : fsGlobSegRe(x));
+    });
+    const dotSeg = expanded.map((q) =>
+      q.split("/").filter((x) => x)
+        .map((x) => x.startsWith(".")));
+    const byPath = new Map();
+    for (const e of vfsList()) {
+      byPath.set(e.path, e);
+      const parts = e.path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const ip = parts.slice(0, i).join("/");
+        if (!byPath.has(ip))
+          byPath.set(ip, { path: ip, dir: true,
+            symlink: false, hardlink: false,
+            inode: null, target: null, size: 0,
+            lastModified: null, mode: null,
+            uid: null, gid: null, implicit: true });
+      }
+    }
+    if (cwd) {
+      const ce = byPath.get(cwd);
+      if (!ce)
+        throw fsDirErr("ENOENT", 3,
+          "fsGlob cwd no such path: " + cwd);
+      if (!ce.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsGlob cwd is not a directory: "
+          + cwd);
+    }
+    const matchSegs = (res, dots, names) => {
+      if (!res.length) return !names.length;
+      if (res[0] === "**") {
+        for (let k = 0; k <= names.length; k++) {
+          if (k > 0 && options.dot !== true
+              && names[k - 1].startsWith("."))
+            break;
+          if (matchSegs(res.slice(1),
+              dots.slice(1), names.slice(k)))
+            return true;
+        }
+        return false;
+      }
+      if (!names.length) return false;
+      if (options.dot !== true
+          && names[0].startsWith(".")
+          && !dots[0])
+        return false;
+      return res[0].test(names[0])
+        && matchSegs(res.slice(1), dots.slice(1),
+          names.slice(1));
+    };
+    const prefix = cwd ? cwd + "/" : "";
+    const out = [];
+    for (const e of byPath.values()) {
+      if (prefix && !e.path.startsWith(prefix))
+        continue;
+      const rel = e.path.slice(prefix.length);
+      if (!rel) continue;
+      const names = rel.split("/");
+      let hit = false;
+      for (let i = 0; i < pats.length; i++)
+        if (matchSegs(pats[i], dotSeg[i], names)) {
+          hit = true; break; }
+      if (!hit) continue;
+      if (options.onlyFiles === true && e.dir)
+        continue;
+      if (options.onlyDirs === true && !e.dir)
+        continue;
+      out.push({ name: names[names.length - 1],
+        path: e.path, dir: !!e.dir,
+        symlink: !!e.symlink,
+        target: e.target ?? null,
+        size: e.size ?? 0,
+        lastModified: e.lastModified ?? null,
+        mode: e.mode ?? null,
+        uid: e.uid ?? null, gid: e.gid ?? null,
+        hardlink: !!e.hardlink,
+        inode: e.inode ?? null,
+        implicit: !!e.implicit });
+    }
+    out.sort((a, b) => a.path < b.path ? -1
+      : a.path > b.path ? 1 : 0);
+    if (out.length > cap)
+      throw new Error("sa-wasm: fsGlob " + pattern
+        + " has " + out.length
+        + " matches over maxMatches " + cap
+        + "; raise the cap or narrow the pattern");
+    return out;
+  };
+  // fsDu(path = "", {maxEntries}): subtree size
+  // accounting.  Bytes are logical file lengths
+  // (the simulated layer stores real bytes, so a
+  // zero-extended file counts its full length;
+  // there is no sparse/allocation accounting).
+  // File bytes count once per hardlink inode;
+  // symlink stored bytes report separately
+  // (symlinkBytes) and never follow.  largest is
+  // size-descending, path-ascending on ties, a
+  // hardlink inode enters once under its
+  // lexicographically first path, symlinks/dirs
+  // never enter.  Over maxEntries refuses loud
+  // with no partial result.  The named root
+  // counts in dirs when it is a directory
+  // (explicit or implicit); the virtual root ""
+  // itself does not.  A file path accounts
+  // itself; missing is ENOENT:3.
+  // largest holds regular files only (one entry
+  // per hardlink inode): symlink stored bytes
+  // never enter it, they report only in
+  // symlinkBytes.  maxEntries counts every
+  // accounted entry in the subtree -- files,
+  // symlinks, explicit and implicit dirs, and
+  // the named root itself; the virtual root ""
+  // is not an entry and is not counted.  There
+  // is no filter option, so nothing inside the
+  // subtree is excluded from the count, and
+  // entries outside the subtree never count.
+  ctx.fsDu = (path = "", options = {}) => {
+    const norm = fsNormArg("fsDu", path, true);
+    const cap = options.maxEntries ?? 10000;
+    if (!(cap === Infinity
+        || (Number.isInteger(cap) && cap >= 0)))
+      throw new Error("sa-wasm: fsDu maxEntries "
+        + "must be a non-negative integer, got "
+        + cap);
+    const raw = norm ? vfsGetRaw(norm) : null;
+    const kids = vfsList().filter((e) => !norm
+      || e.path === norm
+      || e.path.startsWith(norm + "/"));
+    if (norm && !raw && !kids.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsDu no such path: " + norm);
+    const entries = kids.slice();
+    if (norm && raw && !entries.some(
+        (e) => e.path === norm))
+      entries.unshift({ path: norm, dir: !!raw.dir,
+        symlink: !!raw.symlink,
+        hardlink: !!raw.hardlink,
+        inode: raw.inode ?? null,
+        size: raw.dir ? 0 : raw.bytes.length });
+    const have = new Set(entries.map((e) => e.path));
+    for (const e of [...entries]) {
+      const parts = e.path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const ip = parts.slice(0, i).join("/");
+        if (norm && ip !== norm
+            && !ip.startsWith(norm + "/")) continue;
+        if (!have.has(ip)) {
+          have.add(ip);
+          entries.push({ path: ip, dir: true,
+            symlink: false, hardlink: false,
+            inode: null, size: 0 });
+        }
+      }
+    }
+    entries.sort((a, b) => a.path < b.path ? -1
+      : a.path > b.path ? 1 : 0);
+    if (entries.length > cap)
+      throw new Error("sa-wasm: fsDu "
+        + (norm || ".") + " has " + entries.length
+        + " entries over maxEntries " + cap
+        + "; raise the cap or narrow the path");
+    let bytes = 0, symlinkBytes = 0, files = 0,
+      dirs = 0, symlinks = 0, hardlinks = 0;
+    const seenInode = new Set();
+    const largest = [];
+    for (const e of entries) {
+      if (e.symlink) {
+        symlinks++;
+        symlinkBytes += e.size ?? 0;
+      } else if (e.dir) dirs++;
+      else {
+        files++;
+        if (e.hardlink) {
+          hardlinks++;
+          if (e.inode !== null
+              && seenInode.has(e.inode))
+            continue;
+          if (e.inode !== null)
+            seenInode.add(e.inode);
+        }
+        bytes += e.size ?? 0;
+        largest.push({ path: e.path,
+          size: e.size ?? 0 });
+      }
+    }
+    largest.sort((a, b) => b.size - a.size
+      || (a.path < b.path ? -1 : 1));
+    return { path: norm, bytes, symlinkBytes,
+      files, dirs, symlinks, hardlinks,
+      entries: entries.length,
+      largest: largest.slice(0, 5) };
+  };
+  // fsGrep(pattern, {path, regex, ignoreCase,
+  // context, followSymlinks, maxMatches, maxFiles,
+  // maxFileBytes}): in-project text search over the
+  // simulated + overlay layers (cluster 65).  The
+  // pattern is a literal string unless {regex:true}
+  // or a RegExp is passed; matching is per line
+  // (split on \n, trailing \r stripped), every
+  // occurrence is an entry {path, line, column,
+  // text, match} with 1-based line and 1-based
+  // code-unit column, sorted by path then line
+  // then column.  {context:n} adds contextBefore /
+  // contextAfter line arrays.  path names a file
+  // (searched itself), a directory subtree, or ""
+  // for the whole root; missing is ENOENT:3.
+  // Symlinks are not followed by default (counted
+  // skippedLinks); {followSymlinks:true} resolves
+  // them, dangling/loop links still only count.
+  // Hardlink paths each search (distinct paths).
+  // Files with a NUL byte count skippedBinary and
+  // are not searched; files over maxFileBytes
+  // (default 1MiB) count skippedLarge.  Over
+  // maxMatches (default 1000) or maxFiles
+  // (default 10000 candidate files) refuses loud
+  // with no partial result, never truncates.
+  // Invalid regex / empty pattern is EINVAL:1.
+  ctx.fsGrep = (pattern, options = {}) => {
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw new Error("sa-wasm: fsGrep " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxMatches = capN("maxMatches",
+      options.maxMatches, 1000);
+    const maxFiles = capN("maxFiles",
+      options.maxFiles, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 1048576);
+    const context = capN("context",
+      options.context, 0);
+    let re = null, lit = null;
+    if (pattern instanceof RegExp
+        || options.regex === true) {
+      const src = pattern instanceof RegExp
+        ? pattern.source : pattern;
+      if (typeof src !== "string" || !src)
+        throw fsDirErr("EINVAL", 1,
+          "fsGrep pattern must be a non-empty "
+          + "string or RegExp");
+      let flags = "g";
+      if (options.ignoreCase === true
+          || (pattern instanceof RegExp
+              && pattern.ignoreCase))
+        flags += "i";
+      try { re = new RegExp(src, flags); }
+      catch (e) {
+        throw fsDirErr("EINVAL", 1,
+          "fsGrep invalid regex " + src + ": "
+          + e.message);
+      }
+    } else {
+      if (typeof pattern !== "string" || !pattern)
+        throw fsDirErr("EINVAL", 1,
+          "fsGrep pattern must be a non-empty "
+          + "string or RegExp");
+      lit = options.ignoreCase === true
+        ? pattern.toLowerCase() : pattern;
+    }
+    const norm = fsNormArg("fsGrep",
+      options.path ?? "", true);
+    const raw = norm ? vfsGetRaw(norm) : null;
+    const under = vfsList().filter((e) => !norm
+      || e.path === norm
+      || e.path.startsWith(norm + "/"));
+    if (norm && !raw && !under.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsGrep no such path: " + norm);
+    const cands = under.filter((e) => !e.dir);
+    if (cands.length > maxFiles)
+      throw new Error("sa-wasm: fsGrep "
+        + (norm || ".") + " has " + cands.length
+        + " candidate files over maxFiles "
+        + maxFiles + "; raise the cap or narrow "
+        + "the path");
+    const matches = [];
+    let filesScanned = 0, skippedBinary = 0,
+      skippedLarge = 0, skippedLinks = 0;
+    const matchedFiles = new Set();
+    for (const e of cands) {
+      let bytes = null;
+      if (e.symlink) {
+        if (options.followSymlinks !== true) {
+          skippedLinks++; continue;
+        }
+        const got = vfsGet(e.path);
+        if (!got || got.dir) {
+          skippedLinks++; continue;
+        }
+        bytes = got.bytes;
+      } else {
+        const got = vfsGetRaw(e.path);
+        if (!got || got.dir) continue;
+        bytes = got.bytes;
+      }
+      if (bytes.length > maxFileBytes) {
+        skippedLarge++; continue;
+      }
+      if (bytes.includes(0)) {
+        skippedBinary++; continue;
+      }
+      filesScanned++;
+      const lines = new TextDecoder()
+        .decode(bytes).split("\n")
+        .map((l) => l.endsWith("\r")
+          ? l.slice(0, -1) : l);
+      for (let li = 0; li < lines.length; li++) {
+        const text = lines[li];
+        const hits = [];
+        if (re) {
+          re.lastIndex = 0;
+          let m;
+          while ((m = re.exec(text)) !== null) {
+            hits.push({ col: m.index,
+              match: m[0] });
+            if (!m[0].length) re.lastIndex++;
+            if (re.lastIndex > text.length) break;
+          }
+        } else {
+          const hay = options.ignoreCase === true
+            ? text.toLowerCase() : text;
+          let at = hay.indexOf(lit);
+          while (at >= 0) {
+            hits.push({ col: at,
+              match: text.slice(at,
+                at + lit.length) });
+            at = hay.indexOf(lit, at + lit.length);
+          }
+        }
+        for (const h of hits) {
+          const entry = { path: e.path,
+            line: li + 1, column: h.col + 1,
+            text, match: h.match };
+          if (context > 0) {
+            entry.contextBefore = lines.slice(
+              Math.max(0, li - context), li);
+            entry.contextAfter = lines.slice(
+              li + 1, li + 1 + context);
+          }
+          matches.push(entry);
+          matchedFiles.add(e.path);
+          if (matches.length > maxMatches)
+            throw new Error("sa-wasm: fsGrep "
+              + "matches over maxMatches "
+              + maxMatches + "; raise the cap or "
+              + "narrow the pattern");
+        }
+      }
+    }
+    return { matches, filesScanned,
+      filesMatched: matchedFiles.size,
+      skippedBinary, skippedLarge, skippedLinks };
+  };
+  // fsDiff(left, right, {context, ignoreCase,
+  // ignoreWhitespace, maxLines, leftLabel,
+  // rightLabel}): line diff for the web editor /
+  // review loop (cluster 66).  Each side is a path
+  // string (simulated + overlay layers, symlink
+  // followed) or {text} for a literal buffer (an
+  // unsaved editor pane against the stored file).
+  // Lines split on \n, trailing \r stripped; a
+  // final newline does not add a phantom line, and
+  // leftEndsWithNewline / rightEndsWithNewline say
+  // so explicitly.  LCS dynamic programming with
+  // {maxLines} (default 5000 per side) and a cell
+  // cap refusing loud instead of hanging the page.
+  // Returns {equal, left, right, added, removed,
+  // unchanged, hunks, unified}: hunks carry
+  // {leftStart, leftLines, rightStart, rightLines,
+  // lines:[{type, text, leftLine, rightLine}]}
+  // with type " "/"-"/"+" and 1-based line numbers
+  // (null on the absent side), {context} (default
+  // 3) unchanged lines around each change, changes
+  // closer than 2*context merged into one hunk;
+  // unified is the same hunks as unified-diff text
+  // (--- left / +++ right / @@ headers), "" when
+  // equal.  Missing path ENOENT:3, directory
+  // EISDIR:6, symlink loop ELOOP:40, NUL byte
+  // (binary) EINVAL:1 -- never a guessed diff.
+  ctx.fsDiff = (left, right, options = {}) => {
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw new Error("sa-wasm: fsDiff " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const context = capN("context",
+      options.context, 3);
+    const maxLines = capN("maxLines",
+      options.maxLines, 5000);
+    const side = (v, labelOpt, dfltLabel) => {
+      if (v && typeof v === "object"
+          && typeof v.text === "string")
+        return { label: labelOpt ?? dfltLabel,
+          text: v.text };
+      if (typeof v !== "string")
+        throw fsDirErr("EINVAL", 1,
+          "fsDiff side must be a path string or "
+          + "{text}");
+      const norm = fsNormArg("fsDiff", v, false);
+      const r = vfsResolve(norm);
+      if (r.loop) throw eloopError(norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsDiff no such path: " + norm);
+      if (r.got.dir)
+        throw fsDirErr("EISDIR", 6,
+          "fsDiff is a directory: " + norm);
+      if (r.got.bytes.includes(0))
+        throw fsDirErr("EINVAL", 1,
+          "fsDiff binary file (NUL byte): " + norm);
+      return { label: labelOpt ?? norm,
+        text: new TextDecoder().decode(r.got.bytes) };
+    };
+    const L = side(left, options.leftLabel, "(left)");
+    const R = side(right, options.rightLabel,
+      "(right)");
+    const split = (t) => {
+      if (t === "") return { lines: [], nl: false };
+      const nl = t.endsWith("\n");
+      const ls = (nl ? t.slice(0, -1) : t).split("\n")
+        .map((l) => l.endsWith("\r")
+          ? l.slice(0, -1) : l);
+      return { lines: ls, nl };
+    };
+    const a = split(L.text), b = split(R.text);
+    for (const [s, nm] of [[a, L.label], [b, R.label]])
+      if (s.lines.length > maxLines)
+        throw new Error("sa-wasm: fsDiff " + nm
+          + " has " + s.lines.length
+          + " lines over maxLines " + maxLines
+          + "; raise the cap or narrow the file");
+    if ((a.lines.length + 1) * (b.lines.length + 1)
+        > 16000000)
+      throw new Error("sa-wasm: fsDiff "
+        + a.lines.length + "x" + b.lines.length
+        + " lines over the LCS cell cap; raise "
+        + "maxLines does not lift this, split the "
+        + "file");
+    const key = (l) => {
+      let k = options.ignoreWhitespace === true
+        ? l.replace(/\s+/g, " ").trim() : l;
+      if (options.ignoreCase === true)
+        k = k.toLowerCase();
+      return k;
+    };
+    const ka = a.lines.map(key), kb = b.lines.map(key);
+    const n = ka.length, m = kb.length;
+    const dp = new Array(n + 1);
+    for (let i = 0; i <= n; i++)
+      dp[i] = new Uint32Array(m + 1);
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        dp[i][j] = ka[i] === kb[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const ops = [];
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (ka[i] === kb[j]) {
+        ops.push({ type: " ", text: a.lines[i],
+          leftLine: i + 1, rightLine: j + 1 });
+        i++; j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        ops.push({ type: "-", text: a.lines[i],
+          leftLine: i + 1, rightLine: null });
+        i++;
+      } else {
+        ops.push({ type: "+", text: b.lines[j],
+          leftLine: null, rightLine: j + 1 });
+        j++;
+      }
+    }
+    while (i < n) {
+      ops.push({ type: "-", text: a.lines[i],
+        leftLine: i + 1, rightLine: null }); i++;
+    }
+    while (j < m) {
+      ops.push({ type: "+", text: b.lines[j],
+        leftLine: null, rightLine: j + 1 }); j++;
+    }
+    let added = 0, removed = 0, unchanged = 0;
+    for (const o of ops) {
+      if (o.type === "+") added++;
+      else if (o.type === "-") removed++;
+      else unchanged++;
+    }
+    const hunks = [];
+    const changed = ops.map((o, ix) =>
+      o.type !== " " ? ix : -1).filter((x) => x >= 0);
+    if (changed.length) {
+      let start = Math.max(0, changed[0] - context);
+      let prev = changed[0];
+      const emit = (endIx) => {
+        const ls = ops.slice(start, endIx + 1);
+        const lefts = ls.filter((o) =>
+          o.leftLine !== null);
+        const rights = ls.filter((o) =>
+          o.rightLine !== null);
+        hunks.push({
+          leftStart: lefts.length
+            ? lefts[0].leftLine : 0,
+          leftLines: lefts.length,
+          rightStart: rights.length
+            ? rights[0].rightLine : 0,
+          rightLines: rights.length,
+          lines: ls });
+      };
+      for (let c = 1; c < changed.length; c++) {
+        if (changed[c] - prev - 1 > 2 * context) {
+          emit(Math.min(ops.length - 1,
+            prev + context));
+          start = Math.max(0, changed[c] - context);
+        }
+        prev = changed[c];
+      }
+      emit(Math.min(ops.length - 1, prev + context));
+    }
+    let unified = "";
+    if (hunks.length) {
+      const out = ["--- " + L.label, "+++ " + R.label];
+      for (const h of hunks) {
+        out.push("@@ -" + h.leftStart + ","
+          + h.leftLines + " +" + h.rightStart + ","
+          + h.rightLines + " @@");
+        for (const o of h.lines)
+          out.push(o.type + o.text);
+      }
+      unified = out.join("\n") + "\n";
+    }
+    return { equal: added === 0 && removed === 0,
+      left: L.label, right: R.label,
+      leftLines: n, rightLines: m,
+      leftEndsWithNewline: a.nl,
+      rightEndsWithNewline: b.nl,
+      added, removed, unchanged, hunks, unified };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -8111,7 +10302,7 @@ function saDefaultHost(ctx) {
         if (authOverlay.has(pth)) continue;
         const v = String(storage.getItem(k) || "");
         existing.set(fold(pth),
-          { path: pth, dir: v.startsWith("d:") || v.startsWith("d2:") });
+          { path: pth, dir: v.startsWith("d:") || v.startsWith("d2:") || v.startsWith("d3:") });
       }
     }
     for (const [pth, ov] of authOverlay) {
@@ -8376,6 +10567,7 @@ function saDefaultHost(ctx) {
     const mtimeUpdated = [];
     const modes = {};
     const modeUpdated = [];
+    const owners = {};
     const createdDirs = [];
     let readTotal = 0;
     const fail = (b, idx, msg) => {
@@ -8533,6 +10725,13 @@ function saDefaultHost(ctx) {
         ? null : validMtime(b.file.lastModified);
       const keepMode = options.preserveMode === false
         ? null : validMode(b.file.mode);
+      const keepOwner = options.preserveOwner === false
+        ? null
+        : { uid: validOwnerId(b.file.uid),
+            gid: validOwnerId(b.file.gid) };
+      if (keepOwner && (keepOwner.uid !== null
+          || keepOwner.gid !== null))
+        setFsOwnerHint(keepOwner);
       const rc = (vfsGetRaw(b.norm) || {}).symlink
         ? vfsSetRaw(b.norm, bytes, false,
             keepMtime === null ? undefined : keepMtime,
@@ -8550,10 +10749,14 @@ function saDefaultHost(ctx) {
       imported.push(b.norm);
       if (keepMtime !== null) mtimes[b.norm] = keepMtime;
       if (keepMode !== null) modes[b.norm] = keepMode;
+      if (keepOwner && (keepOwner.uid !== null
+          || keepOwner.gid !== null))
+        owners[b.norm] = keepOwner;
       if (b.existed) overwritten.push(b.norm);
     }
     return { imported, overwritten, skipped,
       mtimes, mtimeUpdated, modes, modeUpdated,
+      owners,
       directories, externalConflicts,
       fallbackFiles, mergedDirectories,
       totalBytes: readTotal };
@@ -8582,13 +10785,22 @@ function saDefaultHost(ctx) {
       throw new Error("sa-wasm: fsExportFile path "
         + "escapes root: " + path);
     const norm = norm0.normalize("NFC");
+    if (vfsResolve(norm).loop) throw eloopError(norm);
     const got = vfsGet(norm);
-    if (!got)
-      throw new Error("sa-wasm: fsExportFile no such "
-        + "file: " + norm);
-    if (got.dir)
-      throw new Error("sa-wasm: fsExportFile " + norm
-        + " is a directory");
+    if (!got) {
+      // Cluster 57: ENOENT-shaped like fsRealpath /
+      // fsRemove (compressed table, see fsErrno).
+      const e = new Error("sa-wasm: fsExportFile no "
+        + "such file (ENOENT): " + norm);
+      e.code = "ENOENT"; e.errno = 3;
+      throw e;
+    }
+    if (got.dir) {
+      const e = new Error("sa-wasm: fsExportFile "
+        + norm + " is a directory (EISDIR)");
+      e.code = "EISDIR"; e.errno = 6;
+      throw e;
+    }
     const name = options.name
       || norm.split("/").pop();
     const ext = name.includes(".")
@@ -8605,6 +10817,7 @@ function saDefaultHost(ctx) {
     const out = { path: norm, name, type,
       typeGuessed: guessed, lastModified,
       mode: got.mode ?? null,
+      uid: got.uid ?? null, gid: got.gid ?? null,
       symlink: !!(rawExp && rawExp.symlink),
       target: rawExp && rawExp.symlink
         ? rawExp.target : null,
@@ -8811,6 +11024,48 @@ function saDefaultHost(ctx) {
                  Date.UTC(1980, 0, 1) + 86400000))
              : dosDateTime(null));
         const nameBytes = enc.encode(e.name);
+        // Cluster 58: owner extra 0x7875 (Info-ZIP
+        // Unix UID/GID, version 1, variable-length
+        // little-endian ids; a null side is omitted
+        // only when both are null -- one-sided owner
+        // writes the other as 0 and import keeps
+        // one-sided via the sa extra below) plus sa
+        // extra 0x7361: hardlink target entry name
+        // and/or one-sided owner mask.  Entry bytes
+        // stay complete, so foreign unzip still gets
+        // plain files (identity is sa-roundtrip only).
+        const extraParts = [];
+        const uid = validOwnerId(e.uid);
+        const gid = validOwnerId(e.gid);
+        if (uid !== null || gid !== null) {
+          const idBytes = (v) => {
+            const out = [];
+            let x = v >>> 0;
+            do { out.push(x & 0xff); x >>>= 8; }
+            while (x);
+            return out;
+          };
+          const ub = idBytes(uid ?? 0);
+          const gb = idBytes(gid ?? 0);
+          extraParts.push(new Uint8Array(
+            [0x75, 0x78, 3 + ub.length + gb.length,
+             0, 1, ub.length, ...ub, gb.length, ...gb]));
+        }
+        const saParts = [];
+        if (e.hardlinkTo)
+          saParts.push("h:" + e.hardlinkTo);
+        if ((uid === null) !== (gid === null))
+          saParts.push("o:" + (uid !== null ? "u" : "g"));
+        if (saParts.length) {
+          const body = enc.encode(saParts.join("\n"));
+          const hdr = new Uint8Array(4);
+          hdr[0] = 0x61; hdr[1] = 0x73;
+          hdr[2] = body.length & 0xff;
+          hdr[3] = body.length >> 8;
+          extraParts.push(hdr, body);
+        }
+        let extraLen = 0;
+        for (const x of extraParts) extraLen += x.length;
         const crc = e.dir ? 0 : crc32(e.bytes);
         const size = e.dir ? 0 : e.bytes.length;
         const method = e.dir ? 0 : (e.method || 0);
@@ -8827,9 +11082,9 @@ function saDefaultHost(ctx) {
         local.setUint32(18, compSize, true);
         local.setUint32(22, size, true);
         local.setUint16(26, nameBytes.length, true);
-        local.setUint16(28, 0, true);
+        local.setUint16(28, extraLen, true);
         chunks.push(new Uint8Array(local.buffer),
-          nameBytes);
+          nameBytes, ...extraParts);
         if (!e.dir && compSize)
           chunks.push(comp || e.bytes);
         const cen = new DataView(new ArrayBuffer(46));
@@ -8844,6 +11099,7 @@ function saDefaultHost(ctx) {
         cen.setUint32(20, compSize, true);
         cen.setUint32(24, size, true);
         cen.setUint16(28, nameBytes.length, true);
+        cen.setUint16(30, extraLen, true);
         cen.setUint32(38,
           (((e.dir ? 0o040000
               : e.symlink ? 0o120000 : 0o100000)
@@ -8853,8 +11109,9 @@ function saDefaultHost(ctx) {
           | (e.dir ? 0x10 : 0), true);
         cen.setUint32(42, offset, true);
         central.push(new Uint8Array(cen.buffer),
-          nameBytes);
-        offset += 30 + nameBytes.length + compSize;
+          nameBytes, ...extraParts);
+        offset += 30 + nameBytes.length + extraLen
+          + compSize;
       }
       let centralSize = 0;
       for (const c of central) centralSize += c.length;
@@ -8951,6 +11208,56 @@ function saDefaultHost(ctx) {
         if (nameBytes.length !== nameLen)
           bad("truncated entry name");
         const name = dec.decode(nameBytes);
+        // Cluster 58: parse owner/hardlink extras
+        // from the central directory; malformed
+        // extra blocks refuse the whole archive.
+        let uid = null, gid = null, hardlinkTo = null;
+        let ownerMask = null;
+        {
+          let xp = at + 46 + nameLen;
+          const xEnd = xp + extraLen;
+          if (xEnd > eocd) bad("truncated extra "
+            + "field at " + name);
+          while (xp < xEnd) {
+            if (xp + 4 > xEnd) bad("corrupt extra "
+              + "field at " + name);
+            const tag = view.getUint16(xp, true);
+            const len = view.getUint16(xp + 2, true);
+            if (xp + 4 + len > xEnd) bad("corrupt "
+              + "extra field at " + name);
+            const body = bytes.subarray(xp + 4,
+              xp + 4 + len);
+            if (tag === 0x7875 && len >= 3
+                && body[0] === 1) {
+              let q = 1;
+              const readId = () => {
+                if (q >= len) return null;
+                const n = body[q++];
+                if (n > 4 || q + n > len) return null;
+                let v = 0;
+                for (let i = n - 1; i >= 0; i--)
+                  v = v * 256 + body[q + i];
+                q += n;
+                return v;
+              };
+              uid = readId(); gid = readId();
+              if (uid === null || gid === null)
+                bad("corrupt uid/gid extra at " + name);
+            } else if (tag === 0x7361) {
+              for (const line of dec.decode(body)
+                  .split("\n")) {
+                if (line.startsWith("h:"))
+                  hardlinkTo = line.slice(2);
+                else if (line === "o:u"
+                    || line === "o:g")
+                  ownerMask = line.slice(2);
+              }
+            }
+            xp += 4 + len;
+          }
+          if (ownerMask === "u") gid = null;
+          if (ownerMask === "g") uid = null;
+        }
         const unixMode = extAttrs >>> 16;
         const fileType = unixMode & 0o170000;
         const isDir = name.endsWith("/");
@@ -8981,6 +11288,7 @@ function saDefaultHost(ctx) {
           // half zero) carries none -> null, not 0.
           mode: unixMode === 0 ? null
             : validMode(unixMode & 0o7777),
+          uid, gid, hardlinkTo,
           comp: bytes.subarray(dataOff,
             dataOff + compSize) });
         at += 46 + nameLen + extraLen + commentLen;
@@ -9085,9 +11393,10 @@ function saDefaultHost(ctx) {
         const k = storage.key(i);
         if (!k || !k.startsWith(fsPrefix)) continue;
         const p = k.slice(fsPrefix.length);
+        if (p.startsWith("\0inode|")) continue;
         if (authOverlay.has(p)) continue;
         const v = String(storage.getItem(k) || "");
-        live.set(p, v.startsWith("d:") || v.startsWith("d2:"));
+        live.set(p, v.startsWith("d:") || v.startsWith("d2:") || v.startsWith("d3:"));
         if (v.startsWith("l:") || v.startsWith("l2:"))
           symlinkPaths.add(p);
       }
@@ -9108,10 +11417,12 @@ function saDefaultHost(ctx) {
           : "";
         return p.slice(parent.length);
       }
+      if (root === "") return p;
       return p === root ? "" : p.slice(root.length + 1);
     };
     const dirs = new Set();
     const dirModes = new Map();
+    const dirOwners = new Map();
     const files = [];
     let totalBytes = 0;
     const noteDirs = (name) => {
@@ -9126,7 +11437,9 @@ function saDefaultHost(ctx) {
       files.push({ name: entryName(root),
         bytes: got.bytes, symlink: !!got.symlink,
         lastModified: got.lastModified ?? null,
-        mode: got.mode ?? null });
+        mode: got.mode ?? null,
+        uid: got.uid ?? null, gid: got.gid ?? null,
+        inode: got.inode ?? null });
       totalBytes = got.bytes.length;
     } else {
       for (const [p, isDir] of live) {
@@ -9138,6 +11451,10 @@ function saDefaultHost(ctx) {
           const dg = vfsGet(p);
           if (dg && validMode(dg.mode) !== null)
             dirModes.set(name, dg.mode);
+          if (dg && (dg.uid != null || dg.gid != null))
+            dirOwners.set(name,
+              { uid: dg.uid ?? null,
+                gid: dg.gid ?? null });
         }
         else {
           const got = symlinkPaths.has(p)
@@ -9146,7 +11463,10 @@ function saDefaultHost(ctx) {
           files.push({ name, bytes: got.bytes,
             symlink: !!got.symlink,
             lastModified: got.lastModified ?? null,
-            mode: got.mode ?? null });
+            mode: got.mode ?? null,
+            uid: got.uid ?? null,
+            gid: got.gid ?? null,
+            inode: got.inode ?? null });
           totalBytes += got.bytes.length;
           noteDirs(name);
         }
@@ -9155,6 +11475,11 @@ function saDefaultHost(ctx) {
         dirs.add(entryName(root));
         if (validMode(rootEntry.mode) !== null)
           dirModes.set(entryName(root), rootEntry.mode);
+        if (rootEntry.uid != null
+            || rootEntry.gid != null)
+          dirOwners.set(entryName(root),
+            { uid: rootEntry.uid ?? null,
+              gid: rootEntry.gid ?? null });
       }
     }
     if (files.length > maxFiles)
@@ -9173,8 +11498,19 @@ function saDefaultHost(ctx) {
     const entries = [];
     for (const d of Array.from(dirs).sort())
       entries.push({ name: d + "/", dir: true,
-        mode: dirModes.get(d) ?? null });
+        mode: dirModes.get(d) ?? null,
+        uid: (dirOwners.get(d) || {}).uid ?? null,
+        gid: (dirOwners.get(d) || {}).gid ?? null });
     files.sort((a, b) => a.name < b.name ? -1 : 1);
+    // Cluster 58: first entry per inode is the
+    // canonical copy; later links carry hardlinkTo.
+    const inodeFirst = new Map();
+    for (const f of files) {
+      if (!f.inode || f.symlink) continue;
+      if (inodeFirst.has(f.inode))
+        f.hardlinkTo = inodeFirst.get(f.inode);
+      else inodeFirst.set(f.inode, f.name);
+    }
     for (const f of files) {
       if (/[\\\u0000-\u001f\u007f]/.test(f.name))
         throw new Error("sa-wasm: fsExportZip name "
@@ -9183,7 +11519,9 @@ function saDefaultHost(ctx) {
       entries.push({ name: f.name, dir: false,
         symlink: !!f.symlink,
         bytes: f.bytes, lastModified: f.lastModified,
-        mode: f.mode ?? null });
+        mode: f.mode ?? null,
+        uid: f.uid ?? null, gid: f.gid ?? null,
+        hardlinkTo: f.hardlinkTo ?? null });
     }
     for (const d of dirs)
       if (/[\\\u0000-\u001f\u007f]/.test(d))
@@ -9203,6 +11541,14 @@ function saDefaultHost(ctx) {
           .filter((f) => f.mode !== null
             && f.mode !== undefined)
           .map((f) => [f.name, f.mode])),
+        owners: Object.fromEntries(entries
+          .filter((e) => e.uid !== null
+            || e.gid !== null)
+          .map((e) => [e.name.replace(/\/$/, ""),
+            { uid: e.uid, gid: e.gid }])),
+        hardlinks: Object.fromEntries(files
+          .filter((f) => f.hardlinkTo)
+          .map((f) => [f.name, f.hardlinkTo])),
         directories: Array.from(dirs).sort(),
         totalBytes, compressedFiles };
       if (typeof Blob !== "undefined")
@@ -9324,6 +11670,7 @@ function saDefaultHost(ctx) {
         if (!dirName) continue;
         fakeEntries.push({ isFile: false,
           isDirectory: true, mode: e.mode,
+          uid: e.uid, gid: e.gid,
           name: dirName.split("/").pop(),
           fullPath: "/" + dirName,
           createReader: () => ({
@@ -9361,13 +11708,83 @@ function saDefaultHost(ctx) {
           symlinkTarget: e.symlink
             ? new TextDecoder().decode(data) : null,
           size: data.length, mode: e.mode,
+          uid: e.uid, gid: e.gid,
           lastModified: e.lastModified,
           arrayBuffer: async () =>
             data.slice().buffer }) });
     }
+    // Cluster 58: hardlink extra must name another
+    // file entry in this archive with identical
+    // bytes; a dangling/mismatched target refuses
+    // the whole archive before import.
+    const byName = new Map(entries
+      .filter((e) => !e.dir)
+      .map((e) => [e.name.replace(/\\/g, "/"), e]));
+    const linkEntries = entries.filter(
+      (e) => e.hardlinkTo);
+    for (const e of linkEntries) {
+      const t = byName.get(e.hardlinkTo);
+      if (!t || t === e || t.symlink || e.symlink
+          || t.size !== e.size || t.crc !== e.crc)
+        throw new Error("sa-wasm: fsImportZip entry "
+          + e.name + " hardlink target "
+          + e.hardlinkTo + " is not an identical "
+          + "file entry in this archive; nothing "
+          + "imported");
+    }
     const res = await ctx.fsImportFiles(fakeEntries,
       options);
-    return { ...res, zipEntries: entries.length };
+    // Relink imported copies into shared inodes on
+    // the simulated layer; authorized/OPFS roots
+    // cannot create hardlinks, so copies stay and
+    // are reported as hardlinkCopies, not hidden.
+    // Cluster 58: apply archived owners (dirs too;
+    // fsImportFiles carries file owners, directory
+    // owners land here) unless preserveOwner:false.
+    if (options.preserveOwner !== false) {
+      const into0 = options.into
+        ? String(options.into).replace(/\/+$/, "")
+          + "/" : "";
+      for (const e of entries) {
+        if (e.uid === null && e.gid === null) continue;
+        const pth = into0 + e.name.replace(/\\/g, "/")
+          .replace(/\/+$/, "");
+        try { ctx.fsChown(pth, e.uid, e.gid); }
+        catch (_) {}
+      }
+    }
+    const into = options.into
+      ? String(options.into).replace(/\/+$/, "")
+        + "/" : "";
+    const hardlinks = [];
+    const hardlinkCopies = [];
+    for (const e of linkEntries) {
+      const dst = into + e.name.replace(/\\/g, "/");
+      const src = into + e.hardlinkTo;
+      try {
+        ctx.fsRemove(dst);
+        ctx.fsLink(src, dst);
+        hardlinks.push(dst);
+      } catch (err) {
+        // Restore the plain copy if relink failed
+        // after removal (best effort, then report).
+        try {
+          const back = ctx.fsExportFile(src);
+          await ctx.fsImportFiles([{
+            name: dst.split("/").pop(),
+            webkitRelativePath: dst,
+            size: back.bytes.length,
+            mode: e.mode, uid: e.uid, gid: e.gid,
+            lastModified: e.lastModified,
+            arrayBuffer: async () =>
+              back.bytes.slice().buffer }],
+            { overwrite: true });
+        } catch (_) {}
+        hardlinkCopies.push(dst);
+      }
+    }
+    return { ...res, zipEntries: entries.length,
+      hardlinks, hardlinkCopies };
   };
   // authorized fs (cluster 26, hardened cluster 27):
   // real-use face.  Testing and the default face are the
@@ -9574,6 +11991,30 @@ function saDefaultHost(ctx) {
     }
     return info;
   };
+  // Cluster 56 (lion 99608 #3): loading an authorized
+  // / OPFS root over simulated symlinks LOSES them --
+  // preload purges the localStorage entry at colliding
+  // paths and the overlay shadows the rest under the
+  // root (FSA/OPFS cannot represent links).  Report
+  // every simulated link under the prefix in the load
+  // result as shadowedSimulatedLinks, named as a loss,
+  // never a silent disappearance.
+  const shadowedSimulatedLinks = (prefix) => {
+    const out = [];
+    if (!storage) return out;
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (!k || !k.startsWith(fsPrefix)) continue;
+      const path = k.slice(fsPrefix.length);
+      if (prefix && path !== prefix
+          && !path.startsWith(prefix + "/")) continue;
+      const raw = vfsGetRaw(path);
+      if (raw && raw.symlink)
+        out.push({ path, target: raw.target });
+    }
+    return out.sort((a, b) =>
+      a.path < b.path ? -1 : 1);
+  };
   ctx.fsAuthorizeFile = async (options = {}) => {
     if (!webMode())
       throw new Error("sa-wasm: fsAuthorizeFile needs web mode " +
@@ -9709,6 +12150,8 @@ function saDefaultHost(ctx) {
           "preloaded");
     }
     const prefix = normPath(options.path || "") || "";
+    const shadowedLinks =
+      shadowedSimulatedLinks(prefix);
     authDirHandle = dir;
     authRoots.push({ prefix, handle: dir });
     for (const d of foundDirs) {
@@ -9729,6 +12172,7 @@ function saDefaultHost(ctx) {
     const info = { name: dir.name, files, skipped,
       skippedTruncated,
       hasSkippedTruncated: skippedTruncated > 0,
+      shadowedSimulatedLinks: shadowedLinks,
       totalBytes };
     await authPersist(fsPrefix + "dir|", dir, info);
     for (const f of files)
@@ -11044,6 +13488,8 @@ function saDefaultHost(ctx) {
           + "by confirmPreload; nothing preloaded");
     }
     const prefix = normPath(options.path || "") || "";
+    const shadowedLinks =
+      shadowedSimulatedLinks(prefix);
     if (!authRoots.some((r) => r.opfs
         && r.handle === dir && r.prefix === prefix))
       authRoots.push({ prefix, handle: dir, opfs: true });
@@ -11068,6 +13514,7 @@ function saDefaultHost(ctx) {
     return { name: dir.name || "opfs", files, skipped,
       skippedTruncated,
       hasSkippedTruncated: skippedTruncated > 0,
+      shadowedSimulatedLinks: shadowedLinks,
       totalBytes };
   };
   ctx.fsOpfsFlush = async (arg) => {
@@ -11523,6 +13970,7 @@ function saDefaultHost(ctx) {
     const code = e && e.code;
     return code === "ENOENT" ? 3
       : (code === "EACCES" || code === "EPERM") ? 4
+      : code === "ELOOP" ? 40
       : code === "EINVAL" ? 1 : code === "EBADF" ? 2
       : code === "EEXIST" ? 6 : 6;
   };
@@ -11547,6 +13995,7 @@ function saDefaultHost(ctx) {
     if (webMode()) {
       const norm = normPath(path);
       if (norm === null) return { err: 4 };
+      if (vfsResolve(norm).loop) return { err: 40 };
       const got = vfsGet(norm);
       if (got === undefined) { vfsSet(norm, new Uint8Array(0), false); return { err: 4 }; }
       if (got === null) return { err: 3 };
@@ -11587,6 +14036,7 @@ function saDefaultHost(ctx) {
     if (webMode()) {
       const norm = normPath(path);
       if (norm === null || norm === "") return { err: 4 };
+      if (vfsResolve(norm).loop) return { err: 40 };
       let got = vfsGet(norm);
       if (got === undefined) { vfsSet(norm, new Uint8Array(0), false); return { err: 4 }; }
       if (got && got.dir) return { err: 6 };
@@ -12447,13 +14897,19 @@ function saDefaultHost(ctx) {
         fsWatchMute++;
         let st;
         try {
+          fsOwnerHint = { uid: got.uid ?? null,
+            gid: got.gid ?? null };
           st = got.symlink
             ? vfsSetLink(b, got.target,
                 got.lastModified ?? null,
                 got.mode ?? null)
+            : got.hardlink && storage
+              ? (storage.setItem(fsPrefix + b,
+                   "h2:" + got.inode), 0)
             : vfsSetRaw(b, got.bytes, got.dir,
                 got.lastModified ?? null,
                 got.mode ?? null);
+          fsOwnerHint = undefined;
           if (!st) vfsRemove(a);
         } finally { fsWatchMute--; }
         if (st) return st;
@@ -12464,6 +14920,45 @@ function saDefaultHost(ctx) {
       if (fa === null || fb === null) return 4;
       try { node.fs.renameSync(fa, fb); return 0; }
       catch (e) { return fsErr(e); }
+    },
+    // Cluster 56: komodo 99648 signatures.
+    sa_fs_hard_link: (fromPtr, fromLen, toPtr,
+        toLen) => {
+      if (!webMode()) {
+        const fa = nodePath(readStr(fromPtr, fromLen));
+        const fb = nodePath(readStr(toPtr, toLen));
+        if (fa === null || fb === null) return 4n;
+        try { node.fs.linkSync(fa, fb); return 0n; }
+        catch (e) { return BigInt(fsErr(e)); }
+      }
+      try {
+        ctx.fsLink(readStr(fromPtr, fromLen),
+          readStr(toPtr, toLen));
+        return 0n;
+      } catch (e) {
+        ctx.lastError = String(e && e.message || e);
+        return BigInt(e && e.errno ? e.errno : 6);
+      }
+    },
+    sa_fs_symlink: (targetPtr, targetLen, linkPtr,
+        linkLen) => {
+      if (!webMode()) {
+        const fb = nodePath(readStr(linkPtr, linkLen));
+        if (fb === null) return 4n;
+        try {
+          node.fs.symlinkSync(
+            readStr(targetPtr, targetLen), fb);
+          return 0n;
+        } catch (e) { return BigInt(fsErr(e)); }
+      }
+      try {
+        ctx.fsSymlink(readStr(targetPtr, targetLen),
+          readStr(linkPtr, linkLen));
+        return 0n;
+      } catch (e) {
+        ctx.lastError = String(e && e.message || e);
+        return BigInt(e && e.errno ? e.errno : 6);
+      }
     },
     sa_fs_make_dir: (pathPtr, pathLen) => {
       const path = readStr(pathPtr, pathLen);
@@ -13204,6 +15699,26 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     arenaCheckpoint() { return instance.exports.sa_heap_ptr.value; },
     arenaRestore(ptr) { instance.exports.sa_heap_ptr.value = ptr; },
     hostError() { return ctx.lastError; },
+    // Cluster 57 (lion 99765 #1): fs errno numbering is
+    // the interp compressed sa_fs status table
+    // (lib/interp.ml fs_err_code: EINVAL 1, EBADF 2,
+    // ENOENT 3, EACCES/EPERM 4, ENOMEM 5, EEXIST and
+    // everything else 6) -- NOT POSIX (ENOENT 2) and
+    // NOT WASI (ENOENT 44).  ELOOP 40 is the one raw
+    // POSIX value mixed in (interp errno_of_unix_error
+    // table; interp's compressed face would fold a loop
+    // to 6, wasm keeps 40 so a loop is distinguishable
+    // from a dangling link).  Raw errno escape hatch:
+    // sa_last_errno() in-program.  Decode only with
+    // this table.
+    fsErrno: Object.freeze({ EINVAL: 1, EBADF: 2,
+      ENOENT: 3, EACCES: 4, EPERM: 4, ENOMEM: 5,
+      EEXIST: 6, EIO: 6, ELOOP: 40 }),
+    fsErrnoName(code) {
+      return ({ 1: "EINVAL", 2: "EBADF", 3: "ENOENT",
+        4: "EACCES", 5: "ENOMEM", 6: "EIO",
+        40: "ELOOP" })[code] ?? null;
+    },
     httpServerResponses() { return ctx.httpServerResponses || []; },
     // Web host (cluster 25); needs matching default-host faces.
     httpSendAsync(input) { if (!ctx.httpSendAsync) throw new Error("sa-wasm: httpSendAsync needs an sa_http_client_*/sa_http_fetch_bytes face"); return ctx.httpSendAsync(input); },
@@ -13231,6 +15746,26 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsLstat(path) { if (!ctx.fsLstat) throw new Error("sa-wasm: fsLstat needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsLstat(path); },
     fsSymlink(target, path, options) { if (!ctx.fsSymlink) throw new Error("sa-wasm: fsSymlink needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsSymlink(target, path, options); },
     fsReadlink(path) { if (!ctx.fsReadlink) throw new Error("sa-wasm: fsReadlink needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadlink(path); },
+    fsRealpath(path) { if (!ctx.fsRealpath) throw new Error("sa-wasm: fsRealpath needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRealpath(path); },
+    fsRemove(path, options) { if (!ctx.fsRemove) throw new Error("sa-wasm: fsRemove needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRemove(path, options); },
+    fsChown(path, uid, gid, options) { if (!ctx.fsChown) throw new Error("sa-wasm: fsChown needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChown(path, uid, gid, options); },
+    fsLink(existing, path, options) { if (!ctx.fsLink) throw new Error("sa-wasm: fsLink needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsLink(existing, path, options); },
+    fsReaddir(path, options) { if (!ctx.fsReaddir) throw new Error("sa-wasm: fsReaddir needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReaddir(path, options); },
+    fsMkdir(path, options) { if (!ctx.fsMkdir) throw new Error("sa-wasm: fsMkdir needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsMkdir(path, options); },
+    fsCopyFile(src, dst, options) { if (!ctx.fsCopyFile) throw new Error("sa-wasm: fsCopyFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCopyFile(src, dst, options); },
+    fsRename(src, dst, options) { if (!ctx.fsRename) throw new Error("sa-wasm: fsRename needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRename(src, dst, options); },
+    fsReadFile(path, options) { if (!ctx.fsReadFile) throw new Error("sa-wasm: fsReadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadFile(path, options); },
+    fsWriteFile(path, data, options) { if (!ctx.fsWriteFile) throw new Error("sa-wasm: fsWriteFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteFile(path, data, options); },
+    fsAppendFile(path, data, options) { if (!ctx.fsAppendFile) throw new Error("sa-wasm: fsAppendFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAppendFile(path, data, options); },
+    fsTruncate(path, length) { if (!ctx.fsTruncate) throw new Error("sa-wasm: fsTruncate needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTruncate(path, length); },
+    fsExists(path, options) { if (!ctx.fsExists) throw new Error("sa-wasm: fsExists needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsExists(path, options); },
+    fsAccess(path, mode) { if (!ctx.fsAccess) throw new Error("sa-wasm: fsAccess needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAccess(path, mode); },
+    fsUtimes(path, lastModified, options) { if (!ctx.fsUtimes) throw new Error("sa-wasm: fsUtimes needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsUtimes(path, lastModified, options); },
+    fsCp(src, dst, options) { if (!ctx.fsCp) throw new Error("sa-wasm: fsCp needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCp(src, dst, options); },
+    fsGlob(pattern, options) { if (!ctx.fsGlob) throw new Error("sa-wasm: fsGlob needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGlob(pattern, options); },
+    fsDu(path, options) { if (!ctx.fsDu) throw new Error("sa-wasm: fsDu needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDu(path, options); },
+    fsGrep(pattern, options) { if (!ctx.fsGrep) throw new Error("sa-wasm: fsGrep needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGrep(pattern, options); },
+    fsDiff(left, right, options) { if (!ctx.fsDiff) throw new Error("sa-wasm: fsDiff needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDiff(left, right, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
@@ -13589,21 +16124,30 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
   (* try_table form: sa_exn_tag type (i64,i64,i64)->() must
      exist before the type section is written; bodies throw
      tag index 0. *)
+  let find_type key =
+    let rec find i = function
+      | [] -> types := !types @ [ key ];
+          List.length !types - 1
+      | k :: _ when k = key -> i
+      | _ :: rest -> find (i + 1) rest
+    in find 0 !types in
   let tag_type_idx =
     if not try_table_form then -1
-    else begin
-      let key = ([ I64; I64; I64 ], []) in
-      let rec find i = function
-        | [] -> types := !types @ [ key ]; List.length !types - 1
-        | k :: _ when k = key -> i
-        | _ :: rest -> find (i + 1) rest
-      in find 0 !types
-    end
-  in
+    else find_type ([ I64; I64; I64 ], []) in
+  (* Cluster 58: internal thr-exit tag (i64)->() only
+     when the thread runtime is in the module, so
+     plain modules keep no exn requirement. *)
+  let has_thr = List.exists
+      (fun sg -> sg.fname = "sa_thr_exit") defined in
+  let thr_tag_type_idx =
+    if has_thr then find_type ([ I64 ], []) else -1 in
+  let thr_tag =
+    if not has_thr then None
+    else Some (if try_table_form then 1 else 0) in
   let bodies =
     List.map
       (emit_func m sigs index_of const_addr indirect table_size
-         try_table_form)
+         try_table_form thr_tag)
       defined in
   let out = Buffer.create 1024 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
@@ -13639,11 +16183,18 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
       uleb buf (max 1 ((heap_start + 65535) / 65536));
       uleb buf 16384 (* memory maximum: 16384 pages = 1 GiB *));
   section out 5 sec;
-  if try_table_form then begin
+  if try_table_form || has_thr then begin
     (* tag section (13) sits between memory and global *)
     let sec = Buffer.create 8 in
-    uleb sec 1;
-    Buffer.add_char sec '\x00'; uleb sec tag_type_idx;
+    uleb sec ((if try_table_form then 1 else 0)
+              + (if has_thr then 1 else 0));
+    if try_table_form then begin
+      Buffer.add_char sec '\x00'; uleb sec tag_type_idx
+    end;
+    if has_thr then begin
+      Buffer.add_char sec '\x00';
+      uleb sec thr_tag_type_idx
+    end;
     section out 13 sec
   end;
   (* globals: 0 heap ptr i32, 1 exn_flag i32, 2 exn_code i64,
@@ -13756,6 +16307,29 @@ let emit_wasm_stage_exn (stage : int) (try_table_form : bool)
          (!locals_before - cf_locals_before0)
          (!locals_after - cf_locals_after0));
   section out 0 payload;
+  (* Cluster 56 (komodo 99728): standard name section
+     so V8/inspector stacks map wasm-function[N] back
+     to SA function names (imports first, then defined
+     in index order -- the fragment index space).
+     SA_WASM_NAMES=0 strips it for size. *)
+  if Sys.getenv_opt "SA_WASM_NAMES" <> Some "0" then begin
+    let payload = Buffer.create 256 in
+    name payload "name";
+    let sub = Buffer.create 64 in
+    name sub "sa-wasm";
+    Buffer.add_char payload '\x00';
+    uleb payload (Buffer.length sub);
+    Buffer.add_buffer payload sub;
+    let sub = Buffer.create 256 in
+    let all = externs @ defined in
+    uleb sub (List.length all);
+    List.iteri (fun i sg ->
+        uleb sub i; name sub sg.fname) all;
+    Buffer.add_char payload '\x01';
+    uleb payload (Buffer.length sub);
+    Buffer.add_buffer payload sub;
+    section out 0 payload
+  end;
   if Sys.getenv_opt "SA_WASM_STRUCTURED_STATS" <> None then
     Printf.eprintf
       "sa-wasm controlflow structured=%d dispatch=%d consts=%d>%d peephole=%d\n%!"
