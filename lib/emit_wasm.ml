@@ -6733,6 +6733,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadSrt"; "fsWriteSrt";
         "fsReadVtt"; "fsWriteVtt";
         "fsReadAss"; "fsWriteAss";
+        "fsReadLrc"; "fsWriteLrc";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6872,6 +6873,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteVtt" line
                 || starts "    fsReadAss" line
                 || starts "    fsWriteAss" line
+                || starts "    fsReadLrc" line
+                || starts "    fsWriteLrc" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -17998,6 +18001,306 @@ function saDefaultHost(ctx) {
       eventCount: events.length,
       sectionCount: all.length, text };
   };
+  // fsReadLrc/fsWriteLrc (cluster 98): LRC lyrics
+  // face. Serialize fully before any write.
+  const fsLrcCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxLines", 10000)];
+  };
+  const fsLrcParseTime = (s) => {
+    const m = /^(\d+):([0-5]\d)(?:\.(\d{1,3}))?$/
+      .exec(s);
+    if (!m) return null;
+    let ms = (Number(m[1]) * 60 + Number(m[2])) * 1000;
+    if (m[3] !== undefined)
+      ms += Number(m[3]) * (m[3].length === 1 ? 100
+        : m[3].length === 2 ? 10 : 1);
+    return Number.isSafeInteger(ms) ? ms : null;
+  };
+  const fsLrcFmtTime = (ms) => {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const totalSec = Math.floor(ms / 1000);
+    const rem = ms - totalSec * 1000;
+    const se = totalSec %% 60;
+    const mi = Math.floor(totalSec / 60);
+    const frac = rem %% 10 === 0
+      ? p2(Math.floor(rem / 10))
+      : String(rem).padStart(3, "0");
+    return p2(mi) + ":" + p2(se) + "." + frac;
+  };
+  const fsLrcKey = /^[A-Za-z][A-Za-z0-9_-]*$/;
+  ctx.fsReadLrc = (path, options = {}) => {
+    const face = "fsReadLrc";
+    const [maxBytes, maxLines] =
+      fsLrcCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const metadata = [];
+    const info = {};
+    const lines = [];
+    let offsetMs = 0;
+    let offsetSeen = false;
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < raw.length; i++) {
+      const lineNo = i + 1;
+      const line = raw[i];
+      if (fsIcsCtrl.test(line))
+        throw bad(lineNo, "control character");
+      if (line.trim() === "") continue;
+      let rest = line;
+      const times = [];
+      let sawTag = false;
+      while (rest.startsWith("[")) {
+        const close = rest.indexOf("]");
+        if (close < 0)
+          throw bad(lineNo, "unclosed [ tag");
+        const tag = rest.slice(1, close);
+        rest = rest.slice(close + 1);
+        sawTag = true;
+        const t = fsLrcParseTime(tag);
+        if (t !== null) { times.push(t); continue; }
+        const colon = tag.indexOf(":");
+        if (colon < 0)
+          throw bad(lineNo, "bad tag [" + tag + "]");
+        const key = tag.slice(0, colon).trim();
+        const value = tag.slice(colon + 1).trim();
+        if (!fsLrcKey.test(key))
+          throw bad(lineNo, "bad metadata key "
+            + JSON.stringify(key));
+        if (value.includes("["))
+          throw bad(lineNo,
+            "metadata value contains [");
+        metadata.push({ key, value });
+        const lk = key.toLowerCase();
+        if (lk === "offset") {
+          if (offsetSeen)
+            throw bad(lineNo, "duplicate offset tag");
+          if (!/^[+-]?\d+$/.test(value))
+            throw bad(lineNo, "offset must be a"
+              + " signed integer ms, got "
+              + JSON.stringify(value));
+          offsetMs = Number(value);
+          if (!Number.isSafeInteger(offsetMs))
+            throw bad(lineNo, "offset out of range");
+          offsetSeen = true;
+        }
+        if (info[lk] === undefined) info[lk] = value;
+        else if (Array.isArray(info[lk]))
+          info[lk].push(value);
+        else info[lk] = [info[lk], value];
+      }
+      if (!sawTag)
+        throw bad(lineNo,
+          "untimed line (no [tag])");
+      if (times.length === 0) {
+        if (rest.trim() !== "")
+          throw bad(lineNo, "text after metadata"
+            + " tag without a time tag");
+        continue;
+      }
+      for (const timeMs of times) {
+        lines.push({ timeMs,
+          time: fsLrcFmtTime(timeMs), text: rest });
+        if (lines.length > maxLines)
+          throw bad(lineNo, lines.length
+            + " lines over maxLines " + maxLines
+            + "; raise the cap");
+      }
+    }
+    return { path: norm, size: got.bytes.length,
+      metadata, info, offsetMs, lines,
+      lineCount: lines.length };
+  };
+  ctx.fsWriteLrc = (path, data, options = {}) => {
+    const face = "fsWriteLrc";
+    const [maxBytes, maxLines] =
+      fsLrcCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const eol = options.lineEnding ?? "\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    const obj = Array.isArray(data) ? { lines: data }
+      : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be a line array or"
+        + " {metadata?,offsetMs?,lines}");
+    const list = obj.lines ?? [];
+    if (!Array.isArray(list))
+      throw bad("lines must be an array");
+    const cleanText = (v, what) => {
+      if (typeof v !== "string"
+          || fsIcsCtrl.test(v)
+          || v.includes("\n") || v.includes("\r"))
+        throw bad(what + " must be a string without"
+          + " newline/control characters");
+      return v;
+    };
+    let meta = [];
+    const rawMeta = obj.metadata ?? [];
+    if (Array.isArray(rawMeta)) {
+      meta = rawMeta.map((m) => {
+        if (!m || typeof m !== "object"
+            || typeof m.key !== "string")
+          throw bad("metadata entries must be"
+            + " {key,value}");
+        return { key: m.key.trim(),
+          value: cleanText(
+            typeof m.value === "number"
+              || typeof m.value === "boolean"
+              ? String(m.value) : m.value,
+            "metadata " + m.key + " value") };
+      });
+    } else if (rawMeta && typeof rawMeta === "object") {
+      meta = Object.entries(rawMeta).map(([k, v]) => ({
+        key: k.trim(),
+        value: cleanText(
+          typeof v === "number" || typeof v === "boolean"
+            ? String(v) : v,
+          "metadata " + k + " value") }));
+    } else throw bad("metadata must be an array"
+      + " or a flat object");
+    let metaOffset = null;
+    for (const m of meta) {
+      if (!fsLrcKey.test(m.key))
+        throw bad("bad metadata key "
+          + JSON.stringify(m.key));
+      if (m.value.includes("[")
+          || m.value.includes("]"))
+        throw bad("metadata " + m.key
+          + " value must not contain [ or ]");
+      if (m.key.toLowerCase() === "offset") {
+        if (metaOffset !== null)
+          throw bad("duplicate offset metadata");
+        if (!/^[+-]?\d+$/.test(m.value.trim()))
+          throw bad("offset must be a signed"
+            + " integer ms");
+        metaOffset = Number(m.value.trim());
+      }
+    }
+    if (obj.offsetMs !== undefined
+        && obj.offsetMs !== null) {
+      if (!Number.isInteger(obj.offsetMs))
+        throw bad("offsetMs must be an integer");
+      if (metaOffset !== null
+          && metaOffset !== obj.offsetMs)
+        throw bad("offsetMs disagrees with offset"
+          + " metadata");
+      if (metaOffset === null && obj.offsetMs !== 0)
+        meta.push({ key: "offset",
+          value: (obj.offsetMs > 0 ? "+" : "")
+            + obj.offsetMs });
+    }
+    const parseOne = (v, what) => {
+      if (typeof v === "number") {
+        if (!Number.isInteger(v) || v < 0)
+          throw bad(what + " must be a"
+            + " non-negative integer ms");
+        return v;
+      }
+      if (typeof v === "string") {
+        const t = fsLrcParseTime(v.trim());
+        if (t === null)
+          throw bad(what + " bad time "
+            + JSON.stringify(v));
+        return t;
+      }
+      throw bad(what + " must be ms or a time string");
+    };
+    let expanded = 0;
+    const bodyLines = list.map((entry, idx) => {
+      if (!entry || typeof entry !== "object")
+        throw bad("line " + idx + " must be"
+          + " {timeMs|time|times,text}");
+      const text = cleanText(entry.text ?? "",
+        "line " + idx + " text");
+      if (text.startsWith("["))
+        throw bad("line " + idx + " text must not"
+          + " start with [");
+      let times;
+      if (entry.times !== undefined) {
+        if (!Array.isArray(entry.times)
+            || entry.times.length === 0)
+          throw bad("line " + idx + " times must be"
+            + " a non-empty array");
+        times = entry.times.map((v) =>
+          parseOne(v, "line " + idx + " times"));
+      } else {
+        const hasMs = entry.timeMs !== undefined
+          && entry.timeMs !== null;
+        const hasStr = entry.time !== undefined
+          && entry.time !== null;
+        if (!hasMs && !hasStr)
+          throw bad("line " + idx
+            + " needs timeMs, time or times");
+        const a = hasMs
+          ? parseOne(entry.timeMs,
+              "line " + idx + " timeMs") : null;
+        const b = hasStr
+          ? parseOne(entry.time,
+              "line " + idx + " time") : null;
+        if (a !== null && b !== null && a !== b)
+          throw bad("line " + idx
+            + " timeMs and time disagree");
+        times = [a ?? b];
+      }
+      expanded += times.length;
+      if (expanded > maxLines)
+        throw bad(expanded + " lines over maxLines "
+          + maxLines + "; raise the cap");
+      return times.map((t) =>
+        "[" + fsLrcFmtTime(t) + "]").join("")
+        + text;
+    });
+    const metaLines = meta.map((m) =>
+      "[" + m.key + ":" + m.value + "]");
+    const all = metaLines.concat(bodyLines);
+    const text = all.length ? all.join(eol) + eol : "";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, lineCount: expanded,
+      metadataCount: meta.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -23770,6 +24073,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteVtt(path, data, options) { if (!ctx.fsWriteVtt) throw new Error("sa-wasm: fsWriteVtt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteVtt(path, data, options); },
     fsReadAss(path, options) { if (!ctx.fsReadAss) throw new Error("sa-wasm: fsReadAss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadAss(path, options); },
     fsWriteAss(path, data, options) { if (!ctx.fsWriteAss) throw new Error("sa-wasm: fsWriteAss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteAss(path, data, options); },
+    fsReadLrc(path, options) { if (!ctx.fsReadLrc) throw new Error("sa-wasm: fsReadLrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadLrc(path, options); },
+    fsWriteLrc(path, data, options) { if (!ctx.fsWriteLrc) throw new Error("sa-wasm: fsWriteLrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteLrc(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

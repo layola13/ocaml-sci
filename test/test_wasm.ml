@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 400000
+     && String.length e2e_glue < 410000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9696,6 +9696,47 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadAss('s/nosec.ass'))+','+err(()=>api.fsReadAss('s/blank.ass'))+','+err(()=>api.fsReadAss('s/dup.ass'))+','+err(()=>api.fsReadAss('s/noformat.ass'))+','+err(()=>api.fsReadAss('s/badtime.ass'))+','+err(()=>api.fsReadAss('s/rev.ass'))+','+err(()=>api.fsReadAss('s/few.ass'))+','+err(()=>api.fsReadAss('s/badinfo.ass'))+','+err(()=>api.fsReadAss('s/badstyle.ass'))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:1,endMs:1000,text:'x'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:0,endMs:1000,text:'a\\nb'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',{events:[],extraSections:[{name:'Events',lines:[]}]}))+','+JSON.stringify(api.fsWriteAss('s/lf.ass',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:0,endMs:1000,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadAss('s/ok.ass',{maxEvents:0}))+','+err(()=>api.fsReadAss('s/ok.ass',{maxBytes:2}))+','+err(()=>api.fsReadAss('s/bin.dat'))+','+api.fsReadAss('s/ok.ass').events[0].text+','+err(()=>api.fsReadAss('s'))+','+err(()=>api.fsReadAss('nope'))+','+err(()=>api.fsReadAss('dangle'))+','+err(()=>api.fsReadAss('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"[Script Info]\\nScriptType: v4.00+\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:00.00,0:00:01.50,Default,,0,0,0,,A\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 98: fsReadLrc/fsWriteLrc
+     LRC lyrics face. *)
+  check_glue "lrc98 read metadata write"
+    lk55_src
+    (shim_js
+     ^ "const LRC='[ti:My Song]\\n[ar:The Artist]\\n[offset:+250]\\n[00:01.00][00:05.50]Hello, world\\n[01:02.345]Second\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'lrc98a',webFsFiles:{'s/a.lrc':LRC}});"
+     ^ "const r=api.fsReadLrc('s/a.lrc');"
+     ^ "const w=api.fsWriteLrc('s/out.lrc',r);"
+     ^ "const back=api.fsReadLrc('s/out.lrc');"
+     ^ "const w2=api.fsWriteLrc('s/crlf.lrc',{metadata:{ti:'T'},offsetMs:-100,lines:[{times:[0,'00:10.00'],text:'Chorus'}]},{lineEnding:'\\r\\n'});"
+     ^ "console.log([r.info.ti,r.info.ar,r.offsetMs,r.metadata.length,r.lineCount,r.lines[1].time,r.lines[2].timeMs,r.lines[2].time,JSON.stringify(w.text),back.lines[0].text,JSON.stringify(w2.text)].join('|'))")
+    "My Song|The Artist|250|3|3|00:05.50|62345|01:02.345|\"[ti:My Song]\\n[ar:The Artist]\\n[offset:+250]\\n[00:01.00]Hello, world\\n[00:05.50]Hello, world\\n[01:02.345]Second\\n\"|Hello, world|\"[ti:T]\\r\\n[offset:-100]\\r\\n[00:00.00][00:10.00]Chorus\\r\\n\"";
+  check_glue "lrc98 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const LRC='[00:00.00]A\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'lrc98b',webFsFiles:{'s/list.lrc':LRC}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.lrc','s/link.lrc');"
+     ^ "api.fsLink('s/list.lrc','s/hard.lrc');"
+     ^ "api.fsChmod('s/list.lrc',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteLrc('s/link.lrc',[{timeMs:0,text:'B'}]);"
+     ^ "const w2=api.fsWriteLrc('new/deep/cfg.lrc',[{timeMs:0,text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadLrc('s/list.lrc').lines[0].text+','+api.fsReadLrc('s/hard.lrc').lines[0].text+','+api.fsStat('s/list.lrc').mode.toString(8)+','+w2.created+','+api.fsReadLrc('new/deep/cfg.lrc').lines[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.lrc|modify:s/hard.lrc|create:new|create:new/deep|create:new/deep/cfg.lrc";
+  check_glue "lrc98 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const LRC='[00:00.00]A\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'lrc98c',webFsFiles:{'s/ok.lrc':LRC,'s/untimed.lrc':'Hello\\n','s/badsec.lrc':'[00:61.00]X\\n','s/nocolon.lrc':'[ti]\\n','s/metatext.lrc':'[ti:T]words\\n','s/badoffset.lrc':'[offset:soon]\\n','s/dupoffset.lrc':'[offset:1]\\n[offset:2]\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadLrc('s/untimed.lrc'))+','+err(()=>api.fsReadLrc('s/badsec.lrc'))+','+err(()=>api.fsReadLrc('s/nocolon.lrc'))+','+err(()=>api.fsReadLrc('s/metatext.lrc'))+','+err(()=>api.fsReadLrc('s/badoffset.lrc'))+','+err(()=>api.fsReadLrc('s/dupoffset.lrc'))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:-1,text:'x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,time:'00:01.00',text:'x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,text:'[tag]x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',{metadata:[{key:'offset',value:'5'}],offsetMs:6,lines:[]}))+'/'+JSON.stringify(api.fsWriteLrc('s/crlf.lrc',[{timeMs:1500,text:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadLrc('s/ok.lrc',{maxLines:0}))+','+err(()=>api.fsReadLrc('s/ok.lrc',{maxBytes:2}))+','+err(()=>api.fsReadLrc('s/bin.dat'))+','+api.fsReadLrc('s/ok.lrc').lines[0].text+','+err(()=>api.fsReadLrc('s'))+','+err(()=>api.fsReadLrc('nope'))+','+err(()=>api.fsReadLrc('dangle'))+','+err(()=>api.fsReadLrc('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"[00:01.50]A\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9755,7 +9796,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 390000)
+     && String.length g_fs < 400000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

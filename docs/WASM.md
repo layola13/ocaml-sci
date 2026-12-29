@@ -2208,6 +2208,55 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   watch。symlink 跟随，目录 EISDIR:6、缺失/悬空
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
   glue 上限 e2e<400000（391197）、fs-only<390000。
+- **JS LRC 歌词面（cluster 98，本地分支待集成）**：
+  `api.fsReadLrc(path,{maxBytes?,maxLines?})`
+  回 `{path,size,metadata,info,offsetMs,lines,
+  lineCount}`。BOM 剥、CRLF/LF/CR 分行，空行跳过
+  （已披露）；空文件零 metadata/lines（已披露）。
+  行 = 一或多个前导 `[tag]` + 文本，无 tag 纯文本
+  行 EINVAL（已披露）。时间 tag `[mm:ss]`/
+  `[mm:ss.x]`/`[mm:ss.xx]`/`[mm:ss.xxx]`：分钟
+  1+ 位可 >59、秒 00-59、小数 1-3 位缩放毫秒；
+  多 tag 行展开为每 tag 一条 lines、保文件序不
+  排序（已披露），条目 `{timeMs,time,text}`，
+  time 规范 `mm:ss.xx`（ms 非 10 倍数
+  `mm:ss.xxx`），文本原文可空（间奏），增强型
+  `<mm:ss.xx>` 词级 tag 原文不解释（已披露）。
+  元数据 tag `[key:value]`，key
+  `[A-Za-z][A-Za-z0-9_-]*`（ti/ar/al/by/offset/
+  length/re 等任意），metadata 出现序
+  `[{key,value}]`（key 原样、value trim），info
+  小写键映射（重复成数组）；仅元数据行余文须空。
+  `[offset:]` 须带符号整数毫秒且仅一次，
+  offsetMs 报告之（缺省 0），lines 的 timeMs
+  不按 offset 平移（已披露，播放器应用）。
+  元数据与时间 tag 同行容许。坏 tag（秒 60+/
+  无冒号/未闭合 `[`/值含 `[`）EINVAL:1 带
+  `e.line` 无部分；NUL EINVAL:1。
+  `api.fsWriteLrc(path,data,{lineEnding?,maxBytes?,
+  maxLines?,createParents?,mode?,uid?,gid?,
+  lastModified?})`
+  回 `{path,size,written,created,lineCount,
+  metadataCount,text}`：data 为 line 数组、
+  `{metadata?,offsetMs?,lines}` 或读回结果。
+  metadata 为 `[{key,value}]` 或扁平对象，写于
+  lines 前（交错次序不保留，已披露）；offsetMs
+  无 offset 元数据时写 `[offset:n]`，两给须一致。
+  line 为 `{timeMs|time,text}` 或
+  `{times:[...],text}`（times 元素毫秒数或时间
+  串，写一行多 tag）；timeMs 与 time 两给须一致；
+  读回再写多 tag 展开为多行、条目相同（已披露）。
+  text 无换行/控制字符且不以 `[` 起（会重解析
+  为 tag，已披露）；元数据值无 `[`/`]`/换行/
+  控制字符。lineEnding 缺省 LF 或 CRLF（其余
+  EINVAL），文件尾换行。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、maxLines
+  10000（展开条目数），超限 EINVAL:1 无部分。
+  写走 fsWriteCommon：createParents、symlink
+  写穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<410000（402084）、fs-only<400000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
