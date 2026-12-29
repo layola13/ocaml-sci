@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 355000
+     && String.length e2e_glue < 365000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9573,6 +9573,47 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadM3u('s/dangle.m3u'))+','+err(()=>api.fsReadM3u('s/late.m3u'))+','+err(()=>api.fsReadM3u('s/baddur.m3u'))+','+err(()=>api.fsReadM3u('s/dupattr.m3u'))+','+err(()=>api.fsReadM3u('s/nocomma.m3u'))+','+err(()=>api.fsReadM3u('s/dangdir.m3u'))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'#x'}]))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',title:'t'}],{extended:false}))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',duration:-2}]))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',attributes:{x:'a\"b'}}]))+','+JSON.stringify(api.fsWriteM3u('s/crlf.m3u',[{location:'a.mp3',title:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a'}],{lineEnding:'x'}))+','+err(()=>api.fsReadM3u('s/ok.m3u',{maxEntries:0}))+','+err(()=>api.fsReadM3u('s/ok.m3u',{maxBytes:2}))+','+err(()=>api.fsReadM3u('s/bin.dat'))+','+api.fsReadM3u('s/ok.m3u').entries[0].title+','+err(()=>api.fsReadM3u('s'))+','+err(()=>api.fsReadM3u('nope'))+','+err(()=>api.fsReadM3u('dangle'))+','+err(()=>api.fsReadM3u('loop')))")
     "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"#EXTM3U\\r\\n#EXTINF:-1,A\\r\\na.mp3\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 95: fsReadSrt/fsWriteSrt
+     SRT subtitle face. *)
+  check_glue "srt95 read timing coordinates write"
+    lk55_src
+    (shim_js
+     ^ "const SRT='1\\r\\n00:00:01,000 --> 00:00:02,500 X1:10 X2:600 Y1:20 Y2:50\\r\\n<i>Hello</i>, world\\r\\nsecond line\\r\\n\\r\\n00:01:03.250 --> 01:02:03,000 align:start\\r\\nNo index cue\\n\\n7\\n100:00:00,000 --> 100:00:01,001\\nFar future\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'srt95a',webFsFiles:{'s/a.srt':SRT,'s/empty.srt':''}});"
+     ^ "const r=api.fsReadSrt('s/a.srt');const c=r.cues;"
+     ^ "const w=api.fsWriteSrt('s/out.srt',r);"
+     ^ "const back=api.fsReadSrt('s/out.srt');"
+     ^ "const w2=api.fsWriteSrt('s/lf.srt',[{startMs:0,end:'00:00:01,500',text:'One\\nTwo'}],{lineEnding:'\\n'});"
+     ^ "console.log([r.cueCount,c[0].index,c[0].startMs,c[0].endMs,c[0].start,c[0].end,c[0].settings,c[0].coordinates.x1,c[0].coordinates.y2,JSON.stringify(c[0].text),c[1].index,c[1].settings,c[1].coordinates,c[1].start,c[2].index,c[2].start,api.fsReadSrt('s/empty.srt').cueCount,w.created+'/'+w.cueCount,JSON.stringify(w.text),back.cues[2].index,back.cues[0].coordinates.x2,JSON.stringify(w2.text)].join('|'))")
+    "3|1|1000|2500|00:00:01,000|00:00:02,500|X1:10 X2:600 Y1:20 Y2:50|10|50|\"<i>Hello</i>, world\\nsecond line\"|2|align:start||00:01:03,250|7|100:00:00,000|0|true/3|\"1\\r\\n00:00:01,000 --> 00:00:02,500 X1:10 X2:600 Y1:20 Y2:50\\r\\n<i>Hello</i>, world\\r\\nsecond line\\r\\n\\r\\n2\\r\\n00:01:03,250 --> 01:02:03,000 align:start\\r\\nNo index cue\\r\\n\\r\\n3\\r\\n100:00:00,000 --> 100:00:01,001\\r\\nFar future\\r\\n\\r\\n\"|3|600|\"1\\n00:00:00,000 --> 00:00:01,500\\nOne\\nTwo\\n\\n\"";
+  check_glue "srt95 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const SRT='1\\n00:00:01,000 --> 00:00:02,000\\nA\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'srt95b',webFsFiles:{'s/list.srt':SRT}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.srt','s/link.srt');"
+     ^ "api.fsLink('s/list.srt','s/hard.srt');"
+     ^ "api.fsChmod('s/list.srt',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteSrt('s/link.srt',[{startMs:0,endMs:1000,text:'B'}]);"
+     ^ "const w2=api.fsWriteSrt('new/deep/cfg.srt',[{startMs:0,endMs:1000,text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadSrt('s/list.srt').cues[0].text+','+api.fsReadSrt('s/hard.srt').cues[0].text+','+api.fsStat('s/list.srt').mode.toString(8)+','+w2.created+','+api.fsReadSrt('new/deep/cfg.srt').cues[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.srt|modify:s/hard.srt|create:new|create:new/deep|create:new/deep/cfg.srt";
+  check_glue "srt95 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const SRT='1\\n00:00:01,000 --> 00:00:02,000\\nA\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'srt95c',webFsFiles:{'s/ok.srt':SRT,'s/badtime.srt':'1\\n00:00:61,000 --> 00:01:00,000\\nX\\n','s/rev.srt':'1\\n00:00:02,000 --> 00:00:02,000\\nX\\n','s/notext.srt':'1\\n00:00:01,000 --> 00:00:02,000\\n','s/badcoord.srt':'1\\n00:00:01,000 --> 00:00:02,000 X1:10\\nX\\n','s/noidx.srt':'hello\\n','s/idxonly.srt':'3\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadSrt('s/badtime.srt'))+','+err(()=>api.fsReadSrt('s/rev.srt'))+','+err(()=>api.fsReadSrt('s/notext.srt'))+','+err(()=>api.fsReadSrt('s/badcoord.srt'))+','+err(()=>api.fsReadSrt('s/noidx.srt'))+','+err(()=>api.fsReadSrt('s/idxonly.srt'))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,start:'00:00:01,000',endMs:2000,text:'x'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1000,text:'a\\n\\nb'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1000,text:'x',coordinates:{x1:-1,x2:2,y1:3,y2:4}}]))+','+JSON.stringify(api.fsWriteSrt('s/lf.srt',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadSrt('s/ok.srt',{maxCues:0}))+','+err(()=>api.fsReadSrt('s/ok.srt',{maxBytes:2}))+','+err(()=>api.fsReadSrt('s/bin.dat'))+','+api.fsReadSrt('s/ok.srt').cues[0].text+','+err(()=>api.fsReadSrt('s'))+','+err(()=>api.fsReadSrt('nope'))+','+err(()=>api.fsReadSrt('dangle'))+','+err(()=>api.fsReadSrt('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"1\\n00:00:00,000 --> 00:00:01,500\\nA\\n\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9632,7 +9673,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 345000)
+     && String.length g_fs < 355000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

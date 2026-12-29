@@ -2059,6 +2059,54 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走
   overlay。glue 上限
   e2e<355000（350891）、fs-only<345000。
+- **JS SRT 字幕面（cluster 95，本地分支待集成）**：
+  `api.fsReadSrt(path,{maxBytes?,maxCues?})`
+  回 `{path,size,cues,cueCount}`，cue 为
+  `{index,startMs,endMs,start,end,text,lines,
+  settings,coordinates}`。块以空行分隔；块形为
+  可选数字序号行（正整数保留、序号连续性不强制
+  已披露，缺省按 1 起位置赋值）、时间轴行、
+  >=1 文本行。时间轴
+  `HH:MM:SS,mmm --> HH:MM:SS,mmm [settings]`：
+  小时 1+ 位、分/秒 00-59 两位、毫秒恰 3 位，
+  毫秒点分隔接受并归一逗号（已披露）；start/end
+  回规范形（小时补零至 2 位、更宽展开），
+  startMs/endMs 为整数毫秒，end 须 > start；
+  cue 间重叠/次序不强制（已披露）。settings 为
+  end 后原文 trim 保留或 null（不解释，已披露），
+  唯坐标 `X1:n X2:n Y1:n Y2:n`（非负整数像素）
+  解析入 `coordinates {x1,x2,y1,y2}`（无则
+  null），有 `X1:` 无完整四元组 EINVAL。文本行
+  原文保留不 trim、`<i>` 等标记不解释（已披露），
+  `lines` 数组、`text` 以 LF 连接。空行分隔、
+  BOM 剥、CRLF/LF/CR 分行；空文件零 cue
+  （已披露）。坏序号/时间轴、end<=start、无文本
+  cue、控制字符，EINVAL:1 带 `e.line` 无部分。
+  NUL EINVAL:1。
+  `api.fsWriteSrt(path,data,{lineEnding?,
+  maxBytes?,maxCues?,createParents?,mode?,uid?,
+  gid?,lastModified?})`
+  回 `{path,size,written,created,cueCount,text}`：
+  data 为 cue 数组、`{cues}` 或读回结果，写时
+  序号自 1 顺序重编（已披露）。cue 为
+  `{startMs|start,endMs|end,text|lines,
+  settings?,coordinates?}`：毫秒整数 >=0 或时间
+  戳串，两形同给须一致；end > start。text 按
+  CRLF/LF/CR 切或 lines 数组，>=1 行、无空行/
+  控制字符行（空行会切块）。settings 原文串；
+  coordinates `{x1,x2,y1,y2}` 非负整数写
+  X1:/X2:/Y1:/Y2: 后缀，settings 已带 X1: 时
+  须与 coordinates 一致（读回往返去重、不一致
+  EINVAL）。lineEnding 缺省 CRLF 或 LF（其余
+  EINVAL），块间空行、文件尾空行；空 cue 数组
+  写空文件。先完整序列化后写、目标不变。
+  maxBytes 缺省 1048576、maxCues 10000，超限
+  EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink 跟随，
+  目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。glue 上限
+  e2e<365000（360938）、fs-only<355000（350761）。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
