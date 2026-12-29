@@ -1426,6 +1426,36 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ELOOP:40。授权/OPFS 走 overlay。
   glue 上限 e2e<185000（184543）、
   fs-only<175000。）
+- **JS 行列表面（cluster 79，本地分支待集成）**：
+  `api.fsReadLines(path,{maxBytes?,maxLines?,
+  skipEmpty?,trim?})` 回 `{path,size,
+  totalLines,lines,endsWithNewline}`（配
+  fsHead/fsTail/fsGrep/fsReadJson：编辑器/
+  日志/配置列表以行为单位，不必调用方手写
+  split/join 与尾随换行/CRLF 整形。UTF-8
+  解码、BOM 剥除；CRLF 与孤 CR 皆作行界、
+  行文本不带 `\r`；尾随换行不造幻影行、
+  空文件 totalLines 0；skipEmpty 丢空行、
+  trim 先逐行 trim 再判空，totalLines 计
+  过滤前行数；NUL 二进制 EINVAL:1）。
+  `api.fsWriteLines(path,lines,{newline?,
+  createParents?,mode?,uid?,gid?,
+  lastModified?,maxBytes?,maxLines?})` 回
+  `{path,size,written,created,count,text}`：
+  lines 须字符串数组，元素非字符串或含
+  `\n`/`\r`、非数组皆 EINVAL:1 且目标不变
+  （先完整校验后写）；`\n` 连接，newline
+  缺省 true 且 count>0 时补尾随 `\n`，空
+  数组写空文件。maxBytes 缺省 1048576、
+  maxLines 缺省 10000，读文件/行数、写
+  编码/行数超限 EINVAL:1 无部分、目标
+  不变。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、
+  mode/owner 保真、单个 modify watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限 e2e<190000（187991）、
+  fs-only<180000（177814）。）
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

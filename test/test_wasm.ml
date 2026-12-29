@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 185000
+     && String.length e2e_glue < 190000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8578,6 +8578,93 @@ L_ENTRY:
     ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
      ^ "EINVAL,EINVAL,EINVAL,EINVAL,1,"
      ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 79: fsReadLines/fsWriteLines line-list face. *)
+  check_glue "lines79 read crlf bom skip trim write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'lines79a',"
+     ^ "webFsFiles:{'s/list.txt':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'one\\r\\ntwo\\rthree\\n\\n  four  \\n',"
+     ^ "'s/empty.txt':''}});"
+     ^ "const r=api.fsReadLines('s/list.txt');"
+     ^ "const f=api.fsReadLines('s/list.txt',"
+     ^ "{skipEmpty:true,trim:true});"
+     ^ "const w=api.fsWriteLines('s/out.txt',['a','b']);"
+     ^ "const w2=api.fsWriteLines('s/none.txt',[]);"
+     ^ "console.log(r.totalLines+','+r.lines.length+','"
+     ^ "+r.endsWithNewline+','+r.lines[0]+','"
+     ^ "+JSON.stringify(r.lines[3])+','"
+     ^ "+f.lines.join('|')+','+f.totalLines+','"
+     ^ "+w.created+','+w.count+','"
+     ^ "+JSON.stringify(w.text)+','+w.size+','"
+     ^ "+api.fsReadLines('s/out.txt').lines.join('|')"
+     ^ "+','+w2.size+','"
+     ^ "+api.fsReadLines('s/empty.txt').totalLines+','"
+     ^ "+api.fsReadLines('s/empty.txt')"
+     ^ ".endsWithNewline)")
+    ("5,5,true,one,\"\",one|two|three|four,5,"
+     ^ "true,2,\"a\\nb\\n\",4,a|b,0,0,false");
+  check_glue "lines79 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'lines79b',"
+     ^ "webFsFiles:{'s/list.txt':'x\\n','keep.txt':'k'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.txt','s/link.txt');"
+     ^ "api.fsLink('s/list.txt','s/hard.txt');"
+     ^ "api.fsChmod('s/list.txt',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteLines('s/link.txt',['y','z'],"
+     ^ "{newline:false});"
+     ^ "const w2=api.fsWriteLines('new/deep/list.txt',"
+     ^ "['ok'],{createParents:true});"
+     ^ "console.log(w.created+','"
+     ^ "+api.fsReadLines('s/list.txt').lines.join('|')"
+     ^ "+','+api.fsReadLines('s/hard.txt')"
+     ^ ".endsWithNewline+','"
+     ^ "+api.fsStat('s/list.txt').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadLines('new/deep/list.txt')"
+     ^ ".lines[0]+','+seen.join('|'))")
+    "false,y|z,false,640,true,ok,modify:s/list.txt|modify:s/hard.txt|create:new|create:new/deep|create:new/deep/list.txt";
+  check_glue "lines79 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'lines79c',"
+     ^ "webFsFiles:{'s/ok.txt':'a\\nb\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsWriteLines('s/ok.txt',"
+     ^ "['a\\nb']))+','"
+     ^ "+err(()=>api.fsWriteLines('s/ok.txt','nope'))"
+     ^ "+','+err(()=>api.fsWriteLines('s/ok.txt',[1]))"
+     ^ "+','+err(()=>api.fsWriteLines('s/ok.txt',"
+     ^ "['a','b'],{maxLines:1}))+','"
+     ^ "+err(()=>api.fsWriteLines('s/ok.txt',"
+     ^ "['abcdef'],{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadLines('s/ok.txt',"
+     ^ "{maxLines:1}))+','"
+     ^ "+err(()=>api.fsReadLines('s/ok.txt',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadLines('s/bin.dat'))+','"
+     ^ "+api.fsReadLines('s/ok.txt').lines.join('|')"
+     ^ "+','+err(()=>api.fsReadLines('s'))+','"
+     ^ "+err(()=>api.fsReadLines('nope'))+','"
+     ^ "+err(()=>api.fsReadLines('dangle'))+','"
+     ^ "+err(()=>api.fsReadLines('loop')))")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,a|b,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8637,7 +8724,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 175000)
+     && String.length g_fs < 180000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

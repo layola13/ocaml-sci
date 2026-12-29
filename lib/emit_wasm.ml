@@ -6712,6 +6712,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsSnapshot"; "fsRestoreSnapshot"; "fsFind";
         "fsHead"; "fsTail";
         "fsReadJson"; "fsWriteJson";
+        "fsReadLines"; "fsWriteLines";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6810,6 +6811,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsTail" line
                 || starts "    fsReadJson" line
                 || starts "    fsWriteJson" line
+                || starts "    fsReadLines" line
+                || starts "    fsWriteLines" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -12106,6 +12109,94 @@ function saDefaultHost(ctx) {
     const r = fsWriteCommon(face, path, text,
       options, false);
     return { ...r, text };
+  };
+  // fsReadLines/fsWriteLines (cluster 79): line-list
+  // face pairing fsHead/fsTail/fsReadJson. Validate
+  // fully before any write.
+  const fsLinesCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxLines", 10000)];
+  };
+  ctx.fsReadLines = (path, options = {}) => {
+    const face = "fsReadLines";
+    const [maxBytes, maxLines] =
+      fsLinesCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const endsWithNewline =
+      text.endsWith("\n") || text.endsWith("\r");
+    let lines = text === "" ? []
+      : text.replace(/\r\n?/g, "\n")
+          .replace(/\n$/, "").split("\n");
+    const totalLines = lines.length;
+    if (totalLines > maxLines)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + totalLines + " lines over maxLines "
+        + maxLines + "; raise the cap");
+    if (options.trim)
+      lines = lines.map((l) => l.trim());
+    if (options.skipEmpty)
+      lines = lines.filter((l) => l !== "");
+    return { path: norm, size: got.bytes.length,
+      totalLines, lines, endsWithNewline };
+  };
+  ctx.fsWriteLines = (path, lines, options = {}) => {
+    const face = "fsWriteLines";
+    const [maxBytes, maxLines] =
+      fsLinesCap(face, options);
+    if (!Array.isArray(lines))
+      throw fsDirErr("EINVAL", 1, face
+        + " lines must be an array of strings");
+    for (const l of lines)
+      if (typeof l !== "string"
+          || l.includes("\n") || l.includes("\r"))
+        throw fsDirErr("EINVAL", 1, face
+          + " each line must be a string without"
+          + " newline characters");
+    if (lines.length > maxLines)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + lines.length + " lines over maxLines "
+        + maxLines + "; raise the cap");
+    let text = lines.join("\n");
+    if (lines.length && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + size + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, count: lines.length, text };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -17838,6 +17929,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsTail(path, options) { if (!ctx.fsTail) throw new Error("sa-wasm: fsTail needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTail(path, options); },
     fsReadJson(path, options) { if (!ctx.fsReadJson) throw new Error("sa-wasm: fsReadJson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadJson(path, options); },
     fsWriteJson(path, value, options) { if (!ctx.fsWriteJson) throw new Error("sa-wasm: fsWriteJson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteJson(path, value, options); },
+    fsReadLines(path, options) { if (!ctx.fsReadLines) throw new Error("sa-wasm: fsReadLines needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadLines(path, options); },
+    fsWriteLines(path, lines, options) { if (!ctx.fsWriteLines) throw new Error("sa-wasm: fsWriteLines needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteLines(path, lines, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
