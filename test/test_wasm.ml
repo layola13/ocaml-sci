@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 545000
+     && String.length e2e_glue < 565000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10265,6 +10265,42 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadGitattributes('neg.txt'))+','+err(()=>api.fsReadGitattributes('noattr.txt'))+','+err(()=>api.fsReadGitattributes('badeol.txt'))+','+err(()=>api.fsReadGitattributes('macrobin.txt'))+','+err(()=>api.fsWriteGitattributes('ok.txt',[{pattern:'*.txt',attributes:{eol:'cr'}}]))+','+err(()=>api.fsWriteGitattributes('ok.txt',[{pattern:'!*.txt',attributes:['text']}]))+','+err(()=>api.fsWriteGitattributes('ok.txt',[{pattern:'*.txt',bogus:1,attributes:['text']}]))+','+err(()=>api.fsWriteGitattributes('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadGitattributes('ok.txt',{maxEntries:0}))+','+err(()=>api.fsReadGitattributes('ok.txt',{maxAttributes:0}))+','+err(()=>api.fsReadGitattributes('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadGitattributes('bin.dat'))+','+api.fsReadGitattributes('ok.txt').entryCount+','+err(()=>api.fsReadGitattributes('nope'))+','+err(()=>api.fsReadGitattributes('dangle'))+','+err(()=>api.fsReadGitattributes('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
+  (* Cluster 110: fsReadBibtex/fsWriteBibtex face. *)
+  check_glue "bibtex110 read strings write"
+    lk55_src
+    (shim_js
+     ^ "const BIB='% top\\n@string{acm = {ACM Press}}\\n@article{doe2020, author={Doe, Jane}, title=\"A {B} Title\", journal=acm # { Journal}, year=2020, month=jan}\\n@book{knuth84, title={The TeXbook}, publisher=acm}\\n@misc{empty}\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'bib110a',webFsFiles:{'refs.bib':BIB}});"
+     ^ "const r=api.fsReadBibtex('refs.bib');"
+     ^ "const w=api.fsWriteBibtex('out.bib',r);"
+     ^ "const back=api.fsReadBibtex('out.bib');"
+     ^ "const w2=api.fsWriteBibtex('arr.bib',[{type:'inproceedings',key:'x1',fields:[{name:'title',value:'Hi'},{name:'year',value:2024}]}],{lineEnding:'CRLF'});"
+     ^ "console.log([r.entryCount,r.stringCount,r.fieldCount,r.commentCount,r.entries[0].values.journal,r.entries[0].values.month,back.entries[1].values.publisher,w.created,JSON.stringify(w2.text)].join('|'))")
+    "3|1|7|1|ACM Press Journal|January|ACM Press|true|\"@inproceedings{x1,\\r\\n  title = {Hi},\\r\\n  year = 2024\\r\\n}\\r\\n\"";
+  check_glue "bibtex110 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'bib110b',webFsFiles:{'s/refs.bib':'@misc{a, title={T}}\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('refs.bib','s/link.bib');"
+     ^ "api.fsLink('s/refs.bib','s/hard.bib');"
+     ^ "api.fsChmod('s/refs.bib',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteBibtex('s/link.bib',[{type:'misc',key:'b',fields:{title:'U'}}]);"
+     ^ "const w2=api.fsWriteBibtex('new/deep/refs.bib',[{type:'misc',key:'c'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadBibtex('s/refs.bib').entries[0].key+','+api.fsReadBibtex('s/hard.bib').entries[0].values.title+','+api.fsStat('s/refs.bib').mode.toString(8)+','+w2.created+','+api.fsReadBibtex('new/deep/refs.bib').entries[0].key+','+seen.join('|'))")
+    "false,b,U,640,true,c,modify:s/refs.bib|modify:s/hard.bib|create:new|create:new/deep|create:new/deep/refs.bib";
+  check_glue "bibtex110 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'bib110c',webFsFiles:{'ok.bib':'@misc{a, title={T}}\\n','dup.bib':'@misc{a}\\n@misc{A}\\n','undef.bib':'@misc{a, journal=nope}\\n','unbal.bib':'@misc{a, title={x}\\n','outside.bib':'hello\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadBibtex('dup.bib'))+','+err(()=>api.fsReadBibtex('undef.bib'))+','+err(()=>api.fsReadBibtex('unbal.bib'))+','+err(()=>api.fsReadBibtex('outside.bib'))+','+err(()=>api.fsWriteBibtex('ok.bib',[{type:'misc',key:'a',fields:{title:'{unbal'}}]))+','+err(()=>api.fsWriteBibtex('ok.bib',[{type:'string',key:'a'}]))+','+err(()=>api.fsWriteBibtex('ok.bib',[{type:'misc',key:'a',bogus:1}]))+','+err(()=>api.fsWriteBibtex('ok.bib',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadBibtex('ok.bib',{maxEntries:0}))+','+err(()=>api.fsReadBibtex('ok.bib',{maxFields:0}))+','+err(()=>api.fsReadBibtex('ok.bib',{maxBytes:2}))+','+err(()=>api.fsReadBibtex('bin.dat'))+','+api.fsReadBibtex('ok.bib').entryCount+','+err(()=>api.fsReadBibtex('nope'))+','+err(()=>api.fsReadBibtex('dangle'))+','+err(()=>api.fsReadBibtex('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10324,7 +10360,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 540000)
+     && String.length g_fs < 560000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

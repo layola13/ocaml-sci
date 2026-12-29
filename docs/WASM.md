@@ -2789,6 +2789,66 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   与 attributeCount。
   glue 上限 e2e<545000（536810）、
   fs-only<540000。
+- **JS bibtex 面（cluster 110）**：
+  `api.fsReadBibtex(path,{maxBytes?,
+  maxEntries?,maxFields?})` 回
+  `{path,size,entries,strings,preambles,
+  comments,entryCount,stringCount,
+  preambleCount,commentCount,fieldCount}`，
+  entry 为 `{type,key,fields,values,line}`，
+  field 为 `{name,parts,value}`，part 为
+  `{kind,value}`，kind 为
+  string/number/macro；string 为
+  `{name,parts,value,line}`，preamble 为
+  `{parts,value,line}`，comment 为
+  `{text,line}`。仅解析/写回、无样式/
+  crossref 解析引擎（crossref 作普通
+  field 保留，已披露）；BOM 剥，NUL
+  EINVAL:1；entry 定界 `{}` 或 `()`，
+  type/field/string 名小写化（已披露），
+  key 原样、大小写不敏查重 EINVAL；
+  值收花括号嵌套、引号（内花括号须
+  平衡）、整数、macro 名，`#` 拼接；
+  values 解析 @string 与内置月份
+  jan..dec（已披露），@string 可在用后
+  定义（两遍解析，已披露），未定义/
+  循环 macro EINVAL；重复 field/
+  @string EINVAL；`%` 行注释与
+  @comment 入 comments，entry 外其他
+  文本 EINVAL（已披露，BibTeX 本会
+  忽略）；空文件零 entry（已披露）。
+  caps maxBytes 1048576、maxEntries
+  10000、maxFields 10000，超 EINVAL:1
+  带 `e.line` 无部分；EISDIR:6、
+  ENOENT:3、ELOOP:40。
+  `api.fsWriteBibtex(path,data,
+  {lineEnding?,newline?,indent?,
+  maxBytes?,maxEntries?,maxFields?,
+  createParents?})`：data 为 entry 数组/
+  `{entries?,strings?,preambles?,
+  comments?}`/读回结果；entry
+  `{type,key,fields?,values?}`，fields
+  收 `{name,value|parts}` 数组或对象
+  映射，value 字符串写花括号（须平衡
+  否则 EINVAL）、整数裸写，parts 按
+  kind 写回、与 value 两给时单
+  string/number part 须一致否则
+  EINVAL、macro/拼接 part 以 parts 为
+  准（已披露）；type 为
+  string/preamble/comment 的 entry
+  EINVAL（走对应表，已披露）；未知键
+  EINVAL；写序 strings、preambles、
+  entries、comments（读回交错序不
+  保留、% 注释写成 @comment，已
+  披露），空 data 写空文件。lineEnding
+  缺省 LF 或 CRLF，indent 0..8 缺省 2，
+  newline 缺省尾换行；先序列化后写
+  目标不变。写走 fsWriteCommon
+  （createParents、符号链接写穿、硬链接
+  共享 inode、mode/owner、watch），回
+  写结果加 text 与各计数。
+  glue 上限 e2e<565000（558639）、
+  fs-only<560000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

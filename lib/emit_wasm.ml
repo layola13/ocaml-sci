@@ -7850,6 +7850,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadDockerignore"; "fsWriteDockerignore";
         "fsReadEditorconfig"; "fsWriteEditorconfig";
         "fsReadGitattributes"; "fsWriteGitattributes";
+        "fsReadBibtex"; "fsWriteBibtex";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -8011,6 +8012,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteEditorconfig" line
                 || starts "    fsReadGitattributes" line
                 || starts "    fsWriteGitattributes" line
+                || starts "    fsReadBibtex" line
+                || starts "    fsWriteBibtex" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -23077,6 +23080,634 @@ function saDefaultHost(ctx) {
       macroCount: macros.length,
       attributeCount: count };
   };
+  // fsReadBibtex/fsWriteBibtex (cluster 110):
+  // BibTeX bibliography face. Parse/write only;
+  // no style/crossref resolution engine (crossref
+  // kept as a plain field, disclosed). Serialize
+  // fully before any write.
+  const fsBibtexCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxEntries", 10000),
+      cap("maxFields", 10000)];
+  };
+  const fsBibtexMonths = { jan: "January",
+    feb: "February", mar: "March", apr: "April",
+    may: "May", jun: "June", jul: "July",
+    aug: "August", sep: "September",
+    oct: "October", nov: "November",
+    dec: "December" };
+  const fsBibtexTypeRe = /^[A-Za-z][A-Za-z0-9_-]*$/;
+  const fsBibtexNameRe =
+    /^[A-Za-z][A-Za-z0-9_-]*$/;
+  const fsBibtexKeyBad = /[\s,{}()="#%%]/;
+  const fsBibtexCheckBraces = (bad, s, what) => {
+    let depth = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === "{") depth++;
+      else if (c === "}") {
+        depth--;
+        if (depth < 0)
+          throw bad(what
+            + " has unbalanced braces: " + s);
+      }
+      if (c.charCodeAt(0) < 32 && c !== "\n"
+          && c !== "\t")
+        throw bad(what
+          + " has a control character");
+    }
+    if (depth !== 0)
+      throw bad(what
+        + " has unbalanced braces: " + s);
+  };
+  ctx.fsReadBibtex = (path, options = {}) => {
+    const face = "fsReadBibtex";
+    const [maxBytes, maxEntries, maxFields] =
+      fsBibtexCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    let pos = 0;
+    const lineAt = (p) =>
+      text.slice(0, p).split("\n").length;
+    const entries = [];
+    const strings = [];
+    const preambles = [];
+    const comments = [];
+    let fieldCount = 0;
+    const seenKeys = new Set();
+    const seenStrings = new Set();
+    const skipWs = () => {
+      while (pos < text.length
+          && /\s/.test(text[pos])) pos++;
+    };
+    const parseValue = (close) => {
+      const parts = [];
+      for (;;) {
+        skipWs();
+        if (pos >= text.length)
+          throw bad("unterminated value",
+            lineAt(pos));
+        const c = text[pos];
+        if (c === "{") {
+          const start = pos;
+          let depth = 0;
+          while (pos < text.length) {
+            if (text[pos] === "{") depth++;
+            else if (text[pos] === "}") {
+              depth--;
+              if (depth === 0) { pos++; break; }
+            }
+            pos++;
+          }
+          if (depth !== 0)
+            throw bad("unbalanced braces in value",
+              lineAt(start));
+          parts.push({ kind: "string",
+            value: text.slice(start + 1, pos - 1) });
+        } else if (c === '"') {
+          const start = pos;
+          pos++;
+          let depth = 0;
+          let out = "";
+          let closed = false;
+          while (pos < text.length) {
+            const ch = text[pos];
+            if (ch === "{") depth++;
+            else if (ch === "}") {
+              if (depth === 0)
+                throw bad("unbalanced braces in"
+                  + " quoted value", lineAt(start));
+              depth--;
+            } else if (ch === '"' && depth === 0) {
+              closed = true;
+              pos++;
+              break;
+            }
+            out += ch;
+            pos++;
+          }
+          if (!closed)
+            throw bad("unterminated quoted value",
+              lineAt(start));
+          parts.push({ kind: "string", value: out });
+        } else {
+          const m = /^[^\s,#})]+/
+            .exec(text.slice(pos));
+          if (!m)
+            throw bad("expected a value at "
+              + JSON.stringify(text.slice(pos,
+                pos + 12)), lineAt(pos));
+          const tok = m[0];
+          pos += tok.length;
+          if (/^-?\d+$/.test(tok))
+            parts.push({ kind: "number",
+              value: tok });
+          else if (fsBibtexNameRe.test(tok))
+            parts.push({ kind: "macro",
+              value: tok.toLowerCase() });
+          else throw bad("bad value token: " + tok,
+            lineAt(pos));
+        }
+        skipWs();
+        if (text[pos] === "#") { pos++; continue; }
+        return parts;
+      }
+    };
+    while (pos < text.length) {
+      const c = text[pos];
+      if (/\s/.test(c)) { pos++; continue; }
+      if (c === "%%") {
+        const start = pos;
+        while (pos < text.length
+            && text[pos] !== "\n") pos++;
+        comments.push({ text: text.slice(start + 1,
+            pos).trim(), line: lineAt(start) });
+        continue;
+      }
+      if (c !== "@")
+        throw bad("text outside an entry is not"
+          + " allowed: " + JSON.stringify(
+            text.slice(pos, pos + 16)), lineAt(pos));
+      const start = pos;
+      pos++;
+      const tm = /^[A-Za-z][A-Za-z0-9_-]*/
+        .exec(text.slice(pos));
+      if (!tm)
+        throw bad("expected entry type after @",
+          lineAt(start));
+      const type = tm[0].toLowerCase();
+      pos += tm[0].length;
+      skipWs();
+      const open = text[pos];
+      if (open !== "{" && open !== "(")
+        throw bad("expected { or ( after @"
+          + type, lineAt(start));
+      const close = open === "{" ? "}" : ")";
+      pos++;
+      if (type === "comment") {
+        const bodyStart = pos;
+        let depth = 1;
+        while (pos < text.length && depth > 0) {
+          if (text[pos] === open) depth++;
+          else if (text[pos] === close) {
+            depth--;
+            if (depth === 0) break;
+          }
+          pos++;
+        }
+        if (depth !== 0)
+          throw bad("unterminated @comment",
+            lineAt(start));
+        comments.push({ text: text.slice(bodyStart,
+            pos).trim(), line: lineAt(start) });
+        pos++;
+        continue;
+      }
+      if (type === "preamble") {
+        const parts = parseValue(close);
+        skipWs();
+        if (text[pos] !== close)
+          throw bad("expected " + close
+            + " after @preamble value",
+            lineAt(start));
+        pos++;
+        preambles.push({ parts, line: lineAt(start) });
+        continue;
+      }
+      if (type === "string") {
+        skipWs();
+        const nm = /^[A-Za-z][A-Za-z0-9_-]*/
+          .exec(text.slice(pos));
+        if (!nm)
+          throw bad("expected @string name",
+            lineAt(start));
+        const name = nm[0].toLowerCase();
+        pos += nm[0].length;
+        skipWs();
+        if (text[pos] !== "=")
+          throw bad("expected = in @string " + name,
+            lineAt(start));
+        pos++;
+        const parts = parseValue(close);
+        skipWs();
+        if (text[pos] === ",") { pos++; skipWs(); }
+        if (text[pos] !== close)
+          throw bad("expected " + close
+            + " after @string " + name,
+            lineAt(start));
+        pos++;
+        if (seenStrings.has(name))
+          throw bad("duplicate @string " + name,
+            lineAt(start));
+        seenStrings.add(name);
+        strings.push({ name, parts,
+          line: lineAt(start) });
+        continue;
+      }
+      skipWs();
+      const keyStart = pos;
+      while (pos < text.length
+          && text[pos] !== ","
+          && text[pos] !== close) pos++;
+      const key = text.slice(keyStart, pos).trim();
+      if (key === "" || fsBibtexKeyBad.test(key))
+        throw bad("bad entry key: "
+          + JSON.stringify(key), lineAt(start));
+      const folded = key.toLowerCase();
+      if (seenKeys.has(folded))
+        throw bad("duplicate entry key: " + key,
+          lineAt(start));
+      seenKeys.add(folded);
+      const fields = [];
+      const seenFields = new Set();
+      if (text[pos] === close) {
+        pos++;
+      } else {
+        for (;;) {
+          pos++;
+          skipWs();
+          if (text[pos] === close) { pos++; break; }
+          const fm = /^[A-Za-z][A-Za-z0-9_-]*/
+            .exec(text.slice(pos));
+          if (!fm)
+            throw bad("expected field name in @"
+              + type + "{" + key, lineAt(pos));
+          const fname = fm[0].toLowerCase();
+          pos += fm[0].length;
+          if (seenFields.has(fname))
+            throw bad("duplicate field " + fname
+              + " in entry " + key, lineAt(start));
+          seenFields.add(fname);
+          skipWs();
+          if (text[pos] !== "=")
+            throw bad("expected = after field "
+              + fname, lineAt(pos));
+          pos++;
+          const parts = parseValue(close);
+          fields.push({ name: fname, parts });
+          fieldCount++;
+          if (fieldCount > maxFields)
+            throw bad("over maxFields " + maxFields,
+              lineAt(start));
+          skipWs();
+          if (text[pos] === close) { pos++; break; }
+          if (text[pos] !== ",")
+            throw bad("expected , or " + close
+              + " after field " + fname,
+              lineAt(pos));
+        }
+      }
+      entries.push({ type, key, fields,
+        line: lineAt(start) });
+      if (entries.length > maxEntries)
+        throw bad("over maxEntries " + maxEntries,
+          lineAt(start));
+    }
+    const stringMap = {};
+    const resolveParts = (parts, line, stack) =>
+      parts.map((p) => {
+        if (p.kind !== "macro") return p.value;
+        if (stack.includes(p.value))
+          throw bad("cyclic @string " + p.value,
+            line);
+        const def = strings.find(
+          (s) => s.name === p.value);
+        if (def)
+          return resolveParts(def.parts, line,
+            [...stack, p.value]);
+        if (fsBibtexMonths[p.value] !== undefined)
+          return fsBibtexMonths[p.value];
+        throw bad("undefined string macro "
+          + p.value, line);
+      }).join("");
+    for (const s of strings)
+      s.value = resolveParts(s.parts, s.line, []);
+    for (const p of preambles)
+      p.value = resolveParts(p.parts, p.line, []);
+    for (const e of entries) {
+      e.values = {};
+      for (const f of e.fields) {
+        f.value = resolveParts(f.parts, e.line, []);
+        e.values[f.name] = f.value;
+      }
+    }
+    return { path: norm, size: got.bytes.length,
+      entries, strings, preambles, comments,
+      entryCount: entries.length,
+      stringCount: strings.length,
+      preambleCount: preambles.length,
+      commentCount: comments.length,
+      fieldCount };
+  };
+  ctx.fsWriteBibtex = (path, data,
+      options = {}) => {
+    const face = "fsWriteBibtex";
+    const [maxBytes, maxEntries, maxFields] =
+      fsBibtexCap(face, options);
+    const bad = (msg) =>
+      fsDirErr("EINVAL", 1, face + ": " + msg);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw bad("lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    const indent = options.indent ?? 2;
+    if (!Number.isInteger(indent) || indent < 0
+        || indent > 8)
+      throw bad("indent must be an integer 0..8,"
+        + " got " + indent);
+    const pad = " ".repeat(indent);
+    let obj = data;
+    if (Array.isArray(data)) obj = { entries: data };
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an entry array or"
+        + " {entries?, strings?, preambles?,"
+        + " comments?}");
+    for (const k of Object.keys(obj)) {
+      if (!["path", "size", "entries", "strings",
+          "preambles", "comments", "entryCount",
+          "stringCount", "preambleCount",
+          "commentCount", "fieldCount"].includes(k))
+        throw bad("unknown key " + k);
+    }
+    const rawEntries = obj.entries ?? [];
+    const rawStrings = obj.strings ?? [];
+    const rawPreambles = obj.preambles ?? [];
+    const rawComments = obj.comments ?? [];
+    for (const [n, v] of [["entries", rawEntries],
+        ["strings", rawStrings],
+        ["preambles", rawPreambles],
+        ["comments", rawComments]])
+      if (!Array.isArray(v))
+        throw bad(n + " must be an array");
+    if (rawEntries.length > maxEntries)
+      throw bad("over maxEntries " + maxEntries);
+    let fieldCount = 0;
+    const renderParts = (parts, what) => {
+      if (!Array.isArray(parts) || !parts.length)
+        throw bad(what + " parts must be a"
+          + " non-empty array");
+      return parts.map((p) => {
+        if (!p || typeof p !== "object"
+            || Array.isArray(p))
+          throw bad(what + " part must be"
+            + " {kind, value}");
+        for (const k of Object.keys(p))
+          if (!["kind", "value"].includes(k))
+            throw bad("unknown part key " + k);
+        if (typeof p.value !== "string")
+          throw bad(what + " part value must be"
+            + " a string");
+        if (p.kind === "string") {
+          fsBibtexCheckBraces(bad, p.value, what);
+          return "{" + p.value + "}";
+        }
+        if (p.kind === "number") {
+          if (!/^-?\d+$/.test(p.value))
+            throw bad(what + " number part must be"
+              + " an integer: " + p.value);
+          return p.value;
+        }
+        if (p.kind === "macro") {
+          if (!fsBibtexNameRe.test(p.value))
+            throw bad(what + " bad macro name: "
+              + p.value);
+          return p.value.toLowerCase();
+        }
+        throw bad(what + " part kind must be"
+          + " string, number or macro, got "
+          + p.kind);
+      }).join(" # ");
+    };
+    const renderValue = (holder, what) => {
+      const hasValue = holder.value !== undefined;
+      const hasParts = holder.parts !== undefined;
+      if (hasValue && hasParts) {
+        const fromParts = renderParts(holder.parts,
+          what);
+        const v = holder.value;
+        if (typeof v !== "string"
+            && typeof v !== "number")
+          throw bad(what + " value must be a string"
+            + " or number");
+        fsBibtexCheckBraces(bad, String(v), what);
+        const plain = "{" + String(v) + "}";
+        if (holder.parts.length === 1
+            && holder.parts[0].kind !== "macro"
+            && fromParts !== plain
+            && fromParts !== String(v))
+          throw bad(what + " value and parts"
+            + " disagree");
+        return fromParts;
+      }
+      if (hasParts)
+        return renderParts(holder.parts, what);
+      if (!hasValue)
+        throw bad(what + " value required");
+      const v = holder.value;
+      if (typeof v === "number") {
+        if (!Number.isInteger(v))
+          throw bad(what + " numeric value must be"
+            + " an integer, got " + v);
+        return String(v);
+      }
+      if (typeof v !== "string")
+        throw bad(what + " value must be a string"
+          + " or number");
+      fsBibtexCheckBraces(bad, v, what);
+      return "{" + v + "}";
+    };
+    const out = [];
+    const seenStrings = new Set();
+    for (const s of rawStrings) {
+      let name, rendered;
+      if (s && typeof s === "object"
+          && !Array.isArray(s)) {
+        for (const k of Object.keys(s))
+          if (!["name", "value", "parts", "line"]
+              .includes(k))
+            throw bad("unknown string key " + k);
+        name = s.name;
+        rendered = renderValue(s, "@string");
+      } else throw bad("string must be"
+        + " {name, value}");
+      if (typeof name !== "string"
+          || !fsBibtexNameRe.test(name))
+        throw bad("bad @string name: " + name);
+      name = name.toLowerCase();
+      if (seenStrings.has(name))
+        throw bad("duplicate @string " + name);
+      seenStrings.add(name);
+      out.push("@string{" + name + " = " + rendered
+        + "}");
+    }
+    for (const p of rawPreambles) {
+      const holder = typeof p === "string"
+        ? { value: p } : p;
+      if (!holder || typeof holder !== "object"
+          || Array.isArray(holder))
+        throw bad("preamble must be a string or"
+          + " {value}");
+      for (const k of Object.keys(holder))
+        if (!["value", "parts", "line"].includes(k))
+          throw bad("unknown preamble key " + k);
+      out.push("@preamble{"
+        + renderValue(holder, "@preamble") + "}");
+    }
+    const seenKeys = new Set();
+    for (const e of rawEntries) {
+      if (!e || typeof e !== "object"
+          || Array.isArray(e))
+        throw bad("entry must be {type, key,"
+          + " fields}");
+      for (const k of Object.keys(e))
+        if (!["type", "key", "fields", "values",
+            "line"].includes(k))
+          throw bad("unknown entry key " + k);
+      if (typeof e.type !== "string"
+          || !fsBibtexTypeRe.test(e.type))
+        throw bad("bad entry type: " + e.type);
+      const type = e.type.toLowerCase();
+      if (["string", "preamble", "comment"]
+          .includes(type))
+        throw bad("entry type " + type
+          + " goes in strings, preambles or"
+          + " comments, not entries");
+      if (typeof e.key !== "string" || e.key === ""
+          || fsBibtexKeyBad.test(e.key))
+        throw bad("bad entry key: "
+          + JSON.stringify(e.key));
+      const folded = e.key.toLowerCase();
+      if (seenKeys.has(folded))
+        throw bad("duplicate entry key: " + e.key);
+      seenKeys.add(folded);
+      let fieldList = e.fields;
+      if (fieldList && typeof fieldList === "object"
+          && !Array.isArray(fieldList))
+        fieldList = Object.entries(fieldList).map(
+          ([name, value]) => ({ name, value }));
+      if (fieldList === undefined
+          && e.values !== undefined) {
+        if (!e.values || typeof e.values !== "object"
+            || Array.isArray(e.values))
+          throw bad("entry values must be an"
+            + " object");
+        fieldList = Object.entries(e.values).map(
+          ([name, value]) => ({ name, value }));
+      }
+      if (fieldList === undefined) fieldList = [];
+      if (!Array.isArray(fieldList))
+        throw bad("entry fields must be an array"
+          + " or object");
+      const seenFields = new Set();
+      const lines = fieldList.map((f) => {
+        if (!f || typeof f !== "object"
+            || Array.isArray(f))
+          throw bad("field must be {name, value}");
+        for (const k of Object.keys(f))
+          if (!["name", "value", "parts"].includes(k))
+            throw bad("unknown field key " + k);
+        if (typeof f.name !== "string"
+            || !fsBibtexNameRe.test(f.name))
+          throw bad("bad field name: " + f.name);
+        const fname = f.name.toLowerCase();
+        if (seenFields.has(fname))
+          throw bad("duplicate field " + fname
+            + " in entry " + e.key);
+        seenFields.add(fname);
+        fieldCount++;
+        if (fieldCount > maxFields)
+          throw bad("over maxFields " + maxFields);
+        return pad + fname + " = "
+          + renderValue(f, "field " + fname);
+      });
+      if (e.values !== undefined
+          && e.fields !== undefined) {
+        if (!e.values || typeof e.values !== "object"
+            || Array.isArray(e.values))
+          throw bad("entry values must be an"
+            + " object");
+        const names = fieldList.map(
+          (f) => f.name.toLowerCase());
+        for (const k of Object.keys(e.values))
+          if (!names.includes(k.toLowerCase()))
+            throw bad("entry values and fields"
+              + " disagree for " + e.key);
+      }
+      out.push("@" + type + "{" + e.key
+        + (lines.length
+          ? ",\n" + lines.join(",\n") + "\n}"
+          : "}"));
+    }
+    for (const c of rawComments) {
+      const holder = typeof c === "string"
+        ? { text: c } : c;
+      if (!holder || typeof holder !== "object"
+          || Array.isArray(holder))
+        throw bad("comment must be a string or"
+          + " {text}");
+      for (const k of Object.keys(holder))
+        if (!["text", "line"].includes(k))
+          throw bad("unknown comment key " + k);
+      if (typeof holder.text !== "string")
+        throw bad("comment text must be a string");
+      fsBibtexCheckBraces(bad, holder.text,
+        "comment");
+      out.push("@comment{" + holder.text + "}");
+    }
+    let text = out.join("\n\n");
+    if (text !== "" && options.newline !== false)
+      text += "\n";
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      entryCount: rawEntries.length,
+      stringCount: rawStrings.length,
+      preambleCount: rawPreambles.length,
+      commentCount: rawComments.length,
+      fieldCount };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -30182,6 +30813,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteEditorconfig(path, data, options) { if (!ctx.fsWriteEditorconfig) throw new Error("sa-wasm: fsWriteEditorconfig needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteEditorconfig(path, data, options); },
     fsReadGitattributes(path, options) { if (!ctx.fsReadGitattributes) throw new Error("sa-wasm: fsReadGitattributes needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadGitattributes(path, options); },
     fsWriteGitattributes(path, data, options) { if (!ctx.fsWriteGitattributes) throw new Error("sa-wasm: fsWriteGitattributes needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteGitattributes(path, data, options); },
+    fsReadBibtex(path, options) { if (!ctx.fsReadBibtex) throw new Error("sa-wasm: fsReadBibtex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadBibtex(path, options); },
+    fsWriteBibtex(path, data, options) { if (!ctx.fsWriteBibtex) throw new Error("sa-wasm: fsWriteBibtex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteBibtex(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
