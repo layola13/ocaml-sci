@@ -33540,12 +33540,14 @@ let chain1_body body =
    params are letters / µk / A0-form, [$] names
    are the helper namespace; BEAR review
    asked), per-helper >=30 sites.  Outermost
-   pass, after chain1.  Opt-in checkpoint:
-   SA_JS_CONST1X=1, default off. *)
+   pass, after chain1.  Default on (js133,
+   muse DM98039 three-negative);
+   SA_JS_CONST1X=0 restores the js132 default
+   verbatim. *)
 let const1x =
   match Sys.getenv_opt "SA_JS_CONST1X" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let const1x_body body =
   if not const1x then body
