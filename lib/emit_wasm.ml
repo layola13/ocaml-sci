@@ -6709,6 +6709,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
         "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree"; "fsCompare";
         "fsMirror"; "fsManifest"; "fsVerifyManifest";
+        "fsSnapshot"; "fsRestoreSnapshot";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6800,6 +6801,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsMirror" line
                 || starts "    fsManifest" line
                 || starts "    fsVerifyManifest" line
+                || starts "    fsSnapshot" line
+                || starts "    fsRestoreSnapshot" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -11399,6 +11402,291 @@ function saDefaultHost(ctx) {
       root: cur.root, digest: cur.digest,
       expectedDigest: man.digest ?? null,
       missing, extra, changed };
+  };
+  // fsSnapshot(path, {maxEntries, maxFileBytes,
+  // maxTotalBytes}) / fsRestoreSnapshot(dst,
+  // snapshot, {overwrite, deleteExtra, dryRun,
+  // ...caps}): portable backup/restore face
+  // (cluster 75), pairs fsManifest/fsMirror.  A
+  // snapshot is the manifest entries plus base64
+  // file content, JSON-serializable; restore
+  // validates the whole snapshot (incl. sha256 of
+  // decoded content) before any write.
+  const snapCapN = (face, name, v, dflt) => {
+    const n = v ?? dflt;
+    if (!(n === Infinity
+        || (Number.isInteger(n) && n >= 0)))
+      throw fsDirErr("EINVAL", 1, face + " " + name
+        + " must be a non-negative integer, got "
+        + n);
+    return n;
+  };
+  const snapB64Enc = (bytes) => {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 32768)
+      out += btoa(String.fromCharCode(
+        ...bytes.subarray(i, i + 32768)));
+    return out;
+  };
+  const snapB64Dec = (s) => {
+    if (typeof s !== "string"
+        || s.length !== Math.floor(s.length / 4) * 4
+        || !/^[A-Za-z0-9+/]*={0,2}$/.test(s))
+      return null;
+    try {
+      const bin = atob(s);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++)
+        out[i] = bin.charCodeAt(i);
+      return out;
+    } catch (e) { return null; }
+  };
+  ctx.fsSnapshot = (path = "", options = {}) => {
+    const maxTotalBytes = snapCapN("fsSnapshot",
+      "maxTotalBytes", options.maxTotalBytes,
+      67108864);
+    const man = ctx.fsManifest(path, options);
+    if (man.totalBytes > maxTotalBytes)
+      throw fsDirErr("EINVAL", 1, "fsSnapshot "
+        + man.totalBytes
+        + " total bytes over maxTotalBytes "
+        + maxTotalBytes);
+    const entries = man.entries.map((e) => {
+      if (e.kind !== "file") return { ...e };
+      const full = man.root
+        ? man.root + "/" + e.path : e.path;
+      const got = vfsGetRaw(full);
+      return { ...e, content: snapB64Enc(
+        got ? got.bytes : new Uint8Array(0)) };
+    });
+    return { version: 1, root: man.root,
+      algorithm: man.algorithm, digest: man.digest,
+      entries, files: man.files, dirs: man.dirs,
+      symlinks: man.symlinks,
+      totalBytes: man.totalBytes };
+  };
+  ctx.fsRestoreSnapshot = (dst, snapshot,
+      options = {}) => {
+    const rerr = (msg) => fsDirErr("EINVAL", 1,
+      "fsRestoreSnapshot " + msg);
+    const maxEntries = snapCapN(
+      "fsRestoreSnapshot", "maxEntries",
+      options.maxEntries, 10000);
+    const maxFileBytes = snapCapN(
+      "fsRestoreSnapshot", "maxFileBytes",
+      options.maxFileBytes, 16777216);
+    const maxTotalBytes = snapCapN(
+      "fsRestoreSnapshot", "maxTotalBytes",
+      options.maxTotalBytes, 67108864);
+    if (typeof dst !== "string")
+      throw rerr("dst must be a string, got "
+        + typeof dst);
+    const d = fsNormArg("fsRestoreSnapshot", dst,
+      false);
+    let snap = snapshot;
+    if (typeof snap === "string") {
+      try { snap = JSON.parse(snap); }
+      catch (e) {
+        throw rerr("snapshot is not valid JSON");
+      }
+    }
+    if (!snap || typeof snap !== "object"
+        || snap.version !== 1
+        || !Array.isArray(snap.entries))
+      throw rerr("snapshot must be a fsSnapshot "
+        + "result (version 1) or its JSON string");
+    if (snap.entries.length > maxEntries)
+      throw rerr(snap.entries.length
+        + " entries over maxEntries " + maxEntries);
+    const hex = (bytes) => [...saSha256(bytes)]
+      .map((b) => b.toString(16)
+        .padStart(2, "0")).join("");
+    const want = new Map();
+    const bytesOf = new Map();
+    let totalBytes = 0;
+    for (const e of snap.entries) {
+      if (!e || typeof e.path !== "string"
+          || !e.path || e.path.startsWith("/")
+          || e.path.split("/").includes("..")
+          || e.path.split("/").includes("")
+          || !["file", "dir", "symlink"]
+            .includes(e.kind)
+          || (e.path === "." && e.kind !== "dir"))
+        throw rerr("malformed snapshot entry: "
+          + JSON.stringify(e));
+      if (want.has(e.path))
+        throw rerr("duplicate snapshot path: "
+          + e.path);
+      if (e.kind === "file") {
+        const bytes = snapB64Dec(e.content);
+        if (!bytes || typeof e.digest !== "string"
+            || bytes.length !== e.size
+            || hex(bytes) !== e.digest)
+          throw rerr("snapshot content does not "
+            + "match size/digest at " + e.path);
+        if (bytes.length > maxFileBytes)
+          throw rerr(e.path + " is "
+            + bytes.length
+            + " bytes over maxFileBytes "
+            + maxFileBytes);
+        totalBytes += bytes.length;
+        bytesOf.set(e.path, bytes);
+      } else if (e.kind === "symlink") {
+        if (typeof e.target !== "string"
+            || !e.target || e.path === "."
+            || !linkTargetPath(d + "/" + e.path,
+              e.target))
+          throw rerr("snapshot symlink target "
+            + "escapes destination at " + e.path);
+      }
+      want.set(e.path, e);
+    }
+    if (totalBytes > maxTotalBytes)
+      throw rerr(totalBytes
+        + " total bytes over maxTotalBytes "
+        + maxTotalBytes);
+    let raw = vfsGetRaw(d);
+    if (raw && raw.symlink) {
+      const r = vfsResolve(d);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsRestoreSnapshot symlink loop: " + d);
+      if (r.got && !r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsRestoreSnapshot destination is not "
+          + "a directory: " + d);
+      raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsRestoreSnapshot destination is not "
+        + "a directory: " + d);
+    let kids = [];
+    try {
+      kids = ctx.fsReaddir(d, { recursive: true,
+        maxEntries: Infinity });
+    } catch (e) {
+      if (!e || e.code !== "ENOENT") throw e;
+    }
+    const exists = !!raw || kids.length > 0;
+    let created, updated, extra;
+    if (exists) {
+      const v = ctx.fsVerifyManifest(d, snap,
+        { maxEntries: Infinity,
+          maxFileBytes: Infinity });
+      created = v.missing.filter((p) => p !== ".");
+      updated = v.changed.map((c) => c.path)
+        .filter((p) => p !== ".");
+      extra = v.extra.filter((p) => p !== ".");
+      var kindRoots = v.changed
+        .filter((c) => c.reason === "kind")
+        .map((c) => c.path);
+    } else {
+      created = [...want.keys()]
+        .filter((p) => p !== ".").sort();
+      updated = []; extra = [];
+      var kindRoots = [];
+    }
+    const forced = extra.filter((p) =>
+      kindRoots.some((k) =>
+        p.startsWith(k + "/")));
+    const deleted = [...forced,
+      ...(options.deleteExtra === true
+        ? extra.filter((p) =>
+            !forced.includes(p)) : [])].sort();
+    const keptExtra = options.deleteExtra === true
+      ? [] : extra.filter((p) =>
+          !forced.includes(p)).sort();
+    const plan = { dst: d,
+      created: created.sort(),
+      updated: updated.sort(), deleted, keptExtra,
+      unchanged: [...want.keys()]
+        .filter((p) => p !== ".").length
+        - created.length - updated.length,
+      dryRun: options.dryRun === true,
+      digest: snap.digest ?? null };
+    if (plan.dryRun) return plan;
+    if (options.overwrite !== true
+        && updated.length)
+      throw fsDirErr("EEXIST", 6,
+        "fsRestoreSnapshot destination differs at "
+        + updated.join(", ")
+        + " (pass {overwrite:true})");
+    const done = { created: [], updated: [],
+      deleted: [] };
+    try {
+      ctx.fsMkdir(d, { recursive: true });
+      const deepFirst = [...deleted].sort((a, b) =>
+        b.split("/").length - a.split("/").length
+        || (a < b ? 1 : -1));
+      for (const rel of deepFirst) {
+        ctx.fsRemove(d + "/" + rel,
+          { recursive: true, missingOk: true });
+        done.deleted.push(rel);
+      }
+      const writes = [
+        ...created.map((p) => [p, "created"]),
+        ...updated.map((p) => [p, "updated"])]
+        .sort((a, b) => a[0] < b[0] ? -1 : 1);
+      for (const [rel, bucket] of writes) {
+        const e = want.get(rel);
+        const dp = d + "/" + rel;
+        if (e.kind === "dir") {
+          const prev = vfsGetRaw(dp);
+          if (prev && !prev.dir)
+            ctx.fsRemove(dp, { recursive: true });
+          ctx.fsMkdir(dp, { recursive: true,
+            mode: e.mode ?? null,
+            uid: e.uid ?? null,
+            gid: e.gid ?? null });
+          if (prev && prev.dir) {
+            if (e.mode != null)
+              ctx.fsChmod(dp, e.mode);
+            if (e.uid != null || e.gid != null)
+              ctx.fsChown(dp, e.uid ?? null,
+                e.gid ?? null);
+          }
+        } else if (e.kind === "symlink") {
+          if (isAuthPath(dp))
+            throw new Error("sa-wasm: "
+              + "fsRestoreSnapshot symlink is "
+              + "simulated-layer only (authorized/"
+              + "OPFS roots cannot create "
+              + "symlinks): " + dp);
+          if (vfsGetRaw(dp))
+            ctx.fsRemove(dp, { recursive: true });
+          const parent = fsParentOf(dp);
+          if (parent)
+            ctx.fsMkdir(parent,
+              { recursive: true });
+          fsOwnerHint = { uid: e.uid ?? null,
+            gid: e.gid ?? null };
+          const rc = vfsSetLink(dp, e.target,
+            e.mtime ?? null, e.mode ?? null);
+          fsOwnerHint = undefined;
+          if (rc !== 0)
+            throw new Error("sa-wasm: "
+              + "fsRestoreSnapshot failed (code "
+              + rc + ") at " + dp + ": "
+              + (ctx.lastError || "quota"));
+        } else {
+          const prev = vfsGetRaw(dp);
+          if (prev && (prev.dir || prev.symlink))
+            ctx.fsRemove(dp, { recursive: true });
+          ctx.fsWriteFile(dp, bytesOf.get(rel), {
+            createParents: true,
+            mode: e.mode ?? null,
+            lastModified: e.mtime ?? undefined,
+            uid: e.uid ?? undefined,
+            gid: e.gid ?? undefined });
+        }
+        done[bucket].push(rel);
+      }
+    } catch (e) {
+      e.restored = done;
+      throw e;
+    }
+    return plan;
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -17124,6 +17412,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsMirror(src, dst, options) { if (!ctx.fsMirror) throw new Error("sa-wasm: fsMirror needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsMirror(src, dst, options); },
     fsManifest(path, options) { if (!ctx.fsManifest) throw new Error("sa-wasm: fsManifest needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsManifest(path, options); },
     fsVerifyManifest(path, manifest, options) { if (!ctx.fsVerifyManifest) throw new Error("sa-wasm: fsVerifyManifest needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsVerifyManifest(path, manifest, options); },
+    fsSnapshot(path, options) { if (!ctx.fsSnapshot) throw new Error("sa-wasm: fsSnapshot needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsSnapshot(path, options); },
+    fsRestoreSnapshot(dst, snapshot, options) { if (!ctx.fsRestoreSnapshot) throw new Error("sa-wasm: fsRestoreSnapshot needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRestoreSnapshot(dst, snapshot, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

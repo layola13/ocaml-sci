@@ -1317,6 +1317,34 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   根跟随，文件 ENOTDIR:6、缺失/悬空 ENOENT:3、
   成环 ELOOP:40。只读，授权/OPFS 走 overlay。
   glue 上限 e2e<160000（159397）、fs-only<150000。
+- **JS 快照备份/恢复面（cluster 75，本地分支待集成）**：
+  `api.fsSnapshot(path?,{maxEntries?,maxFileBytes?,
+  maxTotalBytes?})`
+  + `api.fsRestoreSnapshot(dst,snapshot,
+  {overwrite?,deleteExtra?,dryRun?,...caps})`
+  （配 fsManifest/fsMirror：清单能验漂移但不能
+  重建，快照带内容。snapshot 为 version:1 的
+  JSON 可序列化对象，entries 同 fsManifest，
+  文件条目加 content（原始字节 base64，二进制
+  安全），digest 同 manifest digest，同树异根
+  相等；maxTotalBytes 缺省 64MiB，余 caps/根
+  错误同 fsManifest，只读。restore 收回值或
+  JSON 串，整包先校验后写：坏 JSON/版本、重复/
+  逃逸路径、未知 kind、文件无 digest/content、
+  非法 base64、size 与解码长不符、sha256 与
+  digest 不符（篡改）、symlink target 逃出 dst、
+  超 caps 皆 EINVAL:1 零写。计划按
+  fsVerifyManifest 类别：missing=created、
+  changed=updated、extra=keptExtra
+  （deleteExtra:true 最深优先 deleted，kind
+  变更子树强制删），根 `.` 映 dst 本身不入
+  计划表；dst 缺失连父创建。overwrite 缺省
+  false，有 updated 即 EEXIST:6 零写，dryRun
+  只回计划。写保字节/mode/mtime/owner，
+  symlink 原 target 重建（授权/OPFS 根响亮拒、
+  e.restored 明示部分），硬链接身份不保。
+  glue 上限 e2e<175000（169433）、
+  fs-only<165000（159256）。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

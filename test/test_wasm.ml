@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 160000
+     && String.length e2e_glue < 175000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8241,6 +8241,101 @@ L_ENTRY:
      ^ "+api.fsVerifyManifest('s',m).ok)")
     ("EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,"
      ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,true");
+  (* Cluster 75: fsSnapshot/fsRestoreSnapshot. *)
+  check_glue "snap75 roundtrip json binary symlink"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'snap75a',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/sub/f.txt':'q'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin',new Uint8Array([0,255,10]));"
+     ^ "api.fsChmod('s/a.txt',0o640);"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "const snap=api.fsSnapshot('s');"
+     ^ "const json=JSON.stringify(snap);"
+     ^ "const r=api.fsRestoreSnapshot('t',json);"
+     ^ "const bin=[...api.fsReadFile('t/bin').bytes]"
+     ^ ".join('-');"
+     ^ "const cmp=api.fsCompare('s','t');"
+     ^ "console.log(snap.version+','+snap.files+','"
+     ^ "+snap.symlinks+','+snap.totalBytes+','"
+     ^ "+(snap.digest===api.fsManifest('s').digest)"
+     ^ "+','+r.created.join('|')+','+bin+','"
+     ^ "+api.fsReadlink('t/link')+','"
+     ^ "+api.fsStat('t/a.txt').mode.toString(8)+','"
+     ^ "+cmp.equal+','"
+     ^ "+api.fsVerifyManifest('t',snap).ok)")
+    ("1,3,1,7,true,a.txt|bin|link|sub|sub/f.txt,"
+     ^ "0-255-10,a.txt,640,true,true");
+  check_glue "snap75 overwrite dryrun tamper"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'snap75b',"
+     ^ "webFsFiles:{'s/a.txt':'abc'}});"
+     ^ "const snap=api.fsSnapshot('s');"
+     ^ "api.fsRestoreSnapshot('t',snap);"
+     ^ "api.fsWriteFile('t/a.txt','xyz');"
+     ^ "api.fsWriteFile('t/extra.txt','e');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const refused=err(()=>"
+     ^ "api.fsRestoreSnapshot('t',snap));"
+     ^ "const kept=api.fsReadFile('t/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const dry=api.fsRestoreSnapshot('t',snap,"
+     ^ "{dryRun:true,deleteExtra:true});"
+     ^ "const still=api.fsExists('t/extra.txt');"
+     ^ "const r=api.fsRestoreSnapshot('t',snap,"
+     ^ "{overwrite:true,deleteExtra:true});"
+     ^ "const bad=JSON.parse(JSON.stringify(snap));"
+     ^ "bad.entries.find(e=>e.path==='a.txt')"
+     ^ ".content='AAAA';"
+     ^ "const tamper=err(()=>api.fsRestoreSnapshot("
+     ^ "'u',bad));"
+     ^ "console.log(refused+','+kept+','"
+     ^ "+dry.updated.join('|')+','+dry.deleted"
+     ^ ".join('|')+','+still+','"
+     ^ "+api.fsReadFile('t/a.txt',"
+     ^ "{encoding:'utf8'}).text+','"
+     ^ "+api.fsExists('t/extra.txt')+','"
+     ^ "+r.deleted.join('|')+','+tamper+','"
+     ^ "+api.fsExists('u'))")
+    ("EEXIST,xyz,a.txt,extra.txt,true,abc,false,"
+     ^ "extra.txt,EINVAL,false");
+  check_glue "snap75 caps errors malformed"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'snap75c',"
+     ^ "webFsFiles:{'s/a.txt':'abc'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const snap=api.fsSnapshot('s');"
+     ^ "const esc=JSON.parse(JSON.stringify(snap));"
+     ^ "esc.entries.push({path:'../x',kind:'dir'});"
+     ^ "const b64=JSON.parse(JSON.stringify(snap));"
+     ^ "b64.entries.find(e=>e.path==='a.txt')"
+     ^ ".content='!!!';"
+     ^ "console.log(err(()=>api.fsSnapshot('s',"
+     ^ "{maxEntries:1}))+','"
+     ^ "+err(()=>api.fsSnapshot('s',"
+     ^ "{maxTotalBytes:2}))+','"
+     ^ "+err(()=>api.fsSnapshot('s/a.txt'))+','"
+     ^ "+err(()=>api.fsSnapshot('nope'))+','"
+     ^ "+err(()=>api.fsSnapshot('dangle'))+','"
+     ^ "+err(()=>api.fsSnapshot('loop'))+','"
+     ^ "+err(()=>api.fsRestoreSnapshot('t','{bad'))"
+     ^ "+','+err(()=>api.fsRestoreSnapshot('t',"
+     ^ "{version:2,entries:[]}))+','"
+     ^ "+err(()=>api.fsRestoreSnapshot('t',esc))"
+     ^ "+','+err(()=>api.fsRestoreSnapshot('t',b64))"
+     ^ "+','+api.fsExists('t'))")
+    ("EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,false");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8300,7 +8395,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 150000)
+     && String.length g_fs < 165000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
