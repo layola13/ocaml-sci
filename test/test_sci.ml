@@ -236895,6 +236895,118 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
           "SA_WEAK const unsigned char sa_const_MSG[]"
      && not !Emit_c.stream130_active
      && !Emit_c.stream130_providers = []);
+  (* stream145 (105207): sa_std runtime provider
+     chunk -- in a multi-chunk stream131 emission
+     the carrier union carries true definitions
+     for the 31 runtime-prelude provider names
+     instead of weak stubs (ococ194 extern130
+     residue; startup hit sa_fd_read before
+     --version).  Unknown externs keep the loud
+     weak stub, and a single chunk keeps the
+     default weak-stub shape byte for byte. *)
+  let stream145_prov_decl =
+    "@extern sa_fd_read(fd: i32, &buf: ptr, \
+     cap: i64) -> i64\n\
+     @extern sa_stat(&path: ptr, path_len: u64, \
+     &out: ptr) -> i32\n\
+     @extern sa_pipe(&out: ptr, flags: i32) \
+     -> i32\n\
+     @extern sa_signal_watch(signum: i64) \
+     -> i64\n"
+  in
+  let stream145_prov_main =
+    stream145_prov_decl
+    ^ "@const P = utf8:\"/tmp\"\n\
+       @main() -> i32:\nL_ENTRY:\n\
+       \    buf = stack_alloc 16\n\
+       \    n = call @sa_fd_read(0, &buf, 16)\n\
+       \    bad = slt n, 0\n\
+       \    br bad -> L_F, L_S\n\
+       L_S:\n\
+       \    out = stack_alloc 144\n\
+       \    p = &P\n\
+       \    r = call @sa_stat(&p, 4, &out)\n\
+       \    bad2 = ne r, 0\n\
+       \    br bad2 -> L_F, L_OK\n\
+       L_OK:\n\
+       \    !buf\n    !out\n    return 0\n\
+       L_F:\n    return 11\n"
+  in
+  check "stream145 provider_chunk_carrier"
+    (let (manifest, out) =
+       stream135_case "f145_provider"
+         [ ("runtime.sa",
+            stream145_prov_decl
+            ^ "@export rt_go(x: i64) -> i64:\n\
+               L_ENTRY:\n    return x\n");
+           ("main.sa", stream145_prov_main) ] None
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     Util.contains manifest "\"chunks\":2"
+     && Util.contains runtime_c
+          "int64_t sa_fd_read(int32_t sa_p0"
+     && not
+          (Util.contains runtime_c
+             "SA_WEAK int64_t sa_fd_read")
+     && not
+          (Util.contains runtime_c
+             "unimplemented extern sa_fd_read")
+     && Util.contains runtime_c
+          "sa_cx_prov_stat_fill"
+     && not !Emit_c.stream145_provider_active
+     && not !Emit_c.stream130_active
+     && !Emit_c.stream130_providers = []);
+  check "stream145 provider_version_path"
+    (let (_manifest, out) =
+       stream135_case "f145_version_path"
+         [ ("runtime.sa",
+            stream145_prov_decl
+            ^ "@export rt_go(x: i64) -> i64:\n\
+               L_ENTRY:\n    return x\n");
+           ("main.sa", stream145_prov_main) ] None
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     let main_tu = stream135_rd out "main_tu_0000.c" in
+     Util.contains main_tu "sa_fd_read((int32_t)"
+     && Util.contains runtime_c
+          "int32_t sa_pipe(void * sa_p0"
+     && Util.contains runtime_c
+          "int64_t sa_signal_watch(int64_t sa_p0"
+     && not
+          (Util.contains runtime_c
+             "unimplemented extern sa_stat")
+     && not !Emit_c.stream145_provider_active);
+  check "stream145 provider_unknown_loud"
+    (let (_manifest, out) =
+       stream135_case "f145_unknown"
+         [ ("runtime.sa",
+            "@extern sa_unknown_thing(x: i64) \
+             -> i64\n\
+             @export rt_go(x: i64) -> i64:\n\
+             L_ENTRY:\n    return x\n");
+           ("main.sa",
+            "@extern sa_unknown_thing(x: i64) \
+             -> i64\n\
+             @main() -> i32:\nL_ENTRY:\n\
+             \    r = call @sa_unknown_thing(1)\n\
+             \    !r\n    return 0\n") ] None
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     Util.contains runtime_c
+       "unimplemented extern sa_unknown_thing"
+     && not !Emit_c.stream145_provider_active);
+  check "stream145 provider_single_chunk_default"
+    (let (_manifest, out) =
+       stream135_case "f145_single"
+         [ ("main.sa", stream145_prov_main) ] None
+     in
+     let main_c = stream135_rd out "main.c" in
+     Util.contains main_c
+       "SA_WEAK int64_t sa_fd_read(int32_t sa_p0"
+     && Util.contains main_c
+          "unimplemented extern sa_fd_read"
+     && not (Util.contains main_c "sa_cx_prov_neg")
+     && not !Emit_c.stream145_provider_active);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs

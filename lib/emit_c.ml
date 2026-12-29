@@ -173,6 +173,45 @@ let stream130_providers : string list ref = ref []
 let stream130_is_provider (s : func_sig) =
   !stream130_active
   && List.mem s.fname !stream130_providers
+(* Segment145 (relay 105207): sa_std runtime
+   provider chunk.  In a multi-chunk stream131
+   emission the carrier union is the provider
+   chunk: the 31 runtime-prelude extern names
+   below (the exact weak-stub residue of the
+   ococ194 extern130 surface after the core
+   mirror, libm forwards, builtins and libc)
+   emit true definitions instead of weak stubs,
+   so they share the carrier static state with
+   the core surface (pty handle table, signal
+   pending mask).  Semantics are the call-site
+   shapes in komodo runtime.sa (bear backend
+   exits: 0 or negated errno, raw 144-byte
+   struct stat, status+out for pty, -1+errno
+   for fd_read/fd_close, always-0 term
+   restore).  [stream145_provider_active] is
+   set only by the stream131 multi-chunk
+   driver around per-chunk emission; default,
+   single-chunk and stream130 bytes are
+   unchanged, and unknown externs keep the
+   loud weak stub (segment143 ruling). *)
+let stream145_provider_active : bool ref = ref false
+let stream145_provider_externs =
+  [ "sa_access"; "sa_alarm"; "sa_chmod"; "sa_dup2";
+    "sa_fchmod"; "sa_fcntl"; "sa_fd_close";
+    "sa_fd_read"; "sa_fstat"; "sa_ioctl";
+    "sa_lstat"; "sa_pipe"; "sa_pty_master_fd";
+    "sa_pty_spawn_cwd"; "sa_signal_default";
+    "sa_signal_ignore"; "sa_signal_watch";
+    "sa_stat"; "sa_term_restore_install";
+    "sa_term_restore_set_active"; "sa_thr_detach";
+    "sa_thr_exit"; "sa_unix_execve";
+    "sa_unix_fork"; "sa_unix_getpgid";
+    "sa_unix_getsid"; "sa_unix_kill";
+    "sa_unix_lockf"; "sa_unix_setpgid";
+    "sa_unix_setsid"; "sa_unix_waitpid" ]
+let stream145_is_provider_extern (s : func_sig) =
+  !stream145_provider_active
+  && List.mem s.fname stream145_provider_externs
 let extern_c_name (s : func_sig) =
   if stream130_is_foreign s then fn_name s
   else sanitize s.fname
@@ -14111,6 +14150,221 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
        | t -> emit (Printf.sprintf "  return (%s)0;" (c_type t)));
     emit "}"
   in
+  (* segment145 (relay 105207): provider chunk
+     true definitions for the 31 runtime-prelude
+     names, emitted only under
+     [stream145_provider_active] (stream131
+     multi-chunk).  Signature shape is the weak
+     stub's (declared C types), linkage strong:
+     the carrier union dedups identical pieces
+     to one definition, sharing carrier static
+     state with the core surface.  An arity or
+     fallible mismatch declines to the weak
+     stub, loud as before.  Bodies call the
+     sa_cx_prov_* helpers emitted once per
+     chunk right before the extern loop. *)
+  let provider_arity = function
+    | "sa_access" | "sa_chmod" | "sa_dup2"
+    | "sa_fcntl" | "sa_fd_read" | "sa_ioctl"
+    | "sa_lstat" | "sa_stat" | "sa_unix_kill"
+    | "sa_unix_lockf" | "sa_unix_setpgid"
+    | "sa_unix_waitpid" -> 3
+    | "sa_fchmod" | "sa_pipe"
+    | "sa_pty_master_fd"
+    | "sa_term_restore_install" -> 2
+    | "sa_alarm" | "sa_fd_close" | "sa_fstat"
+    | "sa_signal_default" | "sa_signal_ignore"
+    | "sa_signal_watch"
+    | "sa_term_restore_set_active"
+    | "sa_thr_detach" | "sa_thr_exit"
+    | "sa_unix_getpgid" | "sa_unix_getsid" -> 1
+    | "sa_unix_fork" | "sa_unix_setsid" -> 0
+    | "sa_unix_execve" -> 6
+    | "sa_pty_spawn_cwd" -> 9
+    | _ -> -1
+  in
+  let provider_refs (s : func_sig) =
+    List.sort_uniq String.compare
+      ([ sanitize s.fname ]
+       @ List.mapi
+           (fun i _ -> Printf.sprintf "sa_p%d" i)
+           s.params
+       @ [ "sa_cx_prov_path"; "sa_cx_prov_neg";
+           "sa_cx_prov_stat_fill";
+           "sa_cx_prov_execve";
+           "sa_cx_prov_pty_spawn_cwd";
+           "sa_cx_prov_term_restore_install";
+           "sa_cx_prov_term_restore_set_active";
+           "sa_cx_prov_alarm"; "sa_cx_sig_handler";
+           "sa_cx_sig_mask"; "sa_cx_pty_find";
+           "sa_cx_pty_ent"; "sa_cx_ptys";
+           "sa_cx_ptys_n"; "sa_cx_pty_next";
+           "sa_cx_tm_ioctl_winsz" ])
+  in
+  let emit_provider (s : func_sig) : bool =
+    let n = List.length s.params in
+    if s.return_fallible
+       || provider_arity s.fname <> n
+    then false
+    else begin
+      let body =
+        match s.fname with
+        | "sa_fd_read" ->
+            "  if (sa_p2 < 0) { errno = 22; return -1; }\n\
+            \  return (int64_t)read((int)sa_p0, sa_p1, \
+             (unsigned long)sa_p2);"
+        | "sa_fd_close" ->
+            "  return (int64_t)close((int)sa_p0);"
+        | "sa_access" ->
+            "  char *p = sa_cx_prov_path(sa_p0, sa_p1);\n\
+            \  int r;\n\
+            \  if (!p) return sa_cx_prov_neg();\n\
+            \  r = access(p, (int)sa_p2);\n\
+            \  free(p);\n\
+            \  return r == 0 ? 0 : sa_cx_prov_neg();"
+        | "sa_chmod" ->
+            "  char *p = sa_cx_prov_path(sa_p0, sa_p1);\n\
+            \  int r;\n\
+            \  if (!p) return sa_cx_prov_neg();\n\
+            \  r = chmod(p, (unsigned int)sa_p2);\n\
+            \  free(p);\n\
+            \  return r == 0 ? 0 : sa_cx_prov_neg();"
+        | "sa_fchmod" ->
+            "  return fchmod((int)sa_p0, \
+             (unsigned int)sa_p1) == 0 ? 0 \
+             : sa_cx_prov_neg();"
+        | "sa_dup2" ->
+            "  int r = (sa_p2 & 524288) \
+             ? dup3((int)sa_p0, (int)sa_p1, 524288) \
+             : dup2((int)sa_p0, (int)sa_p1);\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_fcntl" ->
+            "  int r = fcntl((int)sa_p0, (int)sa_p1, \
+             (long)sa_p2);\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_ioctl" ->
+            "  int r = ioctl((int)sa_p0, \
+             (unsigned long)sa_p1, (long)sa_p2);\n\
+            \  return r < 0 ? (int64_t)sa_cx_prov_neg() \
+             : (int64_t)r;"
+        | "sa_pipe" ->
+            "  int fds[2];\n\
+            \  int fl = (int)sa_p1 & (524288 | 2048);\n\
+            \  if (!sa_p0) { errno = 22; \
+             return sa_cx_prov_neg(); }\n\
+            \  if (pipe2(fds, fl) != 0) \
+             return sa_cx_prov_neg();\n\
+            \  ((int32_t *)sa_p0)[0] = fds[0];\n\
+            \  ((int32_t *)sa_p0)[1] = fds[1];\n\
+            \  return 0;"
+        | "sa_stat" | "sa_lstat" ->
+            Printf.sprintf
+              "  char *p = sa_cx_prov_path(sa_p0, sa_p1);\n\
+              \  int r;\n\
+              \  if (!p) return sa_cx_prov_neg();\n\
+              \  r = sa_cx_prov_stat_fill(%s, p, -1, sa_p2);\n\
+              \  free(p);\n\
+              \  return r;"
+              (if s.fname = "sa_stat" then "0" else "1")
+        | "sa_fstat" ->
+            "  return sa_cx_prov_stat_fill(2, \
+             (const char *)0, (int)sa_p0, sa_p1);"
+        | "sa_signal_watch" ->
+            "  return signal((int)sa_p0, \
+             (void *)(uintptr_t)sa_cx_sig_handler) \
+             == (void *)(uintptr_t)-1 \
+             ? (int64_t)sa_cx_prov_neg() : 0;"
+        | "sa_signal_ignore" ->
+            "  return signal((int)sa_p0, \
+             (void *)(uintptr_t)1) \
+             == (void *)(uintptr_t)-1 \
+             ? (int64_t)sa_cx_prov_neg() : 0;"
+        | "sa_signal_default" ->
+            "  return signal((int)sa_p0, (void *)0) \
+             == (void *)(uintptr_t)-1 \
+             ? (int64_t)sa_cx_prov_neg() : 0;"
+        | "sa_alarm" ->
+            "  return sa_cx_prov_alarm(sa_p0);"
+        | "sa_thr_detach" ->
+            "  int r = pthread_detach(\
+             (unsigned long)sa_p0);\n\
+            \  return r == 0 ? 0 : -r;"
+        | "sa_thr_exit" ->
+            "  pthread_exit((void *)(uintptr_t)sa_p0);"
+        | "sa_unix_fork" ->
+            "  int r = fork();\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_unix_execve" ->
+            "  return sa_cx_prov_execve(sa_p0, sa_p1, \
+             sa_p2, sa_p3, sa_p4, sa_p5);"
+        | "sa_unix_waitpid" ->
+            "  int st = 0;\n\
+            \  int r = waitpid((int)sa_p0, &st, \
+             (int)sa_p2);\n\
+            \  if (r < 0) return sa_cx_prov_neg();\n\
+            \  if (sa_p1) *(int32_t *)sa_p1 = st;\n\
+            \  return r;"
+        | "sa_unix_kill" ->
+            "  return kill((int)sa_p0, (int)sa_p1) == 0 \
+             ? 0 : sa_cx_prov_neg();"
+        | "sa_unix_setsid" ->
+            "  int r = setsid();\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_unix_setpgid" ->
+            "  return setpgid((int)sa_p0, (int)sa_p1) \
+             == 0 ? 0 : sa_cx_prov_neg();"
+        | "sa_unix_getpgid" ->
+            "  int r = getpgid((int)sa_p0);\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_unix_getsid" ->
+            "  int r = getsid((int)sa_p0);\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_unix_lockf" ->
+            "  return lockf((int)sa_p0, (int)sa_p1, \
+             (long)sa_p2) == 0 ? 0 : sa_cx_prov_neg();"
+        | "sa_pty_master_fd" ->
+            "  sa_cx_pty_ent *e = \
+             sa_cx_pty_find((uint64_t)sa_p0);\n\
+            \  if (!sa_p1) return 1;\n\
+            \  if (!e) return 2;\n\
+            \  *(int64_t *)sa_p1 = e->master;\n\
+            \  return 0;"
+        | "sa_pty_spawn_cwd" ->
+            "  return sa_cx_prov_pty_spawn_cwd(sa_p0, \
+             sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, \
+             sa_p7, sa_p8);"
+        | "sa_term_restore_install" ->
+            "  return sa_cx_prov_term_restore_install(\
+             sa_p0, sa_p1);"
+        | "sa_term_restore_set_active" ->
+            "  return \
+             sa_cx_prov_term_restore_set_active(sa_p0);"
+        | _ -> ""
+      in
+      if body = "" then false
+      else begin
+        emit
+          (Printf.sprintf "%s %s(%s) {"
+             (extern_ret_type s) (sanitize s.fname)
+             (extern_params s true));
+        emit "#if defined(_WIN32)";
+        emit
+          (match s.fname with
+           | "sa_thr_exit" -> "  return;"
+           | "sa_term_restore_install"
+           | "sa_term_restore_set_active" ->
+               "  return 0;"
+           | _ ->
+               Printf.sprintf "  return (%s)-38;"
+                 (extern_ret_type s));
+        emit "#else";
+        emit body;
+        emit "#endif";
+        emit "}";
+        true
+      end
+    end
+  in
   let core_present =
     List.exists (fun s -> List.mem s.fname core_externs) externs
   in
@@ -14327,7 +14581,10 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
       (fun s ->
          List.mem s.fname
            [ "sa_sigprocmask"; "sa_thr_create";
-             "sa_thr_join" ])
+             "sa_thr_join" ]
+         || (stream145_is_provider_extern s
+             && List.mem s.fname
+                  [ "sa_thr_detach"; "sa_thr_exit" ]))
       externs
   in
   let thr_present =
@@ -14338,7 +14595,13 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
              "sa_thr_mutex_lock"; "sa_thr_mutex_unlock";
              "sa_thr_cond_wait"; "sa_thr_cond_broadcast";
              "sa_fd_write"; "sa_last_errno";
-             "sa_signal_pending" ])
+             "sa_signal_pending" ]
+         || (stream145_is_provider_extern s
+             && List.mem s.fname
+                  [ "sa_fd_read"; "sa_fd_close";
+                    "sa_signal_watch";
+                    "sa_signal_ignore";
+                    "sa_signal_default"; "sa_alarm" ]))
       externs
   in
   if thr_present then begin
@@ -20931,7 +21194,16 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
       externs
   in
   let term_present =
-    List.exists (fun s -> List.mem s.fname term_externs) externs
+    List.exists
+      (fun s ->
+         List.mem s.fname term_externs
+         || (stream145_is_provider_extern s
+             && List.mem s.fname
+                  [ "sa_pty_spawn_cwd";
+                    "sa_pty_master_fd";
+                    "sa_term_restore_install";
+                    "sa_term_restore_set_active" ]))
+      externs
   in
   if probe_present || regex_present || json_present || string_present
      || fs_present || proc_present || net_present
@@ -60368,6 +60640,348 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
   in
   check_symbols [] emitted_symbols;
   close_seg79 Bk_func true "runtime_prelude" [] false true;
+  (* segment145 (relay 105207): provider helper
+     block, emitted once per chunk before the
+     extern definitions when the provider chunk
+     is active and a provider name is declared;
+     the stream131 union dedups it into the
+     carrier.  POSIX shapes are the komodo
+     runtime.sa call-site contracts; Windows
+     definitions degrade to -38 (term restore
+     stays always-0), registered unverified
+     like the term family. *)
+  let provider_present =
+    List.exists stream145_is_provider_extern externs
+  in
+  let provider_has names =
+    List.exists
+      (fun s ->
+         stream145_is_provider_extern s
+         && List.mem s.fname names)
+      externs
+  in
+  if provider_present then begin
+    dyn_begin ();
+    List.iter emit
+      [ "/* segment145 provider chunk helpers \
+         (relay 105207) */";
+        "#if !defined(_WIN32)";
+        "#if defined(__has_include)";
+        "# if __has_include(<sys/stat.h>)";
+        "#  include <sys/stat.h>";
+        "# endif";
+        "# if __has_include(<termios.h>)";
+        "#  include <termios.h>";
+        "# endif";
+        "#endif";
+        "#include <errno.h>";
+        "long read(int, void *, unsigned long);";
+        "long write(int, const void *, unsigned long);";
+        "void *signal(int, void *);";
+        "int tcgetattr(int, struct termios *);";
+        "int tcsetattr(int, int,          const struct termios *);";
+        "#if defined(__linux__)";
+        "long syscall(long, ...);";
+        "#endif";
+        "int fstat(int, struct stat *);";
+        "int close(int);";
+        "int access(const char *, int);";
+        "int chmod(const char *, unsigned int);";
+        "int fchmod(int, unsigned int);";
+        "int dup2(int, int);";
+        "int dup3(int, int, int);";
+        "int pipe2(int *, int);";
+        "int fcntl(int, int, ...);";
+        "int ioctl(int, unsigned long, ...);";
+        "int fork(void);";
+        "int execve(const char *, char *const *, \
+         char *const *);";
+        "int waitpid(int, int *, int);";
+        "int kill(int, int);";
+        "int setsid(void);";
+        "int setpgid(int, int);";
+        "int getpgid(int);";
+        "int getsid(int);";
+        "int lockf(int, int, long);";
+        "int chdir(const char *);";
+        "int open(const char *, int, ...);";
+        "int getpid(void);";
+        "void _exit(int);";
+        "extern char **environ;";
+        "int pthread_detach(unsigned long);";
+        "void pthread_exit(void *);";
+        "static SA_UNUSED int32_t sa_cx_prov_neg(void) {";
+        "  int e = errno;";
+        "  return -(e ? e : 5);";
+        "}";
+        "static SA_UNUSED char *sa_cx_prov_path(\
+         const void *p, uint64_t len) {";
+        "  char *r;";
+        "  if (!p || (int64_t)len < 0 || len > 1048576) {";
+        "    errno = 22; return (char *)0; }";
+        "  if (memchr(p, 0, (size_t)len)) {";
+        "    errno = 22; return (char *)0; }";
+        "  r = (char *)malloc((size_t)len + 1);";
+        "  if (!r) { errno = 12; return (char *)0; }";
+        "  memcpy(r, p, (size_t)len);";
+        "  r[len] = 0;";
+        "  return r;";
+        "}";
+        "static SA_UNUSED int32_t \
+         sa_cx_prov_stat_fill(int kind, \
+         const char *path, int fd, void *out) {";
+        "  struct stat st;";
+        "  unsigned char *o = (unsigned char *)out;";
+        "  int r;";
+        "  if (!out) { errno = 22; \
+         return sa_cx_prov_neg(); }";
+        "  r = kind == 0 ? stat(path, &st)";
+        "      : kind == 1 ? lstat(path, &st)";
+        "      : fstat(fd, &st);";
+        "  if (r != 0) return sa_cx_prov_neg();";
+        "  memset(o, 0, 144);";
+        "  memcpy(o + 0, &st.st_dev, 8);";
+        "  memcpy(o + 8, &st.st_ino, 8);";
+        "  memcpy(o + 16, &st.st_nlink, 8);";
+        "  memcpy(o + 24, &st.st_mode, 4);";
+        "  memcpy(o + 28, &st.st_uid, 4);";
+        "  memcpy(o + 32, &st.st_gid, 4);";
+        "  memcpy(o + 40, &st.st_rdev, 8);";
+        "  memcpy(o + 48, &st.st_size, 8);";
+        "  memcpy(o + 56, &st.st_blksize, 8);";
+        "  memcpy(o + 64, &st.st_blocks, 8);";
+        "  memcpy(o + 72, &st.st_atime, 8);";
+        "  memcpy(o + 80, &st.st_atimensec, 8);";
+        "  memcpy(o + 88, &st.st_mtime, 8);";
+        "  memcpy(o + 96, &st.st_mtimensec, 8);";
+        "  memcpy(o + 104, &st.st_ctime, 8);";
+        "  memcpy(o + 112, &st.st_ctimensec, 8);";
+        "  return 0;";
+        "}";
+        "static SA_UNUSED char **sa_cx_prov_vec(\
+         const void *v, uint64_t n, int *bad) {";
+        "  char **r = (char **)malloc(\
+         ((size_t)n + 1) * sizeof(char *));";
+        "  uint64_t i;";
+        "  if (!r) { *bad = 12; return (char **)0; }";
+        "  for (i = 0; i < n; i++) {";
+        "    const unsigned char *e =";
+        "      (const unsigned char *)v + i * 16;";
+        "    uint64_t sp; uint64_t sl;";
+        "    memcpy(&sp, e, 8);";
+        "    memcpy(&sl, e + 8, 8);";
+        "    r[i] = sa_cx_prov_path(\
+         (const void *)(uintptr_t)sp, sl);";
+        "    if (!r[i]) { *bad = errno; return r; }";
+        "  }";
+        "  r[n] = (char *)0;";
+        "  return r;";
+        "}";
+        "static SA_UNUSED int32_t sa_cx_prov_execve(\
+         const void *path, uint64_t plen,";
+        "    const void *argv, uint64_t an,";
+        "    const void *envp, uint64_t en) {";
+        "  char *p = sa_cx_prov_path(path, plen);";
+        "  char **av; char **ev; int bad = 0;";
+        "  if (!p) return sa_cx_prov_neg();";
+        "  if (an > 65536 || en > 65536) {";
+        "    free(p); errno = 7; \
+         return sa_cx_prov_neg(); }";
+        "  av = sa_cx_prov_vec(argv, an, &bad);";
+        "  if (bad) { free(p); errno = bad; \
+         return sa_cx_prov_neg(); }";
+        "  ev = envp ? sa_cx_prov_vec(envp, en, &bad)";
+        "            : environ;";
+        "  if (bad) { free(p); errno = bad; \
+         return sa_cx_prov_neg(); }";
+        "  execve(p, av, ev);";
+        "  return sa_cx_prov_neg();";
+        "}";
+        "static SA_UNUSED int64_t sa_cx_prov_alarm(\
+         int64_t ms) {";
+        "  long it[4]; long old[4]; int64_t prev;";
+        "#if defined(__linux__) && defined(__x86_64__)";
+        "  const long nr = 38;";
+        "#elif defined(__linux__) && \
+         (defined(__aarch64__) || defined(__riscv))";
+        "  const long nr = 103;";
+        "#else";
+        "  (void)ms; return -38;";
+        "#endif";
+        "  memset(it, 0, sizeof it);";
+        "  memset(old, 0, sizeof old);";
+        "  if (ms > 0) {";
+        "    it[2] = ms / 1000;";
+        "    it[3] = (ms % 1000) * 1000;";
+        "  }";
+        "  if (syscall(nr, 0, it, old) != 0)";
+        "    return (int64_t)sa_cx_prov_neg();";
+        "  prev = (int64_t)old[2] * 1000 + old[3] / 1000;";
+        "  if (prev == 0 && old[3] % 1000) prev = 1;";
+        "  return prev;";
+        "}";
+        ];
+    if provider_has
+         [ "sa_term_restore_install";
+           "sa_term_restore_set_active" ]
+    then
+      List.iter emit
+        [ "static char sa_cx_prov_restore_seq[256] \
+         SA_UNUSED;";
+        "static uint64_t sa_cx_prov_restore_len \
+         SA_UNUSED;";
+        "static int sa_cx_prov_restore_active \
+         SA_UNUSED;";
+        "static int sa_cx_prov_restore_pid SA_UNUSED;";
+        "static int sa_cx_prov_restore_have_termios \
+         SA_UNUSED;";
+        "static struct termios \
+         sa_cx_prov_restore_termios SA_UNUSED;";
+        "static SA_UNUSED void \
+         sa_cx_prov_restore_handler(int sig) {";
+        "  if (sa_cx_prov_restore_active";
+        "      && getpid() == sa_cx_prov_restore_pid) {";
+        "    long w = write(1, sa_cx_prov_restore_seq,";
+        "                   (unsigned long)\
+         sa_cx_prov_restore_len);";
+        "    (void)w;";
+        "    if (sa_cx_prov_restore_have_termios)";
+        "      tcsetattr(0, 0, \
+         &sa_cx_prov_restore_termios);";
+        "  }";
+        "  signal(sig, (void *)0);";
+        "  kill(getpid(), sig);";
+        "}";
+        "static SA_UNUSED int32_t \
+         sa_cx_prov_term_restore_install(\
+         const void *seq, uint64_t len) {";
+        "  static const int sigs[] = { 1, 2, 3, 6, 15 };";
+        "  size_t i;";
+        "  if (len > 255) len = 255;";
+        "  if (seq && len) memcpy(\
+         sa_cx_prov_restore_seq, seq, (size_t)len);";
+        "  sa_cx_prov_restore_len = seq ? len : 0;";
+        "  sa_cx_prov_restore_pid = getpid();";
+        "  sa_cx_prov_restore_have_termios =";
+        "    tcgetattr(0, &sa_cx_prov_restore_termios) \
+         == 0;";
+        "  for (i = 0; i < sizeof sigs / sizeof sigs[0]; \
+         i++)";
+        "    signal(sigs[i], (void *)(uintptr_t)\
+         sa_cx_prov_restore_handler);";
+        "  return 0;";
+        "}";
+        "static SA_UNUSED int32_t \
+         sa_cx_prov_term_restore_set_active(\
+         int64_t active) {";
+        "  sa_cx_prov_restore_active = active != 0;";
+        "  return 0;";
+        "}";
+        ];
+    if provider_has [ "sa_pty_spawn_cwd" ] then
+      List.iter emit
+        [ "static SA_UNUSED int32_t \
+         sa_cx_prov_pty_spawn_cwd(const void *file,";
+        "    uint64_t file_len, const void *argv,";
+        "    uint64_t argv_len, uint16_t cols,";
+        "    uint16_t rows, const void *cwd,";
+        "    uint64_t cwd_len, void *out) {";
+        "  char *cfile; char **cargv; char *ccwd = 0;";
+        "  int master, slave, pid, bad = 0;";
+        "  unsigned int ptsn = 0; int unlock = 0;";
+        "  char pts_path[64];";
+        "  if (!out) return 1;";
+        "  *(uint64_t *)out = 0;";
+        "  if (!file || file_len == 0 || !argv";
+        "      || argv_len == 0 || argv_len > 65536)";
+        "    return 1;";
+        "  cfile = sa_cx_prov_path(file, file_len);";
+        "  if (!cfile) return 1;";
+        "  cargv = sa_cx_prov_vec(argv, argv_len, &bad);";
+        "  if (bad) { free(cfile); return 1; }";
+        "  if (cwd && cwd_len) {";
+        "    ccwd = sa_cx_prov_path(cwd, cwd_len);";
+        "    if (!ccwd) { free(cfile); return 1; }";
+        "  }";
+        "  master = open(\"/dev/ptmx\", 02 | 040000, 0);";
+        "  if (master < 0) { free(cfile); return 6; }";
+        "  if (ioctl(master, 0x80045430UL, &ptsn) != 0";
+        "      || ioctl(master, 0x40045431UL, &unlock) \
+         != 0) {";
+        "    close(master); free(cfile); return 6; }";
+        "  snprintf(pts_path, sizeof pts_path,";
+        "           \"/dev/pts/%u\", ptsn);";
+        "  slave = open(pts_path, 02 | 040000, 0);";
+        "  if (slave < 0) {";
+        "    close(master); free(cfile); return 6; }";
+        "  if (sa_cx_tm_ioctl_winsz(master, 1, cols,";
+        "                           rows, 0, 0) != 0) {";
+        "    close(slave); close(master);";
+        "    free(cfile); return 6; }";
+        "  pid = fork();";
+        "  if (pid < 0) {";
+        "    close(slave); close(master);";
+        "    free(cfile); return 6; }";
+        "  if (pid == 0) {";
+        "    close(master);";
+        "    (void)setsid();";
+        "    if (dup2(slave, 0) < 0 || dup2(slave, 1) < 0";
+        "        || dup2(slave, 2) < 0)";
+        "      _exit(127);";
+        "    if (slave > 2) close(slave);";
+        "    (void)ioctl(0, 0x540EUL, 0);";
+        "    if (ccwd && chdir(ccwd) != 0) _exit(127);";
+        "    execve(cfile, cargv, environ);";
+        "    _exit(127);";
+        "  }";
+        "  close(slave);";
+        "  sa_cx_ptys = (sa_cx_pty_ent *)realloc(";
+        "      sa_cx_ptys,";
+        "      (sa_cx_ptys_n + 1) * \
+         sizeof(sa_cx_pty_ent));";
+        "  sa_cx_ptys[sa_cx_ptys_n].h = sa_cx_pty_next;";
+        "  sa_cx_ptys[sa_cx_ptys_n].master = master;";
+        "  sa_cx_ptys[sa_cx_ptys_n].pid = pid;";
+        "  sa_cx_ptys_n++;";
+        "  *(uint64_t *)out = sa_cx_pty_next;";
+        "  sa_cx_pty_next++;";
+        "  free(cfile); free(ccwd);";
+        "  return 0;";
+        "}" ];
+    emit "#endif";
+    let prov_names =
+      [ "sa_cx_prov_neg"; "sa_cx_prov_path";
+        "sa_cx_prov_stat_fill"; "sa_cx_prov_vec";
+        "sa_cx_prov_execve"; "sa_cx_prov_alarm" ]
+      @ (if provider_has
+              [ "sa_term_restore_install";
+                "sa_term_restore_set_active" ]
+         then
+           [ "sa_cx_prov_restore_seq";
+             "sa_cx_prov_restore_len";
+             "sa_cx_prov_restore_active";
+             "sa_cx_prov_restore_pid";
+             "sa_cx_prov_restore_have_termios";
+             "sa_cx_prov_restore_termios";
+             "sa_cx_prov_restore_handler";
+             "sa_cx_prov_term_restore_install";
+             "sa_cx_prov_term_restore_set_active" ]
+         else [])
+      @ (if provider_has [ "sa_pty_spawn_cwd" ]
+         then [ "sa_cx_prov_pty_spawn_cwd" ]
+         else [])
+    in
+    let prov_refs =
+      [ "SA_UNUSED"; "sa_cx_ptys"; "sa_cx_ptys_n";
+        "sa_cx_pty_next"; "sa_cx_pty_ent";
+        "sa_cx_tm_ioctl_winsz" ] @ prov_names
+    in
+    dyn_close ~name:"stream145_provider"
+      ~droppable:prov_names
+      ~refs:(List.map (fun n -> (n, prov_refs)) prov_names)
+      ~unnamed_refs:prov_refs ~cut:true
+      ~group_braces:true ()
+  end;
   List.iter
     (fun (s : func_sig) ->
        begin
@@ -60448,15 +61062,24 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             build-c wiring are unchanged. *)
          let weak_ws_prefix = preceding_ws_prefix () in
          dyn_begin ();
-         emit_weak_stub
-           ~fatal:
-             (List.mem s.fname core_externs
-              || List.mem_assoc s.fname math_direct_externs
-              || not (ruled_stub_name s.fname))
-           s;
+         let provided =
+           stream145_is_provider_extern s
+           && emit_provider s
+         in
+         if not provided then
+           emit_weak_stub
+             ~fatal:
+               (List.mem s.fname core_externs
+                || List.mem_assoc s.fname
+                     math_direct_externs
+                || not (ruled_stub_name s.fname))
+             s;
          dyn_close ~name:"extern_weak" ~droppable:[]
            ~root_names:[ sanitize s.fname ]
-           ~refs:[ (sanitize s.fname, weak_stub_refs s) ]
+           ~refs:
+             [ (sanitize s.fname,
+                if provided then provider_refs s
+                else weak_stub_refs s) ]
            ~unnamed_refs:[] ~cut:extern_weak_cut
            ~ws_prefix:weak_ws_prefix ~unnamed_root:false
            ~group_braces:true ()
@@ -69375,6 +69998,7 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
          let foreign = stream130_foreign_of path in
          stream130_active := true;
          stream130_foreign := foreign;
+         stream145_provider_active := true;
          let r =
            try
              let p = emit_c_prepare ~shrink ~constpool m in
@@ -69386,10 +70010,12 @@ let stream131_emit_dir_staged ~shrink ~constpool ~dir
            with exn ->
              stream130_active := false;
              stream130_foreign := [];
+             stream145_provider_active := false;
              raise exn
          in
          stream130_active := false;
          stream130_foreign := [];
+         stream145_provider_active := false;
          (* header union from the extracted declaration
             surface of this chunk's runtime text *)
          let (header_body, _decl_names) =
