@@ -63823,6 +63823,396 @@ let retr_body orig =
     end
   end
 
+(* Dead-assign deletion (js150 audit, opt-in
+   checkpoint; SA_JS_DEADASSIGN=1 enables, default
+   off): assembled-output pass, outermost (after
+   retr).  For every [{let <names>; ...}] body, a
+   let-bound local whose name occurs exactly once
+   in the rest of the body, as an assignment
+   target [name=EXPR], loses the [name=] prefix:
+   the assignment expression value is [EXPR]
+   itself, the local is never read and cannot be
+   captured (any closure read, shorthand, label,
+   property or nested declaration/parameter use
+   would be a second token occurrence), so the
+   store is unobservable in every position
+   (statement, call argument, condition, return).
+   Text sim on the js149 connect: 9,616 sites,
+   raw -24,142 / gzip9 -17,488 / brotli11 -7,862
+   three-negative; node stdout verbatim.
+   Guards: dynamic surface / [with(] abort,
+   template literal abort, strings/comments/regex
+   masked verbatim, assignment target not a
+   property, not [==]/[=>], not inside a nested
+   let/var/const declaration statement (backward
+   statement scan), not a parameter default
+   (enclosing paren group followed by [=>] or a
+   body [{] whose head is not a control keyword).
+   The [let] name itself stays declared (unused
+   let-name deletion was compression-positive in
+   the js148 audit).  Please BEAR review the
+   single-occurrence/capture argument. *)
+let deadassign =
+  match Sys.getenv_opt "SA_JS_DEADASSIGN" with
+  | Some "1" -> true
+  | _ -> false
+
+let deadassign_body orig =
+  if not deadassign then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis[" || contains s "with("
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        (* Backward statement scan: is [pos] inside a
+           let/var/const declaration statement? *)
+        let decl_stmt pos =
+          let d = ref 0 in
+          let p = ref (pos - 1) in
+          let start = ref 0 in
+          let searching = ref true in
+          while !searching && !p >= 0 do
+            (match m.[!p] with
+             | ')' | ']' | '}' -> incr d
+             | '(' | '[' | '{' ->
+                 if !d = 0 then begin
+                   start := !p + 1;
+                   searching := false
+                 end
+                 else decr d
+             | ';' when !d = 0 ->
+                 start := !p + 1;
+                 searching := false
+             | _ -> ());
+            decr p
+          done;
+          let q = ref !start in
+          let skip_spaces () =
+            while !q < pos && m.[!q] = ' ' do incr q done
+          in
+          let word_at w =
+            starts_with_at m !q w
+            && (!q + String.length w >= n
+                || not (is_ident m.[!q + String.length w]))
+          in
+          skip_spaces ();
+          if word_at "for" then begin
+            q := !q + 3;
+            skip_spaces ();
+            if !q < pos && m.[!q] = '(' then begin
+              incr q;
+              skip_spaces ()
+            end
+          end;
+          word_at "let" || word_at "var" || word_at "const"
+        in
+        (* Is [pos] a parameter default?  Enclosing
+           paren group followed by [=>], or by [{]
+           with a non-control head word. *)
+        let param_list pos =
+          let d = ref 0 in
+          let p = ref (pos - 1) in
+          let open_paren = ref (-1) in
+          let searching = ref true in
+          while !searching && !p >= 0 do
+            (match m.[!p] with
+             | ')' | ']' | '}' -> incr d
+             | '(' ->
+                 if !d = 0 then begin
+                   open_paren := !p;
+                   searching := false
+                 end
+                 else decr d
+             | '[' | '{' ->
+                 if !d = 0 then searching := false
+                 else decr d
+             | ';' when !d = 0 -> searching := false
+             | _ -> ());
+            decr p
+          done;
+          if !open_paren < 0 then false
+          else begin
+            let d2 = ref 0 in
+            let q = ref !open_paren in
+            let close_paren = ref (-1) in
+            while !q < n && !close_paren < 0 do
+              (match m.[!q] with
+               | '(' -> incr d2
+               | ')' ->
+                   decr d2;
+                   if !d2 = 0 then close_paren := !q
+               | _ -> ());
+              incr q
+            done;
+            if !close_paren < 0 then false
+            else if starts_with_at m (!close_paren + 1) "=>"
+            then true
+            else if
+              !close_paren + 1 < n
+              && m.[!close_paren + 1] = '{'
+            then begin
+              let e = ref (!open_paren - 1) in
+              while !e >= 0 && m.[!e] = ' ' do decr e done;
+              let b = ref !e in
+              while !b >= 0 && is_ident m.[!b] do decr b done;
+              let head =
+                if !e > !b then
+                  String.sub m (!b + 1) (!e - !b)
+                else ""
+              in
+              not
+                (List.mem head
+                   [ "if"; "while"; "for"; "switch";
+                     "with"; "catch" ])
+            end
+            else false
+          end
+        in
+        let edits = ref [] in
+        let i = ref 0 in
+        while !i + 5 <= n do
+          if starts_with_at m !i "{let " then begin
+            let depth = ref 0 in
+            let j = ref !i in
+            let close = ref (-1) in
+            while !j < n && !close < 0 do
+              (match m.[!j] with
+               | '{' -> incr depth
+               | '}' ->
+                   decr depth;
+                   if !depth = 0 then close := !j
+               | _ -> ());
+              incr j
+            done;
+            if !close > 0 then begin
+              let d = ref 0 in
+              let k = ref (!i + 5) in
+              let semi = ref (-1) in
+              while !k < !close && !semi < 0 do
+                (match m.[!k] with
+                 | '(' | '[' | '{' -> incr d
+                 | ')' | ']' | '}' -> decr d
+                 | ';' when !d = 0 -> semi := !k
+                 | _ -> ());
+                incr k
+              done;
+              if !semi > 0 then begin
+                let names = ref [] in
+                let seg_start = ref (!i + 5) in
+                let d2 = ref 0 in
+                let add_seg a b =
+                  let p = ref a in
+                  while !p < b && m.[!p] = ' ' do incr p done;
+                  if
+                    !p < b && is_ident m.[!p]
+                    && not (is_digit m.[!p])
+                  then begin
+                    let q = ref !p in
+                    while !q < b && is_ident m.[!q] do
+                      incr q
+                    done;
+                    names :=
+                      String.sub m !p (!q - !p) :: !names
+                  end
+                in
+                for p = !i + 5 to !semi - 1 do
+                  match m.[p] with
+                  | '(' | '[' | '{' -> incr d2
+                  | ')' | ']' | '}' -> decr d2
+                  | ',' when !d2 = 0 ->
+                      add_seg !seg_start p;
+                      seg_start := p + 1
+                  | _ -> ()
+                done;
+                add_seg !seg_start !semi;
+                let tbl = Hashtbl.create 64 in
+                let p = ref (!semi + 1) in
+                while !p < !close do
+                  if is_ident m.[!p] && not (is_digit m.[!p])
+                  then begin
+                    let st = !p in
+                    while !p < !close && is_ident m.[!p] do
+                      incr p
+                    done;
+                    let w = String.sub m st (!p - st) in
+                    match Hashtbl.find_opt tbl w with
+                    | None ->
+                        Hashtbl.replace tbl w (1, st)
+                    | Some (c, fp) ->
+                        Hashtbl.replace tbl w (c + 1, fp)
+                  end
+                  else incr p
+                done;
+                List.iter
+                  (fun name ->
+                    match Hashtbl.find_opt tbl name with
+                    | Some (1, pos) ->
+                        let ln = String.length name in
+                        if
+                          pos + ln + 1 < n
+                          && m.[pos + ln] = '='
+                          && m.[pos + ln + 1] <> '='
+                          && m.[pos + ln + 1] <> '>'
+                          && (pos = 0 || m.[pos - 1] <> '.')
+                          && not (decl_stmt pos)
+                          && not (param_list pos)
+                        then edits := (pos, ln + 1) :: !edits
+                    | _ -> ())
+                  !names
+              end
+            end
+          end;
+          incr i
+        done;
+        let sorted =
+          List.sort
+            (fun (a, _) (b, _) -> compare a b)
+            !edits
+        in
+        let out = Buffer.create n in
+        let last = ref 0 in
+        List.iter
+          (fun (pos, len) ->
+            if pos >= !last then begin
+              Buffer.add_substring out s !last (pos - !last);
+              last := pos + len
+            end)
+          sorted;
+        Buffer.add_substring out s !last (n - !last);
+        Buffer.contents out
+      end
+    end
+  end
+
 (* Dispatch strip round 1 (js142 audit, default
    on; SA_JS_DISPATCH_STRIP1=0 disables):
    a third strip pass at [min_labels = 1] over
@@ -64247,7 +64637,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  retr_body
+  deadassign_body
+    (retr_body
     (deadseg_body
     (strip0_body
     (fixed_load_ext_body
@@ -64264,4 +64655,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))))))))))))))
+    ^ join_body body)))))))))))))))
