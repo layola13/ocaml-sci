@@ -6734,6 +6734,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadVtt"; "fsWriteVtt";
         "fsReadAss"; "fsWriteAss";
         "fsReadLrc"; "fsWriteLrc";
+        "fsReadOpml"; "fsWriteOpml";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6875,6 +6876,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteAss" line
                 || starts "    fsReadLrc" line
                 || starts "    fsWriteLrc" line
+                || starts "    fsReadOpml" line
+                || starts "    fsWriteOpml" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -18301,6 +18304,350 @@ function saDefaultHost(ctx) {
     return { ...r, lineCount: expanded,
       metadataCount: meta.length, text };
   };
+  // fsReadOpml/fsWriteOpml (cluster 99): OPML
+  // outline/feed-subscription face, reusing the
+  // fsReadXml parser. Serialize fully before write.
+  const fsOpmlCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxOutlines", 10000),
+      cap("maxDepth", 100)];
+  };
+  ctx.fsReadOpml = (path, options = {}) => {
+    const face = "fsReadOpml";
+    const [maxBytes, maxOutlines, maxDepth] =
+      fsOpmlCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg + " at " + norm);
+    const parsed = fsXmlParse(face, text,
+      maxOutlines === Infinity ? Infinity
+        : maxOutlines + 10000,
+      maxDepth === Infinity ? Infinity
+        : maxDepth + 2);
+    if (parsed.root !== "opml")
+      throw bad("root element must be <opml>, got <"
+        + parsed.root + ">");
+    const root = parsed.value.opml;
+    if (typeof root === "string")
+      throw bad("<opml> must contain <head>/<body>");
+    const attributes = {};
+    let version = null;
+    const sections = [];
+    for (const [k, v] of Object.entries(root)) {
+      if (k.startsWith("@")) {
+        if (k === "@version") version = v;
+        else attributes[k.slice(1)] = v;
+      } else if (k === "#text")
+        throw bad("text inside <opml>");
+      else sections.push(k);
+    }
+    const order = sections.join(",");
+    if (order !== "body" && order !== "head,body")
+      throw bad("<opml> children must be optional"
+        + " <head> then <body>, got "
+        + (order || "none"));
+    const head = [];
+    const headValues = {};
+    if (root.head !== undefined) {
+      if (typeof root.head !== "string") {
+        for (const [k, v] of Object.entries(
+            root.head)) {
+          if (k.startsWith("@") || k === "#text")
+            throw bad("attributes/text inside"
+              + " <head>");
+          const vals = Array.isArray(v) ? v : [v];
+          for (const val of vals) {
+            if (typeof val !== "string")
+              throw bad("head element <" + k
+                + "> must be flat text");
+            head.push({ name: k, value: val });
+            if (headValues[k] === undefined)
+              headValues[k] = val;
+            else if (Array.isArray(headValues[k]))
+              headValues[k].push(val);
+            else headValues[k] = [headValues[k], val];
+          }
+        }
+      } else if (root.head !== "")
+        throw bad("text inside <head>");
+    }
+    let outlineCount = 0;
+    const convOutline = (v, depth) => {
+      if (depth > maxDepth)
+        throw bad("outline nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      outlineCount++;
+      if (outlineCount > maxOutlines)
+        throw bad(outlineCount
+          + " outlines over maxOutlines "
+          + maxOutlines + "; raise the cap");
+      if (typeof v === "string")
+        throw bad("<outline> must carry a text"
+          + " attribute");
+      const attrs = {};
+      const children = [];
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "outline") {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            children.push(
+              convOutline(c, depth + 1));
+        } else if (k === "#text")
+          throw bad("text inside <outline>");
+        else
+          throw bad("only <outline> may nest in"
+            + " <outline>, got <" + k + ">");
+      }
+      if (attrs.text === undefined)
+        throw bad("<outline> missing text"
+          + " attribute");
+      return { text: attrs.text, attributes: attrs,
+        children };
+    };
+    const outlines = [];
+    if (typeof root.body !== "string") {
+      for (const [k, v] of Object.entries(
+          root.body)) {
+        if (k === "outline") {
+          const list = Array.isArray(v) ? v : [v];
+          for (const c of list)
+            outlines.push(convOutline(c, 1));
+        } else if (k.startsWith("@"))
+          throw bad("attributes on <body>");
+        else if (k === "#text")
+          throw bad("text inside <body>");
+        else
+          throw bad("only <outline> allowed in"
+            + " <body>, got <" + k + ">");
+      }
+    } else if (root.body !== "")
+      throw bad("text inside <body>");
+    return { path: norm, size: got.bytes.length,
+      version, attributes, head, headValues,
+      outlines, outlineCount };
+  };
+  ctx.fsWriteOpml = (path, data, options = {}) => {
+    const face = "fsWriteOpml";
+    const [maxBytes, maxOutlines, maxDepth] =
+      fsOpmlCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8,"
+        + " got " + indentOpt);
+    const obj = Array.isArray(data)
+      ? { outlines: data } : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an outline array or"
+        + " {version?,attributes?,head?,outlines}");
+    const scalar = (v, what) => {
+      if (typeof v === "string") {
+        if (fsIcsCtrl.test(v))
+          throw bad(what + " contains a control"
+            + " character");
+        return v;
+      }
+      if (typeof v === "number"
+          && Number.isFinite(v)
+          || typeof v === "boolean")
+        return String(v);
+      throw bad(what + " must be a scalar string,"
+        + " number or boolean");
+    };
+    const escAttr = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    const escText = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\r/g, "&#13;");
+    const version = obj.version === undefined
+        || obj.version === null
+      ? "2.0" : scalar(obj.version, "version");
+    const rootAttrs = obj.attributes ?? {};
+    if (!rootAttrs || typeof rootAttrs !== "object"
+        || Array.isArray(rootAttrs))
+      throw bad("attributes must be a flat object");
+    const attrStr = (attrs, what) =>
+      Object.entries(attrs).map(([k, v]) => {
+        if (!fsXmlNameRe.test(k))
+          throw bad(what + " bad attribute name "
+            + JSON.stringify(k));
+        return " " + k + "=\""
+          + escAttr(scalar(v, what + " " + k))
+          + "\"";
+      }).join("");
+    if (Object.hasOwn(rootAttrs, "version"))
+      throw bad("version belongs in the version"
+        + " field, not attributes");
+    let headList = [];
+    const rawHead = obj.head ?? [];
+    if (Array.isArray(rawHead)) {
+      headList = rawHead.map((h) => {
+        if (!h || typeof h !== "object"
+            || typeof h.name !== "string")
+          throw bad("head entries must be"
+            + " {name,value}");
+        return { name: h.name, value: h.value };
+      });
+    } else if (rawHead && typeof rawHead
+        === "object") {
+      for (const [k, v] of Object.entries(rawHead)) {
+        const vals = Array.isArray(v) ? v : [v];
+        for (const val of vals)
+          headList.push({ name: k, value: val });
+      }
+    } else throw bad("head must be an array or a"
+      + " flat object");
+    for (const h of headList) {
+      if (!fsXmlNameRe.test(h.name))
+        throw bad("bad head element name "
+          + JSON.stringify(h.name));
+      h.value = scalar(h.value, "head " + h.name);
+    }
+    const list = obj.outlines ?? [];
+    if (!Array.isArray(list))
+      throw bad("outlines must be an array");
+    let outlineCount = 0;
+    const pad = (depth) =>
+      " ".repeat(indentOpt * depth);
+    const outlineLines = (entry, depth) => {
+      if (depth > maxDepth)
+        throw bad("outline nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      outlineCount++;
+      if (outlineCount > maxOutlines)
+        throw bad(outlineCount
+          + " outlines over maxOutlines "
+          + maxOutlines + "; raise the cap");
+      if (!entry || typeof entry !== "object"
+          || Array.isArray(entry))
+        throw bad("outline must be"
+          + " {text,attributes?,children?}");
+      const attrs = {};
+      const rawAttrs = entry.attributes ?? {};
+      if (!rawAttrs || typeof rawAttrs !== "object"
+          || Array.isArray(rawAttrs))
+        throw bad("outline attributes must be a"
+          + " flat object");
+      for (const [k, v] of Object.entries(rawAttrs))
+        attrs[k] = scalar(v, "outline attribute "
+          + k);
+      for (const [k, v] of Object.entries(entry)) {
+        if (k === "attributes" || k === "children"
+            || k === "text") continue;
+        const val = scalar(v, "outline " + k);
+        if (attrs[k] !== undefined
+            && attrs[k] !== val)
+          throw bad("outline " + k + " disagrees"
+            + " with attributes." + k);
+        attrs[k] = val;
+      }
+      let textVal = null;
+      if (entry.text !== undefined
+          && entry.text !== null)
+        textVal = scalar(entry.text, "outline text");
+      if (attrs.text !== undefined
+          && textVal !== null
+          && attrs.text !== textVal)
+        throw bad("outline text disagrees with"
+          + " attributes.text");
+      if (textVal === null) textVal = attrs.text;
+      if (textVal === undefined || textVal === null)
+        throw bad("outline needs a text attribute");
+      const ordered = { text: textVal };
+      for (const [k, v] of Object.entries(attrs))
+        if (k !== "text") ordered[k] = v;
+      const kids = entry.children ?? [];
+      if (!Array.isArray(kids))
+        throw bad("outline children must be an"
+          + " array");
+      const open = pad(depth) + "<outline"
+        + attrStr(ordered, "outline");
+      if (kids.length === 0)
+        return [open + "/>"];
+      const lines = [open + ">"];
+      for (const c of kids)
+        lines.push(...outlineLines(c, depth + 1));
+      lines.push(pad(depth) + "</outline>");
+      return lines;
+    };
+    const lines = [];
+    if (options.declaration !== false)
+      lines.push("<?xml version=\"1.0\""
+        + " encoding=\"UTF-8\"?>");
+    lines.push("<opml version=\"" + escAttr(version)
+      + "\"" + attrStr(rootAttrs, "opml") + ">");
+    if (headList.length === 0)
+      lines.push(pad(1) + "<head/>");
+    else {
+      lines.push(pad(1) + "<head>");
+      for (const h of headList)
+        lines.push(pad(2) + "<" + h.name + ">"
+          + escText(h.value) + "</" + h.name + ">");
+      lines.push(pad(1) + "</head>");
+    }
+    const bodyLines = [];
+    for (const o of list)
+      bodyLines.push(...outlineLines(o, 2));
+    if (bodyLines.length === 0)
+      lines.push(pad(1) + "<body/>");
+    else {
+      lines.push(pad(1) + "<body>");
+      lines.push(...bodyLines);
+      lines.push(pad(1) + "</body>");
+    }
+    lines.push("</opml>");
+    const text = lines.join("\n") + "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, outlineCount, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -24075,6 +24422,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteAss(path, data, options) { if (!ctx.fsWriteAss) throw new Error("sa-wasm: fsWriteAss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteAss(path, data, options); },
     fsReadLrc(path, options) { if (!ctx.fsReadLrc) throw new Error("sa-wasm: fsReadLrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadLrc(path, options); },
     fsWriteLrc(path, data, options) { if (!ctx.fsWriteLrc) throw new Error("sa-wasm: fsWriteLrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteLrc(path, data, options); },
+    fsReadOpml(path, options) { if (!ctx.fsReadOpml) throw new Error("sa-wasm: fsReadOpml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadOpml(path, options); },
+    fsWriteOpml(path, data, options) { if (!ctx.fsWriteOpml) throw new Error("sa-wasm: fsWriteOpml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteOpml(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 410000
+     && String.length e2e_glue < 420000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9737,6 +9737,47 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadLrc('s/untimed.lrc'))+','+err(()=>api.fsReadLrc('s/badsec.lrc'))+','+err(()=>api.fsReadLrc('s/nocolon.lrc'))+','+err(()=>api.fsReadLrc('s/metatext.lrc'))+','+err(()=>api.fsReadLrc('s/badoffset.lrc'))+','+err(()=>api.fsReadLrc('s/dupoffset.lrc'))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:-1,text:'x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,time:'00:01.00',text:'x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,text:'[tag]x'}]))+','+err(()=>api.fsWriteLrc('s/ok.lrc',{metadata:[{key:'offset',value:'5'}],offsetMs:6,lines:[]}))+'/'+JSON.stringify(api.fsWriteLrc('s/crlf.lrc',[{timeMs:1500,text:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteLrc('s/ok.lrc',[{timeMs:0,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadLrc('s/ok.lrc',{maxLines:0}))+','+err(()=>api.fsReadLrc('s/ok.lrc',{maxBytes:2}))+','+err(()=>api.fsReadLrc('s/bin.dat'))+','+api.fsReadLrc('s/ok.lrc').lines[0].text+','+err(()=>api.fsReadLrc('s'))+','+err(()=>api.fsReadLrc('nope'))+','+err(()=>api.fsReadLrc('dangle'))+','+err(()=>api.fsReadLrc('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"[00:01.50]A\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 99: fsReadOpml/fsWriteOpml
+     OPML outline/feed face. *)
+  check_glue "opml99 read head write"
+    lk55_src
+    (shim_js
+     ^ "const OPML='<?xml version=\"1.0\"?>\\n<opml version=\"2.0\">\\n<head><title>Subs &amp; More</title><ownerName>Jane</ownerName></head>\\n<body><outline text=\"News\"><outline text=\"Feed\" type=\"rss\" xmlUrl=\"http://x.test/feed?a=1&amp;b=2\"/></outline><outline text=\"Solo\"/></body>\\n</opml>\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'opml99a',webFsFiles:{'s/a.opml':OPML}});"
+     ^ "const r=api.fsReadOpml('s/a.opml');"
+     ^ "const w=api.fsWriteOpml('s/out.opml',r);"
+     ^ "const back=api.fsReadOpml('s/out.opml');"
+     ^ "const w2=api.fsWriteOpml('s/flat.opml',[{text:'A',type:'rss',xmlUrl:'http://a.test/f',children:[{text:'B'}]}],{indent:0,declaration:false});"
+     ^ "console.log([r.version,r.headValues.title,r.headValues.ownerName,r.outlineCount,r.outlines[0].children[0].attributes.xmlUrl,JSON.stringify(w.text),back.outlines[1].text,JSON.stringify(w2.text)].join('|'))")
+    "2.0|Subs & More|Jane|3|http://x.test/feed?a=1&b=2|\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<opml version=\\\"2.0\\\">\\n  <head>\\n    <title>Subs &amp; More</title>\\n    <ownerName>Jane</ownerName>\\n  </head>\\n  <body>\\n    <outline text=\\\"News\\\">\\n      <outline text=\\\"Feed\\\" type=\\\"rss\\\" xmlUrl=\\\"http://x.test/feed?a=1&amp;b=2\\\"/>\\n    </outline>\\n    <outline text=\\\"Solo\\\"/>\\n  </body>\\n</opml>\\n\"|Solo|\"<opml version=\\\"2.0\\\">\\n<head/>\\n<body>\\n<outline text=\\\"A\\\" type=\\\"rss\\\" xmlUrl=\\\"http://a.test/f\\\">\\n<outline text=\\\"B\\\"/>\\n</outline>\\n</body>\\n</opml>\\n\"";
+  check_glue "opml99 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const OPML='<opml version=\"2.0\"><body><outline text=\"A\"/></body></opml>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'opml99b',webFsFiles:{'s/list.opml':OPML}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.opml','s/link.opml');"
+     ^ "api.fsLink('s/list.opml','s/hard.opml');"
+     ^ "api.fsChmod('s/list.opml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteOpml('s/link.opml',[{text:'B'}]);"
+     ^ "const w2=api.fsWriteOpml('new/deep/cfg.opml',[{text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadOpml('s/list.opml').outlines[0].text+','+api.fsReadOpml('s/hard.opml').outlines[0].text+','+api.fsStat('s/list.opml').mode.toString(8)+','+w2.created+','+api.fsReadOpml('new/deep/cfg.opml').outlines[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.opml|modify:s/hard.opml|create:new|create:new/deep|create:new/deep/cfg.opml";
+  check_glue "opml99 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const OPML='<opml version=\"2.0\"><body><outline text=\"A\"><outline text=\"B\"/></outline></body></opml>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'opml99c',webFsFiles:{'s/ok.opml':OPML,'s/root.opml':'<rss><body/></rss>','s/nobody.opml':'<opml><head/></opml>','s/order.opml':'<opml><body/><head/></opml>','s/notext.opml':'<opml><body><outline type=\"rss\"/></body></opml>','s/badchild.opml':'<opml><body><feed text=\"x\"/></body></opml>','s/doctype.opml':'<!DOCTYPE opml><opml><body/></opml>'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadOpml('s/doctype.opml'))+','+err(()=>api.fsReadOpml('s/root.opml'))+','+err(()=>api.fsReadOpml('s/nobody.opml'))+','+err(()=>api.fsReadOpml('s/order.opml'))+','+err(()=>api.fsReadOpml('s/notext.opml'))+','+err(()=>api.fsReadOpml('s/badchild.opml'))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{type:'rss'}]))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A',attributes:{text:'B'}}]))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A',xmlUrl:'u',attributes:{xmlUrl:'v'}}]))+'/'+JSON.stringify(api.fsWriteOpml('s/flat.opml',[{text:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A'}],{indent:9}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxOutlines:1}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxDepth:1}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxBytes:2}))+','+err(()=>api.fsReadOpml('s/bin.dat'))+','+api.fsReadOpml('s/ok.opml').outlines[0].text+','+err(()=>api.fsReadOpml('s'))+','+err(()=>api.fsReadOpml('nope'))+','+err(()=>api.fsReadOpml('dangle'))+','+err(()=>api.fsReadOpml('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<opml version=\\\"2.0\\\">\\n<head/>\\n<body>\\n<outline text=\\\"A\\\"/>\\n</body>\\n</opml>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9796,7 +9837,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 400000)
+     && String.length g_fs < 410000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
