@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 475000
+     && String.length e2e_glue < 480000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9996,6 +9996,47 @@ L_ENTRY:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadJsonFeed('s/badver.json'))+','+err(()=>api.fsReadJsonFeed('s/noid.json'))+','+err(()=>api.fsReadJsonFeed('s/nocontent.json'))+','+err(()=>api.fsReadJsonFeed('s/baddate.json'))+','+err(()=>api.fsReadJsonFeed('s/syntax.json'))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'T',items:[{id:'1'}]}))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',[{id:'1',content_text:'x'}]))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'A',items:[]},{title:'B'}))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{feed:{title:'T',items:[{id:'1',content_text:'a'}]},items:[{id:'2',content_text:'b'}]}))+'/'+JSON.stringify(api.fsWriteJsonFeed('s/arr.json',[{id:'x',content_text:'Solo'}],{title:'Arr',indent:0}).text)+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'T',items:[]},{indent:11}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxItems:1}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxDepth:2}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxBytes:2}))+','+err(()=>api.fsReadJsonFeed('s/bin.dat'))+','+api.fsReadJsonFeed('s/ok.json').title+','+err(()=>api.fsReadJsonFeed('s'))+','+err(()=>api.fsReadJsonFeed('nope'))+','+err(()=>api.fsReadJsonFeed('dangle'))+','+err(()=>api.fsReadJsonFeed('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"Arr\\\",\\\"items\\\":[{\\\"id\\\":\\\"x\\\",\\\"content_text\\\":\\\"Solo\\\"}]}\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 103: fsReadSitemap/fsWriteSitemap sitemap XML face. *)
+  check_glue "sitemap103 read urlset index write"
+    lk55_src
+    (shim_js
+     ^ "const SM='<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\"><url><loc>http://x.test/?a=1&amp;b=2</loc><lastmod>2026-12-29</lastmod><changefreq>daily</changefreq><priority>0.8</priority><image:image><image:loc>http://x.test/i.png</image:loc></image:image></url><url><loc>https://x.test/two</loc></url></urlset>';"
+     ^ "const IDX='<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><sitemap><loc>http://x.test/s1.xml</loc><lastmod>2026-12-29T01:02:03+08:00</lastmod></sitemap></sitemapindex>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'sm103a',webFsFiles:{'s/a.xml':SM,'s/idx.xml':IDX}});"
+     ^ "const r=api.fsReadSitemap('s/a.xml');"
+     ^ "const w=api.fsWriteSitemap('s/out.xml',r);"
+     ^ "const back=api.fsReadSitemap('s/out.xml');"
+     ^ "const idx=api.fsReadSitemap('s/idx.xml');"
+     ^ "const w2=api.fsWriteSitemap('s/arr.xml',['http://x.test/',{loc:'http://x.test/a',priority:'0.5'}],{indent:0,declaration:false});"
+     ^ "console.log([r.kind,r.entries[0].loc,r.entries[0].lastmod,r.entries[0].changefreq,r.entries[0].priority,r.entries[0].extensions[0].name,r.entries[0].extensions[0].children[0].text,r.entryCount,w.created,w.kind,back.entries[1].loc,back.entries[1].priority,idx.kind,idx.entries[0].loc,idx.entries[0].changefreq,JSON.stringify(w2.text)].join('|'))")
+    "urlset|http://x.test/?a=1&b=2|2026-12-29|daily|0.8|image:image|http://x.test/i.png|2|true|urlset|https://x.test/two||sitemapindex|http://x.test/s1.xml||\"<urlset xmlns=\\\"http://www.sitemaps.org/schemas/sitemap/0.9\\\">\\n<url>\\n<loc>http://x.test/</loc>\\n</url>\\n<url>\\n<loc>http://x.test/a</loc>\\n<priority>0.5</priority>\\n</url>\\n</urlset>\\n\"";
+  check_glue "sitemap103 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const SM='<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>http://x.test/</loc></url></urlset>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'sm103b',webFsFiles:{'s/map.xml':SM}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('map.xml','s/link.xml');"
+     ^ "api.fsLink('s/map.xml','s/hard.xml');"
+     ^ "api.fsChmod('s/map.xml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteSitemap('s/link.xml',[{loc:'http://x.test/b'}]);"
+     ^ "const w2=api.fsWriteSitemap('new/deep/map.xml',[{loc:'http://x.test/c'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadSitemap('s/map.xml').entries[0].loc+','+api.fsReadSitemap('s/hard.xml').entries[0].loc+','+api.fsStat('s/map.xml').mode.toString(8)+','+w2.created+','+api.fsReadSitemap('new/deep/map.xml').entries[0].loc+','+seen.join('|'))")
+    "false,http://x.test/b,http://x.test/b,640,true,http://x.test/c,modify:s/map.xml|modify:s/hard.xml|create:new|create:new/deep|create:new/deep/map.xml";
+  check_glue "sitemap103 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const SM='<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><url><loc>http://x.test/</loc></url><url><loc>http://x.test/2</loc></url></urlset>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'sm103c',webFsFiles:{'s/ok.xml':SM,'s/root.xml':'<feed></feed>','s/noloc.xml':'<urlset><url><priority>0.5</priority></url></urlset>','s/rel.xml':'<urlset><url><loc>/rel</loc></url></urlset>','s/freq.xml':'<urlset><url><loc>http://x.test/</loc><changefreq>sometimes</changefreq></url></urlset>','s/prio.xml':'<urlset><url><loc>http://x.test/</loc><priority>1.5</priority></url></urlset>','s/idxfreq.xml':'<sitemapindex><sitemap><loc>http://x.test/s.xml</loc><changefreq>daily</changefreq></sitemap></sitemapindex>','s/syntax.xml':'<urlset><url>'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadSitemap('s/root.xml'))+','+err(()=>api.fsReadSitemap('s/noloc.xml'))+','+err(()=>api.fsReadSitemap('s/rel.xml'))+','+err(()=>api.fsReadSitemap('s/freq.xml'))+','+err(()=>api.fsReadSitemap('s/prio.xml'))+','+err(()=>api.fsReadSitemap('s/idxfreq.xml'))+','+err(()=>api.fsReadSitemap('s/syntax.xml'))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[{loc:'/rel'}]))+','+err(()=>api.fsWriteSitemap('s/ok.xml',{kind:'sitemapindex',urls:[{loc:'http://x.test/'}]}))+','+err(()=>api.fsWriteSitemap('s/ok.xml',{entries:[{loc:'http://x.test/'}],urls:[{loc:'http://x.test/2'}]}))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[{loc:'http://x.test/',bogus:1}]))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[],{indent:9}))+','+err(()=>api.fsReadSitemap('s/ok.xml',{maxUrls:1}))+','+err(()=>api.fsReadSitemap('s/ok.xml',{maxBytes:2}))+','+err(()=>api.fsReadSitemap('s/bin.dat'))+','+api.fsReadSitemap('s/ok.xml').entryCount+','+err(()=>api.fsReadSitemap('s'))+','+err(()=>api.fsReadSitemap('nope'))+','+err(()=>api.fsReadSitemap('dangle'))+','+err(()=>api.fsReadSitemap('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10055,7 +10096,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 465000)
+     && String.length g_fs < 470000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

@@ -2475,6 +2475,59 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   写穿、硬链接共享 inode、mode/owner、watch），
   回写结果加 text 与 itemCount。
   glue 上限 e2e<465000（454209）、fs-only<455000。
+- **JS sitemap 面（cluster 103，本地分支待集成）**：
+  `api.fsReadSitemap(path,{maxBytes?,maxUrls?,
+  maxDepth?})` 回 `{path,size,kind,attributes,
+  entries,entryCount}`，kind 为 `urlset` 或
+  `sitemapindex`（根元素名，大小写敏感已
+  披露），attributes 为根属性。BOM 剥，NUL
+  EINVAL:1，DOCTYPE/解析错 EINVAL:1 带
+  `e.line` 无部分；根须 `<urlset>` 或
+  `<sitemapindex>`，子元素须分别为 `<url>`/
+  `<sitemap>`，根/条目内文本 EINVAL（已
+  披露）。条目 `{loc,lastmod,changefreq,
+  priority,attributes,extensions}`，缺省可选
+  字段 null；loc 必需恰一次、纯文本、绝对
+  http/https URL、至多 2048 字符（已披露）；
+  lastmod 至多一次，W3C 日期（YYYY/YYYY-MM/
+  YYYY-MM-DD/带时区完整 datetime，已披露）；
+  changefreq 至多一次，always/hourly/daily/
+  weekly/monthly/yearly/never 之一；priority
+  至多一次，0.0..1.0 数字回 number；
+  sitemapindex 内 changefreq/priority EINVAL
+  （已披露）。已知字段带属性/子元素、重复
+  已知字段皆 EINVAL（已披露）；未知子元素
+  （image:image 等，命名空间前缀字面名已
+  披露）入 extensions `{name,attributes,text,
+  children}` 保留，条目属性保留。caps
+  maxBytes 1048576、maxUrls 50000（协议上限
+  已披露）、maxDepth 100（扩展嵌套），超
+  EINVAL:1 无部分；EISDIR:6、ENOENT:3、
+  ELOOP:40。
+  `api.fsWriteSitemap(path,data,{indent?,
+  declaration?,maxBytes?,maxUrls?,maxDepth?,
+  createParents?})`：data 为条目数组/
+  `{kind?,attributes?,entries?|urls?|
+  sitemaps?}`/读回结果。kind 缺省 `urlset`；
+  urls 仅 urlset、sitemaps 仅 sitemapindex，
+  entries 与 urls/sitemaps 两给须一致否则
+  EINVAL（已披露）；attributes 缺省 sitemap
+  0.9 xmlns，给则原样（空容许已披露）。条目
+  为 loc 字符串或 `{loc,lastmod?,changefreq?,
+  priority?,attributes?,extensions?}`，校验同
+  读侧；lastmod 亦收 Date 写 ISO（已披露），
+  priority 收 number 或数字字符串、写无尾零
+  （已披露），null 可选字段视为缺省，未知
+  条目键 EINVAL（已披露）；extensions 为
+  `{name,attributes?,text?,children?}` spec。
+  字段写序 loc、lastmod、changefreq、
+  priority、extensions（已披露）。indent 0..8
+  缺省 2，declaration 缺省 true；先序列化后
+  写目标不变。写走 fsWriteCommon
+  （createParents、符号链接写穿、硬链接共享
+  inode、mode/owner、watch），回写结果加
+  kind、entryCount 与 text。
+  glue 上限 e2e<480000（471234）、fs-only<470000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

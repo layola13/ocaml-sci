@@ -7844,6 +7844,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadRss"; "fsWriteRss";
         "fsReadAtom"; "fsWriteAtom";
         "fsReadJsonFeed"; "fsWriteJsonFeed";
+        "fsReadSitemap"; "fsWriteSitemap";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -7993,6 +7994,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteAtom" line
                 || starts "    fsReadJsonFeed" line
                 || starts "    fsWriteJsonFeed" line
+                || starts "    fsReadSitemap" line
+                || starts "    fsWriteSitemap" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -20973,6 +20976,473 @@ function saDefaultHost(ctx) {
       options, false);
     return { ...r, text, itemCount: items.length };
   };
+  // fsReadSitemap/fsWriteSitemap (cluster 103):
+  // sitemap XML face pairing fsReadJsonFeed,
+  // reusing the fsReadXml parser. Serialize fully
+  // before any write.
+  const fsSitemapCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxUrls", 50000),
+      cap("maxDepth", 100)];
+  };
+  const fsSitemapFreq = ["always", "hourly",
+    "daily", "weekly", "monthly", "yearly",
+    "never"];
+  const fsSitemapCheck = (face, kind, e, bad) => {
+    if (typeof e.loc !== "string" || e.loc === "")
+      throw bad("entry loc is required");
+    if (e.loc.length > 2048 || /\s/.test(e.loc))
+      throw bad("entry loc over 2048 chars or"
+        + " contains whitespace: " + e.loc);
+    let u = null;
+    try { u = new URL(e.loc); } catch (err) {}
+    if (!u || (u.protocol !== "http:"
+        && u.protocol !== "https:"))
+      throw bad("entry loc must be an absolute"
+        + " http/https URL: " + e.loc);
+    if (e.lastmod !== null
+        && e.lastmod !== undefined) {
+      const lm = e.lastmod;
+      const dateOk = /^\d{4}(-\d{2}(-\d{2})?)?$/
+        .test(lm);
+      const dtOk = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+        .test(lm) && !Number.isNaN(Date.parse(lm));
+      if (!dateOk && !dtOk)
+        throw bad("entry lastmod must be a W3C"
+          + " date/datetime: " + lm);
+      if (dateOk && lm.length >= 7) {
+        const mo = Number(lm.slice(5, 7));
+        const dy = lm.length >= 10
+          ? Number(lm.slice(8, 10)) : 1;
+        if (mo < 1 || mo > 12 || dy < 1 || dy > 31)
+          throw bad("entry lastmod month/day out"
+            + " of range: " + lm);
+      }
+    }
+    if (kind === "sitemapindex"
+        && (e.changefreq != null
+          || e.priority != null))
+      throw bad("changefreq/priority not allowed"
+        + " in sitemapindex entries");
+    if (e.changefreq != null
+        && !fsSitemapFreq.includes(e.changefreq))
+      throw bad("entry changefreq must be one of "
+        + fsSitemapFreq.join("/") + ", got "
+        + e.changefreq);
+    if (e.priority != null
+        && !(typeof e.priority === "number"
+          && e.priority >= 0 && e.priority <= 1))
+      throw bad("entry priority must be a number"
+        + " 0.0..1.0, got " + e.priority);
+  };
+  ctx.fsReadSitemap = (path, options = {}) => {
+    const face = "fsReadSitemap";
+    const [maxBytes, maxUrls, maxDepth] =
+      fsSitemapCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg + " at " + norm);
+    const parsed = fsXmlParse(face, text,
+      maxUrls === Infinity ? Infinity
+        : maxUrls * 6 + 10000,
+      maxDepth === Infinity ? Infinity
+        : maxDepth + 2);
+    if (parsed.root !== "urlset"
+        && parsed.root !== "sitemapindex")
+      throw bad("root element must be <urlset> or"
+        + " <sitemapindex>, got <" + parsed.root
+        + ">");
+    const kind = parsed.root;
+    const entryName = kind === "urlset"
+      ? "url" : "sitemap";
+    const root = parsed.value[kind];
+    const convElement = (name, v, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (typeof v === "string")
+        return { name, attributes: {}, text: v,
+          children: [] };
+      const attrs = {};
+      const children = [];
+      let elText = "";
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "#text") elText = val;
+        else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            children.push(
+              convElement(k, c, depth + 1));
+        }
+      }
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const known = ["loc", "lastmod",
+      "changefreq", "priority"];
+    const convEntry = (v) => {
+      if (typeof v === "string")
+        throw bad(v === ""
+          ? "entry <" + entryName + "> has no <loc>"
+          : "text inside <" + entryName + ">");
+      const e = { loc: null, lastmod: null,
+        changefreq: null, priority: null,
+        attributes: {}, extensions: [] };
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          e.attributes[k.slice(1)] = val;
+        else if (k === "#text")
+          throw bad("text inside <" + entryName
+            + ">");
+        else if (known.includes(k)) {
+          if (Array.isArray(val))
+            throw bad("duplicate <" + k
+              + "> in entry");
+          if (typeof val !== "string")
+            throw bad("<" + k + "> must be plain"
+              + " text (no attributes/children)");
+          e[k] = k === "priority"
+            ? Number(val) : val;
+          if (k === "priority" && val.trim() === "")
+            throw bad("<priority> must be a number"
+              + " 0.0..1.0");
+        } else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            e.extensions.push(
+              convElement(k, c, 1));
+        }
+      }
+      fsSitemapCheck(face, kind, e, bad);
+      return e;
+    };
+    let attributes = {};
+    let entries = [];
+    if (typeof root === "string") {
+      if (root !== "")
+        throw bad("text inside <" + kind + ">");
+    } else {
+      for (const [k, val] of Object.entries(root)) {
+        if (k.startsWith("@"))
+          attributes[k.slice(1)] = val;
+        else if (k === "#text")
+          throw bad("text inside <" + kind + ">");
+        else if (k === entryName) {
+          const list = Array.isArray(val)
+            ? val : [val];
+          entries = list.map(convEntry);
+        } else
+          throw bad("only <" + entryName
+            + "> children allowed in <" + kind
+            + ">, got <" + k + ">");
+      }
+    }
+    if (entries.length > maxUrls)
+      throw bad(entries.length
+        + " entries over maxUrls " + maxUrls
+        + "; raise the cap");
+    return { path: norm, size: got.bytes.length,
+      kind, attributes, entries,
+      entryCount: entries.length };
+  };
+  ctx.fsWriteSitemap = (path, data, options = {}) => {
+    const face = "fsWriteSitemap";
+    const [maxBytes, maxUrls, maxDepth] =
+      fsSitemapCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8,"
+        + " got " + indentOpt);
+    const obj = Array.isArray(data)
+      ? { entries: data } : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an entry array or"
+        + " {kind?,attributes?,entries?}");
+    const kind = obj.kind ?? "urlset";
+    if (kind !== "urlset" && kind !== "sitemapindex")
+      throw bad("kind must be urlset or"
+        + " sitemapindex, got " + kind);
+    const entryName = kind === "urlset"
+      ? "url" : "sitemap";
+    const alias = kind === "urlset"
+      ? obj.urls : obj.sitemaps;
+    if (kind === "urlset"
+        && obj.sitemaps !== undefined)
+      throw bad("sitemaps only for sitemapindex");
+    if (kind === "sitemapindex"
+        && obj.urls !== undefined)
+      throw bad("urls only for urlset");
+    if (obj.entries !== undefined
+        && alias !== undefined
+        && JSON.stringify(obj.entries)
+          !== JSON.stringify(alias))
+      throw bad("entries disagree with "
+        + (kind === "urlset" ? "urls" : "sitemaps"));
+    const rawEntries = obj.entries ?? alias ?? [];
+    if (!Array.isArray(rawEntries))
+      throw bad("entries must be an array");
+    if (rawEntries.length > maxUrls)
+      throw bad(rawEntries.length
+        + " entries over maxUrls " + maxUrls
+        + "; raise the cap");
+    const scalar = (v, what) => {
+      if (typeof v === "string") {
+        if (fsIcsCtrl.test(v))
+          throw bad(what + " contains a control"
+            + " character");
+        return v;
+      }
+      if (typeof v === "number"
+          && Number.isFinite(v)
+          || typeof v === "boolean")
+        return String(v);
+      throw bad(what + " must be a scalar string,"
+        + " number or boolean");
+    };
+    const escAttr = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    const escText = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\r/g, "&#13;");
+    const attrStr = (attrs, what) => {
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad(what + " attributes must be a"
+          + " flat object");
+      return Object.entries(attrs).map(([k, v]) => {
+        if (!fsXmlNameRe.test(k))
+          throw bad(what + " bad attribute name "
+            + JSON.stringify(k));
+        return " " + k + "=\""
+          + escAttr(scalar(v, what + " " + k))
+          + "\"";
+      }).join("");
+    };
+    const normElement = (name, spec, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (!fsXmlNameRe.test(name))
+        throw bad("bad element name "
+          + JSON.stringify(name));
+      if (spec === null || spec === undefined)
+        throw bad("element <" + name + "> needs a"
+          + " value");
+      if (typeof spec !== "object")
+        return { name, attributes: {},
+          text: scalar(spec, "element " + name),
+          children: [] };
+      if (Array.isArray(spec))
+        throw bad("element <" + name + "> spec must"
+          + " not be an array here");
+      if (spec.name !== undefined
+          && spec.name !== name)
+        throw bad("element name " + spec.name
+          + " disagrees with " + name);
+      const attrs = {};
+      const rawAttrs = spec.attributes ?? {};
+      if (!rawAttrs || typeof rawAttrs !== "object"
+          || Array.isArray(rawAttrs))
+        throw bad("element <" + name + "> attributes"
+          + " must be a flat object");
+      for (const [k, v] of Object.entries(rawAttrs))
+        attrs[k] = scalar(v, "element " + name
+          + " attribute " + k);
+      const elText = spec.text === undefined
+          || spec.text === null
+        ? "" : scalar(spec.text,
+            "element " + name + " text");
+      const children = [];
+      const rawKids = spec.children ?? [];
+      if (Array.isArray(rawKids)) {
+        for (const c of rawKids) {
+          if (!c || typeof c !== "object"
+              || typeof c.name !== "string")
+            throw bad("children of <" + name
+              + "> must be {name,...} specs");
+          children.push(
+            normElement(c.name, c, depth + 1));
+        }
+      } else if (rawKids && typeof rawKids
+          === "object") {
+        for (const [k, v] of Object.entries(rawKids)) {
+          const list = Array.isArray(v) ? v : [v];
+          for (const c of list)
+            children.push(
+              normElement(k, c, depth + 1));
+        }
+      } else throw bad("children of <" + name
+        + "> must be an array or a flat object");
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const pad = (depth) =>
+      " ".repeat(indentOpt * depth);
+    const elementLines = (e, depth) => {
+      const open = pad(depth) + "<" + e.name
+        + attrStr(e.attributes, "element " + e.name);
+      if (e.children.length === 0) {
+        if (e.text === "") return [open + "/>"];
+        return [open + ">" + escText(e.text)
+          + "</" + e.name + ">"];
+      }
+      const lines = [open + ">"];
+      if (e.text !== "")
+        lines.push(pad(depth + 1)
+          + escText(e.text));
+      for (const c of e.children)
+        lines.push(...elementLines(c, depth + 1));
+      lines.push(pad(depth) + "</" + e.name + ">");
+      return lines;
+    };
+    const entryKeys = ["loc", "lastmod",
+      "changefreq", "priority", "attributes",
+      "extensions"];
+    const normEntry = (raw) => {
+      const src = typeof raw === "string"
+        ? { loc: raw } : raw;
+      if (!src || typeof src !== "object"
+          || Array.isArray(src))
+        throw bad("entry must be a loc string or"
+          + " an object");
+      for (const k of Object.keys(src))
+        if (!entryKeys.includes(k))
+          throw bad("unknown entry key " + k);
+      let lastmod = src.lastmod ?? null;
+      if (lastmod instanceof Date) {
+        if (Number.isNaN(lastmod.getTime()))
+          throw bad("entry lastmod Date is invalid");
+        lastmod = lastmod.toISOString();
+      } else if (lastmod !== null
+          && typeof lastmod !== "string")
+        throw bad("entry lastmod must be a string"
+          + " or Date");
+      let priority = src.priority ?? null;
+      if (typeof priority === "string") {
+        if (priority.trim() === "")
+          throw bad("entry priority must be a"
+            + " number 0.0..1.0");
+        priority = Number(priority);
+      }
+      const e = { loc: src.loc ?? null, lastmod,
+        changefreq: src.changefreq ?? null,
+        priority,
+        attributes: src.attributes ?? {},
+        extensions: [] };
+      if (e.changefreq !== null
+          && typeof e.changefreq !== "string")
+        throw bad("entry changefreq must be a"
+          + " string");
+      fsSitemapCheck(face, kind, e, bad);
+      const rawExt = src.extensions ?? [];
+      if (!Array.isArray(rawExt))
+        throw bad("entry extensions must be an"
+          + " array");
+      for (const x of rawExt) {
+        if (!x || typeof x !== "object"
+            || typeof x.name !== "string")
+          throw bad("extensions must be {name,...}"
+            + " specs");
+        if (["loc", "lastmod", "changefreq",
+            "priority"].includes(x.name))
+          throw bad("extension name " + x.name
+            + " is a known field");
+        e.extensions.push(
+          normElement(x.name, x, 1));
+      }
+      return e;
+    };
+    const entries = rawEntries.map(normEntry);
+    const rootAttrs = obj.attributes
+      ?? { xmlns:
+          "http://www.sitemaps.org/schemas/"
+          + "sitemap/0.9" };
+    const lines = [];
+    if (options.declaration !== false)
+      lines.push("<?xml version=\"1.0\""
+        + " encoding=\"UTF-8\"?>");
+    const rootOpen = "<" + kind
+      + attrStr(rootAttrs, kind);
+    if (entries.length === 0)
+      lines.push(rootOpen + "/>");
+    else {
+      lines.push(rootOpen + ">");
+      for (const e of entries) {
+        lines.push(pad(1) + "<" + entryName
+          + attrStr(e.attributes, "entry") + ">");
+        lines.push(pad(2) + "<loc>"
+          + escText(e.loc) + "</loc>");
+        if (e.lastmod !== null)
+          lines.push(pad(2) + "<lastmod>"
+            + escText(e.lastmod) + "</lastmod>");
+        if (e.changefreq !== null)
+          lines.push(pad(2) + "<changefreq>"
+            + escText(e.changefreq)
+            + "</changefreq>");
+        if (e.priority !== null)
+          lines.push(pad(2) + "<priority>"
+            + String(e.priority) + "</priority>");
+        for (const x of e.extensions)
+          lines.push(...elementLines(x, 2));
+        lines.push(pad(1) + "</" + entryName + ">");
+      }
+      lines.push("</" + kind + ">");
+    }
+    const text = lines.join("\n") + "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, kind,
+      entryCount: entries.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -28064,6 +28534,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteAtom(path, data, options) { if (!ctx.fsWriteAtom) throw new Error("sa-wasm: fsWriteAtom needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteAtom(path, data, options); },
     fsReadJsonFeed(path, options) { if (!ctx.fsReadJsonFeed) throw new Error("sa-wasm: fsReadJsonFeed needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadJsonFeed(path, options); },
     fsWriteJsonFeed(path, data, options) { if (!ctx.fsWriteJsonFeed) throw new Error("sa-wasm: fsWriteJsonFeed needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteJsonFeed(path, data, options); },
+    fsReadSitemap(path, options) { if (!ctx.fsReadSitemap) throw new Error("sa-wasm: fsReadSitemap needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadSitemap(path, options); },
+    fsWriteSitemap(path, data, options) { if (!ctx.fsWriteSitemap) throw new Error("sa-wasm: fsWriteSitemap needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteSitemap(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
