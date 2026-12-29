@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 420000
+     && String.length e2e_glue < 430000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9778,6 +9778,46 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadOpml('s/doctype.opml'))+','+err(()=>api.fsReadOpml('s/root.opml'))+','+err(()=>api.fsReadOpml('s/nobody.opml'))+','+err(()=>api.fsReadOpml('s/order.opml'))+','+err(()=>api.fsReadOpml('s/notext.opml'))+','+err(()=>api.fsReadOpml('s/badchild.opml'))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{type:'rss'}]))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A',attributes:{text:'B'}}]))+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A',xmlUrl:'u',attributes:{xmlUrl:'v'}}]))+'/'+JSON.stringify(api.fsWriteOpml('s/flat.opml',[{text:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteOpml('s/ok.opml',[{text:'A'}],{indent:9}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxOutlines:1}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxDepth:1}))+','+err(()=>api.fsReadOpml('s/ok.opml',{maxBytes:2}))+','+err(()=>api.fsReadOpml('s/bin.dat'))+','+api.fsReadOpml('s/ok.opml').outlines[0].text+','+err(()=>api.fsReadOpml('s'))+','+err(()=>api.fsReadOpml('nope'))+','+err(()=>api.fsReadOpml('dangle'))+','+err(()=>api.fsReadOpml('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<opml version=\\\"2.0\\\">\\n<head/>\\n<body>\\n<outline text=\\\"A\\\"/>\\n</body>\\n</opml>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 100: fsReadRss/fsWriteRss RSS feed face. *)
+  check_glue "rss100 read channel write"
+    lk55_src
+    (shim_js
+     ^ "const RSS='<?xml version=\"1.0\"?>\\n<rss version=\"2.0\"><channel><title>News &amp; More</title><category>Tech</category><category>World</category><image><url>http://x.test/i.png</url></image><item><title>Post</title><guid isPermaLink=\"false\">id-1</guid></item><item><title>Two</title></item></channel></rss>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rss100a',webFsFiles:{'s/a.rss':RSS}});"
+     ^ "const r=api.fsReadRss('s/a.rss');"
+     ^ "const w=api.fsWriteRss('s/out.rss',r);"
+     ^ "const back=api.fsReadRss('s/out.rss');"
+     ^ "const w2=api.fsWriteRss('s/flat.rss',{channel:{title:'T'},items:[{title:'A',guid:{attributes:{isPermaLink:false},text:'g1'},category:['X','Y']}]},{indent:0,declaration:false});"
+     ^ "console.log([r.version,r.channel.values.title,r.channel.values.category.join('+'),r.channel.elements.find(e=>e.name==='image').children[0].text,r.itemCount,r.items[0].elements[1].attributes.isPermaLink,JSON.stringify(w.text),back.items[1].values.title,JSON.stringify(w2.text)].join('|'))")
+    "2.0|News & More|Tech+World|http://x.test/i.png|2|false|\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<rss version=\\\"2.0\\\">\\n  <channel>\\n    <title>News &amp; More</title>\\n    <category>Tech</category>\\n    <category>World</category>\\n    <image>\\n      <url>http://x.test/i.png</url>\\n    </image>\\n    <item>\\n      <title>Post</title>\\n      <guid isPermaLink=\\\"false\\\">id-1</guid>\\n    </item>\\n    <item>\\n      <title>Two</title>\\n    </item>\\n  </channel>\\n</rss>\\n\"|Two|\"<rss version=\\\"2.0\\\">\\n<channel>\\n<title>T</title>\\n<item>\\n<title>A</title>\\n<guid isPermaLink=\\\"false\\\">g1</guid>\\n<category>X</category>\\n<category>Y</category>\\n</item>\\n</channel>\\n</rss>\\n\"";
+  check_glue "rss100 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const RSS='<rss version=\"2.0\"><channel><title>A</title><item><title>I</title></item></channel></rss>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rss100b',webFsFiles:{'s/feed.rss':RSS}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('feed.rss','s/link.rss');"
+     ^ "api.fsLink('s/feed.rss','s/hard.rss');"
+     ^ "api.fsChmod('s/feed.rss',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteRss('s/link.rss',[{title:'B'}]);"
+     ^ "const w2=api.fsWriteRss('new/deep/cfg.rss',[{title:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadRss('s/feed.rss').items[0].values.title+','+api.fsReadRss('s/hard.rss').items[0].values.title+','+api.fsStat('s/feed.rss').mode.toString(8)+','+w2.created+','+api.fsReadRss('new/deep/cfg.rss').items[0].values.title+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/feed.rss|modify:s/hard.rss|create:new|create:new/deep|create:new/deep/cfg.rss";
+  check_glue "rss100 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const RSS='<rss version=\"2.0\"><channel><title>A</title><image><url>u</url></image><item><title>I</title></item><item><title>J</title></item></channel></rss>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rss100c',webFsFiles:{'s/ok.rss':RSS,'s/root.rss':'<feed><channel/></feed>','s/nochan.rss':'<rss version=\"2.0\"></rss>','s/twochan.rss':'<rss><channel/><channel/></rss>','s/chantext.rss':'<rss><channel>hi</channel></rss>','s/itemtext.rss':'<rss><channel><item>hi</item></channel></rss>','s/doctype.rss':'<!DOCTYPE rss><rss><channel/></rss>'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadRss('s/doctype.rss'))+','+err(()=>api.fsReadRss('s/root.rss'))+','+err(()=>api.fsReadRss('s/nochan.rss'))+','+err(()=>api.fsReadRss('s/twochan.rss'))+','+err(()=>api.fsReadRss('s/chantext.rss'))+','+err(()=>api.fsReadRss('s/itemtext.rss'))+','+err(()=>api.fsWriteRss('s/ok.rss',{attributes:{version:'1.0'},items:[]}))+','+err(()=>api.fsWriteRss('s/ok.rss',{channel:{elements:[{name:'title',text:'A'}],values:{title:'B'}},items:[]}))+'/'+JSON.stringify(api.fsWriteRss('s/flat.rss',[{title:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteRss('s/ok.rss',[{title:'A'}],{indent:9}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxItems:1}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxDepth:1}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxBytes:2}))+','+err(()=>api.fsReadRss('s/bin.dat'))+','+api.fsReadRss('s/ok.rss').channel.values.title+','+err(()=>api.fsReadRss('s'))+','+err(()=>api.fsReadRss('nope'))+','+err(()=>api.fsReadRss('dangle'))+','+err(()=>api.fsReadRss('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<rss version=\\\"2.0\\\">\\n<channel>\\n<item>\\n<title>A</title>\\n</item>\\n</channel>\\n</rss>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9837,7 +9877,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 410000)
+     && String.length g_fs < 420000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

@@ -2304,6 +2304,56 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   symlink 跟随，目录 EISDIR:6、缺失/悬空
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
   glue 上限 e2e<420000（414633）、fs-only<410000。
+- **JS RSS feed 面（cluster 100，本地分支待集成）**：
+  `api.fsReadRss(path,{maxBytes?,maxItems?,
+  maxDepth?})`
+  回 `{path,size,version,attributes,channel,
+  items,itemCount}`。复用 fsReadXml 解析器：BOM
+  剥、XML 声明/注释/PI 跳过、预定义+数字实体、
+  CDATA；DOCTYPE EINVAL（无 DTD/实体展开），
+  解析错 EINVAL:1 带 `e.line` 无部分，NUL
+  EINVAL:1；命名空间前缀为字面名不解析（已披露）。
+  根须 `<rss>`（大小写敏感，已披露）；version
+  属性报告（缺失 null，已披露），其余根属性入
+  attributes；恰一个 `<channel>` 子元素、无其他，
+  rss 内杂文本 EINVAL。channel/item 皆
+  `{attributes,elements,values}`；element
+  `{name,attributes,text,children}`，text trim、
+  混合块空格拼接（解析器形，已披露），无则
+  `""`；values 映射无子元素叶名到 text（重复成
+  数组），嵌套元素（image/textInput 等）仅在
+  elements（已披露）。channel 的 `<item>` 入
+  items 保序，与 channel 元素交错次序不保留
+  （已披露）；channel/item 内非空直文本 EINVAL；
+  空 channel/item 容许、title/link 不强制
+  （已披露）。
+  `api.fsWriteRss(path,data,{indent?,
+  declaration?,maxBytes?,maxItems?,maxDepth?,
+  createParents?,mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,itemCount,
+  text}`：data 为 item 数组、
+  `{version?,attributes?,channel?,items?}` 或读回
+  结果。version 缺省 `"2.0"`，attributes 内
+  version EINVAL。channel/item 为
+  `{attributes?,elements?,values?}` 加扁平键
+  name->元素 spec，或纯扁平对象；元素 spec 为
+  标量 text、spec 数组（重复）或
+  `{name?,attributes?,text?,children?}`，children
+  为带 name 的 spec 数组或扁平对象。elements 与
+  values 两给时 values 须等于 elements 派生叶值
+  （读回往返），否则 EINVAL（已披露）；扁平键
+  追加于 elements 后。indent 0..8 缺省 2，
+  declaration 缺省 true（`{declaration:false}`
+  省）；空 channel 写 `<channel/>`；text+children
+  先写 text 行（已披露）。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、maxItems
+  10000、maxDepth 100（channel/item 下元素
+  嵌套），超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<430000（429045）、fs-only<420000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
