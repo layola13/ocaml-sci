@@ -6707,7 +6707,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
-        "fsReplace"; "fsHash"; "fsDuplicates";
+        "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6794,6 +6794,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsReplace" line
                 || starts "    fsHash" line
                 || starts "    fsDuplicates" line
+                || starts "    fsTree" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -10845,6 +10846,103 @@ function saDefaultHost(ctx) {
       filesScanned: tree.filesHashed,
       skippedLinks: tree.skippedLinks,
       skippedLarge: tree.skippedLarge };
+  };
+  // fsTree(path, {maxDepth, maxEntries, sizes,
+  // dirsOnly}): tree listing face (cluster 71).
+  // DFS pre-order, siblings name-sorted (pure name
+  // order, dirs not hoisted), implicit dirs
+  // synthesized, symlinks leaves never descended.
+  ctx.fsTree = (path = "", options = {}) => {
+    const terr = (msg) => fsDirErr("EINVAL", 1,
+      "fsTree " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw terr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    if (typeof path !== "string")
+      throw terr("path must be a string, got "
+        + typeof path);
+    const maxDepth = capN("maxDepth",
+      options.maxDepth, Infinity);
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    let norm = fsNormArg("fsTree", path, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsTree symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsTree no such path: " + norm);
+      if (!r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsTree not a directory: " + norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsTree not a directory: " + norm);
+    const all = ctx.fsReaddir(norm,
+      { recursive: true, maxEntries: Infinity });
+    if (!raw && norm && all.length === 0)
+      throw fsDirErr("ENOENT", 3,
+        "fsTree no such path: " + norm);
+    const kids = new Map();
+    let totalBytes = 0;
+    for (const e of all) {
+      if (!e.dir && !e.symlink)
+        totalBytes += e.size ?? 0;
+      const parent = e.path.includes("/")
+        ? e.path.slice(0, e.path.lastIndexOf("/"))
+        : "";
+      if (!kids.has(parent)) kids.set(parent, []);
+      kids.get(parent).push(e);
+    }
+    for (const list of kids.values())
+      list.sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const entries = [];
+    const walk = (parent, depth) => {
+      if (depth > maxDepth) return;
+      for (const e of kids.get(parent) ?? []) {
+        if (!(options.dirsOnly === true && !e.dir))
+          entries.push({ name: e.name, path: e.path,
+            depth, dir: !!e.dir,
+            symlink: !!e.symlink,
+            target: e.target ?? null,
+            size: e.size ?? 0,
+            implicit: !!e.implicit });
+        if (e.dir && !e.symlink)
+          walk(e.path, depth + 1);
+      }
+    };
+    if (maxDepth >= 1) walk(norm, 1);
+    if (entries.length > maxEntries)
+      throw terr(entries.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap or narrow the path");
+    const lines = [norm || "."];
+    for (const e of entries)
+      lines.push("  ".repeat(e.depth) + e.name
+        + (e.dir ? "/"
+          : e.symlink ? " -> " + (e.target ?? "")
+          : options.sizes === true
+            ? " (" + e.size + " B)" : ""));
+    return { root: norm, entries,
+      text: lines.join("\n"),
+      files: entries.filter((e) =>
+        !e.dir && !e.symlink).length,
+      dirs: entries.filter((e) => e.dir).length,
+      symlinks: entries.filter((e) =>
+        e.symlink).length,
+      totalBytes };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -16565,6 +16663,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsReplace(pattern, replacement, options) { if (!ctx.fsReplace) throw new Error("sa-wasm: fsReplace needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReplace(pattern, replacement, options); },
     fsHash(target, options) { if (!ctx.fsHash) throw new Error("sa-wasm: fsHash needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsHash(target, options); },
     fsDuplicates(path, options) { if (!ctx.fsDuplicates) throw new Error("sa-wasm: fsDuplicates needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDuplicates(path, options); },
+    fsTree(path, options) { if (!ctx.fsTree) throw new Error("sa-wasm: fsTree needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTree(path, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

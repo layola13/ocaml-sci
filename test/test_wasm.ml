@@ -6968,6 +6968,7 @@ L_ENTRY:
      ^ "'dst/x.txt')}catch(e){eis=e.code}"
      ^ "let eno='';try{api.fsCopyFile('proj/a.txt',"
      ^ "'ghost/x.txt')}catch(e){eno=e.code}"
+     ^ "api.fsMkdir('proj');"
      ^ "api.fsSymlink('a.txt','proj/link');"
      ^ "api.fsCopyFile('proj/link','dst/via.txt');"
      ^ "const via=new TextDecoder().decode("
@@ -7974,6 +7975,59 @@ L_ENTRY:
      ^ "+err(()=>api.fsDuplicates('',{minSize:-1}))"
      ^ "+','+err(()=>api.fsDuplicates(5)))")
     "1,2,2,0,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
+  (* Cluster 71: fsTree listing face. *)
+  check_glue "tree71 shape text counts"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'tree71a',"
+     ^ "webFsFiles:{'proj/a.txt':'abc','proj/sub/b.txt':'12345',"
+     ^ "'top.txt':'x'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "const t=api.fsTree('proj',{sizes:true});"
+     ^ "console.log(t.files+','+t.dirs+','+t.symlinks+','"
+     ^ "+t.totalBytes+','+t.entries.map(e=>e.depth+':'"
+     ^ "+e.path+':'+e.size).join('|')+';'"
+     ^ "+t.text.split('\\n').join('~'))")
+    ("2,1,1,8,1:proj/a.txt:3|1:proj/link:5|1:proj/sub:0|2:proj/sub/b.txt:5;proj~  a.txt (3 B)~  link -> a.txt~  sub/~    b.txt (5 B)");
+  check_glue "tree71 depth dirsOnly implicit"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'tree71b',"
+     ^ "webFsFiles:{'a/b/c.txt':'zz','a/d.txt':'q',"
+     ^ "'e.txt':'w'}});"
+     ^ "const t0=api.fsTree('',{maxDepth:0});"
+     ^ "const t1=api.fsTree('',{maxDepth:1});"
+     ^ "const td=api.fsTree('',{dirsOnly:true});"
+     ^ "console.log(t0.entries.length+','+t0.text+','"
+     ^ "+t1.entries.map(e=>e.path+(e.implicit?'!':'')).join('|')"
+     ^ "+','+td.entries.map(e=>e.path).join('|')+','"
+     ^ "+td.files+','+td.totalBytes)")
+    "0,.,a!|e.txt,a|a/b,0,4";
+  check_glue "tree71 caps errors readonly"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'tree71c',"
+     ^ "webFsFiles:{'a.txt':'abc','b.txt':'de'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const t=api.fsTree();"
+     ^ "console.log(t.entries.length+','+ev.length+','"
+     ^ "+err(()=>api.fsTree('',{maxEntries:2}))+','"
+     ^ "+err(()=>api.fsTree('a.txt'))+','"
+     ^ "+err(()=>api.fsTree('nope'))+','"
+     ^ "+err(()=>api.fsTree('dangle'))+','"
+     ^ "+err(()=>api.fsTree('loop'))+','"
+     ^ "+err(()=>api.fsTree('',{maxDepth:-1}))+','"
+     ^ "+err(()=>api.fsTree(5)))")
+    "4,0,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8033,7 +8087,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 130000)
+     && String.length g_fs < 135000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

@@ -1245,6 +1245,23 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   symlink 缺省跳过计 skippedLinks。只读，
   授权/OPFS 走 overlay。glue 上限
   e2e<145000（140087）、fs-only<130000。
+- **JS 树形清单面（cluster 71，本地分支待集成）**：
+  `api.fsTree(path?,{maxDepth?,maxEntries?,sizes?,
+  dirsOnly?})`（DFS 先序、兄弟纯 name 排序目录不
+  提前、隐式目录合成标 implicit、symlink 作叶不
+  下钻。回 `{root,entries:[{name,path,depth,dir,
+  symlink,target,size,implicit}],text,files,dirs,
+  symlinks,totalBytes}`；text 首行 root（全根
+  `.`），每条目两空格×depth 缩进，目录尾 `/`、
+  symlink ` -> target`、`sizes:true` 文件尾
+  ` (N B)`。maxDepth 缺省不限（0 只 root）、
+  maxEntries 缺省 10000 超限响亮拒 EINVAL:1 无
+  部分；dirsOnly 过滤文件/symlink 出 entries/
+  text/计数，totalBytes 仍计全部文件。path 文件
+  ENOTDIR:6、缺失 ENOENT:3、显式 symlink 跟随
+  （悬空 ENOENT:3、成环 ELOOP:40）。只读，
+  授权/OPFS 走 overlay。glue 上限
+  e2e<145000（143385）、fs-only<135000（133208）。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
