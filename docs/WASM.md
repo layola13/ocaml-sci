@@ -2680,6 +2680,56 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   text、patternCount、negatedCount 与
   dirOnlyCount。
   glue 上限 e2e<515000（507856）、fs-only<510000。
+- **JS editorconfig 面（cluster 108）**：
+  `api.fsReadEditorconfig(path,{maxBytes?,
+  maxSections?,maxProperties?})` 回
+  `{path,size,root,preamble,preambleValues,
+  sections,sectionCount,propertyCount,
+  commentCount,blankCount}`，section 为
+  `{name,properties,values,keys,propertyCount,
+  line}`，property 为 `{key,value,line}`。
+  仅解析/写回、无 glob 匹配/生效合并引擎
+  （已披露）；key 小写化、value 保留字符串
+  （已知键 root/indent_style/indent_size/
+  tab_width/end_of_line/charset/
+  trim_trailing_whitespace/
+  insert_final_newline/max_line_length 校验
+  取值，`unset` 全键允许，未知键保留
+  已披露）；BOM 剥，NUL EINVAL:1，
+  CRLF/LF/CR 行；`;`/`#` 整行注释计数不保留、
+  行内注释不剥留在 value（已披露）；空行
+  计数；section 头 `[glob]` 反斜杠转义
+  `]`/`\`、头后仅注释可跟、未闭合/空名/
+  头后 junk EINVAL:1 带 `e.line` 无部分；
+  `key = value`/`key : value` 首分隔符分，
+  无分隔符/坏 key/空 value EINVAL:1；
+  重复 section 保序保留、重复 key values
+  后者胜（properties 全留，已披露）；root
+  取 preamble 末个 root 值、无则 null。
+  空文件零 section、root null（已披露）。
+  caps maxBytes 1048576、maxSections 1000、
+  maxProperties 10000，超 EINVAL:1 无部分；
+  EISDIR:6、ENOENT:3、ELOOP:40。
+  `api.fsWriteEditorconfig(path,data,
+  {lineEnding?,newline?,maxBytes?,
+  maxSections?,maxProperties?,createParents?})`：
+  data 为 section 数组/`{root?,preamble?,
+  sections?}`/读回结果；preamble 与 section
+  properties 收对象或 `{key,value}` 数组，
+  value 收字符串/数字/布尔，root 与
+  preamble root 两给须一致否则 EINVAL，
+  properties 与 values 两给须一致否则
+  EINVAL（已披露），未知键 EINVAL；写序
+  preamble、空行、section，section 名
+  转义 `\`/`]`。空 data 写空文件。
+  lineEnding 缺省 LF 或 CRLF，newline
+  缺省尾换行；先序列化后写目标不变。
+  写走 fsWriteCommon（createParents、
+  符号链接写穿、硬链接共享 inode、
+  mode/owner、watch），回写结果加 text、
+  sectionCount 与 propertyCount。
+  glue 上限 e2e<530000（519878）、
+  fs-only<525000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 515000
+     && String.length e2e_glue < 530000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10193,6 +10193,42 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadDockerignore('bang.txt'))+','+err(()=>api.fsReadDockerignore('dotdot.txt'))+','+err(()=>api.fsReadDockerignore('seg.txt'))+','+err(()=>api.fsReadDockerignore('trailbs.txt'))+','+err(()=>api.fsWriteDockerignore('ok.txt',['# comment']))+','+err(()=>api.fsWriteDockerignore('ok.txt',['']))+','+err(()=>api.fsWriteDockerignore('ok.txt',[{pattern:'x/'}]))+','+err(()=>api.fsWriteDockerignore('ok.txt',[{pattern:'x',anchored:true}]))+','+err(()=>api.fsWriteDockerignore('ok.txt',[{pattern:'x',bogus:1}]))+','+err(()=>api.fsWriteDockerignore('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadDockerignore('ok.txt',{maxPatterns:1}))+','+err(()=>api.fsReadDockerignore('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadDockerignore('bin.dat'))+','+api.fsReadDockerignore('ok.txt').patternCount+','+err(()=>api.fsReadDockerignore('nope'))+','+err(()=>api.fsReadDockerignore('dangle'))+','+err(()=>api.fsReadDockerignore('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,ENOENT,ENOENT,ELOOP";
+  (* Cluster 108: fsReadEditorconfig/fsWriteEditorconfig face. *)
+  check_glue "editorconfig108 read sections write"
+    lk55_src
+    (shim_js
+     ^ "const EC='# top\\nroot = true\\n\\n[*]\\nindent_style = space\\nindent_size = 2\\n\\n[*.{js,ts}]\\nindent_size = 4\\nmax_line_length = off\\ncustom_key = hello ; kept\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ec108a',webFsFiles:{'.editorconfig':EC}});"
+     ^ "const r=api.fsReadEditorconfig('.editorconfig');"
+     ^ "const w=api.fsWriteEditorconfig('out.txt',r);"
+     ^ "const back=api.fsReadEditorconfig('out.txt');"
+     ^ "const w2=api.fsWriteEditorconfig('arr.txt',{root:false,sections:[{name:'*.md',properties:{trim_trailing_whitespace:false,indent_size:'unset'}}]},{lineEnding:'CRLF'});"
+     ^ "console.log([r.root,r.sectionCount,r.propertyCount,r.commentCount,r.sections[1].name,r.sections[1].values.indent_size,r.sections[1].values.custom_key,w.created,back.root,back.sections[1].values.max_line_length,JSON.stringify(w2.text)].join('|'))")
+    "true|2|6|1|*.{js,ts}|4|hello ; kept|true|true|off|\"root = false\\r\\n\\r\\n[*.md]\\r\\ntrim_trailing_whitespace = false\\r\\nindent_size = unset\\r\\n\"";
+  check_glue "editorconfig108 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ec108b',webFsFiles:{'s/.editorconfig':'root = true\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('.editorconfig','s/link.txt');"
+     ^ "api.fsLink('s/.editorconfig','s/hard.txt');"
+     ^ "api.fsChmod('s/.editorconfig',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteEditorconfig('s/link.txt',{root:true,sections:[{name:'*',properties:{indent_size:2}}]});"
+     ^ "const w2=api.fsWriteEditorconfig('new/deep/.editorconfig',[{name:'*.py',properties:{indent_size:4}}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadEditorconfig('s/.editorconfig').sections[0].values.indent_size+','+api.fsReadEditorconfig('s/hard.txt').sections[0].name+','+api.fsStat('s/.editorconfig').mode.toString(8)+','+w2.created+','+api.fsReadEditorconfig('new/deep/.editorconfig').sections[0].name+','+seen.join('|'))")
+    "false,2,*,640,true,*.py,modify:s/.editorconfig|modify:s/hard.txt|create:new|create:new/deep|create:new/deep/.editorconfig";
+  check_glue "editorconfig108 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ec108c',webFsFiles:{'ok.txt':'root = true\\n[*]\\nindent_size = 2\\n','unclosed.txt':'[*.js\\n','badval.txt':'[*]\\nindent_style = banana\\n','nosep.txt':'[*]\\nindent_size 2\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadEditorconfig('unclosed.txt'))+','+err(()=>api.fsReadEditorconfig('badval.txt'))+','+err(()=>api.fsReadEditorconfig('nosep.txt'))+','+err(()=>api.fsWriteEditorconfig('ok.txt',{root:true,preamble:{root:'false'}}))+','+err(()=>api.fsWriteEditorconfig('ok.txt',[{name:'*',properties:{indent_style:'x'}}]))+','+err(()=>api.fsWriteEditorconfig('ok.txt',[{name:'',properties:{}}]))+','+err(()=>api.fsWriteEditorconfig('ok.txt',[{name:'*',bogus:1}]))+','+err(()=>api.fsWriteEditorconfig('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadEditorconfig('ok.txt',{maxSections:0}))+','+err(()=>api.fsReadEditorconfig('ok.txt',{maxProperties:1}))+','+err(()=>api.fsReadEditorconfig('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadEditorconfig('bin.dat'))+','+api.fsReadEditorconfig('ok.txt').sectionCount+','+err(()=>api.fsReadEditorconfig('nope'))+','+err(()=>api.fsReadEditorconfig('dangle'))+','+err(()=>api.fsReadEditorconfig('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10252,7 +10288,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 510000)
+     && String.length g_fs < 525000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

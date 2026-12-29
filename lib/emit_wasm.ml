@@ -7848,6 +7848,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadRobots"; "fsWriteRobots";
         "fsReadGitignore"; "fsWriteGitignore";
         "fsReadDockerignore"; "fsWriteDockerignore";
+        "fsReadEditorconfig"; "fsWriteEditorconfig";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -8005,6 +8006,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteGitignore" line
                 || starts "    fsReadDockerignore" line
                 || starts "    fsWriteDockerignore" line
+                || starts "    fsReadEditorconfig" line
+                || starts "    fsWriteEditorconfig" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -22256,6 +22259,338 @@ function saDefaultHost(ctx) {
       dirOnlyCount: patterns.filter(
         (p) => p.dirOnly).length };
   };
+  // fsReadEditorconfig/fsWriteEditorconfig (cluster 108):
+  // .editorconfig face pairing fsReadIni. Keys lowercased,
+  // values kept as strings (known keys validated, unset
+  // allowed), full-line ; and # comments only (inline
+  // comment text stays in the value, disclosed), duplicate
+  // sections kept in order, duplicate keys last wins in
+  // values (disclosed). Serialize fully before any write.
+  const fsEditorconfigCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxSections", 1000),
+      cap("maxProperties", 10000)];
+  };
+  const fsEditorconfigBS = String.fromCharCode(92);
+  const fsEditorconfigKnown = {
+    root: ["true", "false"],
+    indent_style: ["space", "tab"],
+    end_of_line: ["lf", "cr", "crlf"],
+    charset: ["latin1", "utf-8", "utf-8-bom",
+      "utf-16be", "utf-16le"],
+    trim_trailing_whitespace: ["true", "false"],
+    insert_final_newline: ["true", "false"],
+    ij_continuation_indent_size: null,
+    indent_size: null, tab_width: null,
+    max_line_length: null };
+  const fsEditorconfigCheckPair = (bad, key, value) => {
+    if (!/^[a-z0-9_.-]+$/.test(key))
+      throw bad("bad key: " + key);
+    if (typeof value !== "string" || value === ""
+        || value !== value.trim())
+      throw bad("value for " + key
+        + " must be a non-empty trimmed string");
+    for (let i = 0; i < value.length; i++) {
+      const c = value.charCodeAt(i);
+      if (c < 32 || c === 127)
+        throw bad("value for " + key
+          + " contains control chars");
+    }
+    const low = value.toLowerCase();
+    if (low === "unset") return;
+    if (!(key in fsEditorconfigKnown)) return;
+    const allowed = fsEditorconfigKnown[key];
+    if (allowed) {
+      if (!allowed.includes(low))
+        throw bad("value for " + key + " must be one of "
+          + allowed.join("/") + "/unset, got " + value);
+      return;
+    }
+    if (key === "max_line_length" && low === "off")
+      return;
+    if (key === "indent_size" && low === "tab")
+      return;
+    if (!/^[0-9]+$/.test(value)
+        || Number(value) < 1)
+      throw bad("value for " + key
+        + " must be a positive integer, got " + value);
+  };
+  const fsEditorconfigSectionName = (bad, raw) => {
+    let name = "";
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === fsEditorconfigBS && i + 1 < raw.length) {
+        name += raw[i + 1];
+        i++;
+        continue;
+      }
+      if (ch === "]")
+        throw bad("unescaped ] in section name");
+      name += ch;
+    }
+    if (name.trim() === "")
+      throw bad("section name must not be empty");
+    for (let i = 0; i < name.length; i++) {
+      const c = name.charCodeAt(i);
+      if (c < 32 || c === 127)
+        throw bad("section name contains control chars");
+    }
+    return name;
+  };
+  ctx.fsReadEditorconfig = (path, options = {}) => {
+    const face = "fsReadEditorconfig";
+    const [maxBytes, maxSections, maxProperties] =
+      fsEditorconfigCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    const preamble = [];
+    const sections = [];
+    let commentCount = 0;
+    let blankCount = 0;
+    let propertyCount = 0;
+    let current = null;
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i].trim();
+      if (raw === "") {
+        if (i < lines.length - 1) blankCount++;
+        continue;
+      }
+      if (raw.startsWith(";") || raw.startsWith("#")) {
+        commentCount++;
+        continue;
+      }
+      if (raw.startsWith("[")) {
+        let end = -1;
+        for (let j = 1; j < raw.length; j++) {
+          if (raw[j] === fsEditorconfigBS) { j++; continue; }
+          if (raw[j] === "]") { end = j; break; }
+        }
+        if (end < 0)
+          throw bad("unclosed section header", i + 1);
+        const tail = raw.slice(end + 1).trim();
+        if (tail !== "" && !tail.startsWith(";")
+            && !tail.startsWith("#"))
+          throw bad("junk after section header: "
+            + tail, i + 1);
+        const name = fsEditorconfigSectionName(
+          (m) => bad(m, i + 1), raw.slice(1, end));
+        current = { name, properties: [],
+          values: {}, keys: [], propertyCount: 0,
+          line: i + 1 };
+        sections.push(current);
+        if (sections.length > maxSections)
+          throw bad("over maxSections " + maxSections,
+            i + 1);
+        continue;
+      }
+      const eq = raw.indexOf("=");
+      const co = raw.indexOf(":");
+      const at = eq < 0 ? co
+        : (co < 0 ? eq : Math.min(eq, co));
+      if (at < 0)
+        throw bad("expected key = value: " + raw, i + 1);
+      const key = raw.slice(0, at).trim().toLowerCase();
+      const value = raw.slice(at + 1).trim();
+      fsEditorconfigCheckPair(
+        (m) => bad(m, i + 1), key, value);
+      propertyCount++;
+      if (propertyCount > maxProperties)
+        throw bad("over maxProperties "
+          + maxProperties, i + 1);
+      const prop = { key, value, line: i + 1 };
+      if (current) {
+        current.properties.push(prop);
+        if (!(key in current.values))
+          current.keys.push(key);
+        current.values[key] = value;
+        current.propertyCount =
+          current.properties.length;
+      } else preamble.push(prop);
+    }
+    let root = null;
+    for (const p of preamble)
+      if (p.key === "root")
+        root = p.value.toLowerCase() === "true";
+    const preambleValues = {};
+    for (const p of preamble)
+      preambleValues[p.key] = p.value;
+    return { path: norm, size: got.bytes.length,
+      root, preamble, preambleValues, sections,
+      sectionCount: sections.length, propertyCount,
+      commentCount, blankCount };
+  };
+  ctx.fsWriteEditorconfig = (path, data,
+      options = {}) => {
+    const face = "fsWriteEditorconfig";
+    const [maxBytes, maxSections, maxProperties] =
+      fsEditorconfigCap(face, options);
+    const bad = (msg) =>
+      fsDirErr("EINVAL", 1, face + ": " + msg);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw bad("lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    let obj = data;
+    if (Array.isArray(data)) obj = { sections: data };
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be a section array or"
+        + " {root?, preamble?, sections?}");
+    for (const k of Object.keys(obj)) {
+      if (!["path", "size", "root", "preamble",
+          "preambleValues", "sections",
+          "sectionCount", "propertyCount",
+          "commentCount", "blankCount"].includes(k))
+        throw bad("unknown key " + k);
+    }
+    let count = 0;
+    const normProps = (raw, what, countIt = true) => {
+      let list = raw ?? [];
+      if (list && typeof list === "object"
+          && !Array.isArray(list))
+        list = Object.entries(list).map(
+          ([key, value]) => ({ key, value }));
+      if (!Array.isArray(list))
+        throw bad(what + " must be an array or object");
+      return list.map((x) => {
+        if (!x || typeof x !== "object"
+            || Array.isArray(x))
+          throw bad(what
+            + " entries must be {key, value}");
+        for (const k of Object.keys(x)) {
+          if (!["key", "value", "line"].includes(k))
+            throw bad("unknown property key " + k);
+        }
+        if (typeof x.key !== "string")
+          throw bad("property key must be a string");
+        const key = x.key.trim().toLowerCase();
+        let value = x.value;
+        if (typeof value === "number"
+            || typeof value === "boolean")
+          value = String(value);
+        fsEditorconfigCheckPair(bad, key, value);
+        if (countIt) count++;
+        if (count > maxProperties)
+          throw bad("over maxProperties "
+            + maxProperties);
+        return { key, value };
+      });
+    };
+    let preamble = normProps(obj.preamble, "preamble");
+    if (obj.root !== undefined && obj.root !== null) {
+      if (typeof obj.root !== "boolean")
+        throw bad("root must be a boolean");
+      const at = preamble.findIndex(
+        (p) => p.key === "root");
+      if (at >= 0
+          && (preamble[at].value.toLowerCase()
+            === "true") !== obj.root)
+        throw bad("root disagrees with preamble root");
+      if (at < 0)
+        preamble = [{ key: "root",
+          value: String(obj.root) }, ...preamble];
+    }
+    const rawSections = obj.sections ?? [];
+    if (!Array.isArray(rawSections))
+      throw bad("sections must be an array");
+    if (rawSections.length > maxSections)
+      throw bad("over maxSections " + maxSections);
+    const sections = rawSections.map((s) => {
+      if (!s || typeof s !== "object"
+          || Array.isArray(s))
+        throw bad("section must be {name, properties}");
+      for (const k of Object.keys(s)) {
+        if (!["name", "properties", "values",
+            "keys", "propertyCount", "line"]
+            .includes(k))
+          throw bad("unknown section key " + k);
+      }
+      if (typeof s.name !== "string")
+        throw bad("section name must be a string");
+      const name = fsEditorconfigSectionName(
+        bad, s.name);
+      let props = normProps(s.properties,
+        "section properties");
+      if (s.values !== undefined) {
+        const fromValues = normProps(s.values,
+          "section values", s.properties === undefined);
+        if (s.properties !== undefined) {
+          const fold = (ps) => {
+            const m = {};
+            for (const p of ps) m[p.key] = p.value;
+            return JSON.stringify(m);
+          };
+          if (fold(props) !== fold(fromValues))
+            throw bad("section properties and values"
+              + " disagree for [" + name + "]");
+        } else props = fromValues;
+      }
+      return { name, properties: props };
+    });
+    const escName = (name) => name
+      .split(fsEditorconfigBS)
+      .join(fsEditorconfigBS + fsEditorconfigBS)
+      .split("]").join(fsEditorconfigBS + "]");
+    const out = [];
+    for (const p of preamble)
+      out.push(p.key + " = " + p.value);
+    for (const s of sections) {
+      if (out.length) out.push("");
+      out.push("[" + escName(s.name) + "]");
+      for (const p of s.properties)
+        out.push(p.key + " = " + p.value);
+    }
+    let text = out.join("\n");
+    if (text !== "" && options.newline !== false)
+      text += "\n";
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      sectionCount: sections.length,
+      propertyCount: count };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -29357,6 +29692,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteGitignore(path, data, options) { if (!ctx.fsWriteGitignore) throw new Error("sa-wasm: fsWriteGitignore needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteGitignore(path, data, options); },
     fsReadDockerignore(path, options) { if (!ctx.fsReadDockerignore) throw new Error("sa-wasm: fsReadDockerignore needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadDockerignore(path, options); },
     fsWriteDockerignore(path, data, options) { if (!ctx.fsWriteDockerignore) throw new Error("sa-wasm: fsWriteDockerignore needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteDockerignore(path, data, options); },
+    fsReadEditorconfig(path, options) { if (!ctx.fsReadEditorconfig) throw new Error("sa-wasm: fsReadEditorconfig needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadEditorconfig(path, options); },
+    fsWriteEditorconfig(path, data, options) { if (!ctx.fsWriteEditorconfig) throw new Error("sa-wasm: fsWriteEditorconfig needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteEditorconfig(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
