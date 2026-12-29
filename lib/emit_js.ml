@@ -60020,8 +60020,10 @@ let thunk_pdrop_body orig =
   end
 
 
-(* Vtable load helper (js139 audit, opt-in checkpoint;
-   SA_JS_VTLOAD=1 enables): assembled-output pass after
+(* Vtable load helper (js139 audit, default on since
+   2026-12-29 per muse DM98039 three-negative rule
+   after harness 24/24 vtload; SA_JS_VTLOAD=0
+   disables, restoring the js138 default verbatim): assembled-output pass after
    thunk_pdrop.  Sites [ae(_V[N])] (1,525 on connect),
    where [ae] is exactly [function ae(a){let b;return
    $9(a)}] and [_V] is the packed vtable array, become
@@ -60059,8 +60061,8 @@ let thunk_pdrop_body orig =
    Please BEAR review the TDZ argument. *)
 let vtload =
   match Sys.getenv_opt "SA_JS_VTLOAD" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let vtload_body orig =
   if not vtload then orig
