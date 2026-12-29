@@ -9136,6 +9136,14 @@ let emit_c_full_blocks_pieces (m : module_)
      earlier batch flags so the segment116-124
      batches stay cut during shadow *)
   let extern_core_tls_client_shaped_cut = true in
+  (* segment146 (105510): extern core-link tenth
+     batch (sa_std_ssh arms, the largest uncovered
+     family: 140 entries/16 cases/26 names of the
+     218) cut flag; shadow first, cut after the
+     dual comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-129
+     batches stay cut during shadow *)
+  let extern_core_ssh_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13304,7 +13312,14 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      sa_std_tls_client corpus group (11) and the
      sa_std_tls_shaped corpus group (14), all
      single-helper value, no prelude, no status
-     arm, no conditional name.
+     arm, no conditional name.  segment146
+     (105510): tenth batch -- the sa_std_ssh
+     corpus group (26: buffer trio, og1
+     client/session/channel/sftp 14, oh1 server
+     9), all single-helper value, no prelude,
+     no status arm, no conditional name; the
+     largest uncovered family of the 218
+     (140 entries/16 cases).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14066,6 +14081,63 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_probe_free" ], false, extern_core_tls_client_shaped_cut)
       | "sa_std_tls_shaped_supported" when n >= 1 ->
           Some ([ "sa_cx_oc1_supported" ], false, extern_core_tls_client_shaped_cut)
+      (* segment146 (105510): sa_std_ssh corpus
+         group, all single-helper value, no
+         prelude, no status arm, no conditional
+         name (buffer trio probe fam 7, og1
+         client/session/channel/sftp, oh1 server) *)
+      | "sa_std_ssh_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_supported" when n >= 1 ->
+          Some ([ "sa_cx_og1_supported" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_client_connect" when n >= 4 ->
+          Some ([ "sa_cx_og1_connect" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_hostkey_fingerprint" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_auth_password" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_auth_keyfile" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_exec" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_sftp_read" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_sftp_write" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_sftp_stat" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_session_close" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_channel_write" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_channel_read" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_channel_send_exit" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_channel_close" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_listen" when n >= 6 ->
+          Some ([ "sa_cx_oh1_listen" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_accept" when n >= 2 ->
+          Some ([ "sa_cx_oh1_accept" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_channel_accept" when n >= 2 ->
+          Some ([ "sa_cx_oh1_accept" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_auth_next" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_auth_accept" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_auth_deny" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_bind_close" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_channel_exec" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_session_close" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
       | _ -> None
     in
     match arm with
