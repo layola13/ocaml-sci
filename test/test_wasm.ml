@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 365000
+     && String.length e2e_glue < 380000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9614,6 +9614,47 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadSrt('s/badtime.srt'))+','+err(()=>api.fsReadSrt('s/rev.srt'))+','+err(()=>api.fsReadSrt('s/notext.srt'))+','+err(()=>api.fsReadSrt('s/badcoord.srt'))+','+err(()=>api.fsReadSrt('s/noidx.srt'))+','+err(()=>api.fsReadSrt('s/idxonly.srt'))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,start:'00:00:01,000',endMs:2000,text:'x'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1000,text:'a\\n\\nb'}]))+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1000,text:'x',coordinates:{x1:-1,x2:2,y1:3,y2:4}}]))+','+JSON.stringify(api.fsWriteSrt('s/lf.srt',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteSrt('s/ok.srt',[{startMs:0,endMs:1,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadSrt('s/ok.srt',{maxCues:0}))+','+err(()=>api.fsReadSrt('s/ok.srt',{maxBytes:2}))+','+err(()=>api.fsReadSrt('s/bin.dat'))+','+api.fsReadSrt('s/ok.srt').cues[0].text+','+err(()=>api.fsReadSrt('s'))+','+err(()=>api.fsReadSrt('nope'))+','+err(()=>api.fsReadSrt('dangle'))+','+err(()=>api.fsReadSrt('loop')))")
     "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"1\\n00:00:00,000 --> 00:00:01,500\\nA\\n\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 96: fsReadVtt/fsWriteVtt
+     WebVTT subtitle face. *)
+  check_glue "vtt96 read header blocks write"
+    lk55_src
+    (shim_js
+     ^ "const VTT='WEBVTT - title\\n\\nNOTE comment\\nmore\\n\\nSTYLE\\n::cue { color: lime }\\n\\nREGION\\nid:fred\\n\\ncue-1\\n00:01.000 --> 00:02.500 align:start\\n<v Bob>Hello</v>\\nsecond\\n\\n01:02:03.250 --> 01:02:04.000\\nNo id\\n\\n90:00.000 --> 90:01.500\\nLong minutes\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vtt96a',webFsFiles:{'s/a.vtt':VTT,'s/empty.vtt':'WEBVTT\\n'}});"
+     ^ "const r=api.fsReadVtt('s/a.vtt');const c=r.cues;"
+     ^ "const w=api.fsWriteVtt('s/out.vtt',r);"
+     ^ "const back=api.fsReadVtt('s/out.vtt');"
+     ^ "const w2=api.fsWriteVtt('s/crlf.vtt',[{id:'x',startMs:0,end:'00:01.500',text:'One\\nTwo'}],{lineEnding:'\\r\\n'});"
+     ^ "console.log([r.header,r.notes.length,JSON.stringify(r.notes[0]),r.styles[0],r.regions[0],r.cueCount,r.blockCount,c[0].id,c[0].startMs,c[0].endMs,c[0].settings,JSON.stringify(c[0].text),c[1].id,c[1].start,c[2].start,api.fsReadVtt('s/empty.vtt').cueCount,api.fsReadVtt('s/empty.vtt').header,w.created+'/'+w.cueCount+'/'+w.blockCount,JSON.stringify(w.text),back.cues[0].id,back.cues[2].start,JSON.stringify(w2.text)].join('|'))")
+    "- title|1|\"NOTE comment\\nmore\"|::cue { color: lime }|id:fred|3|6|cue-1|1000|2500|align:start|\"<v Bob>Hello</v>\\nsecond\"||01:02:03.250|01:30:00.000|0||true/3/6|\"WEBVTT - title\\n\\nNOTE comment\\nmore\\n\\nSTYLE\\n::cue { color: lime }\\n\\nREGION\\nid:fred\\n\\ncue-1\\n00:01.000 --> 00:02.500 align:start\\n<v Bob>Hello</v>\\nsecond\\n\\n01:02:03.250 --> 01:02:04.000\\nNo id\\n\\n01:30:00.000 --> 01:30:01.500\\nLong minutes\\n\"|cue-1|01:30:00.000|\"WEBVTT\\r\\n\\r\\nx\\r\\n00:00.000 --> 00:01.500\\r\\nOne\\r\\nTwo\\r\\n\"";
+  check_glue "vtt96 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const VTT='WEBVTT\\n\\n00:01.000 --> 00:02.000\\nA\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vtt96b',webFsFiles:{'s/list.vtt':VTT}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.vtt','s/link.vtt');"
+     ^ "api.fsLink('s/list.vtt','s/hard.vtt');"
+     ^ "api.fsChmod('s/list.vtt',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteVtt('s/link.vtt',[{startMs:0,endMs:1000,text:'B'}]);"
+     ^ "const w2=api.fsWriteVtt('new/deep/cfg.vtt',[{startMs:0,endMs:1000,text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadVtt('s/list.vtt').cues[0].text+','+api.fsReadVtt('s/hard.vtt').cues[0].text+','+api.fsStat('s/list.vtt').mode.toString(8)+','+w2.created+','+api.fsReadVtt('new/deep/cfg.vtt').cues[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.vtt|modify:s/hard.vtt|create:new|create:new/deep|create:new/deep/cfg.vtt";
+  check_glue "vtt96 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const VTT='WEBVTT\\n\\n00:01.000 --> 00:02.000\\nA\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vtt96c',webFsFiles:{'s/ok.vtt':VTT,'s/nohead.vtt':'00:01.000 --> 00:02.000\\nX\\n','s/badtime.vtt':'WEBVTT\\n\\n00:61.000 --> 01:02.000\\nX\\n','s/rev.vtt':'WEBVTT\\n\\n00:02.000 --> 00:02.000\\nX\\n','s/notext.vtt':'WEBVTT\\n\\n00:01.000 --> 00:02.000\\n','s/idonly.vtt':'WEBVTT\\n\\nonly-id\\n','s/blank.vtt':''}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadVtt('s/nohead.vtt'))+','+err(()=>api.fsReadVtt('s/badtime.vtt'))+','+err(()=>api.fsReadVtt('s/rev.vtt'))+','+err(()=>api.fsReadVtt('s/notext.vtt'))+','+err(()=>api.fsReadVtt('s/idonly.vtt'))+','+err(()=>api.fsReadVtt('s/blank.vtt'))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{id:'a --> b',startMs:0,endMs:1000,text:'x'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:0,endMs:1000,text:'a\\n\\nb'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',{cues:[],notes:['hello']}))+','+JSON.stringify(api.fsWriteVtt('s/crlf.vtt',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:0,endMs:1,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxCues:0}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxBlocks:0}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxBytes:2}))+','+err(()=>api.fsReadVtt('s/bin.dat'))+','+api.fsReadVtt('s/ok.vtt').cues[0].text+','+err(()=>api.fsReadVtt('s'))+','+err(()=>api.fsReadVtt('nope'))+','+err(()=>api.fsReadVtt('dangle'))+','+err(()=>api.fsReadVtt('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"WEBVTT\\r\\n\\r\\n00:00.000 --> 00:01.500\\r\\nA\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9673,7 +9714,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 355000)
+     && String.length g_fs < 370000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

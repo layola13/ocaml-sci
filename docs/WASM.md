@@ -2107,6 +2107,50 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
   ELOOP:40。授权/OPFS 走 overlay。glue 上限
   e2e<365000（360938）、fs-only<355000（350761）。
+- **JS WebVTT 字幕面（cluster 96，本地分支待集成）**：
+  `api.fsReadVtt(path,{maxBytes?,maxCues?,maxBlocks?})`
+  回 `{path,size,header,notes,styles,regions,cues,
+  cueCount,blockCount}`，cue 为 `{id,startMs,endMs,
+  start,end,text,lines,settings}`。BOM 剥、CRLF/LF/CR
+  分行；首行须 `WEBVTT` 可带空格/Tab+header 文本
+  （header，无则 null），空文件/无签名 EINVAL
+  （WebVTT 须签名，已披露）。块以空行分隔：NOTE
+  注释块、STYLE、REGION 块内容行原文保留入
+  notes/styles/regions 字符串数组（NOTE 首行原文
+  含入，STYLE/REGION 只存内容），不解释（已披露）；
+  类别间交错次序写时不保留（已披露）。cue 块为
+  可选 id 行（无 `-->` 的行，缺省 null）、时间轴行、
+  >=1 文本行。时间戳 `[HH:]MM:SS.mmm`：分/秒
+  00-59 两位（无小时时分钟可 >59、2+ 位），毫秒
+  恰 3 位点分隔；start/end 回规范形（<1h 为
+  `MM:SS.mmm`，否则 `HH:MM:SS.mmm`），startMs/
+  endMs 整数毫秒，end 须 > start，cue 间重叠/次序
+  不强制（已披露）。settings 为 end 后原文 trim
+  保留或 null，不解释（已披露）；文本行原文保留、
+  标记不解释（已披露）。坏签名/时间轴、end<=start、
+  无文本 cue、仅 id 块、控制字符 EINVAL:1 带
+  `e.line` 无部分；NUL EINVAL:1。
+  `api.fsWriteVtt(path,data,{lineEnding?,maxBytes?,
+  maxCues?,maxBlocks?,createParents?,mode?,uid?,
+  gid?,lastModified?})`
+  回 `{path,size,written,created,cueCount,
+  blockCount,text}`：data 为 cue 数组、
+  `{cues,header?,notes?,styles?,regions?}` 或读回
+  结果；写序为 WEBVTT 头、notes、styles、regions、
+  cues（已披露）。cue 为 `{id?,startMs|start,
+  endMs|end,text|lines,settings?}`，两形时间同给
+  须一致，id 非空且不含 `-->`/控制字符，文本
+  >=1 非空行；notes 块须以 NOTE 起，styles/regions
+  为内容字符串（空串写裸关键字行）。lineEnding
+  缺省 LF 或 CRLF（其余 EINVAL），块间空行、文件
+  尾换行。先完整序列化后写、目标不变。maxBytes
+  缺省 1048576、maxCues 10000、maxBlocks 10000，
+  超限 EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink 跟随，
+  目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。glue 上限
+  e2e<380000（373130）、fs-only<370000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

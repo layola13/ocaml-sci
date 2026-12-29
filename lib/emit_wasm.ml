@@ -6731,6 +6731,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadVcard"; "fsWriteVcard";
         "fsReadM3u"; "fsWriteM3u";
         "fsReadSrt"; "fsWriteSrt";
+        "fsReadVtt"; "fsWriteVtt";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6866,6 +6867,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteM3u" line
                 || starts "    fsReadSrt" line
                 || starts "    fsWriteSrt" line
+                || starts "    fsReadVtt" line
+                || starts "    fsWriteVtt" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -17156,6 +17159,351 @@ function saDefaultHost(ctx) {
       options, false);
     return { ...r, cueCount: list.length, text };
   };
+  // fsReadVtt/fsWriteVtt (cluster 96): WebVTT subtitle
+  // face. Serialize fully before any write.
+  const fsVttCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxCues", 10000),
+      cap("maxBlocks", 10000)];
+  };
+  const fsVttParseTime = (s) => {
+    let m = /^(\d+):([0-5]\d):([0-5]\d)\.(\d{3})$/
+      .exec(s);
+    let ms = null;
+    if (m) ms = ((Number(m[1]) * 60
+      + Number(m[2])) * 60 + Number(m[3])) * 1000
+      + Number(m[4]);
+    else {
+      m = /^(\d{2,}):([0-5]\d)\.(\d{3})$/.exec(s);
+      if (m) ms = (Number(m[1]) * 60
+        + Number(m[2])) * 1000 + Number(m[3]);
+    }
+    return ms !== null && Number.isSafeInteger(ms)
+      ? ms : null;
+  };
+  const fsVttFmtTime = (ms) => {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const totalSec = Math.floor(ms / 1000);
+    const frac = String(ms - totalSec * 1000)
+      .padStart(3, "0");
+    const se = totalSec - Math.floor(totalSec / 60) * 60;
+    const totalMin = Math.floor(totalSec / 60);
+    if (totalMin < 60)
+      return p2(totalMin) + ":" + p2(se) + "." + frac;
+    const h = Math.floor(totalMin / 60);
+    const mi = totalMin - h * 60;
+    return p2(h) + ":" + p2(mi) + ":" + p2(se)
+      + "." + frac;
+  };
+  ctx.fsReadVtt = (path, options = {}) => {
+    const face = "fsReadVtt";
+    const [maxBytes, maxCues, maxBlocks] =
+      fsVttCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const raw = text.split(/\r\n|\r|\n/);
+    if (raw.length === 0
+        || !(raw[0] === "WEBVTT"
+          || raw[0].startsWith("WEBVTT ")
+          || raw[0].startsWith("WEBVTT\t")))
+      throw bad(1, "missing WEBVTT signature");
+    if (fsIcsCtrl.test(raw[0]))
+      throw bad(1, "control character");
+    const header = raw[0].length > 6
+      ? raw[0].slice(7) : null;
+    const notes = [], styles = [], regions = [];
+    const cues = [];
+    let blockCount = 0;
+    let i = 1;
+    while (i < raw.length) {
+      while (i < raw.length
+          && raw[i].trim() === "") i++;
+      if (i >= raw.length) break;
+      const blockLine = i + 1;
+      blockCount++;
+      if (blockCount > maxBlocks)
+        throw bad(blockLine, "over maxBlocks "
+          + maxBlocks + "; raise the cap");
+      const block = [];
+      while (i < raw.length
+          && raw[i].trim() !== "") {
+        if (fsIcsCtrl.test(raw[i]))
+          throw bad(i + 1, "control character");
+        block.push(raw[i]);
+        i++;
+      }
+      const first = block[0];
+      if (first === "NOTE"
+          || first.startsWith("NOTE ")
+          || first.startsWith("NOTE\t")) {
+        notes.push(block.join("\n"));
+        continue;
+      }
+      if (first === "STYLE") {
+        styles.push(block.slice(1).join("\n"));
+        continue;
+      }
+      if (first === "REGION") {
+        regions.push(block.slice(1).join("\n"));
+        continue;
+      }
+      if (cues.length >= maxCues)
+        throw bad(blockLine, "over maxCues "
+          + maxCues + "; raise the cap");
+      let id = null;
+      let tIdx = 0;
+      if (!first.includes("-->")) {
+        id = first;
+        tIdx = 1;
+        if (block.length < 2)
+          throw bad(blockLine,
+            "cue id without a timing line");
+      }
+      const timingLine = blockLine + tIdx;
+      const tm = /^(\S+)\s+-->\s+(\S+)(?:\s+(.*?))?$/
+        .exec(block[tIdx].trim());
+      if (!tm)
+        throw bad(timingLine,
+          "expected [HH:]MM:SS.mmm --> "
+          + "[HH:]MM:SS.mmm");
+      const startMs = fsVttParseTime(tm[1]);
+      const endMs = fsVttParseTime(tm[2]);
+      if (startMs === null || endMs === null)
+        throw bad(timingLine,
+          "bad cue timestamp " + tm[1] + " --> "
+          + tm[2]);
+      if (!(endMs > startMs))
+        throw bad(timingLine,
+          "cue end must be after start");
+      const lines = block.slice(tIdx + 1);
+      if (lines.length === 0)
+        throw bad(timingLine, "cue without text");
+      cues.push({ id, startMs, endMs,
+        start: fsVttFmtTime(startMs),
+        end: fsVttFmtTime(endMs),
+        text: lines.join("\n"), lines,
+        settings: tm[3] ? tm[3].trim() : null });
+    }
+    return { path: norm, size: got.bytes.length,
+      header, notes, styles, regions, cues,
+      cueCount: cues.length, blockCount };
+  };
+  ctx.fsWriteVtt = (path, data, options = {}) => {
+    const face = "fsWriteVtt";
+    const [maxBytes, maxCues, maxBlocks] =
+      fsVttCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    let list, header = null;
+    let notes = [], styles = [], regions = [];
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object"
+        && Array.isArray(data.cues)) {
+      list = data.cues;
+      header = data.header ?? null;
+      notes = data.notes ?? [];
+      styles = data.styles ?? [];
+      regions = data.regions ?? [];
+    } else throw bad("data must be a cue array"
+      + " or {cues}");
+    if (header !== null
+        && (typeof header !== "string"
+          || fsIcsCtrl.test(header)
+          || header.includes("\n")
+          || header.includes("\r")))
+      throw bad("header must be a string without"
+        + " control characters");
+    const rawBlocks = (name, arr, keyword) => {
+      if (!Array.isArray(arr)
+          || arr.some((b) => typeof b !== "string"))
+        throw bad(name + " must be an array"
+          + " of strings");
+      return arr.map((b) => {
+        if (b === "" && keyword !== "NOTE")
+          return keyword;
+        const lines = b.split(/\r\n|\r|\n/);
+        if (lines.some((l) => l.trim() === ""
+            || fsIcsCtrl.test(l)))
+          throw bad(name + " blocks must have"
+            + " non-blank lines without control"
+            + " characters");
+        if (keyword === "NOTE") {
+          if (!(lines[0] === "NOTE"
+              || lines[0].startsWith("NOTE ")
+              || lines[0].startsWith("NOTE\t")))
+            throw bad("notes blocks must start"
+              + " with NOTE");
+          return lines.join(eol);
+        }
+        return keyword + eol + lines.join(eol);
+      });
+    };
+    const noteBlocks = rawBlocks("notes", notes,
+      "NOTE");
+    const styleBlocks = rawBlocks("styles", styles,
+      "STYLE");
+    const regionBlocks = rawBlocks("regions",
+      regions, "REGION");
+    if (list.length > maxCues)
+      throw bad("over maxCues " + maxCues
+        + "; raise the cap");
+    const blockCount = noteBlocks.length
+      + styleBlocks.length + regionBlocks.length
+      + list.length;
+    if (blockCount > maxBlocks)
+      throw bad("over maxBlocks " + maxBlocks
+        + "; raise the cap");
+    const timeOf = (cue, msName, strName) => {
+      let ms = null;
+      if (cue[msName] !== undefined
+          && cue[msName] !== null) {
+        if (!(Number.isInteger(cue[msName])
+            && cue[msName] >= 0))
+          throw bad(msName
+            + " must be an integer >= 0");
+        ms = cue[msName];
+      }
+      if (cue[strName] !== undefined
+          && cue[strName] !== null) {
+        if (typeof cue[strName] !== "string")
+          throw bad(strName
+            + " must be a timestamp string");
+        const parsed =
+          fsVttParseTime(cue[strName].trim());
+        if (parsed === null)
+          throw bad("bad " + strName
+            + " timestamp " + cue[strName]);
+        if (ms !== null && ms !== parsed)
+          throw bad(msName + " and " + strName
+            + " disagree");
+        ms = parsed;
+      }
+      if (ms === null)
+        throw bad("cue needs " + msName
+          + " or " + strName);
+      return ms;
+    };
+    const cueBlocks = list.map((cue) => {
+      if (!cue || typeof cue !== "object"
+          || Array.isArray(cue))
+        throw bad("cues must be objects"
+          + " {id?,startMs|start,endMs|end,"
+          + "text|lines}");
+      const startMs = timeOf(cue, "startMs", "start");
+      const endMs = timeOf(cue, "endMs", "end");
+      if (!(endMs > startMs))
+        throw bad("cue end must be after start");
+      let id = null;
+      if (cue.id !== undefined && cue.id !== null) {
+        if (typeof cue.id !== "string"
+            || cue.id.trim() === ""
+            || cue.id.includes("-->")
+            || fsIcsCtrl.test(cue.id)
+            || cue.id.includes("\n")
+            || cue.id.includes("\r"))
+          throw bad("cue id must be a non-empty"
+            + " string without --> or control"
+            + " characters");
+        id = cue.id;
+      }
+      let lines = null;
+      if (cue.lines !== undefined
+          && cue.lines !== null) {
+        if (!Array.isArray(cue.lines)
+            || cue.lines.some(
+              (l) => typeof l !== "string"))
+          throw bad("lines must be an array"
+            + " of strings");
+        lines = cue.lines;
+      }
+      if (cue.text !== undefined
+          && cue.text !== null) {
+        if (typeof cue.text !== "string")
+          throw bad("text must be a string");
+        const split = cue.text.split(/\r\n|\r|\n/);
+        if (lines !== null
+            && lines.join("\n") !== split.join("\n"))
+          throw bad("text and lines disagree");
+        lines = split;
+      }
+      if (lines === null || lines.length === 0)
+        throw bad("cue needs text or lines");
+      for (const l of lines)
+        if (l.trim() === "" || fsIcsCtrl.test(l))
+          throw bad("cue text lines must be"
+            + " non-blank without control"
+            + " characters");
+      let settings = null;
+      if (cue.settings !== undefined
+          && cue.settings !== null) {
+        if (typeof cue.settings !== "string"
+            || fsIcsCtrl.test(cue.settings)
+            || cue.settings.includes("\n")
+            || cue.settings.includes("\r"))
+          throw bad("settings must be a string"
+            + " without control characters");
+        settings = cue.settings.trim() || null;
+      }
+      const head = [];
+      if (id !== null) head.push(id);
+      head.push(fsVttFmtTime(startMs) + " --> "
+        + fsVttFmtTime(endMs)
+        + (settings ? " " + settings : ""));
+      return head.concat(lines).join(eol);
+    });
+    const blocks = ["WEBVTT"
+      + (header ? " " + header : "")]
+      .concat(noteBlocks, styleBlocks,
+        regionBlocks, cueBlocks);
+    const text = blocks.join(eol + eol) + eol;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, cueCount: list.length,
+      blockCount, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -22924,6 +23272,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteM3u(path, data, options) { if (!ctx.fsWriteM3u) throw new Error("sa-wasm: fsWriteM3u needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteM3u(path, data, options); },
     fsReadSrt(path, options) { if (!ctx.fsReadSrt) throw new Error("sa-wasm: fsReadSrt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadSrt(path, options); },
     fsWriteSrt(path, data, options) { if (!ctx.fsWriteSrt) throw new Error("sa-wasm: fsWriteSrt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteSrt(path, data, options); },
+    fsReadVtt(path, options) { if (!ctx.fsReadVtt) throw new Error("sa-wasm: fsReadVtt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadVtt(path, options); },
+    fsWriteVtt(path, data, options) { if (!ctx.fsWriteVtt) throw new Error("sa-wasm: fsWriteVtt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteVtt(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
