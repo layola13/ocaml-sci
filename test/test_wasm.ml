@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 430000
+     && String.length e2e_glue < 450000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9818,6 +9818,46 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadRss('s/doctype.rss'))+','+err(()=>api.fsReadRss('s/root.rss'))+','+err(()=>api.fsReadRss('s/nochan.rss'))+','+err(()=>api.fsReadRss('s/twochan.rss'))+','+err(()=>api.fsReadRss('s/chantext.rss'))+','+err(()=>api.fsReadRss('s/itemtext.rss'))+','+err(()=>api.fsWriteRss('s/ok.rss',{attributes:{version:'1.0'},items:[]}))+','+err(()=>api.fsWriteRss('s/ok.rss',{channel:{elements:[{name:'title',text:'A'}],values:{title:'B'}},items:[]}))+'/'+JSON.stringify(api.fsWriteRss('s/flat.rss',[{title:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteRss('s/ok.rss',[{title:'A'}],{indent:9}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxItems:1}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxDepth:1}))+','+err(()=>api.fsReadRss('s/ok.rss',{maxBytes:2}))+','+err(()=>api.fsReadRss('s/bin.dat'))+','+api.fsReadRss('s/ok.rss').channel.values.title+','+err(()=>api.fsReadRss('s'))+','+err(()=>api.fsReadRss('nope'))+','+err(()=>api.fsReadRss('dangle'))+','+err(()=>api.fsReadRss('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<rss version=\\\"2.0\\\">\\n<channel>\\n<item>\\n<title>A</title>\\n</item>\\n</channel>\\n</rss>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 101: fsReadAtom/fsWriteAtom Atom feed face. *)
+  check_glue "atom101 read feed write"
+    lk55_src
+    (shim_js
+     ^ "const ATOM='<?xml version=\"1.0\"?>\\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>News &amp; More</title><link href=\"http://x.test/\" rel=\"self\"/><category term=\"Tech\"/><category term=\"World\"/><author><name>Ann</name></author><entry><title>Post</title><link href=\"http://x.test/1\"/></entry><entry><title>Two</title></entry></feed>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'atom101a',webFsFiles:{'s/a.atom':ATOM}});"
+     ^ "const r=api.fsReadAtom('s/a.atom');"
+     ^ "const w=api.fsWriteAtom('s/out.atom',r);"
+     ^ "const back=api.fsReadAtom('s/out.atom');"
+     ^ "const w2=api.fsWriteAtom('s/flat.atom',{feed:{title:'T',links:[{href:'http://t.test/',rel:'self'}]},entries:[{title:'A',link:{attributes:{href:'http://t.test/1'}}}]},{indent:0,declaration:false});"
+     ^ "console.log([r.attributes.xmlns,r.feed.values.title,r.feed.links[0].href+'/'+r.feed.links[0].rel,r.feed.elements.find(e=>e.name==='author').children[0].text,r.entryCount,r.entries[0].links[0].href,JSON.stringify(w.text),back.entries[1].values.title,JSON.stringify(w2.text)].join('|'))")
+    "http://www.w3.org/2005/Atom|News & More|http://x.test//self|Ann|2|http://x.test/1|\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n<feed xmlns=\\\"http://www.w3.org/2005/Atom\\\">\\n  <title>News &amp; More</title>\\n  <link href=\\\"http://x.test/\\\" rel=\\\"self\\\"/>\\n  <category term=\\\"Tech\\\"/>\\n  <category term=\\\"World\\\"/>\\n  <author>\\n    <name>Ann</name>\\n  </author>\\n  <entry>\\n    <title>Post</title>\\n    <link href=\\\"http://x.test/1\\\"/>\\n  </entry>\\n  <entry>\\n    <title>Two</title>\\n  </entry>\\n</feed>\\n\"|Two|\"<feed xmlns=\\\"http://www.w3.org/2005/Atom\\\">\\n<title>T</title>\\n<link href=\\\"http://t.test/\\\" rel=\\\"self\\\"/>\\n<entry>\\n<title>A</title>\\n<link href=\\\"http://t.test/1\\\"/>\\n</entry>\\n</feed>\\n\"";
+  check_glue "atom101 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const ATOM='<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>A</title><entry><title>I</title></entry></feed>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'atom101b',webFsFiles:{'s/feed.atom':ATOM}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('feed.atom','s/link.atom');"
+     ^ "api.fsLink('s/feed.atom','s/hard.atom');"
+     ^ "api.fsChmod('s/feed.atom',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteAtom('s/link.atom',[{title:'B'}]);"
+     ^ "const w2=api.fsWriteAtom('new/deep/cfg.atom',[{title:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadAtom('s/feed.atom').entries[0].values.title+','+api.fsReadAtom('s/hard.atom').entries[0].values.title+','+api.fsStat('s/feed.atom').mode.toString(8)+','+w2.created+','+api.fsReadAtom('new/deep/cfg.atom').entries[0].values.title+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/feed.atom|modify:s/hard.atom|create:new|create:new/deep|create:new/deep/cfg.atom";
+  check_glue "atom101 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const ATOM='<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>A</title><author><name>Ann</name></author><entry><title>I</title></entry><entry><title>J</title></entry></feed>';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'atom101c',webFsFiles:{'s/ok.atom':ATOM,'s/root.atom':'<rss><channel/></rss>','s/feedtext.atom':'<feed>hi<title>T</title></feed>','s/entrytext.atom':'<feed><entry>hi</entry></feed>','s/doctype.atom':'<!DOCTYPE feed><feed><title>T</title></feed>'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadAtom('s/doctype.atom'))+','+err(()=>api.fsReadAtom('s/root.atom'))+','+err(()=>api.fsReadAtom('s/feedtext.atom'))+','+err(()=>api.fsReadAtom('s/entrytext.atom'))+','+err(()=>api.fsWriteAtom('s/ok.atom',{attributes:{xmlns:'a'},feed:{attributes:{xmlns:'b'}},entries:[]}))+','+err(()=>api.fsWriteAtom('s/ok.atom',{feed:{elements:[{name:'title',text:'A'}],values:{title:'B'}},entries:[]}))+','+err(()=>api.fsWriteAtom('s/ok.atom',{feed:{elements:[{name:'link',attributes:{href:'u'}}],links:[{href:'v'}]},entries:[]}))+'/'+JSON.stringify(api.fsWriteAtom('s/flat.atom',[{title:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteAtom('s/ok.atom',[{title:'A'}],{indent:9}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxEntries:1}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxDepth:1}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxBytes:2}))+','+err(()=>api.fsReadAtom('s/bin.dat'))+','+api.fsReadAtom('s/ok.atom').feed.values.title+','+err(()=>api.fsReadAtom('s'))+','+err(()=>api.fsReadAtom('nope'))+','+err(()=>api.fsReadAtom('dangle'))+','+err(()=>api.fsReadAtom('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<feed xmlns=\\\"http://www.w3.org/2005/Atom\\\">\\n<entry>\\n<title>A</title>\\n</entry>\\n</feed>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9877,7 +9917,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 420000)
+     && String.length g_fs < 440000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

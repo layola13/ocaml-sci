@@ -6736,6 +6736,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadLrc"; "fsWriteLrc";
         "fsReadOpml"; "fsWriteOpml";
         "fsReadRss"; "fsWriteRss";
+        "fsReadAtom"; "fsWriteAtom";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6881,6 +6882,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteOpml" line
                 || starts "    fsReadRss" line
                 || starts "    fsWriteRss" line
+                || starts "    fsReadAtom" line
+                || starts "    fsWriteAtom" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -19057,6 +19060,430 @@ function saDefaultHost(ctx) {
       options, false);
     return { ...r, itemCount: items.length, text };
   };
+  // fsReadAtom/fsWriteAtom (cluster 101): Atom feed
+  // face, reusing the fsReadXml parser. Serialize
+  // fully before write.
+  const fsAtomCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxEntries", 10000),
+      cap("maxDepth", 100)];
+  };
+  ctx.fsReadAtom = (path, options = {}) => {
+    const face = "fsReadAtom";
+    const [maxBytes, maxEntries, maxDepth] =
+      fsAtomCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg + " at " + norm);
+    const parsed = fsXmlParse(face, text,
+      maxEntries === Infinity ? Infinity
+        : maxEntries + 10000,
+      maxDepth === Infinity ? Infinity
+        : maxDepth + 2);
+    if (parsed.root !== "feed")
+      throw bad("root element must be <feed>, got <"
+        + parsed.root + ">");
+    const root = parsed.value.feed;
+    const convElement = (name, v, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (typeof v === "string")
+        return { name, attributes: {}, text: v,
+          children: [] };
+      const attrs = {};
+      const children = [];
+      let elText = "";
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "#text") elText = val;
+        else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            children.push(
+              convElement(k, c, depth + 1));
+        }
+      }
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const valuesOf = (elements) => {
+      const values = {};
+      for (const e of elements) {
+        if (e.children.length > 0) continue;
+        if (values[e.name] === undefined)
+          values[e.name] = e.text;
+        else if (Array.isArray(values[e.name]))
+          values[e.name].push(e.text);
+        else values[e.name] = [values[e.name],
+          e.text];
+      }
+      return values;
+    };
+    const convBox = (v, what, splitEntries) => {
+      if (typeof v === "string") {
+        if (v !== "")
+          throw bad("text inside <" + what + ">");
+        return [{ attributes: {}, elements: [],
+          values: {}, links: [] }, []];
+      }
+      const attrs = {};
+      const elements = [];
+      const entries = [];
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith("@"))
+          attrs[k.slice(1)] = val;
+        else if (k === "#text")
+          throw bad("text inside <" + what + ">");
+        else if (splitEntries && k === "entry") {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            entries.push(convBox(c, "entry",
+              false)[0]);
+        } else {
+          const list = Array.isArray(val)
+            ? val : [val];
+          for (const c of list)
+            elements.push(convElement(k, c, 1));
+        }
+      }
+      const links = elements
+        .filter((e) => e.name === "link")
+        .map((e) => ({ ...e.attributes }));
+      return [{ attributes: attrs, elements,
+        values: valuesOf(elements), links },
+        entries];
+    };
+    const [feed, entries] =
+      convBox(root, "feed", true);
+    if (entries.length > maxEntries)
+      throw bad(entries.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap");
+    return { path: norm, size: got.bytes.length,
+      attributes: feed.attributes, feed, entries,
+      entryCount: entries.length };
+  };
+  ctx.fsWriteAtom = (path, data, options = {}) => {
+    const face = "fsWriteAtom";
+    const [maxBytes, maxEntries, maxDepth] =
+      fsAtomCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 0 && indentOpt <= 8))
+      throw bad("indent must be an integer 0..8,"
+        + " got " + indentOpt);
+    const obj = Array.isArray(data)
+      ? { entries: data } : data;
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an entry array or"
+        + " {attributes?,feed?,entries?}");
+    const scalar = (v, what) => {
+      if (typeof v === "string") {
+        if (fsIcsCtrl.test(v))
+          throw bad(what + " contains a control"
+            + " character");
+        return v;
+      }
+      if (typeof v === "number"
+          && Number.isFinite(v)
+          || typeof v === "boolean")
+        return String(v);
+      throw bad(what + " must be a scalar string,"
+        + " number or boolean");
+    };
+    const escAttr = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#9;")
+      .replace(/\n/g, "&#10;")
+      .replace(/\r/g, "&#13;");
+    const escText = (v) => v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\r/g, "&#13;");
+    const attrStr = (attrs, what) => {
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad(what + " attributes must be a"
+          + " flat object");
+      return Object.entries(attrs).map(([k, v]) => {
+        if (!fsXmlNameRe.test(k))
+          throw bad(what + " bad attribute name "
+            + JSON.stringify(k));
+        return " " + k + "=\""
+          + escAttr(scalar(v, what + " " + k))
+          + "\"";
+      }).join("");
+    };
+    if (obj.attributes !== undefined
+        && obj.feed && typeof obj.feed === "object"
+        && obj.feed.attributes !== undefined
+        && JSON.stringify(obj.attributes)
+          !== JSON.stringify(obj.feed.attributes))
+      throw bad("attributes disagree with"
+        + " feed.attributes");
+    const rootAttrs = obj.attributes
+      ?? (obj.feed && typeof obj.feed === "object"
+          && obj.feed.attributes !== undefined
+        ? obj.feed.attributes
+        : { xmlns:
+            "http://www.w3.org/2005/Atom" });
+    // Normalize an element spec to
+    // {name,attributes,text,children}.
+    const normElement = (name, spec, depth) => {
+      if (depth > maxDepth)
+        throw bad("element nesting over maxDepth "
+          + maxDepth + "; raise the cap");
+      if (!fsXmlNameRe.test(name))
+        throw bad("bad element name "
+          + JSON.stringify(name));
+      if (spec === null || spec === undefined)
+        throw bad("element <" + name + "> needs a"
+          + " value");
+      if (typeof spec !== "object")
+        return { name, attributes: {},
+          text: scalar(spec, "element " + name),
+          children: [] };
+      if (Array.isArray(spec))
+        throw bad("element <" + name + "> spec must"
+          + " not be an array here");
+      if (spec.name !== undefined
+          && spec.name !== name)
+        throw bad("element name " + spec.name
+          + " disagrees with " + name);
+      const attrs = {};
+      const rawAttrs = spec.attributes ?? {};
+      if (!rawAttrs || typeof rawAttrs !== "object"
+          || Array.isArray(rawAttrs))
+        throw bad("element <" + name + "> attributes"
+          + " must be a flat object");
+      for (const [k, v] of Object.entries(rawAttrs))
+        attrs[k] = scalar(v, "element " + name
+          + " attribute " + k);
+      const elText = spec.text === undefined
+          || spec.text === null
+        ? "" : scalar(spec.text,
+            "element " + name + " text");
+      const children = [];
+      const rawKids = spec.children ?? [];
+      if (Array.isArray(rawKids)) {
+        for (const c of rawKids) {
+          if (!c || typeof c !== "object"
+              || typeof c.name !== "string")
+            throw bad("children of <" + name
+              + "> must be {name,...} specs");
+          children.push(
+            normElement(c.name, c, depth + 1));
+        }
+      } else if (rawKids && typeof rawKids
+          === "object") {
+        for (const [k, v] of Object.entries(rawKids)) {
+          const list = Array.isArray(v) ? v : [v];
+          for (const c of list)
+            children.push(
+              normElement(k, c, depth + 1));
+        }
+      } else throw bad("children of <" + name
+        + "> must be an array or a flat object");
+      return { name, attributes: attrs,
+        text: elText, children };
+    };
+    const valuesOf = (elements) => {
+      const values = {};
+      for (const e of elements) {
+        if (e.children.length > 0) continue;
+        if (values[e.name] === undefined)
+          values[e.name] = e.text;
+        else if (Array.isArray(values[e.name]))
+          values[e.name].push(e.text);
+        else values[e.name] = [values[e.name],
+          e.text];
+      }
+      return values;
+    };
+    // feed/entry box -> {attributes,elements}
+    const normBox = (box, what) => {
+      const src = box ?? {};
+      if (!src || typeof src !== "object"
+          || Array.isArray(src))
+        throw bad(what + " must be an object");
+      const elements = [];
+      const rawElements = src.elements ?? [];
+      if (!Array.isArray(rawElements))
+        throw bad(what + " elements must be an"
+          + " array");
+      for (const e of rawElements) {
+        if (!e || typeof e !== "object"
+            || typeof e.name !== "string")
+          throw bad(what + " elements must be"
+            + " {name,...} specs");
+        elements.push(normElement(e.name, e, 1));
+      }
+      if (src.values !== undefined
+          && src.values !== null) {
+        if (typeof src.values !== "object"
+            || Array.isArray(src.values))
+          throw bad(what + " values must be a flat"
+            + " object");
+        if (rawElements.length > 0) {
+          const derived = valuesOf(elements);
+          if (JSON.stringify(derived)
+              !== JSON.stringify(src.values))
+            throw bad(what + " values disagree with"
+              + " elements");
+        } else {
+          for (const [k, v] of
+              Object.entries(src.values)) {
+            const list = Array.isArray(v) ? v : [v];
+            for (const c of list)
+              elements.push(normElement(k, c, 1));
+          }
+        }
+      }
+      for (const [k, v] of Object.entries(src)) {
+        if (k === "attributes" || k === "elements"
+            || k === "values" || k === "links")
+          continue;
+        const list = Array.isArray(v) ? v : [v];
+        for (const c of list)
+          elements.push(normElement(k, c, 1));
+      }
+      if (src.links !== undefined
+          && src.links !== null) {
+        if (!Array.isArray(src.links))
+          throw bad(what + " links must be an"
+            + " array");
+        const want = src.links.map((l) => {
+          if (!l || typeof l !== "object"
+              || Array.isArray(l))
+            throw bad(what + " links must be flat"
+              + " attribute objects");
+          const o = {};
+          for (const [k, v] of Object.entries(l))
+            o[k] = scalar(v, what + " link " + k);
+          return o;
+        });
+        const derived = elements
+          .filter((e) => e.name === "link")
+          .map((e) => ({ ...e.attributes }));
+        if (derived.length > 0) {
+          if (JSON.stringify(derived)
+              !== JSON.stringify(want))
+            throw bad(what + " links disagree with"
+              + " link elements");
+        } else
+          for (const l of want)
+            elements.push({ name: "link",
+              attributes: l, text: "",
+              children: [] });
+      }
+      return { attributes: src.attributes ?? {},
+        elements };
+    };
+    const pad = (depth) =>
+      " ".repeat(indentOpt * depth);
+    const elementLines = (e, depth) => {
+      const open = pad(depth) + "<" + e.name
+        + attrStr(e.attributes, "element " + e.name);
+      if (e.children.length === 0) {
+        if (e.text === "") return [open + "/>"];
+        return [open + ">" + escText(e.text)
+          + "</" + e.name + ">"];
+      }
+      const lines = [open + ">"];
+      if (e.text !== "")
+        lines.push(pad(depth + 1)
+          + escText(e.text));
+      for (const c of e.children)
+        lines.push(...elementLines(c, depth + 1));
+      lines.push(pad(depth) + "</" + e.name + ">");
+      return lines;
+    };
+    const feed = normBox(obj.feed, "feed");
+    const rawEntries = obj.entries ?? [];
+    if (!Array.isArray(rawEntries))
+      throw bad("entries must be an array");
+    if (rawEntries.length > maxEntries)
+      throw bad(rawEntries.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap");
+    const entries = rawEntries.map(
+      (it) => normBox(it, "entry"));
+    const lines = [];
+    if (options.declaration !== false)
+      lines.push("<?xml version=\"1.0\""
+        + " encoding=\"UTF-8\"?>");
+    const feedOpen = "<feed"
+      + attrStr(rootAttrs, "feed");
+    if (feed.elements.length === 0
+        && entries.length === 0)
+      lines.push(feedOpen + "/>");
+    else {
+      lines.push(feedOpen + ">");
+      for (const e of feed.elements)
+        lines.push(...elementLines(e, 1));
+      for (const it of entries) {
+        const entryOpen = pad(1) + "<entry"
+          + attrStr(it.attributes, "entry");
+        if (it.elements.length === 0)
+          lines.push(entryOpen + "/>");
+        else {
+          lines.push(entryOpen + ">");
+          for (const e of it.elements)
+            lines.push(...elementLines(e, 2));
+          lines.push(pad(1) + "</entry>");
+        }
+      }
+      lines.push("</feed>");
+    }
+    const text = lines.join("\n") + "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, entryCount: entries.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -24835,6 +25262,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteOpml(path, data, options) { if (!ctx.fsWriteOpml) throw new Error("sa-wasm: fsWriteOpml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteOpml(path, data, options); },
     fsReadRss(path, options) { if (!ctx.fsReadRss) throw new Error("sa-wasm: fsReadRss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadRss(path, options); },
     fsWriteRss(path, data, options) { if (!ctx.fsWriteRss) throw new Error("sa-wasm: fsWriteRss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteRss(path, data, options); },
+    fsReadAtom(path, options) { if (!ctx.fsReadAtom) throw new Error("sa-wasm: fsReadAtom needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadAtom(path, options); },
+    fsWriteAtom(path, data, options) { if (!ctx.fsWriteAtom) throw new Error("sa-wasm: fsWriteAtom needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteAtom(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

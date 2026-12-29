@@ -2354,6 +2354,64 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   symlink 跟随，目录 EISDIR:6、缺失/悬空
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
   glue 上限 e2e<430000（429045）、fs-only<420000。
+- **JS Atom feed 面（cluster 101，本地分支待集成）**：
+  `api.fsReadAtom(path,{maxBytes?,maxEntries?,
+  maxDepth?})`
+  回 `{path,size,attributes,feed,entries,
+  entryCount}`。复用 fsReadXml 解析器：BOM
+  剥、XML 声明/注释/PI 跳过、预定义+数字实体、
+  CDATA；DOCTYPE EINVAL（无 DTD/实体展开），
+  解析错 EINVAL:1 带 `e.line` 无部分，NUL
+  EINVAL:1；命名空间前缀为字面名不解析（已披露）。
+  根须 `<feed>`（大小写敏感，已披露）；根属性入
+  attributes（xmlns 等），feed.attributes 同值。
+  feed/entry 皆
+  `{attributes,elements,values,links}`；element
+  `{name,attributes,text,children}`，text trim、
+  混合块空格拼接（解析器形，已披露），无则
+  `\"\"`；values 映射无子元素叶名到 text（重复成
+  数组，link/category 等属性形元素 text 为
+  `\"\"`，已披露），嵌套元素（author 等）仅在
+  elements（已披露）；links 为 link 元素属性
+  对象表（href/rel/type 等，link 文本仅在
+  elements，已披露）。feed 的 `<entry>` 入
+  entries 保序，与 feed 元素交错次序不保留
+  （已披露）；feed/entry 内非空直文本 EINVAL；
+  空 feed/entry 容许、title/id/updated 不强制
+  （已披露）。
+  `api.fsWriteAtom(path,data,{indent?,
+  declaration?,maxBytes?,maxEntries?,maxDepth?,
+  createParents?,mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,entryCount,
+  text}`：data 为 entry 数组、
+  `{attributes?,feed?,entries?}` 或读回结果。
+  attributes 缺省
+  `{xmlns:\"http://www.w3.org/2005/Atom\"}`，
+  给则原样用（空对象容许）；attributes 与
+  feed.attributes 两给须一致否则 EINVAL
+  （已披露）。feed/entry 为
+  `{attributes?,elements?,values?,links?}` 加
+  扁平键 name->元素 spec，或纯扁平对象；元素
+  spec 为标量 text、spec 数组（重复）或
+  `{name?,attributes?,text?,children?}`，
+  children 为带 name 的 spec 数组或扁平对象。
+  elements 与 values 两给时 values 须等于
+  elements 派生叶值（读回往返），否则 EINVAL
+  （已披露）；links 与已有 link 元素两给须
+  派生一致、否则 EINVAL，无 link 元素时 links
+  追加为 link 元素（已披露）；扁平键追加于
+  elements 后。indent 0..8 缺省 2，
+  declaration 缺省 true（`{declaration:false}`
+  省）；空 feed 写 `<feed .../>`；text+children
+  先写 text 行（已披露）。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、maxEntries
+  10000、maxDepth 100（feed/entry 下元素
+  嵌套），超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<450000（444105）、fs-only<440000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
