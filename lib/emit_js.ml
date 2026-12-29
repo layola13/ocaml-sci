@@ -5164,16 +5164,16 @@ function __fs_file_write(h, ptr, len) {
   } catch (err) { return 6; }
 }
 function __fs_file_sync(h) {
-  const e = __fs_files.get($t(h));
-  if (!e) return 2;
-  if (e.proc || e.netId !== undefined) return 6;
-  try { __fs_need().fsyncSync(e.fd); return 0; } catch (err) { return 6; }
+  const e = __fs_entry(h);
+  if (!e) { __last_errno = 9; return 2; }
+  if (e.proc || e.netId !== undefined) { __last_errno = 22; return 6; }
+  try { __fs_need().fsyncSync(e.fd); return 0; }
+  catch (err) { return __fs_err(err); }
 }
 function __fs_file_truncate(h, size) {
-  const e = __fs_files.get($t(h));
-  if (!e) return 2;
-  if (e.path === "") return 6;
-  try { __fs_need().truncateSync(e.path, $t(size)); return 0; }
+  const e = __fs_entry(h);
+  if (!e) { __last_errno = 9; return 2; }
+  try { __fs_need().ftruncateSync(e.fd, $t(size)); return 0; }
   catch (err) { return __fs_err(err); }
 }
 function __fs_file_seek(h, whence, offset) {
@@ -5665,11 +5665,9 @@ function __fs_set_times_ms(ptr, len, accessedMs, modifiedMs) {
   try { st = fs.statSync(p); } catch (e) { return __fs_err(e); }
   if ((accessedMs < 0 && accessedMs % 1000 !== 0) ||
       (modifiedMs < 0 && modifiedMs % 1000 !== 0))
-    return 1;
+    { __last_errno = 22; return 1; }
   const cp = __node_cp();
-  if (!cp)
-    throw new Error(
-      "sa-js: sa_fs_set_times_ms negative time needs node child_process");
+  if (!cp) { __last_errno = 38; return 6; }
   const path = __fs_path(ptr, len);
   const sides = [["-a", accessedMs], ["-m", modifiedMs]];
   for (const side of sides) {
@@ -5680,8 +5678,8 @@ function __fs_set_times_ms(ptr, len, accessedMs, modifiedMs) {
     } catch (e) {
       const uid = (typeof process !== "undefined" && process.getuid)
         ? process.getuid() : 0;
-      if (uid !== 0 && st.uid !== uid) return 4;
-      return 6;
+      if (uid !== 0 && st.uid !== uid) { __last_errno = 1; return 4; }
+      __last_errno = 5; return 6;
     }
   }
   return 0;
@@ -5712,9 +5710,12 @@ function __fs_chown(ptr, len, uid, gid, hasUid, hasGid) {
   } catch (e) { return __fs_err(e); }
 }
 function __fs_fchown(h, uid, gid, hasUid, hasGid) {
-  const e = __fs_files.get($t(h));
-  if (!e) return 2;
-  if (e.proc) return __proc_stream_dead(e) ? 2 : 0;
+  const e = __fs_entry(h);
+  if (!e) { __last_errno = 9; return 2; }
+  if (e.proc) {
+    if (__proc_stream_dead(e)) { __last_errno = 9; return 2; }
+    return 0;
+  }
   try {
     __fs_need().fchownSync(e.fd,
       hasUid ? ($t(uid) === -1 ? -1 : $t(uid) >>> 0) : -1,
@@ -5731,10 +5732,10 @@ function __fs_chroot(ptr, len) {
   let st;
   try { st = fs.statSync(__fs_path_buf(ptr, len)); }
   catch (e) { return __fs_err(e); }
-  if (!st.isDirectory()) return 6;
+  if (!st.isDirectory()) { __last_errno = 20; return 6; }
   const uid = (typeof process !== "undefined" && process.getuid)
     ? process.getuid() : 0;
-  if (uid !== 0) return 4;
+  if (uid !== 0) { __last_errno = 1; return 4; }
   throw new Error(
     "sa-js: sa_fs_chroot success path unsupported " +
     "(node cannot chroot the host process)");
@@ -5747,12 +5748,10 @@ function __fs_mkfifo(ptr, len, mode) {
      the child, so non-utf8 paths are lossy here. */
   const fs = __fs_need();
   const p = __fs_path_buf(ptr, len);
-  try { fs.lstatSync(p); return 6; }
+  try { fs.lstatSync(p); __last_errno = 17; return 6; }
   catch (e) { if (!e || e.code !== "ENOENT") return __fs_err(e); }
   const cp = __node_cp();
-  if (!cp)
-    throw new Error(
-      "sa-js: sa_fs_mkfifo needs node child_process (no fs.mkfifoSync)");
+  if (!cp) { __last_errno = 38; return 6; }
   const umask = (typeof process !== "undefined" && process.umask)
     ? process.umask() : 0;
   const eff = ($t(mode) & 0o7777) & ~umask;
@@ -5761,17 +5760,17 @@ function __fs_mkfifo(ptr, len, mode) {
       ["-m", (eff & 0o777).toString(8), "--", __fs_path(ptr, len)],
       { stdio: "ignore" });
   } catch (e) {
-    try { fs.lstatSync(p); return 6; } catch (_) {}
+    try { fs.lstatSync(p); __last_errno = 17; return 6; } catch (_) {}
     const slash = p.lastIndexOf(47);
     const dir = slash < 0 ? Buffer.from(".")
       : slash === 0 ? Buffer.from("/") : p.subarray(0, slash);
     try {
       const dst = fs.lstatSync(dir);
-      if (!dst.isDirectory()) return 6;
+      if (!dst.isDirectory()) { __last_errno = 20; return 6; }
     } catch (e2) { return __fs_err(e2); }
     try { fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK); }
     catch (e3) { return __fs_err(e3); }
-    return 6;
+    __last_errno = 5; return 6;
   }
   if (eff & 0o7000) {
     try { fs.chmodSync(p, eff); } catch (e) { return __fs_err(e); }
@@ -5816,12 +5815,14 @@ function __std_fs_open(ptr, len, flags, cmode, custom, out) {
       /* Interpreter fs_do_open nofollow pre-check: lstat first
          (missing is ENOENT 3), symlink is ELOOP (default 6). */
       if (fs.lstatSync(path).isSymbolicLink()) {
-        const e = new Error("ELOOP"); e.code = "ELOOP"; throw e;
+        const e = new Error("ELOOP"); e.code = "ELOOP"; e.errno = -40;
+        throw e;
       }
     }
     if (custom & 65536) {
       if (!fs.statSync(path).isDirectory()) {
-        const e = new Error("ENOTDIR"); e.code = "ENOTDIR"; throw e;
+        const e = new Error("ENOTDIR"); e.code = "ENOTDIR";
+        e.errno = -20; throw e;
       }
     }
     const fd = fs.openSync(path, fl, $t(cmode) & 0o7777);
@@ -6008,10 +6009,11 @@ function __std_fs_file_write_all_at(h, ptr, len, offset) {
 }
 function __std_fs_file_seek(h, whence, offset, out) {
   const e = __fs_entry(h);
-  if (!e) return 2;
+  if (!e) { __last_errno = 9; return 2; }
   if (e.proc || e.netId !== undefined) {
     whence = $t(whence);
-    return whence >= 0 && whence <= 2 ? 6 : 1;
+    if (whence >= 0 && whence <= 2) { __last_errno = 29; return 6; }
+    __last_errno = 22; return 1;
   }
   whence = $t(whence); offset = $t(offset);
   let base;
@@ -6020,9 +6022,9 @@ function __std_fs_file_seek(h, whence, offset, out) {
   else if (whence === 2) {
     try { base = __fs_need().fstatSync(e.fd).size; }
     catch (err) { return __fs_err(err); }
-  } else return 1;
+  } else { __last_errno = 22; return 1; }
   const np = base + offset;
-  if (np < 0) return 1;
+  if (np < 0) { __last_errno = 22; return 1; }
   if (e.raw) {
     /* No lseekSync: probe the fd (EBADF maps as the interpreter's
        lseek error does; pipes/sockets are ESPIPE there, 6 here),
@@ -6030,7 +6032,7 @@ function __std_fs_file_seek(h, whence, offset, out) {
     let st;
     try { st = __fs_need().fstatSync(e.fd); }
     catch (err) { return __fs_err(err); }
-    if (st.isFIFO() || st.isSocket()) return 6;
+    if (st.isFIFO() || st.isSocket()) { __last_errno = 29; return 6; }
     e.raw = false;
   }
   e.pos = np;
@@ -6118,7 +6120,8 @@ function __std_fs_canonicalize(ptr, len, out) {
   $w(out, "u64", 0);
   const fs = __fs_need();
   let p;
-  try { p = __fs_path_buf(ptr, len); } catch (e) { return 6; }
+  try { p = __fs_path_buf(ptr, len); }
+  catch (e) { __last_errno = 14; return 6; }
   const rootsEnv = (typeof process !== "undefined" && process.env)
     ? process.env.SA_FS_ROOT : undefined;
   if (rootsEnv === undefined || rootsEnv === "") {
@@ -6144,7 +6147,7 @@ function __std_fs_canonicalize(ptr, len, out) {
       || (r === "/" && canonStr.startsWith("/"))
       || canonStr.startsWith(r + "/");
   });
-  if (!allowed) return 4;
+  if (!allowed) { __last_errno = 13; return 4; }
   $w(out, "u64", __fmt_new(canon));
   return 0;
 }
@@ -14818,7 +14821,7 @@ function __fdinfo(fd) {
 }
 function __dup_fd(fd) {
   const fs = __node_fs();
-  if (!fs) return -1;
+  if (!fs) { __last_errno = 38; return -1; }
   const info = __fdinfo(fd);
   let mode = fs.constants.O_RDWR;
   if (info) {
@@ -14837,25 +14840,38 @@ function __dup_fd(fd) {
      fall back to O_RDWR there (that dup then also reads,
      disclosed) rather than fail a dup the kernel grants. */
   let isFifo = false;
-  try { isFifo = fs.fstatSync(fd).isFIFO(); } catch (e) {}
+  try { isFifo = fs.fstatSync(fd).isFIFO(); }
+  catch (e) {
+    __last_errno = (e && e.errno) ? Math.abs(e.errno) : 9;
+    return -1;
+  }
   if (!isFifo) {
     try { return fs.openSync("/proc/self/fd/" + fd, mode); }
-    catch (e) { return -1; }
+    catch (e) {
+      __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+      return -1;
+    }
   }
   let dup;
   try {
     dup = fs.openSync("/proc/self/fd/" + fd,
       mode | fs.constants.O_NONBLOCK);
   } catch (e) {
-    if (!e || e.code !== "ENXIO") return -1;
+    if (!e || e.code !== "ENXIO") {
+      __last_errno = (e && e.errno) ? Math.abs(e.errno) : 5;
+      return -1;
+    }
     try {
       dup = fs.openSync("/proc/self/fd/" + fd,
         fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
-    } catch (e2) { return -1; }
+    } catch (e2) {
+      __last_errno = (e2 && e2.errno) ? Math.abs(e2.errno) : 5;
+      return -1;
+    }
   }
   if ((!info || !(info.flags & 2048)) && !__make_blocking(dup)) {
     try { fs.closeSync(dup); } catch (e) {}
-    return -1;
+    __last_errno = 5; return -1;
   }
   return dup;
 }
@@ -14893,7 +14909,7 @@ function __alloc_fd_entry(fd, src) {
 function __fd_dup_raw(fdnum, out) {
   fdnum = $t(__num(fdnum));
   $w($t(__num(out)), "u64", 0);
-  if (fdnum < 0) return 2;
+  if (fdnum < 0) { __last_errno = 9; return 2; }
   const rawDup = __rawfd.get(fdnum);
   if (rawDup) {
     const dupfd = __dup_fd(rawDup.real);
@@ -14906,14 +14922,14 @@ function __fd_dup_raw(fdnum, out) {
   if (__proc_synth.has(fdnum)) {
     const rec = __proc_synth.get(fdnum);
     const probe = { proc: rec.st, which: rec.which };
-    if (__proc_stream_dead(probe)) return 6;
+    if (__proc_stream_dead(probe)) { __last_errno = 9; return 6; }
     $w($t(__num(out)), "u64",
       __proc_stream_alloc(rec.st, rec.which, false));
     return 0;
   }
   if (__net_synth.has(fdnum)) {
     const resp = __net_cmd("dup " + __net_synth.get(fdnum));
-    if (!resp || !resp.startsWith("ok ")) return 6;
+    if (!resp || !resp.startsWith("ok ")) { __last_errno = 5; return 6; }
     const id2 = parseInt(resp.split(" ")[1], 10);
     const h = __fs_next++;
     __fs_files.set(h, { fd: __net_synth_fd(id2), netId: id2,
