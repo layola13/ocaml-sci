@@ -6732,6 +6732,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadM3u"; "fsWriteM3u";
         "fsReadSrt"; "fsWriteSrt";
         "fsReadVtt"; "fsWriteVtt";
+        "fsReadAss"; "fsWriteAss";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6869,6 +6870,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteSrt" line
                 || starts "    fsReadVtt" line
                 || starts "    fsWriteVtt" line
+                || starts "    fsReadAss" line
+                || starts "    fsWriteAss" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -17504,6 +17507,497 @@ function saDefaultHost(ctx) {
     return { ...r, cueCount: list.length,
       blockCount, text };
   };
+  // fsReadAss/fsWriteAss (cluster 97): ASS/SSA
+  // subtitle face. Serialize fully before any write.
+  const fsAssCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxEvents", 10000),
+      cap("maxStyles", 10000)];
+  };
+  const fsAssParseTime = (s) => {
+    const m = /^(\d+):([0-5]\d):([0-5]\d)\.(\d{2})$/
+      .exec(s);
+    if (!m) return null;
+    const ms = ((Number(m[1]) * 60
+      + Number(m[2])) * 60 + Number(m[3])) * 1000
+      + Number(m[4]) * 10;
+    return Number.isSafeInteger(ms) ? ms : null;
+  };
+  const fsAssFmtTime = (ms) => {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const totalSec = Math.floor(ms / 1000);
+    const cs = Math.floor((ms - totalSec * 1000) / 10);
+    const se = totalSec - Math.floor(totalSec / 60) * 60;
+    const totalMin = Math.floor(totalSec / 60);
+    const mi = totalMin - Math.floor(totalMin / 60) * 60;
+    const h = Math.floor(totalMin / 60);
+    return h + ":" + p2(mi) + ":" + p2(se)
+      + "." + p2(cs);
+  };
+  const fsAssSplit = (s, n) => {
+    const parts = s.split(",");
+    if (parts.length < n) return null;
+    if (parts.length > n)
+      return parts.slice(0, n - 1)
+        .concat([parts.slice(n - 1).join(",")]);
+    return parts;
+  };
+  const fsAssStyleFormat = ["Name", "Fontname",
+    "Fontsize", "PrimaryColour", "SecondaryColour",
+    "OutlineColour", "BackColour", "Bold", "Italic",
+    "Underline", "StrikeOut", "ScaleX", "ScaleY",
+    "Spacing", "Angle", "BorderStyle", "Outline",
+    "Shadow", "Alignment", "MarginL", "MarginR",
+    "MarginV", "Encoding"];
+  const fsAssEventFormat = ["Layer", "Start", "End",
+    "Style", "Name", "MarginL", "MarginR", "MarginV",
+    "Effect", "Text"];
+  ctx.fsReadAss = (path, options = {}) => {
+    const face = "fsReadAss";
+    const [maxBytes, maxEvents, maxStyles] =
+      fsAssCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const scriptInfo = [];
+    const info = {};
+    const styles = [];
+    const events = [];
+    const extraSections = [];
+    let styleFormat = null;
+    let eventFormat = null;
+    let section = null;
+    let extra = null;
+    const seen = new Set();
+    const parseFormat = (lineNo, rest, what) => {
+      const names = rest.split(",")
+        .map((s) => s.trim());
+      if (names.some((s) => s === ""))
+        throw bad(lineNo, what
+          + " Format has an empty field name");
+      const lower = names.map((s) => s.toLowerCase());
+      if (new Set(lower).size !== lower.length)
+        throw bad(lineNo, what
+          + " Format repeats a field name");
+      return names;
+    };
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < raw.length; i++) {
+      const lineNo = i + 1;
+      const line = raw[i];
+      if (fsIcsCtrl.test(line))
+        throw bad(lineNo, "control character");
+      const trimmed = line.trim();
+      if (trimmed === "" || trimmed.startsWith(";"))
+        continue;
+      const sec = /^\[(.+)\]$/.exec(trimmed);
+      if (sec) {
+        const name = sec[1].trim();
+        const lower = name.toLowerCase();
+        extra = null;
+        if (lower === "script info"
+            || lower === "v4+ styles"
+            || lower === "v4 styles"
+            || lower === "events") {
+          const key = lower === "v4 styles"
+            ? "v4+ styles" : lower;
+          if (seen.has(key))
+            throw bad(lineNo,
+              "duplicate section [" + name + "]");
+          seen.add(key);
+          section = key;
+        } else {
+          section = "extra";
+          extra = { name, lines: [] };
+          extraSections.push(extra);
+        }
+        continue;
+      }
+      if (section === null)
+        throw bad(lineNo,
+          "content before first section header");
+      if (section === "extra") {
+        extra.lines.push(line);
+        continue;
+      }
+      if (section === "script info") {
+        const colon = line.indexOf(":");
+        if (colon < 0)
+          throw bad(lineNo,
+            "Script Info line needs Key: Value");
+        const key = line.slice(0, colon).trim();
+        if (key === "")
+          throw bad(lineNo, "empty Script Info key");
+        const value = line.slice(colon + 1).trim();
+        scriptInfo.push({ key, value });
+        const lk = key.toLowerCase();
+        if (lk in info) {
+          if (Array.isArray(info[lk]))
+            info[lk].push(value);
+          else info[lk] = [info[lk], value];
+        } else info[lk] = value;
+        continue;
+      }
+      const colon = line.indexOf(":");
+      if (colon < 0)
+        throw bad(lineNo, "expected Key: fields");
+      const key = line.slice(0, colon).trim()
+        .toLowerCase();
+      const rest = line.slice(colon + 1);
+      if (section === "v4+ styles") {
+        if (key === "format") {
+          if (styleFormat !== null)
+            throw bad(lineNo, "duplicate Styles Format");
+          styleFormat = parseFormat(lineNo, rest,
+            "Styles");
+          continue;
+        }
+        if (key !== "style")
+          throw bad(lineNo,
+            "Styles line must be Format or Style");
+        if (styleFormat === null)
+          throw bad(lineNo,
+            "Style before Styles Format");
+        if (styles.length >= maxStyles)
+          throw bad(lineNo, "over maxStyles "
+            + maxStyles + "; raise the cap");
+        const fields = fsAssSplit(rest,
+          styleFormat.length);
+        if (fields === null)
+          throw bad(lineNo, "Style has fewer fields"
+            + " than Format");
+        const style = {};
+        styleFormat.forEach((name, j) => {
+          style[name.toLowerCase()] =
+            fields[j].trim();
+        });
+        styles.push(style);
+        continue;
+      }
+      if (key === "format") {
+        if (eventFormat !== null)
+          throw bad(lineNo, "duplicate Events Format");
+        eventFormat = parseFormat(lineNo, rest,
+          "Events");
+        const lower = eventFormat
+          .map((s) => s.toLowerCase());
+        if (!lower.includes("start")
+            || !lower.includes("end"))
+          throw bad(lineNo,
+            "Events Format needs Start and End");
+        continue;
+      }
+      if (key !== "dialogue" && key !== "comment")
+        throw bad(lineNo,
+          "Events line must be Format, Dialogue"
+          + " or Comment");
+      if (eventFormat === null)
+        throw bad(lineNo, "event before Events Format");
+      if (events.length >= maxEvents)
+        throw bad(lineNo, "over maxEvents "
+          + maxEvents + "; raise the cap");
+      const fields = fsAssSplit(rest,
+        eventFormat.length);
+      if (fields === null)
+        throw bad(lineNo, "event has fewer fields"
+          + " than Format");
+      const event = { kind: key === "dialogue"
+        ? "Dialogue" : "Comment" };
+      eventFormat.forEach((name, j) => {
+        const lk = name.toLowerCase();
+        event[lk] = lk === "text" ? fields[j]
+          : fields[j].trim();
+      });
+      const startMs = fsAssParseTime(event.start);
+      const endMs = fsAssParseTime(event.end);
+      if (startMs === null || endMs === null)
+        throw bad(lineNo, "bad event time "
+          + event.start + " --> " + event.end);
+      if (!(endMs > startMs))
+        throw bad(lineNo,
+          "event end must be after start");
+      event.startMs = startMs;
+      event.endMs = endMs;
+      event.start = fsAssFmtTime(startMs);
+      event.end = fsAssFmtTime(endMs);
+      if (event.text === undefined) event.text = null;
+      events.push(event);
+    }
+    if (section === null)
+      throw bad(1, "no section header");
+    return { path: norm, size: got.bytes.length,
+      scriptInfo, info, styles, styleFormat,
+      events, eventFormat, extraSections,
+      sectionCount: seen.size + extraSections.length,
+      styleCount: styles.length,
+      eventCount: events.length };
+  };
+  ctx.fsWriteAss = (path, data, options = {}) => {
+    const face = "fsWriteAss";
+    const [maxBytes, maxEvents, maxStyles] =
+      fsAssCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\r\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    let obj;
+    if (Array.isArray(data)) obj = { events: data };
+    else if (data && typeof data === "object")
+      obj = data;
+    else throw bad("data must be an event array"
+      + " or {events}");
+    const events = obj.events ?? [];
+    const styles = obj.styles ?? [];
+    if (!Array.isArray(events))
+      throw bad("events must be an array");
+    if (!Array.isArray(styles))
+      throw bad("styles must be an array");
+    if (events.length > maxEvents)
+      throw bad("over maxEvents " + maxEvents
+        + "; raise the cap");
+    if (styles.length > maxStyles)
+      throw bad("over maxStyles " + maxStyles
+        + "; raise the cap");
+    const checkFormat = (fmt, dflt, what) => {
+      const names = fmt ?? dflt;
+      if (!Array.isArray(names) || names.length === 0
+          || names.some((s) => typeof s !== "string"
+            || s.trim() === "" || s.includes(",")
+            || fsIcsCtrl.test(s)))
+        throw bad(what + " format must be field names");
+      const clean = names.map((s) => s.trim());
+      const lower = clean.map((s) => s.toLowerCase());
+      if (new Set(lower).size !== lower.length)
+        throw bad(what + " format repeats a field");
+      return clean;
+    };
+    const styleFormat = checkFormat(obj.styleFormat,
+      fsAssStyleFormat, "style");
+    const eventFormat = checkFormat(obj.eventFormat,
+      fsAssEventFormat, "event");
+    const eventLower = eventFormat
+      .map((s) => s.toLowerCase());
+    if (!eventLower.includes("start")
+        || !eventLower.includes("end"))
+      throw bad("event format needs Start and End");
+    const cleanValue = (v, what, last) => {
+      if (v === undefined || v === null) return "";
+      if (typeof v === "number"
+          || typeof v === "boolean") v = String(v);
+      if (typeof v !== "string"
+          || fsIcsCtrl.test(v)
+          || v.includes("\n") || v.includes("\r"))
+        throw bad(what + " must be a string without"
+          + " control characters or newlines");
+      if (!last && v.includes(","))
+        throw bad(what + " must not contain a comma");
+      return v;
+    };
+    const fieldOf = (o, name) => {
+      const lk = name.toLowerCase();
+      if (o[lk] !== undefined) return o[lk];
+      return o[name];
+    };
+    let infoLines;
+    const si = obj.scriptInfo;
+    if (si === undefined || si === null
+        || (Array.isArray(si) && si.length === 0)
+        || (typeof si === "object"
+          && !Array.isArray(si)
+          && Object.keys(si).length === 0))
+      infoLines = ["ScriptType: v4.00+"];
+    else {
+      const pairs = Array.isArray(si)
+        ? si.map((p) => {
+            if (!p || typeof p !== "object")
+              throw bad("scriptInfo entries must be"
+                + " {key,value}");
+            return [p.key, p.value];
+          })
+        : Object.entries(si);
+      infoLines = pairs.map(([k, v]) => {
+        if (typeof k !== "string" || k.trim() === ""
+            || k.includes(":") || fsIcsCtrl.test(k)
+            || k.includes("\n") || k.includes("\r"))
+          throw bad("scriptInfo key must be a"
+            + " non-empty string without a colon");
+        return k.trim() + ": "
+          + cleanValue(v, "scriptInfo value", true);
+      });
+    }
+    const styleLines = styles.map((style) => {
+      if (typeof style === "string") {
+        if (fsIcsCtrl.test(style)
+            || style.includes("\n")
+            || style.includes("\r")
+            || fsAssSplit(style,
+              styleFormat.length) === null)
+          throw bad("raw style string needs at least"
+            + " Format-many fields, no newlines");
+        return "Style: " + style;
+      }
+      if (!style || typeof style !== "object"
+          || Array.isArray(style))
+        throw bad("styles must be objects or strings");
+      return "Style: " + styleFormat
+        .map((name, j) => cleanValue(
+          fieldOf(style, name), "style " + name,
+          j === styleFormat.length - 1).trim())
+        .join(",");
+    });
+    const timeOf = (event, msName, strName) => {
+      let ms = null;
+      if (event[msName] !== undefined
+          && event[msName] !== null) {
+        if (!(Number.isInteger(event[msName])
+            && event[msName] >= 0))
+          throw bad(msName
+            + " must be an integer >= 0");
+        if (Math.floor(event[msName] / 10) * 10
+            !== event[msName])
+          throw bad(msName + " must be a multiple"
+            + " of 10 (centisecond precision)");
+        ms = event[msName];
+      }
+      if (event[strName] !== undefined
+          && event[strName] !== null) {
+        if (typeof event[strName] !== "string")
+          throw bad(strName
+            + " must be a timestamp string");
+        const parsed =
+          fsAssParseTime(event[strName].trim());
+        if (parsed === null)
+          throw bad("bad " + strName
+            + " timestamp " + event[strName]);
+        if (ms !== null && ms !== parsed)
+          throw bad(msName + " and " + strName
+            + " disagree");
+        ms = parsed;
+      }
+      if (ms === null)
+        throw bad("event needs " + msName
+          + " or " + strName);
+      return ms;
+    };
+    const defaults = { layer: "0", style: "Default",
+      name: "", marginl: "0", marginr: "0",
+      marginv: "0", effect: "", text: "" };
+    const eventLines = events.map((event) => {
+      if (!event || typeof event !== "object"
+          || Array.isArray(event))
+        throw bad("events must be objects");
+      const kind = event.kind ?? "Dialogue";
+      if (kind !== "Dialogue" && kind !== "Comment")
+        throw bad("event kind must be Dialogue"
+          + " or Comment");
+      const startMs = timeOf(event, "startMs", "start");
+      const endMs = timeOf(event, "endMs", "end");
+      if (!(endMs > startMs))
+        throw bad("event end must be after start");
+      const fields = eventFormat.map((name, j) => {
+        const lk = name.toLowerCase();
+        const last = j === eventFormat.length - 1;
+        if (lk === "start")
+          return fsAssFmtTime(startMs);
+        if (lk === "end")
+          return fsAssFmtTime(endMs);
+        let v = fieldOf(event, name);
+        if (v === undefined || v === null)
+          v = defaults[lk] ?? "";
+        const clean = cleanValue(v, "event " + name,
+          last);
+        return lk === "text" ? clean : clean.trim();
+      });
+      return kind + ": " + fields.join(",");
+    });
+    const extra = obj.extraSections ?? [];
+    if (!Array.isArray(extra))
+      throw bad("extraSections must be an array");
+    const extraBlocks = extra.map((sec) => {
+      if (!sec || typeof sec !== "object"
+          || typeof sec.name !== "string"
+          || sec.name.trim() === ""
+          || sec.name.includes("[")
+          || sec.name.includes("]")
+          || fsIcsCtrl.test(sec.name)
+          || !Array.isArray(sec.lines)
+          || sec.lines.some((l) => typeof l !== "string"
+            || fsIcsCtrl.test(l)
+            || l.includes("\n") || l.includes("\r")))
+        throw bad("extraSections entries must be"
+          + " {name,lines} without control characters");
+      const lower = sec.name.trim().toLowerCase();
+      if (lower === "script info"
+          || lower === "v4+ styles"
+          || lower === "v4 styles"
+          || lower === "events")
+        throw bad("extraSections must not repeat"
+          + " a known section");
+      return ["[" + sec.name.trim() + "]"]
+        .concat(sec.lines).join(eol);
+    });
+    const blocks = ["[Script Info]" + eol
+      + infoLines.join(eol)];
+    const wantStyles = styles.length > 0
+      || obj.styleFormat !== undefined
+      && obj.styleFormat !== null;
+    if (wantStyles)
+      blocks.push("[V4+ Styles]" + eol
+        + "Format: " + styleFormat.join(", ")
+        + (styleLines.length
+          ? eol + styleLines.join(eol) : ""));
+    blocks.push("[Events]" + eol
+      + "Format: " + eventFormat.join(", ")
+      + (eventLines.length
+        ? eol + eventLines.join(eol) : ""));
+    const all = blocks.concat(extraBlocks);
+    const text = all.join(eol + eol) + eol;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, styleCount: styles.length,
+      eventCount: events.length,
+      sectionCount: all.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -23274,6 +23768,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteSrt(path, data, options) { if (!ctx.fsWriteSrt) throw new Error("sa-wasm: fsWriteSrt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteSrt(path, data, options); },
     fsReadVtt(path, options) { if (!ctx.fsReadVtt) throw new Error("sa-wasm: fsReadVtt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadVtt(path, options); },
     fsWriteVtt(path, data, options) { if (!ctx.fsWriteVtt) throw new Error("sa-wasm: fsWriteVtt needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteVtt(path, data, options); },
+    fsReadAss(path, options) { if (!ctx.fsReadAss) throw new Error("sa-wasm: fsReadAss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadAss(path, options); },
+    fsWriteAss(path, data, options) { if (!ctx.fsWriteAss) throw new Error("sa-wasm: fsWriteAss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteAss(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 380000
+     && String.length e2e_glue < 400000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9655,6 +9655,47 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadVtt('s/nohead.vtt'))+','+err(()=>api.fsReadVtt('s/badtime.vtt'))+','+err(()=>api.fsReadVtt('s/rev.vtt'))+','+err(()=>api.fsReadVtt('s/notext.vtt'))+','+err(()=>api.fsReadVtt('s/idonly.vtt'))+','+err(()=>api.fsReadVtt('s/blank.vtt'))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{id:'a --> b',startMs:0,endMs:1000,text:'x'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:0,endMs:1000,text:'a\\n\\nb'}]))+','+err(()=>api.fsWriteVtt('s/ok.vtt',{cues:[],notes:['hello']}))+','+JSON.stringify(api.fsWriteVtt('s/crlf.vtt',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteVtt('s/ok.vtt',[{startMs:0,endMs:1,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxCues:0}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxBlocks:0}))+','+err(()=>api.fsReadVtt('s/ok.vtt',{maxBytes:2}))+','+err(()=>api.fsReadVtt('s/bin.dat'))+','+api.fsReadVtt('s/ok.vtt').cues[0].text+','+err(()=>api.fsReadVtt('s'))+','+err(()=>api.fsReadVtt('nope'))+','+err(()=>api.fsReadVtt('dangle'))+','+err(()=>api.fsReadVtt('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"WEBVTT\\r\\n\\r\\n00:00.000 --> 00:01.500\\r\\nA\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 97: fsReadAss/fsWriteAss
+     ASS/SSA subtitle face. *)
+  check_glue "ass97 read sections write"
+    lk55_src
+    (shim_js
+     ^ "const ASS='[Script Info]\\nTitle: My Show\\nScriptType: v4.00+\\n\\n[V4+ Styles]\\nFormat: Name, Fontname, Fontsize\\nStyle: Default,Arial,20\\nStyle: Alt,Georgia,24\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:01.00,0:00:02.50,Default,Bob,0,0,0,,Hello, world\\nComment: 0,0:00:03.00,0:00:04.25,Alt,,0,0,0,,note\\n\\n[Custom]\\nRaw: keep\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ass97a',webFsFiles:{'s/a.ass':ASS}});"
+     ^ "const r=api.fsReadAss('s/a.ass');const e=r.events;"
+     ^ "const w=api.fsWriteAss('s/out.ass',r);"
+     ^ "const back=api.fsReadAss('s/out.ass');"
+     ^ "const w2=api.fsWriteAss('s/lf.ass',[{startMs:0,end:'0:00:01.50',text:'One, two'}],{lineEnding:'\\n'});"
+     ^ "console.log([r.info.title,r.info.scripttype,r.styleFormat.join('/'),r.styles[1].name+'/'+r.styles[1].fontsize,r.styleCount,r.eventCount,r.sectionCount,e[0].kind,e[0].startMs,e[0].endMs,e[0].name,JSON.stringify(e[0].text),e[1].kind,e[1].end,r.extraSections[0].name+'/'+r.extraSections[0].lines[0],w.created+'/'+w.styleCount+'/'+w.eventCount+'/'+w.sectionCount,JSON.stringify(w.text),back.events[0].text,back.extraSections[0].lines[0],JSON.stringify(w2.text)].join('|'))")
+    "My Show|v4.00+|Name/Fontname/Fontsize|Alt/24|2|2|4|Dialogue|1000|2500|Bob|\"Hello, world\"|Comment|0:00:04.25|Custom/Raw: keep|true/2/2/4|\"[Script Info]\\r\\nTitle: My Show\\r\\nScriptType: v4.00+\\r\\n\\r\\n[V4+ Styles]\\r\\nFormat: Name, Fontname, Fontsize\\r\\nStyle: Default,Arial,20\\r\\nStyle: Alt,Georgia,24\\r\\n\\r\\n[Events]\\r\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\r\\nDialogue: 0,0:00:01.00,0:00:02.50,Default,Bob,0,0,0,,Hello, world\\r\\nComment: 0,0:00:03.00,0:00:04.25,Alt,,0,0,0,,note\\r\\n\\r\\n[Custom]\\r\\nRaw: keep\\r\\n\"|Hello, world|Raw: keep|\"[Script Info]\\nScriptType: v4.00+\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:00.00,0:00:01.50,Default,,0,0,0,,One, two\\n\"";
+  check_glue "ass97 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const ASS='[Events]\\nFormat: Start, End, Text\\nDialogue: 0:00:00.00,0:00:01.00,A\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ass97b',webFsFiles:{'s/list.ass':ASS}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.ass','s/link.ass');"
+     ^ "api.fsLink('s/list.ass','s/hard.ass');"
+     ^ "api.fsChmod('s/list.ass',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteAss('s/link.ass',[{startMs:0,endMs:1000,text:'B'}]);"
+     ^ "const w2=api.fsWriteAss('new/deep/cfg.ass',[{startMs:0,endMs:1000,text:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadAss('s/list.ass').events[0].text+','+api.fsReadAss('s/hard.ass').events[0].text+','+api.fsStat('s/list.ass').mode.toString(8)+','+w2.created+','+api.fsReadAss('new/deep/cfg.ass').events[0].text+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.ass|modify:s/hard.ass|create:new|create:new/deep|create:new/deep/cfg.ass";
+  check_glue "ass97 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const ASS='[Events]\\nFormat: Start, End, Text\\nDialogue: 0:00:00.00,0:00:01.00,A\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ass97c',webFsFiles:{'s/ok.ass':ASS,'s/nosec.ass':'Title: x\\n','s/blank.ass':'','s/dup.ass':'[Events]\\nFormat: Start, End, Text\\n[Events]\\n','s/noformat.ass':'[Events]\\nDialogue: 0,0:00:01.00,0:00:02.00,X\\n','s/badtime.ass':'[Events]\\nFormat: Start, End, Text\\nDialogue: 0:00:61.00,0:01:00.00,X\\n','s/rev.ass':'[Events]\\nFormat: Start, End, Text\\nDialogue: 0:00:02.00,0:00:02.00,X\\n','s/few.ass':'[Events]\\nFormat: Layer, Start, End, Text\\nDialogue: 0,0:00:01.00\\n','s/badinfo.ass':'[Script Info]\\nNoColon\\n','s/badstyle.ass':'[V4+ Styles]\\nFormat: Name, Fontname\\nStyle: Only\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadAss('s/nosec.ass'))+','+err(()=>api.fsReadAss('s/blank.ass'))+','+err(()=>api.fsReadAss('s/dup.ass'))+','+err(()=>api.fsReadAss('s/noformat.ass'))+','+err(()=>api.fsReadAss('s/badtime.ass'))+','+err(()=>api.fsReadAss('s/rev.ass'))+','+err(()=>api.fsReadAss('s/few.ass'))+','+err(()=>api.fsReadAss('s/badinfo.ass'))+','+err(()=>api.fsReadAss('s/badstyle.ass'))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:5,endMs:5,text:'x'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:1,endMs:1000,text:'x'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:0,endMs:1000,text:'a\\nb'}]))+','+err(()=>api.fsWriteAss('s/ok.ass',{events:[],extraSections:[{name:'Events',lines:[]}]}))+','+JSON.stringify(api.fsWriteAss('s/lf.ass',[{startMs:0,endMs:1500,text:'A'}],{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteAss('s/ok.ass',[{startMs:0,endMs:1000,text:'x'}],{lineEnding:'x'}))+','+err(()=>api.fsReadAss('s/ok.ass',{maxEvents:0}))+','+err(()=>api.fsReadAss('s/ok.ass',{maxBytes:2}))+','+err(()=>api.fsReadAss('s/bin.dat'))+','+api.fsReadAss('s/ok.ass').events[0].text+','+err(()=>api.fsReadAss('s'))+','+err(()=>api.fsReadAss('nope'))+','+err(()=>api.fsReadAss('dangle'))+','+err(()=>api.fsReadAss('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"[Script Info]\\nScriptType: v4.00+\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:00.00,0:00:01.50,Default,,0,0,0,,A\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9714,7 +9755,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 370000)
+     && String.length g_fs < 390000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

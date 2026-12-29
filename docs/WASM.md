@@ -2151,6 +2151,63 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
   ELOOP:40。授权/OPFS 走 overlay。glue 上限
   e2e<380000（373130）、fs-only<370000。
+- **JS ASS/SSA 字幕面（cluster 97，本地分支待集成）**：
+  `api.fsReadAss(path,{maxBytes?,maxEvents?,maxStyles?})`
+  回 `{path,size,scriptInfo,info,styles,styleFormat,
+  events,eventFormat,extraSections,sectionCount,
+  styleCount,eventCount}`。BOM 剥、CRLF/LF/CR 分行，
+  空行与 `;` 注释行跳过（注释不保留，已披露）。
+  段头 `[Name]`：已知段 Script Info / V4+ Styles
+  （V4 Styles 同）/ Events 大小写不敏感、重复
+  EINVAL；未知段原文 `{name,lines}` 入 extraSections。
+  首段前内容、空文件（无段）EINVAL；缺 Script
+  Info/Styles/Events 容许为空（已披露）。
+  Script Info 行 `Key: Value`（首冒号分、值 trim），
+  scriptInfo 出现序 `[{key,value}]`，info 小写键
+  映射（重复成数组），无冒号 EINVAL。Styles 须
+  Format 行在 Style 行前且仅一次，styleFormat
+  原名，style 对象小写格式名键、值 trim，字段
+  少于 Format EINVAL、多余逗号并入末字段；其余
+  行 EINVAL。Events 须 Format 在 Dialogue/Comment
+  前且仅一次，Format 须含 Start/End；event 为
+  `{kind,...小写格式字段,startMs,endMs,start,end,
+  text}`，Text 可含逗号（多余逗号并入末字段），
+  时间 `H:MM:SS.cc` 厘秒、start/end 规范形、
+  startMs/endMs 整数毫秒（10 的倍数），end 须
+  > start，文本覆盖标记原文不解释（已披露）；
+  其余行 EINVAL。坏行 EINVAL:1 带 `e.line` 无
+  部分；NUL EINVAL:1。
+  `api.fsWriteAss(path,data,{lineEnding?,maxBytes?,
+  maxEvents?,maxStyles?,createParents?,mode?,uid?,
+  gid?,lastModified?})`
+  回 `{path,size,written,created,styleCount,
+  eventCount,sectionCount,text}`：data 为 event
+  数组、`{scriptInfo?,styles?,styleFormat?,events?,
+  eventFormat?,extraSections?}` 或读回结果。缺省
+  标准 ASS style Format（23 字段）与 event Format
+  （Layer,Start,End,Style,Name,MarginL,MarginR,
+  MarginV,Effect,Text）；Styles 段仅 styles/
+  styleFormat 给时写，Events 恒写，scriptInfo
+  缺省写 `ScriptType: v4.00+`。scriptInfo 为
+  `[{key,value}]` 或扁平对象；style 为格式名键
+  对象（大小写不敏感）或原始字段串；event 为
+  `{kind?,startMs|start,endMs|end,text,...}`，其余
+  格式字段小写名取（layer/style/name/margin*
+  缺省 0/Default//0），两形时间同给须一致，ms
+  须 10 的倍数（厘秒精度，已披露）。字段值无
+  换行/控制字符，非末字段无逗号，text 逗号可、
+  换行 EINVAL（用 `\N` 字面，已披露）。
+  extraSections 原文写于 Events 后、已知段名
+  EINVAL；段交错次序不保留（已披露）。
+  lineEnding 缺省 CRLF 或 LF（其余 EINVAL），
+  段间空行、文件尾换行。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、maxEvents
+  10000、maxStyles 10000，超限 EINVAL:1 无部分。
+  写走 fsWriteCommon：createParents、symlink
+  写穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<400000（391197）、fs-only<390000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
