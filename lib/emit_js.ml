@@ -60393,17 +60393,19 @@ let dispatch_strip =
   | _ -> true
 
 (* Dispatch strip round 1 + fixed-offset store
-   extension (js142 audit, opt-in checkpoint;
-   SA_JS_DISPATCH_STRIP1=1 enables, default off
-   at checkpoint): see strip1_body below.  The
-   switch also controls whether the js140/js141
-   strip passes omit their unreachable appended
-   [return $z(1);] tail, so disabling restores
-   the js141 default verbatim. *)
+   extension (js142 audit, default on since
+   2026-12-29 per muse DM98039 three-negative
+   rule after harness 24/24 strip1;
+   SA_JS_DISPATCH_STRIP1=0 disables): see
+   strip1_body below.  The switch also controls
+   whether the js140/js141 strip passes omit
+   their unreachable appended [return $z(1);]
+   tail, so disabling restores the js141
+   default verbatim. *)
 let dispatch_strip1 =
   match Sys.getenv_opt "SA_JS_DISPATCH_STRIP1" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let dispatch_strip_range ~min_labels ~relaxed_final ~omit_dead orig =
   begin
@@ -61318,8 +61320,8 @@ let fixedext_body orig =
     end
   end
 
-(* Dispatch strip round 1 (js142 audit, opt-in
-   checkpoint; SA_JS_DISPATCH_STRIP1=1 enables):
+(* Dispatch strip round 1 (js142 audit, default
+   on; SA_JS_DISPATCH_STRIP1=0 disables):
    a third strip pass at [min_labels = 1] over
    the js141 output, stripping the remaining
    clean sequential units (136 units of k = 1/2
