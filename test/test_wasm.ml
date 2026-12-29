@@ -8491,6 +8491,93 @@ L_ENTRY:
      ^ "+api.fsTail('s/a.txt',{lines:1}).text.trim())")
     ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
      ^ "EISDIR,ENOENT,ENOENT,ELOOP,two");
+  (* Cluster 78: fsReadJson/fsWriteJson config face. *)
+  check_glue "json78 roundtrip indent reviver replacer"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'json78a',"
+     ^ "webFsFiles:{'cfg/app.json':'{\"name\":\"x\","
+     ^ "\"n\":2}'}});"
+     ^ "const r=api.fsReadJson('cfg/app.json',"
+     ^ "{reviver:(k,v)=>k==='n'?v*10:v});"
+     ^ "const w=api.fsWriteJson('cfg/out.json',"
+     ^ "{a:1,list:[true,null]},"
+     ^ "{replacer:(k,v)=>k==='a'?v+1:v});"
+     ^ "const w2=api.fsWriteJson('cfg/min.json',"
+     ^ "[1,2],{indent:0,newline:false});"
+     ^ "const back=api.fsReadJson('cfg/out.json');"
+     ^ "console.log(r.value.name+','+r.value.n+','"
+     ^ "+r.size+','+w.created+','+w.size+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+back.value.a+','+back.value.list.length+','"
+     ^ "+JSON.stringify(api.fsReadFile('cfg/min.json',"
+     ^ "{encoding:'utf8'}).text)+','+w2.size)")
+    ("x,20,18,true,49,"
+     ^ "\"{\\n  \\\"a\\\": 2,\\n  \\\"list\\\": [\\n"
+     ^ "    true,\\n    null\\n  ]\\n}\\n\",2,2,"
+     ^ "\"[1,2]\",5");
+  check_glue "json78 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'json78b',"
+     ^ "webFsFiles:{'s/cfg.json':"
+     ^ "'{\"v\":1}','keep.txt':'k'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('cfg.json','s/link.json');"
+     ^ "api.fsLink('s/cfg.json','s/hard.json');"
+     ^ "api.fsChmod('s/cfg.json',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteJson('s/link.json',{v:2});"
+     ^ "const w2=api.fsWriteJson('new/deep/cfg.json',"
+     ^ "{ok:true},{createParents:true});"
+     ^ "console.log(w.created+','"
+     ^ "+api.fsReadJson('s/cfg.json').value.v+','"
+     ^ "+api.fsReadJson('s/hard.json').value.v+','"
+     ^ "+api.fsStat('s/cfg.json').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadJson('new/deep/cfg.json').value.ok"
+     ^ "+','+seen.join('|'))")
+    "false,2,2,640,true,true,modify:s/cfg.json|modify:s/hard.json|create:new|create:new/deep|create:new/deep/cfg.json";
+  check_glue "json78 invalid circular caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'json78c',"
+     ^ "webFsFiles:{'s/ok.json':'{\"v\":1}',"
+     ^ "'s/bad.json':'{oops','s/empty.json':'  '}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([123,0,125]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={};circ.self=circ;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadJson('s/bad.json'))"
+     ^ "+','+err(()=>api.fsReadJson('s/empty.json'))"
+     ^ "+','+err(()=>api.fsReadJson('s/bin.dat'))"
+     ^ "+','+err(()=>api.fsReadJson('s/ok.json',"
+     ^ "{maxBytes:2}))"
+     ^ "+','+err(()=>api.fsReadJson('s/ok.json',"
+     ^ "{reviver:1}))"
+     ^ "+','+err(()=>api.fsWriteJson('s/ok.json',circ))"
+     ^ "+','+err(()=>api.fsWriteJson('s/ok.json',"
+     ^ "undefined))"
+     ^ "+','+err(()=>api.fsWriteJson('s/ok.json',"
+     ^ "{big:'xxxxxxxxxx'},{maxBytes:4}))"
+     ^ "+','+err(()=>api.fsWriteJson('s/ok.json',{},"
+     ^ "{indent:99}))"
+     ^ "+','+api.fsReadJson('s/ok.json').value.v+','"
+     ^ "+err(()=>api.fsReadJson('s'))+','"
+     ^ "+err(()=>api.fsReadJson('nope'))+','"
+     ^ "+err(()=>api.fsReadJson('dangle'))+','"
+     ^ "+err(()=>api.fsReadJson('loop')))")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,1,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";

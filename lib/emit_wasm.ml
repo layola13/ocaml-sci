@@ -6711,6 +6711,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsMirror"; "fsManifest"; "fsVerifyManifest";
         "fsSnapshot"; "fsRestoreSnapshot"; "fsFind";
         "fsHead"; "fsTail";
+        "fsReadJson"; "fsWriteJson";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6807,6 +6808,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsFind" line
                 || starts "    fsHead" line
                 || starts "    fsTail" line
+                || starts "    fsReadJson" line
+                || starts "    fsWriteJson" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -12005,6 +12008,105 @@ function saDefaultHost(ctx) {
     fsHeadTail("fsHead", false, path, options);
   ctx.fsTail = (path, options = {}) =>
     fsHeadTail("fsTail", true, path, options);
+  // fsReadJson/fsWriteJson (cluster 78): JSON
+  // config face pairing fsReadFile/fsWriteFile.
+  // Serialize/parse fully before any write, so a
+  // bad value never clobbers the target.
+  const fsJsonCap = (face, options) => {
+    const n = options.maxBytes ?? 1048576;
+    if (!(n === Infinity
+        || (Number.isInteger(n) && n >= 0)))
+      throw fsDirErr("EINVAL", 1, face
+        + " maxBytes must be a non-negative integer"
+        + ", got " + n);
+    return n;
+  };
+  ctx.fsReadJson = (path, options = {}) => {
+    const face = "fsReadJson";
+    const maxBytes = fsJsonCap(face, options);
+    if (options.reviver !== undefined
+        && typeof options.reviver !== "function")
+      throw fsDirErr("EINVAL", 1, face
+        + " reviver must be a function");
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    if (!text.trim())
+      throw fsDirErr("EINVAL", 1, face
+        + " empty JSON document at " + norm);
+    let value;
+    try {
+      value = JSON.parse(text, options.reviver);
+    } catch (e) {
+      const err = fsDirErr("EINVAL", 1, face
+        + " invalid JSON at " + norm + ": "
+        + (e && e.message || e));
+      const m = /position (\d+)/.exec(
+        String(e && e.message || ""));
+      if (m) err.position = Number(m[1]);
+      throw err;
+    }
+    return { path: norm, size: got.bytes.length,
+      value, text };
+  };
+  ctx.fsWriteJson = (path, value, options = {}) => {
+    const face = "fsWriteJson";
+    const maxBytes = fsJsonCap(face, options);
+    const indent = options.indent ?? 2;
+    if (!((Number.isInteger(indent)
+            && indent >= 0 && indent <= 10)
+        || (typeof indent === "string"
+            && indent.length <= 10)))
+      throw fsDirErr("EINVAL", 1, face
+        + " indent must be an integer 0..10 or a"
+        + " string up to 10 chars, got " + indent);
+    if (options.replacer !== undefined
+        && typeof options.replacer !== "function"
+        && !Array.isArray(options.replacer))
+      throw fsDirErr("EINVAL", 1, face
+        + " replacer must be a function or array");
+    let text;
+    try {
+      text = JSON.stringify(value,
+        options.replacer, indent);
+    } catch (e) {
+      throw fsDirErr("EINVAL", 1, face
+        + " value is not JSON-serializable: "
+        + (e && e.message || e));
+    }
+    if (text === undefined)
+      throw fsDirErr("EINVAL", 1, face
+        + " value is not JSON-serializable"
+        + " (undefined/function/symbol)");
+    if (options.newline !== false) text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + size + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -17734,6 +17836,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsFind(path, options) { if (!ctx.fsFind) throw new Error("sa-wasm: fsFind needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsFind(path, options); },
     fsHead(path, options) { if (!ctx.fsHead) throw new Error("sa-wasm: fsHead needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsHead(path, options); },
     fsTail(path, options) { if (!ctx.fsTail) throw new Error("sa-wasm: fsTail needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTail(path, options); },
+    fsReadJson(path, options) { if (!ctx.fsReadJson) throw new Error("sa-wasm: fsReadJson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadJson(path, options); },
+    fsWriteJson(path, value, options) { if (!ctx.fsWriteJson) throw new Error("sa-wasm: fsWriteJson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteJson(path, value, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

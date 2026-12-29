@@ -1398,6 +1398,34 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ELOOP:40。只读，授权/OPFS 走 overlay。
   glue 上限 e2e<185000（180826）、
   fs-only<175000（170649）。）
+- **JS JSON 配置面（cluster 78，本地分支待集成）**：
+  `api.fsReadJson(path,{maxBytes?,reviver?})`
+  回 `{path,size,value,text}`（配
+  fsReadFile/fsWriteFile/fsManifest：网页
+  配置/设置/状态文件即 JSON，不必调用方
+  手写 parse/stringify 与错误整形。UTF-8
+  解码、BOM 剥除；空/纯空白、非法 JSON、
+  NUL 二进制皆 EINVAL:1 响亮，引擎报
+  position 时带 `e.position`；reviver 非
+  函数 EINVAL:1）。`api.fsWriteJson(path,
+  value,{indent?,newline?,createParents?,
+  mode?,uid?,gid?,lastModified?,replacer?,
+  maxBytes?})` 回 `{path,size,written,
+  created,text}`：indent 缺省 2（整数
+  0..10 或 ≤10 字符字符串），newline 缺省
+  true 补尾随 `\n`；undefined/函数/
+  symbol/bigint、循环结构、replacer 顶层
+  回 undefined 皆 EINVAL:1 且目标不变
+  （先完整序列化后写）。maxBytes 缺省
+  1048576，读文件/写编码超限 EINVAL:1
+  无部分、目标不变。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接
+  共享 inode、mode/owner 保真、单个
+  modify watch。symlink 跟随，目录
+  EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。
+  glue 上限 e2e<185000（184543）、
+  fs-only<175000。）
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
