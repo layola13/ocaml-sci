@@ -33509,6 +33509,311 @@ let chain1_body body =
     end
   end
 
+(* Const1 complex-arg extension (js133 audit):
+   const1 (js72) only rewrote plain-ident args
+   [$f(x,1) -> $W(x)], [$r(x,1) -> $Z(x)] using
+   helpers [const $W=x=>$f(x,1);] /
+   [const $Z=x=>$r(x,1);].  Complex first args
+   (969 [$f] + 127 [$r] sites on connect after
+   the helper definitions, e.g.
+   [$f($p2(x),1)]) remained.  This pass rewrites
+   those to [$W(ARG)] / [$Z(ARG)].  Text sim on
+   js132 default: raw -2,192 / gzip9 -556 /
+   brotli11 -62 three-negative ($d->$Q complex
+   sites measure brotli +379 alone and are not
+   rewritten).  Semantics: the helper is
+   [x=>$f(x,1)], ARG is evaluated exactly once
+   before the call in both forms, evaluation
+   order and throw point are unchanged, and
+   [$f]/[$r] are plain runtime functions called
+   without [this].  Guards: both helper
+   definitions present exactly once, sites only
+   after both definitions (no TDZ reference),
+   exactly two args with second arg the literal
+   [1], first arg non-empty, not spread, no
+   [/] or [;] in first arg (no regex/division
+   ambiguity in the balanced scan), strings /
+   comments verbatim, dynamic surface /
+   template aborts, no assignment or
+   redeclaration of [$f]/[$r]/[$W]/[$Z] in the
+   body (param shadowing not scanned: generated
+   params are letters / µk / A0-form, [$] names
+   are the helper namespace; BEAR review
+   asked), per-helper >=30 sites.  Outermost
+   pass, after chain1.  Opt-in checkpoint:
+   SA_JS_CONST1X=1, default off. *)
+let const1x =
+  match Sys.getenv_opt "SA_JS_CONST1X" with
+  | Some "1" -> true
+  | _ -> false
+
+let const1x_body body =
+  if not const1x then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    let find_all sub =
+      let ls = String.length sub in
+      let rec go i acc =
+        if i + ls > n then List.rev acc
+        else if String.sub body i ls = sub then
+          go (i + 1) (i :: acc)
+        else go (i + 1) acc
+      in
+      go 0 []
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else
+      match
+        ( find_all "const $W=x=>$f(x,1);",
+          find_all "const $Z=x=>$r(x,1);" )
+      with
+      | [ dw ], [ dz ] -> begin
+          let def_end =
+            max (dw + String.length "const $W=x=>$f(x,1);")
+              (dz + String.length "const $Z=x=>$r(x,1);")
+          in
+          let is_ident c =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9') || c = '_' || c = '$'
+          in
+          let is_digit c = c >= '0' && c <= '9' in
+          let abort = ref false in
+          (* binding guard + site collection in one
+             sequential scan *)
+          let sites = ref [] in
+          let counts = Array.make 2 0 in
+          let i = ref 0 in
+          let prev_sig = ref '\000' in
+          let prev_word = ref "" in
+          let skip_string () =
+            let c = body.[!i] in
+            incr i;
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = body.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = c then closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            prev_sig := '"';
+            prev_word := ""
+          in
+          let skip_comment () =
+            if body.[!i + 1] = '/' then begin
+              while !i < n && body.[!i] <> '\n' do
+                incr i
+              done
+            end
+            else begin
+              i := !i + 2;
+              let closed = ref false in
+              while (not !closed) && !i + 1 < n do
+                if body.[!i] = '*' && body.[!i + 1] = '/'
+                then begin
+                  i := !i + 2;
+                  closed := true
+                end
+                else incr i
+              done;
+              if not !closed then abort := true
+            end
+          in
+          (* parse a call at [!i] (ident already read,
+             [body.[!i] = '(']); returns
+             [(arg1_start, arg1_end, call_end)] when
+             exactly two args and second is [1] *)
+          let parse_call () =
+            let j = ref (!i + 1) in
+            let depth = ref 1 in
+            let arg_start = ref !j in
+            let args = ref [] in
+            let bad = ref false in
+            while (not !bad) && !depth > 0 && !j < n do
+              let c = body.[!j] in
+              if c = '"' || c = '\'' then begin
+                incr j;
+                let closed = ref false in
+                while (not !closed) && !j < n do
+                  let d = body.[!j] in
+                  incr j;
+                  if d = '\\' && !j < n then incr j
+                  else if d = c then closed := true
+                  else if d = '\n' then bad := true
+                done;
+                if not !closed then bad := true
+              end
+              else if
+                c = '/' && !j + 1 < n
+                && (body.[!j + 1] = '/'
+                    || body.[!j + 1] = '*')
+              then bad := true
+              else begin
+                (match c with
+                 | '(' | '[' | '{' -> incr depth
+                 | ')' | ']' | '}' ->
+                     decr depth;
+                     if !depth = 0 then
+                       args :=
+                         (!arg_start, !j) :: !args
+                 | ',' when !depth = 1 ->
+                     args := (!arg_start, !j) :: !args;
+                     arg_start := !j + 1
+                 | '/' | ';' -> bad := true
+                 | _ -> ());
+                incr j
+              end
+            done;
+            if !bad || !depth <> 0 then None
+            else
+              match List.rev !args with
+              | [ (a1, b1); (a2, b2) ]
+                when String.sub body a2 (b2 - a2) = "1"
+                     && b1 > a1
+                     && not
+                          (b1 - a1 >= 3
+                           && String.sub body a1 3 = "...")
+                ->
+                  Some (a1, b1, !j)
+              | _ -> None
+          in
+          while (not !abort) && !i < n do
+            let c = body.[!i] in
+            if c = '"' || c = '\'' then skip_string ()
+            else if
+              c = '/' && !i + 1 < n
+              && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+            then skip_comment ()
+            else if c = '/' then begin
+              if
+                not
+                  (is_ident !prev_sig || !prev_sig = ')'
+                   || !prev_sig = ']' || !prev_sig = '"')
+              then abort := true;
+              prev_sig := c;
+              prev_word := "";
+              incr i
+            end
+            else if
+              is_ident c && not (is_digit c)
+              && (!i = 0 || not (is_ident body.[!i - 1]))
+            then begin
+              let start = !i in
+              while !i < n && is_ident body.[!i] do
+                incr i
+              done;
+              let w = String.sub body start (!i - start) in
+              let guarded =
+                w = "$f" || w = "$r" || w = "$W" || w = "$Z"
+              in
+              if guarded then begin
+                (* redeclaration (the two helper defs
+                   themselves are at [dw]/[dz]) *)
+                if
+                  List.mem !prev_word
+                    [ "let"; "const"; "var"; "function" ]
+                  && start <> dw + 6 && start <> dz + 6
+                then abort := true;
+                (* assignment [$W=...] other than the
+                   helper defs; [==]/[=>] are not
+                   assignments *)
+                let j = ref !i in
+                while
+                  !j < n
+                  && (body.[!j] = ' ' || body.[!j] = '\n'
+                      || body.[!j] = '\t')
+                do
+                  incr j
+                done;
+                if
+                  !j < n && body.[!j] = '='
+                  && (!j + 1 >= n
+                      || (body.[!j + 1] <> '='
+                          && body.[!j + 1] <> '>'))
+                  && start <> dw + 6 && start <> dz + 6
+                then abort := true
+              end;
+              let site_idx =
+                if w = "$f" then Some 0
+                else if w = "$r" then Some 1
+                else None
+              in
+              match site_idx with
+              | Some idx
+                when start >= def_end && !prev_sig <> '.'
+                     && !i < n && body.[!i] = '(' -> begin
+                  match parse_call () with
+                  | Some (a1, b1, call_end) ->
+                      counts.(idx) <- counts.(idx) + 1;
+                      sites :=
+                        (idx, start, a1, b1, call_end)
+                        :: !sites;
+                      i := call_end;
+                      prev_sig := ')';
+                      prev_word := ""
+                  | None ->
+                      prev_sig := w.[String.length w - 1];
+                      prev_word := w
+                end
+              | _ ->
+                  prev_sig := w.[String.length w - 1];
+                  prev_word := w
+            end
+            else begin
+              if c <> ' ' && c <> '\n' && c <> '\t' then begin
+                prev_sig := c;
+                if c <> '.' then prev_word := ""
+              end;
+              incr i
+            end
+          done;
+          if !abort then body
+          else begin
+            let keep idx = counts.(idx) >= 30 in
+            if not (keep 0 || keep 1) then body
+            else begin
+              let reps =
+                List.filter
+                  (fun (idx, _, _, _, _) -> keep idx)
+                  !sites
+                |> List.sort
+                     (fun (_, a1, _, _, _) (_, a2, _, _, _) ->
+                       compare a1 a2)
+              in
+              let out = Buffer.create n in
+              let last = ref 0 in
+              List.iter
+                (fun (idx, start, a1, b1, call_end) ->
+                  Buffer.add_substring out body !last
+                    (start - !last);
+                  Buffer.add_string out
+                    (if idx = 0 then "$W(" else "$Z(");
+                  Buffer.add_substring out body a1 (b1 - a1);
+                  Buffer.add_char out ')';
+                  last := call_end)
+                reps;
+              Buffer.add_substring out body !last (n - !last);
+              Buffer.contents out
+            end
+          end
+        end
+      | _ -> body
+  end
+
 let mu_af_body body =
   if not mu_af then body
   else begin
@@ -58293,7 +58598,7 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    chain1_body (thunk_body (band0_body (mu_af_body
+    const1x_body (chain1_body (thunk_body (band0_body (mu_af_body
     (ifbreak_some_body
     (helper_rename5_body
     (helper_rename4_body
@@ -58366,7 +58671,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
