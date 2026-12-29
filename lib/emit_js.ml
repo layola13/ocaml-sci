@@ -60343,8 +60343,11 @@ let vtload_body orig =
     end
   end
 
-(* Dispatch strip (js140 audit, opt-in checkpoint;
-   SA_JS_DISPATCH_STRIP=1 enables): assembled-output
+(* Dispatch strip (js140 audit, default on since
+   2026-12-29 per muse DM98039 three-negative rule
+   after harness 24/24 strip;
+   SA_JS_DISPATCH_STRIP=0 disables, restoring the
+   js139 default verbatim): assembled-output
    pass after vtload.  A dispatch unit
    [{let <plain names>,_=1;for(;;)try{switch(_){
    case+1:BODY default:return _?$z(_):1}}
@@ -60386,8 +60389,8 @@ let vtload_body orig =
    words only as the stripped labels/tail. *)
 let dispatch_strip =
   match Sys.getenv_opt "SA_JS_DISPATCH_STRIP" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let dispatch_strip_body orig =
   if not dispatch_strip then orig
