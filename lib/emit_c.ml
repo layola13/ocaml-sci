@@ -9180,6 +9180,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-149 batches stay
      cut during shadow *)
   let extern_core_pthread_cut = true in
+  (* segment151 (105690/106002): extern core-link
+     fifteenth batch (sa_std_http2 arms, a largest
+     remaining uncovered family: 5 entries/1
+     case/5 names of the 28) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-150 batches stay
+     cut during shadow *)
+  let extern_core_http2_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13383,6 +13392,14 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      prelude, no status arm; the largest
      remaining uncovered family of the 35
      (7 entries/3 cases).
+     segment151 (105690/106002): fifteenth
+     batch -- the sa_std_http2 corpus group (5:
+     get_packed_settings,
+     get_unpacked_settings_json, buffer_data,
+     buffer_len, buffer_free), all
+     single-helper value, no prelude, no status
+     arm; a largest remaining uncovered family
+     of the 28 (5 entries/1 case).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14295,6 +14312,32 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_tk_pthread_drop" ], false,
              extern_core_pthread_cut)
+      (* segment151 (105690/106002): sa_std_http2
+         corpus group, all single-helper value, no
+         prelude, no status arm (packed/unpacked
+         settings and buffer trio via the probe
+         helpers) *)
+      | "sa_std_http2_get_packed_settings" when n >= 3 ->
+          Some
+            ([ "sa_cx_probe_packed" ], false,
+             extern_core_http2_cut)
+      | "sa_std_http2_get_unpacked_settings_json"
+        when n >= 3 ->
+          Some
+            ([ "sa_cx_probe_unpacked" ], false,
+             extern_core_http2_cut)
+      | "sa_std_http2_buffer_data" when n >= 1 ->
+          Some
+            ([ "sa_cx_probe_data" ], false,
+             extern_core_http2_cut)
+      | "sa_std_http2_buffer_len" when n >= 1 ->
+          Some
+            ([ "sa_cx_probe_len" ], false,
+             extern_core_http2_cut)
+      | "sa_std_http2_buffer_free" when n >= 1 ->
+          Some
+            ([ "sa_cx_probe_free" ], false,
+             extern_core_http2_cut)
       | _ -> None
     in
     match arm with
