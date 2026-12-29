@@ -1262,6 +1262,21 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   （悬空 ENOENT:3、成环 ELOOP:40）。只读，
   授权/OPFS 走 overlay。glue 上限
   e2e<145000（143385）、fs-only<135000（133208）。
+- **JS 目录对比面（cluster 72，本地分支待集成）**：
+  `api.fsCompare(left,right,{maxEntries?,
+  maxFileBytes?,includeSame?})`（相对路径并集排序，
+  种类 file/dir/symlink 含隐式目录；文件按
+  size+字节、symlink 按 target、目录同名即同，
+  硬链接身份不比。回 `{left,right,equal,same,
+  onlyLeft:[{path,kind,size}],onlyRight,
+  different:[{path,leftKind,rightKind,reason:
+  kind|content|target,leftSize,rightSize}]}`，
+  `includeSame:true` 加 `samePaths`。maxEntries
+  缺省 10000（并集）、maxFileBytes 缺省 16MiB/文件，
+  超限响亮拒 EINVAL:1 无部分。显式 symlink 根
+  跟随，文件 ENOTDIR:6、缺失/悬空 ENOENT:3、
+  成环 ELOOP:40。只读，授权/OPFS 走 overlay。
+  glue 上限 e2e<150000（147255）、fs-only<140000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

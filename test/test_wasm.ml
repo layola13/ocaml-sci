@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 145000
+     && String.length e2e_glue < 150000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8028,6 +8028,66 @@ L_ENTRY:
      ^ "+err(()=>api.fsTree('',{maxDepth:-1}))+','"
      ^ "+err(()=>api.fsTree(5)))")
     "4,0,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
+  (* Cluster 72: fsCompare directory face. *)
+  check_glue "cmp72 shape content kind target"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cmp72a',"
+     ^ "webFsFiles:{'l/same.txt':'abc','l/diff.txt':'abc',"
+     ^ "'l/only.txt':'x','l/sub/f.txt':'q','l/kind':'k',"
+     ^ "'r/same.txt':'abc','r/diff.txt':'abd','r/extra.txt':'yy',"
+     ^ "'r/sub/f.txt':'q','r/kind/inner.txt':'k'}});"
+     ^ "api.fsMkdir('l');api.fsMkdir('r');"
+     ^ "api.fsSymlink('same.txt','l/link');"
+     ^ "api.fsSymlink('diff.txt','r/link');"
+     ^ "const c=api.fsCompare('l','r',{includeSame:true});"
+     ^ "console.log(c.equal+','+c.same+','"
+     ^ "+c.samePaths.join('|')+';'"
+     ^ "+c.onlyLeft.map(e=>e.path+':'+e.kind).join('|')+';'"
+     ^ "+c.onlyRight.map(e=>e.path+':'+e.kind).join('|')+';'"
+     ^ "+c.different.map(e=>e.path+':'+e.reason).join('|'))")
+    ("false,3,same.txt|sub|sub/f.txt;"
+     ^ "only.txt:file;extra.txt:file|kind/inner.txt:file;"
+     ^ "diff.txt:content|kind:kind|link:target");
+  check_glue "cmp72 implicit linkroot hardlink equal"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cmp72b',"
+     ^ "webFsFiles:{'l/a/b.txt':'zz','r/a/b.txt':'zz'}});"
+     ^ "api.fsMkdir('l/a',{recursive:true});"
+     ^ "api.fsLink('l/a/b.txt','l/a/hard.txt');"
+     ^ "api.fsWriteFile('r/a/hard.txt','zz');"
+     ^ "api.fsSymlink('l','lroot');"
+     ^ "const c=api.fsCompare('lroot','r');"
+     ^ "const e=api.fsCompare('l','l');"
+     ^ "console.log(c.equal+','+c.same+','+e.equal+','"
+     ^ "+e.same+','+(c.samePaths===undefined))")
+    "true,3,true,3,true";
+  check_glue "cmp72 caps errors readonly"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'cmp72c',"
+     ^ "webFsFiles:{'l/a.txt':'abc','r/a.txt':'abc'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const c=api.fsCompare('l','r');"
+     ^ "console.log(c.equal+','+ev.length+','"
+     ^ "+err(()=>api.fsCompare('l','r',{maxEntries:0}))+','"
+     ^ "+err(()=>api.fsCompare('l','r',{maxFileBytes:2}))+','"
+     ^ "+err(()=>api.fsCompare('l/a.txt','r'))+','"
+     ^ "+err(()=>api.fsCompare('nope','r'))+','"
+     ^ "+err(()=>api.fsCompare('dangle','r'))+','"
+     ^ "+err(()=>api.fsCompare('loop','r'))+','"
+     ^ "+err(()=>api.fsCompare('l','r',{maxEntries:-1}))+','"
+     ^ "+err(()=>api.fsCompare(5,'r')))")
+    "true,0,EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8087,7 +8147,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 135000)
+     && String.length g_fs < 140000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

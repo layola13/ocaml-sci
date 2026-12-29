@@ -6707,7 +6707,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
-        "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree";
+        "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree"; "fsCompare";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6795,6 +6795,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsHash" line
                 || starts "    fsDuplicates" line
                 || starts "    fsTree" line
+                || starts "    fsCompare" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -10943,6 +10944,114 @@ function saDefaultHost(ctx) {
       symlinks: entries.filter((e) =>
         e.symlink).length,
       totalBytes };
+  };
+  // fsCompare(left, right, {maxEntries,
+  // maxFileBytes, includeSame}): directory compare
+  // face (cluster 72).  Relative-path union; file
+  // content by size+bytes, symlink by target.
+  ctx.fsCompare = (left, right, options = {}) => {
+    const cerr = (msg) => fsDirErr("EINVAL", 1,
+      "fsCompare " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw cerr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 16777216);
+    const side = (path) => {
+      if (typeof path !== "string")
+        throw cerr("paths must be strings, got "
+          + typeof path);
+      let norm = fsNormArg("fsCompare", path, true);
+      let raw = norm ? vfsGetRaw(norm) : null;
+      if (raw && raw.symlink) {
+        const r = vfsResolve(norm);
+        if (r.loop)
+          throw fsDirErr("ELOOP", 40,
+            "fsCompare symlink loop: " + norm);
+        if (!r.got)
+          throw fsDirErr("ENOENT", 3,
+            "fsCompare no such path: " + norm);
+        if (!r.got.dir)
+          throw fsDirErr("ENOTDIR", 6,
+            "fsCompare not a directory: " + norm);
+        norm = r.path; raw = r.got;
+      }
+      if (raw && !raw.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsCompare not a directory: " + norm);
+      const all = ctx.fsReaddir(norm,
+        { recursive: true, maxEntries: Infinity });
+      if (!raw && norm && all.length === 0)
+        throw fsDirErr("ENOENT", 3,
+          "fsCompare no such path: " + norm);
+      const map = new Map();
+      for (const e of all) {
+        const rel = norm
+          ? e.path.slice(norm.length + 1) : e.path;
+        map.set(rel, { path: e.path,
+          kind: e.symlink ? "symlink"
+            : e.dir ? "dir" : "file",
+          size: e.size ?? 0,
+          target: e.target ?? null });
+      }
+      return { root: norm, map };
+    };
+    const L = side(left), R = side(right);
+    const rels = [...new Set(
+      [...L.map.keys(), ...R.map.keys()])].sort();
+    if (rels.length > maxEntries)
+      throw cerr(rels.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap or narrow the paths");
+    const onlyLeft = [], onlyRight = [],
+      different = [], samePaths = [];
+    const bytesOf = (e) => {
+      const got = vfsGetRaw(e.path);
+      const b = got ? got.bytes : new Uint8Array(0);
+      if (b.length > maxFileBytes)
+        throw cerr(e.path + " is " + b.length
+          + " bytes over maxFileBytes "
+          + maxFileBytes);
+      return b;
+    };
+    for (const rel of rels) {
+      const a = L.map.get(rel), b = R.map.get(rel);
+      if (!b) { onlyLeft.push({ path: rel,
+        kind: a.kind, size: a.size }); continue; }
+      if (!a) { onlyRight.push({ path: rel,
+        kind: b.kind, size: b.size }); continue; }
+      let reason = null;
+      if (a.kind !== b.kind) reason = "kind";
+      else if (a.kind === "symlink"
+          && a.target !== b.target) reason = "target";
+      else if (a.kind === "file") {
+        const ba = bytesOf(a), bb = bytesOf(b);
+        if (ba.length !== bb.length
+            || ba.some((v, i) => v !== bb[i]))
+          reason = "content";
+      }
+      if (reason) different.push({ path: rel,
+        leftKind: a.kind, rightKind: b.kind,
+        reason, leftSize: a.size,
+        rightSize: b.size });
+      else samePaths.push(rel);
+    }
+    const out = { left: L.root, right: R.root,
+      equal: !onlyLeft.length && !onlyRight.length
+        && !different.length,
+      same: samePaths.length,
+      onlyLeft, onlyRight, different };
+    if (options.includeSame === true)
+      out.samePaths = samePaths;
+    return out;
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -16664,6 +16773,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsHash(target, options) { if (!ctx.fsHash) throw new Error("sa-wasm: fsHash needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsHash(target, options); },
     fsDuplicates(path, options) { if (!ctx.fsDuplicates) throw new Error("sa-wasm: fsDuplicates needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDuplicates(path, options); },
     fsTree(path, options) { if (!ctx.fsTree) throw new Error("sa-wasm: fsTree needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTree(path, options); },
+    fsCompare(left, right, options) { if (!ctx.fsCompare) throw new Error("sa-wasm: fsCompare needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCompare(left, right, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
