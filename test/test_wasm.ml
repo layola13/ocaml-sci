@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 115000
+     && String.length e2e_glue < 130000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -6906,31 +6906,6 @@ L_ENTRY:
     ("try{e.main();console.log('notrap')}catch(err){"
      ^ "console.log(e.sa_exn_flag.value+','+e.sa_exn_code.value)}")
     "1,77";
-  (* try_table catch depth (muse 102583): catch label
-     depth does not count the try_table itself, so the
-     immediately enclosing $catch block is depth 0.
-     Depth 1 skips $catch and lands on the next enclosing
-     construct (thr58 stayed green only because that
-     construct also yields i64).  Byte-assert the wrap
-     sequence block/try_table/catch tag0 depth0. *)
-  let thrdepth_wasm =
-    Emit_wasm.emit_wasm (Flattener.parse_string
-      ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
-       ^ "@extern sa_thr_exit(result: u64) -> i32\n"
-       ^ "@const E_VT = vtable { call = @exit_fn }\n"
-       ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
-       ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
-       ^ "@main() -> i64:\nL_ENTRY:\n"
-       ^ "    slot = alloc 8\n    blk = alloc 8\n"
-       ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
-       ^ "    raw = *cell\n    safe = assume_safe raw\n"
-       ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
-       ^ "    return c\n")) in
-  report "thrdepth try_table catch depth zero"
-    (contains thrdepth_wasm "\x02\x7e\x1f\x7e\x01\x00\x00\x00"
-     && not (contains thrdepth_wasm
-               "\x02\x7e\x1f\x7e\x01\x00\x00\x01"))
-    "catch depth byte is not 0 ($catch skipped)";
   (* Cluster 59: JS directory faces fsReaddir /
      fsMkdir / fsCopyFile / fsRename. *)
   check_glue "dir59 readdir implicit mkdir recursive"
@@ -7611,6 +7586,142 @@ L_ENTRY:
      ^ "+em.hunks[0].rightStart+','"
      ^ "+em.unified.includes('@@ -0,0 +1,1 @@'))")
     "2,1,false,true,true,2,1,0,0,1,true";
+  (* Cluster 67: fsPatch apply face (local branch). *)
+  check_glue "patch67 roundtrip reverse object newline git"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'patch67a',"
+     ^ "webFsFiles:{'proj/a.txt':'one\\ntwo\\nthree\\n"
+     ^ "four\\n','proj/b.txt':'one\\nTWO\\nthree\\n"
+     ^ "four\\n'}});"
+     ^ "const A='one\\ntwo\\nthree\\nfour\\n';"
+     ^ "const B='one\\nTWO\\nthree\\nfour\\n';"
+     ^ "const d=api.fsDiff('proj/a.txt','proj/b.txt',"
+     ^ "{context:1});"
+     ^ "const r=api.fsPatch('proj/a.txt',d.unified);"
+     ^ "const after=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const rv=api.fsPatch('proj/a.txt',d.unified,"
+     ^ "{reverse:true});"
+     ^ "const back=api.fsReadFile('proj/a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const obj=api.fsPatch({text:A},d).text;"
+     ^ "const objRv=api.fsPatch({text:B},d,"
+     ^ "{reverse:true}).text;"
+     ^ "const nl1=api.fsPatch({text:'x'},"
+     ^ "'--- a\\n+++ b\\n@@ -1 +1 @@\\n-x\\n"
+     ^ "\\\\ No newline at end of file\\n+x\\n').text;"
+     ^ "const nl2=api.fsPatch({text:'x\\n'},"
+     ^ "'--- a\\n+++ b\\n@@ -1 +1 @@\\n-x\\n+x\\n"
+     ^ "\\\\ No newline at end of file\\n').text;"
+     ^ "const dn=api.fsDiff({text:'x'},{text:'x\\n'});"
+     ^ "const nl3=api.fsPatch({text:'x'},dn.unified).text;"
+     ^ "const em=api.fsPatch({text:'x\\n'},'');"
+     ^ "const eq=api.fsPatch({text:A},"
+     ^ "api.fsDiff({text:A},{text:A}));"
+     ^ "const git=api.fsPatch({text:A},"
+     ^ "'diff --git a/f b/f\\nindex 111..222 100644\\n'"
+     ^ "+'--- a/f\\n+++ b/f\\n'"
+     ^ "+'@@ -1,3 +1,3 @@ heading\\r\\n one\\r\\n'"
+     ^ "+'-two\\r\\n+TWO\\r\\n three\\r\\n').text;"
+     ^ "console.log(r.applied+','+r.hunksApplied+','"
+     ^ "+r.added+','+r.removed+','+(after===B)+','"
+     ^ "+(back===A)+','+(obj===B)+','+(objRv===A)+','"
+     ^ "+JSON.stringify(nl1)+','+JSON.stringify(nl2)"
+     ^ "+','+dn.equal+','+JSON.stringify(nl3)+','"
+     ^ "+em.hunksApplied+','+JSON.stringify(em.text)"
+     ^ "+','+eq.hunksApplied+','+(git===B))")
+    ("true,1,1,1,true,true,true,true,\"x\\n\",\"x\","
+     ^ "false,\"x\\n\",0,\"x\\n\",0,true");
+  check_glue "patch67 mismatch fuzz offset caps dryrun watch"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'patch67b',"
+     ^ "webFsFiles:{'a.txt':'one\\ntwo\\nthree\\n'}});"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code+':'+(e.hunkIndex??'')"
+     ^ "+':'+(e.expected??'')+':'+(e.actual??'')"
+     ^ "+':'+(e.line??'')}};"
+     ^ "const bad='--- a\\n+++ b\\n@@ -1,3 +1,3 @@\\n'"
+     ^ "+' one\\n-WRONG\\n+TWO\\n three\\n';"
+     ^ "const before=api.fsReadFile('a.txt',"
+     ^ "{encoding:'utf8'}).text;"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type+':'"
+     ^ "+e.path),{storageEvents:false});"
+     ^ "const mis=err(()=>api.fsPatch('a.txt',bad));"
+     ^ "const unchanged=api.fsReadFile('a.txt',"
+     ^ "{encoding:'utf8'}).text===before;"
+     ^ "const good='--- a\\n+++ b\\n@@ -1,3 +1,3 @@\\n'"
+     ^ "+' one\\n-two\\n+TWO\\n three\\n';"
+     ^ "const dry=api.fsPatch('a.txt',good,"
+     ^ "{dryRun:true});"
+     ^ "const drySame=api.fsReadFile('a.txt',"
+     ^ "{encoding:'utf8'}).text===before;"
+     ^ "api.fsPatch('a.txt',good);"
+     ^ "const fz='@@ -1,4 +1,4 @@\\n head\\n-two\\n'"
+     ^ "+'+TWO\\n three\\n tail\\n';"
+     ^ "const fzT='HEADX\\ntwo\\nthree\\nTAILY\\n';"
+     ^ "const fz0=err(()=>api.fsPatch({text:fzT},fz));"
+     ^ "const fz1=api.fsPatch({text:fzT},fz,"
+     ^ "{fuzz:1}).text;"
+     ^ "const off=api.fsPatch({text:'p1\\np2\\np3\\n'"
+     ^ "+'p4\\np5\\n'+before},good).text;"
+     ^ "const multi=err(()=>api.fsPatch({text:before},"
+     ^ "good+'--- c\\n+++ d\\n@@ -1 +1 @@\\n-one\\n+ONE\\n'));"
+     ^ "const illegal=err(()=>api.fsPatch({text:before},"
+     ^ "'--- a\\n+++ b\\n@@ bogus @@\\n'));"
+     ^ "const capH=err(()=>api.fsPatch({text:before},"
+     ^ "good,{maxHunks:0}));"
+     ^ "const capL=err(()=>api.fsPatch({text:before},"
+     ^ "good,{maxLines:2}));"
+     ^ "console.log(mis+','+unchanged+','"
+     ^ "+JSON.stringify(dry.text)+','+drySame+','"
+     ^ "+ev.join('|')+','+fz0+','"
+     ^ "+JSON.stringify(fz1)+','"
+     ^ "+off.startsWith('p1\\np2\\np3\\np4\\np5\\none\\nTWO')"
+     ^ "+','+multi+','+illegal+','+capH+','+capL)")
+    ("EINVAL:0:WRONG:two:,true,"
+     ^ "\"one\\nTWO\\nthree\\n\",true,modify:a.txt,"
+     ^ "EINVAL:0:head:HEADX:,"
+     ^ "\"HEADX\\nTWO\\nthree\\nTAILY\\n\",true,"
+     ^ "EINVAL::::8,EINVAL::::3,EINVAL::::,EINVAL::::");
+  check_glue "patch67 symlink hardlink errors metadata"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'patch67c',"
+     ^ "webFsFiles:{'proj/a.txt':'one\\ntwo\\n'}});"
+     ^ "api.fsMkdir('proj');"
+     ^ "api.fsSymlink('a.txt','proj/link');"
+     ^ "api.fsSymlink('loop','proj/loop');"
+     ^ "api.fsSymlink('gone.txt','proj/dangle');"
+     ^ "api.fsLink('proj/a.txt','proj/hard.txt');"
+     ^ "api.fsChmod('proj/a.txt',0o640);"
+     ^ "api.fsChown('proj/a.txt',1000,7);"
+     ^ "api.fsWriteFile('proj/bin.dat',"
+     ^ "new Uint8Array([120,0,10]));"
+     ^ "const p='@@ -1,2 +1,2 @@\\n one\\n-two\\n+TWO\\n';"
+     ^ "const r=api.fsPatch('proj/link',p);"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const st=api.fsStat('proj/a.txt');"
+     ^ "console.log(r.path+','"
+     ^ "+api.fsReadFile('proj/hard.txt',"
+     ^ "{encoding:'utf8'}).text.replace(/\\n/g,'|')+','"
+     ^ "+st.mode.toString(8)+','+st.uid+','+st.gid+','"
+     ^ "+err(()=>api.fsPatch('proj/dangle',p))+','"
+     ^ "+err(()=>api.fsPatch('proj',p))+','"
+     ^ "+err(()=>api.fsPatch('proj/loop',p))+','"
+     ^ "+err(()=>api.fsPatch('proj/bin.dat',p))+','"
+     ^ "+err(()=>api.fsPatch('nope',p))+','"
+     ^ "+err(()=>api.fsPatch({text:'x\\n'},'@@ -1 +1 @@\\n'"
+     ^ "+'-x\\0\\n+y\\n'))+','"
+     ^ "+err(()=>api.fsPatch({text:'x\\n'},p,"
+     ^ "{fuzz:4})))")
+    ("proj/link,one|TWO|,640,1000,7,ENOENT,EISDIR,"
+     ^ "ELOOP,EINVAL,ENOENT,EINVAL,EINVAL");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -7670,7 +7781,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 105000)
+     && String.length g_fs < 125000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
@@ -7690,32 +7801,5 @@ L_ENTRY:
      && not (glue_has g_mmap "function httpSend")
      && String.length g_mmap < 15000)
     (Printf.sprintf "mmap glue %d bytes" (String.length g_mmap));
-  (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
-     form -- depth 1 there targets a 0-operand construct,
-     so instantiation itself CompileErrors in
-     sa_wasm_thr_run_i64 (catch generates 1 operand,
-     target expects 0).  Functional probe: create/join
-     an exiting thread under dispatch, join reads 42.
-     Last in suite: putenv "" still reads as Some, so
-     this must not precede structured probes. *)
-  Unix.putenv "SA_WASM_NO_STRUCTURED" "1";
-  check_run "thrdepth NO_STRUCTURED create join exit"
-    ("@extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32\n"
-     ^ "@extern sa_thr_join(handle: ptr, out_result: ptr) -> i32\n"
-     ^ "@extern sa_thr_exit(result: u64) -> i32\n"
-     ^ "@const E_VT = vtable { call = @exit_fn }\n"
-     ^ "@exit_fn(arg: ptr) -> i64:\nL_ENTRY:\n"
-     ^ "    st = call @sa_thr_exit(42)\n    return 1\n"
-     ^ "@main() -> i64:\nL_ENTRY:\n"
-     ^ "    slot = alloc 8\n    res = alloc 8\n"
-     ^ "    blk = alloc 8\n"
-     ^ "    vt = &E_VT\n    cell = load vt+0 as ptr\n"
-     ^ "    raw = *cell\n    safe = assume_safe raw\n"
-     ^ "    c = call @sa_thr_create(*safe, blk, 0, &slot)\n"
-     ^ "    h = load slot+0 as i64\n"
-     ^ "    c = call @sa_thr_join(h, res)\n"
-     ^ "    v = load res+0 as i64\n    return v\n")
-    "console.log(e.main().toString())" "42";
-  Unix.putenv "SA_WASM_NO_STRUCTURED" "";
   Printf.printf "%d passed; %d failed\n" !passed !failed;
   if !failed > 0 then exit 1

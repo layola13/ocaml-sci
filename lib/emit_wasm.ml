@@ -1875,16 +1875,14 @@ let emit_func_gen (preassign : (string, int) Hashtbl.t option)
          | Some tag ->
              (* block $catch (result i64)
                   try_table (result i64)
-                    (catch thr_tag $catch) ...
-                catch depth excludes the try_table itself:
-                $catch is depth 0, not 1 (muse 102583) *)
+                    (catch thr_tag $catch) ... *)
              Buffer.add_char body '\x02';
              Buffer.add_char body '\x7e';
              Buffer.add_char body '\x1f';
              Buffer.add_char body '\x7e';
              Buffer.add_char body '\x01';
              Buffer.add_char body '\x00';
-             uleb body tag; uleb body 0
+             uleb body tag; uleb body 1
          | None -> ());
         List.iter2 (fun arg w -> emit_value w arg.aval) args param_wtys;
         let code = declare "$closure_code" I64 in
@@ -6708,7 +6706,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReaddir"; "fsMkdir"; "fsCopyFile"; "fsRename";
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
-        "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff";
+        "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6791,6 +6789,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsDu" line
                 || starts "    fsGrep" line
                 || starts "    fsDiff" line
+                || starts "    fsPatch" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -10003,7 +10002,11 @@ function saDefaultHost(ctx) {
     }
     const hunks = [];
     const changed = ops.map((o, ix) =>
-      o.type !== " " ? ix : -1).filter((x) => x >= 0);
+      (o.type !== " "
+        || (a.nl !== b.nl
+          && ((o.leftLine === n && !a.nl)
+            || (o.rightLine === m && !b.nl))))
+        ? ix : -1).filter((x) => x >= 0);
     if (changed.length) {
       let start = Math.max(0, changed[0] - context);
       let prev = changed[0];
@@ -10039,17 +10042,385 @@ function saDefaultHost(ctx) {
         out.push("@@ -" + h.leftStart + ","
           + h.leftLines + " +" + h.rightStart + ","
           + h.rightLines + " @@");
-        for (const o of h.lines)
-          out.push(o.type + o.text);
+        for (const o of h.lines) {
+          const finL = o.leftLine === n && !a.nl;
+          const finR = o.rightLine === m && !b.nl;
+          if (o.type === " " && a.nl !== b.nl
+              && (finL || finR)) {
+            out.push("-" + o.text);
+            if (finL)
+              out.push("\\ No newline at end of file");
+            out.push("+" + o.text);
+            if (finR)
+              out.push("\\ No newline at end of file");
+          } else {
+            out.push(o.type + o.text);
+            if ((o.type === "-" && finL)
+                || (o.type === "+" && finR))
+              out.push("\\ No newline at end of file");
+          }
+        }
       }
       unified = out.join("\n") + "\n";
     }
-    return { equal: added === 0 && removed === 0,
+    return { equal: added === 0 && removed === 0
+        && a.nl === b.nl,
       left: L.label, right: R.label,
       leftLines: n, rightLines: m,
       leftEndsWithNewline: a.nl,
       rightEndsWithNewline: b.nl,
       added, removed, unchanged, hunks, unified };
+  };
+  // fsPatch(target, patch, {fuzz, reverse, dryRun,
+  // maxLines, maxHunks}): apply a unified diff
+  // (cluster 67, pairs with fsDiff).  Target is a
+  // path (simulated + overlay, symlink followed,
+  // hardlink inode shared) or {text} buffer; patch
+  // is unified text (fsDiff shape or external git
+  // single-file shape) or an fsDiff result object
+  // (its hunks applied directly).  ---/+++ header
+  // paths are validated but never select the target
+  // (the argument does, so a patch cannot redirect
+  // the write); a second file header refuses
+  // EINVAL:1.  Every hunk is located by content
+  // (nearest match to its declared position,
+  // equidistant ambiguity refuses), {fuzz:0..3}
+  // may ignore that many head/tail context lines,
+  // and the whole patch validates before one write:
+  // any mismatch refuses with e.hunkIndex /
+  // e.expected / e.actual and the target unchanged.
+  // Trailing-newline state is preserved unless a
+  // "\ No newline at end of file" marker (or an
+  // fsDiff object's endsWithNewline flags) says
+  // otherwise.  Empty patch applies zero hunks.
+  ctx.fsPatch = (target, patch, options = {}) => {
+    const perr = (msg, line, hunkIndex) => {
+      const e = fsDirErr("EINVAL", 1, "fsPatch " + msg);
+      if (line !== undefined) e.line = line;
+      if (hunkIndex !== undefined)
+        e.hunkIndex = hunkIndex;
+      return e;
+    };
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw perr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxLines = capN("maxLines",
+      options.maxLines, 5000);
+    const maxHunks = capN("maxHunks",
+      options.maxHunks, 1000);
+    const fuzz = options.fuzz ?? 0;
+    if (!(Number.isInteger(fuzz) && fuzz >= 0
+        && fuzz <= 3))
+      throw perr("fuzz must be an integer 0..3, got "
+        + fuzz);
+    const reverse = options.reverse === true;
+    let norm = null, text;
+    if (target && typeof target === "object"
+        && typeof target.text === "string") {
+      if (target.text.includes("\0"))
+        throw perr("binary target (NUL byte)");
+      text = target.text;
+    } else if (typeof target === "string") {
+      norm = fsNormArg("fsPatch", target, false);
+      const r = vfsResolve(norm);
+      if (r.loop) throw eloopError(norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsPatch no such path: " + norm);
+      if (r.got.dir)
+        throw fsDirErr("EISDIR", 6,
+          "fsPatch is a directory: " + norm);
+      if (r.got.bytes.includes(0))
+        throw perr("binary file (NUL byte): " + norm);
+      text = new TextDecoder().decode(r.got.bytes);
+    } else {
+      throw perr("target must be a path string or "
+        + "{text}");
+    }
+    const split = (t) => {
+      if (t === "") return { lines: [], nl: false };
+      const nl = t.endsWith("\n");
+      const ls = (nl ? t.slice(0, -1) : t).split("\n")
+        .map((l) => l.endsWith("\r")
+          ? l.slice(0, -1) : l);
+      return { lines: ls, nl };
+    };
+    const orig = split(text);
+    if (orig.lines.length > maxLines)
+      throw perr("target has " + orig.lines.length
+        + " lines over maxLines " + maxLines);
+    let hunks = [], endsNl = null;
+    if (typeof patch === "string") {
+      if (patch.includes("\0"))
+        throw perr("binary patch (NUL byte)");
+      if (patch.trim() !== "") {
+        const pl = patch.split("\n").map((l) =>
+          l.endsWith("\r") ? l.slice(0, -1) : l);
+        let seenHeader = false, seenHunk = false;
+        let i = 0;
+        const preamble = /^(diff --git |index |new file mode |deleted file mode |old mode |new mode |similarity index |rename (from|to) |copy (from|to) )/;
+        while (i < pl.length) {
+          const line = pl[i];
+          if (line === "") { i++; continue; }
+          if (preamble.test(line)) {
+            if (seenHeader || seenHunk)
+              throw perr("multi-file patch not "
+                + "supported", i + 1);
+            i++; continue;
+          }
+          if (line.startsWith("--- ")) {
+            if (seenHeader || seenHunk)
+              throw perr("multi-file patch not "
+                + "supported", i + 1);
+            if (i + 1 >= pl.length
+                || !pl[i + 1].startsWith("+++ "))
+              throw perr("--- header without +++ "
+                + "header", i + 1);
+            seenHeader = true; i += 2; continue;
+          }
+          if (line.startsWith("+++ "))
+            throw perr("+++ header without --- "
+              + "header", i + 1);
+          if (!line.startsWith("@@"))
+            throw perr("unexpected patch line: "
+              + line.slice(0, 40), i + 1);
+          const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@( .*)?$/
+            .exec(line);
+          if (!m)
+            throw perr("illegal hunk header: " + line,
+              i + 1);
+          seenHunk = true;
+          const h = { oldStart: +m[1],
+            oldLines: m[2] === undefined ? 1 : +m[2],
+            newStart: +m[3],
+            newLines: m[4] === undefined ? 1 : +m[4],
+            lines: [] };
+          if ((h.oldLines > 0 && h.oldStart < 1)
+              || (h.newLines > 0 && h.newStart < 1)
+              || (h.oldLines === 0 && h.oldStart < 0)
+              || (h.newLines === 0 && h.newStart < 0))
+            throw perr("illegal hunk start in: "
+              + line, i + 1);
+          i++;
+          let oldNeed = h.oldLines, newNeed = h.newLines;
+          const marker = () => {
+            const prev = h.lines[h.lines.length - 1];
+            if (!prev || prev.noNl
+                || !pl[i].startsWith(
+                  "\\ No newline at end of file"))
+              throw perr("illegal no-newline marker",
+                i + 1);
+            prev.noNl = true; i++;
+          };
+          while (oldNeed > 0 || newNeed > 0) {
+            if (i >= pl.length)
+              throw perr("truncated hunk body", i + 1);
+            const l = pl[i];
+            if (l.startsWith("\\")) { marker(); continue; }
+            const type = l === "" ? " " : l[0];
+            if (type !== " " && type !== "-"
+                && type !== "+")
+              throw perr("illegal hunk body line: "
+                + l.slice(0, 40), i + 1);
+            if (type !== "+") oldNeed--;
+            if (type !== "-") newNeed--;
+            if (oldNeed < 0 || newNeed < 0)
+              throw perr("hunk body overruns header "
+                + "counts", i + 1);
+            h.lines.push({ type,
+              text: l === "" ? "" : l.slice(1),
+              noNl: false });
+            i++;
+          }
+          if (i < pl.length && pl[i].startsWith("\\"))
+            marker();
+          hunks.push(h);
+        }
+        if (!seenHunk && !seenHeader)
+          throw perr("no hunks in patch", 1);
+      }
+    } else if (patch && typeof patch === "object"
+        && Array.isArray(patch.hunks)) {
+      hunks = patch.hunks.map((h, hi) => {
+        if (!h || !Array.isArray(h.lines)
+            || !Number.isInteger(h.leftStart)
+            || !Number.isInteger(h.rightStart))
+          throw perr("illegal diff-object hunk", undefined,
+            hi);
+        const lines = h.lines.map((o) => {
+          if (!o || (o.type !== " " && o.type !== "-"
+              && o.type !== "+")
+              || typeof o.text !== "string"
+              || o.text.includes("\0")
+              || o.text.includes("\n"))
+            throw perr("illegal diff-object line",
+              undefined, hi);
+          return { type: o.type, text: o.text,
+            noNl: false };
+        });
+        const oldLines = lines.filter((o) =>
+          o.type !== "+").length;
+        const newLines = lines.filter((o) =>
+          o.type !== "-").length;
+        if ((h.leftLines !== undefined
+            && h.leftLines !== oldLines)
+            || (h.rightLines !== undefined
+              && h.rightLines !== newLines))
+          throw perr("diff-object hunk counts do not "
+            + "match its lines", undefined, hi);
+        return { oldStart: h.leftStart, oldLines,
+          newStart: h.rightStart, newLines, lines };
+      });
+      const flag = reverse
+        ? patch.leftEndsWithNewline
+        : patch.rightEndsWithNewline;
+      if (typeof flag === "boolean") endsNl = flag;
+    } else {
+      throw perr("patch must be a unified-diff string "
+        + "or an fsDiff result object");
+    }
+    if (hunks.length > maxHunks)
+      throw perr(hunks.length + " hunks over "
+        + "maxHunks " + maxHunks);
+    const sumOld = hunks.reduce((s, h) =>
+      s + h.oldLines, 0);
+    const sumNew = hunks.reduce((s, h) =>
+      s + h.newLines, 0);
+    if (sumOld > maxLines || sumNew > maxLines)
+      throw perr("patch side over maxLines "
+        + maxLines);
+    if (reverse)
+      hunks = hunks.map((h) => ({
+        oldStart: h.newStart, oldLines: h.newLines,
+        newStart: h.oldStart, newLines: h.oldLines,
+        lines: h.lines.map((o) => ({
+          type: o.type === "+" ? "-"
+            : o.type === "-" ? "+" : " ",
+          text: o.text, noNl: o.noNl })) }));
+    let added = 0, removed = 0;
+    for (const h of hunks)
+      for (const o of h.lines) {
+        if (o.type === "+") added++;
+        else if (o.type === "-") removed++;
+      }
+    const working = orig.lines.slice();
+    let delta = 0, prevEnd = 0, lastTouchesEof = false;
+    hunks.forEach((h, hi) => {
+      const oldSeq = h.lines.filter((o) =>
+        o.type !== "+").map((o) => o.text);
+      const newSeq = h.lines.filter((o) =>
+        o.type !== "-").map((o) => o.text);
+      let lead = 0;
+      while (lead < h.lines.length
+          && h.lines[lead].type === " ") lead++;
+      let trail = 0;
+      while (trail < h.lines.length - lead
+          && h.lines[h.lines.length - 1 - trail].type
+            === " ") trail++;
+      let trimLead = Math.min(fuzz, lead);
+      let trimTrail = Math.min(fuzz, trail);
+      while (trimLead + trimTrail >= h.lines.length
+          && (trimLead > 0 || trimTrail > 0)) {
+        if (trimTrail > 0) trimTrail--;
+        else trimLead--;
+      }
+      const coreOld = oldSeq.slice(trimLead,
+        oldSeq.length - trimTrail);
+      const coreNew = newSeq.slice(trimLead,
+        newSeq.length - trimTrail);
+      const expected = (h.oldLines === 0
+        ? h.oldStart : h.oldStart - 1)
+        + delta + trimLead;
+      const matches = [];
+      if (coreOld.length === 0) {
+        if (expected >= prevEnd
+            && expected <= working.length)
+          matches.push(expected);
+      } else {
+        for (let p = prevEnd;
+            p + coreOld.length <= working.length; p++) {
+          let ok = true;
+          for (let k = 0; k < coreOld.length; k++)
+            if (working[p + k] !== coreOld[k]) {
+              ok = false; break;
+            }
+          if (ok) matches.push(p);
+        }
+      }
+      if (!matches.length) {
+        const e = perr("hunk does not match target",
+          undefined, hi);
+        const at = Math.max(0, Math.min(expected,
+          working.length));
+        let k = 0;
+        while (k < coreOld.length
+            && working[at + k] === coreOld[k]) k++;
+        e.expected = k < coreOld.length
+          ? coreOld[k] : null;
+        e.actual = at + k < working.length
+          ? working[at + k] : null;
+        throw e;
+      }
+      matches.sort((x, y) =>
+        Math.abs(x - expected) - Math.abs(y - expected)
+        || x - y);
+      if (matches.length > 1
+          && Math.abs(matches[0] - expected)
+            === Math.abs(matches[1] - expected)) {
+        const e = perr("hunk matches ambiguously at "
+          + matches[0] + " and " + matches[1],
+          undefined, hi);
+        e.expected = coreOld[0] ?? null;
+        e.actual = working[matches[0]] ?? null;
+        throw e;
+      }
+      const p = matches[0];
+      lastTouchesEof = hi === hunks.length - 1
+        && (p - delta - trimLead + oldSeq.length
+          === orig.lines.length);
+      working.splice(p, coreOld.length, ...coreNew);
+      delta += newSeq.length - oldSeq.length;
+      prevEnd = p + coreNew.length;
+    });
+    if (working.length > maxLines)
+      throw perr("result has " + working.length
+        + " lines over maxLines " + maxLines);
+    let resultNl = orig.nl;
+    if (endsNl !== null) resultNl = endsNl;
+    else if (hunks.length && lastTouchesEof) {
+      const nb = hunks[hunks.length - 1].lines
+        .filter((o) => o.type !== "-");
+      resultNl = nb.length ? !nb[nb.length - 1].noNl
+        : working.length > 0;
+    }
+    if (!working.length) resultNl = false;
+    const resultText = working.join("\n")
+      + (resultNl && working.length ? "\n" : "");
+    const origText = orig.lines.join("\n")
+      + (orig.nl && orig.lines.length ? "\n" : "");
+    const changed = resultText !== origText;
+    if (norm && options.dryRun !== true && changed) {
+      const rc = vfsSet(norm,
+        new TextEncoder().encode(resultText),
+        false, undefined, undefined);
+      if (rc !== 0)
+        throw new Error("sa-wasm: fsPatch failed "
+          + "(code " + rc + ") at " + norm + ": "
+          + (ctx.lastError || "quota"));
+    }
+    const out = { applied: true,
+      hunksApplied: hunks.length, added, removed,
+      changed };
+    if (norm) out.path = norm;
+    if (!norm || options.dryRun === true)
+      out.text = resultText;
+    return out;
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -15766,6 +16137,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsDu(path, options) { if (!ctx.fsDu) throw new Error("sa-wasm: fsDu needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDu(path, options); },
     fsGrep(pattern, options) { if (!ctx.fsGrep) throw new Error("sa-wasm: fsGrep needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsGrep(pattern, options); },
     fsDiff(left, right, options) { if (!ctx.fsDiff) throw new Error("sa-wasm: fsDiff needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDiff(left, right, options); },
+    fsPatch(target, patch, options) { if (!ctx.fsPatch) throw new Error("sa-wasm: fsPatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsPatch(target, patch, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

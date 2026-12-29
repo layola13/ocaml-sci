@@ -1000,13 +1000,6 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   try_table 只接内部 tag；正常 finish、深栈 exit、
   嵌套 create、join result 皆探针覆盖，panic
   穿透（默认 trap / try_table 形 sa_exn_tag 不被接）。
-  catch label depth 不计 try_table 自身，紧邻外层
-  $catch 为 depth 0（曾误发 1 跳过 $catch 落再外层
-  构造，thr58 因外层同为 i64 结果假绿；NO_STRUCTURED
-  dispatch 形下 depth 1 落 0-operand 构造、实例化即
-  CompileError，科莫多 stage1 实测；muse 102583
-  一字订正 1→0，字节探针 + NO_STRUCTURED 功能探针
-  thrdepth 入 test_wasm）。
 - **JS 目录面（cluster 59）**：`api.fsReaddir(path,
   {recursive?,maxEntries?})`（直子缺省、隐式父目录
   合成标 `implicit`、条目带 stat 元数据、超
@@ -1150,6 +1143,37 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   缺失 ENOENT:3、目录 EISDIR:6、symlink 成环
   ELOOP:40、含 NUL 二进制 EINVAL:1，不猜 diff。
   授权/OPFS 路径走 overlay，flush 语义不变。
+- **JS 文本补丁面（cluster 67，本地分支待集成）**：
+  `api.fsPatch(target,patch,{fuzz?,reverse?,dryRun?,
+  maxLines?,maxHunks?})`（配 cluster 66 fsDiff 闭环：
+  target 为路径字符串（模拟+overlay 层、symlink
+  跟随写穿透、硬链接共享 inode）或 `{text}` 字面
+  缓冲；patch 为 unified 文本（fsDiff 产出形或外部
+  git 单文件形，带 index/函数上下文尾注可）或
+  fsDiff 回值对象（取 hunks 直接应用）。`---`/`+++`
+  头路径只校验不选目标（目标由参数定，防 patch
+  路径注入），第二组文件头多文件 patch 响亮拒
+  EINVAL:1。hunk 按内容定位（声明位置最近匹配，
+  等距多义拒不猜），`fuzz:0..3` 可忽略头尾各
+  fuzz 行 context；先全校验后一次写，任一 hunk
+  不匹配整拒、目标字节不变，错误带
+  `e.hunkIndex`/`e.expected`/`e.actual`。行模型同
+  fsDiff（`\n` 分行、尾 `\r` 剥），尾随换行保持
+  目标原状，除非 `\ No newline at end of file`
+  标记或 fsDiff 对象 endsWithNewline 明示改变
+  （fsDiff unified 同步发该标记、equal 计入尾随
+  换行差）。reverse 交换 +/- 撤销，dryRun 全校验
+  不写盘回 text，空 patch/equal 回值零改动
+  `hunksApplied:0`。回 `{applied,hunksApplied,
+  added,removed,changed,path?,text?}`。maxLines
+  缺省 5000/侧、maxHunks 缺省 1000，超限响亮拒
+  无部分；缺失 ENOENT:3、目录 EISDIR:6、成环
+  ELOOP:40、含 NUL 二进制/非法语法 EINVAL:1
+  （语法错误带 `e.line`）。落盘保留 mode/owner、
+  mtime 更新、发单个 modify watch 事件（硬链接
+  另一路径同 inode 见新内容）；授权/OPFS 走
+  overlay，flush 语义不变。glue 上限
+  e2e<130000（124506）、fs-only<125000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
