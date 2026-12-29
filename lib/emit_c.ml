@@ -64154,6 +64154,11 @@ type family_result = {
   fr_declared_missing : int;
   fr_aligned_starts : int list;
   fr_examples : string list;
+  (* segment146 (105510): every uncovered entry
+     named (kind|name|names|drop|root) for the
+     uncovered classification inventory; report
+     only, output bytes never depend on it *)
+  fr_uncovered_list : string list;
 }
 
 (* the family an entry aligns to, if any: exactly one
@@ -64234,6 +64239,7 @@ let family_align (text : string)
   let straddle = ref 0 in
   let aligned_starts = ref [] in
   let examples = ref [] in
+  let uncovered_list = ref [] in
   let example fam name why =
     if List.length !examples < 5 then
       examples :=
@@ -64251,7 +64257,14 @@ let family_align (text : string)
            families
        in
        match homes with
-       | [] -> incr uncovered
+       | [] ->
+           incr uncovered;
+           uncovered_list :=
+             Printf.sprintf "%s|%s|%s|%b|%b"
+               (block_kind_name e.bkind) e.bname
+               (String.concat "," e.bnames)
+               e.bdroppable e.broot
+             :: !uncovered_list
        | _ :: _ :: _ ->
            incr entries;
            entry_bytes := !entry_bytes + (e.bstop - e.bstart);
@@ -64381,7 +64394,8 @@ let family_align (text : string)
     fr_straddle = !straddle;
     fr_declared_missing = !declared_missing;
     fr_aligned_starts = List.rev !aligned_starts;
-    fr_examples = List.rev !examples }
+    fr_examples = List.rev !examples;
+    fr_uncovered_list = List.rev !uncovered_list }
 
 (* units: (start, stop, names, droppable, root, refs,
    kind, fine, chunk_names, chunk_droppable_any) *)
@@ -65773,7 +65787,8 @@ let blocklist_dual_families ~extra_roots
        \"span_piece_from_source\":%d,\
        \"span_examples\":[%s],\
        \"ref_examples\":[%s],\
-       \"fam_examples\":[%s]}"
+       \"fam_examples\":[%s],\
+       \"fam_uncovered_list\":[%s]}"
       n (List.length blocks) (Array.length units)
       (Array.length chunks) !gap_bytes !straddle !coarse_chunks
       !ambig_chunks !ambig_bytes (List.length extra_roots)
@@ -65821,6 +65836,9 @@ let blocklist_dual_families ~extra_roots
       (String.concat ","
          (List.map (Printf.sprintf "%S")
             a.bla_family.fr_examples))
+      (String.concat ","
+         (List.map (Printf.sprintf "%S")
+            a.bla_family.fr_uncovered_list))
   in
   { dr_json = json; dr_text_only = !text_only;
     dr_list_only = !list_only; dr_name_mismatch = !name_mismatch;
