@@ -62268,6 +62268,468 @@ let fixed_load_ext_body orig =
     end
   end
 
+(* Dispatch strip entry-0 plain (js146 audit,
+   opt-in checkpoint; SA_JS_STRIP0=1 enables):
+   assembled-output pass, outermost.  A dispatch
+   unit [{let <plain names>,_=0;for(;;)try{switch(_){
+   case+0:BODY default:$z(_)}}catch(e){_=$A(e)}}]
+   whose labels are exactly 0..k sequential, with
+   no [break]/[continue]/[_] token, no nested
+   [switch]/[for(]/[while], no depth-0 lexical or
+   function declaration, no exn-check [$(] call,
+   and whose body ends in an unconditional depth-0
+   [;return ...;] (or a final [case+k:return ...;]),
+   becomes [{let <plain names>;BODY}] with the
+   labels and the whole loop/try/switch/catch
+   shell removed (190 units on the js145 connect;
+   text sim raw -15,610 / gzip9 -937 / brotli11
+   -39 three-negative; the keep-catch and
+   keep-loop forms are brotli-positive, and
+   min-labels >= 3 subsets are brotli-positive,
+   so the full set is taken, empirical interaction
+   disclosed for BEAR review).  Semantics: entry
+   [_=0] enters case+0 and every case falls
+   through in order, so the body executes
+   sequentially exactly as written; the final
+   unconditional return makes the [default] bad-pc
+   arm unreachable on normal completion, and [_]
+   is never read or assigned in the body.  The
+   catch is unreachable for the exn sentinel: the
+   sentinel [$X] is thrown only by the exn-check
+   helper [$] (exact unique definition guarded,
+   [throw $X] occurring once), the body contains
+   no [$(] call, and nested calls convert the
+   sentinel to a return in their own dispatch
+   catch, so no sentinel can propagate into this
+   catch; for any other exception [$A(e)] rethrows
+   unchanged, exactly as plain propagation does.
+   Removing [,_=0] from the plain-name [let] list
+   is unobservable.  Lexical declarations in the
+   body keep their extent: depth-0 lexical/function
+   declarations are forbidden (they would move
+   from the switch block to the function block),
+   nested blocks are unchanged.  Guards: dynamic
+   surface ([eval(], [new Function], [globalThis[])
+   abort, template literal abort,
+   strings/comments/regex masked verbatim, exact
+   unique [$] and [$A] definitions, brace balance,
+   [case]/[default] words only as the stripped
+   labels/tail.  Please BEAR review the
+   sentinel-unreachability argument. *)
+let strip0 =
+  match Sys.getenv_opt "SA_JS_STRIP0" with
+  | Some "1" -> true
+  | _ -> false
+
+let strip0_body orig =
+  if not strip0 then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      if pos + ls > String.length str then false
+      else begin
+        let rec go i =
+          i >= ls || (str.[pos + i] = sub.[i] && go (i + 1))
+        in
+        go 0
+      end
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    let count_occ str sub =
+      let ls = String.length sub in
+      let cnt = ref 0 in
+      let i = ref 0 in
+      while !i + ls <= String.length str do
+        if starts_with_at str !i sub then begin
+          incr cnt;
+          i := !i + ls
+        end
+        else incr i
+      done;
+      !cnt
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis["
+    then orig
+    else begin
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      || Char.code c >= 128
+    in
+    let is_digit c = c >= '0' && c <= '9' in
+    let masked = Bytes.of_string s in
+    let abort = ref false in
+    let prev_sig = ref '\000' in
+    let prev_word = ref "" in
+    let keywords =
+      [ "return"; "typeof"; "case"; "in"; "of";
+        "instanceof"; "void"; "delete"; "yield";
+        "await"; "new"; "else"; "do" ]
+    in
+    let mask_range a b =
+      for k = a to b - 1 do
+        if Bytes.get masked k <> '\n' then
+          Bytes.set masked k ' '
+      done
+    in
+    let i = ref 0 in
+    while (not !abort) && !i < n do
+      let c = s.[!i] in
+      if c = '"' || c = '\'' then begin
+        let start = !i in
+        incr i;
+        let closed = ref false in
+        while (not !closed) && !i < n do
+          let d = s.[!i] in
+          incr i;
+          if d = '\\' && !i < n then incr i
+          else if d = c then closed := true
+          else if d = '\n' then abort := true
+        done;
+        if not !closed then abort := true;
+        mask_range start !i;
+        prev_sig := '"';
+        prev_word := ""
+      end
+      else if
+        c = '/' && !i + 1 < n
+        && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+      then begin
+        let start = !i in
+        if s.[!i + 1] = '/' then begin
+          while !i < n && s.[!i] <> '\n' do incr i done
+        end
+        else begin
+          i := !i + 2;
+          let closed = ref false in
+          while (not !closed) && !i + 1 < n do
+            if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+              i := !i + 2;
+              closed := true
+            end
+            else incr i
+          done;
+          if not !closed then abort := true
+        end;
+        mask_range start !i;
+        prev_word := ""
+      end
+      else if c = '`' then abort := true
+      else if c = '/' then begin
+        if
+          (is_ident !prev_sig || !prev_sig = ')'
+           || !prev_sig = ']' || !prev_sig = '"')
+          && not (List.mem !prev_word keywords)
+        then begin
+          prev_sig := c;
+          prev_word := "";
+          incr i
+        end
+        else begin
+          let start = !i in
+          incr i;
+          let in_class = ref false in
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = '[' then in_class := true
+            else if d = ']' then in_class := false
+            else if d = '/' && not !in_class then
+              closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          while !i < n && is_ident s.[!i] do incr i done;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+      end
+      else if is_ident c && not (is_digit c) then begin
+        let start = !i in
+        while !i < n && is_ident s.[!i] do incr i done;
+        prev_word := String.sub s start (!i - start);
+        prev_sig := s.[!i - 1]
+      end
+      else begin
+        if c <> ' ' && c <> '\n' && c <> '\t' then begin
+          prev_sig := c;
+          prev_word := ""
+        end;
+        incr i
+      end
+    done;
+    if !abort then orig
+    else begin
+      let m = Bytes.to_string masked in
+      if
+        count_occ m
+            "function $(x){if($p(x))throw $X}"
+          <> 1
+          || count_occ m "throw $X" <> 1
+          || count_occ m
+               "function $A(e){if(e!==$X)throw e;return 0}"
+             <> 1
+        then orig
+        else begin
+          let header = ",_=0;for(;;)try{switch(_){"
+          in
+          let lh = String.length header in
+          let tail =
+            "default:$z(_)}}catch(e){_=$A(e)}"
+          in
+          let lt = String.length tail in
+          let units = ref [] in
+          let j = ref 0 in
+          while !j + lh <= n do
+            if starts_with_at m !j header then begin
+              let body_start = !j + lh in
+              let tp = ref (-1) in
+              let k = ref body_start in
+              while !tp < 0 && !k + lt <= n do
+                match String.index_from_opt m !k 'd' with
+                | None -> k := n
+                | Some d ->
+                    if starts_with_at m d tail then
+                      tp := d
+                    else k := d + 1
+              done;
+              let ok = ref (!tp >= 0) in
+              let labels = ref [] in
+              if !ok then begin
+                let seg = ref (!j - 1) in
+                while
+                  !seg >= 0 && m.[!seg] <> '{'
+                  && m.[!seg] <> ';' && m.[!seg] <> '}'
+                do
+                  decr seg
+                done;
+                if
+                  !seg < 0 || m.[!seg] <> '{'
+                  || not
+                       (starts_with_at m (!seg + 1)
+                          "let ")
+                then ok := false
+                else begin
+                  let p = ref (!seg + 5) in
+                  let expect_name = ref true in
+                  while !ok && !p < !j do
+                    if !expect_name then begin
+                      if
+                        is_ident m.[!p]
+                        && not (is_digit m.[!p])
+                      then begin
+                        while
+                          !p < !j && is_ident m.[!p]
+                        do
+                          incr p
+                        done;
+                        expect_name := false
+                      end
+                      else ok := false
+                    end
+                    else if m.[!p] = ',' then begin
+                      incr p;
+                      expect_name := true
+                    end
+                    else ok := false
+                  done;
+                  if !expect_name then ok := false
+                end
+              end;
+              if !ok then begin
+                let depth = ref 0 in
+                let p = ref body_start in
+                let expect = ref 0 in
+                while !ok && !p < !tp do
+                  let c = m.[!p] in
+                  if c = '{' then begin
+                    incr depth;
+                    incr p
+                  end
+                  else if c = '}' then begin
+                    decr depth;
+                    if !depth < 0 then ok := false;
+                    incr p
+                  end
+                  else if
+                    starts_with_at m !p "case+"
+                    && (!p = body_start
+                        || not (is_ident m.[!p - 1]))
+                  then begin
+                    let q = ref (!p + 5) in
+                    while !q < !tp && is_digit m.[!q] do
+                      incr q
+                    done;
+                    if
+                      !q = !p + 5 || !q >= !tp
+                      || m.[!q] <> ':'
+                      || !depth <> 0
+                      || int_of_string
+                           (String.sub m (!p + 5)
+                              (!q - !p - 5))
+                         <> !expect
+                    then ok := false
+                    else begin
+                      labels :=
+                        (!p, !q + 1) :: !labels;
+                      incr expect;
+                      p := !q + 1
+                    end
+                  end
+                  else if
+                    c = '$' && !p + 1 < !tp
+                    && m.[!p + 1] = '('
+                    && (!p = body_start
+                        || not (is_ident m.[!p - 1]))
+                  then ok := false
+                  else if
+                    is_ident c && not (is_digit c)
+                  then begin
+                    let st = !p in
+                    while
+                      !p < !tp && is_ident m.[!p]
+                    do
+                      incr p
+                    done;
+                    let w =
+                      String.sub m st (!p - st)
+                    in
+                    if
+                      w = "break" || w = "continue"
+                      || w = "case" || w = "default"
+                      || w = "switch" || w = "while"
+                      || w = "_" || w = "$z"
+                      || (w = "for"
+                          && !p < !tp && m.[!p] = '(')
+                      || (!depth = 0
+                          && (w = "let" || w = "const"
+                              || w = "class"
+                              || w = "function"))
+                    then ok := false
+                  end
+                  else incr p
+                done;
+                if !depth <> 0 then ok := false;
+                if List.length !labels < 2 then
+                  ok := false;
+                (match !labels with
+                 | [] -> ok := false
+                 | _ ->
+                     let first =
+                       List.hd (List.rev !labels)
+                     in
+                     if fst first <> body_start then
+                       ok := false);
+                if !ok then begin
+                  if !tp = 0 || m.[!tp - 1] <> ';' then
+                    ok := false
+                  else if
+                    match !labels with
+                    | (_, le) :: _ ->
+                        starts_with_at m le "return "
+                        && begin
+                             let good = ref true in
+                             for
+                               k = le + 7 to !tp - 2
+                             do
+                               match m.[k] with
+                               | ';' | '{' | '}' ->
+                                   good := false
+                               | _ -> ()
+                             done;
+                             !good
+                           end
+                    | [] -> false
+                  then ()
+                  else begin
+                    let rp = ref (-1) in
+                    let k = ref body_start in
+                    while !k + 8 <= !tp do
+                      if
+                        starts_with_at m !k ";return "
+                      then rp := !k;
+                      incr k
+                    done;
+                    if !rp < 0 then ok := false
+                    else begin
+                      let d = ref 0 in
+                      for k = body_start to !rp - 1 do
+                        match m.[k] with
+                        | '{' -> incr d
+                        | '}' -> decr d
+                        | _ -> ()
+                      done;
+                      if !d <> 0 then ok := false;
+                      for k = !rp + 8 to !tp - 2 do
+                        match m.[k] with
+                        | ';' | '{' | '}' ->
+                            ok := false
+                        | _ -> ()
+                      done
+                    end
+                  end
+                end;
+                if
+                  !tp + lt < n
+                  && not
+                       (List.mem m.[!tp + lt]
+                          [ '}'; ','; ';' ])
+                then ok := false
+              end;
+              if !ok then begin
+                units :=
+                  (!j, body_start, !tp,
+                   List.rev !labels)
+                  :: !units;
+                j := !tp + lt
+              end
+              else incr j
+            end
+            else incr j
+          done;
+          match List.rev !units with
+          | [] -> orig
+          | units ->
+              let out = Buffer.create n in
+              let last = ref 0 in
+              List.iter
+                (fun (hpos, _bs, tpos, labels) ->
+                  Buffer.add_substring out s !last
+                    (hpos - !last);
+                  Buffer.add_string out ";";
+                  let cur = ref (hpos + lh) in
+                  List.iter
+                    (fun (ls, le) ->
+                      Buffer.add_substring out s !cur
+                        (ls - !cur);
+                      cur := le)
+                    labels;
+                  Buffer.add_substring out s !cur
+                    (tpos - !cur);
+                  last := tpos + lt)
+                units;
+              Buffer.add_substring out s !last
+                (n - !last);
+              Buffer.contents out
+        end
+      end
+    end
+  end
+
 (* Dispatch strip round 1 (js142 audit, default
    on; SA_JS_DISPATCH_STRIP1=0 disables):
    a third strip pass at [min_labels = 1] over
@@ -62692,7 +63154,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  fixed_load_ext_body
+  strip0_body
+    (fixed_load_ext_body
     (strip1_body
     (dispatch_strip3_body
     (dispatch_strip_body (thunk_vtidx_body (vtload_body (thunk_pdrop_body (tailmerge_body
@@ -62706,4 +63169,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body)))))))))))
+    ^ join_body body))))))))))))
