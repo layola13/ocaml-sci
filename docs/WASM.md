@@ -1570,6 +1570,48 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   缺失/悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
   走 overlay。glue 上限 e2e<220000（212703）、
   fs-only<210000（202526）。）
+- **JS NDJSON 记录面（cluster 83，本地分支待集成）**：
+  `api.fsReadNdjson(path,{maxBytes?,maxRecords?,
+  skipEmpty?,reviver?})` 回 `{path,size,records,
+  recordCount,totalLines,skippedEmpty}`：BOM 剥除，
+  CRLF/LF/CR 行界，尾随行界不造幻影行，空文件
+  零记录；空/纯空白行跳过并计数
+  （`skipEmpty:false` 则 EINVAL:1 带行号）。每
+  非空行是一个 JSON 值（任意类型，行首尾空白
+  可），`reviver` 给时须为函数并逐记录传给
+  JSON.parse；坏 JSON EINVAL:1 带行号
+  （`e.line`，引擎报位置时带 `e.position`），
+  无部分结果；NUL EINVAL:1。
+  `api.fsWriteNdjson(path,records,{newline?,
+  createParents?,mode?,uid?,gid?,lastModified?,
+  maxBytes?,maxRecords?,replacer?})` 回
+  `{path,size,written,created,recordCount,text}`：
+  records 须为数组，逐记录紧凑
+  JSON.stringify（replacer 函数/数组校验同
+  fsWriteJson）；stringify 为 undefined
+  （undefined/函数/symbol）或抛错
+  （bigint/循环）的记录 EINVAL:1，先完整校验
+  序列化后写，目标不变。一记录一行，内嵌
+  换行由 stringify 转义；空数组写空文件；
+  `newline:false` 去尾随行界。
+  `api.fsAppendNdjson(path,records,{createParents?,
+  mode?,uid?,gid?,lastModified?,maxBytes?,
+  maxRecords?,replacer?})` 同样先校验后写：
+  缺失则创建；现有内容非空且不以行界结尾时
+  先补一个分隔换行，新记录不与末行粘连；
+  现有文件含 NUL/二进制 EINVAL:1 目标不变
+  （不把记录静默混入二进制）；maxBytes 缺省
+  16777216，限的是追加后的结果文件大小；
+  空 records 数组不写内容（文件已存在时
+  created:false，缺失时创建空文件）。
+  读 maxBytes 缺省 1048576、maxRecords 缺省
+  10000，超限 EINVAL:1 无部分。写/追加走
+  fsWriteCommon：createParents、symlink 写
+  穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/
+  悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
+  走 overlay。glue 上限 e2e<220000（219260）、
+  fs-only<210000（209083）。）
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

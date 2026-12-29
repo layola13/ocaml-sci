@@ -6716,6 +6716,8 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadCsv"; "fsWriteCsv";
         "fsReadIni"; "fsWriteIni";
         "fsReadEnv"; "fsWriteEnv";
+        "fsReadNdjson"; "fsWriteNdjson";
+        "fsAppendNdjson";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6822,6 +6824,9 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteIni" line
                 || starts "    fsReadEnv" line
                 || starts "    fsWriteEnv" line
+                || starts "    fsReadNdjson" line
+                || starts "    fsWriteNdjson" line
+                || starts "    fsAppendNdjson" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -12883,6 +12888,183 @@ function saDefaultHost(ctx) {
     return { ...r, keyCount: entries.length,
       text };
   };
+  // fsReadNdjson/fsWriteNdjson/fsAppendNdjson
+  // (cluster 83): NDJSON record face pairing
+  // fsReadJson/fsReadLines. Serialize/parse fully
+  // before any write, so a bad record never
+  // clobbers or half-appends the target.
+  const fsNdjsonCap = (face, options, dfltBytes) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", dfltBytes),
+      cap("maxRecords", 10000)];
+  };
+  const fsNdjsonLines = (face, records, options,
+      maxRecords) => {
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (options.replacer !== undefined
+        && typeof options.replacer !== "function"
+        && !Array.isArray(options.replacer))
+      throw bad("replacer must be a function"
+        + " or array");
+    if (!Array.isArray(records))
+      throw bad("records must be an array");
+    if (records.length > maxRecords)
+      throw bad(records.length
+        + " records over maxRecords " + maxRecords
+        + "; raise the cap");
+    const out = [];
+    for (let i = 0; i < records.length; i++) {
+      let s;
+      try {
+        s = JSON.stringify(records[i],
+          options.replacer);
+      } catch (e) {
+        throw bad("record " + i
+          + " is not JSON-serializable: "
+          + (e && e.message || e));
+      }
+      if (s === undefined)
+        throw bad("record " + i
+          + " is not JSON-serializable"
+          + " (undefined/function/symbol)");
+      out.push(s);
+    }
+    return out;
+  };
+  ctx.fsReadNdjson = (path, options = {}) => {
+    const face = "fsReadNdjson";
+    const [maxBytes, maxRecords] =
+      fsNdjsonCap(face, options, 1048576);
+    if (options.reviver !== undefined
+        && typeof options.reviver !== "function")
+      throw fsDirErr("EINVAL", 1, face
+        + " reviver must be a function");
+    const skipEmpty = options.skipEmpty !== false;
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const lines = text === "" ? []
+      : text.replace(/\r\n|\r/g, "\n")
+          .replace(/\n$/, "").split("\n");
+    const records = [];
+    let skippedEmpty = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = i + 1;
+      if (!lines[i].trim()) {
+        if (!skipEmpty) {
+          const err = fsDirErr("EINVAL", 1, face
+            + " line " + ln + ": blank line at "
+            + norm + " (skipEmpty:false)");
+          err.line = ln;
+          throw err;
+        }
+        skippedEmpty++;
+        continue;
+      }
+      if (records.length >= maxRecords)
+        throw fsDirErr("EINVAL", 1, face + " line "
+          + ln + ": over maxRecords " + maxRecords
+          + "; raise the cap");
+      try {
+        records.push(JSON.parse(lines[i],
+          options.reviver));
+      } catch (e) {
+        const err = fsDirErr("EINVAL", 1, face
+          + " line " + ln + ": invalid JSON at "
+          + norm + ": " + (e && e.message || e));
+        err.line = ln;
+        const m = /position (\d+)/.exec(
+          String(e && e.message || ""));
+        if (m) err.position = Number(m[1]);
+        throw err;
+      }
+    }
+    return { path: norm, size: got.bytes.length,
+      records, recordCount: records.length,
+      totalLines: lines.length, skippedEmpty };
+  };
+  ctx.fsWriteNdjson = (path, records,
+      options = {}) => {
+    const face = "fsWriteNdjson";
+    const [maxBytes, maxRecords] =
+      fsNdjsonCap(face, options, 1048576);
+    const out = fsNdjsonLines(face, records,
+      options, maxRecords);
+    let text = out.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " " + size
+        + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, recordCount: out.length, text };
+  };
+  ctx.fsAppendNdjson = (path, records,
+      options = {}) => {
+    const face = "fsAppendNdjson";
+    const [maxBytes, maxRecords] =
+      fsNdjsonCap(face, options, 16777216);
+    const out = fsNdjsonLines(face, records,
+      options, maxRecords);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const prev = vfsGet(norm);
+    if (prev && prev.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (prev && prev.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " existing file is binary (NUL byte) at "
+        + norm + "; refusing to append records");
+    let text = out.length ? out.join("\n") + "\n" : "";
+    if (text && prev && prev.bytes.length
+        && prev.bytes[prev.bytes.length - 1] !== 10
+        && prev.bytes[prev.bytes.length - 1] !== 13)
+      text = "\n" + text;
+    const size = (prev ? prev.bytes.length : 0)
+      + new TextEncoder().encode(text).length;
+    if (size > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + "resulting " + size
+        + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, true);
+    return { ...r, recordCount: out.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -18622,6 +18804,9 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteIni(path, data, options) { if (!ctx.fsWriteIni) throw new Error("sa-wasm: fsWriteIni needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteIni(path, data, options); },
     fsReadEnv(path, options) { if (!ctx.fsReadEnv) throw new Error("sa-wasm: fsReadEnv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadEnv(path, options); },
     fsWriteEnv(path, values, options) { if (!ctx.fsWriteEnv) throw new Error("sa-wasm: fsWriteEnv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteEnv(path, values, options); },
+    fsReadNdjson(path, options) { if (!ctx.fsReadNdjson) throw new Error("sa-wasm: fsReadNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadNdjson(path, options); },
+    fsWriteNdjson(path, records, options) { if (!ctx.fsWriteNdjson) throw new Error("sa-wasm: fsWriteNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteNdjson(path, records, options); },
+    fsAppendNdjson(path, records, options) { if (!ctx.fsAppendNdjson) throw new Error("sa-wasm: fsAppendNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAppendNdjson(path, records, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
