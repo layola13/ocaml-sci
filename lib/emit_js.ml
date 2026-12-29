@@ -58570,8 +58570,10 @@ let test_display_name s =
     String.sub n 1 (len - 2)
   else n
 
-(* Assembly compact (js135 audit, opt-in checkpoint;
-   SA_JS_ASM_COMPACT=1 enables): three assembled-output
+(* Assembly compact (js135 audit, default on since
+   2026-12-29 per muse DM98039 three-negative rule
+   after harness 24/24 asm; SA_JS_ASM_COMPACT=0
+   disables, restoring the js134 default verbatim): three assembled-output
    compactions.  (1) Drop the generated-by header
    comment line.  (2) Compact the exact ESM main tail
    [export { f_main as main };if (typeof process !==
@@ -58610,8 +58612,8 @@ let test_display_name s =
    Please BEAR review the statement-tracking argument. *)
 let asm_compact =
   match Sys.getenv_opt "SA_JS_ASM_COMPACT" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let asm_compact_body orig =
   if not asm_compact then orig
