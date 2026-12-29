@@ -1456,6 +1456,47 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走
   overlay。glue 上限 e2e<190000（187991）、
   fs-only<180000（177814）。）
+- **JS CSV 表格面（cluster 80，本地分支待集成）**：
+  `api.fsReadCsv(path,{delimiter?,header?,
+  skipEmpty?,maxBytes?,maxRows?,maxColumns?})`
+  回 `{path,size,delimiter,header,rows,
+  totalRows}`（配 fsReadLines/fsReadJson：网页
+  数据导入导出/配置表多为 CSV，不必调用方手写
+  RFC4180 引号。引号字段、`""` 转义、引号内
+  嵌分隔符/引号/CR/LF；引号外 CRLF、LF、孤 CR
+  皆作行界；BOM 剥除，尾随行界不造幻影行，
+  空文件 header null/rows []；空行默认作单空
+  字段行，skipEmpty 丢弃。header:true 首行作
+  表头（名须非空唯一），rows 为对象数组；
+  缺省 header null、rows 为字符串数组。行宽
+  与首行/表头不一致（ragged，带行号）、未闭合
+  引号、非引号字段内引号、闭引号后杂字皆
+  EINVAL:1 无部分；delimiter 须单字符且非
+  引号/CR/LF/NUL；NUL 二进制 EINVAL:1）。
+  `api.fsWriteCsv(path,rows,{delimiter?,
+  header?,lineEnding?,newline?,createParents?,
+  mode?,uid?,gid?,lastModified?,maxBytes?,
+  maxRows?,maxColumns?})` 回 `{path,size,
+  written,created,count,header,text}`：rows 为
+  数组行（string/有限 number/boolean/null
+  单元格，null 作空字段），或带 header 时对象
+  行。header:true 由首对象行键派生（空 rows
+  不写表头），header 数组作表头行（对象行按
+  名取、缺键空字段、多键 EINVAL:1；数组行须
+  与表头同宽）；无 header 时各行须同宽。含
+  分隔符/引号/CR/LF 的字段加引号、引号双写；
+  lineEnding 缺省 `\r\n`（RFC4180）或 `\n`，
+  newline 缺省 true 且有行时补尾随行界。先
+  完整校验（单元格/行宽/caps/编码大小）后写，
+  非法 EINVAL:1 目标不变。maxBytes 缺省
+  1048576、maxRows 缺省 10000、maxColumns
+  缺省 1000，超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写
+  穿透、硬链接共享 inode、mode/owner 保真、
+  watch。symlink 跟随，目录 EISDIR:6、缺失/
+  悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
+  走 overlay。glue 上限 e2e<200000（196239）、
+  fs-only<190000。）
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 190000
+     && String.length e2e_glue < 200000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8665,6 +8665,124 @@ L_ENTRY:
     ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
      ^ "EINVAL,EINVAL,EINVAL,a|b,"
      ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 80: fsReadCsv/fsWriteCsv CSV table face. *)
+  check_glue "csv80 read quoted header write roundtrip"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'csv80a',"
+     ^ "webFsFiles:{'s/t.csv':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'name,note,count\\r\\n'"
+     ^ "+'\"a,b\",\"say \"\"hi\"\"\\nline2\",3\\r\\n'"
+     ^ "+'plain, x ,4\\n','s/empty.csv':''}});"
+     ^ "const r=api.fsReadCsv('s/t.csv',{header:true});"
+     ^ "const p=api.fsReadCsv('s/t.csv');"
+     ^ "const w=api.fsWriteCsv('s/out.csv',"
+     ^ "[['a,b','q\"q',''],['multi\\nline','','']"
+     ^ ",[1,true,null]]);"
+     ^ "const back=api.fsReadCsv('s/out.csv');"
+     ^ "const w2=api.fsWriteCsv('s/semi.csv',"
+     ^ "[['a;b','c,d']],{delimiter:';',lineEnding:'\\n'});"
+     ^ "const semi=api.fsReadCsv('s/semi.csv',"
+     ^ "{delimiter:';'});"
+     ^ "console.log(r.header.join('|')+','+r.totalRows"
+     ^ "+','+r.rows[0].name+','"
+     ^ "+JSON.stringify(r.rows[0].note)+','"
+     ^ "+r.rows[1].note+','+p.header+','+p.rows.length"
+     ^ "+','+p.rows[0].join('|')+','+w.created+','"
+     ^ "+w.count+','+JSON.stringify(w.text)+','"
+     ^ "+JSON.stringify(back.rows)+','"
+     ^ "+JSON.stringify(w2.text)+','"
+     ^ "+semi.rows[0].join('|')+','"
+     ^ "+api.fsReadCsv('s/empty.csv').totalRows+','"
+     ^ "+api.fsReadCsv('s/empty.csv',{header:true})"
+     ^ ".header)")
+    ("name|note|count,2,a,b,"
+     ^ "\"say \\\"hi\\\"\\nline2\", x ,null,3,"
+     ^ "name|note|count,true,3,"
+     ^ "\"\\\"a,b\\\",\\\"q\\\"\\\"q\\\",\\r\\n"
+     ^ "\\\"multi\\nline\\\",,\\r\\n1,true,\\r\\n\","
+     ^ "[[\"a,b\",\"q\\\"q\",\"\"],"
+     ^ "[\"multi\\nline\",\"\",\"\"],"
+     ^ "[\"1\",\"true\",\"\"]],"
+     ^ "\"\\\"a;b\\\";c,d\\n\",a;b|c,d,0,null");
+  check_glue "csv80 symlink hardlink parents mode header"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'csv80b',"
+     ^ "webFsFiles:{'s/t.csv':'a,b\\n1,2\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('t.csv','s/link.csv');"
+     ^ "api.fsLink('s/t.csv','s/hard.csv');"
+     ^ "api.fsChmod('s/t.csv',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteCsv('s/link.csv',"
+     ^ "[{a:'x,y',b:2},{a:'z'}],{header:true});"
+     ^ "const w2=api.fsWriteCsv('new/deep/t.csv',"
+     ^ "[{a:1,b:2}],{header:['a','b'],"
+     ^ "createParents:true});"
+     ^ "console.log(w.created+','+w.header.join('|')"
+     ^ "+','+JSON.stringify(w.text)+','"
+     ^ "+api.fsReadCsv('s/t.csv',{header:true})"
+     ^ ".rows[0].a+','"
+     ^ "+api.fsReadCsv('s/hard.csv',{header:true})"
+     ^ ".rows[1].b+','"
+     ^ "+api.fsStat('s/t.csv').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadCsv('new/deep/t.csv',{header:true})"
+     ^ ".rows[0].b+','+seen.join('|'))")
+    ("false,a|b,"
+     ^ "\"a,b\\r\\n\\\"x,y\\\",2\\r\\nz,\\r\\n\",x,y,,"
+     ^ "640,true,2,"
+     ^ "modify:s/t.csv|modify:s/hard.csv"
+     ^ "|create:new|create:new/deep"
+     ^ "|create:new/deep/t.csv");
+  check_glue "csv80 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'csv80c',"
+     ^ "webFsFiles:{'s/ok.csv':'a,b\\n1,2\\n',"
+     ^ "'s/bad.csv':'\"unterminated',"
+     ^ "'s/rag.csv':'a,b\\n1\\n',"
+     ^ "'s/dup.csv':'a,a\\n1,2\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadCsv('s/bad.csv'))"
+     ^ "+','+err(()=>api.fsReadCsv('s/rag.csv'))+','"
+     ^ "+err(()=>api.fsReadCsv('s/dup.csv',"
+     ^ "{header:true}))+','"
+     ^ "+err(()=>api.fsReadCsv('s/ok.csv',"
+     ^ "{delimiter:'\"'}))+','"
+     ^ "+err(()=>api.fsWriteCsv('s/ok.csv',"
+     ^ "[['a'],['b','c']]))+','"
+     ^ "+err(()=>api.fsWriteCsv('s/ok.csv',"
+     ^ "[{a:1,c:2}],{header:['a','b']}))+','"
+     ^ "+err(()=>api.fsWriteCsv('s/ok.csv',[[undefined]]))"
+     ^ "+','+err(()=>api.fsWriteCsv('s/ok.csv','nope'))"
+     ^ "+','+err(()=>api.fsWriteCsv('s/ok.csv',"
+     ^ "[['a'],['b']],{maxRows:1}))+','"
+     ^ "+err(()=>api.fsReadCsv('s/ok.csv',{maxRows:1}))"
+     ^ "+','+err(()=>api.fsReadCsv('s/ok.csv',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadCsv('s/bin.dat'))+','"
+     ^ "+api.fsReadCsv('s/ok.csv').rows[1].join('|')"
+     ^ "+','+err(()=>api.fsReadCsv('s'))+','"
+     ^ "+err(()=>api.fsReadCsv('nope'))+','"
+     ^ "+err(()=>api.fsReadCsv('dangle'))+','"
+     ^ "+err(()=>api.fsReadCsv('loop')))")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,1|2,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8724,7 +8842,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 180000)
+     && String.length g_fs < 190000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

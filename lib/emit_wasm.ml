@@ -6713,6 +6713,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsHead"; "fsTail";
         "fsReadJson"; "fsWriteJson";
         "fsReadLines"; "fsWriteLines";
+        "fsReadCsv"; "fsWriteCsv";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6813,6 +6814,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteJson" line
                 || starts "    fsReadLines" line
                 || starts "    fsWriteLines" line
+                || starts "    fsReadCsv" line
+                || starts "    fsWriteCsv" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -12197,6 +12200,228 @@ function saDefaultHost(ctx) {
     const r = fsWriteCommon(face, path, text,
       options, false);
     return { ...r, count: lines.length, text };
+  };
+  // fsReadCsv/fsWriteCsv (cluster 80): CSV table
+  // face pairing fsReadLines/fsReadJson. RFC4180
+  // quoting; validate fully before any write.
+  const fsCsvCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const delimiter = options.delimiter ?? ",";
+    if (typeof delimiter !== "string"
+        || delimiter.length !== 1
+        || delimiter === "\"" || delimiter === "\r"
+        || delimiter === "\n" || delimiter === "\0")
+      throw fsDirErr("EINVAL", 1, face
+        + " delimiter must be one character other"
+        + " than quote/CR/LF/NUL, got " + delimiter);
+    return [cap("maxBytes", 1048576),
+      cap("maxRows", 10000),
+      cap("maxColumns", 1000), delimiter];
+  };
+  ctx.fsReadCsv = (path, options = {}) => {
+    const face = "fsReadCsv";
+    const [maxBytes, maxRows, maxColumns, delimiter] =
+      fsCsvCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg + " at " + norm);
+    const table = [];
+    let row = [], field = "", quoted = false;
+    let inQuotes = false, afterQuote = false;
+    let fieldStart = true, rowDirty = false;
+    const endField = () => {
+      row.push(field); field = "";
+      quoted = false; afterQuote = false;
+      fieldStart = true;
+    };
+    const endRow = () => {
+      endField();
+      if (!(options.skipEmpty && row.length === 1
+          && row[0] === ""))
+        table.push(row);
+      row = []; rowDirty = false;
+    };
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (inQuotes) {
+        if (c === "\"") {
+          if (text[i + 1] === "\"") {
+            field += "\""; i++;
+          } else { inQuotes = false; afterQuote = true; }
+        } else field += c;
+        continue;
+      }
+      if (afterQuote && c !== delimiter
+          && c !== "\r" && c !== "\n")
+        throw bad("junk after closing quote");
+      if (c === "\"") {
+        if (!fieldStart)
+          throw bad("quote inside unquoted field");
+        inQuotes = true; quoted = true;
+        fieldStart = false; rowDirty = true;
+      } else if (c === delimiter) {
+        endField(); rowDirty = true;
+      } else if (c === "\r" || c === "\n") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        endRow();
+      } else {
+        field += c; fieldStart = false; rowDirty = true;
+      }
+    }
+    if (inQuotes) throw bad("unterminated quoted field");
+    if (rowDirty || row.length) endRow();
+    if (table.length > maxRows + (options.header ? 1 : 0))
+      throw fsDirErr("EINVAL", 1, face + " "
+        + table.length + " rows over maxRows "
+        + maxRows + "; raise the cap");
+    let header = null, data = table;
+    if (options.header && table.length) {
+      header = table[0]; data = table.slice(1);
+      const seen = new Set();
+      for (const h of header) {
+        if (h === "" || seen.has(h))
+          throw bad("header names must be non-empty"
+            + " and unique, got " + JSON.stringify(h));
+        seen.add(h);
+      }
+    }
+    const width = table.length ? table[0].length : 0;
+    if (width > maxColumns)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + width + " columns over maxColumns "
+        + maxColumns + "; raise the cap");
+    for (let i = 0; i < table.length; i++)
+      if (table[i].length !== width)
+        throw bad("ragged row " + i + ": "
+          + table[i].length + " fields, want " + width);
+    const rows = header
+      ? data.map((r) => Object.fromEntries(
+          header.map((h, j) => [h, r[j]])))
+      : data;
+    return { path: norm, size: got.bytes.length,
+      delimiter, header, rows,
+      totalRows: rows.length };
+  };
+  ctx.fsWriteCsv = (path, rows, options = {}) => {
+    const face = "fsWriteCsv";
+    const [maxBytes, maxRows, maxColumns, delimiter] =
+      fsCsvCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (!Array.isArray(rows))
+      throw bad("rows must be an array");
+    if (rows.length > maxRows)
+      throw bad(rows.length + " rows over maxRows "
+        + maxRows + "; raise the cap");
+    const lineEnding = options.lineEnding ?? "\r\n";
+    if (lineEnding !== "\r\n" && lineEnding !== "\n")
+      throw bad("lineEnding must be CRLF or LF");
+    let header = null;
+    if (Array.isArray(options.header)) {
+      header = options.header;
+      const seen = new Set();
+      for (const h of header) {
+        if (typeof h !== "string" || h === ""
+            || seen.has(h))
+          throw bad("header names must be non-empty"
+            + " unique strings");
+        seen.add(h);
+      }
+    } else if (options.header === true) {
+      if (rows.length) {
+        if (!rows[0] || typeof rows[0] !== "object"
+            || Array.isArray(rows[0]))
+          throw bad("header:true needs object rows");
+        header = Object.keys(rows[0]);
+        if (!header.length
+            || header.some((h) => h === ""))
+          throw bad("header names must be non-empty");
+      }
+    } else if (options.header !== undefined
+        && options.header !== false)
+      throw bad("header must be true, false or an"
+        + " array of names");
+    const cell = (v) => {
+      if (v === null) return "";
+      if (typeof v === "string") return v;
+      if (typeof v === "boolean") return String(v);
+      if (typeof v === "number"
+          && Number.isFinite(v)) return String(v);
+      throw bad("cells must be string, finite number,"
+        + " boolean or null");
+    };
+    const table = [];
+    if (header) table.push(header.slice());
+    let width = header ? header.length : null;
+    for (const r of rows) {
+      let vals;
+      if (Array.isArray(r)) {
+        vals = r.map(cell);
+      } else if (header && r
+          && typeof r === "object") {
+        for (const k of Object.keys(r))
+          if (!header.includes(k))
+            throw bad("row key not in header: " + k);
+        vals = header.map((h) =>
+          h in r ? cell(r[h]) : "");
+      } else
+        throw bad("rows must be arrays"
+          + (header ? " or objects" : ""));
+      if (width === null) width = vals.length;
+      if (vals.length !== width)
+        throw bad("ragged row: " + vals.length
+          + " fields, want " + width);
+      table.push(vals);
+    }
+    if ((width ?? 0) > maxColumns)
+      throw bad(width + " columns over maxColumns "
+        + maxColumns + "; raise the cap");
+    const esc = (s) =>
+      s.includes(delimiter) || s.includes("\"")
+        || s.includes("\r") || s.includes("\n")
+        ? "\"" + s.replaceAll("\"", "\"\"") + "\""
+        : s;
+    let text = table
+      .map((r) => r.map(esc).join(delimiter))
+      .join(lineEnding);
+    if (table.length && options.newline !== false)
+      text += lineEnding;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, count: rows.length, header, text };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -17931,6 +18156,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteJson(path, value, options) { if (!ctx.fsWriteJson) throw new Error("sa-wasm: fsWriteJson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteJson(path, value, options); },
     fsReadLines(path, options) { if (!ctx.fsReadLines) throw new Error("sa-wasm: fsReadLines needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadLines(path, options); },
     fsWriteLines(path, lines, options) { if (!ctx.fsWriteLines) throw new Error("sa-wasm: fsWriteLines needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteLines(path, lines, options); },
+    fsReadCsv(path, options) { if (!ctx.fsReadCsv) throw new Error("sa-wasm: fsReadCsv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadCsv(path, options); },
+    fsWriteCsv(path, rows, options) { if (!ctx.fsWriteCsv) throw new Error("sa-wasm: fsWriteCsv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteCsv(path, rows, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
