@@ -1277,6 +1277,23 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   跟随，文件 ENOTDIR:6、缺失/悬空 ENOENT:3、
   成环 ELOOP:40。只读，授权/OPFS 走 overlay。
   glue 上限 e2e<150000（147255）、fs-only<140000。
+- **JS 目录同步面（cluster 73，本地分支待集成）**：
+  `api.fsMirror(src,dst,{deleteExtra?,dryRun?,
+  maxEntries?,maxFileBytes?})`（配 fsCompare：先计划
+  后写，caps 超限 EINVAL:1 零写；dst 缺失则连父
+  创建，src/dst 重叠或互为子树 EINVAL:1 零写。
+  回 `{src,dst,created,updated,deleted,keptExtra,
+  unchanged,dryRun}` 相对路径排序；kind 不一致删
+  dst 子树重建（其下 onlyRight 强制 deleted），
+  `deleteExtra` 缺省 false 只列 keptExtra、true
+  最深优先删除，`dryRun` 同计划零写。文件保
+  字节/mode/mtime/owner，symlink 按原 target 重建
+  （授权/OPFS 根响亮拒，中途失败 `e.mirrored`
+  明示已完成），硬链接身份不保（字节副本）。
+  幂等：再跑三表皆空。src 文件 ENOTDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40，显式
+  symlink 根跟随。glue 上限 e2e<155000、
+  fs-only<145000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 150000
+     && String.length e2e_glue < 155000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8088,6 +8088,79 @@ L_ENTRY:
      ^ "+err(()=>api.fsCompare('l','r',{maxEntries:-1}))+','"
      ^ "+err(()=>api.fsCompare(5,'r')))")
     "true,0,EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,EINVAL,EINVAL";
+  (* Cluster 73: fsMirror sync face. *)
+  check_glue "mir73 basic deleteExtra idempotent"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mir73a',"
+     ^ "webFsFiles:{'s/same.txt':'abc','s/diff.txt':'new',"
+     ^ "'s/sub/f.txt':'q','d/same.txt':'abc',"
+     ^ "'d/diff.txt':'old','d/extra.txt':'yy'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('same.txt','s/link');"
+     ^ "const m=api.fsMirror('s','d');"
+     ^ "const kept=api.fsExists('d/extra.txt');"
+     ^ "const m2=api.fsMirror('s','d',{deleteExtra:true});"
+     ^ "const m3=api.fsMirror('s','d',{deleteExtra:true});"
+     ^ "const c=api.fsCompare('s','d');"
+     ^ "console.log(m.created.join('|')+';'"
+     ^ "+m.updated.join('|')+';'+m.keptExtra.join('|')+';'"
+     ^ "+kept+','+m2.deleted.join('|')+','"
+     ^ "+api.fsExists('d/extra.txt')+','"
+     ^ "+(m3.created.length+m3.updated.length"
+     ^ "+m3.deleted.length)+','+c.equal+','"
+     ^ "+api.fsReadlink('d/link')+','"
+     ^ "+api.fsReadFile('d/diff.txt',{encoding:'utf8'}).text)")
+    ("link|sub|sub/f.txt;diff.txt;extra.txt;"
+     ^ "true,extra.txt,false,0,true,same.txt,new");
+  check_glue "mir73 dryRun kind absent dst"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mir73b',"
+     ^ "webFsFiles:{'s/a.txt':'aa','s/kind/inner.txt':'k',"
+     ^ "'d/a.txt':'zz','d/kind':'file'}});"
+     ^ "api.fsMkdir('s');api.fsMkdir('d');"
+     ^ "const ev=[];api.fsWatch(e=>ev.push(e.type),"
+     ^ "{storageEvents:false});"
+     ^ "const dry=api.fsMirror('s','d',{dryRun:true});"
+     ^ "const untouched=api.fsReadFile('d/a.txt',{encoding:'utf8'}).text"
+     ^ "+','+api.fsReadFile('d/kind',{encoding:'utf8'}).text+','+ev.length;"
+     ^ "const m=api.fsMirror('s','new/deep');"
+     ^ "const m2=api.fsMirror('s','d');"
+     ^ "console.log(dry.dryRun+','+dry.updated.join('|')"
+     ^ "+';'+untouched+';'+m.created.join('|')+';'"
+     ^ "+api.fsCompare('s','new/deep').equal+','"
+     ^ "+api.fsCompare('s','d').equal+','"
+     ^ "+m2.updated.join('|'))")
+    ("true,a.txt|kind;zz,file,0;"
+     ^ "a.txt|kind|kind/inner.txt;true,true,a.txt|kind");
+  check_glue "mir73 caps errors overlap"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'mir73c',"
+     ^ "webFsFiles:{'s/a.txt':'abc','d/a.txt':'xyz'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsMirror('s','d',"
+     ^ "{maxEntries:0}))+','"
+     ^ "+err(()=>api.fsMirror('s','d',{maxFileBytes:2}))"
+     ^ "+','+api.fsReadFile('d/a.txt',{encoding:'utf8'}).text+','"
+     ^ "+err(()=>api.fsMirror('s','s'))+','"
+     ^ "+err(()=>api.fsMirror('s','s/inner'))+','"
+     ^ "+err(()=>api.fsMirror('s/a.txt','d'))+','"
+     ^ "+err(()=>api.fsMirror('s','d/a.txt'))+','"
+     ^ "+err(()=>api.fsMirror('nope','d'))+','"
+     ^ "+err(()=>api.fsMirror('dangle','d'))+','"
+     ^ "+err(()=>api.fsMirror('loop','d'))+','"
+     ^ "+err(()=>api.fsMirror('s','d',{maxEntries:-1}))"
+     ^ "+','+err(()=>api.fsMirror(5,'d')))")
+    ("EINVAL,EINVAL,xyz,EINVAL,EINVAL,ENOTDIR,ENOTDIR,"
+     ^ "ENOENT,ENOENT,ELOOP,EINVAL,EINVAL");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8147,7 +8220,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 140000)
+     && String.length g_fs < 145000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

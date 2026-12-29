@@ -6708,6 +6708,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
         "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree"; "fsCompare";
+        "fsMirror";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6796,6 +6797,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsDuplicates" line
                 || starts "    fsTree" line
                 || starts "    fsCompare" line
+                || starts "    fsMirror" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -11052,6 +11054,182 @@ function saDefaultHost(ctx) {
     if (options.includeSame === true)
       out.samePaths = samePaths;
     return out;
+  };
+  // fsMirror(src, dst, {deleteExtra, dryRun,
+  // maxEntries, maxFileBytes}): sync face (cluster
+  // 73), pairs fsCompare.  Plan first, caps refuse
+  // before any write; dryRun returns the plan.
+  ctx.fsMirror = (src, dst, options = {}) => {
+    const merr = (msg) => fsDirErr("EINVAL", 1,
+      "fsMirror " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw merr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 16777216);
+    for (const p of [src, dst])
+      if (typeof p !== "string")
+        throw merr("paths must be strings, got "
+          + typeof p);
+    let s = fsNormArg("fsMirror", src, false);
+    let d = fsNormArg("fsMirror", dst, false);
+    if (s === d || d.startsWith(s + "/")
+        || s.startsWith(d + "/"))
+      throw merr("source and destination overlap: "
+        + s + " -> " + d);
+    const rootDir = (norm, mustExist) => {
+      let raw = vfsGetRaw(norm);
+      if (raw && raw.symlink) {
+        const r = vfsResolve(norm);
+        if (r.loop)
+          throw fsDirErr("ELOOP", 40,
+            "fsMirror symlink loop: " + norm);
+        if (!r.got)
+          throw fsDirErr("ENOENT", 3,
+            "fsMirror no such path: " + norm);
+        if (!r.got.dir)
+          throw fsDirErr("ENOTDIR", 6,
+            "fsMirror not a directory: " + norm);
+        return { norm: r.path, exists: true };
+      }
+      if (raw && !raw.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsMirror not a directory: " + norm);
+      let kids = [];
+      try {
+        kids = ctx.fsReaddir(norm,
+          { recursive: true, maxEntries: Infinity });
+      } catch (e) {
+        if (!e || e.code !== "ENOENT") throw e;
+      }
+      if (!raw && kids.length === 0) {
+        if (mustExist)
+          throw fsDirErr("ENOENT", 3,
+            "fsMirror no such path: " + norm);
+        return { norm, exists: false };
+      }
+      return { norm, exists: true };
+    };
+    s = rootDir(s, true).norm;
+    const dstRoot = rootDir(d, false);
+    d = dstRoot.norm;
+    if (s === d || d.startsWith(s + "/")
+        || s.startsWith(d + "/"))
+      throw merr("source and destination overlap: "
+        + s + " -> " + d);
+    const srcEntries = ctx.fsReaddir(s,
+      { recursive: true, maxEntries: Infinity });
+    for (const e of srcEntries)
+      if (!e.dir && !e.symlink
+          && (e.size ?? 0) > maxFileBytes)
+        throw merr(e.path + " is " + e.size
+          + " bytes over maxFileBytes "
+          + maxFileBytes);
+    const cmp = dstRoot.exists
+      ? ctx.fsCompare(s, d, { maxEntries,
+          maxFileBytes, includeSame: true })
+      : { same: 0, different: [], onlyRight: [],
+          onlyLeft: srcEntries.map((e) => ({
+            path: e.path.slice(s.length + 1),
+            kind: e.symlink ? "symlink"
+              : e.dir ? "dir" : "file",
+            size: e.size ?? 0 })) };
+    if (!dstRoot.exists
+        && cmp.onlyLeft.length > maxEntries)
+      throw merr(cmp.onlyLeft.length
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap or narrow the paths");
+    const kindRoots = cmp.different
+      .filter((e) => e.reason === "kind")
+      .map((e) => e.path);
+    const forced = cmp.onlyRight
+      .filter((e) => kindRoots.some((k) =>
+        e.path.startsWith(k + "/")))
+      .map((e) => e.path);
+    const extra = cmp.onlyRight.map((e) => e.path)
+      .filter((p) => !forced.includes(p));
+    const created = cmp.onlyLeft.map((e) => e.path)
+      .sort();
+    const updated = cmp.different
+      .map((e) => e.path).sort();
+    const deleted = [...forced,
+      ...(options.deleteExtra === true
+        ? extra : [])].sort();
+    const keptExtra = options.deleteExtra === true
+      ? [] : extra.sort();
+    const plan = { src: s, dst: d, created,
+      updated, deleted, keptExtra,
+      unchanged: cmp.same,
+      dryRun: options.dryRun === true };
+    if (plan.dryRun) return plan;
+    const done = { created: [], updated: [],
+      deleted: [] };
+    try {
+      // Materialize an implicit dst root too:
+      // fsCopyFile requires an explicit parent.
+      ctx.fsMkdir(d, { recursive: true });
+      const deepFirst = [...deleted].sort((a, b) =>
+        b.split("/").length - a.split("/").length
+        || (a < b ? 1 : -1));
+      for (const rel of deepFirst) {
+        ctx.fsRemove(d + "/" + rel,
+          { recursive: true, missingOk: true });
+        done.deleted.push(rel);
+      }
+      for (const e of cmp.different)
+        if (e.reason === "kind"
+            && vfsGetRaw(d + "/" + e.path))
+          ctx.fsRemove(d + "/" + e.path,
+            { recursive: true, missingOk: true });
+      const writes = [
+        ...created.map((p) => [p, "created"]),
+        ...updated.map((p) => [p, "updated"])]
+        .sort((a, b) => a[0] < b[0] ? -1 : 1);
+      for (const [rel, bucket] of writes) {
+        const sp = s + "/" + rel, dp = d + "/" + rel;
+        const raw = vfsGetRaw(sp);
+        if (!raw || raw.dir) {
+          ctx.fsMkdir(dp, { recursive: true,
+            mode: raw ? (raw.mode ?? null) : null,
+            uid: raw ? (raw.uid ?? null) : null,
+            gid: raw ? (raw.gid ?? null) : null });
+        } else if (raw.symlink) {
+          if (isAuthPath(dp))
+            throw new Error("sa-wasm: fsMirror "
+              + "symlink is simulated-layer only "
+              + "(authorized/OPFS roots cannot "
+              + "create symlinks): " + dp);
+          if (vfsGetRaw(dp))
+            ctx.fsRemove(dp, { recursive: true });
+          fsOwnerHint = { uid: raw.uid ?? null,
+            gid: raw.gid ?? null };
+          const rc = vfsSetLink(dp, raw.target,
+            raw.lastModified ?? null,
+            raw.mode ?? null);
+          fsOwnerHint = undefined;
+          if (rc !== 0)
+            throw new Error("sa-wasm: fsMirror "
+              + "failed (code " + rc + ") at " + dp
+              + ": " + (ctx.lastError || "quota"));
+        } else {
+          ctx.fsCopyFile(sp, dp,
+            { overwrite: true });
+        }
+        done[bucket].push(rel);
+      }
+    } catch (e) {
+      e.mirrored = done;
+      throw e;
+    }
+    return plan;
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -16774,6 +16952,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsDuplicates(path, options) { if (!ctx.fsDuplicates) throw new Error("sa-wasm: fsDuplicates needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDuplicates(path, options); },
     fsTree(path, options) { if (!ctx.fsTree) throw new Error("sa-wasm: fsTree needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTree(path, options); },
     fsCompare(left, right, options) { if (!ctx.fsCompare) throw new Error("sa-wasm: fsCompare needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCompare(left, right, options); },
+    fsMirror(src, dst, options) { if (!ctx.fsMirror) throw new Error("sa-wasm: fsMirror needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsMirror(src, dst, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
