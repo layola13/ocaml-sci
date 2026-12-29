@@ -33816,6 +33816,273 @@ let const1x_body body =
       | _ -> body
   end
 
+(* Vtable array (js134 audit, A/B default off;
+   SA_JS_VTABLE_ARRAY=1 enables): the packed
+   vtable tail declares every vtable pointer by
+   destructuring [let [C10,C11,...]=$V("..","..");]
+   (2,139 names / 9,441 B of name list on the
+   js133 connect, each name referenced exactly
+   once as a call argument).  Keeping the [$V]
+   result as one array [let _V=$V("..","..");]
+   and rewriting each reference [Cxxx] to
+   [_V[idx]] trades the name list for longer
+   references: text sim raw -728 / gzip9 -3,035
+   / brotli11 -1,625 three-negative.  The packed
+   const list [const [C0,...]=$K(..)] does not
+   take this form (raw +7,063 sim: 6,066 refs).
+   Semantics: [_V] holds exactly the array [$V]
+   returns, in the same order the destructuring
+   bound the names, so [_V[idx]] is the same
+   pointer value; references only run inside
+   function bodies after the tail has executed
+   (the existing TDZ argument for the
+   destructuring), and array indexing has no
+   side effect.  Guards: exactly one
+   [let [C<base36>,...]=$V(] declaration with
+   >=30 distinct names, [_V] absent as a
+   substring from body and runtime, every
+   code-region reference to a listed name is a
+   call argument (innermost bracket [(], next
+   char [,] or [)] -- never assignment,
+   property, shorthand or declaration), raw
+   profitability computed from the actual list
+   length and reference count, strings /
+   comments verbatim, dynamic surface /
+   template / regex shape aborts.  Outermost
+   pass, after const1x.  Please BEAR review the
+   TDZ / reference-context argument. *)
+let vtable_array =
+  match Sys.getenv_opt "SA_JS_VTABLE_ARRAY" with
+  | Some "1" -> true
+  | _ -> false
+
+let vtable_array_body body =
+  if not vtable_array then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && (((s.[i] = sub.[0] && String.sub s i ls = sub))
+            || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body || contains "_V" body
+      || contains "_V" runtime
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      (* locate the unique vtable destructuring *)
+      let decls = ref [] in
+      let i = ref 0 in
+      while !i + 5 <= n do
+        if body.[!i] = 'l' && String.sub body !i 5 = "let ["
+        then begin
+          let j = ref (!i + 5) in
+          while !j < n && body.[!j] <> ']' do incr j done;
+          if
+            !j + 5 <= n
+            && String.sub body !j 5 = "]=$V("
+          then
+            decls :=
+              (!i, !j + 5, String.sub body (!i + 5) (!j - !i - 5))
+              :: !decls;
+          i := !j + 1
+        end
+        else incr i
+      done;
+      match !decls with
+      | [ (decl_start, decl_end, list_text) ] -> begin
+          let names = String.split_on_char ',' list_text in
+          let table = Hashtbl.create 4096 in
+          let ok = ref (List.length names >= 30) in
+          List.iteri
+            (fun idx name ->
+              let ln = String.length name in
+              if
+                ln < 2 || name.[0] <> 'C'
+                || Hashtbl.mem table name
+                || not
+                     (let rec all k =
+                        k >= ln
+                        || (((name.[k] >= '0' && name.[k] <= '9')
+                             || (name.[k] >= 'a'
+                                 && name.[k] <= 'z'))
+                            && all (k + 1))
+                      in
+                      all 1)
+              then ok := false
+              else Hashtbl.replace table name idx)
+            names;
+          if not !ok then body
+          else begin
+            (* scan code regions, collect references *)
+            let abort = ref false in
+            let refs = ref [] in
+            let stack = ref [] in
+            let prev_sig = ref '\000' in
+            let i = ref 0 in
+            while (not !abort) && !i < n do
+              if !i = decl_start then begin
+                i := decl_end;
+                prev_sig := '(';
+                stack := '(' :: !stack
+              end
+              else begin
+                let c = body.[!i] in
+                if c = '"' || c = '\'' then begin
+                  incr i;
+                  let closed = ref false in
+                  while (not !closed) && !i < n do
+                    let d = body.[!i] in
+                    incr i;
+                    if d = '\\' && !i < n then incr i
+                    else if d = c then closed := true
+                    else if d = '\n' then abort := true
+                  done;
+                  if not !closed then abort := true;
+                  prev_sig := '"'
+                end
+                else if
+                  c = '/' && !i + 1 < n
+                  && (body.[!i + 1] = '/'
+                      || body.[!i + 1] = '*')
+                then begin
+                  if body.[!i + 1] = '/' then begin
+                    while !i < n && body.[!i] <> '\n' do
+                      incr i
+                    done
+                  end
+                  else begin
+                    i := !i + 2;
+                    let closed = ref false in
+                    while (not !closed) && !i + 1 < n do
+                      if
+                        body.[!i] = '*'
+                        && body.[!i + 1] = '/'
+                      then begin
+                        i := !i + 2;
+                        closed := true
+                      end
+                      else incr i
+                    done;
+                    if not !closed then abort := true
+                  end
+                end
+                else if c = '/' then begin
+                  if
+                    not
+                      (is_ident !prev_sig
+                       || !prev_sig = ')' || !prev_sig = ']'
+                       || !prev_sig = '"')
+                  then abort := true;
+                  prev_sig := c;
+                  incr i
+                end
+                else if c = '(' || c = '[' || c = '{' then begin
+                  stack := c :: !stack;
+                  prev_sig := c;
+                  incr i
+                end
+                else if c = ')' || c = ']' || c = '}' then begin
+                  (match !stack with
+                   | _ :: rest -> stack := rest
+                   | [] -> abort := true);
+                  prev_sig := c;
+                  incr i
+                end
+                else if is_ident c && not (is_digit c) then begin
+                  let start = !i in
+                  while !i < n && is_ident body.[!i] do
+                    incr i
+                  done;
+                  let w =
+                    String.sub body start (!i - start)
+                  in
+                  (match Hashtbl.find_opt table w with
+                   | Some idx ->
+                       let next =
+                         if !i < n then body.[!i] else '\000'
+                       in
+                       if
+                         !prev_sig = '.'
+                         || (next <> ',' && next <> ')')
+                         || (match !stack with
+                             | '(' :: _ -> false
+                             | _ -> true)
+                       then abort := true
+                       else
+                         refs :=
+                           (start, !i, idx) :: !refs
+                   | None -> ());
+                  prev_sig := 'x'
+                end
+                else begin
+                  if c <> ' ' && c <> '\n' && c <> '\t'
+                  then prev_sig := c;
+                  incr i
+                end
+              end
+            done;
+            if !abort then body
+            else begin
+              let refs = List.rev !refs in
+              (* raw profitability: name list + brackets
+                 saved, [_V] added; each reference grows
+                 from [Cxxx] to [_V[idx]] *)
+              let saved = String.length list_text + 2 - 2 in
+              let cost =
+                List.fold_left
+                  (fun acc (a, b, idx) ->
+                    acc
+                    + String.length
+                        ("_V[" ^ string_of_int idx ^ "]")
+                    - (b - a))
+                  0 refs
+              in
+              if saved - cost <= 0 then body
+              else begin
+                let reps =
+                  (decl_start, decl_end, "let _V=$V(")
+                  :: List.map
+                       (fun (a, b, idx) ->
+                         ( a,
+                           b,
+                           "_V[" ^ string_of_int idx ^ "]" ))
+                       refs
+                  |> List.sort (fun (a, _, _) (b, _, _) ->
+                         compare a b)
+                in
+                let out = Buffer.create n in
+                let last = ref 0 in
+                List.iter
+                  (fun (a, b, text) ->
+                    Buffer.add_substring out body !last
+                      (a - !last);
+                    Buffer.add_string out text;
+                    last := b)
+                  reps;
+                Buffer.add_substring out body !last
+                  (n - !last);
+                Buffer.contents out
+              end
+            end
+          end
+        end
+      | _ -> body
+    end
+  end
+
 let mu_af_body body =
   if not mu_af then body
   else begin
@@ -58600,7 +58867,8 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    const1x_body (chain1_body (thunk_body (band0_body (mu_af_body
+    vtable_array_body
+    (const1x_body (chain1_body (thunk_body (band0_body (mu_af_body
     (ifbreak_some_body
     (helper_rename5_body
     (helper_rename4_body
@@ -58673,7 +58941,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
