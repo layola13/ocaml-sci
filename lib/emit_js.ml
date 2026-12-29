@@ -61821,8 +61821,8 @@ let fixedext_body orig =
   end
 
 (* Fixed-offset load extension (js145 audit,
-   opt-in checkpoint; SA_JS_FIXED_LOAD_EXT=1
-   enables): [$L(x,off)] call sites whose numeric
+   default on; SA_JS_FIXED_LOAD_EXT=0
+   disables): [$L(x,off)] call sites whose numeric
    offset occurs at least 7 times (18 offsets /
    152 sites on the js144 connect) become
    [$L<new>(x)] where the new helpers are
@@ -61855,8 +61855,8 @@ let fixedext_body orig =
    scanned (same disclosure as js136/js142). *)
 let fixed_load_ext =
   match Sys.getenv_opt "SA_JS_FIXED_LOAD_EXT" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let fixed_load_ext_body orig =
   if not fixed_load_ext then orig
