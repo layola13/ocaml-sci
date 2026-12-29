@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 315000
+     && String.length e2e_glue < 330000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9452,6 +9452,46 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadHeaders('s/foldfirst.headers'))+','+err(()=>api.fsReadHeaders('s/nocolon.headers'))+','+err(()=>api.fsReadHeaders('s/badname.headers'))+','+err(()=>api.fsReadHeaders('s/spacecolon.headers'))+','+err(()=>api.fsReadHeaders('s/emptyname.headers'))+','+err(()=>api.fsReadHeaders('s/ctrl.headers'))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{'A B':'1'}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:'x\\ny'}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:1n}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:undefined}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:{}}))+','+JSON.stringify(api.fsWriteHeaders('s/lf.headers',{A:'1'},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:'1'},{lineEnding:'x'}))+','+err(()=>api.fsReadHeaders('s/ok.headers',{maxHeaders:0}))+','+err(()=>api.fsReadHeaders('s/ok.headers',{maxBytes:2}))+','+err(()=>api.fsReadHeaders('s/bin.dat'))+','+api.fsReadHeaders('s/ok.headers').values.a+','+err(()=>api.fsReadHeaders('s'))+','+err(()=>api.fsReadHeaders('nope'))+','+err(()=>api.fsReadHeaders('dangle'))+','+err(()=>api.fsReadHeaders('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"A: 1\\n\",EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 92: fsReadIcs/fsWriteIcs
+     iCalendar config face. *)
+  check_glue "ics92 read fold params dup write"
+    lk55_src
+    (shim_js
+     ^ "const ICS='BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nPRODID:-//x//y//EN\\r\\nBEGIN:VEVENT\\r\\nUID:u1\\r\\nDTSTART;TZID=\"A:B;C\":20261229T010000\\r\\nSUMMARY:Meet\\\\, greet\\\\; plan\\r\\n long summary tail\\r\\nX-TAG:one\\r\\nx-tag:two\\r\\nEND:VEVENT\\r\\nEND:VCALENDAR\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ics92a',webFsFiles:{'s/app.ics':ICS}});"
+     ^ "const r=api.fsReadIcs('s/app.ics');const ev=r.events[0];"
+     ^ "const w=api.fsWriteIcs('s/out.ics',{properties:{VERSION:'2.0'},components:[{name:'VEVENT',properties:[{name:'UID',value:'u2'},{name:'SUMMARY',value:'a,b;c\\nd'}]}]});"
+     ^ "const back=api.fsReadIcs('s/out.ics');"
+     ^ "console.log(r.calendar.values.version+','+ev.values.uid+','+ev.values.dtstart+','+ev.properties[1].params.TZID+','+ev.values.summary+','+ev.values['x-tag'].join('/')+','+r.componentCount+'/'+r.eventCount+','+w.created+'/'+w.propertyCount+'/'+w.componentCount+'/'+w.eventCount+','+JSON.stringify(w.text)+','+back.events[0].values.summary.replace(/\\n/g,'|'))")
+    "2.0,u1,20261229T010000,A:B;C,Meet, greet; planlong summary tail,one/two,2/1,true/3/2/1,\"BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nBEGIN:VEVENT\\r\\nUID:u2\\r\\nSUMMARY:a\\\\,b\\\\;c\\\\nd\\r\\nEND:VEVENT\\r\\nEND:VCALENDAR\\r\\n\",a,b;c|d";
+  check_glue "ics92 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const ICS='BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nBEGIN:VEVENT\\r\\nUID:u1\\r\\nEND:VEVENT\\r\\nEND:VCALENDAR\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ics92b',webFsFiles:{'s/app.ics':ICS}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.ics','s/link.ics');"
+     ^ "api.fsLink('s/app.ics','s/hard.ics');"
+     ^ "api.fsChmod('s/app.ics',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteIcs('s/link.ics',{properties:{VERSION:'2.0'},components:[{name:'VEVENT',properties:{UID:'u9'}}]});"
+     ^ "const w2=api.fsWriteIcs('new/deep/cfg.ics',{properties:{VERSION:'2.0'}},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadIcs('s/app.ics').events[0].values.uid+','+api.fsReadIcs('s/hard.ics').events[0].values.uid+','+api.fsStat('s/app.ics').mode.toString(8)+','+w2.created+','+api.fsReadIcs('new/deep/cfg.ics').calendar.values.version+','+seen.join('|'))")
+    "false,u9,u9,640,true,2.0,modify:s/app.ics|modify:s/hard.ics|create:new|create:new/deep|create:new/deep/cfg.ics";
+  check_glue "ics92 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const ICS='BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\nEND:VCALENDAR\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ics92c',webFsFiles:{'s/ok.ics':ICS,'s/foldfirst.ics':' cont\\r\\nBEGIN:VCALENDAR\\r\\nEND:VCALENDAR\\r\\n','s/noroot.ics':'VERSION:2.0\\r\\n','s/mismatch.ics':'BEGIN:VCALENDAR\\r\\nBEGIN:VEVENT\\r\\nEND:VTODO\\r\\nEND:VCALENDAR\\r\\n','s/unclosed.ics':'BEGIN:VCALENDAR\\r\\nVERSION:2.0\\r\\n','s/badesc.ics':'BEGIN:VCALENDAR\\r\\nSUMMARY:a\\\\qb\\r\\nEND:VCALENDAR\\r\\n','s/badname.ics':'BEGIN:VCALENDAR\\r\\nA B:1\\r\\nEND:VCALENDAR\\r\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadIcs('s/foldfirst.ics'))+','+err(()=>api.fsReadIcs('s/noroot.ics'))+','+err(()=>api.fsReadIcs('s/mismatch.ics'))+','+err(()=>api.fsReadIcs('s/unclosed.ics'))+','+err(()=>api.fsReadIcs('s/badesc.ics'))+','+err(()=>api.fsReadIcs('s/badname.ics'))+','+err(()=>api.fsWriteIcs('s/ok.ics',{name:'VEVENT'}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{'A B':'1'}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{A:1n}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{A:undefined}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{BEGIN:'x'}}))+','+JSON.stringify(api.fsWriteIcs('s/lf.ics',{properties:{VERSION:'2.0'}},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{VERSION:'2.0'}},{lineEnding:'x'}))+','+err(()=>api.fsReadIcs('s/ok.ics',{maxProperties:0}))+','+err(()=>api.fsReadIcs('s/ok.ics',{maxBytes:2}))+','+err(()=>api.fsReadIcs('s/bin.dat'))+','+api.fsReadIcs('s/ok.ics').calendar.values.version+','+err(()=>api.fsReadIcs('s'))+','+err(()=>api.fsReadIcs('nope'))+','+err(()=>api.fsReadIcs('dangle'))+','+err(()=>api.fsReadIcs('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"BEGIN:VCALENDAR\\nVERSION:2.0\\nEND:VCALENDAR\\n\",EINVAL,EINVAL,EINVAL,EINVAL,2.0,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9511,7 +9551,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 310000)
+     && String.length g_fs < 320000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

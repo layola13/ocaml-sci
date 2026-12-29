@@ -6727,6 +6727,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadQuery"; "fsWriteQuery";
         "fsReadCookie"; "fsWriteCookie";
         "fsReadHeaders"; "fsWriteHeaders";
+        "fsReadIcs"; "fsWriteIcs";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6854,6 +6855,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteCookie" line
                 || starts "    fsReadHeaders" line
                 || starts "    fsWriteHeaders" line
+                || starts "    fsReadIcs" line
+                || starts "    fsWriteIcs" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -15848,6 +15851,374 @@ function saDefaultHost(ctx) {
     return { ...r, keyCount: seen.size,
       headerCount: parts.length, text };
   };
+  // fsReadIcs/fsWriteIcs (cluster 92): iCalendar
+  // config face. Serialize fully before any write.
+  const fsIcsCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxProperties", 10000),
+      cap("maxComponents", 1000),
+      cap("maxDepth", 100)];
+  };
+  const fsIcsName = /^[A-Za-z0-9-]+$/;
+  const fsIcsCtrl =
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+  const fsIcsUnescape = (v, bad) => {
+    let out = "";
+    for (let i = 0; i < v.length; i++) {
+      if (v[i] !== "\\") { out += v[i]; continue; }
+      const c = v[++i];
+      if (c === "\\") out += "\\";
+      else if (c === "n" || c === "N") out += "\n";
+      else if (c === ",") out += ",";
+      else if (c === ";") out += ";";
+      else throw bad("bad escape \\" + (c ?? ""));
+    }
+    return out;
+  };
+  const fsIcsEscape = (v) => v
+    .replace(/\\/g, "\\\\")
+    .replace(/\r\n|\r|\n/g, "\\n")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,");
+  const fsIcsSplit = (s, sep) => {
+    const out = []; let cur = "", q = false;
+    for (const c of s) {
+      if (c === '"') q = !q;
+      if (c === sep && !q) { out.push(cur); cur = ""; }
+      else cur += c;
+    }
+    out.push(cur);
+    return [out, q];
+  };
+  ctx.fsReadIcs = (path, options = {}) => {
+    const face = "fsReadIcs";
+    const [maxBytes, maxProperties,
+      maxComponents, maxDepth] =
+      fsIcsCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const entries = [];
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < raw.length; i++) {
+      const line = raw[i];
+      if (line === "") continue;
+      if (line[0] === " " || line[0] === "\t") {
+        const last = entries[entries.length - 1];
+        if (!last)
+          throw bad(i + 1,
+            "fold continuation before any property");
+        last.text += line.slice(1);
+        continue;
+      }
+      entries.push({ text: line, line: i + 1 });
+    }
+    let propCount = 0, compCount = 0;
+    let root = null;
+    const stack = [];
+    const finish = (comp) => {
+      comp.values = Object.create(null);
+      comp.keys = [];
+      for (const p of comp.properties) {
+        const k = p.name.toLowerCase();
+        if (!(k in comp.values)) {
+          comp.keys.push(k);
+          comp.values[k] = p.value;
+        } else if (Array.isArray(comp.values[k]))
+          comp.values[k].push(p.value);
+        else comp.values[k] =
+          [comp.values[k], p.value];
+      }
+      comp.propertyCount = comp.properties.length;
+    };
+    for (const e of entries) {
+      if (fsIcsCtrl.test(e.text))
+        throw bad(e.line, "control character");
+      let colon = -1, q = false;
+      for (let i = 0; i < e.text.length; i++) {
+        if (e.text[i] === '"') q = !q;
+        else if (e.text[i] === ":" && !q) {
+          colon = i; break;
+        }
+      }
+      if (colon < 0 || q)
+        throw bad(e.line, "no colon in property line");
+      const [head, headQ] =
+        fsIcsSplit(e.text.slice(0, colon), ";");
+      if (headQ)
+        throw bad(e.line, "unterminated quoted param");
+      const name = head[0].toUpperCase();
+      if (!fsIcsName.test(head[0]))
+        throw bad(e.line, "bad property name "
+          + head[0]);
+      const params = Object.create(null);
+      for (const part of head.slice(1)) {
+        const eq = part.indexOf("=");
+        if (eq < 0)
+          throw bad(e.line, "param without = " + part);
+        const pn = part.slice(0, eq).toUpperCase();
+        if (!fsIcsName.test(part.slice(0, eq)))
+          throw bad(e.line, "bad param name " + pn);
+        const [vals, vq] =
+          fsIcsSplit(part.slice(eq + 1), ",");
+        if (vq)
+          throw bad(e.line, "unterminated quoted param");
+        const clean = vals.map((v) =>
+          v.length >= 2 && v[0] === '"'
+            && v[v.length - 1] === '"'
+            ? v.slice(1, -1) : v);
+        if (clean.some((v) => v.includes('"')))
+          throw bad(e.line, "bad quoted param value");
+        const val = clean.length === 1
+          ? clean[0] : clean;
+        if (pn in params)
+          throw bad(e.line, "duplicate param " + pn);
+        params[pn] = val;
+      }
+      const rawVal = e.text.slice(colon + 1);
+      if (name === "BEGIN" || name === "END") {
+        if (head.length > 1)
+          throw bad(e.line, name + " takes no params");
+        const cname = rawVal.toUpperCase();
+        if (!fsIcsName.test(rawVal))
+          throw bad(e.line, "bad component name "
+            + rawVal);
+        if (name === "BEGIN") {
+          if (stack.length >= maxDepth)
+            throw bad(e.line, "over maxDepth "
+              + maxDepth + "; raise the cap");
+          if (compCount >= maxComponents)
+            throw bad(e.line, "over maxComponents "
+              + maxComponents + "; raise the cap");
+          compCount++;
+          const comp = { name: cname,
+            properties: [], components: [] };
+          if (stack.length === 0) {
+            if (root)
+              throw bad(e.line,
+                "multiple root components");
+            if (cname !== "VCALENDAR")
+              throw bad(e.line,
+                "root component must be VCALENDAR");
+            root = comp;
+          } else
+            stack[stack.length - 1]
+              .components.push(comp);
+          stack.push(comp);
+        } else {
+          const top = stack.pop();
+          if (!top || top.name !== cname)
+            throw bad(e.line, "END:" + cname
+              + " does not match open component");
+          finish(top);
+        }
+        continue;
+      }
+      if (stack.length === 0)
+        throw bad(e.line,
+          "property outside VCALENDAR");
+      if (propCount >= maxProperties)
+        throw bad(e.line, "over maxProperties "
+          + maxProperties + "; raise the cap");
+      propCount++;
+      const value = fsIcsUnescape(rawVal,
+        (m) => bad(e.line, m));
+      stack[stack.length - 1].properties
+        .push({ name, params, value });
+    }
+    if (!root)
+      throw bad(1, "no VCALENDAR component");
+    if (stack.length)
+      throw bad(entries[entries.length - 1].line,
+        "unclosed component "
+        + stack[stack.length - 1].name);
+    const events = root.components
+      .filter((c) => c.name === "VEVENT");
+    return { path: norm, size: got.bytes.length,
+      calendar: root, events,
+      componentCount: compCount,
+      eventCount: events.length };
+  };
+  ctx.fsWriteIcs = (path, data, options = {}) => {
+    const face = "fsWriteIcs";
+    const [maxBytes, maxProperties,
+      maxComponents, maxDepth] =
+      fsIcsCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\r\n";
+    if (eol !== "\r\n" && eol !== "\n")
+      throw bad("lineEnding must be CRLF or LF");
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    let propCount = 0, compCount = 0;
+    const paramText = (params) => {
+      if (params === undefined) return "";
+      if (!params || typeof params !== "object"
+          || Array.isArray(params))
+        throw bad("params must be an object");
+      let out = "";
+      for (const [k, v] of Object.entries(params)) {
+        if (!fsIcsName.test(k))
+          throw bad("bad param name " + k);
+        const vals = (Array.isArray(v) ? v : [v])
+          .map((item) => {
+            const s = scalar(item);
+            if (fsIcsCtrl.test(s) || s.includes('"'))
+              throw bad("bad param value for " + k);
+            return /[:;, ]/.test(s)
+              ? '"' + s + '"' : s;
+          });
+        out += ";" + k.toUpperCase() + "="
+          + vals.join(",");
+      }
+      return out;
+    };
+    const propLines = (props) => {
+      let list;
+      if (props === undefined) list = [];
+      else if (Array.isArray(props)) list = props;
+      else if (props && typeof props === "object") {
+        list = [];
+        for (const [name, v] of Object.entries(props))
+          for (const item of (Array.isArray(v)
+              ? v : [v]))
+            list.push({ name, value: item });
+      } else throw bad("properties must be an object"
+        + " or array of {name,params,value}");
+      const out = [];
+      for (const item of list) {
+        if (!item || typeof item !== "object"
+            || Array.isArray(item))
+          throw bad("property entries must be objects");
+        const { name, params, value } = item;
+        if (typeof name !== "string"
+            || !fsIcsName.test(name))
+          throw bad("bad property name " + name);
+        const upper = name.toUpperCase();
+        if (upper === "BEGIN" || upper === "END")
+          throw bad("BEGIN/END are structural, "
+            + "use components");
+        const v = scalar(value);
+        if (fsIcsCtrl.test(v.replace(/[\r\n]/g, "")))
+          throw bad("value contains control character");
+        if (++propCount > maxProperties)
+          throw bad("over maxProperties "
+            + maxProperties + "; raise the cap");
+        out.push(upper + paramText(params) + ":"
+          + fsIcsEscape(v));
+      }
+      return out;
+    };
+    const compLines = (comp, depth) => {
+      if (!comp || typeof comp !== "object"
+          || Array.isArray(comp))
+        throw bad("components must be objects");
+      if (depth > maxDepth)
+        throw bad("over maxDepth " + maxDepth
+          + "; raise the cap");
+      if (++compCount > maxComponents)
+        throw bad("over maxComponents "
+          + maxComponents + "; raise the cap");
+      const name = (comp.name ?? "VCALENDAR");
+      if (typeof name !== "string"
+          || !fsIcsName.test(name))
+        throw bad("bad component name " + name);
+      const upper = name.toUpperCase();
+      if (depth === 1 && upper !== "VCALENDAR")
+        throw bad("root component must be VCALENDAR");
+      const subs = comp.components ?? [];
+      if (!Array.isArray(subs))
+        throw bad("components must be an array");
+      const out = ["BEGIN:" + upper,
+        ...propLines(comp.properties)];
+      for (const sub of subs)
+        out.push(...compLines(sub, depth + 1));
+      out.push("END:" + upper);
+      return out;
+    };
+    const cal = data && typeof data === "object"
+      && !Array.isArray(data) && data.calendar
+      && typeof data.calendar === "object"
+      ? data.calendar : data;
+    const lines = compLines(cal, 1);
+    const foldLine = (line) => {
+      if (options.fold === false) return [line];
+      const bytes = new TextEncoder().encode(line);
+      if (bytes.length <= 75) return [line];
+      const out = [];
+      let start = 0, limit = 75;
+      while (start < bytes.length) {
+        let end = Math.min(start + limit,
+          bytes.length);
+        while (end < bytes.length
+            && (bytes[end] & 0xc0) === 0x80)
+          end--;
+        const chunk = new TextDecoder()
+          .decode(bytes.slice(start, end));
+        out.push((out.length ? " " : "") + chunk);
+        start = end; limit = 74;
+      }
+      return out;
+    };
+    const text = lines.flatMap(foldLine).join(eol)
+      + eol;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const events = (cal.components ?? [])
+      .filter((c) => c && typeof c.name === "string"
+        && c.name.toUpperCase() === "VEVENT");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, propertyCount: propCount,
+      componentCount: compCount,
+      eventCount: events.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -21608,6 +21979,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteCookie(path, data, options) { if (!ctx.fsWriteCookie) throw new Error("sa-wasm: fsWriteCookie needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteCookie(path, data, options); },
     fsReadHeaders(path, options) { if (!ctx.fsReadHeaders) throw new Error("sa-wasm: fsReadHeaders needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadHeaders(path, options); },
     fsWriteHeaders(path, data, options) { if (!ctx.fsWriteHeaders) throw new Error("sa-wasm: fsWriteHeaders needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteHeaders(path, data, options); },
+    fsReadIcs(path, options) { if (!ctx.fsReadIcs) throw new Error("sa-wasm: fsReadIcs needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadIcs(path, options); },
+    fsWriteIcs(path, data, options) { if (!ctx.fsWriteIcs) throw new Error("sa-wasm: fsWriteIcs needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteIcs(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

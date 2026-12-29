@@ -1912,6 +1912,56 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   缺失/悬空 ENOENT:3、成环 ELOOP:40。
   授权/OPFS 走 overlay。glue 上限
   e2e<315000（314076）、fs-only<310000。
+- **JS iCalendar 配置面（cluster 92，本地分支待集成）**：
+  `api.fsReadIcs(path,{maxBytes?,maxProperties?,
+  maxComponents?,maxDepth?})`
+  回 `{path,size,calendar,events,componentCount,
+  eventCount}`，calendar/组件为 `{name,properties,
+  values,keys,propertyCount,components}`，properties
+  为 `[{name,params,value}]` 出现序（name/param 名
+  大写归一，已披露），params `{NAME:string|数组}`
+  （引号 param 值去引号，可含 `:;,`），values 键
+  小写归一、值恒字符串、重复属性成数组（params
+  仅在 properties）。events 为顶层 VEVENT 组件。
+  文件形：单一 `BEGIN:VCALENDAR..END:VCALENDAR`
+  根必需（空/无根/多根/根外内容 EINVAL），嵌套
+  BEGIN/END 须配对、未闭合 EINVAL。行以
+  CRLF/LF/CR 分、BOM 剥、空行跳过（已披露）。
+  行折叠：SP/HTAB 起行续前一属性，去首字符后
+  原样拼接（RFC5545），无前置 EINVAL。属性
+  `NAME(;PARAM=v[,v])*:value`，name
+  `[A-Za-z0-9-]+`，冒号须在引号 param 外。TEXT
+  反转义仅 `\\ \n \N \, \;`，其余反斜杠转义
+  EINVAL（已披露，施于所有值）。DTSTART/DTEND/
+  SUMMARY 等恒字符串、不解析日期（已披露）。
+  控制字符 EINVAL。坏行 EINVAL:1 带 `e.line`
+  无部分。NUL EINVAL:1。
+  `api.fsWriteIcs(path,data,{lineEnding?,fold?,
+  maxBytes?,maxProperties?,maxComponents?,
+  maxDepth?,createParents?,mode?,uid?,gid?,
+  lastModified?})`
+  回 `{path,size,written,created,propertyCount,
+  componentCount,eventCount,text}`：data 为日历
+  对象 `{properties,components}`（读回结果
+  `{calendar}` 亦可）；properties 为扁平对象
+  name->scalar/数组或 `[{name,params?,value}]`，
+  components 为 `[{name,properties,components}]`，
+  根名给定时须 VCALENDAR（缺省 VCALENDAR）。
+  scalar string/有限 number/boolean/null（null
+  写空）。params 对象 name->scalar/数组，含
+  `:;,`/空格时引号。TEXT 转义反斜杠/分号/逗号/
+  换行，控制字符 EINVAL。行按 75 字节 UTF-8
+  安全折叠（`fold:false` 关）。lineEnding 缺省
+  CRLF 或 LF（其余 EINVAL）。先完整序列化后写、
+  目标不变。maxBytes 缺省 1048576、
+  maxProperties 10000、maxComponents 1000、
+  maxDepth 100，超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限
+  e2e<330000（327346）、fs-only<320000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
