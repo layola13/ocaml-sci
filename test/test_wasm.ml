@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 210000
+     && String.length e2e_glue < 220000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8890,6 +8890,126 @@ L_ENTRY:
     ("EINVAL,2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
      ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,"
      ^ "EISDIR,ENOENT,ENOENT,ELOOP");
+  (* Cluster 82: fsReadEnv/fsWriteEnv dotenv face. *)
+  check_glue "env82 read export quotes comment expand roundtrip"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'env82a',"
+     ^ "webFsFiles:{'s/.env':"
+     ^ "String.fromCharCode(0xfeff)"
+     ^ "+'# comment\\nexport HOST=example.test\\n'"
+     ^ "+'PORT=8080 # dev\\n'"
+     ^ "+'URL=https://${HOST}:${PORT}/x\\n'"
+     ^ "+'PLAIN=a#b\\n'"
+     ^ "+\"SINGLE='a $HOST \\\\n'\\n\""
+     ^ "+'DOUBLE=\"a\\\\nb $HOST\"\\n'"
+     ^ "+'EMPTY=\\nBARE\\n'"
+     ^ "+'MULTI=\"one\\ntwo\"\\n'}});"
+     ^ "const r=api.fsReadEnv('s/.env');"
+     ^ "const x=api.fsReadEnv('s/.env',{expand:true});"
+     ^ "const w=api.fsWriteEnv('s/out.env',"
+     ^ "{A:' x #y',B:'a$b',C:'line1\\nline2',"
+     ^ "D:2,E:null,F:'plain'});"
+     ^ "const back=api.fsReadEnv('s/out.env',"
+     ^ "{expand:true});"
+     ^ "console.log(r.keys.join('|')+','+r.keyCount"
+     ^ "+','+r.values.HOST+','+r.values.PORT"
+     ^ "+','+r.values.URL+','+x.values.URL"
+     ^ "+','+r.values.PLAIN+','+r.values.SINGLE"
+     ^ "+','+JSON.stringify(x.values.DOUBLE)"
+     ^ "+','+JSON.stringify(r.values.EMPTY)"
+     ^ "+','+JSON.stringify(r.values.BARE)"
+     ^ "+','+JSON.stringify(r.values.MULTI)"
+     ^ "+','+w.created+','+w.keyCount+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+JSON.stringify(back.values.A)+','"
+     ^ "+back.values.B+','"
+     ^ "+JSON.stringify(back.values.C)+','"
+     ^ "+back.values.D+','"
+     ^ "+JSON.stringify(back.values.E))")
+    ("HOST|PORT|URL|PLAIN|SINGLE|DOUBLE|EMPTY|BARE"
+     ^ "|MULTI,9,example.test,8080,"
+     ^ "https://${HOST}:${PORT}/x,"
+     ^ "https://example.test:8080/x,a#b,a $HOST \\n,"
+     ^ "\"a\\nb example.test\",\"\",\"\","
+     ^ "\"one\\ntwo\",true,6,"
+     ^ "\"A=\\\" x #y\\\"\\nB=\\\"a\\\\$b\\\"\\n"
+     ^ "C=\\\"line1\\\\nline2\\\"\\nD=2\\nE=\\n"
+     ^ "F=plain\\n\",\" x #y\",a$b,"
+     ^ "\"line1\\nline2\",2,\"\"");
+  check_glue "env82 symlink hardlink parents mode sort quote"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'env82b',"
+     ^ "webFsFiles:{'s/app.env':'A=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.env','s/link.env');"
+     ^ "api.fsLink('s/app.env','s/hard.env');"
+     ^ "api.fsChmod('s/app.env',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteEnv('s/link.env',"
+     ^ "{B:'y z',A:'x'},{sort:true,quote:'always'});"
+     ^ "const w2=api.fsWriteEnv('new/deep/app.env',"
+     ^ "{K:'v'},{createParents:true});"
+     ^ "console.log(w.created+','"
+     ^ "+JSON.stringify(w.text)+','"
+     ^ "+api.fsReadEnv('s/app.env').values.A+','"
+     ^ "+api.fsReadEnv('s/hard.env').values.B+','"
+     ^ "+api.fsStat('s/app.env').mode.toString(8)+','"
+     ^ "+w2.created+','"
+     ^ "+api.fsReadEnv('new/deep/app.env')"
+     ^ ".values.K+','+seen.join('|'))")
+    ("false,\"A=\\\"x\\\"\\nB=\\\"y z\\\"\\n\",x,y z,640,"
+     ^ "true,v,modify:s/app.env|modify:s/hard.env"
+     ^ "|create:new|create:new/deep"
+     ^ "|create:new/deep/app.env");
+  check_glue "env82 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'env82c',"
+     ^ "webFsFiles:{'s/ok.env':'A=1\\n',"
+     ^ "'s/dup.env':'A=1\\nA=2\\n',"
+     ^ "'s/bad.env':'1A=x\\n',"
+     ^ "'s/quote.env':'A=\"unterminated\\n',"
+     ^ "'s/junk.env':'A=\"x\" junk\\n',"
+     ^ "'s/esc.env':'A=\"\\\\q\"\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadEnv('s/dup.env'))"
+     ^ "+','+api.fsReadEnv('s/dup.env',"
+     ^ "{duplicate:'last'}).values.A+','"
+     ^ "+err(()=>api.fsReadEnv('s/bad.env'))+','"
+     ^ "+err(()=>api.fsReadEnv('s/quote.env'))+','"
+     ^ "+err(()=>api.fsReadEnv('s/junk.env'))+','"
+     ^ "+err(()=>api.fsReadEnv('s/esc.env'))+','"
+     ^ "+err(()=>api.fsWriteEnv('s/ok.env',"
+     ^ "{'1A':1}))+','"
+     ^ "+err(()=>api.fsWriteEnv('s/ok.env',"
+     ^ "{A:'a b'},{quote:'never'}))+','"
+     ^ "+err(()=>api.fsWriteEnv('s/ok.env',"
+     ^ "{A:undefined}))+','"
+     ^ "+err(()=>api.fsReadEnv('s/ok.env',"
+     ^ "{maxKeys:0}))+','"
+     ^ "+err(()=>api.fsReadEnv('s/ok.env',"
+     ^ "{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsReadEnv('s/bin.dat'))+','"
+     ^ "+api.fsReadEnv('s/ok.env').values.A+','"
+     ^ "+err(()=>api.fsReadEnv('s'))+','"
+     ^ "+err(()=>api.fsReadEnv('nope'))+','"
+     ^ "+err(()=>api.fsReadEnv('dangle'))+','"
+     ^ "+err(()=>api.fsReadEnv('loop')))")
+    ("EINVAL,2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8949,7 +9069,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 200000)
+     && String.length g_fs < 210000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

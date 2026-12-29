@@ -1534,6 +1534,42 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
   走 overlay。glue 上限 e2e<210000（204211）、
   fs-only<200000（194034）。）
+- **JS dotenv 配置面（cluster 82，本地分支待集成）**：
+  `api.fsReadEnv(path,{maxBytes?,maxKeys?,
+  duplicate?,expand?})` 回 `{path,size,values,
+  keys,keyCount}`：BOM 剥除，CRLF/LF/CR 行界，
+  空行与整行 `#` 注释跳过，可选 `export ` 前缀；
+  `KEY=value`，key 为 `[A-Za-z_][A-Za-z0-9_.]*`，
+  裸 KEY 作 ""。无引号值 trim，行内注释仅当
+  `#` 前有空白才剥（`a#b` 是数据）；单引号值
+  字面（无转义、无展开），双引号值解转义
+  (`\"` `\\` `\n` `\t` `\r` `\$`，坏转义
+  EINVAL:1）；引号值可跨行（内嵌换行保留），
+  闭引号后除空白/`#` 注释外杂字 EINVAL:1。
+  `expand:true` 在无引号/双引号值中展开
+  `$VAR`/`${VAR}`（取同文件先行 key，未定义作
+  ""，`\$` 字面 `$`）。重复 key 缺省
+  EINVAL:1，`duplicate:"last"` 保留末个（key
+  序按首见）。坏行/坏 key EINVAL:1 带行号
+  无部分；NUL EINVAL:1。`api.fsWriteEnv(path,
+  values,{quote?,sort?,newline?,createParents?,
+  mode?,uid?,gid?,lastModified?,maxBytes?,
+  maxKeys?})` 回 `{path,size,written,created,
+  keyCount,text}`：values 为对象，值 string/
+  有限 number/boolean/null（空）。`quote:"auto"`
+  缺省仅需时加双引号（空白/`#`/引号/反斜杠/
+  `$`/换行/首尾空格，含 `\n` 转义，读回
+  精确；空值裸 `KEY=`），`"always"` 非空全
+  引，`"never"` 需引值 EINVAL:1；`sort:true`
+  key 排序写，否则插入序。先完整校验后写，
+  非法 EINVAL:1 目标不变。maxBytes 缺省
+  1048576、maxKeys 缺省 10000，超限 EINVAL:1
+  无部分。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、mode/owner
+  保真、watch。symlink 跟随，目录 EISDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40。授权/OPFS
+  走 overlay。glue 上限 e2e<220000（212703）、
+  fs-only<210000（202526）。）
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

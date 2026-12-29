@@ -6715,6 +6715,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadLines"; "fsWriteLines";
         "fsReadCsv"; "fsWriteCsv";
         "fsReadIni"; "fsWriteIni";
+        "fsReadEnv"; "fsWriteEnv";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6819,6 +6820,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteCsv" line
                 || starts "    fsReadIni" line
                 || starts "    fsWriteIni" line
+                || starts "    fsReadEnv" line
+                || starts "    fsWriteEnv" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -12642,6 +12645,244 @@ function saDefaultHost(ctx) {
     return { ...r, sectionCount: secNames.length,
       keyCount, text };
   };
+  // fsReadEnv/fsWriteEnv (cluster 82): dotenv face
+  // pairing fsReadIni/fsReadJson. export prefix,
+  // quoting, inline comments, optional expansion;
+  // validate fully before any write.
+  const fsEnvCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000)];
+  };
+  const fsEnvKeyOk = (k) =>
+    /^[A-Za-z_][A-Za-z0-9_.]*$/.test(k);
+  ctx.fsReadEnv = (path, options = {}) => {
+    const face = "fsReadEnv";
+    const [maxBytes, maxKeys] =
+      fsEnvCap(face, options);
+    const duplicate = options.duplicate ?? "error";
+    if (duplicate !== "error" && duplicate !== "last")
+      throw fsDirErr("EINVAL", 1, face
+        + " duplicate must be \"error\" or \"last\"");
+    const expand = !!options.expand;
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (ln, msg) => fsDirErr("EINVAL", 1,
+      face + " line " + ln + ": " + msg
+      + " at " + norm);
+    const values = {}, keys = [];
+    const expandVal = (s, ln) => {
+      let out = "";
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === "\\" && s[i + 1] === "$") {
+          out += "$"; i++; continue;
+        }
+        if (c !== "$") { out += c; continue; }
+        let name = null;
+        if (s[i + 1] === "{") {
+          const end = s.indexOf("}", i + 2);
+          if (end < 0)
+            throw bad(ln, "unterminated ${...}");
+          name = s.slice(i + 2, end);
+          if (!fsEnvKeyOk(name))
+            throw bad(ln, "bad expansion name "
+              + JSON.stringify(name));
+          i = end;
+        } else {
+          const m = /^[A-Za-z_][A-Za-z0-9_.]*/
+            .exec(s.slice(i + 1));
+          if (!m) { out += "$"; continue; }
+          name = m[0]; i += name.length;
+        }
+        out += name in values ? values[name] : "";
+      }
+      return out;
+    };
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const ln = i + 1;
+      let raw = lines[i].trim();
+      if (raw === "" || raw[0] === "#") continue;
+      if (/^export\s+/.test(raw))
+        raw = raw.replace(/^export\s+/, "");
+      const eq = raw.indexOf("=");
+      let key, rest;
+      if (eq < 0) { key = raw.trim(); rest = null; }
+      else {
+        key = raw.slice(0, eq).trim();
+        rest = raw.slice(eq + 1).trim();
+      }
+      if (!fsEnvKeyOk(key))
+        throw bad(ln, "bad key "
+          + JSON.stringify(key));
+      let value = "";
+      if (rest !== null && rest !== "") {
+        const q = rest[0];
+        if (q === "'" || q === "\"") {
+          let body = rest.slice(1);
+          let closedAt = -1;
+          for (;;) {
+            for (let j = 0; j < body.length; j++) {
+              if (q === "\"" && body[j] === "\\") {
+                j++; continue;
+              }
+              if (body[j] === q) {
+                closedAt = j; break;
+              }
+            }
+            if (closedAt >= 0) break;
+            if (i + 1 >= lines.length)
+              throw bad(ln,
+                "unterminated quoted value");
+            i++;
+            body += "\n" + lines[i];
+          }
+          const tail = body.slice(closedAt + 1)
+            .trim();
+          if (tail !== "" && !tail.startsWith("#"))
+            throw bad(ln,
+              "junk after closing quote");
+          body = body.slice(0, closedAt);
+          if (q === "'") {
+            value = body;
+          } else {
+            let out = "";
+            for (let j = 0; j < body.length; j++) {
+              const c = body[j];
+              if (c !== "\\") { out += c; continue; }
+              const n = body[++j];
+              if (n === "\"") out += "\u0001";
+              else if (n === "\\") out += "\u0002";
+              else if (n === "$") out += "\\$";
+              else if (n === "n") out += "\n";
+              else if (n === "t") out += "\t";
+              else if (n === "r") out += "\r";
+              else throw bad(ln,
+                "bad escape in quoted value");
+            }
+            if (body.includes("\u0001")
+                || body.includes("\u0002"))
+              throw bad(ln,
+                "control character in quoted value");
+            value = (expand ? expandVal(out, ln)
+              : out.replaceAll("\\$", "$"))
+              .replaceAll("\u0001", "\"")
+              .replaceAll("\u0002", "\\");
+          }
+        } else {
+          const hash = rest.search(/\s#/);
+          value = (hash >= 0
+            ? rest.slice(0, hash) : rest).trim();
+          if (expand) value = expandVal(value, ln);
+          else value = value.replaceAll("\\$", "$");
+        }
+      }
+      if (key in values && duplicate === "error")
+        throw bad(ln, "duplicate key " + key);
+      if (!(key in values)) {
+        if (keys.length >= maxKeys)
+          throw bad(ln, "over maxKeys " + maxKeys
+            + "; raise the cap");
+        keys.push(key);
+      }
+      values[key] = value;
+    }
+    return { path: norm, size: got.bytes.length,
+      values, keys, keyCount: keys.length };
+  };
+  ctx.fsWriteEnv = (path, data, options = {}) => {
+    const face = "fsWriteEnv";
+    const [maxBytes, maxKeys] =
+      fsEnvCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const quote = options.quote ?? "auto";
+    if (quote !== "auto" && quote !== "always"
+        && quote !== "never")
+      throw bad("quote must be \"auto\", "
+        + "\"always\" or \"never\"");
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("values must be an object");
+    let entries = Object.entries(data);
+    if (entries.length > maxKeys)
+      throw bad(entries.length
+        + " keys over maxKeys " + maxKeys
+        + "; raise the cap");
+    if (options.sort)
+      entries = entries.slice()
+        .sort((a, b) => a[0] < b[0] ? -1
+          : a[0] > b[0] ? 1 : 0);
+    const out = [];
+    for (const [k, v] of entries) {
+      if (!fsEnvKeyOk(k))
+        throw bad("bad key " + JSON.stringify(k));
+      let s;
+      if (v === null) s = "";
+      else if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        s = String(v);
+      else if (typeof v === "string") s = v;
+      else throw bad("values must be string, finite"
+        + " number, boolean or null");
+      if (s.includes("\0"))
+        throw bad("value contains NUL");
+      const needs = s !== ""
+        && (s !== s.trim() || /[\s#"'\\$]/.test(s));
+      if (needs && quote === "never")
+        throw bad("value for " + k
+          + " needs quoting, quote:\"never\"");
+      if (s !== "" && (needs || quote === "always"))
+        s = "\"" + s.replaceAll("\\", "\\\\")
+          .replaceAll("\"", "\\\"")
+          .replaceAll("$", "\\$")
+          .replaceAll("\n", "\\n")
+          .replaceAll("\r", "\\r")
+          .replaceAll("\t", "\\t") + "\"";
+      out.push(k + "=" + s);
+    }
+    let text = out.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: entries.length,
+      text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -18379,6 +18620,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteCsv(path, rows, options) { if (!ctx.fsWriteCsv) throw new Error("sa-wasm: fsWriteCsv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteCsv(path, rows, options); },
     fsReadIni(path, options) { if (!ctx.fsReadIni) throw new Error("sa-wasm: fsReadIni needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadIni(path, options); },
     fsWriteIni(path, data, options) { if (!ctx.fsWriteIni) throw new Error("sa-wasm: fsWriteIni needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteIni(path, data, options); },
+    fsReadEnv(path, options) { if (!ctx.fsReadEnv) throw new Error("sa-wasm: fsReadEnv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadEnv(path, options); },
+    fsWriteEnv(path, values, options) { if (!ctx.fsWriteEnv) throw new Error("sa-wasm: fsWriteEnv needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteEnv(path, values, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
