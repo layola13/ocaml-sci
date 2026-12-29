@@ -14200,7 +14200,22 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
            "sa_cx_sig_mask"; "sa_cx_pty_find";
            "sa_cx_pty_ent"; "sa_cx_ptys";
            "sa_cx_ptys_n"; "sa_cx_pty_next";
-           "sa_cx_tm_ioctl_winsz" ])
+           "sa_cx_tm_ioctl_winsz";
+           "sa_cx_prov_open_options";
+           "sa_cx_prov_file_seek";
+           "sa_cx_prov_file_sync";
+           "sa_cx_prov_file_truncate";
+           "sa_cx_prov_fd_dup_raw";
+           "sa_cx_prov_fd_is_terminal";
+           "sa_cx_prov_term_winsize";
+           "sa_cx_prov_term_raw_enter";
+           "sa_cx_prov_term_raw_leave";
+           "sa_cx_prov_epoll_create";
+           "sa_cx_prov_epoll_ctl";
+           "sa_cx_prov_epoll_wait";
+           "sa_cx_prov_epoll_close";
+           "sa_cx_prov_shutdown";
+           "sa_cx_prov_set_nonblocking" ])
   in
   let emit_provider (s : func_sig) : bool =
     let n = List.length s.params in
@@ -14365,6 +14380,96 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
         true
       end
     end
+  in
+  (* segment145 (relay 105207): bear-shape
+     fd-handle overrides.  The komodo runtime
+     contract (runtime.sa call sites) spells
+     fs/term/epoll handles as fd + 1000000 and
+     seek/sync/truncate take the bare fd; the
+     core mirror's fs_next table handles make
+     the runtime compute fd = handle - 1000000
+     onto the std descriptors (strace: version
+     text written to a closed stdout).  In
+     provider mode these core names emit the
+     bear shape instead of the core mirror;
+     default/single/stream130 keep the core
+     mirror bytes.  Signature is the core slot
+     form, linkage strong, carrier-union
+     deduped like the provider definitions. *)
+  let stream145_override_externs =
+    [ "sa_std_fs_open_options";
+      "sa_std_fs_file_seek"; "sa_fs_file_sync";
+      "sa_fs_file_truncate"; "sa_std_fd_dup_raw";
+      "sa_std_fd_is_terminal"; "sa_term_winsize";
+      "sa_term_raw_enter"; "sa_term_raw_leave";
+      "sa_term_epoll_create"; "sa_term_epoll_ctl";
+      "sa_term_epoll_wait"; "sa_term_epoll_close";
+      "sa_net_tcp_stream_shutdown";
+      "sa_std_net_tcp_stream_set_nonblocking" ]
+  in
+  let stream145_is_override_extern (s : func_sig) =
+    !stream145_provider_active
+    && List.mem s.fname stream145_override_externs
+  in
+  let emit_provider_override (s : func_sig) : bool =
+    let n = List.length s.params in
+    let call =
+      match (s.fname, n) with
+      | "sa_std_fs_open_options", 6 ->
+          Some
+            "sa_cx_prov_open_options(sa_p0, sa_p1, \
+             sa_p2, sa_p3, sa_p4, sa_p5)"
+      | "sa_std_fs_file_seek", 4 ->
+          Some
+            "sa_cx_prov_file_seek(sa_p0, sa_p1, \
+             sa_p2, sa_p3)"
+      | "sa_fs_file_sync", 1 ->
+          Some "sa_cx_prov_file_sync(sa_p0)"
+      | "sa_fs_file_truncate", 2 ->
+          Some "sa_cx_prov_file_truncate(sa_p0, sa_p1)"
+      | "sa_std_fd_dup_raw", 2 ->
+          Some "sa_cx_prov_fd_dup_raw(sa_p0, sa_p1)"
+      | "sa_std_fd_is_terminal", 2 ->
+          Some
+            "sa_cx_prov_fd_is_terminal(sa_p0, sa_p1)"
+      | "sa_term_winsize", 2 ->
+          Some "sa_cx_prov_term_winsize(sa_p0, sa_p1)"
+      | "sa_term_raw_enter", 2 ->
+          Some "sa_cx_prov_term_raw_enter(sa_p0, sa_p1)"
+      | "sa_term_raw_leave", 1 ->
+          Some "sa_cx_prov_term_raw_leave(sa_p0)"
+      | "sa_term_epoll_create", 2 ->
+          Some "sa_cx_prov_epoll_create(sa_p0, sa_p1)"
+      | "sa_term_epoll_ctl", 5 ->
+          Some
+            "sa_cx_prov_epoll_ctl(sa_p0, sa_p1, \
+             sa_p2, sa_p3, sa_p4)"
+      | "sa_term_epoll_wait", 5 ->
+          Some
+            "sa_cx_prov_epoll_wait(sa_p0, sa_p1, \
+             sa_p2, sa_p3, sa_p4)"
+      | "sa_term_epoll_close", 1 ->
+          Some "sa_cx_prov_epoll_close(sa_p0)"
+      | "sa_net_tcp_stream_shutdown", 2 ->
+          Some "sa_cx_prov_shutdown(sa_p0, sa_p1)"
+      | "sa_std_net_tcp_stream_set_nonblocking", 2 ->
+          Some "sa_cx_prov_set_nonblocking(sa_p0, sa_p1)"
+      | _ -> None
+    in
+    match call with
+    | None -> false
+    | Some c ->
+        emit
+          (Printf.sprintf "%s %s(%s) {"
+             (core_ret_type s) (sanitize s.fname)
+             (core_params s));
+        emit "#if defined(_WIN32)";
+        emit "  return (uint64_t)-38;";
+        emit "#else";
+        emit (Printf.sprintf "  return (uint64_t)%s;" c);
+        emit "#endif";
+        emit "}";
+        true
   in
   let core_present =
     List.exists (fun s -> List.mem s.fname core_externs) externs
@@ -60652,7 +60757,14 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
      stays always-0), registered unverified
      like the term family. *)
   let provider_present =
-    List.exists stream145_is_provider_extern externs
+    List.exists
+      (fun s ->
+         stream145_is_provider_extern s
+         || stream145_is_override_extern s)
+      externs
+  in
+  let provider_has_override =
+    List.exists stream145_is_override_extern externs
   in
   let provider_has names =
     List.exists
@@ -60949,6 +61061,230 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         "  free(cfile); free(ccwd);";
         "  return 0;";
         "}" ];
+    if provider_has_override then
+      List.iter emit
+        [ "long lseek(int, long, int);";
+          "int fsync(int);";
+          "int ftruncate(int, long);";
+          "int dup(int);";
+          "int isatty(int);";
+          "int shutdown(int, int);";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_open_options(const void *p,";
+          "    uint64_t plen, uint64_t flags,";
+          "    uint64_t cmode, uint64_t custom,";
+          "    void *out) {";
+          "  char *path; int fl; int fd;";
+          "  if (!out) { errno = 22; return 1; }";
+          "  *(uint64_t *)out = 0;";
+          "  path = sa_cx_prov_path(p, plen);";
+          "  if (!path) return 1;";
+          "  fl = (flags & 1) && (flags & 18) ? 02";
+          "       : (flags & 18) ? 01 : 0;";
+          "  if (flags & 4) fl |= 0100;";
+          "  if (flags & 8) fl |= 01000;";
+          "  if (flags & 16) fl |= 02000;";
+          "  fl |= (int)custom & (02000000 | 02000 | \
+           04000 | 010000 | 0200 | 040000 | 0100000 | \
+           0200000 | 0400000 | 01000000 | 020000000);";
+          "  fd = open(path, fl, (int)cmode);";
+          "  free(path);";
+          "  if (fd < 0) return 1;";
+          "  *(uint64_t *)out = (uint64_t)fd + 1000000;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_file_seek(uint64_t file,";
+          "    uint64_t whence, uint64_t off,";
+          "    void *out) {";
+          "  long r = lseek((int)file, (long)off,";
+          "                 (int)whence);";
+          "  if (r < 0) return 1;";
+          "  if (out) *(uint64_t *)out = (uint64_t)r;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_file_sync(uint64_t file) {";
+          "  return fsync((int)file) == 0 ? 0 : 1;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_file_truncate(uint64_t file,";
+          "    uint64_t size) {";
+          "  return ftruncate((int)file, (long)size) \
+           == 0 ? 0 : 1;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_fd_dup_raw(uint64_t fd,";
+          "    void *out) {";
+          "  int d;";
+          "  if (!out) { errno = 22; return 1; }";
+          "  *(uint64_t *)out = 0;";
+          "  d = dup((int)fd);";
+          "  if (d < 0) return 1;";
+          "  *(uint64_t *)out = (uint64_t)d + 1000000;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_fd_is_terminal(uint64_t h,";
+          "    void *out) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  if (out) *(uint64_t *)out =";
+          "    (fd >= 0 && isatty(fd)) ? 1 : 0;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_term_winsize(uint64_t h,";
+          "    void *out) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  unsigned short ws[4];";
+          "  if (!out) return 1;";
+          "  memset(out, 0, 8);";
+          "  memset(ws, 0, sizeof ws);";
+          "  if (fd < 0 || ioctl(fd, 0x5413UL, ws) != 0)";
+          "    return errno == 9 ? 2 : 8;";
+          "  ((unsigned short *)out)[0] = ws[0];";
+          "  ((unsigned short *)out)[1] = ws[1];";
+          "  return 0;";
+          "}";
+          "struct sa_cx_prov_raw_sess {";
+          "  int fd; struct termios orig; };";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_term_raw_enter(uint64_t h,";
+          "    void *out) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  struct sa_cx_prov_raw_sess *s;";
+          "  struct termios raw;";
+          "  if (!out) return 1;";
+          "  *(uint64_t *)out = 0;";
+          "  s = (struct sa_cx_prov_raw_sess *)malloc(";
+          "      sizeof *s);";
+          "  if (!s) return 6;";
+          "  if (tcgetattr(fd, &s->orig) != 0) {";
+          "    free(s); return errno == 9 ? 2 : 8; }";
+          "  raw = s->orig;";
+          "  raw.c_iflag &= ~(unsigned)(0000001 | \
+           0000002 | 0000020 | 0000040 | 0000400);";
+          "  raw.c_oflag &= ~(unsigned)0000001;";
+          "  raw.c_lflag &= ~(unsigned)(0000010 | \
+           0000002 | 0000001 | 0100000);";
+          "  raw.c_cflag &= ~(unsigned)(0000400 | \
+           0000060);";
+          "  raw.c_cflag |= 0000060;";
+          "  raw.c_cc[6] = 1; raw.c_cc[5] = 0;";
+          "  if (tcsetattr(fd, 0, &raw) != 0) {";
+          "    free(s); return 6; }";
+          "  s->fd = fd;";
+          "  *(uint64_t *)out = (uint64_t)(uintptr_t)s;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_term_raw_leave(uint64_t sess) {";
+          "  struct sa_cx_prov_raw_sess *s =";
+          "    (struct sa_cx_prov_raw_sess *)\
+           (uintptr_t)sess;";
+          "  int r;";
+          "  if (!s) return 1;";
+          "  r = tcsetattr(s->fd, 0, &s->orig);";
+          "  free(s);";
+          "  return r == 0 ? 0 : 6;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_epoll_create(uint64_t flags,";
+          "    void *out) {";
+          "  long r;";
+          "  if (!out) { errno = 22; return 1; }";
+          "  *(uint64_t *)out = 0;";
+          "#if defined(__linux__) && defined(__x86_64__)";
+          "  r = syscall(291, (int)flags & 02000000);";
+          "#elif defined(__linux__) && \\
+           (defined(__aarch64__) || defined(__riscv))";
+          "  r = syscall(20, (int)flags & 02000000);";
+          "#else";
+          "  r = -1; errno = 38;";
+          "#endif";
+          "  if (r < 0) return 1;";
+          "  *(uint64_t *)out = (uint64_t)r + 1000000;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_epoll_ctl(uint64_t ep,";
+          "    uint64_t op, uint64_t target,";
+          "    uint64_t events, uint64_t data) {";
+          "  unsigned char ev[16]; long r;";
+          "  int epfd = (int)((int64_t)ep - 1000000);";
+          "  int fd = (int)((int64_t)target - 1000000);";
+          "  memset(ev, 0, sizeof ev);";
+          "  *(uint32_t *)ev = (uint32_t)events;";
+          "  memcpy(ev + 4, &data, 8);";
+          "#if defined(__linux__) && defined(__x86_64__)";
+          "  r = syscall(233, epfd, (int)op, fd, ev);";
+          "#elif defined(__linux__) && \\
+           (defined(__aarch64__) || defined(__riscv))";
+          "  r = syscall(21, epfd, (int)op, fd, ev);";
+          "#else";
+          "  r = -1; errno = 38;";
+          "#endif";
+          "  if (r == 0) return 0;";
+          "  return errno == 9 ? 2 : 6;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_epoll_wait(uint64_t ep,";
+          "    void *events, uint64_t max_events,";
+          "    uint64_t timeout_ms, void *out) {";
+          "  int epfd = (int)((int64_t)ep - 1000000);";
+          "  unsigned char *ev; long r; long i;";
+          "  if (!out) return 1;";
+          "  *(uint64_t *)out = 0;";
+          "  if (!events || max_events == 0 ||";
+          "      max_events > 65536) return 1;";
+          "  ev = (unsigned char *)malloc(";
+          "      (size_t)max_events * 16);";
+          "  if (!ev) return 6;";
+          "#if defined(__linux__) && defined(__x86_64__)";
+          "  r = syscall(232, epfd, ev, (int)max_events,";
+          "              (int)(int64_t)timeout_ms);";
+          "#elif defined(__linux__) && \\
+           (defined(__aarch64__) || defined(__riscv))";
+          "  r = syscall(22, epfd, ev, (int)max_events,";
+          "              (int)(int64_t)timeout_ms,";
+          "              (void *)0, (unsigned long)0);";
+          "#else";
+          "  r = -1; errno = 38;";
+          "#endif";
+          "  if (r < 0) {";
+          "    free(ev);";
+          "    return errno == 4 ? 0 : 6; }";
+          "  for (i = 0; i < r; i++) {";
+          "    unsigned char *d =";
+          "      (unsigned char *)events + i * 16;";
+          "    memset(d, 0, 16);";
+          "    memcpy(d, ev + i * 12, 4);";
+          "    memcpy(d + 8, ev + i * 12 + 4, 8);";
+          "  }";
+          "  free(ev);";
+          "  *(uint64_t *)out = (uint64_t)r;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_epoll_close(uint64_t ep) {";
+          "  int epfd = (int)((int64_t)ep - 1000000);";
+          "  return close(epfd) == 0 ? 0 : 1;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_shutdown(uint64_t h,";
+          "    uint64_t how) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  return shutdown(fd, (int)how) == 0 ? 0 : 1;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_set_nonblocking(uint64_t h,";
+          "    uint64_t enabled) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  int fl = fcntl(fd, 3, 0L);";
+          "  if (fl < 0) return 1;";
+          "  fl = enabled ? fl | 04000 : fl & ~04000;";
+          "  return fcntl(fd, 4, (long)fl) == 0 ? 0 : 1;";
+          "}" ];
     emit "#endif";
     let prov_names =
       [ "sa_cx_prov_neg"; "sa_cx_prov_path";
@@ -60970,6 +61306,25 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
          else [])
       @ (if provider_has [ "sa_pty_spawn_cwd" ]
          then [ "sa_cx_prov_pty_spawn_cwd" ]
+         else [])
+      @ (if provider_has_override
+         then
+           [ "sa_cx_prov_open_options";
+             "sa_cx_prov_file_seek";
+             "sa_cx_prov_file_sync";
+             "sa_cx_prov_file_truncate";
+             "sa_cx_prov_fd_dup_raw";
+             "sa_cx_prov_fd_is_terminal";
+             "sa_cx_prov_term_winsize";
+             "sa_cx_prov_term_raw_enter";
+             "sa_cx_prov_term_raw_leave";
+             "sa_cx_prov_raw_sess";
+             "sa_cx_prov_epoll_create";
+             "sa_cx_prov_epoll_ctl";
+             "sa_cx_prov_epoll_wait";
+             "sa_cx_prov_epoll_close";
+             "sa_cx_prov_shutdown";
+             "sa_cx_prov_set_nonblocking" ]
          else [])
     in
     let prov_refs =
@@ -60999,6 +61354,18 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
        else if List.mem s.fname builtin_externs
           || List.mem s.fname libc_externs
        then ()
+       else if stream145_is_override_extern s then begin
+         let ov_ws_prefix = preceding_ws_prefix () in
+         dyn_begin ();
+         if not (emit_provider_override s) then
+           emit_weak_stub ~fatal:true s;
+         dyn_close ~name:"extern_weak" ~droppable:[]
+           ~root_names:[ sanitize s.fname ]
+           ~refs:[ (sanitize s.fname, provider_refs s) ]
+           ~unnamed_refs:[] ~cut:extern_weak_cut
+           ~ws_prefix:ov_ws_prefix ~unnamed_root:false
+           ~group_braces:true ()
+       end
        else if
          (List.mem s.fname core_externs
           || List.mem_assoc s.fname math_direct_externs)

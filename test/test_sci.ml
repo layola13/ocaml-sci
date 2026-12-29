@@ -237015,6 +237015,44 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
           "unimplemented extern sa_fd_read"
      && not (Util.contains main_c "sa_cx_prov_neg")
      && not !Emit_c.stream145_provider_active);
+  check "stream145 provider_fd_handle_shape"
+    (let (_manifest, out) =
+       stream135_case "f145_fd_handle"
+         [ ("runtime.sa",
+            "@extern sa_std_fs_open_options\
+             (&path: ptr, path_len: u64, \
+             flags: u32, create_mode: u32, \
+             custom_flags: u32, &out_handle: ptr) \
+             -> i64\n\
+             @export rt_go(x: i64) -> i64:\n\
+             L_ENTRY:\n    return x\n");
+           ("main.sa",
+            "@extern sa_std_fs_open_options\
+             (&path: ptr, path_len: u64, \
+             flags: u32, create_mode: u32, \
+             custom_flags: u32, &out_handle: ptr) \
+             -> i64\n\
+             @const P = utf8:\"/tmp\"\n\
+             @main() -> i32:\nL_ENTRY:\n\
+             \    out = stack_alloc 8\n\
+             \    p = &P\n\
+             \    st = call \
+             @sa_std_fs_open_options(&p, 4, 0, 0, \
+             524288, &out)\n\
+             \    bad = ne st, 0\n\
+             \    br bad -> L_F, L_OK\n\
+             L_OK:\n    !out\n    return 0\n\
+             L_F:\n    return 11\n") ] None
+     in
+     let runtime_c = stream135_rd out "runtime.c" in
+     Util.contains runtime_c
+       "sa_cx_prov_open_options"
+     && Util.contains runtime_c "+ 1000000"
+     && not
+          (Util.contains runtime_c
+             "SA_CORE_LINK uint64_t \
+              sa_std_fs_open_options")
+     && not !Emit_c.stream145_provider_active);
   (* blocklist123 (102646): extern core-link root
      eighth batch -- 22 of the 267 uncovered
      core-link entries (51 cases/126 names, refs
