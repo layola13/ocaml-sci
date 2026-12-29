@@ -62749,6 +62749,680 @@ let strip0_body orig =
     end
   end
 
+(* Dispatch dead-segment deletion (js148 audit,
+   opt-in checkpoint; SA_JS_DEADSEG=1 enables,
+   default off): assembled-output pass, outermost
+   (after strip0).  In a dispatch unit
+   [{let ...,_=ENTRY;for(;;)try{switch(_){...}
+   }catch(e){_=$A(e)}}] a [case+N:] segment is
+   deleted when it is unreachable: not the entry
+   label, not [case+0] (the catch re-enters with
+   [_=0]), not the target of any jump
+   ([_=N;break] or ternary [_=cond?A:B;break]
+   with numeric literal branches), and not the
+   fallthrough successor of a reachable segment
+   (a segment falls through unless its last
+   top-level statement is an unconditional
+   [return]/[throw] or a jump [_=...;break]).
+   Connect census: 57 dead segments, mostly
+   [case+N:return 1;], text sim raw -942 /
+   gzip9 -177 / brotli11 -118 three-negative.
+   Semantics: [_] is only ever assigned by the
+   entry, by jumps, and by the catch ([_=0],
+   $A definition guarded exact-unique), and is
+   only read by the switch and the [default]
+   tail, so the reachable set above is exact
+   for the guarded unit shape; a deleted
+   segment is never entered, and its reachable
+   predecessor (if any) ends in an unconditional
+   exit, so deletion creates no new fallthrough
+   into the following segment.  Guards per unit
+   (unit skipped on any failure): dynamic
+   surface abort, template literal abort,
+   strings/comments/regex masked verbatim, exact
+   unique [$A] definition, labels unique with
+   exactly one [default] last, entry label
+   present, no [continue] word, every [_]
+   assignment is a jump assignment (or a nested
+   dispatch entry, its own local [_]; reads of
+   [_] are harmless), a plain [break] re-enters
+   with [_] still entry/jump/catch valued, and
+   a deleted
+   segment contains no depth-0
+   [let]/[const]/[class]/[function] declaration
+   and no [var] word anywhere (hoisting extent
+   unchanged).  Please BEAR review the
+   reachability/fallthrough argument. *)
+let deadseg =
+  match Sys.getenv_opt "SA_JS_DEADSEG" with
+  | Some "1" -> true
+  | _ -> false
+
+let deadseg_body orig =
+  if not deadseg then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      if pos + ls > String.length str then false
+      else begin
+        let rec go i =
+          i >= ls || (str.[pos + i] = sub.[i] && go (i + 1))
+        in
+        go 0
+      end
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    let count_occ str sub =
+      let ls = String.length sub in
+      let cnt = ref 0 in
+      let i = ref 0 in
+      while !i + ls <= String.length str do
+        if starts_with_at str !i sub then begin
+          incr cnt;
+          i := !i + ls
+        end
+        else incr i
+      done;
+      !cnt
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis["
+    then orig
+    else begin
+    let is_ident c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      || Char.code c >= 128
+    in
+    let is_digit c = c >= '0' && c <= '9' in
+    let masked = Bytes.of_string s in
+    let abort = ref false in
+    let prev_sig = ref '\000' in
+    let prev_word = ref "" in
+    let keywords =
+      [ "return"; "typeof"; "case"; "in"; "of";
+        "instanceof"; "void"; "delete"; "yield";
+        "await"; "new"; "else"; "do" ]
+    in
+    let mask_range a b =
+      for k = a to b - 1 do
+        if Bytes.get masked k <> '\n' then
+          Bytes.set masked k ' '
+      done
+    in
+    let i = ref 0 in
+    while (not !abort) && !i < n do
+      let c = s.[!i] in
+      if c = '"' || c = '\'' then begin
+        let start = !i in
+        incr i;
+        let closed = ref false in
+        while (not !closed) && !i < n do
+          let d = s.[!i] in
+          incr i;
+          if d = '\\' && !i < n then incr i
+          else if d = c then closed := true
+          else if d = '\n' then abort := true
+        done;
+        if not !closed then abort := true;
+        mask_range start !i;
+        prev_sig := '"';
+        prev_word := ""
+      end
+      else if
+        c = '/' && !i + 1 < n
+        && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+      then begin
+        let start = !i in
+        if s.[!i + 1] = '/' then begin
+          while !i < n && s.[!i] <> '\n' do incr i done
+        end
+        else begin
+          i := !i + 2;
+          let closed = ref false in
+          while (not !closed) && !i + 1 < n do
+            if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+              i := !i + 2;
+              closed := true
+            end
+            else incr i
+          done;
+          if not !closed then abort := true
+        end;
+        mask_range start !i;
+        prev_word := ""
+      end
+      else if c = '`' then abort := true
+      else if c = '/' then begin
+        if
+          (is_ident !prev_sig || !prev_sig = ')'
+           || !prev_sig = ']' || !prev_sig = '"')
+          && not (List.mem !prev_word keywords)
+        then begin
+          prev_sig := c;
+          prev_word := "";
+          incr i
+        end
+        else begin
+          let start = !i in
+          incr i;
+          let in_class = ref false in
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = '[' then in_class := true
+            else if d = ']' then in_class := false
+            else if d = '/' && not !in_class then
+              closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          while !i < n && is_ident s.[!i] do incr i done;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+      end
+      else if is_ident c && not (is_digit c) then begin
+        let start = !i in
+        while !i < n && is_ident s.[!i] do incr i done;
+        prev_word := String.sub s start (!i - start);
+        prev_sig := s.[!i - 1]
+      end
+      else begin
+        if c <> ' ' && c <> '\n' && c <> '\t' then begin
+          prev_sig := c;
+          prev_word := ""
+        end;
+        incr i
+      end
+    done;
+    if !abort then orig
+    else begin
+      let m = Bytes.to_string masked in
+      if
+        count_occ m
+            "function $A(e){if(e!==$X)throw e;return 0}"
+          <> 1
+      then orig
+      else begin
+        let header = ";for(;;)try{switch(_){"
+        in
+        let lh = String.length header in
+        let suffix = "}catch(e){_=$A(e)}" in
+        let lsuf = String.length suffix in
+        let deletions = ref [] in
+        let j = ref 0 in
+        while !j + lh <= n do
+          if not (starts_with_at m !j header) then incr j
+          else begin
+            (* entry: ,_=ENTRY immediately before header *)
+            let entry = ref (-1) in
+            let p = ref (!j - 1) in
+            while !p >= 0 && is_digit m.[!p] do decr p done;
+            if
+              !p < !j - 1 && !p >= 2
+              && m.[!p] = '=' && m.[!p - 1] = '_'
+              && m.[!p - 2] = ','
+            then
+              entry :=
+                int_of_string
+                  (String.sub m (!p + 1) (!j - !p - 1));
+            let body_start = !j + lh in
+            (* brace-match switch body *)
+            let depth = ref 1 in
+            let k = ref body_start in
+            while !k < n && !depth > 0 do
+              (match m.[!k] with
+               | '{' -> incr depth
+               | '}' -> decr depth
+               | _ -> ());
+              incr k
+            done;
+            let body_end = !k - 1 in
+            let ok =
+              ref
+                (!entry >= 0 && !depth = 0
+                 && starts_with_at m !k suffix)
+            in
+            if not !ok then incr j
+            else begin
+              (* collect top-level labels *)
+              let labels = ref [] in
+              let d = ref 0 in
+              let p = ref body_start in
+              while !ok && !p < body_end do
+                let c = m.[!p] in
+                if c = '{' then begin incr d; incr p end
+                else if c = '}' then begin
+                  decr d;
+                  if !d < 0 then ok := false;
+                  incr p
+                end
+                else if
+                  !d = 0 && starts_with_at m !p "case+"
+                  && (!p = body_start
+                      || not (is_ident m.[!p - 1]))
+                then begin
+                  let q = ref (!p + 5) in
+                  while !q < body_end && is_digit m.[!q]
+                  do incr q done;
+                  if
+                    !q = !p + 5 || !q >= body_end
+                    || m.[!q] <> ':'
+                  then ok := false
+                  else begin
+                    labels :=
+                      ( Some
+                          (int_of_string
+                             (String.sub m (!p + 5)
+                                (!q - !p - 5))),
+                        !p, !q + 1 )
+                      :: !labels;
+                    p := !q + 1
+                  end
+                end
+                else if
+                  !d = 0
+                  && starts_with_at m !p "default:"
+                  && (!p = body_start
+                      || not (is_ident m.[!p - 1]))
+                then begin
+                  labels := (None, !p, !p + 8) :: !labels;
+                  p := !p + 8
+                end
+                else incr p
+              done;
+              if !d <> 0 then ok := false;
+              let labels = List.rev !labels in
+              (* segment ranges *)
+              let segs =
+                let rec go = function
+                  | [] -> []
+                  | [ (lab, ls, le) ] ->
+                      [ (lab, ls, le, body_end) ]
+                  | (lab, ls, le)
+                    :: ((_, ns, _) :: _ as rest) ->
+                      (lab, ls, le, ns) :: go rest
+                in
+                go labels
+              in
+              let case_labels =
+                List.filter_map
+                  (fun (lab, _, _, _) -> lab) segs
+              in
+              let ndefault =
+                List.length
+                  (List.filter
+                     (fun (lab, _, _, _) -> lab = None)
+                     segs)
+              in
+              if
+                labels = [] || ndefault <> 1
+                || (match List.rev labels with
+                    | (None, _, _) :: _ -> false
+                    | _ -> true)
+                || not (List.mem !entry case_labels)
+                || List.length case_labels
+                   <> List.length
+                        (List.sort_uniq compare
+                           case_labels)
+              then ok := false;
+              (* word scan: guards + jump targets *)
+              let targets = ref [] in
+              let p = ref body_start in
+              while !ok && !p < body_end do
+                let c = m.[!p] in
+                if is_ident c && not (is_digit c) then begin
+                  let st = !p in
+                  while !p < body_end && is_ident m.[!p]
+                  do incr p done;
+                  let w = String.sub m st (!p - st) in
+                  if w = "continue" then
+                    ok := false
+                  else if w = "break" then begin
+                    (* jump break preceded by _=RHS; gives
+                       targets; a plain break re-enters
+                       with [_] still entry/jump/catch
+                       valued, already in the reach set *)
+                    let q = ref (st - 1) in
+                    if !q < body_start || m.[!q] <> ';'
+                    then ()
+                    else begin
+                      (* find the _= of this jump: last
+                         [_=] within 80 chars before the
+                         break, with no [;{}] between it
+                         and the break (a case label colon
+                         may precede it) *)
+                      let rhs_start = ref (-1) in
+                      let t = ref (st - 3) in
+                      while
+                        !rhs_start < 0 && !t >= body_start
+                        && !t >= st - 82
+                      do
+                        if
+                          m.[!t] = '_' && m.[!t + 1] = '='
+                          && (!t = body_start
+                              || not (is_ident m.[!t - 1]))
+                        then begin
+                          let good = ref true in
+                          for u = !t + 2 to st - 2 do
+                            match m.[u] with
+                            | ';' | '{' | '}' ->
+                                good := false
+                            | _ -> ()
+                          done;
+                          if !good then rhs_start := !t
+                        end;
+                        decr t
+                      done;
+                      let rhs_start = !rhs_start in
+                      if rhs_start < 0 then ()
+                      else begin
+                        let rhs =
+                          String.sub m (rhs_start + 2)
+                            (st - 1 - rhs_start - 2)
+                        in
+                        let rl = String.length rhs in
+                        let all_digits =
+                          rl > 0
+                          && begin
+                               let good = ref true in
+                               for t = 0 to rl - 1 do
+                                 if not (is_digit rhs.[t])
+                                 then good := false
+                               done;
+                               !good
+                             end
+                        in
+                        if all_digits then
+                          targets :=
+                            int_of_string rhs :: !targets
+                        else if contains rhs "?" then begin
+                          (* literal branches after ? and : *)
+                          let t = ref 0 in
+                          while !t < rl do
+                            if
+                              (rhs.[!t] = '?'
+                               || rhs.[!t] = ':')
+                              && !t + 1 < rl
+                              && is_digit rhs.[!t + 1]
+                            then begin
+                              let u = ref (!t + 1) in
+                              while
+                                !u < rl && is_digit rhs.[!u]
+                              do incr u done;
+                              if
+                                !u >= rl
+                                || not (is_ident rhs.[!u])
+                              then
+                                targets :=
+                                  int_of_string
+                                    (String.sub rhs
+                                       (!t + 1)
+                                       (!u - !t - 1))
+                                  :: !targets;
+                              t := !u
+                            end
+                            else incr t
+                          done
+                        end
+                        else ok := false
+                      end
+                    end
+                  end
+                  else if w = "_" then begin
+                    (* reads of [_] are harmless; an
+                       assignment must be a jump
+                       [_=RHS;break] or a nested dispatch
+                       entry [,_=N;for(;;)try{switch(_){]
+                       (its own local [_]) *)
+                    if
+                      !p < body_end
+                      && (m.[!p] = '+'
+                          || m.[!p] = '-')
+                      && !p + 1 < body_end
+                      && m.[!p + 1] = m.[!p]
+                    then ok := false
+                    else if
+                      !p < body_end && m.[!p] = '='
+                      && not
+                           (!p + 1 < body_end
+                            && m.[!p + 1] = '=')
+                    then begin
+                      let q = ref (!p + 1) in
+                      while
+                        !q < body_end && m.[!q] <> ';'
+                        && m.[!q] <> '{' && m.[!q] <> '}'
+                      do incr q done;
+                      if
+                        not
+                          (starts_with_at m (!q + 1)
+                             "break")
+                        && not
+                             (starts_with_at m (!q + 1)
+                                "for(;;)try{switch(_){")
+                      then ok := false
+                    end
+                    else if
+                      !p + 1 < body_end
+                      && List.mem m.[!p]
+                           [ '+'; '-'; '*'; '/'; '%';
+                             '|'; '&'; '^' ]
+                      && m.[!p + 1] = '='
+                    then ok := false
+                  end
+                end
+                else incr p
+              done;
+              if !ok then begin
+                (* fallthrough per segment *)
+                let seg_falls (lab, _ls, le, send) =
+                  if lab = None then false
+                  else begin
+                    (* top-level chunks *)
+                    let chunks = ref [] in
+                    let d = ref 0 in
+                    let par = ref 0 in
+                    let start = ref le in
+                    let p = ref le in
+                    while !p < send do
+                      let c = m.[!p] in
+                      if c = '{' then incr d
+                      else if c = '}' then begin
+                        decr d;
+                        if !d = 0 && !par = 0 then begin
+                          let q = ref (!p + 1) in
+                          while
+                            !q < send
+                            && (m.[!q] = ' '
+                                || m.[!q] = '\n')
+                          do incr q done;
+                          let cont =
+                            starts_with_at m !q "else"
+                            || starts_with_at m !q "catch"
+                            || starts_with_at m !q "finally"
+                          in
+                          if not cont then begin
+                            chunks :=
+                              (!start, !p + 1) :: !chunks;
+                            start := !p + 1
+                          end
+                        end
+                      end
+                      else if c = '(' || c = '[' then
+                        incr par
+                      else if c = ')' || c = ']' then
+                        decr par
+                      else if
+                        c = ';' && !d = 0 && !par = 0
+                      then begin
+                        chunks := (!start, !p + 1) :: !chunks;
+                        start := !p + 1
+                      end;
+                      incr p
+                    done;
+                    if !start < send then
+                      chunks := (!start, send) :: !chunks;
+                    let chunks =
+                      List.rev
+                        (List.filter
+                           (fun (a, b) ->
+                             let t = ref a in
+                             while
+                               !t < b
+                               && (m.[!t] = ' '
+                                   || m.[!t] = '\n'
+                                   || m.[!t] = ';')
+                             do incr t done;
+                             !t < b)
+                           !chunks)
+                    in
+                    let chunk_word (a, b) =
+                      let t = ref a in
+                      while
+                        !t < b
+                        && (m.[!t] = ' ' || m.[!t] = '\n')
+                      do incr t done;
+                      let st = !t in
+                      while !t < b && is_ident m.[!t] do
+                        incr t
+                      done;
+                      String.sub m st (!t - st)
+                    in
+                    match List.rev chunks with
+                    | [] -> true
+                    | last :: rest ->
+                        let w = chunk_word last in
+                        if w = "return" || w = "throw"
+                        then false
+                        else if w = "break" then begin
+                          match rest with
+                          | prev :: _ ->
+                              not
+                                (starts_with_at m
+                                   (fst prev) "_=")
+                          | [] -> true
+                        end
+                        else true
+                  end
+                in
+                let reach = ref [ !entry; 0 ] in
+                List.iter
+                  (fun t ->
+                    if List.mem t case_labels then
+                      reach := t :: !reach)
+                  !targets;
+                let changed = ref true in
+                while !changed do
+                  changed := false;
+                  let rec go = function
+                    | (Some lab, _, _, _) as seg
+                      :: ((Some nxt, _, _, _) :: _ as rest)
+                      ->
+                        if
+                          List.mem lab !reach
+                          && seg_falls seg
+                          && not (List.mem nxt !reach)
+                        then begin
+                          reach := nxt :: !reach;
+                          changed := true
+                        end;
+                        go rest
+                    | _ :: rest -> go rest
+                    | [] -> ()
+                  in
+                  go segs
+                done;
+                (* dead segments with decl guard *)
+                List.iter
+                  (fun (lab, ls, le, send) ->
+                    match lab with
+                    | None -> ()
+                    | Some l ->
+                        if not (List.mem l !reach) then begin
+                          let bad = ref false in
+                          let d = ref 0 in
+                          let p = ref le in
+                          while !p < send do
+                            let c = m.[!p] in
+                            if c = '{' then begin
+                              incr d; incr p
+                            end
+                            else if c = '}' then begin
+                              decr d; incr p
+                            end
+                            else if
+                              is_ident c
+                              && not (is_digit c)
+                            then begin
+                              let st = !p in
+                              while
+                                !p < send && is_ident m.[!p]
+                              do incr p done;
+                              let w =
+                                String.sub m st (!p - st)
+                              in
+                              if
+                                w = "var"
+                                || (!d = 0
+                                    && (w = "let"
+                                        || w = "const"
+                                        || w = "class"
+                                        || w = "function"))
+                              then bad := true
+                            end
+                            else incr p
+                          done;
+                          if not !bad then
+                            deletions :=
+                              (ls, send) :: !deletions
+                        end)
+                  segs
+              end;
+              j := !k + lsuf
+            end
+          end
+        done;
+        match List.sort compare !deletions with
+        | [] -> orig
+        | dels ->
+            let total =
+              List.fold_left
+                (fun acc (a, b) -> acc + (b - a)) 0 dels
+            in
+            if total < 16 then orig
+            else begin
+              let out = Buffer.create n in
+              let last = ref 0 in
+              List.iter
+                (fun (a, b) ->
+                  if a >= !last then begin
+                    Buffer.add_substring out s !last
+                      (a - !last);
+                    last := b
+                  end)
+                dels;
+              Buffer.add_substring out s !last (n - !last);
+              Buffer.contents out
+            end
+      end
+    end
+    end
+  end
+
 (* Dispatch strip round 1 (js142 audit, default
    on; SA_JS_DISPATCH_STRIP1=0 disables):
    a third strip pass at [min_labels = 1] over
@@ -63173,7 +63847,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  strip0_body
+  deadseg_body
+    (strip0_body
     (fixed_load_ext_body
     (strip1_body
     (dispatch_strip3_body
@@ -63188,4 +63863,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))))))))))))
+    ^ join_body body)))))))))))))
