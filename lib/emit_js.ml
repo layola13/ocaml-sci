@@ -60392,9 +60392,8 @@ let dispatch_strip =
   | Some "0" -> false
   | _ -> true
 
-let dispatch_strip_body orig =
-  if not dispatch_strip then orig
-  else begin
+let dispatch_strip_range ~min_labels ~relaxed_final orig =
+  begin
     let s = orig in
     let n = String.length s in
     let starts_with_at str pos sub =
@@ -60697,7 +60696,7 @@ let dispatch_strip_body orig =
                   else incr p
                 done;
                 if !depth <> 0 then ok := false;
-                if List.length !labels < 6 then
+                if List.length !labels < min_labels then
                   ok := false;
                 (match !labels with
                  | [] -> ok := false
@@ -60713,6 +60712,31 @@ let dispatch_strip_body orig =
                 if !ok then begin
                   if !tp = 0 || m.[!tp - 1] <> ';' then
                     ok := false
+                  else if
+                    relaxed_final
+                    && (match !labels with
+                        | (_, le) :: _ ->
+                            starts_with_at m le "return "
+                            && begin
+                                 let good = ref true in
+                                 for
+                                   k = le + 7 to !tp - 2
+                                 do
+                                   match m.[k] with
+                                   | ';' | '{' | '}' ->
+                                       good := false
+                                   | _ -> ()
+                                 done;
+                                 !good
+                               end
+                        | [] -> false)
+                  then
+                    (* Relaxed form (js141 strip3): the
+                       last segment is exactly
+                       [case+k:return <expr>;], an
+                       unconditional depth-0 return
+                       right after the label colon. *)
+                    ()
                   else begin
                     let rp = ref (-1) in
                     let k = ref body_start in
@@ -60791,6 +60815,43 @@ let dispatch_strip_body orig =
     end
   end
 
+let dispatch_strip_body orig =
+  if not dispatch_strip then orig
+  else
+    dispatch_strip_range ~min_labels:6
+      ~relaxed_final:false orig
+
+(* Dispatch strip round 3 (js141 audit): a second
+   strip pass over the js140 output with
+   [min_labels = 3] and the relaxed final-return
+   form ([case+k:return <expr>;] as the last
+   segment).  The js141 census first vetoed the
+   muse-named let-merge legal subset (10 let-let
+   sites on connect, sim raw -40 / gzip +1 /
+   brotli +44; all mixed forms brotli-positive),
+   and this residual strip measured three-negative
+   in text sim on the js140 connect (208 units,
+   raw -10,917 / gzip -364 / brotli -22), while
+   the k = 3..5 subset alone is brotli +158: the
+   single k = 8 label-return unit the js140 guard
+   rejected is what turns brotli negative, an
+   empirical interaction disclosed for BEAR
+   review.  Semantics are the js140 argument
+   verbatim; the relaxed final return is still an
+   unconditional depth-0 return, so the appended
+   [return $z(1);] stays unreachable on normal
+   completion.  [SA_JS_DISPATCH_STRIP3=1] enables
+   at checkpoint; default flips after harness. *)
+let dispatch_strip3 =
+  match Sys.getenv_opt "SA_JS_DISPATCH_STRIP3" with
+  | Some "1" -> true
+  | _ -> false
+
+let dispatch_strip3_body orig =
+  if not dispatch_strip3 then orig
+  else
+    dispatch_strip_range ~min_labels:3
+      ~relaxed_final:true orig
 
 let emit_js ?(test_mode = false) m ~format =
   let ctx =
@@ -61186,7 +61247,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  dispatch_strip_body (vtload_body (thunk_pdrop_body (tailmerge_body
+  dispatch_strip3_body
+    (dispatch_strip_body (vtload_body (thunk_pdrop_body (tailmerge_body
     (fixedgen_body
     (asm_compact_body
     (semi_brace3_body
@@ -61197,4 +61259,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body)))))))
+    ^ join_body body))))))))
