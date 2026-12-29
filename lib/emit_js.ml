@@ -33295,6 +33295,219 @@ let thunk_body body =
     end
   end
 
+(* Chain-assign-1 (js132 audit): consecutive
+   plain [x=1;y=1;...] statements (222 runs /
+   1,090 assigns on connect) collapse to one
+   chained assignment [x=y=...=1;].  Text sim
+   raw -1,736 / gzip9 -347 / brotli11 -6
+   three-negative.  Semantics: chained
+   assignment is right-associative and every
+   target receives the same number [1]; targets
+   are distinct plain identifiers (locals /
+   params), no property writes, no evaluation
+   besides the literal, so assignment order
+   among distinct targets is unobservable.
+   Guards: run at a statement boundary
+   ([;{}:] before), at least two assigns,
+   distinct non-keyword targets, previous
+   statement tail is not a plain
+   [ident=token;] assignment (empirical
+   brotli threshold, like the js113/114
+   if-brace thresholds: maximal runs measure
+   brotli +161, isolated-prev runs -6),
+   strings/comments verbatim, dynamic
+   surface / template / regex shape aborts,
+   <30 runs unchanged.  Outermost pass, after
+   thunk.  SA_JS_CHAIN1=1 enables (A/B
+   checkpoint); please BEAR review the
+   isolation threshold. *)
+let chain1 =
+  match Sys.getenv_opt "SA_JS_CHAIN1" with
+  | Some "1" -> true
+  | _ -> false
+
+let chain1_body body =
+  if not chain1 then body
+  else begin
+    let n = String.length body in
+    let contains sub s =
+      let ls = String.length sub and m = String.length s in
+      let rec go i =
+        i + ls <= m
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "`" body
+      || List.exists
+           (fun sub -> contains sub runtime || contains sub body)
+           [ "eval("; "new Function"; "globalThis[" ]
+    then body
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let keywords =
+        [ "return"; "if"; "else"; "while"; "for"; "do";
+          "switch"; "case"; "default"; "break";
+          "continue"; "let"; "const"; "var";
+          "function"; "new"; "typeof"; "void";
+          "delete"; "in"; "of"; "instanceof"; "throw";
+          "try"; "catch"; "finally"; "class"; "this" ]
+      in
+      (* previous statement tail is [ident=token;] *)
+      let prev_assign pos =
+        let p = ref (pos - 1) in
+        while
+          !p >= 0
+          && (body.[!p] = ' ' || body.[!p] = '\n'
+              || body.[!p] = '\t')
+        do
+          decr p
+        done;
+        if !p < 3 || body.[!p] <> ';' then false
+        else begin
+          let j = ref (!p - 1) in
+          while !j >= 0 && is_ident body.[!j] do decr j done;
+          if !j < 1 || body.[!j] <> '=' then false
+          else begin
+            let k = ref (!j - 1) in
+            while !k >= 0 && is_ident body.[!k] do decr k done;
+            !k < !j - 1
+            && (not (is_digit body.[!k + 1]))
+            && (!k < 0 || body.[!k] <> '.')
+          end
+        end
+      in
+      let out = Buffer.create n in
+      let abort = ref false in
+      let sites = ref 0 in
+      let i = ref 0 in
+      let prev_sig = ref '\000' in
+      while (not !abort) && !i < n do
+        let c = body.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = body.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          Buffer.add_substring out body start (!i - start);
+          prev_sig := '"'
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (body.[!i + 1] = '/' || body.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if body.[!i + 1] = '/' then begin
+            while !i < n && body.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if body.[!i] = '*' && body.[!i + 1] = '/'
+              then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          Buffer.add_substring out body start (!i - start)
+        end
+        else if c = '/' then begin
+          if
+            not
+              (is_ident !prev_sig || !prev_sig = ')'
+               || !prev_sig = ']' || !prev_sig = '"')
+          then abort := true;
+          Buffer.add_char out c;
+          prev_sig := c;
+          incr i
+        end
+        else if
+          is_ident c && not (is_digit c)
+          && (!prev_sig = ';' || !prev_sig = '{'
+              || !prev_sig = '}' || !prev_sig = ':'
+              || !prev_sig = '\000')
+          && not (prev_assign !i)
+        then begin
+          (* try parse a run of [ident=1;] *)
+          let j = ref !i in
+          let names = ref [] in
+          let ok = ref true in
+          let run_end = ref !i in
+          while !ok do
+            while
+              !j < n
+              && (body.[!j] = ' ' || body.[!j] = '\n'
+                  || body.[!j] = '\t')
+            do
+              incr j
+            done;
+            if
+              !j < n && is_ident body.[!j]
+              && not (is_digit body.[!j])
+            then begin
+              let start = !j in
+              while !j < n && is_ident body.[!j] do
+                incr j
+              done;
+              let w = String.sub body start (!j - start) in
+              if
+                List.mem w keywords
+                || List.mem w !names
+                || !j + 2 >= n
+                || body.[!j] <> '='
+                || body.[!j + 1] <> '1'
+                || body.[!j + 2] <> ';'
+              then ok := false
+              else begin
+                names := w :: !names;
+                j := !j + 3;
+                run_end := !j
+              end
+            end
+            else ok := false
+          done;
+          let names = List.rev !names in
+          if List.length names >= 2 then begin
+            Buffer.add_string out
+              (String.concat "=" names ^ "=1;");
+            incr sites;
+            i := !run_end;
+            prev_sig := ';'
+          end
+          else begin
+            Buffer.add_char out c;
+            prev_sig := c;
+            incr i
+          end
+        end
+        else begin
+          Buffer.add_char out c;
+          if c <> ' ' && c <> '\n' && c <> '\t' then
+            prev_sig := c;
+          incr i
+        end
+      done;
+      if !abort || !sites < 30 then body
+      else Buffer.contents out
+    end
+  end
+
 let mu_af_body body =
   if not mu_af then body
   else begin
@@ -58079,7 +58292,7 @@ let emit_js ?(test_mode = false) m ~format =
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
   let body =
-    thunk_body (band0_body (mu_af_body
+    chain1_body (thunk_body (band0_body (mu_af_body
     (ifbreak_some_body
     (helper_rename5_body
     (helper_rename4_body
@@ -58152,7 +58365,7 @@ let emit_js ?(test_mode = false) m ~format =
          (u8_load_body
          (arrow_chain_body
             (anon_table_body
-               (alias_rename_body (Buffer.contents ctx.out))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               (alias_rename_body (Buffer.contents ctx.out)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   in
   let body =
     match !raw_pool_text with
