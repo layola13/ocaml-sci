@@ -61820,6 +61820,454 @@ let fixedext_body orig =
     end
   end
 
+(* Fixed-offset load extension (js145 audit,
+   opt-in checkpoint; SA_JS_FIXED_LOAD_EXT=1
+   enables): [$L(x,off)] call sites whose numeric
+   offset occurs at least 7 times (18 offsets /
+   152 sites on the js144 connect) become
+   [$L<new>(x)] where the new helpers are
+   prepended to the existing fixedgen load map
+   [let[$L5,...]=[...].map(o=>...)], fresh names
+   assigned in ascending offset order.  Semantics
+   mirror the js142 store extension: the generated
+   closure captures [o] equal to the literal
+   offset, so the load address is [ptr + off]
+   exactly as [$L] computes it ([(off||0)] equals
+   [off] for every numeric literal); argument
+   evaluation order is unchanged (the dropped
+   literal has no effect), existing name/offset
+   pairs move together so existing helpers are
+   unchanged, and fresh names are only ever
+   plain-called at the rewritten sites.  The
+   >= 7 threshold, ascending assignment and
+   prepend placement are empirical (text sim on
+   the js144 connect: -240/-64/-93 three-negative;
+   append placement or frequency order measure
+   brotli-positive, >= 6 / >= 8 thresholds too),
+   disclosed for BEAR review.  Guards: exact
+   unique [$L] definition, exact load-map shape
+   with [$L<digits>] names and numeric offsets,
+   fresh names absent as standalone tokens, at
+   least 30 rewritten sites, raw profit gate,
+   strings/comments/regex masked verbatim,
+   template/dynamic surface abort.  Param
+   shadowing of a fresh [$L<digits>] name is not
+   scanned (same disclosure as js136/js142). *)
+let fixed_load_ext =
+  match Sys.getenv_opt "SA_JS_FIXED_LOAD_EXT" with
+  | Some "1" -> true
+  | _ -> false
+
+let fixed_load_ext_body orig =
+  if not fixed_load_ext then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis["
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let count_occ sub =
+          let ls = String.length sub in
+          let cnt = ref 0 in
+          let i = ref 0 in
+          while !i + ls <= n do
+            if starts_with_at m !i sub then begin
+              incr cnt;
+              i := !i + ls
+            end
+            else incr i
+          done;
+          !cnt
+        in
+        let s_def =
+          "function $L(_e,off){return __.getBigInt64(($B(_e)?$N(_e):_e)+(off||0),!0)}"
+        in
+        (* Locate the load map
+           [let[$L..]=[..].map(o=>(]. *)
+        let map_pos = ref (-1) in
+        let i = ref 0 in
+        while !map_pos < 0 && !i + 7 <= n do
+          if starts_with_at m !i "let[$L" then
+            map_pos := !i
+          else incr i
+        done;
+        if count_occ s_def <> 1 || !map_pos < 0 then orig
+        else begin
+          let names_start = !map_pos + 4 in
+          let names_end = ref (-1) in
+          let i = ref names_start in
+          while !names_end < 0 && !i + 3 <= n do
+            if starts_with_at m !i "]=[" then
+              names_end := !i
+            else incr i
+          done;
+          let offs_start = !names_end + 3 in
+          let offs_end = ref (-1) in
+          let i = ref offs_start in
+          while !offs_end < 0 && !i + 9 <= n do
+            if starts_with_at m !i "].map(o=>" then
+              offs_end := !i
+            else incr i
+          done;
+          if !names_end < 0 || !offs_end < 0 then orig
+          else begin
+            let names_seg =
+              String.sub m names_start
+                (!names_end - names_start)
+            in
+            let offs_seg =
+              String.sub m offs_start
+                (!offs_end - offs_start)
+            in
+            let names = String.split_on_char ',' names_seg in
+            let name_ok nm =
+              String.length nm >= 3
+              && nm.[0] = '$' && nm.[1] = 'L'
+              && begin
+                   let good = ref true in
+                   for k = 2 to String.length nm - 1 do
+                     if not (is_digit nm.[k]) then
+                       good := false
+                   done;
+                   !good
+                 end
+            in
+            let offs_ok =
+              String.length offs_seg > 0
+              && begin
+                   let good = ref true in
+                   for k = 0 to String.length offs_seg - 1 do
+                     let c = offs_seg.[k] in
+                     if not (is_digit c || c = ',') then
+                       good := false
+                   done;
+                   !good
+                 end
+            in
+            if
+              (not (List.for_all name_ok names))
+              || not offs_ok
+            then orig
+            else begin
+              let max_suffix =
+                List.fold_left
+                  (fun acc nm ->
+                    max acc
+                      (int_of_string
+                         (String.sub nm 2
+                            (String.length nm - 2))))
+                  0 names
+              in
+              (* Collect [$L(a,off)] sites. *)
+              let sites = ref [] in
+              let i = ref 0 in
+              while !i + 3 <= n do
+                if
+                  starts_with_at m !i "$L("
+                  && (!i = 0
+                      || (not (is_ident m.[!i - 1])
+                          && m.[!i - 1] <> '.'))
+                then begin
+                  let depth = ref 1 in
+                  let j = ref (!i + 3) in
+                  let commas = ref [] in
+                  while !depth > 0 && !j < n do
+                    (match m.[!j] with
+                     | '(' | '[' | '{' -> incr depth
+                     | ')' | ']' | '}' -> decr depth
+                     | ',' ->
+                         if !depth = 1 then
+                           commas := !j :: !commas
+                     | _ -> ());
+                    if !depth > 0 then incr j
+                  done;
+                  (match List.rev !commas with
+                   | [ c1 ] when !depth = 0 ->
+                       let off =
+                         String.sub m (c1 + 1)
+                           (!j - c1 - 1)
+                       in
+                       let lo =
+                         if
+                           String.length off > 0
+                           && off.[0] = '-'
+                         then 1
+                         else 0
+                       in
+                       let numeric =
+                         String.length off > lo
+                         && begin
+                              let good = ref true in
+                              for
+                                k = lo
+                                to String.length off - 1
+                              do
+                                if not (is_digit off.[k])
+                                then good := false
+                              done;
+                              !good
+                            end
+                       in
+                       if numeric then
+                         sites :=
+                           (!i, !j + 1, c1, c1, off)
+                           :: !sites
+                   | _ -> ());
+                  i := !j + 1
+                end
+                else incr i
+              done;
+              let counts = Hashtbl.create 256 in
+              List.iter
+                (fun (_, _, _, _, off) ->
+                  let c =
+                    try Hashtbl.find counts off
+                    with Not_found -> 0
+                  in
+                  Hashtbl.replace counts off (c + 1))
+                !sites;
+              let selected =
+                Hashtbl.fold
+                  (fun off c acc ->
+                    if c >= 7 then (off, c) :: acc
+                    else acc)
+                  counts []
+                |> List.sort (fun (o1, _) (o2, _) ->
+                       compare (int_of_string o1)
+                         (int_of_string o2))
+              in
+              let total_sites =
+                List.fold_left
+                  (fun acc (_, c) -> acc + c)
+                  0 selected
+              in
+              if total_sites < 30 then orig
+              else begin
+                (* Token census for fresh-name check. *)
+                let census = Hashtbl.create 4096 in
+                let j = ref 0 in
+                while !j < n do
+                  if
+                    is_ident m.[!j]
+                    && not (is_digit m.[!j])
+                  then begin
+                    let a = !j in
+                    while !j < n && is_ident m.[!j] do
+                      incr j
+                    done;
+                    Hashtbl.replace census
+                      (String.sub m a (!j - a)) ()
+                  end
+                  else incr j
+                done;
+                let fresh = Hashtbl.create 128 in
+                let next = ref (max_suffix + 1) in
+                let fresh_ok = ref true in
+                List.iter
+                  (fun (off, _) ->
+                    let nm =
+                      "$L" ^ string_of_int !next
+                    in
+                    incr next;
+                    if Hashtbl.mem census nm then
+                      fresh_ok := false;
+                    Hashtbl.replace fresh off nm)
+                  selected;
+                if not !fresh_ok then orig
+                else begin
+                  (* Edits: map insertions + site
+                     rewrites, sorted by position. *)
+                  let edits = ref [] in
+                  edits :=
+                    ( names_start, names_start,
+                      String.concat ","
+                        (List.map
+                           (fun (off, _) ->
+                             Hashtbl.find fresh off)
+                           selected)
+                      ^ "," )
+                    :: !edits;
+                  edits :=
+                    ( offs_start, offs_start,
+                      String.concat ","
+                        (List.map fst selected)
+                      ^ "," )
+                    :: !edits;
+                  List.iter
+                    (fun (a, b, _c1, c2, off) ->
+                      match Hashtbl.find_opt fresh off with
+                      | None -> ()
+                      | Some nm ->
+                          edits :=
+                            ( a, b,
+                              nm ^ "("
+                              ^ String.sub s (a + 3)
+                                  (c2 - a - 3)
+                              ^ ")" )
+                            :: !edits)
+                    !sites;
+                  let edits =
+                    List.sort
+                      (fun (a1, _, _) (a2, _, _) ->
+                        compare a1 a2)
+                      !edits
+                  in
+                  let out = Buffer.create n in
+                  let last = ref 0 in
+                  let overlap = ref false in
+                  List.iter
+                    (fun (a, b, txt) ->
+                      if a < !last then overlap := true
+                      else begin
+                        Buffer.add_substring out s !last
+                          (a - !last);
+                        Buffer.add_string out txt;
+                        last := b
+                      end)
+                    edits;
+                  Buffer.add_substring out s !last
+                    (n - !last);
+                  let result = Buffer.contents out in
+                  if !overlap || String.length result >= n
+                  then orig
+                  else result
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
 (* Dispatch strip round 1 (js142 audit, default
    on; SA_JS_DISPATCH_STRIP1=0 disables):
    a third strip pass at [min_labels = 1] over
@@ -62244,7 +62692,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  strip1_body
+  fixed_load_ext_body
+    (strip1_body
     (dispatch_strip3_body
     (dispatch_strip_body (thunk_vtidx_body (vtload_body (thunk_pdrop_body (tailmerge_body
     (fixedgen_body
@@ -62257,4 +62706,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))))))))))
+    ^ join_body body)))))))))))
