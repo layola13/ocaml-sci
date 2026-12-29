@@ -33318,13 +33318,14 @@ let thunk_body body =
    strings/comments verbatim, dynamic
    surface / template / regex shape aborts,
    <30 runs unchanged.  Outermost pass, after
-   thunk.  SA_JS_CHAIN1=1 enables (A/B
-   checkpoint); please BEAR review the
-   isolation threshold. *)
+   thunk.  Default on (js132, muse DM98039
+   three-negative); SA_JS_CHAIN1=0 restores
+   the js131 default verbatim.  Please BEAR
+   review the isolation threshold. *)
 let chain1 =
   match Sys.getenv_opt "SA_JS_CHAIN1" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let chain1_body body =
   if not chain1 then body
