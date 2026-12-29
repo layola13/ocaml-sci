@@ -60840,12 +60840,15 @@ let dispatch_strip_body orig =
    verbatim; the relaxed final return is still an
    unconditional depth-0 return, so the appended
    [return $z(1);] stays unreachable on normal
-   completion.  [SA_JS_DISPATCH_STRIP3=1] enables
-   at checkpoint; default flips after harness. *)
+   completion.  Default on since 2026-12-29 per
+   muse DM98039 three-negative rule after harness
+   24/24 strip3; [SA_JS_DISPATCH_STRIP3=0]
+   disables, restoring the js140 default
+   verbatim. *)
 let dispatch_strip3 =
   match Sys.getenv_opt "SA_JS_DISPATCH_STRIP3" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let dispatch_strip3_body orig =
   if not dispatch_strip3 then orig
