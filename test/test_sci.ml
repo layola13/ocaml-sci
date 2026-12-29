@@ -232403,10 +232403,10 @@ L_ENTRY:
     {|@extern sa_sigprocmask(how: i32, set: u64, &old: ptr) -> i32
 @extern sa_thr_create(*entry: ptr, arg: u64, stack_bytes: u64, &out: ptr) -> i32
 @extern sa_thr_join(handle: u64, &out: ptr) -> i32
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -232468,12 +232468,12 @@ L_ENTRY:
                     "sa_p0"; "sa_p1"; "sa_thr_join" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}
 " ) ]
-     && fam.Emit_c.fr_aligned = 257
+     && fam.Emit_c.fr_aligned = 366
      && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 174
-     && fam.Emit_c.fr_unnamed_aligned = 83
-     && fam.Emit_c.fr_families = 15
-     && fam.Emit_c.fr_declared_names = 158
+     && fam.Emit_c.fr_named_aligned = 279
+     && fam.Emit_c.fr_unnamed_aligned = 87
+     && fam.Emit_c.fr_families = 18
+     && fam.Emit_c.fr_declared_names = 263
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -232492,12 +232492,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 257
-     && a.Emit_c.bla_span_exact = 257
+     && a.Emit_c.bla_span_covered = 366
+     && a.Emit_c.bla_span_exact = 366
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 258
+     && a.Emit_c.bla_fine_anchored = 367
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -232525,9 +232525,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -232556,9 +232556,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -232573,21 +232573,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 257
+         && fam.Emit_c.fr_aligned = 366
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 174
-         && fam.Emit_c.fr_unnamed_aligned = 83
-         && fam.Emit_c.fr_families = 15
-         && fam.Emit_c.fr_declared_names = 158
+         && fam.Emit_c.fr_named_aligned = 279
+         && fam.Emit_c.fr_unnamed_aligned = 87
+         && fam.Emit_c.fr_families = 18
+         && fam.Emit_c.fr_declared_names = 263
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 257
-         && a.Emit_c.bla_span_exact = 257
+         && a.Emit_c.bla_span_covered = 366
+         && a.Emit_c.bla_span_exact = 366
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 258
+         && a.Emit_c.bla_fine_anchored = 367
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist124 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -232739,9 +232739,9 @@ SA_CORE_LINK uint64_t sa_thr_join(uint64_t sa_p0) {
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":257"
+       Util.contains line "\"fam_aligned\":366"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":257"
+       && Util.contains line "\"ref_from_family\":366"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -233615,10 +233615,10 @@ L_F9:
 @extern sa_std_tls_shaped_hello_ja3(a: u64, b: u64, c: u64, &d: ptr) -> i32
 @extern sa_std_tls_shaped_supported(&a: ptr) -> i32
 @extern sa_std_tls_client_read(a: u64, b: u64) -> i32
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -233697,12 +233697,12 @@ L_ENTRY:
                   [ "SA_CORE_LINK"; "sa_cx_oc1_supported";
                     "sa_p0"; "sa_std_tls_shaped_supported" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 307
+     && fam.Emit_c.fr_aligned = 416
      && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 235
-     && fam.Emit_c.fr_unnamed_aligned = 72
-     && fam.Emit_c.fr_families = 22
-     && fam.Emit_c.fr_declared_names = 218
+     && fam.Emit_c.fr_named_aligned = 340
+     && fam.Emit_c.fr_unnamed_aligned = 76
+     && fam.Emit_c.fr_families = 25
+     && fam.Emit_c.fr_declared_names = 323
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -233721,12 +233721,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 307
-     && a.Emit_c.bla_span_exact = 307
+     && a.Emit_c.bla_span_covered = 416
+     && a.Emit_c.bla_span_exact = 416
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 308
+     && a.Emit_c.bla_fine_anchored = 417
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -233753,9 +233753,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -233811,9 +233811,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -233828,21 +233828,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 324
+         && fam.Emit_c.fr_aligned = 433
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 252
-         && fam.Emit_c.fr_unnamed_aligned = 72
-         && fam.Emit_c.fr_families = 39
-         && fam.Emit_c.fr_declared_names = 235
+         && fam.Emit_c.fr_named_aligned = 357
+         && fam.Emit_c.fr_unnamed_aligned = 76
+         && fam.Emit_c.fr_families = 42
+         && fam.Emit_c.fr_declared_names = 340
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 324
-         && a.Emit_c.bla_span_exact = 324
+         && a.Emit_c.bla_span_covered = 433
+         && a.Emit_c.bla_span_exact = 433
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 325
+         && a.Emit_c.bla_fine_anchored = 434
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist129 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -233994,9 +233994,9 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":307"
+       Util.contains line "\"fam_aligned\":416"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":307"
+       && Util.contains line "\"ref_from_family\":416"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234035,10 +234035,10 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
 @extern sa_std_ssh_channel_close(a: u64) -> i32
 @extern sa_std_ssh_server_auth_next(a: u64) -> i32
 @extern sa_std_ssh_server_listen(a: u64, b: u64) -> i32
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -234114,14 +234114,14 @@ L_ENTRY:
                   [ "SA_CORE_LINK"; "sa_cx_og1_supported";
                     "sa_p0"; "sa_std_ssh_supported" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 307
+     && fam.Emit_c.fr_aligned = 416
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 235
-     && fam.Emit_c.fr_unnamed_aligned = 72
-     && fam.Emit_c.fr_families = 22
-     && fam.Emit_c.fr_declared_names = 218
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 340
+     && fam.Emit_c.fr_unnamed_aligned = 76
+     && fam.Emit_c.fr_families = 25
+     && fam.Emit_c.fr_declared_names = 323
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -234140,12 +234140,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 307
-     && a.Emit_c.bla_span_exact = 307
+     && a.Emit_c.bla_span_covered = 416
+     && a.Emit_c.bla_span_exact = 416
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 308
+     && a.Emit_c.bla_fine_anchored = 417
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -234171,9 +234171,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -234230,9 +234230,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -234247,21 +234247,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 325
+         && fam.Emit_c.fr_aligned = 434
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 253
-         && fam.Emit_c.fr_unnamed_aligned = 72
-         && fam.Emit_c.fr_families = 40
-         && fam.Emit_c.fr_declared_names = 236
+         && fam.Emit_c.fr_named_aligned = 358
+         && fam.Emit_c.fr_unnamed_aligned = 76
+         && fam.Emit_c.fr_families = 43
+         && fam.Emit_c.fr_declared_names = 341
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 325
-         && a.Emit_c.bla_span_exact = 325
+         && a.Emit_c.bla_span_covered = 434
+         && a.Emit_c.bla_span_exact = 434
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 326
+         && a.Emit_c.bla_fine_anchored = 435
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist146 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -234339,7 +234339,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -234412,9 +234412,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":307"
+       Util.contains line "\"fam_aligned\":416"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":307"
+       && Util.contains line "\"ref_from_family\":416"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234454,10 +234454,10 @@ L_ENTRY:
 @extern sa_std_tls_server_status_json(&a: ptr) -> i32
 @extern sa_std_tls_server_close(a: u64) -> i32
 @extern sa_std_tls_server_ctx_set_alpn(a: u64, b: u64) -> i32
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -234525,14 +234525,14 @@ L_ENTRY:
               [ ( "sa_std_tls_server_supported",
                   [ "SA_CORE_LINK"; "sa_cx_oc1_supported"; "sa_p0"; "sa_std_tls_server_supported" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 447
+     && fam.Emit_c.fr_aligned = 518
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 366
-     && fam.Emit_c.fr_unnamed_aligned = 81
-     && fam.Emit_c.fr_families = 27
-     && fam.Emit_c.fr_declared_names = 349
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 435
+     && fam.Emit_c.fr_unnamed_aligned = 83
+     && fam.Emit_c.fr_families = 29
+     && fam.Emit_c.fr_declared_names = 418
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -234551,12 +234551,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 447
-     && a.Emit_c.bla_span_exact = 447
+     && a.Emit_c.bla_span_covered = 518
+     && a.Emit_c.bla_span_exact = 518
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 448
+     && a.Emit_c.bla_fine_anchored = 519
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -234582,9 +234582,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -234632,9 +234632,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -234649,21 +234649,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 456
+         && fam.Emit_c.fr_aligned = 527
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 375
-         && fam.Emit_c.fr_unnamed_aligned = 81
-         && fam.Emit_c.fr_families = 36
-         && fam.Emit_c.fr_declared_names = 358
+         && fam.Emit_c.fr_named_aligned = 444
+         && fam.Emit_c.fr_unnamed_aligned = 83
+         && fam.Emit_c.fr_families = 38
+         && fam.Emit_c.fr_declared_names = 427
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 456
-         && a.Emit_c.bla_span_exact = 456
+         && a.Emit_c.bla_span_covered = 527
+         && a.Emit_c.bla_span_exact = 527
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 457
+         && a.Emit_c.bla_fine_anchored = 528
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist147 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -234741,7 +234741,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -234814,9 +234814,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":447"
+       Util.contains line "\"fam_aligned\":518"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":447"
+       && Util.contains line "\"ref_from_family\":518"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234855,10 +234855,10 @@ L_ENTRY:
 @extern sa_std_process_send_signal(a: u64, b: i64) -> i32
 @extern sa_std_process_close(a: u64) -> i32
 @extern sa_std_process_id() -> u64
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -234918,14 +234918,14 @@ L_ENTRY:
               [ ( "sa_std_process_spawn",
                   [ "SA_CORE_LINK"; "sa_cx_proc_arm"; "sa_p0"; "sa_p1"; "sa_p2"; "sa_std_process_spawn" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 856
+     && fam.Emit_c.fr_aligned = 965
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 490
-     && fam.Emit_c.fr_unnamed_aligned = 366
-     && fam.Emit_c.fr_families = 20
-     && fam.Emit_c.fr_declared_names = 471
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 595
+     && fam.Emit_c.fr_unnamed_aligned = 370
+     && fam.Emit_c.fr_families = 23
+     && fam.Emit_c.fr_declared_names = 576
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -234944,12 +234944,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 856
-     && a.Emit_c.bla_span_exact = 856
+     && a.Emit_c.bla_span_covered = 965
+     && a.Emit_c.bla_span_exact = 965
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 857
+     && a.Emit_c.bla_fine_anchored = 966
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -234975,9 +234975,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -235011,9 +235011,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -235028,21 +235028,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 856
+         && fam.Emit_c.fr_aligned = 965
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 490
-         && fam.Emit_c.fr_unnamed_aligned = 366
-         && fam.Emit_c.fr_families = 20
-         && fam.Emit_c.fr_declared_names = 471
+         && fam.Emit_c.fr_named_aligned = 595
+         && fam.Emit_c.fr_unnamed_aligned = 370
+         && fam.Emit_c.fr_families = 23
+         && fam.Emit_c.fr_declared_names = 576
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 856
-         && a.Emit_c.bla_span_exact = 856
+         && a.Emit_c.bla_span_covered = 965
+         && a.Emit_c.bla_span_exact = 965
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 857
+         && a.Emit_c.bla_fine_anchored = 966
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist148 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -235120,7 +235120,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -235193,9 +235193,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":856"
+       Util.contains line "\"fam_aligned\":965"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":856"
+       && Util.contains line "\"ref_from_family\":965"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -235240,10 +235240,10 @@ L_ENTRY:
 @extern sa_std_ws_client_send_binary(a: u64, &b: ptr, c: u64) -> i32
 @extern sa_std_ws_client_ping(a: u64, &b: ptr, c: u64) -> i32
 @extern sa_std_ws_client_close(a: u64, b: u16, &c: ptr, d: u64) -> i32
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -235319,14 +235319,14 @@ L_ENTRY:
               [ ( "sa_std_ws_frame_parse",
                   [ "SA_CORE_LINK"; "sa_cx_ws_frame_parse"; "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3"; "sa_p4"; "sa_p5"; "sa_p6"; "sa_p7"; "sa_p8"; "sa_std_ws_frame_parse" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 369
+     && fam.Emit_c.fr_aligned = 478
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 288
-     && fam.Emit_c.fr_unnamed_aligned = 81
-     && fam.Emit_c.fr_families = 24
-     && fam.Emit_c.fr_declared_names = 271
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 393
+     && fam.Emit_c.fr_unnamed_aligned = 85
+     && fam.Emit_c.fr_families = 27
+     && fam.Emit_c.fr_declared_names = 376
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -235345,12 +235345,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 369
-     && a.Emit_c.bla_span_exact = 369
+     && a.Emit_c.bla_span_covered = 478
+     && a.Emit_c.bla_span_exact = 478
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 370
+     && a.Emit_c.bla_fine_anchored = 479
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -235376,9 +235376,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -235420,9 +235420,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -235437,21 +235437,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 369
+         && fam.Emit_c.fr_aligned = 478
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 288
-         && fam.Emit_c.fr_unnamed_aligned = 81
-         && fam.Emit_c.fr_families = 24
-         && fam.Emit_c.fr_declared_names = 271
+         && fam.Emit_c.fr_named_aligned = 393
+         && fam.Emit_c.fr_unnamed_aligned = 85
+         && fam.Emit_c.fr_families = 27
+         && fam.Emit_c.fr_declared_names = 376
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 369
-         && a.Emit_c.bla_span_exact = 369
+         && a.Emit_c.bla_span_covered = 478
+         && a.Emit_c.bla_span_exact = 478
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 370
+         && a.Emit_c.bla_fine_anchored = 479
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist149 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -235529,7 +235529,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -235602,9 +235602,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":369"
+       Util.contains line "\"fam_aligned\":478"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":369"
+       && Util.contains line "\"ref_from_family\":478"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -235640,10 +235640,10 @@ L_ENTRY:
     {|@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
 @extern sa_pthread_join(handle: i64, *out: ptr) -> i32
 @extern pthread_drop(handle: i64) -> void
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -235694,14 +235694,14 @@ L_ENTRY:
               [ ( "sa_pthread_join",
                   [ "SA_CORE_LINK"; "sa_cx_tk_pthread_join"; "sa_p0"; "sa_p1"; "sa_pthread_join" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 424
+     && fam.Emit_c.fr_aligned = 531
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 281
-     && fam.Emit_c.fr_unnamed_aligned = 143
-     && fam.Emit_c.fr_families = 16
-     && fam.Emit_c.fr_declared_names = 237
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 384
+     && fam.Emit_c.fr_unnamed_aligned = 147
+     && fam.Emit_c.fr_families = 18
+     && fam.Emit_c.fr_declared_names = 340
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -235720,12 +235720,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 260
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 424
-     && a.Emit_c.bla_span_exact = 424
+     && a.Emit_c.bla_span_covered = 531
+     && a.Emit_c.bla_span_exact = 531
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 425
+     && a.Emit_c.bla_fine_anchored = 532
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -235750,9 +235750,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -235782,9 +235782,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -235799,21 +235799,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 424
+         && fam.Emit_c.fr_aligned = 531
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 281
-         && fam.Emit_c.fr_unnamed_aligned = 143
-         && fam.Emit_c.fr_families = 16
-         && fam.Emit_c.fr_declared_names = 237
+         && fam.Emit_c.fr_named_aligned = 384
+         && fam.Emit_c.fr_unnamed_aligned = 147
+         && fam.Emit_c.fr_families = 18
+         && fam.Emit_c.fr_declared_names = 340
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 260
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 424
-         && a.Emit_c.bla_span_exact = 424
+         && a.Emit_c.bla_span_covered = 531
+         && a.Emit_c.bla_span_exact = 531
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 425
+         && a.Emit_c.bla_fine_anchored = 532
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist150 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -235891,7 +235891,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -235964,9 +235964,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":424"
+       Util.contains line "\"fam_aligned\":531"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":424"
+       && Util.contains line "\"ref_from_family\":531"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -236005,10 +236005,10 @@ L_ENTRY:
 @extern sa_std_http2_buffer_data(buffer: u64) -> &ptr
 @extern sa_std_http2_buffer_len(buffer: u64) -> u64
 @extern sa_std_http2_buffer_free(^buffer: u64) -> i32
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -236067,14 +236067,14 @@ L_ENTRY:
               [ ( "sa_std_http2_get_unpacked_settings_json",
                   [ "SA_CORE_LINK"; "sa_cx_probe_unpacked"; "sa_p0"; "sa_p1"; "sa_p2"; "sa_std_http2_get_unpacked_settings_json" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 304
+     && fam.Emit_c.fr_aligned = 413
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 232
-     && fam.Emit_c.fr_unnamed_aligned = 72
-     && fam.Emit_c.fr_families = 19
-     && fam.Emit_c.fr_declared_names = 215
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 337
+     && fam.Emit_c.fr_unnamed_aligned = 76
+     && fam.Emit_c.fr_families = 22
+     && fam.Emit_c.fr_declared_names = 320
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -236093,12 +236093,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 304
-     && a.Emit_c.bla_span_exact = 304
+     && a.Emit_c.bla_span_covered = 413
+     && a.Emit_c.bla_span_exact = 413
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 305
+     && a.Emit_c.bla_fine_anchored = 414
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -236123,9 +236123,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -236159,9 +236159,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -236176,21 +236176,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 304
+         && fam.Emit_c.fr_aligned = 413
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 232
-         && fam.Emit_c.fr_unnamed_aligned = 72
-         && fam.Emit_c.fr_families = 19
-         && fam.Emit_c.fr_declared_names = 215
+         && fam.Emit_c.fr_named_aligned = 337
+         && fam.Emit_c.fr_unnamed_aligned = 76
+         && fam.Emit_c.fr_families = 22
+         && fam.Emit_c.fr_declared_names = 320
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 304
-         && a.Emit_c.bla_span_exact = 304
+         && a.Emit_c.bla_span_covered = 413
+         && a.Emit_c.bla_span_exact = 413
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 305
+         && a.Emit_c.bla_fine_anchored = 414
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist151 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -236268,7 +236268,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -236341,9 +236341,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":304"
+       Util.contains line "\"fam_aligned\":413"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":304"
+       && Util.contains line "\"ref_from_family\":413"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -236383,10 +236383,10 @@ L_ENTRY:
 @extern sa_std_net_unix_listen(p: ptr, plen: u64, out: ptr) -> i32
 @extern sa_std_net_unix_connect(p: ptr, plen: u64, out: ptr) -> i32
 @extern sa_std_net_tcp_stream_write(h: u64, buf: ptr, len: u64, out: ptr) -> i32
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -236445,14 +236445,14 @@ L_ENTRY:
               [ ( "sa_std_net_unix_listen",
                   [ "SA_CORE_LINK"; "sa_cx_net_unix_listen_path"; "sa_p0"; "sa_p1"; "sa_p2"; "sa_std_net_unix_listen" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 790
+     && fam.Emit_c.fr_aligned = 899
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 469
-     && fam.Emit_c.fr_unnamed_aligned = 321
-     && fam.Emit_c.fr_families = 21
-     && fam.Emit_c.fr_declared_names = 450
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 574
+     && fam.Emit_c.fr_unnamed_aligned = 325
+     && fam.Emit_c.fr_families = 24
+     && fam.Emit_c.fr_declared_names = 555
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -236471,12 +236471,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 790
-     && a.Emit_c.bla_span_exact = 790
+     && a.Emit_c.bla_span_covered = 899
+     && a.Emit_c.bla_span_exact = 899
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 791
+     && a.Emit_c.bla_fine_anchored = 900
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -236501,9 +236501,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -236537,9 +236537,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -236554,21 +236554,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 790
+         && fam.Emit_c.fr_aligned = 899
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 469
-         && fam.Emit_c.fr_unnamed_aligned = 321
-         && fam.Emit_c.fr_families = 21
-         && fam.Emit_c.fr_declared_names = 450
+         && fam.Emit_c.fr_named_aligned = 574
+         && fam.Emit_c.fr_unnamed_aligned = 325
+         && fam.Emit_c.fr_families = 24
+         && fam.Emit_c.fr_declared_names = 555
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 790
-         && a.Emit_c.bla_span_exact = 790
+         && a.Emit_c.bla_span_covered = 899
+         && a.Emit_c.bla_span_exact = 899
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 791
+         && a.Emit_c.bla_fine_anchored = 900
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist152 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -236646,7 +236646,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -236719,9 +236719,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":790"
+       Util.contains line "\"fam_aligned\":899"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":790"
+       && Util.contains line "\"ref_from_family\":899"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -236754,10 +236754,10 @@ L_ENTRY:
      18 -> 15 *)
   let blocklist153_src =
     {|@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -236802,14 +236802,14 @@ L_ENTRY:
                     "sa_fd_write"; "sa_p0"; "sa_p1";
                     "sa_p2" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 291
+     && fam.Emit_c.fr_aligned = 400
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 186
-     && fam.Emit_c.fr_unnamed_aligned = 105
-     && fam.Emit_c.fr_families = 16
-     && fam.Emit_c.fr_declared_names = 168
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 291
+     && fam.Emit_c.fr_unnamed_aligned = 109
+     && fam.Emit_c.fr_families = 19
+     && fam.Emit_c.fr_declared_names = 273
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -236828,12 +236828,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 291
-     && a.Emit_c.bla_span_exact = 291
+     && a.Emit_c.bla_span_covered = 400
+     && a.Emit_c.bla_span_exact = 400
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 292
+     && a.Emit_c.bla_fine_anchored = 401
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -236858,9 +236858,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -236886,9 +236886,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -236903,21 +236903,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 291
+         && fam.Emit_c.fr_aligned = 400
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 186
-         && fam.Emit_c.fr_unnamed_aligned = 105
-         && fam.Emit_c.fr_families = 16
-         && fam.Emit_c.fr_declared_names = 168
+         && fam.Emit_c.fr_named_aligned = 291
+         && fam.Emit_c.fr_unnamed_aligned = 109
+         && fam.Emit_c.fr_families = 19
+         && fam.Emit_c.fr_declared_names = 273
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 291
-         && a.Emit_c.bla_span_exact = 291
+         && a.Emit_c.bla_span_covered = 400
+         && a.Emit_c.bla_span_exact = 400
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 292
+         && a.Emit_c.bla_fine_anchored = 401
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist153 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -236996,7 +236996,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -237069,9 +237069,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":291"
+       Util.contains line "\"fam_aligned\":400"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":291"
+       && Util.contains line "\"ref_from_family\":400"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -237094,7 +237094,7 @@ L_ENTRY:
      iff status), never scanned from the
      emitted text; the arm guard n>=0 is always
      true, so there is no arity-fallback path
-     (conditional pin: empty / aes-only /
+     (conditional pin: empty / sha256-only /
      signal_watch-only declare nothing, an
      extra-parameter declaration still
      registers).  The name also sits in
@@ -237107,10 +237107,10 @@ L_ENTRY:
      uncovered 15 -> 12 *)
   let blocklist154_src =
     {|@extern sa_signal_pending() -> i64
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -237155,14 +237155,14 @@ L_ENTRY:
                     "sa_cx_signal_pending";
                     "sa_signal_pending" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 291
+     && fam.Emit_c.fr_aligned = 400
      && fam.Emit_c.fr_uncovered = 1
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 186
-     && fam.Emit_c.fr_unnamed_aligned = 105
-     && fam.Emit_c.fr_families = 16
-     && fam.Emit_c.fr_declared_names = 168
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 291
+     && fam.Emit_c.fr_unnamed_aligned = 109
+     && fam.Emit_c.fr_families = 19
+     && fam.Emit_c.fr_declared_names = 273
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -237181,12 +237181,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 291
-     && a.Emit_c.bla_span_exact = 291
+     && a.Emit_c.bla_span_covered = 400
+     && a.Emit_c.bla_span_exact = 400
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 292
+     && a.Emit_c.bla_fine_anchored = 401
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -237211,9 +237211,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -237243,9 +237243,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -237260,21 +237260,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 291
+         && fam.Emit_c.fr_aligned = 400
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 186
-         && fam.Emit_c.fr_unnamed_aligned = 105
-         && fam.Emit_c.fr_families = 16
-         && fam.Emit_c.fr_declared_names = 168
+         && fam.Emit_c.fr_named_aligned = 291
+         && fam.Emit_c.fr_unnamed_aligned = 109
+         && fam.Emit_c.fr_families = 19
+         && fam.Emit_c.fr_declared_names = 273
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 291
-         && a.Emit_c.bla_span_exact = 291
+         && a.Emit_c.bla_span_covered = 400
+         && a.Emit_c.bla_span_exact = 400
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 292
+         && a.Emit_c.bla_fine_anchored = 401
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist154 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -237353,7 +237353,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_uncovered\":1"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_aes_gcm_encrypt|sa_aes_gcm_encrypt|false|true\"]"
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -237426,9 +237426,420 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":291"
+       Util.contains line "\"fam_aligned\":400"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":291"
+       && Util.contains line "\"ref_from_family\":400"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
+  (* stream155 (105690/106393): extern core-link
+     root nineteenth batch -- the aes family, a
+     largest remaining of the uncovered 12
+     (2 entries/1 case/2 names; FAM146
+     inventory): sa_aes_gcm_encrypt and
+     sa_aes_gcm_decrypt, 2 arms recorded from
+     emit_core (both single-helper value via
+     sa_cx_aes_gcm, no prelude, no status arm),
+     their bodies register as their own
+     extern_core dynamic families on the
+     segment115 root_names channel, root name
+     and reference row declared from the
+     emission conditions (SA_CORE_LINK + self +
+     helper + sa_p<i> per declared parameter +
+     sa_fallible iff fallible-or-status + sa_fr
+     iff status), never scanned from the
+     emitted text; the arm guard n>=10 mirrors
+     emit_core, so a short declaration falls
+     back unregistered (conditional pin: empty /
+     sha256-only / short-encrypt declare
+     nothing, each name alone and an
+     extra-parameter declaration still
+     register).  The names also sit in
+     core_externs and aes_externs (existing
+     sa_cx_aes_* helper block), closure_extra
+     unchanged.  Shadow first via
+     extern_core_aes_cut=false (the
+     segment116-154 batches stay cut), cut
+     after the dual (minim + corpus) came back
+     all-zero, corpus est 2 exact,
+     uncovered 12 -> 10.  Residual witness:
+     sa_sha256; the twelve earlier pins that
+     used sa_aes_gcm_encrypt as their uncovered
+     residual (blocklist123/124/129/146-154)
+     migrate to the same sa_sha256 residual in
+     this segment, counts re-probed per pin *)
+  let blocklist155_src =
+    {|@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_aes_gcm_decrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_sha256(0, 0, 0)
+    !a
+    return 0
+|}
+  in
+  check "blocklist155 extern_core_family_covers"
+    (let m = shrink76_load blocklist155_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n -> Util.contains n "aes")
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [ ( [ "sa_aes_gcm_decrypt" ], [], false,
+              [ ( "sa_aes_gcm_decrypt",
+                  [ "SA_CORE_LINK";
+                    "sa_aes_gcm_decrypt";
+                    "sa_cx_aes_gcm";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_p4";
+                    "sa_p5";
+                    "sa_p6";
+                    "sa_p7";
+                    "sa_p8";
+                    "sa_p9" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_aes_gcm_encrypt" ], [], false,
+              [ ( "sa_aes_gcm_encrypt",
+                  [ "SA_CORE_LINK";
+                    "sa_aes_gcm_encrypt";
+                    "sa_cx_aes_gcm";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_p4";
+                    "sa_p5";
+                    "sa_p6";
+                    "sa_p7";
+                    "sa_p8";
+                    "sa_p9" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 353
+     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_uncovered_list
+        = [ "func|sa_sha256|sa_sha256|false|true" ]
+     && fam.Emit_c.fr_named_aligned = 282
+     && fam.Emit_c.fr_unnamed_aligned = 71
+     && fam.Emit_c.fr_families = 17
+     && fam.Emit_c.fr_declared_names = 266
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 353
+     && a.Emit_c.bla_span_exact = 353
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 354
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist155 extern_core_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n -> Util.contains n "aes")
+                       d.Emit_c.fam_root_names
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
+           ^ "    return 0\n")
+        = []
+     && roots
+          ("@extern sa_aes_gcm_encrypt(a: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots
+          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = [ "sa_aes_gcm_encrypt" ]
+     && roots
+          ("@extern sa_aes_gcm_decrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = [ "sa_aes_gcm_decrypt" ]
+     && roots
+          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = [ "sa_aes_gcm_encrypt" ]
+     && roots blocklist155_src
+        = [ "sa_aes_gcm_decrypt"; "sa_aes_gcm_encrypt" ]
+     && (let batch =
+           [ ("sa_aes_gcm_encrypt", 10);
+             ("sa_aes_gcm_decrypt", 10) ]
+         in
+         let params g =
+           String.concat ", "
+             (List.init g (fun i ->
+                  if i mod 2 = 0
+                  then Printf.sprintf "&a%d: ptr" i
+                  else Printf.sprintf "a%d: u64" i))
+         in
+         let src =
+           String.concat ""
+             (List.map
+                (fun (nm, g) ->
+                   Printf.sprintf "@extern %s(%s) -> i32\n"
+                     nm (params g))
+                batch)
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
+           ^ "    return 0\n"
+         in
+         let m = shrink76_load src in
+         let (text, blocks, families, piece_groups) =
+           Emit_c.emit_c_full_blocks_pieces m
+         in
+         let a =
+           Emit_c.blocklist_analyze_families ~extra_roots:[]
+             ~piece_groups text blocks families
+         in
+         let fam = a.Emit_c.bla_family in
+         roots src
+         = List.sort compare
+             (List.map (fun (nm, _) -> nm) batch)
+         && fam.Emit_c.fr_aligned = 353
+         && fam.Emit_c.fr_uncovered = 1
+         && fam.Emit_c.fr_named_aligned = 282
+         && fam.Emit_c.fr_unnamed_aligned = 71
+         && fam.Emit_c.fr_families = 17
+         && fam.Emit_c.fr_declared_names = 266
+         && a.Emit_c.bla_ref_group_missing = 0
+         && a.Emit_c.bla_ref_group_extra = 0
+         && a.Emit_c.bla_ref_closure_missing = 0
+         && a.Emit_c.bla_ref_closure_extra_entry = 0
+         && a.Emit_c.bla_ref_fallback = 0
+         && a.Emit_c.bla_span_covered = 353
+         && a.Emit_c.bla_span_exact = 353
+         && a.Emit_c.bla_span_piece_covered = 0
+         && a.Emit_c.bla_fine_anchored = 354
+         && a.Emit_c.bla_fine_derived = 0));
+  check "blocklist155 extern_core_synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_aes_gcm_encrypt(void * sa_p0, uint64_t sa_p1, void * sa_p2, void * sa_p3, uint64_t sa_p4, void * sa_p5, uint64_t sa_p6, void * sa_p7, uint64_t sa_p8, void * sa_p9) {\n"
+       ^ "  return (uint64_t)(sa_cx_aes_gcm((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (int64_t)(uintptr_t)sa_p4, (void *)(uintptr_t)sa_p5, (int64_t)(uintptr_t)sa_p6, (void *)(uintptr_t)sa_p7, (int64_t)(uintptr_t)sa_p8, (void *)(uintptr_t)sa_p9, 1));\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_aes_gcm_encrypt";
+         bnames = [ "sa_aes_gcm_encrypt" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names = [ "sa_aes_gcm_encrypt" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_aes_gcm_encrypt",
+                     [ "SA_CORE_LINK";
+                       "sa_aes_gcm_encrypt";
+                       "sa_cx_aes_gcm";
+                       "sa_p0";
+                       "sa_p1";
+                       "sa_p2";
+                       "sa_p3";
+                       "sa_p4";
+                       "sa_p5";
+                       "sa_p6";
+                       "sa_p7";
+                       "sa_p8";
+                       "sa_p9" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist155 extern_core_verdict_eq_text"
+    (let m = shrink76_load blocklist155_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":1"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist155 extern_core_accounting"
+    (let m = shrink76_load blocklist155_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist155 escapes_independent_extern_core"
+    (let m = shrink76_load blocklist155_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist155 report_extern_core_fields_byte_eq"
+    (let m = shrink76_load blocklist155_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist155_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":353"
+       && Util.contains line "\"fam_uncovered\":1"
+       && Util.contains line "\"ref_from_family\":353"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -240521,10 +240932,10 @@ L_ENTRY:
 @extern sa_x509_spki(&a: ptr, b: u64, &c: ptr, d: u64, &e: ptr) -> i32
 @extern sa_x509_validity(&a: ptr, b: u64, &c: ptr, &d: ptr) -> i32
 @extern sa_x509_subject(&a: ptr, b: u64) -> i32
-@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32
+@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
 @main() -> i32:
 L_ENTRY:
-    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    a = call @sa_sha256(0, 0, 0)
     !a
     return 0
 |}
@@ -240607,12 +241018,12 @@ L_ENTRY:
                     "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3";
                     "sa_x509_validity" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 500
+     && fam.Emit_c.fr_aligned = 492
      && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 367
+     && fam.Emit_c.fr_named_aligned = 359
      && fam.Emit_c.fr_unnamed_aligned = 133
-     && fam.Emit_c.fr_families = 27
-     && fam.Emit_c.fr_declared_names = 351
+     && fam.Emit_c.fr_families = 26
+     && fam.Emit_c.fr_declared_names = 343
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -240631,12 +241042,12 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 500
-     && a.Emit_c.bla_span_exact = 500
+     && a.Emit_c.bla_span_covered = 492
+     && a.Emit_c.bla_span_exact = 492
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
-     && a.Emit_c.bla_fine_anchored = 501
+     && a.Emit_c.bla_fine_anchored = 493
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_span_from_family
         = fam.Emit_c.fr_aligned);
@@ -240665,9 +241076,9 @@ L_ENTRY:
      roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
      = []
      && roots
-          ("@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n")
         = []
      && roots
@@ -240715,9 +241126,9 @@ L_ENTRY:
                    Printf.sprintf "@extern %s(%s) -> i32\n"
                      nm (params g))
                 batch)
-           ^ "@extern sa_aes_gcm_encrypt(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64) -> i32\n"
+           ^ "@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
            ^ "@main() -> i32:\nL_ENTRY:\n"
-           ^ "    a = call @sa_aes_gcm_encrypt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)\n    !a\n"
+           ^ "    a = call @sa_sha256(0, 0, 0)\n    !a\n"
            ^ "    return 0\n"
          in
          let m = shrink76_load src in
@@ -240732,21 +241143,21 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 511
+         && fam.Emit_c.fr_aligned = 503
          && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 378
+         && fam.Emit_c.fr_named_aligned = 370
          && fam.Emit_c.fr_unnamed_aligned = 133
-         && fam.Emit_c.fr_families = 38
-         && fam.Emit_c.fr_declared_names = 362
+         && fam.Emit_c.fr_families = 37
+         && fam.Emit_c.fr_declared_names = 354
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 511
-         && a.Emit_c.bla_span_exact = 511
+         && a.Emit_c.bla_span_covered = 503
+         && a.Emit_c.bla_span_exact = 503
          && a.Emit_c.bla_span_piece_covered = 0
-         && a.Emit_c.bla_fine_anchored = 512
+         && a.Emit_c.bla_fine_anchored = 504
          && a.Emit_c.bla_fine_derived = 0));
   check "blocklist123 extern_core_synthetic_shadow_uncut"
     (let text =
@@ -240898,9 +241309,9 @@ SA_CORE_LINK uint64_t sa_time_sleep_ms(uint64_t sa_p0) {
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":500"
+       Util.contains line "\"fam_aligned\":492"
        && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":500"
+       && Util.contains line "\"ref_from_family\":492"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
