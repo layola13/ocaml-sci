@@ -64649,8 +64649,9 @@ let constinline_body orig =
       end
     end
   end
-(* Const-alias inline (js152 audit, checkpoint
-   default off; SA_JS_ALIASINLINE=1 enables):
+(* Const-alias inline (js152 audit, default
+   on; SA_JS_ALIASINLINE=0 disables,
+   restoring the js151 default verbatim):
    assembled-output pass, outermost (after
    constinline).  Same shape as js151 constinline
    but the assignment RHS is an identifier [R]
@@ -64688,8 +64689,8 @@ let constinline_body orig =
    shadowing arguments. *)
 let aliasinline =
   match Sys.getenv_opt "SA_JS_ALIASINLINE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let aliasinline_body orig =
   if not aliasinline then orig
