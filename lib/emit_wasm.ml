@@ -7852,6 +7852,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadGitattributes"; "fsWriteGitattributes";
         "fsReadBibtex"; "fsWriteBibtex";
         "fsReadDesktop"; "fsWriteDesktop";
+        "fsReadGitmodules"; "fsWriteGitmodules";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -8017,6 +8018,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteBibtex" line
                 || starts "    fsReadDesktop" line
                 || starts "    fsWriteDesktop" line
+                || starts "    fsReadGitmodules" line
+                || starts "    fsWriteGitmodules" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -24096,6 +24099,409 @@ function saDefaultHost(ctx) {
     return { ...r, text,
       groupCount: rawGroups.length, keyCount };
   };
+  // fsReadGitmodules/fsWriteGitmodules (cluster 112):
+  // .gitmodules face (git-config syntax, submodule
+  // sections only). Parse/write only; no submodule
+  // init/update or network fetch (disclosed).
+  // Serialize fully before any write.
+  const fsGitmodulesCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxSubmodules", 1000),
+      cap("maxKeys", 10000)];
+  };
+  const fsGitmodulesBool = (bad, key, value, line) => {
+    if (value === true) return true;
+    const v = String(value).toLowerCase();
+    if (["true", "yes", "on", "1"].includes(v))
+      return true;
+    if (["false", "no", "off", "0", ""].includes(v))
+      return false;
+    throw bad(key + " must be a boolean", line);
+  };
+  const fsGitmodulesCheck = (bad, sub, line) => {
+    const v = sub.values;
+    for (const k of ["path", "url"])
+      if (typeof v[k] !== "string" || v[k] === "")
+        throw bad("submodule " + sub.name
+          + " needs a non-empty " + k, line);
+    if (v.branch !== undefined
+        && typeof v.branch !== "string")
+      throw bad("branch must be a string", line);
+    if (v.update !== undefined
+        && !["checkout", "rebase", "merge", "none"]
+          .includes(v.update)
+        && !(typeof v.update === "string"
+          && v.update.startsWith("!")
+          && v.update.length > 1))
+      throw bad("bad update " + v.update, line);
+    if (v.ignore !== undefined
+        && !["none", "untracked", "dirty", "all"]
+          .includes(v.ignore))
+      throw bad("bad ignore " + v.ignore, line);
+    if (v.fetchrecursesubmodules !== undefined
+        && v.fetchrecursesubmodules !== "on-demand")
+      fsGitmodulesBool(bad, "fetchRecurseSubmodules",
+        v.fetchrecursesubmodules, line);
+    if (v.shallow !== undefined)
+      fsGitmodulesBool(bad, "shallow", v.shallow,
+        line);
+  };
+  const fsGitmodulesFinish = (sub) => {
+    const v = sub.values;
+    sub.path = v.path;
+    sub.url = v.url;
+    sub.branch = v.branch ?? null;
+    sub.update = v.update ?? null;
+    sub.ignore = v.ignore ?? null;
+    sub.fetchRecurseSubmodules =
+      v.fetchrecursesubmodules === undefined ? null
+      : v.fetchrecursesubmodules === "on-demand"
+        ? "on-demand"
+        : fsGitmodulesBool((m) => new Error(m),
+          "fetchRecurseSubmodules",
+          v.fetchrecursesubmodules);
+    sub.shallow = v.shallow === undefined ? null
+      : fsGitmodulesBool((m) => new Error(m),
+        "shallow", v.shallow);
+    return sub;
+  };
+  ctx.fsReadGitmodules = (path, options = {}) => {
+    const face = "fsReadGitmodules";
+    const [maxBytes, maxSubmodules, maxKeys] =
+      fsGitmodulesCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    const subs = [];
+    const seenNames = new Set();
+    const seenPaths = new Set();
+    let cur = null;
+    let keyCount = 0;
+    const rawLines = text.split(/\r\n|\r|\n/);
+    const lines = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      let s = rawLines[i];
+      const start = i + 1;
+      while (/\\$/.test(s)
+          && !/\\\\$/.test(s)
+          && i + 1 < rawLines.length)
+        s = s.slice(0, -1) + rawLines[++i];
+      lines.push({ s, line: start });
+    }
+    for (const { s: raw, line } of lines) {
+      const t = raw.trim();
+      if (t === "" || t.startsWith("#")
+          || t.startsWith(";")) continue;
+      if (t.startsWith("[")) {
+        const m = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]\s*(?:[#;].*)?$/
+          .exec(t);
+        if (!m)
+          throw bad("malformed section header", line);
+        if (m[1].toLowerCase() !== "submodule"
+            || m[2] === undefined)
+          throw bad("only [submodule \"<name>\"]"
+            + " sections are supported", line);
+        const name = m[2].replace(/\\(.)/g,
+          (all, c) => {
+            if (c !== '"' && c !== "\\")
+              throw bad("bad escape in submodule"
+                + " name", line);
+            return c;
+          });
+        if (name === "" || /[\x00-\x1f]/.test(name))
+          throw bad("bad submodule name", line);
+        if (seenNames.has(name))
+          throw bad("duplicate submodule " + name,
+            line);
+        seenNames.add(name);
+        if (subs.length >= maxSubmodules)
+          throw bad("over maxSubmodules "
+            + maxSubmodules, line);
+        cur = { name, entries: [], values: {},
+          line };
+        subs.push(cur);
+        continue;
+      }
+      if (!cur)
+        throw bad("key outside any submodule", line);
+      const km = /^\s*([A-Za-z][A-Za-z0-9-]*)\s*(?:=([\s\S]*))?$/
+        .exec(raw);
+      if (!km)
+        throw bad("expected key = value", line);
+      const key = km[1].toLowerCase();
+      if (Object.hasOwn(cur.values, key))
+        throw bad("duplicate key " + key
+          + " in submodule " + cur.name, line);
+      if (keyCount >= maxKeys)
+        throw bad("over maxKeys " + maxKeys, line);
+      keyCount++;
+      let value;
+      if (km[2] === undefined) value = true;
+      else {
+        let rest = km[2];
+        let out = "";
+        let quoted = false;
+        let pendingSpace = false;
+        for (let i = 0; i < rest.length; i++) {
+          const c = rest[i];
+          if (!quoted && (c === "#" || c === ";"))
+            break;
+          if (c === '"') {
+            if (pendingSpace && out !== "")
+              out += " ";
+            pendingSpace = false;
+            quoted = !quoted;
+            continue;
+          }
+          if (c === "\\") {
+            const n = rest[++i];
+            if (n === undefined)
+              throw bad("trailing backslash", line);
+            if (pendingSpace && out !== "")
+              out += " ";
+            pendingSpace = false;
+            if (n === "n") out += "\n";
+            else if (n === "t") out += "\t";
+            else if (n === "b") out += "\b";
+            else if (n === "\\") out += "\\";
+            else if (n === '"') out += '"';
+            else throw bad("bad escape \\" + n, line);
+            continue;
+          }
+          if (!quoted && (c === " " || c === "\t")) {
+            if (out !== "") pendingSpace = true;
+            continue;
+          }
+          if (pendingSpace) {
+            out += " ";
+            pendingSpace = false;
+          }
+          out += c;
+        }
+        if (quoted)
+          throw bad("unterminated quote", line);
+        value = out;
+      }
+      cur.entries.push({ key, value, line });
+      cur.values[key] = value;
+    }
+    for (const sub of subs) {
+      fsGitmodulesCheck(bad, sub, sub.line);
+      if (seenPaths.has(sub.values.path))
+        throw bad("duplicate submodule path "
+          + sub.values.path, sub.line);
+      seenPaths.add(sub.values.path);
+      fsGitmodulesFinish(sub);
+    }
+    return { path: norm, size: got.bytes.length,
+      submodules: subs,
+      submoduleCount: subs.length, keyCount };
+  };
+  ctx.fsWriteGitmodules = (path, data,
+      options = {}) => {
+    const face = "fsWriteGitmodules";
+    const [maxBytes, maxSubmodules, maxKeys] =
+      fsGitmodulesCap(face, options);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw fsDirErr("EINVAL", 1, face
+        + " lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    let rawSubs;
+    if (Array.isArray(data)) rawSubs = data;
+    else if (data && typeof data === "object") {
+      for (const k of Object.keys(data))
+        if (!["submodules", "path", "size",
+            "submoduleCount", "keyCount"].includes(k))
+          throw bad("unknown top-level key " + k);
+      rawSubs = data.submodules;
+      if (!Array.isArray(rawSubs))
+        throw bad("data must be a submodule array,"
+          + " {submodules} or a read-back result");
+    } else throw bad("data must be a submodule"
+      + " array, {submodules} or a read-back result");
+    if (rawSubs.length > maxSubmodules)
+      throw bad("over maxSubmodules " + maxSubmodules);
+    const fieldOf = {
+      path: "path", url: "url", branch: "branch",
+      update: "update", ignore: "ignore",
+      fetchRecurseSubmodules:
+        "fetchrecursesubmodules",
+      shallow: "shallow" };
+    const out = [];
+    const seenNames = new Set();
+    const seenPaths = new Set();
+    let keyCount = 0;
+    const fmtValue = (key, value) => {
+      if (value === true) return null;
+      if (typeof value === "boolean")
+        return value ? "true" : "false";
+      if (typeof value === "number") {
+        if (!Number.isFinite(value))
+          throw bad(key + " must be finite");
+        return String(value);
+      }
+      if (typeof value !== "string")
+        throw bad(key + " must be a string");
+      for (const c of value)
+        if (c.charCodeAt(0) < 32
+            && c !== "\n" && c !== "\t" && c !== "\b")
+          throw bad(key
+            + " has a control character");
+      if (!/[#;"\\\n\t\b]/.test(value)
+          && value === value.trim())
+        return value;
+      return '"' + value
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, "\\n")
+        .replace(/\t/g, "\\t")
+        .replace(/\b/g, "\\b") + '"';
+    };
+    rawSubs.forEach((s, si) => {
+      if (!s || typeof s !== "object"
+          || Array.isArray(s))
+        throw bad("submodule " + si
+          + " must be an object");
+      for (const k of Object.keys(s))
+        if (!["name", "entries", "values", "line",
+            ...Object.keys(fieldOf)].includes(k))
+          throw bad("unknown submodule key " + k);
+      const name = s.name;
+      if (typeof name !== "string" || name === ""
+          || /[\x00-\x1f]/.test(name))
+        throw bad("bad submodule name " + name);
+      if (seenNames.has(name))
+        throw bad("duplicate submodule " + name);
+      seenNames.add(name);
+      let entries;
+      if (s.entries !== undefined) {
+        if (!Array.isArray(s.entries))
+          throw bad(name + " entries must be an array");
+        entries = s.entries.map((e) => {
+          if (!e || typeof e !== "object")
+            throw bad(name
+              + " entry must be an object");
+          for (const k of Object.keys(e))
+            if (!["key", "value", "line"].includes(k))
+              throw bad("unknown entry key " + k);
+          if (typeof e.key !== "string"
+              || !/^[A-Za-z][A-Za-z0-9-]*$/
+                .test(e.key))
+            throw bad("bad key " + e.key);
+          return { key: e.key.toLowerCase(),
+            value: e.value };
+        });
+      } else entries = [];
+      const have = new Map(entries.map(
+        (e) => [e.key, e.value]));
+      const extra = (key, value) => {
+        if (value === undefined || value === null)
+          return;
+        if (have.has(key)) {
+          const normB = (x) =>
+            (key === "shallow"
+              || key === "fetchrecursesubmodules")
+              && x !== "on-demand"
+              ? fsGitmodulesBool(bad, key, x) : x;
+          if (JSON.stringify(normB(have.get(key)))
+              !== JSON.stringify(normB(value)))
+            throw bad(name + " " + key
+              + " disagrees with entries");
+        } else {
+          entries.push({ key, value });
+          have.set(key, value);
+        }
+      };
+      if (s.values !== undefined) {
+        if (!s.values || typeof s.values !== "object"
+            || Array.isArray(s.values))
+          throw bad(name + " values must be an object");
+        for (const [k, value]
+            of Object.entries(s.values)) {
+          if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(k))
+            throw bad("bad key " + k);
+          extra(k.toLowerCase(), value);
+        }
+      }
+      for (const [field, key]
+          of Object.entries(fieldOf))
+        extra(key, s[field]);
+      const values = {};
+      for (const e of entries) {
+        if (Object.hasOwn(values, e.key))
+          throw bad("duplicate key " + e.key
+            + " in submodule " + name);
+        values[e.key] = e.value;
+      }
+      fsGitmodulesCheck(bad, { name, values });
+      if (seenPaths.has(values.path))
+        throw bad("duplicate submodule path "
+          + values.path);
+      seenPaths.add(values.path);
+      out.push('[submodule "'
+        + name.replace(/\\/g, "\\\\")
+          .replace(/"/g, '\\"') + '"]');
+      for (const e of entries) {
+        if (keyCount >= maxKeys)
+          throw bad("over maxKeys " + maxKeys);
+        keyCount++;
+        const v = fmtValue(e.key, e.value);
+        out.push("\t" + e.key
+          + (v === null ? "" : " = " + v));
+      }
+    });
+    let text = out.length ? out.join("\n") + "\n" : "";
+    if (options.newline === false)
+      text = text.replace(/\n+$/, "");
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      submoduleCount: rawSubs.length, keyCount };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -31205,6 +31611,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteBibtex(path, data, options) { if (!ctx.fsWriteBibtex) throw new Error("sa-wasm: fsWriteBibtex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteBibtex(path, data, options); },
     fsReadDesktop(path, options) { if (!ctx.fsReadDesktop) throw new Error("sa-wasm: fsReadDesktop needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadDesktop(path, options); },
     fsWriteDesktop(path, data, options) { if (!ctx.fsWriteDesktop) throw new Error("sa-wasm: fsWriteDesktop needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteDesktop(path, data, options); },
+    fsReadGitmodules(path, options) { if (!ctx.fsReadGitmodules) throw new Error("sa-wasm: fsReadGitmodules needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadGitmodules(path, options); },
+    fsWriteGitmodules(path, data, options) { if (!ctx.fsWriteGitmodules) throw new Error("sa-wasm: fsWriteGitmodules needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteGitmodules(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

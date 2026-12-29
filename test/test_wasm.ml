@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 580000
+     && String.length e2e_glue < 595000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10337,6 +10337,42 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadDesktop('dup.desktop'))+','+err(()=>api.fsReadDesktop('first.desktop'))+','+err(()=>api.fsReadDesktop('badgrp.desktop'))+','+err(()=>api.fsReadDesktop('badbool.desktop'))+','+err(()=>api.fsReadDesktop('noeq.desktop'))+','+err(()=>api.fsReadDesktop('badesc.desktop'))+','+err(()=>api.fsWriteDesktop('ok.desktop',{values:{Terminal:'yes'}}))+','+err(()=>api.fsWriteDesktop('ok.desktop',[{name:'Desktop Action x',values:{Name:'A'}}]))+','+err(()=>api.fsWriteDesktop('ok.desktop',{bogus:1}))+','+err(()=>api.fsWriteDesktop('ok.desktop',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadDesktop('ok.desktop',{maxGroups:0}))+','+err(()=>api.fsReadDesktop('ok.desktop',{maxKeys:0}))+','+err(()=>api.fsReadDesktop('ok.desktop',{maxBytes:2}))+','+err(()=>api.fsReadDesktop('bin.dat'))+','+api.fsReadDesktop('ok.desktop').groupCount+','+err(()=>api.fsReadDesktop('nope'))+','+err(()=>api.fsReadDesktop('dangle'))+','+err(()=>api.fsReadDesktop('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
+  (* Cluster 112: fsReadGitmodules/fsWriteGitmodules face. *)
+  check_glue "gitmodules112 read fields write"
+    lk55_src
+    (shim_js
+     ^ "const G='# c\\n[submodule \"libs/a\"]\\n\\tpath = libs/a\\n\\turl = https://x.test/a.git # mirror\\n\\tbranch = main\\n\\tupdate = rebase\\n\\tignore = dirty\\n\\tfetchRecurseSubmodules = on-demand\\n\\tshallow = true\\n[submodule \"b\"]\\n\\tpath = vendor/b\\n\\turl = ../b.git\\n\\tshallow\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'gm112a',webFsFiles:{'.gitmodules':G}});"
+     ^ "const r=api.fsReadGitmodules('.gitmodules');"
+     ^ "const w=api.fsWriteGitmodules('out.gitmodules',r);"
+     ^ "const back=api.fsReadGitmodules('out.gitmodules');"
+     ^ "const w2=api.fsWriteGitmodules('arr.gitmodules',[{name:'x',path:'x',url:'https://x.test/x.git',branch:'.'}]);"
+     ^ "console.log([r.submoduleCount,r.keyCount,r.submodules[0].name,r.submodules[0].url,r.submodules[0].branch,r.submodules[0].update,r.submodules[0].ignore,r.submodules[0].fetchRecurseSubmodules,r.submodules[0].shallow,r.submodules[1].shallow,back.submodules[0].url,w.created,JSON.stringify(w2.text)].join('|'))")
+    "2|10|libs/a|https://x.test/a.git|main|rebase|dirty|on-demand|true|true|https://x.test/a.git|true|\"[submodule \\\"x\\\"]\\n\\tpath = x\\n\\turl = https://x.test/x.git\\n\\tbranch = .\\n\"";
+  check_glue "gitmodules112 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'gm112b',webFsFiles:{'s/.gitmodules':'[submodule \"a\"]\\n\\tpath = a\\n\\turl = u\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('.gitmodules','s/link.gitmodules');"
+     ^ "api.fsLink('s/.gitmodules','s/hard.gitmodules');"
+     ^ "api.fsChmod('s/.gitmodules',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteGitmodules('s/link.gitmodules',[{name:'b',path:'b',url:'v'}]);"
+     ^ "const w2=api.fsWriteGitmodules('new/deep/.gitmodules',[{name:'c',path:'c',url:'w'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadGitmodules('s/.gitmodules').submodules[0].name+','+api.fsReadGitmodules('s/hard.gitmodules').submodules[0].url+','+api.fsStat('s/.gitmodules').mode.toString(8)+','+w2.created+','+api.fsReadGitmodules('new/deep/.gitmodules').submodules[0].name+','+seen.join('|'))")
+    "false,b,v,640,true,c,modify:s/.gitmodules|modify:s/hard.gitmodules|create:new|create:new/deep|create:new/deep/.gitmodules";
+  check_glue "gitmodules112 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'gm112c',webFsFiles:{'ok.gitmodules':'[submodule \"a\"]\\n\\tpath = a\\n\\turl = u\\n','dup.gitmodules':'[submodule \"a\"]\\n\\tpath = a\\n\\turl = u\\n[submodule \"a\"]\\n\\tpath = b\\n\\turl = v\\n','nourl.gitmodules':'[submodule \"a\"]\\n\\tpath = a\\n','other.gitmodules':'[core]\\n\\tbare = true\\n','badupd.gitmodules':'[submodule \"a\"]\\n\\tpath = a\\n\\turl = u\\n\\tupdate = bogus\\n','dupkey.gitmodules':'[submodule \"a\"]\\n\\tpath = a\\n\\tpath = b\\n\\turl = u\\n','badesc.gitmodules':'[submodule \"a\"]\\n\\tpath = a\\n\\turl = u\\\\q\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadGitmodules('dup.gitmodules'))+','+err(()=>api.fsReadGitmodules('nourl.gitmodules'))+','+err(()=>api.fsReadGitmodules('other.gitmodules'))+','+err(()=>api.fsReadGitmodules('badupd.gitmodules'))+','+err(()=>api.fsReadGitmodules('dupkey.gitmodules'))+','+err(()=>api.fsReadGitmodules('badesc.gitmodules'))+','+err(()=>api.fsWriteGitmodules('ok.gitmodules',[{name:'x',path:'x',url:'u',ignore:'bogus'}]))+','+err(()=>api.fsWriteGitmodules('ok.gitmodules',[{name:'x',url:'u'}]))+','+err(()=>api.fsWriteGitmodules('ok.gitmodules',{bogus:1}))+','+err(()=>api.fsWriteGitmodules('ok.gitmodules',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadGitmodules('ok.gitmodules',{maxSubmodules:0}))+','+err(()=>api.fsReadGitmodules('ok.gitmodules',{maxKeys:0}))+','+err(()=>api.fsReadGitmodules('ok.gitmodules',{maxBytes:2}))+','+err(()=>api.fsReadGitmodules('bin.dat'))+','+api.fsReadGitmodules('ok.gitmodules').submoduleCount+','+err(()=>api.fsReadGitmodules('nope'))+','+err(()=>api.fsReadGitmodules('dangle'))+','+err(()=>api.fsReadGitmodules('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10396,7 +10432,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 575000)
+     && String.length g_fs < 590000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

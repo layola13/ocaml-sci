@@ -2901,6 +2901,65 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   text、groupCount 与 keyCount。
   glue 上限 e2e<580000（572620）、
   fs-only<575000。
+- **JS gitmodules 面（cluster 112）**：
+  `api.fsReadGitmodules(path,{maxBytes?,
+  maxSubmodules?,maxKeys?})` 回
+  `{path,size,submodules,submoduleCount,
+  keyCount}`，submodule 为 `{name,path,
+  url,branch,update,ignore,
+  fetchRecurseSubmodules,shallow,entries,
+  values,line}`，entry 为
+  `{key,value,line}`。仅解析/写回、无
+  submodule init/update 或网络拉取（已
+  披露）；BOM 剥，NUL EINVAL:1；仅
+  `[submodule "<name>"]` 段（其它段
+  EINVAL 已披露），段名大小写不敏、
+  name 大小写敏感保真，重复
+  name/path/键 EINVAL；键名小写化
+  （已披露），`#`/`;` 注释与空行跳过
+  不保留、行尾 `\` 续行、双引号值与
+  转义 `\n \t \b \\ \"` 按
+  git-config 解码、坏转义/未闭合引号
+  EINVAL 带 `e.line` 无部分；无 `=`
+  键回 true；每 submodule 须非空
+  path 与 url（已披露），branch 字符串，
+  update 须 checkout/rebase/merge/none
+  或 `!<command>`，ignore 须
+  none/untracked/dirty/all，
+  fetchRecurseSubmodules 布尔或
+  on-demand，shallow 布尔（
+  true/yes/on/1 与 false/no/off/0/空
+  归一，已披露），未知键入 values
+  保留；空文件零 submodule（已披露）。
+  caps maxBytes 1048576、
+  maxSubmodules 1000、maxKeys 10000，
+  超 EINVAL:1；EISDIR:6、ENOENT:3、
+  ELOOP:40。
+  `api.fsWriteGitmodules(path,data,
+  {lineEnding?,newline?,maxBytes?,
+  maxSubmodules?,maxKeys?,
+  createParents?})`：data 为 submodule
+  数组/`{submodules}`/读回结果；
+  submodule `{name,path,url,branch?,
+  update?,ignore?,
+  fetchRecurseSubmodules?,shallow?,
+  entries?|values?}`，entries 与
+  values/字段两给须一致（布尔归一后
+  比，已披露）否则 EINVAL，未知键
+  EINVAL；写序 submodule 原序、键
+  entries 原序后补字段，tab 缩进
+  `key = value`，含注释符/引号/反斜杠/
+  控制符或首尾空白的值双引号转义，
+  true 裸写键名，注释不保留（已
+  披露）。lineEnding 缺省 LF 或 CRLF，
+  newline 缺省尾换行（空数组写空
+  文件）；先序列化后写目标不变。写走
+  fsWriteCommon（createParents、符号
+  链接写穿、硬链接共享 inode、
+  mode/owner、watch），回写结果加
+  text、submoduleCount 与 keyCount。
+  glue 上限 e2e<595000（586891）、
+  fs-only<590000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
