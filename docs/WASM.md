@@ -2730,6 +2730,65 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   sectionCount 与 propertyCount。
   glue 上限 e2e<530000（519878）、
   fs-only<525000。
+- **JS gitattributes 面（cluster 109）**：
+  `api.fsReadGitattributes(path,{maxBytes?,
+  maxEntries?,maxAttributes?})` 回
+  `{path,size,entries,macros,entryCount,
+  macroCount,attributeCount,commentCount,
+  blankCount}`，entry 为 `{pattern,dirOnly,
+  anchored,attributes,values,line}`，macro
+  为 `{name,attributes,values,line}`，
+  attribute 为 `{name,state,value}`，state
+  为 set/unset/unspecified/value，values
+  映射 set=true、unset=false、
+  unspecified=null、value=字符串。
+  仅解析/写回、无匹配/属性解析引擎、
+  macro 使用不展开（已披露）；BOM 剥，
+  NUL EINVAL:1，CRLF/LF/CR 行；`#` 整行
+  注释计数不保留、行内注释不剥（会作
+  坏 attribute 名 EINVAL，已披露），空行
+  计数；pattern 引号 C 式（`\"`/`\\`/
+  `\n`/`\t`/`\r` 转义）或空白分隔、
+  `\ ` 转义空格，负 pattern `!...`
+  EINVAL（git 禁止，已披露），`\#`/`\!`
+  字面，尾 `/` 为 dirOnly、首 `/` 或含
+  `/` 为 anchored（同 gitignore 口径）；
+  每行至少一个 attribute（已披露）；
+  attribute 形 `name`/`-name`/`!name`/
+  `name=value`，名 `[A-Za-z0-9][A-Za-z0-9_.-]*`，
+  已知校验 eol=lf/crlf、text 值仅 auto、
+  export-subst/export-ignore/ident/binary/
+  delta 无值，未知 attribute 保留
+  （已披露）；`[attr]name` macro 定义，
+  内置 binary 不得重定义 EINVAL；
+  重复 attribute 全留、values 后者胜
+  （已披露）。空文件零 entry（已披露）。
+  caps maxBytes 1048576、maxEntries 10000
+  （entry+macro 合计）、maxAttributes
+  10000，超 EINVAL:1 带 `e.line` 无部分；
+  EISDIR:6、ENOENT:3、ELOOP:40。
+  `api.fsWriteGitattributes(path,data,
+  {lineEnding?,newline?,maxBytes?,
+  maxEntries?,maxAttributes?,
+  createParents?})`：data 为 entry 数组/
+  `{entries?,macros?}`/读回结果；entry
+  收字符串行或 `{pattern,attributes,
+  dirOnly?,anchored?}`，attributes 收
+  字符串/`{name,state,value?}` 数组或
+  对象映射（true/false/null/字符串），
+  attributes 与 values 两给须一致否则
+  EINVAL（已披露），未知键 EINVAL；写序
+  macro 在前、entry 在后（读回交错序
+  不保留，已披露），pattern 空格转义。
+  空 data 写空文件。lineEnding 缺省 LF
+  或 CRLF，newline 缺省尾换行；先序列化
+  后写目标不变。写走 fsWriteCommon
+  （createParents、符号链接写穿、硬链接
+  共享 inode、mode/owner、watch），回
+  写结果加 text、entryCount、macroCount
+  与 attributeCount。
+  glue 上限 e2e<545000（536810）、
+  fs-only<540000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

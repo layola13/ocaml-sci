@@ -7849,6 +7849,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadGitignore"; "fsWriteGitignore";
         "fsReadDockerignore"; "fsWriteDockerignore";
         "fsReadEditorconfig"; "fsWriteEditorconfig";
+        "fsReadGitattributes"; "fsWriteGitattributes";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -8008,6 +8009,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteDockerignore" line
                 || starts "    fsReadEditorconfig" line
                 || starts "    fsWriteEditorconfig" line
+                || starts "    fsReadGitattributes" line
+                || starts "    fsWriteGitattributes" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -22591,6 +22594,489 @@ function saDefaultHost(ctx) {
       sectionCount: sections.length,
       propertyCount: count };
   };
+  // fsReadGitattributes/fsWriteGitattributes
+  // (cluster 109): .gitattributes face pairing
+  // fsReadGitignore. Parse/write only; no matching
+  // or attribute-resolution engine, macro use is
+  // not expanded (disclosed). Serialize fully
+  // before any write.
+  const fsGitattributesCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxEntries", 10000),
+      cap("maxAttributes", 10000)];
+  };
+  const fsGitattributesBS = String.fromCharCode(92);
+  const fsGitattributesName =
+    /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+  const fsGitattributesCheckAttr = (bad, a) => {
+    if (!fsGitattributesName.test(a.name))
+      throw bad("bad attribute name: " + a.name);
+    if (a.state === "value") {
+      if (typeof a.value !== "string"
+          || a.value === ""
+          || /[\s\x00-\x1f\x7f]/.test(a.value))
+        throw bad("bad value for attribute "
+          + a.name + ": " + a.value);
+      if (a.name === "eol"
+          && !["lf", "crlf"].includes(a.value))
+        throw bad("eol must be lf or crlf, got "
+          + a.value);
+      if (a.name === "text" && a.value !== "auto")
+        throw bad("text value must be auto, got "
+          + a.value);
+      if (["export-subst", "export-ignore",
+          "ident", "binary", "delta"]
+          .includes(a.name))
+        throw bad(a.name
+          + " takes no value (set/unset only)");
+    }
+    return a;
+  };
+  const fsGitattributesParseAttr = (bad, tok) => {
+    let a;
+    if (tok.startsWith("!"))
+      a = { name: tok.slice(1),
+        state: "unspecified", value: null };
+    else if (tok.startsWith("-"))
+      a = { name: tok.slice(1),
+        state: "unset", value: null };
+    else {
+      const eq = tok.indexOf("=");
+      if (eq >= 0)
+        a = { name: tok.slice(0, eq),
+          state: "value", value: tok.slice(eq + 1) };
+      else a = { name: tok, state: "set",
+        value: null };
+    }
+    return fsGitattributesCheckAttr(bad, a);
+  };
+  const fsGitattributesValues = (attrs) => {
+    const values = {};
+    for (const a of attrs)
+      values[a.name] = a.state === "set" ? true
+        : a.state === "unset" ? false
+        : a.state === "unspecified" ? null
+        : a.value;
+    return values;
+  };
+  const fsGitattributesParseAttrs =
+      (bad, tokens) => {
+    if (!tokens.length)
+      throw bad("at least one attribute required");
+    return tokens.map(
+      (t) => fsGitattributesParseAttr(bad, t));
+  };
+  const fsGitattributesPattern = (bad, raw) => {
+    let p = raw;
+    if (p.startsWith("!"))
+      throw bad("negative patterns are not allowed"
+        + " in .gitattributes: " + raw);
+    if (p.startsWith(fsGitattributesBS + "#")
+        || p.startsWith(fsGitattributesBS + "!"))
+      p = p.slice(1);
+    let dirOnly = false;
+    if (p.endsWith("/")) {
+      dirOnly = true;
+      p = p.slice(0, -1);
+    }
+    let anchored = false;
+    if (p.startsWith("/")) {
+      anchored = true;
+      p = p.slice(1);
+    }
+    if (p === "")
+      throw bad("pattern is empty: " + raw);
+    if (p.includes("/")) anchored = true;
+    for (let i = 0; i < p.length; i++) {
+      const c = p.charCodeAt(i);
+      if (c < 32 || c === 127)
+        throw bad("pattern contains control chars: "
+          + raw);
+    }
+    if (p.endsWith(fsGitattributesBS))
+      throw bad("pattern ends with a lone"
+        + " backslash: " + raw);
+    return { pattern: p, dirOnly, anchored };
+  };
+  const fsGitattributesSplitLine = (bad, line) => {
+    let pattern;
+    let rest;
+    if (line.startsWith("\"")) {
+      let out = "";
+      let i = 1;
+      let closed = false;
+      for (; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === "\"") { closed = true; break; }
+        if (ch === fsGitattributesBS) {
+          const n = line[i + 1];
+          if (n === "\"" || n === fsGitattributesBS)
+            out += n;
+          else if (n === "n") out += "\n";
+          else if (n === "t") out += "\t";
+          else if (n === "r") out += "\r";
+          else throw bad("unsupported escape in"
+            + " quoted pattern: " + line);
+          i++;
+          continue;
+        }
+        out += ch;
+      }
+      if (!closed)
+        throw bad("unclosed quoted pattern: " + line);
+      pattern = out;
+      rest = line.slice(i + 1);
+      if (rest !== "" && !/^\s/.test(rest))
+        throw bad("junk after quoted pattern: "
+          + line);
+    } else {
+      let i = 0;
+      for (; i < line.length; i++) {
+        if (line[i] === fsGitattributesBS) {
+          i++;
+          continue;
+        }
+        if (/\s/.test(line[i])) break;
+      }
+      pattern = line.slice(0, i)
+        .split(fsGitattributesBS + " ").join(" ");
+      rest = line.slice(i);
+    }
+    const tokens = rest.trim() === "" ? []
+      : rest.trim().split(/\s+/);
+    return [pattern, tokens];
+  };
+  ctx.fsReadGitattributes = (path, options = {}) => {
+    const face = "fsReadGitattributes";
+    const [maxBytes, maxEntries, maxAttributes] =
+      fsGitattributesCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    const entries = [];
+    const macros = [];
+    let commentCount = 0;
+    let blankCount = 0;
+    let attributeCount = 0;
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line === "") {
+        if (i < lines.length - 1) blankCount++;
+        continue;
+      }
+      if (line.startsWith("#")) {
+        commentCount++;
+        continue;
+      }
+      const at = (m) => bad(m, i + 1);
+      if (line.startsWith("[attr]")) {
+        const [name, tokens] =
+          fsGitattributesSplitLine(at,
+            line.slice(6).trim());
+        if (!fsGitattributesName.test(name))
+          throw at("bad macro name: " + name);
+        if (name === "binary")
+          throw at("macro binary is built in and"
+            + " must not be redefined");
+        const attributes =
+          fsGitattributesParseAttrs(at, tokens);
+        attributeCount += attributes.length;
+        if (attributeCount > maxAttributes)
+          throw at("over maxAttributes "
+            + maxAttributes);
+        macros.push({ name, attributes,
+          values: fsGitattributesValues(attributes),
+          line: i + 1 });
+        if (macros.length + entries.length
+            > maxEntries)
+          throw at("over maxEntries " + maxEntries);
+        continue;
+      }
+      const [rawPattern, tokens] =
+        fsGitattributesSplitLine(at, line);
+      const p = fsGitattributesPattern(at,
+        rawPattern);
+      const attributes =
+        fsGitattributesParseAttrs(at, tokens);
+      attributeCount += attributes.length;
+      if (attributeCount > maxAttributes)
+        throw at("over maxAttributes "
+          + maxAttributes);
+      entries.push({ ...p, attributes,
+        values: fsGitattributesValues(attributes),
+        line: i + 1 });
+      if (macros.length + entries.length
+          > maxEntries)
+        throw at("over maxEntries " + maxEntries);
+    }
+    return { path: norm, size: got.bytes.length,
+      entries, macros,
+      entryCount: entries.length,
+      macroCount: macros.length,
+      attributeCount, commentCount, blankCount };
+  };
+  ctx.fsWriteGitattributes = (path, data,
+      options = {}) => {
+    const face = "fsWriteGitattributes";
+    const [maxBytes, maxEntries, maxAttributes] =
+      fsGitattributesCap(face, options);
+    const bad = (msg) =>
+      fsDirErr("EINVAL", 1, face + ": " + msg);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw bad("lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    let obj = data;
+    if (Array.isArray(data)) obj = { entries: data };
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be an entry array or"
+        + " {entries?, macros?}");
+    for (const k of Object.keys(obj)) {
+      if (!["path", "size", "entries", "macros",
+          "entryCount", "macroCount",
+          "attributeCount", "commentCount",
+          "blankCount"].includes(k))
+        throw bad("unknown key " + k);
+    }
+    let count = 0;
+    const normAttrs = (raw, what) => {
+      let list = raw;
+      if (list && typeof list === "object"
+          && !Array.isArray(list))
+        list = Object.entries(list).map(
+          ([name, value]) => value === true
+            ? { name, state: "set", value: null }
+            : value === false
+            ? { name, state: "unset", value: null }
+            : value === null
+            ? { name, state: "unspecified",
+                value: null }
+            : { name, state: "value",
+                value: String(value) });
+      if (!Array.isArray(list))
+        throw bad(what + " must be an array or"
+          + " object");
+      if (!list.length)
+        throw bad(what
+          + ": at least one attribute required");
+      const attrs = list.map((x) => {
+        let a;
+        if (typeof x === "string")
+          a = fsGitattributesParseAttr(bad, x);
+        else if (x && typeof x === "object"
+            && !Array.isArray(x)) {
+          for (const k of Object.keys(x)) {
+            if (!["name", "state", "value"]
+                .includes(k))
+              throw bad("unknown attribute key "
+                + k);
+          }
+          if (typeof x.name !== "string"
+              || !["set", "unset", "unspecified",
+                  "value"].includes(x.state))
+            throw bad("attribute must be {name,"
+              + " state: set|unset|unspecified|"
+              + "value, value?}");
+          a = { name: x.name, state: x.state,
+            value: x.state === "value"
+              ? String(x.value) : null };
+          if (x.state !== "value"
+              && x.value !== undefined
+              && x.value !== null)
+            throw bad("attribute " + x.name
+              + " with state " + x.state
+              + " takes no value");
+          fsGitattributesCheckAttr(bad, a);
+        } else throw bad(what + " entries must be"
+          + " strings or {name, state, value?}");
+        count++;
+        if (count > maxAttributes)
+          throw bad("over maxAttributes "
+            + maxAttributes);
+        return a;
+      });
+      return attrs;
+    };
+    const rawMacros = obj.macros ?? [];
+    const rawEntries = obj.entries ?? [];
+    if (!Array.isArray(rawMacros)
+        || !Array.isArray(rawEntries))
+      throw bad("entries and macros must be arrays");
+    if (rawMacros.length + rawEntries.length
+        > maxEntries)
+      throw bad("over maxEntries " + maxEntries);
+    const macros = rawMacros.map((m) => {
+      if (!m || typeof m !== "object"
+          || Array.isArray(m))
+        throw bad("macro must be {name, attributes}");
+      for (const k of Object.keys(m)) {
+        if (!["name", "attributes", "values",
+            "line"].includes(k))
+          throw bad("unknown macro key " + k);
+      }
+      if (typeof m.name !== "string"
+          || !fsGitattributesName.test(m.name))
+        throw bad("bad macro name: " + m.name);
+      if (m.name === "binary")
+        throw bad("macro binary is built in and"
+          + " must not be redefined");
+      let attributes = m.attributes === undefined
+        ? null : normAttrs(m.attributes,
+          "macro attributes");
+      if (m.values !== undefined) {
+        const saved = count;
+        const fromValues = normAttrs(m.values,
+          "macro values");
+        if (m.attributes !== undefined) {
+          if (JSON.stringify(
+                fsGitattributesValues(attributes))
+              !== JSON.stringify(
+                fsGitattributesValues(fromValues)))
+            throw bad("macro attributes and values"
+              + " disagree for " + m.name);
+          count = saved;
+        } else attributes = fromValues;
+      }
+      if (!attributes)
+        throw bad("macro attributes required");
+      return { name: m.name, attributes };
+    });
+    const entries = rawEntries.map((x) => {
+      if (typeof x === "string") {
+        const line = x.trim();
+        if (line === "" || line.startsWith("#")
+            || line.startsWith("[attr]"))
+          throw bad("string entry must not be"
+            + " blank, a comment or a macro: " + x);
+        const [rawPattern, tokens] =
+          fsGitattributesSplitLine(bad, line);
+        const p = fsGitattributesPattern(bad,
+          rawPattern);
+        return { ...p,
+          attributes: normAttrs(tokens,
+            "entry attributes") };
+      }
+      if (!x || typeof x !== "object"
+          || Array.isArray(x))
+        throw bad("entry must be a string or"
+          + " {pattern, attributes}");
+      for (const k of Object.keys(x)) {
+        if (!["pattern", "attributes", "values",
+            "dirOnly", "anchored", "line"]
+            .includes(k))
+          throw bad("unknown entry key " + k);
+      }
+      if (typeof x.pattern !== "string")
+        throw bad("entry pattern must be a string");
+      for (const f of ["dirOnly", "anchored"]) {
+        if (x[f] !== undefined
+            && typeof x[f] !== "boolean")
+          throw bad(f + " must be a boolean");
+      }
+      let raw = x.pattern;
+      if (x.anchored && !raw.startsWith("/"))
+        raw = "/" + raw;
+      if (x.dirOnly && !raw.endsWith("/"))
+        raw = raw + "/";
+      const p = fsGitattributesPattern(bad, raw);
+      if (x.anchored === false && p.anchored
+          && !x.pattern.includes("/"))
+        throw bad("pattern is anchored but"
+          + " anchored is false: " + x.pattern);
+      let attributes = x.attributes === undefined
+        ? null : normAttrs(x.attributes,
+          "entry attributes");
+      if (x.values !== undefined) {
+        const saved = count;
+        const fromValues = normAttrs(x.values,
+          "entry values");
+        if (x.attributes !== undefined) {
+          if (JSON.stringify(
+                fsGitattributesValues(attributes))
+              !== JSON.stringify(
+                fsGitattributesValues(fromValues)))
+            throw bad("entry attributes and values"
+              + " disagree for " + p.pattern);
+          count = saved;
+        } else attributes = fromValues;
+      }
+      if (!attributes)
+        throw bad("entry attributes required");
+      return { ...p, attributes };
+    });
+    const renderAttr = (a) =>
+      a.state === "set" ? a.name
+      : a.state === "unset" ? "-" + a.name
+      : a.state === "unspecified" ? "!" + a.name
+      : a.name + "=" + a.value;
+    const renderPattern = (e) => {
+      let s = e.pattern;
+      if (s.startsWith("#") || s.startsWith("!"))
+        s = fsGitattributesBS + s;
+      s = s.split(" ").join(fsGitattributesBS + " ");
+      return (e.anchored && !e.pattern.includes("/")
+          ? "/" : "")
+        + s + (e.dirOnly ? "/" : "");
+    };
+    const out = [];
+    for (const m of macros)
+      out.push("[attr]" + m.name + " "
+        + m.attributes.map(renderAttr).join(" "));
+    for (const e of entries)
+      out.push(renderPattern(e) + " "
+        + e.attributes.map(renderAttr).join(" "));
+    let text = out.join("\n");
+    if (text !== "" && options.newline !== false)
+      text += "\n";
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      entryCount: entries.length,
+      macroCount: macros.length,
+      attributeCount: count };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -29694,6 +30180,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteDockerignore(path, data, options) { if (!ctx.fsWriteDockerignore) throw new Error("sa-wasm: fsWriteDockerignore needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteDockerignore(path, data, options); },
     fsReadEditorconfig(path, options) { if (!ctx.fsReadEditorconfig) throw new Error("sa-wasm: fsReadEditorconfig needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadEditorconfig(path, options); },
     fsWriteEditorconfig(path, data, options) { if (!ctx.fsWriteEditorconfig) throw new Error("sa-wasm: fsWriteEditorconfig needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteEditorconfig(path, data, options); },
+    fsReadGitattributes(path, options) { if (!ctx.fsReadGitattributes) throw new Error("sa-wasm: fsReadGitattributes needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadGitattributes(path, options); },
+    fsWriteGitattributes(path, data, options) { if (!ctx.fsWriteGitattributes) throw new Error("sa-wasm: fsWriteGitattributes needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteGitattributes(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

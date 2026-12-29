@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 530000
+     && String.length e2e_glue < 545000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10229,6 +10229,42 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadEditorconfig('unclosed.txt'))+','+err(()=>api.fsReadEditorconfig('badval.txt'))+','+err(()=>api.fsReadEditorconfig('nosep.txt'))+','+err(()=>api.fsWriteEditorconfig('ok.txt',{root:true,preamble:{root:'false'}}))+','+err(()=>api.fsWriteEditorconfig('ok.txt',[{name:'*',properties:{indent_style:'x'}}]))+','+err(()=>api.fsWriteEditorconfig('ok.txt',[{name:'',properties:{}}]))+','+err(()=>api.fsWriteEditorconfig('ok.txt',[{name:'*',bogus:1}]))+','+err(()=>api.fsWriteEditorconfig('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadEditorconfig('ok.txt',{maxSections:0}))+','+err(()=>api.fsReadEditorconfig('ok.txt',{maxProperties:1}))+','+err(()=>api.fsReadEditorconfig('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadEditorconfig('bin.dat'))+','+api.fsReadEditorconfig('ok.txt').sectionCount+','+err(()=>api.fsReadEditorconfig('nope'))+','+err(()=>api.fsReadEditorconfig('dangle'))+','+err(()=>api.fsReadEditorconfig('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
+  (* Cluster 109: fsReadGitattributes/fsWriteGitattributes face. *)
+  check_glue "gitattributes109 read macros write"
+    lk55_src
+    (shim_js
+     ^ "const GA='# top\\n[attr]mylang diff=python merge=union\\n*.txt text eol=lf\\n*.bin binary\\n*.md text diff -ident !custom\\n/docs/** export-ignore\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ga109a',webFsFiles:{'.gitattributes':GA}});"
+     ^ "const r=api.fsReadGitattributes('.gitattributes');"
+     ^ "const w=api.fsWriteGitattributes('out.txt',r);"
+     ^ "const back=api.fsReadGitattributes('out.txt');"
+     ^ "const w2=api.fsWriteGitattributes('arr.txt',{macros:[{name:'img',attributes:{binary:true}}],entries:[{pattern:'*.jpg',attributes:['img']}]},{lineEnding:'CRLF'});"
+     ^ "console.log([r.entryCount,r.macroCount,r.attributeCount,r.commentCount,r.macros[0].name,r.entries[2].values.ident,r.entries[2].values.custom,r.entries[3].anchored,w.created,back.entries[0].values.eol,JSON.stringify(w2.text)].join('|'))")
+    "4|1|10|1|mylang|false||true|true|lf|\"[attr]img binary\\r\\n*.jpg img\\r\\n\"";
+  check_glue "gitattributes109 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ga109b',webFsFiles:{'s/.gitattributes':'*.txt text\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('.gitattributes','s/link.txt');"
+     ^ "api.fsLink('s/.gitattributes','s/hard.txt');"
+     ^ "api.fsChmod('s/.gitattributes',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteGitattributes('s/link.txt',[{pattern:'*.md',attributes:{text:true}}]);"
+     ^ "const w2=api.fsWriteGitattributes('new/deep/.gitattributes',['*.py text'],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadGitattributes('s/.gitattributes').entries[0].pattern+','+api.fsReadGitattributes('s/hard.txt').entries[0].values.text+','+api.fsStat('s/.gitattributes').mode.toString(8)+','+w2.created+','+api.fsReadGitattributes('new/deep/.gitattributes').entries[0].pattern+','+seen.join('|'))")
+    "false,*.md,true,640,true,*.py,modify:s/.gitattributes|modify:s/hard.txt|create:new|create:new/deep|create:new/deep/.gitattributes";
+  check_glue "gitattributes109 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ga109c',webFsFiles:{'ok.txt':'*.txt text\\n','neg.txt':'!*.txt text\\n','noattr.txt':'*.txt\\n','badeol.txt':'*.txt eol=cr\\n','macrobin.txt':'[attr]binary -text\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadGitattributes('neg.txt'))+','+err(()=>api.fsReadGitattributes('noattr.txt'))+','+err(()=>api.fsReadGitattributes('badeol.txt'))+','+err(()=>api.fsReadGitattributes('macrobin.txt'))+','+err(()=>api.fsWriteGitattributes('ok.txt',[{pattern:'*.txt',attributes:{eol:'cr'}}]))+','+err(()=>api.fsWriteGitattributes('ok.txt',[{pattern:'!*.txt',attributes:['text']}]))+','+err(()=>api.fsWriteGitattributes('ok.txt',[{pattern:'*.txt',bogus:1,attributes:['text']}]))+','+err(()=>api.fsWriteGitattributes('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadGitattributes('ok.txt',{maxEntries:0}))+','+err(()=>api.fsReadGitattributes('ok.txt',{maxAttributes:0}))+','+err(()=>api.fsReadGitattributes('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadGitattributes('bin.dat'))+','+api.fsReadGitattributes('ok.txt').entryCount+','+err(()=>api.fsReadGitattributes('nope'))+','+err(()=>api.fsReadGitattributes('dangle'))+','+err(()=>api.fsReadGitattributes('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10288,7 +10324,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 525000)
+     && String.length g_fs < 540000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
