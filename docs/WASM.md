@@ -1826,7 +1826,7 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   inode、mode/owner 保真、watch。symlink 跟随，
   目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
   ELOOP:40。授权/OPFS 走 overlay。glue 上限
-  e2e<315000（307757）、fs-only<300000。
+  e2e<315000（314076）、fs-only<310000。
 - **JS Cookie 配置面（cluster 90，本地分支待集成）**：
   `api.fsReadCookie(path,{maxBytes?,maxCookies?})`
   回 `{path,size,cookies,values,keys,keyCount,
@@ -1874,7 +1874,44 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   保真、watch。symlink 跟随，目录 EISDIR:6、
   缺失/悬空 ENOENT:3、成环 ELOOP:40。
   授权/OPFS 走 overlay。glue 上限
-  e2e<315000（307757）、fs-only<300000。
+  e2e<315000（314076）、fs-only<310000。
+- **JS HTTP headers 配置面（cluster 91，本地分支待集成）**：
+  `api.fsReadHeaders(path,{maxBytes?,maxHeaders?})`
+  回 `{path,size,headers,values,keys,keyCount,
+  headerCount}`，headers 为 `[{name,value}]` 出现序
+  （name 保原大小写），值恒字符串，keys/values 键
+  小写归一（大小写不敏感，已披露），重复名
+  （任意大小写）成数组。文件形：行以 CRLF/LF/CR
+  分、BOM 剥、空行跳过（无头块终止语义，已披露）。
+  行 `Name: value`：name 须 RFC7230 token，冒号前
+  空白 EINVAL，冒号必需（状态/请求行 EINVAL，
+  已披露），值 OWS trim、内部保留，空值 `""`。
+  obs-fold：SP/HTAB 起行续前一头，单空格拼接
+  （续行 trim），无前置 EINVAL。值字符仅
+  HTAB/SP/VCHAR/obs-text（>=0x80 UTF-8），其余
+  控制字符 EINVAL。坏行 EINVAL:1 带 `e.line`
+  无部分。NUL EINVAL:1。空文件零头。
+  `api.fsWriteHeaders(path,data,{sort?,newline?,
+  lineEnding?,maxBytes?,maxHeaders?,createParents?,
+  mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,keyCount,
+  headerCount,text}`：data 为扁平对象
+  name->scalar/数组（重复名）或
+  `[{name,value}]`；scalar string/有限 number/
+  boolean/null（null 写空）。name 按给写
+  （token 校验），值写前 OWS trim（已披露），
+  CR/LF/控制字符（内部 HTAB 可）EINVAL。
+  行 `Name: value`（空值 `Name:`），lineEnding
+  缺省 CRLF 或 LF（其余 EINVAL），末行行尾除非
+  `newline:false`。sort 按 name 大小写不敏感。
+  先完整序列化后写、目标不变。maxBytes 缺省
+  1048576、maxHeaders 10000，超限 EINVAL:1
+  无部分。写走 fsWriteCommon：createParents、
+  symlink 写穿透、硬链接共享 inode、mode/owner
+  保真、watch。symlink 跟随，目录 EISDIR:6、
+  缺失/悬空 ENOENT:3、成环 ELOOP:40。
+  授权/OPFS 走 overlay。glue 上限
+  e2e<315000（314076）、fs-only<310000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

@@ -9414,6 +9414,44 @@ L_ENTRY:
      ^ "const errS=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.segment}};"
      ^ "console.log(errS(()=>api.fsReadCookie('s/attrfirst.cookie'))+','+err(()=>api.fsReadCookie('s/badname.cookie'))+','+err(()=>api.fsReadCookie('s/unterm.cookie'))+','+err(()=>api.fsReadCookie('s/badage.cookie'))+','+err(()=>api.fsReadCookie('s/badss.cookie'))+','+err(()=>api.fsReadCookie('s/flagval.cookie'))+','+err(()=>api.fsReadCookie('s/dupattr.cookie'))+','+err(()=>api.fsReadCookie('s/badexp.cookie'))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{Path:'/x'}))+','+err(()=>api.fsWriteCookie('s/ok.cookie',[{name:'a',value:'1',attributes:{bogus:1}}]))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{a:1n}))+','+err(()=>api.fsWriteCookie('s/ok.cookie',{a:undefined}))+','+api.fsWriteCookie('s/hdr.cookie',{a:'1'},{header:'cookie'}).text.trim()+','+err(()=>api.fsReadCookie('s/ok.cookie',{maxCookies:0}))+','+err(()=>api.fsReadCookie('s/ok.cookie',{maxBytes:2}))+','+err(()=>api.fsReadCookie('s/bin.dat'))+','+api.fsReadCookie('s/ok.cookie').values.a+','+err(()=>api.fsReadCookie('s'))+','+err(()=>api.fsReadCookie('nope'))+','+err(()=>api.fsReadCookie('dangle'))+','+err(()=>api.fsReadCookie('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,Cookie: a=1,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 91: fsReadHeaders/fsWriteHeaders
+     HTTP headers config face. *)
+  check_glue "headers91 read fold dup case write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'headers91a',webFsFiles:{'s/app.headers':'X-Host: h/1\\r\\nContent-Type: text/plain;\\r\\n\\tcharset=utf-8\\r\\nX-Tag: one\\nx-tag: two words\\nEmpty:\\nUni: é\\n'}});"
+     ^ "const r=api.fsReadHeaders('s/app.headers');const v=r.values;"
+     ^ "const w=api.fsWriteHeaders('s/out.headers',[{name:'X-Host',value:'h2'},{name:'X-Note',value:'a: b'}],{sort:true});"
+     ^ "const back=api.fsReadHeaders('s/out.headers');"
+     ^ "console.log(v['x-host']+','+v['content-type']+','+v['x-tag'].join('/')+','+JSON.stringify(v.empty)+','+v.uni+','+r.headers[0].name+'/'+r.headers[3].name+','+r.keyCount+'/'+r.headerCount+','+w.created+'/'+w.keyCount+'/'+w.headerCount+','+JSON.stringify(w.text)+','+back.values['x-host']+'/'+back.values['x-note'])")
+    "h/1,text/plain; charset=utf-8,one/two words,\"\",é,X-Host/x-tag,5/6,true/2/2,\"X-Host: h2\\r\\nX-Note: a: b\\r\\n\",h2/a: b";
+  check_glue "headers91 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'headers91b',webFsFiles:{'s/app.headers':'A: 1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.headers','s/link.headers');"
+     ^ "api.fsLink('s/app.headers','s/hard.headers');"
+     ^ "api.fsChmod('s/app.headers',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteHeaders('s/link.headers',{B:'y'});"
+     ^ "const w2=api.fsWriteHeaders('new/deep/cfg.headers',{K:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadHeaders('s/app.headers').values.b+','+api.fsReadHeaders('s/hard.headers').values.b+','+api.fsStat('s/app.headers').mode.toString(8)+','+w2.created+','+api.fsReadHeaders('new/deep/cfg.headers').values.k+','+seen.join('|'))")
+    "false,y,y,640,true,v,modify:s/app.headers|modify:s/hard.headers|create:new|create:new/deep|create:new/deep/cfg.headers";
+  check_glue "headers91 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'headers91c',webFsFiles:{'s/ok.headers':'A: 1\\n','s/foldfirst.headers':' cont\\nA: 1\\n','s/nocolon.headers':'HTTP/1.1 200 OK\\n','s/badname.headers':'A B: 1\\n','s/spacecolon.headers':'A : 1\\n','s/emptyname.headers':': 1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsWriteFile('s/ctrl.headers','A: x\\x01y\\n');"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadHeaders('s/foldfirst.headers'))+','+err(()=>api.fsReadHeaders('s/nocolon.headers'))+','+err(()=>api.fsReadHeaders('s/badname.headers'))+','+err(()=>api.fsReadHeaders('s/spacecolon.headers'))+','+err(()=>api.fsReadHeaders('s/emptyname.headers'))+','+err(()=>api.fsReadHeaders('s/ctrl.headers'))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{'A B':'1'}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:'x\\ny'}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:1n}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:undefined}))+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:{}}))+','+JSON.stringify(api.fsWriteHeaders('s/lf.headers',{A:'1'},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteHeaders('s/ok.headers',{A:'1'},{lineEnding:'x'}))+','+err(()=>api.fsReadHeaders('s/ok.headers',{maxHeaders:0}))+','+err(()=>api.fsReadHeaders('s/ok.headers',{maxBytes:2}))+','+err(()=>api.fsReadHeaders('s/bin.dat'))+','+api.fsReadHeaders('s/ok.headers').values.a+','+err(()=>api.fsReadHeaders('s'))+','+err(()=>api.fsReadHeaders('nope'))+','+err(()=>api.fsReadHeaders('dangle'))+','+err(()=>api.fsReadHeaders('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"A: 1\\n\",EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9473,7 +9511,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 300000)
+     && String.length g_fs < 310000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

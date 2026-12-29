@@ -6726,6 +6726,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadProperties"; "fsWriteProperties";
         "fsReadQuery"; "fsWriteQuery";
         "fsReadCookie"; "fsWriteCookie";
+        "fsReadHeaders"; "fsWriteHeaders";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6851,6 +6852,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteQuery" line
                 || starts "    fsReadCookie" line
                 || starts "    fsWriteCookie" line
+                || starts "    fsReadHeaders" line
+                || starts "    fsWriteHeaders" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -15676,6 +15679,175 @@ function saDefaultHost(ctx) {
     return { ...r, keyCount: seen.size,
       cookieCount: parts.length, text };
   };
+  // fsReadHeaders/fsWriteHeaders (cluster 91): HTTP
+  // headers config face pairing fsReadCookie.
+  // Serialize fully before any write.
+  const fsHeadersCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxHeaders", 10000)];
+  };
+  const fsHeadersToken =
+    /^[!#$\x25&'*+\-.^_`|~0-9A-Za-z]+$/;
+  const fsHeadersBadValue = (v) =>
+    /[\x00-\x08\x0a-\x1f\x7f]/.test(v);
+  ctx.fsReadHeaders = (path, options = {}) => {
+    const face = "fsReadHeaders";
+    const [maxBytes, maxHeaders] =
+      fsHeadersCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    const headers = [], values = Object.create(null);
+    const keys = [];
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line === "") continue;
+      if (line[0] === " " || line[0] === "\t") {
+        const last = headers[headers.length - 1];
+        if (!last)
+          throw bad(i + 1,
+            "obs-fold continuation before any header");
+        const cont = line.replace(/^[ \t]+|[ \t]+$/g, "");
+        if (fsHeadersBadValue(cont))
+          throw bad(i + 1, "control character");
+        last.value = last.value === "" ? cont
+          : cont === "" ? last.value
+          : last.value + " " + cont;
+        continue;
+      }
+      const colon = line.indexOf(":");
+      if (colon < 0)
+        throw bad(i + 1, "no colon in header line");
+      const name = line.slice(0, colon);
+      if (!fsHeadersToken.test(name))
+        throw bad(i + 1, "bad header name " + name);
+      const value = line.slice(colon + 1)
+        .replace(/^[ \t]+|[ \t]+$/g, "");
+      if (fsHeadersBadValue(value))
+        throw bad(i + 1, "control character in value");
+      if (headers.length >= maxHeaders)
+        throw bad(i + 1, "over maxHeaders "
+          + maxHeaders + "; raise the cap");
+      headers.push({ name, value });
+    }
+    for (const h of headers) {
+      const k = h.name.toLowerCase();
+      if (!(k in values)) {
+        keys.push(k);
+        values[k] = h.value;
+      } else if (Array.isArray(values[k]))
+        values[k].push(h.value);
+      else values[k] = [values[k], h.value];
+    }
+    return { path: norm, size: got.bytes.length,
+      headers, values, keys, keyCount: keys.length,
+      headerCount: headers.length };
+  };
+  ctx.fsWriteHeaders = (path, data, options = {}) => {
+    const face = "fsWriteHeaders";
+    const [maxBytes, maxHeaders] =
+      fsHeadersCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\r\n";
+    if (eol !== "\r\n" && eol !== "\n")
+      throw bad("lineEnding must be CRLF or LF");
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    let list;
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object") {
+      let entries = Object.entries(data);
+      if (options.sort)
+        entries = entries.slice().sort((a, b) => {
+          const x = a[0].toLowerCase();
+          const y = b[0].toLowerCase();
+          return x < y ? -1 : x > y ? 1 : 0;
+        });
+      list = [];
+      for (const [name, v] of entries)
+        for (const item of (Array.isArray(v)
+            ? v : [v]))
+          list.push({ name, value: item });
+    } else throw bad("data must be an object or"
+      + " array of {name,value}");
+    if (list.length > maxHeaders)
+      throw bad(list.length + " headers over"
+        + " maxHeaders " + maxHeaders
+        + "; raise the cap");
+    const parts = [], seen = new Set();
+    for (const item of list) {
+      if (!item || typeof item !== "object"
+          || Array.isArray(item))
+        throw bad("header entries must be objects");
+      const { name, value } = item;
+      if (typeof name !== "string"
+          || !fsHeadersToken.test(name))
+        throw bad("bad header name " + name);
+      const v = scalar(value)
+        .replace(/^[ \t]+|[ \t]+$/g, "");
+      if (fsHeadersBadValue(v))
+        throw bad("value contains control character");
+      seen.add(name.toLowerCase());
+      parts.push(v === "" ? name + ":"
+        : name + ": " + v);
+    }
+    let text = parts.join(eol);
+    if (text && options.newline !== false)
+      text += eol;
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: seen.size,
+      headerCount: parts.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -21434,6 +21606,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteQuery(path, values, options) { if (!ctx.fsWriteQuery) throw new Error("sa-wasm: fsWriteQuery needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteQuery(path, values, options); },
     fsReadCookie(path, options) { if (!ctx.fsReadCookie) throw new Error("sa-wasm: fsReadCookie needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadCookie(path, options); },
     fsWriteCookie(path, data, options) { if (!ctx.fsWriteCookie) throw new Error("sa-wasm: fsWriteCookie needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteCookie(path, data, options); },
+    fsReadHeaders(path, options) { if (!ctx.fsReadHeaders) throw new Error("sa-wasm: fsReadHeaders needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadHeaders(path, options); },
+    fsWriteHeaders(path, data, options) { if (!ctx.fsWriteHeaders) throw new Error("sa-wasm: fsWriteHeaders needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteHeaders(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
