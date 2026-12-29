@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 295000
+     && String.length e2e_glue < 300000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9339,6 +9339,44 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadProperties('s/dup.properties'))+','+api.fsReadProperties('s/dup.properties',{duplicate:'last'}).values.a+','+err(()=>api.fsReadProperties('s/baduni.properties'))+','+err(()=>api.fsReadProperties('s/shortuni.properties'))+','+err(()=>api.fsReadProperties('s/ctrl.properties'))+','+err(()=>api.fsReadProperties('s/ok.properties',{duplicate:'x'}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:{}}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:[1]}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:1n}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:undefined}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:new Date(0)}))+','+err(()=>api.fsWriteProperties('s/ok.properties',[1]))+','+api.fsWriteProperties('s/uni.properties',{a:'é'},{ascii:false}).text.trim()+','+err(()=>api.fsReadProperties('s/ok.properties',{maxKeys:0}))+','+err(()=>api.fsReadProperties('s/ok.properties',{maxBytes:2}))+','+err(()=>api.fsReadProperties('s/bin.dat'))+','+api.fsReadProperties('s/ok.properties').values.a+','+err(()=>api.fsReadProperties('s'))+','+err(()=>api.fsReadProperties('nope'))+','+err(()=>api.fsReadProperties('dangle'))+','+err(()=>api.fsReadProperties('loop')))")
     "EINVAL:2,2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,a=é,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 89: fsReadQuery/fsWriteQuery
+     URL query string config face. *)
+  check_glue "query89 read decode dup bare write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'query89a',webFsFiles:{'s/app.query':'?host=example.test&port=8080&tag=a&tag=b+c&bare&empty=&eq=a%3Db%26c&uni=%C3%A9&plus=%2B&semi=a;b&hash=a%23b&hash2=a#b&&=emptykey&\\n'}});"
+     ^ "const r=api.fsReadQuery('s/app.query');const v=r.values;"
+     ^ "const w=api.fsWriteQuery('s/out.query',{host:'h','a b':'x=y&z',uni:'é',n:42,ok:true,empty:'',nothing:null,tag:['one','two words'],sym:\"!'()*\"});"
+     ^ "const back=api.fsReadQuery('s/out.query').values;"
+     ^ "console.log(v.host+','+v.port+','+v.tag.join('/')+','+JSON.stringify(v.bare)+','+JSON.stringify(v.empty)+','+v.eq+','+v.uni+','+v.plus+','+v.semi+','+v.hash+','+v.hash2+','+v['']+','+r.keyCount+'/'+r.pairCount+','+w.created+'/'+w.keyCount+'/'+w.pairCount+','+JSON.stringify(w.text)+','+back.host+'/'+back['a b']+'/'+back.uni+'/'+back.tag.join('/')+'/'+back.sym+'/'+JSON.stringify(back.nothing))")
+    "example.test,8080,a/b c,\"\",\"\",a=b&c,é,+,a;b,a#b,a#b,emptykey,12/13,true/9/10,\"host=h&a+b=x%3Dy%26z&uni=%C3%A9&n=42&ok=true&empty=&nothing=&tag=one&tag=two+words&sym=%21%27%28%29%2A\\n\",h/x=y&z/é/one/two words/!'()*/\"\"";
+  check_glue "query89 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'query89b',webFsFiles:{'s/app.query':'a=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.query','s/link.query');"
+     ^ "api.fsLink('s/app.query','s/hard.query');"
+     ^ "api.fsChmod('s/app.query',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteQuery('s/link.query',{b:'y'});"
+     ^ "const w2=api.fsWriteQuery('new/deep/cfg.query',{k:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadQuery('s/app.query').values.b+','+api.fsReadQuery('s/hard.query').values.b+','+api.fsStat('s/app.query').mode.toString(8)+','+w2.created+','+api.fsReadQuery('new/deep/cfg.query').values.k+','+seen.join('|'))")
+    "false,y,y,640,true,v,modify:s/app.query|modify:s/hard.query|create:new|create:new/deep|create:new/deep/cfg.query";
+  check_glue "query89 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'query89c',webFsFiles:{'s/ok.query':'a=1\\n','s/badpct.query':'a=%zz\\n','s/shortpct.query':'a=%2\\n','s/badutf.query':'a=%ff\\n','s/interior.query':'a=1 b=2\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsWriteFile('s/ctrl.query','a=x\\x01y\\n');"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errS=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.segment}};"
+     ^ "console.log(errS(()=>api.fsReadQuery('s/badpct.query'))+','+err(()=>api.fsReadQuery('s/shortpct.query'))+','+err(()=>api.fsReadQuery('s/badutf.query'))+','+err(()=>api.fsReadQuery('s/interior.query'))+','+err(()=>api.fsReadQuery('s/ctrl.query'))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:{}}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:[{}]}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:1n}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:undefined}))+','+err(()=>api.fsWriteQuery('s/ok.query',{a:new Date(0)}))+','+err(()=>api.fsWriteQuery('s/ok.query',[1]))+','+api.fsWriteQuery('s/prefix.query',{a:'1'},{prefix:true}).text.trim()+','+err(()=>api.fsReadQuery('s/ok.query',{maxPairs:0}))+','+err(()=>api.fsReadQuery('s/ok.query',{maxBytes:2}))+','+err(()=>api.fsReadQuery('s/bin.dat'))+','+api.fsReadQuery('s/ok.query').values.a+','+err(()=>api.fsReadQuery('s'))+','+err(()=>api.fsReadQuery('nope'))+','+err(()=>api.fsReadQuery('dangle'))+','+err(()=>api.fsReadQuery('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,?a=1,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9398,7 +9436,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 285000)
+     && String.length g_fs < 290000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

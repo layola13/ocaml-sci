@@ -1795,6 +1795,38 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走
   overlay。glue 上限 e2e<295000（290817）、
   fs-only<285000。
+- **JS URL query 配置面（cluster 89，本地分支待集成）**：
+  `api.fsReadQuery(path,{maxBytes?,maxPairs?})`
+  回 `{path,size,values,keys,keyCount,pairCount}`，
+  值恒字符串，重复键成数组（出现序）。
+  form-urlencoded 语义：段以 `&` 分、空段跳过；
+  段 `key[=value]`，裸键回 `""`，空键容许
+  （`=value`）；首个 `=` 分键值、其后 `=` 为值
+  数据；`;`/`#` 为数据非分隔/片段。`+` 解空格，
+  `%XX` 解字节，键值须合法 UTF-8。单前导 `?`
+  剥、首尾空白/换行 trim、BOM 剥。坏 `%` 转义、
+  非法 UTF-8、裸控制字符、段内空白/换行皆
+  EINVAL:1 带 `e.segment` 无部分。NUL 二进制
+  EINVAL:1。空文件零对。
+  `api.fsWriteQuery(path,values,{sort?,prefix?,
+  newline?,maxBytes?,maxPairs?,createParents?,
+  mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,keyCount,
+  pairCount,text}`：扁平对象，值 string/有限
+  number/boolean/null（null 写空）或其数组
+  （重复键，空数组不写）；编码 unreserved
+  `A-Za-z0-9-._~` 直写、空格 `+`、其余字节
+  `%XX` 大写 UTF-8（严格，含 `!'()*`）。
+  `{prefix:true}` 写前导 `?`。嵌套对象/bigint/
+  Date/undefined/function/symbol、键值含 NUL 皆
+  EINVAL:1，先完整序列化后写、目标不变。
+  maxBytes 缺省 1048576、maxPairs 10000，超限
+  EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink 跟随，
+  目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。glue 上限
+  e2e<300000（296799）、fs-only<290000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

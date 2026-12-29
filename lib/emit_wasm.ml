@@ -6724,6 +6724,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadYaml"; "fsWriteYaml";
         "fsReadXml"; "fsWriteXml";
         "fsReadProperties"; "fsWriteProperties";
+        "fsReadQuery"; "fsWriteQuery";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6845,6 +6846,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteXml" line
                 || starts "    fsReadProperties" line
                 || starts "    fsWriteProperties" line
+                || starts "    fsReadQuery" line
+                || starts "    fsWriteQuery" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -15202,6 +15205,180 @@ function saDefaultHost(ctx) {
     return { ...r, keyCount: entries.length,
       text };
   };
+  // fsReadQuery/fsWriteQuery (cluster 89): URL query
+  // string config face pairing fsReadEnv/
+  // fsReadProperties. form-urlencoded semantics;
+  // serialize fully before any write.
+  const fsQueryCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxPairs", 10000)];
+  };
+  ctx.fsReadQuery = (path, options = {}) => {
+    const face = "fsReadQuery";
+    const [maxBytes, maxPairs] =
+      fsQueryCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    text = text.trim();
+    if (text[0] === "?") text = text.slice(1);
+    const bad = (seg, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " segment " + seg + ": " + msg
+        + " at " + norm);
+      err.segment = seg;
+      return err;
+    };
+    const decode = (s, seg) => {
+      const bytes = [];
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === "+") bytes.push(0x20);
+        else if (c === "%%") {
+          const hex = s.slice(i + 1, i + 3);
+          if (!/^[0-9a-fA-F]{2}$/.test(hex))
+            throw bad(seg,
+              "bad percent escape %%" + hex);
+          bytes.push(parseInt(hex, 16));
+          i += 2;
+        } else {
+          const cp = s.codePointAt(i);
+          if (cp < 0x21 || cp === 0x7f)
+            throw bad(seg,
+              "raw whitespace/control character");
+          for (const b of new TextEncoder()
+              .encode(String.fromCodePoint(cp)))
+            bytes.push(b);
+          if (cp > 0xffff) i++;
+        }
+      }
+      try {
+        return new TextDecoder("utf-8",
+          { fatal: true }).decode(
+            new Uint8Array(bytes));
+      } catch {
+        throw bad(seg, "invalid UTF-8");
+      }
+    };
+    const values = Object.create(null), keys = [];
+    let pairCount = 0;
+    const segs = text === "" ? [] : text.split("&");
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (seg === "") continue;
+      if (pairCount >= maxPairs)
+        throw bad(i + 1, "over maxPairs " + maxPairs
+          + "; raise the cap");
+      const eq = seg.indexOf("=");
+      const key = decode(eq < 0 ? seg
+        : seg.slice(0, eq), i + 1);
+      const value = decode(eq < 0 ? ""
+        : seg.slice(eq + 1), i + 1);
+      pairCount++;
+      if (!(key in values)) {
+        keys.push(key);
+        values[key] = value;
+      } else if (Array.isArray(values[key]))
+        values[key].push(value);
+      else values[key] = [values[key], value];
+    }
+    return { path: norm, size: got.bytes.length,
+      values, keys, keyCount: keys.length,
+      pairCount };
+  };
+  ctx.fsWriteQuery = (path, data,
+      options = {}) => {
+    const face = "fsWriteQuery";
+    const [maxBytes, maxPairs] =
+      fsQueryCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("values must be an object");
+    let entries = Object.entries(data);
+    if (options.sort)
+      entries = entries.slice()
+        .sort((a, b) => a[0] < b[0] ? -1
+          : a[0] > b[0] ? 1 : 0);
+    const enc = (s) => {
+      let out = "";
+      for (const b of new TextEncoder().encode(s)) {
+        const c = String.fromCharCode(b);
+        if (/[A-Za-z0-9\-._~]/.test(c)) out += c;
+        else if (b === 0x20) out += "+";
+        else out += "%%"
+          + b.toString(16).toUpperCase()
+            .padStart(2, "0");
+      }
+      return out;
+    };
+    const scalar = (v) => {
+      if (v === null) return "";
+      if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        return String(v);
+      if (typeof v === "string") return v;
+      throw bad("values must be string, finite"
+        + " number, boolean, null or array of those");
+    };
+    const out = [];
+    for (const [k, v] of entries) {
+      if (k.includes("\0"))
+        throw bad("key contains NUL");
+      const list = Array.isArray(v) ? v : [v];
+      for (const item of list) {
+        const s = scalar(item);
+        if (s.includes("\0"))
+          throw bad("value contains NUL");
+        out.push(enc(k) + "=" + enc(s));
+      }
+    }
+    if (out.length > maxPairs)
+      throw bad(out.length + " pairs over maxPairs "
+        + maxPairs + "; raise the cap");
+    let text = (options.prefix ? "?" : "")
+      + out.join("&");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: entries.length,
+      pairCount: out.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -20956,6 +21133,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteXml(path, value, options) { if (!ctx.fsWriteXml) throw new Error("sa-wasm: fsWriteXml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteXml(path, value, options); },
     fsReadProperties(path, options) { if (!ctx.fsReadProperties) throw new Error("sa-wasm: fsReadProperties needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadProperties(path, options); },
     fsWriteProperties(path, values, options) { if (!ctx.fsWriteProperties) throw new Error("sa-wasm: fsWriteProperties needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteProperties(path, values, options); },
+    fsReadQuery(path, options) { if (!ctx.fsReadQuery) throw new Error("sa-wasm: fsReadQuery needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadQuery(path, options); },
+    fsWriteQuery(path, values, options) { if (!ctx.fsWriteQuery) throw new Error("sa-wasm: fsWriteQuery needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteQuery(path, values, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
