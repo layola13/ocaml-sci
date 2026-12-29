@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 240000
+     && String.length e2e_glue < 250000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9182,6 +9182,48 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadToml('s/dup.toml'))+','+err(()=>api.fsReadToml('s/duptab.toml'))+','+err(()=>api.fsReadToml('s/conf.toml'))+','+err(()=>api.fsReadToml('s/bad.toml'))+','+err(()=>api.fsReadToml('s/unterm.toml'))+','+err(()=>api.fsWriteToml('s/ok.toml',{a:null}))+','+err(()=>api.fsWriteToml('s/ok.toml',{a:1n}))+','+err(()=>api.fsWriteToml('s/ok.toml',circ))+','+err(()=>api.fsWriteToml('s/ok.toml',[1]))+','+err(()=>api.fsReadToml('s/ok.toml',{maxKeys:0}))+','+err(()=>api.fsReadToml('s/ok.toml',{maxBytes:2}))+','+err(()=>api.fsReadToml('s/bin.dat'))+','+api.fsReadToml('s/ok.toml').value.a+','+err(()=>api.fsReadToml('s'))+','+err(()=>api.fsReadToml('nope'))+','+err(()=>api.fsReadToml('dangle'))+','+err(()=>api.fsReadToml('loop')))")
     "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 85: fsReadBase64/fsWriteBase64 +
+     fsReadHex/fsWriteHex binary encoding face. *)
+  check_glue "enc85 binary roundtrip wrap urlsafe hex"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'en85a',webFsFiles:{'s/empty.bin':''}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/a.bin',new Uint8Array([0,1,2,253,254,255,104,105]));"
+     ^ "const b=api.fsReadBase64('s/a.bin');"
+     ^ "const bw=api.fsReadBase64('s/a.bin',{wrap:8});"
+     ^ "const h=api.fsReadHex('s/a.bin',{uppercase:true,wrap:4});"
+     ^ "const w1=api.fsWriteBase64('s/b.bin',' AAEC\\n/f7/ aGk= ');"
+     ^ "const w2=api.fsWriteBase64('s/c.bin','AAEC_f7_aGk',{urlSafe:true});"
+     ^ "const w3=api.fsWriteHex('s/d.bin','0X000102FdFeFf6869');"
+     ^ "const join=(p)=>[...api.fsReadFile(p).bytes].join('-');"
+     ^ "console.log(b.text+','+JSON.stringify(bw.text)+','+JSON.stringify(h.text)+','+w1.created+'/'+w1.text+','+join('s/b.bin')+','+join('s/c.bin')+','+w3.text+'/'+join('s/d.bin')+','+JSON.stringify(api.fsReadBase64('s/empty.bin').text)+','+api.fsWriteHex('s/e.bin',' 0x ').size+','+api.fsReadHex('s/a.bin').text)")
+    "AAEC/f7/aGk=,\"AAEC/f7/\\naGk=\\n\",\"0001\\n02FD\\nFEFF\\n6869\\n\",true/AAEC/f7/aGk=,0-1-2-253-254-255-104-105,0-1-2-253-254-255-104-105,000102fdfeff6869/0-1-2-253-254-255-104-105,\"\",0,000102fdfeff6869";
+  check_glue "enc85 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'en85b',webFsFiles:{'s/a.bin':'hi'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('a.bin','s/link.bin');"
+     ^ "api.fsLink('s/a.bin','s/hard.bin');"
+     ^ "api.fsChmod('s/a.bin',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteBase64('s/link.bin','AAEC');"
+     ^ "const w2=api.fsWriteHex('new/deep/x.bin','ff00',{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadHex('s/a.bin').text+','+api.fsReadBase64('s/hard.bin').text+','+api.fsStat('s/a.bin').mode.toString(8)+','+w2.created+','+api.fsReadHex('new/deep/x.bin').text+','+seen.join('|'))")
+    "false,000102,AAEC,640,true,ff00,modify:s/a.bin|modify:s/hard.bin|create:new|create:new/deep|create:new/deep/x.bin";
+  check_glue "enc85 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'en85c',webFsFiles:{'s/ok.bin':'hi'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errP=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.position}};"
+     ^ "console.log(errP(()=>api.fsWriteBase64('s/ok.bin','AA*C'))+','+err(()=>api.fsWriteBase64('s/ok.bin','AAEC/f7/aGk'))+','+err(()=>api.fsWriteBase64('s/ok.bin','AB=='))+','+errP(()=>api.fsWriteBase64('s/ok.bin','AAEC_f7='))+','+err(()=>api.fsWriteBase64('s/ok.bin','AB+-',{urlSafe:true}))+','+err(()=>api.fsWriteBase64('s/ok.bin','A==='))+','+err(()=>api.fsWriteBase64('s/ok.bin',42))+','+err(()=>api.fsWriteHex('s/ok.bin','abc'))+','+errP(()=>api.fsWriteHex('s/ok.bin','0g'))+','+err(()=>api.fsReadBase64('s/ok.bin',{maxBytes:1}))+','+err(()=>api.fsWriteHex('s/ok.bin','aabbcc',{maxBytes:2}))+','+err(()=>api.fsReadBase64('s/ok.bin',{wrap:6}))+','+err(()=>api.fsReadHex('s/ok.bin',{wrap:3}))+','+api.fsReadFile('s/ok.bin',{encoding:'utf8'}).text+','+err(()=>api.fsReadHex('s'))+','+err(()=>api.fsReadBase64('nope'))+','+err(()=>api.fsReadHex('dangle'))+','+err(()=>api.fsReadBase64('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL:4,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,hi,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9241,7 +9283,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 230000)
+     && String.length g_fs < 240000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

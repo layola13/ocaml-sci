@@ -1653,6 +1653,37 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   成环 ELOOP:40。授权/OPFS 走 overlay。glue
   上限 e2e<240000（235917）、fs-only<230000
   （225740）。）
+- **JS 二进制编码面（cluster 85，本地分支待集成）**：
+  `api.fsReadBase64(path,{maxBytes?,wrap?})` 回
+  `{path,size,text}`：标准字母表带 `=` padding；
+  `wrap>0` 须为 4 的倍数，按 wrap 字符折行、
+  尾随换行，wrap=0 单行无尾随换行；空文件
+  text=""。`api.fsWriteBase64(path,text,{urlSafe?,
+  maxBytes?,createParents?,mode?,uid?,gid?,
+  lastModified?})` 回 `{path,size,written,created,
+  text}`（text 为规范标准编码）：空白任意位置
+  忽略；严格校验——标准字母表、长度 %4==0、
+  padding 仅在末尾至多 2 个、尾随位规范
+  （重编码须一致），坏字符 EINVAL:1 带
+  `e.position`；`urlSafe:true` 接受 `-_` 字母表
+  且 padding 可省，仍须规范，`+/` 与 `-_` 混用
+  EINVAL:1。`api.fsReadHex(path,{maxBytes?,
+  uppercase?,wrap?})` 回 `{path,size,text}`：缺省
+  小写，wrap>0 须为偶数（每行字符数）折行尾随
+  换行。`api.fsWriteHex(path,text,{...})`：空白
+  忽略，可选单个 `0x`/`0X` 前缀，大小写混排
+  可；奇数位或坏字符 EINVAL:1（坏字符带
+  `e.position`）；空/纯空白/`0x` 写空文件，text
+  为规范小写 hex。二进制安全（NUL 与 0..255
+  往返）。解码先完整校验后写，坏输入目标不变；
+  maxBytes 缺省 1048576（读限文件大小、写限
+  解码后大小），超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限 e2e<250000（243014）、
+  fs-only<240000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

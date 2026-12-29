@@ -6719,6 +6719,8 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadNdjson"; "fsWriteNdjson";
         "fsAppendNdjson";
         "fsReadToml"; "fsWriteToml";
+        "fsReadBase64"; "fsWriteBase64";
+        "fsReadHex"; "fsWriteHex";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6830,6 +6832,10 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsAppendNdjson" line
                 || starts "    fsReadToml" line
                 || starts "    fsWriteToml" line
+                || starts "    fsReadBase64" line
+                || starts "    fsWriteBase64" line
+                || starts "    fsReadHex" line
+                || starts "    fsWriteHex" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -13586,6 +13592,197 @@ function saDefaultHost(ctx) {
       options, false);
     return { ...r, keyCount, text };
   };
+  // fsReadBase64/fsWriteBase64/fsReadHex/fsWriteHex
+  // (cluster 85): binary text-encoding face pairing
+  // fsSnapshot/fsHash. Canonical encode; strict decode
+  // fully validated before any write, so bad input
+  // never clobbers the target.
+  const fsEncCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("wrap", 0)];
+  };
+  const fsEncRead = (face, path, maxBytes) => {
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    return [norm, got.bytes.slice()];
+  };
+  const fsEncWrap = (text, wrap) => {
+    if (!wrap || !text) return text;
+    const lines = [];
+    for (let i = 0; i < text.length; i += wrap)
+      lines.push(text.slice(i, i + wrap));
+    return lines.join("\n") + "\n";
+  };
+  const fsEncBad = (face, msg, position) => {
+    const e = fsDirErr("EINVAL", 1, face + " " + msg);
+    if (position !== undefined) e.position = position;
+    return e;
+  };
+  ctx.fsReadBase64 = (path, options = {}) => {
+    const face = "fsReadBase64";
+    const [maxBytes, wrap] = fsEncCap(face, options);
+    if (wrap %% 4 !== 0)
+      throw fsEncBad(face,
+        "wrap must be a multiple of 4, got " + wrap);
+    const [norm, bytes] =
+      fsEncRead(face, path, maxBytes);
+    return { path: norm, size: bytes.length,
+      text: fsEncWrap(b64enc(bytes), wrap) };
+  };
+  ctx.fsWriteBase64 = (path, text, options = {}) => {
+    const face = "fsWriteBase64";
+    const [maxBytes] = fsEncCap(face, options);
+    if (typeof text !== "string")
+      throw fsEncBad(face, "text must be a string");
+    const urlSafe = options.urlSafe === true;
+    const chars = [];
+    let hasStd = false;
+    let hasUrl = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === " " || c === "\t" || c === "\n"
+          || c === "\r") continue;
+      if (c === "+" || c === "/") hasStd = true;
+      if (c === "-" || c === "_") {
+        hasUrl = true;
+        if (!urlSafe)
+          throw fsEncBad(face,
+            "url-safe character " + c
+            + " needs {urlSafe:true}", i);
+      }
+      chars.push([c, i]);
+    }
+    if (hasStd && hasUrl)
+      throw fsEncBad(face,
+        "mixed standard and url-safe alphabets");
+    let pad = 0;
+    while (pad < chars.length
+        && chars[chars.length - 1 - pad][0] === "=")
+      pad++;
+    if (pad > 2)
+      throw fsEncBad(face, "too much = padding",
+        chars[chars.length - pad][1]);
+    const core = chars.slice(0, chars.length - pad);
+    const alpha =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      + "abcdefghijklmnopqrstuvwxyz0123456789+/";
+    let std = "";
+    for (const [c, i] of core) {
+      const m = c === "-" ? "+"
+        : c === "_" ? "/" : c;
+      if (!alpha.includes(m))
+        throw fsEncBad(face,
+          "invalid base64 character "
+          + JSON.stringify(c), i);
+      std += m;
+    }
+    if (!urlSafe && chars.length %% 4 !== 0)
+      throw fsEncBad(face,
+        "length must be a multiple of 4 with "
+        + "= padding (or pass {urlSafe:true})");
+    if (urlSafe && pad && chars.length %% 4 !== 0)
+      throw fsEncBad(face,
+        "padded length must be a multiple of 4");
+    if (std.length %% 4 === 1)
+      throw fsEncBad(face,
+        "impossible base64 length " + std.length);
+    const canonPad = (4 - std.length %% 4) %% 4;
+    if (pad && pad !== canonPad)
+      throw fsEncBad(face,
+        "padding does not match data length");
+    const canon = std + "=".repeat(canonPad);
+    const bytes = canon ? b64dec(canon)
+      : new Uint8Array(0);
+    if (b64enc(bytes) !== canon)
+      throw fsEncBad(face,
+        "non-canonical trailing bits");
+    if (bytes.length > maxBytes)
+      throw fsEncBad(face, bytes.length
+        + " decoded bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, bytes,
+      options, false);
+    return { ...r, text: canon };
+  };
+  ctx.fsReadHex = (path, options = {}) => {
+    const face = "fsReadHex";
+    const [maxBytes, wrap] = fsEncCap(face, options);
+    if (wrap %% 2 !== 0)
+      throw fsEncBad(face,
+        "wrap must be even, got " + wrap);
+    const [norm, bytes] =
+      fsEncRead(face, path, maxBytes);
+    let text = "";
+    for (const b of bytes)
+      text += b.toString(16).padStart(2, "0");
+    if (options.uppercase === true)
+      text = text.toUpperCase();
+    return { path: norm, size: bytes.length,
+      text: fsEncWrap(text, wrap) };
+  };
+  ctx.fsWriteHex = (path, text, options = {}) => {
+    const face = "fsWriteHex";
+    const [maxBytes] = fsEncCap(face, options);
+    if (typeof text !== "string")
+      throw fsEncBad(face, "text must be a string");
+    const chars = [];
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === " " || c === "\t" || c === "\n"
+          || c === "\r") continue;
+      chars.push([c, i]);
+    }
+    if (chars.length >= 2 && chars[0][0] === "0"
+        && (chars[1][0] === "x"
+          || chars[1][0] === "X"))
+      chars.splice(0, 2);
+    if (chars.length %% 2 !== 0)
+      throw fsEncBad(face,
+        "odd number of hex digits " + chars.length);
+    const bytes = new Uint8Array(chars.length / 2);
+    let canon = "";
+    for (let i = 0; i < chars.length; i += 2) {
+      const pair = chars[i][0] + chars[i + 1][0];
+      if (!/^[0-9a-fA-F]{2}$/.test(pair)) {
+        const badAt = /[0-9a-fA-F]/.test(chars[i][0])
+          ? chars[i + 1] : chars[i];
+        throw fsEncBad(face,
+          "invalid hex character "
+          + JSON.stringify(badAt[0]), badAt[1]);
+      }
+      bytes[i / 2] = parseInt(pair, 16);
+      canon += pair.toLowerCase();
+    }
+    if (bytes.length > maxBytes)
+      throw fsEncBad(face, bytes.length
+        + " decoded bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, bytes,
+      options, false);
+    return { ...r, text: canon };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -19330,6 +19527,10 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsAppendNdjson(path, records, options) { if (!ctx.fsAppendNdjson) throw new Error("sa-wasm: fsAppendNdjson needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsAppendNdjson(path, records, options); },
     fsReadToml(path, options) { if (!ctx.fsReadToml) throw new Error("sa-wasm: fsReadToml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadToml(path, options); },
     fsWriteToml(path, value, options) { if (!ctx.fsWriteToml) throw new Error("sa-wasm: fsWriteToml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteToml(path, value, options); },
+    fsReadBase64(path, options) { if (!ctx.fsReadBase64) throw new Error("sa-wasm: fsReadBase64 needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadBase64(path, options); },
+    fsWriteBase64(path, text, options) { if (!ctx.fsWriteBase64) throw new Error("sa-wasm: fsWriteBase64 needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteBase64(path, text, options); },
+    fsReadHex(path, options) { if (!ctx.fsReadHex) throw new Error("sa-wasm: fsReadHex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadHex(path, options); },
+    fsWriteHex(path, text, options) { if (!ctx.fsWriteHex) throw new Error("sa-wasm: fsWriteHex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteHex(path, text, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
