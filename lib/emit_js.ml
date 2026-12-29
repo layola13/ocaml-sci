@@ -60019,6 +60019,328 @@ let thunk_pdrop_body orig =
     end
   end
 
+
+(* Vtable load helper (js139 audit, opt-in checkpoint;
+   SA_JS_VTLOAD=1 enables): assembled-output pass after
+   thunk_pdrop.  Sites [ae(_V[N])] (1,525 on connect),
+   where [ae] is exactly [function ae(a){let b;return
+   $9(a)}] and [_V] is the packed vtable array, become
+   [rho(N)] with one inserted helper
+   [const rho=n=>$9(_V[n]);] right after the [ae]
+   definition, saving 4 bytes per site.  Text sim on
+   the js138 connect measures raw -6,078 / gzip9
+   -1,268 / brotli11 -71 (helper name rho chosen from
+   free single Greek letters by measured brotli).
+   Semantics: the helper body evaluates [_V[n]] then
+   [$9] exactly as the original site evaluated [_V[N]]
+   then [ae] then [$9]; [N] is a numeric literal, so
+   no evaluation order or throw point changes, and
+   both forms read the current [_V] / [$9] bindings
+   at call time.  [ae] itself is untouched (it is
+   also a dispatch-table value and is called with
+   other arguments).  TDZ: [rho] is a top-level
+   [const] initialized at the [ae] definition point;
+   every rewritten site is required to sit at brace
+   depth >= 1 (inside a function body on connect:
+   depths 3-4), and no user function is called during
+   module top-level execution before that point
+   (packed/repeat/text const initializers do not call
+   user functions; exports/main run after the tail),
+   the same argument the vtable tail already relies
+   on.  Guards: dynamic surface ([eval(],
+   [new Function], [globalThis[]) abort, template
+   literal abort, strings/comments/regex literals
+   masked verbatim before scanning, [rho] byte
+   sequence absent from the whole output, [ae]
+   definition exact and unique at brace depth 0,
+   [let _V=$V(] unique, no [let]/[const]/[var]/
+   [catch] binding or arrow parameter named [ae] or
+   [_V], no assignment to [ae], at least 30 sites.
+   Please BEAR review the TDZ argument. *)
+let vtload =
+  match Sys.getenv_opt "SA_JS_VTLOAD" with
+  | Some "1" -> true
+  | _ -> false
+
+let vtload_body orig =
+  if not vtload then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    let count_occ str sub =
+      let ls = String.length sub in
+      let cnt = ref 0 in
+      let i = ref 0 in
+      while !i + ls <= String.length str do
+        if starts_with_at str !i sub then begin
+          incr cnt;
+          i := !i + ls
+        end
+        else incr i
+      done;
+      !cnt
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis["
+      || contains s "\xcf\x81"
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let ae_def = "function ae(a){let b;return $9(a)}" in
+        let bad =
+          [ "(ae)=>"; "(ae,"; ",ae)=>"; "let ae";
+            "const ae"; "var ae"; "catch(ae"; "catch (ae";
+            "(_V)=>"; "(_V,"; ",_V)=>"; "const _V";
+            "var _V"; "catch(_V"; "catch (_V" ]
+        in
+        if
+          count_occ m ae_def <> 1
+          || count_occ m "function ae" <> 1
+          || count_occ m "let _V=$V(" <> 1
+          || count_occ m "let _V" <> 1
+          || List.exists (contains m) bad
+        then orig
+        else begin
+          (* Brace depth at every position (masked text). *)
+          let depth_at = Array.make (n + 1) 0 in
+          let d = ref 0 in
+          for k = 0 to n - 1 do
+            depth_at.(k) <- !d;
+            (match m.[k] with
+             | '{' -> incr d
+             | '}' -> decr d
+             | _ -> ())
+          done;
+          depth_at.(n) <- !d;
+          let def_pos =
+            let p = ref 0 in
+            while
+              !p + String.length ae_def <= n
+              && not (starts_with_at m !p ae_def)
+            do
+              incr p
+            done;
+            !p
+          in
+          if depth_at.(def_pos) <> 0 then orig
+          else begin
+            (* No assignment to [ae] anywhere. *)
+            let assign_bad = ref false in
+            let j = ref 0 in
+            while !j + 2 <= n do
+              if
+                starts_with_at m !j "ae"
+                && (!j = 0
+                    || (not (is_ident m.[!j - 1])
+                        && m.[!j - 1] <> '.'))
+                && (!j + 2 >= n
+                    || not (is_ident m.[!j + 2]))
+                && !j + 2 < n && m.[!j + 2] = '='
+                && not (starts_with_at m (!j + 2) "==")
+                && not (starts_with_at m (!j + 2) "=>")
+              then assign_bad := true;
+              incr j
+            done;
+            if !assign_bad then orig
+            else begin
+              let prefix = "ae(_V[" in
+              let lp = String.length prefix in
+              let sites = ref [] in
+              let j = ref 0 in
+              while !j + lp <= n do
+                if
+                  starts_with_at m !j prefix
+                  && (!j = 0
+                      || (not (is_ident m.[!j - 1])
+                          && m.[!j - 1] <> '.'))
+                then begin
+                  let p = ref (!j + lp) in
+                  while !p < n && is_digit m.[!p] do
+                    incr p
+                  done;
+                  if
+                    !p > !j + lp && !p + 1 < n
+                    && m.[!p] = ']' && m.[!p + 1] = ')'
+                    && depth_at.(!j) >= 1
+                  then begin
+                    sites :=
+                      (!j, String.sub m (!j + lp)
+                         (!p - !j - lp))
+                      :: !sites;
+                    j := !p + 2
+                  end
+                  else incr j
+                end
+                else incr j
+              done;
+              let sites = List.rev !sites in
+              if List.length sites < 30 then orig
+              else begin
+                let insert_at =
+                  def_pos + String.length ae_def
+                in
+                let out = Buffer.create n in
+                let last = ref 0 in
+                let inserted = ref false in
+                let emit_upto pos =
+                  if
+                    (not !inserted) && insert_at <= pos
+                  then begin
+                    Buffer.add_substring out s !last
+                      (insert_at - !last);
+                    Buffer.add_string out
+                      "const \xcf\x81=n=>$9(_V[n]);";
+                    last := insert_at;
+                    inserted := true
+                  end;
+                  Buffer.add_substring out s !last
+                    (pos - !last);
+                  last := pos
+                in
+                List.iter
+                  (fun (pos, num) ->
+                    emit_upto pos;
+                    Buffer.add_string out
+                      ("\xcf\x81(" ^ num ^ ")");
+                    last :=
+                      pos + lp + String.length num + 2)
+                  sites;
+                emit_upto n;
+                Buffer.contents out
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
 let emit_js ?(test_mode = false) m ~format =
   let ctx =
     {
@@ -60413,7 +60735,7 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  thunk_pdrop_body (tailmerge_body
+  vtload_body (thunk_pdrop_body (tailmerge_body
     (fixedgen_body
     (asm_compact_body
     (semi_brace3_body
@@ -60424,4 +60746,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body)))))
+    ^ join_body body))))))
