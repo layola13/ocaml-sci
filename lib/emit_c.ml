@@ -9144,6 +9144,15 @@ let emit_c_full_blocks_pieces (m : module_)
      earlier batch flags so the segment116-129
      batches stay cut during shadow *)
   let extern_core_ssh_cut = true in
+  (* segment147 (105658): extern core-link eleventh
+     batch (sa_std_tls_server arms, the largest
+     remaining uncovered family: 23 entries/3
+     cases/17 names of the 78) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-146 batches stay
+     cut during shadow *)
+  let extern_core_tls_server_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13319,7 +13328,14 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      9), all single-helper value, no prelude,
      no status arm, no conditional name; the
      largest uncovered family of the 218
-     (140 entries/16 cases).
+     (140 entries/16 cases).  segment147
+     (105658): eleventh batch -- the
+     sa_std_tls_server corpus group (17: probe
+     status/buffer pair, oc1 supported, od1 ctx
+     ten, oe1 read/write/close), all
+     single-helper value, no prelude, no status
+     arm; the largest remaining uncovered family
+     of the 78 (23 entries/3 cases).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14138,6 +14154,45 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
       | "sa_std_ssh_server_session_close" when n >= 1 ->
           Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      (* segment147 (105658): sa_std_tls_server
+         corpus group, all single-helper value,
+         no prelude, no status arm (probe
+         status/buffer pair, oc1 supported, od1
+         ctx ten, oe1 read/write/close) *)
+      | "sa_std_tls_server_status_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_supported" when n >= 1 ->
+          Some ([ "sa_cx_oc1_supported" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_create" when n >= 5 ->
+          Some ([ "sa_cx_od1_create_files" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_create_memory" when n >= 5 ->
+          Some ([ "sa_cx_od1_create_memory" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_free" when n >= 1 ->
+          Some ([ "sa_cx_od1_ctx_free" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_require_client_cert" when n >= 3 ->
+          Some ([ "sa_cx_od1_require" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_set_alpn" when n >= 3 ->
+          Some ([ "sa_cx_od1_set_alpn" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_set_version_bounds" when n >= 3 ->
+          Some ([ "sa_cx_od1_version_bounds" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_accept" when n >= 3 ->
+          Some ([ "sa_cx_od1_accept" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_negotiated_json" when n >= 2 ->
+          Some ([ "sa_cx_od1_session_json" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_peer_cert_chain_json" when n >= 2 ->
+          Some ([ "sa_cx_od1_session_json" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_session_verify_result" when n >= 2 ->
+          Some ([ "sa_cx_od1_verify" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_read" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_write" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_close" when n >= 1 ->
+          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_server_cut)
       | _ -> None
     in
     match arm with
