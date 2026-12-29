@@ -64216,9 +64216,9 @@ let deadassign_body orig =
     end
   end
 
-(* Const-assign inline (js151 audit, opt-in
-   checkpoint; SA_JS_CONSTINLINE=1 enables,
-   default off): assembled-output pass,
+(* Const-assign inline (js151 audit, default
+   on; SA_JS_CONSTINLINE=0 disables,
+   restoring the js150 default verbatim): assembled-output pass,
    outermost (after deadassign).  For every
    [{let <names>; ...}] body, a let-bound local
    occurring exactly twice in the rest of the
@@ -64259,8 +64259,8 @@ let deadassign_body orig =
    argument. *)
 let constinline =
   match Sys.getenv_opt "SA_JS_CONSTINLINE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let constinline_body orig =
   if not constinline then orig
