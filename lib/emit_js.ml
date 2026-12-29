@@ -58870,6 +58870,420 @@ let asm_compact_body orig =
     end
   end
 
+(* Fixed-offset helper generation (js136 audit,
+   opt-in checkpoint SA_JS_FIXEDGEN=1, default
+   off): the runtime emits one function
+   declaration per fixed offset,
+   [function $L10(_e){return
+   __.getBigInt64(($B(_e)?$N(_e):_e)+64,!0)}] and
+   [function $S10(_e,v){__.setBigInt64(
+   ($B(_e)?$N(_e):_e)+64,$I(v),!0)}] (124 load +
+   126 store definitions on connect).  This
+   assembled-output pass deletes those exact
+   definitions and inserts, at the first
+   definition site,
+   [let[$L5,...]=[16,...].map(o=>_e=>
+   __.getBigInt64(($B(_e)?$N(_e):_e)+o,!0));
+   let[$S0,...]=[0,...].map(o=>(_e,v)=>
+   __.setBigInt64(($B(_e)?$N(_e):_e)+o,$I(v),!0));]
+   Text sim on the js135 connect: raw -14,494 /
+   gzip9 -861 / brotli11 -280 three-negative
+   (the generic-helper form [o=>_e=>$L(_e,o)]
+   measures -14,560/-870/-416 but adds a call
+   layer to a hot helper, so the direct closure
+   form is taken).  Semantics: each generated
+   arrow captures its own offset [o] from the
+   [map] callback parameter, so the body is the
+   definition body with the literal offset
+   replaced by the equal captured value ([+0]
+   for the zero-offset form, where the original
+   omits the addition; the normalized pointer
+   is a number, so [+0] is exact).  Arity is
+   preserved (load 1, store 2); the helpers are
+   only plain-called, never [new]-called and
+   have no [.prototype]/[.name] read (guarded
+   below), so the arrow form is unobservable
+   apart from [.name] being [""] under array
+   destructuring instead of the helper name.
+   Guards: exact definition shape at a statement
+   boundary (a same-shape function expression
+   aborts), distinct names, at least 30
+   definitions, raw-profit gate computed from
+   the actual texts, no reference to a collected
+   name before the first definition site (the
+   [let] destructuring therefore precedes every
+   textual reference; closures defined earlier
+   but called after module init observe the
+   initialized bindings, and a top-level call
+   before the insertion site would need a
+   textual reference there), no assignment /
+   compound assignment / [++] / [--] /
+   redeclaration / [new] / property-position /
+   [.prototype] / [.name] reference to a
+   collected name, strings/comments/regex
+   literals verbatim, template literal and
+   dynamic surface ([eval(], [new Function],
+   [globalThis[]]) abort.  Param shadowing of a
+   [$L<digits>] / [$S<digits>] name is not
+   scanned: generated params are letters / µk /
+   A0-form and the [$] names are the helper
+   namespace (same disclosure as js133).
+   Please BEAR review the TDZ / [.name]
+   argument. *)
+let fixedgen =
+  match Sys.getenv_opt "SA_JS_FIXEDGEN" with
+  | Some "1" -> true
+  | _ -> false
+
+let fixedgen_body orig =
+  if not fixedgen then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let contains sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= n
+        && ((String.sub s i ls = sub) || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains "eval(" || contains "new Function"
+      || contains "globalThis["
+    then orig
+    else begin
+      let starts_with_at pos sub =
+        let ls = String.length sub in
+        pos + ls <= n && String.sub s pos ls = sub
+      in
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      (* Parse an exact fixed-offset definition at
+         [pos] (the [function] keyword).  Returns
+         [(end_pos, name, offset, is_load)]. *)
+      let parse_def pos =
+        let kind =
+          if starts_with_at pos "function $L" then Some true
+          else if starts_with_at pos "function $S" then
+            Some false
+          else None
+        in
+        match kind with
+        | None -> None
+        | Some is_load ->
+            let name_start = pos + 9 in
+            let j = ref (pos + 11) in
+            while !j < n && is_digit s.[!j] do incr j done;
+            if !j = pos + 11 then None
+            else begin
+              let name =
+                String.sub s name_start (!j - name_start)
+              in
+              let mid =
+                if is_load then
+                  "(_e){return __.getBigInt64("
+                else "(_e,v){__.setBigInt64("
+              in
+              if not (starts_with_at !j mid) then None
+              else begin
+                let k = ref (!j + String.length mid) in
+                let tail =
+                  if is_load then ",!0)}" else ",$I(v),!0)}"
+                in
+                if
+                  starts_with_at !k "($B(_e)?$N(_e):_e)+"
+                then begin
+                  k := !k + String.length "($B(_e)?$N(_e):_e)+";
+                  let dstart = !k in
+                  while !k < n && is_digit s.[!k] do
+                    incr k
+                  done;
+                  if
+                    !k = dstart || !k - dstart > 9
+                    || not (starts_with_at !k tail)
+                  then None
+                  else
+                    Some
+                      ( !k + String.length tail,
+                        name,
+                        int_of_string
+                          (String.sub s dstart
+                             (!k - dstart)),
+                        is_load )
+                end
+                else if
+                  starts_with_at !k "$B(_e)?$N(_e):_e"
+                  && starts_with_at
+                       (!k + String.length "$B(_e)?$N(_e):_e")
+                       tail
+                then
+                  Some
+                    ( !k + String.length "$B(_e)?$N(_e):_e"
+                      + String.length tail,
+                      name, 0, is_load )
+                else None
+              end
+            end
+      in
+      let abort = ref false in
+      let defs = ref [] in
+      (* [(name, pos, prev_word, prev_sig)] for every
+         [$L<digits>] / [$S<digits>] token. *)
+      let refs = ref [] in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          let word = String.sub s start (!i - start) in
+          if word = "function" then begin
+            match parse_def start with
+            | Some (end_pos, name, offset, is_load) ->
+                if
+                  not
+                    (List.mem !prev_sig
+                       [ ';'; '}'; '{'; '\000' ])
+                then abort := true
+                else begin
+                  defs :=
+                    (start, end_pos, name, offset, is_load)
+                    :: !defs;
+                  i := end_pos;
+                  prev_sig := '}';
+                  prev_word := ""
+                end
+            | None ->
+                prev_word := word;
+                prev_sig := s.[!i - 1]
+          end
+          else begin
+            let lw = String.length word in
+            if
+              lw >= 3 && word.[0] = '$'
+              && (word.[1] = 'L' || word.[1] = 'S')
+              && begin
+                   let rec all_digits k =
+                     k >= lw
+                     || (is_digit word.[k]
+                         && all_digits (k + 1))
+                   in
+                   all_digits 2
+                 end
+            then
+              refs :=
+                (word, start, !i, !prev_word, !prev_sig)
+                :: !refs;
+            prev_word := word;
+            prev_sig := s.[!i - 1]
+          end
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let defs = List.rev !defs in
+        let names =
+          List.map (fun (_, _, name, _, _) -> name) defs
+        in
+        let distinct =
+          let rec go seen = function
+            | [] -> true
+            | x :: rest ->
+                not (List.mem x seen) && go (x :: seen) rest
+          in
+          go [] names
+        in
+        if List.length defs < 30 || not distinct then orig
+        else begin
+          let first_start =
+            match defs with
+            | (start, _, _, _, _) :: _ -> start
+            | [] -> n
+          in
+          let bad_ref (name, pos, tok_end, pword, psig) =
+            if not (List.mem name names) then false
+            else if pos < first_start then true
+            else if
+              List.mem pword
+                [ "new"; "let"; "const"; "var"; "function";
+                  "class" ]
+            then true
+            else if psig = '.' then true
+            else begin
+              let j = ref tok_end in
+              while
+                !j < n
+                && (s.[!j] = ' ' || s.[!j] = '\n'
+                    || s.[!j] = '\t')
+              do
+                incr j
+              done;
+              if !j >= n then false
+              else
+                let c1 = s.[!j] in
+                let c2 = if !j + 1 < n then s.[!j + 1] else '\000' in
+                (c1 = '=' && c2 <> '=' && c2 <> '>')
+                || (List.mem c1 [ '+'; '-'; '*'; '/'; '%' ]
+                    && c2 = '=')
+                || (c1 = '+' && c2 = '+')
+                || (c1 = '-' && c2 = '-')
+                || (c1 = '.' && starts_with_at !j ".prototype"
+                    && (!j + 10 >= n
+                        || not (is_ident s.[!j + 10])))
+                || (c1 = '.' && starts_with_at !j ".name"
+                    && (!j + 5 >= n
+                        || not (is_ident s.[!j + 5])))
+            end
+          in
+          if List.exists bad_ref !refs then orig
+          else begin
+            let loads =
+              List.filter
+                (fun (_, _, _, _, is_load) -> is_load)
+                defs
+            in
+            let stores =
+              List.filter
+                (fun (_, _, _, _, is_load) -> not is_load)
+                defs
+            in
+            let gen items is_load =
+              match items with
+              | [] -> ""
+              | _ ->
+                  "let["
+                  ^ String.concat ","
+                      (List.map
+                         (fun (_, _, name, _, _) -> name)
+                         items)
+                  ^ "]=["
+                  ^ String.concat ","
+                      (List.map
+                         (fun (_, _, _, offset, _) ->
+                           string_of_int offset)
+                         items)
+                  ^ "].map("
+                  ^ (if is_load then
+                       "o=>_e=>__.getBigInt64(($B(_e)?$N(_e):_e)+o,!0)"
+                     else
+                       "o=>(_e,v)=>__.setBigInt64(($B(_e)?$N(_e):_e)+o,$I(v),!0)")
+                  ^ ");"
+            in
+            let generated = gen loads true ^ gen stores false in
+            let def_bytes =
+              List.fold_left
+                (fun acc (start, end_pos, _, _, _) ->
+                  acc + (end_pos - start))
+                0 defs
+            in
+            if def_bytes <= String.length generated then orig
+            else begin
+              let out = Buffer.create n in
+              let last = ref 0 in
+              let inserted = ref false in
+              List.iter
+                (fun (start, end_pos, _, _, _) ->
+                  Buffer.add_substring out s !last
+                    (start - !last);
+                  if not !inserted then begin
+                    Buffer.add_string out generated;
+                    inserted := true
+                  end;
+                  last := end_pos)
+                defs;
+              Buffer.add_substring out s !last (n - !last);
+              Buffer.contents out
+            end
+          end
+        end
+      end
+    end
+  end
+
 let emit_js ?(test_mode = false) m ~format =
   let ctx =
     {
@@ -59264,7 +59678,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  asm_compact_body
+  fixedgen_body
+    (asm_compact_body
     (semi_brace3_body
     ("// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
      \"use strict\";\n"
@@ -59273,4 +59688,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))
+    ^ join_body body)))
