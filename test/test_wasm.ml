@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 155000
+     && String.length e2e_glue < 160000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8161,6 +8161,86 @@ L_ENTRY:
      ^ "+','+err(()=>api.fsMirror(5,'d')))")
     ("EINVAL,EINVAL,xyz,EINVAL,EINVAL,ENOTDIR,ENOTDIR,"
      ^ "ENOENT,ENOENT,ELOOP,EINVAL,EINVAL");
+  (* Cluster 74: fsManifest/fsVerifyManifest. *)
+  check_glue "man74 basic digest verify drift"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'man74a',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/sub/f.txt':'q',"
+     ^ "'t/a.txt':'abc','t/sub/f.txt':'q'}});"
+     ^ "api.fsMkdir('s');api.fsMkdir('t');"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "api.fsSymlink('a.txt','t/link');"
+     ^ "const m=api.fsManifest('s');"
+     ^ "const m2=api.fsManifest('t');"
+     ^ "const kinds=m.entries.map(e=>e.path+':'+e.kind)"
+     ^ ".join('|');"
+     ^ "const ok=api.fsVerifyManifest('s',m);"
+     ^ "api.fsWriteFile('s/a.txt','abd');"
+     ^ "api.fsWriteFile('s/new.txt','n');"
+     ^ "api.fsRemove('s/sub/f.txt');"
+     ^ "const v=api.fsVerifyManifest('s',m);"
+     ^ "console.log(kinds+';'+m.files+','+m.dirs+','"
+     ^ "+m.symlinks+','+m.totalBytes+','"
+     ^ "+(m.digest===m2.digest)+','+ok.ok+';'"
+     ^ "+v.ok+','+v.missing.join('|')+','"
+     ^ "+v.extra.join('|')+','"
+     ^ "+v.changed.map(c=>c.path+':'+c.reason)"
+     ^ ".join('|'))")
+    (".:dir|a.txt:file|link:symlink|sub:dir|"
+     ^ "sub/f.txt:file;2,2,1,4,true,true;"
+     ^ "false,sub|sub/f.txt,new.txt,a.txt:content");
+  check_glue "man74 metadata json symlink implicit"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'man74b',"
+     ^ "webFsFiles:{'s/deep/f.txt':'xy'}});"
+     ^ "const m=api.fsManifest('s');"
+     ^ "const deep=m.entries.find(e=>e.path==='deep');"
+     ^ "api.fsChmod('s/deep/f.txt',0o600);"
+     ^ "const v=api.fsVerifyManifest('s',"
+     ^ "JSON.stringify(m));"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('deep/f.txt','s/ln');"
+     ^ "const m2=api.fsManifest('s');"
+     ^ "const ln=m2.entries.find(e=>e.path==='ln');"
+     ^ "console.log(deep.kind+','+deep.mode+','"
+     ^ "+v.ok+','+v.changed.map(c=>c.path+':'"
+     ^ "+c.reason).join('|')+','+ln.kind+','"
+     ^ "+ln.target+','+(m.digest!==m2.digest))")
+    "dir,null,false,deep/f.txt:metadata,symlink,deep/f.txt,true";
+  check_glue "man74 caps errors malformed"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'man74c',"
+     ^ "webFsFiles:{'s/a.txt':'abc'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "const m=api.fsManifest('s');"
+     ^ "console.log(err(()=>api.fsManifest('s',"
+     ^ "{maxEntries:1}))+','"
+     ^ "+err(()=>api.fsManifest('s',"
+     ^ "{maxFileBytes:2}))+','"
+     ^ "+err(()=>api.fsManifest('s/a.txt'))+','"
+     ^ "+err(()=>api.fsManifest('nope'))+','"
+     ^ "+err(()=>api.fsManifest('dangle'))+','"
+     ^ "+err(()=>api.fsManifest('loop'))+','"
+     ^ "+err(()=>api.fsManifest(5))+','"
+     ^ "+err(()=>api.fsVerifyManifest('s','{bad'))+','"
+     ^ "+err(()=>api.fsVerifyManifest('s',{}))+','"
+     ^ "+err(()=>api.fsVerifyManifest('s',"
+     ^ "{entries:[{path:'../x',kind:'file',"
+     ^ "digest:'00'}]}))+','"
+     ^ "+err(()=>api.fsVerifyManifest('s',"
+     ^ "{entries:[{path:'a.txt',kind:'file'}]}))+','"
+     ^ "+api.fsVerifyManifest('s',m).ok)")
+    ("EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,"
+     ^ "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,true");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8220,7 +8300,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 145000)
+     && String.length g_fs < 150000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

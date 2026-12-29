@@ -1294,6 +1294,29 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   缺失/悬空 ENOENT:3、成环 ELOOP:40，显式
   symlink 根跟随。glue 上限 e2e<155000、
   fs-only<145000。
+- **JS 完整性清单面（cluster 74，本地分支待集成）**：
+  `api.fsManifest(path?,{maxEntries?,maxFileBytes?})`
+  + `api.fsVerifyManifest(path,manifest,{...})`
+  （配 fsHash/fsCompare/fsMirror：快照一棵树的
+  digest 清单，日后不留第二棵树即可验漂移。
+  entries 相对路径排序、根为 `.`，文件带
+  size+sha256 digest、symlink 带 target、目录含
+  隐式目录，各带 mode/mtime/uid/gid；回
+  `{root,algorithm,entries,files,dirs,symlinks,
+  totalBytes,digest}`，digest 为规范条目行
+  sha256（不含 root 名与易变的 mtime，同树异根
+  digest 相等；verify 仍把 mtime 漂移报
+  metadata）。verify 收 fsManifest 回值或其
+  JSON 串，回 `{ok,root,digest,expectedDigest,
+  missing,extra,changed:[{path,reason:
+  kind|content|target|metadata}]}`；清单畸形
+  （坏 JSON、无 entries、重复/逃逸路径、未知
+  kind、文件无 digest）EINVAL:1。maxEntries
+  缺省 10000（含根）、maxFileBytes 缺省
+  16MiB/文件，超限响亮拒无部分。显式 symlink
+  根跟随，文件 ENOTDIR:6、缺失/悬空 ENOENT:3、
+  成环 ELOOP:40。只读，授权/OPFS 走 overlay。
+  glue 上限 e2e<160000（159397）、fs-only<150000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

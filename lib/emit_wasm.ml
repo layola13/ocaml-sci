@@ -6708,7 +6708,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
         "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree"; "fsCompare";
-        "fsMirror";
+        "fsMirror"; "fsManifest"; "fsVerifyManifest";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6798,6 +6798,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsTree" line
                 || starts "    fsCompare" line
                 || starts "    fsMirror" line
+                || starts "    fsManifest" line
+                || starts "    fsVerifyManifest" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -11230,6 +11232,173 @@ function saDefaultHost(ctx) {
       throw e;
     }
     return plan;
+  };
+  // fsManifest(path, {maxEntries, maxFileBytes}) /
+  // fsVerifyManifest(path, manifest, {...}):
+  // integrity manifest face (cluster 74), pairs
+  // fsHash/fsCompare/fsMirror.  Entries are sorted
+  // relative paths (root "."), files carry sha256
+  // digest, symlinks their target, dirs (incl.
+  // implicit) metadata.  Manifest digest is sha256
+  // of canonical entry lines (mtime excluded as
+  // volatile; verify still reports mtime drift as
+  // metadata).  Read-only.
+  ctx.fsManifest = (path = "", options = {}) => {
+    const merr = (msg) => fsDirErr("EINVAL", 1,
+      "fsManifest " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw merr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 16777216);
+    if (typeof path !== "string")
+      throw merr("path must be a string, got "
+        + typeof path);
+    let norm = fsNormArg("fsManifest", path, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsManifest symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsManifest no such path: " + norm);
+      if (!r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsManifest not a directory: " + norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsManifest not a directory: " + norm);
+    const all = ctx.fsReaddir(norm,
+      { recursive: true, maxEntries: Infinity });
+    if (all.length + 1 > maxEntries)
+      throw merr((all.length + 1)
+        + " entries over maxEntries " + maxEntries
+        + "; raise the cap or narrow the path");
+    const hex = (bytes) => [...saSha256(bytes)]
+      .map((b) => b.toString(16)
+        .padStart(2, "0")).join("");
+    const meta = (e) => ({
+      mode: e ? (e.mode ?? null) : null,
+      mtime: e ? (e.lastModified ?? null) : null,
+      uid: e ? (e.uid ?? null) : null,
+      gid: e ? (e.gid ?? null) : null });
+    const entries = [{ path: ".", kind: "dir",
+      ...meta(raw && raw.dir ? raw : null) }];
+    let files = 0, dirs = 1, symlinks = 0,
+      totalBytes = 0;
+    for (const e of all) {
+      const rel = norm
+        ? e.path.slice(norm.length + 1) : e.path;
+      if (e.symlink) {
+        symlinks++;
+        entries.push({ path: rel,
+          kind: "symlink", target: e.target ?? null,
+          ...meta(e) });
+      } else if (e.dir) {
+        dirs++;
+        entries.push({ path: rel, kind: "dir",
+          ...meta(e) });
+      } else {
+        const got = vfsGetRaw(e.path);
+        const bytes = got ? got.bytes
+          : new Uint8Array(0);
+        if (bytes.length > maxFileBytes)
+          throw merr(e.path + " is " + bytes.length
+            + " bytes over maxFileBytes "
+            + maxFileBytes);
+        files++; totalBytes += bytes.length;
+        entries.push({ path: rel, kind: "file",
+          size: bytes.length, digest: hex(bytes),
+          ...meta(e) });
+      }
+    }
+    entries.sort((a, b) => a.path < b.path ? -1
+      : a.path > b.path ? 1 : 0);
+    const canon = entries.map((e) =>
+      JSON.stringify([e.path, e.kind,
+        e.size ?? null, e.digest ?? null,
+        e.target ?? null, e.mode, e.uid, e.gid]))
+      .join("\n");
+    return { root: norm, algorithm: "sha256",
+      entries, files, dirs, symlinks, totalBytes,
+      digest: hex(new TextEncoder()
+        .encode(canon)) };
+  };
+  ctx.fsVerifyManifest = (path, manifest,
+      options = {}) => {
+    const verr = (msg) => fsDirErr("EINVAL", 1,
+      "fsVerifyManifest " + msg);
+    let man = manifest;
+    if (typeof man === "string") {
+      try { man = JSON.parse(man); }
+      catch (e) {
+        throw verr("manifest is not valid JSON");
+      }
+    }
+    if (!man || typeof man !== "object"
+        || !Array.isArray(man.entries))
+      throw verr("manifest must be a fsManifest "
+        + "result or its JSON string");
+    const want = new Map();
+    for (const e of man.entries) {
+      if (!e || typeof e.path !== "string"
+          || !e.path || e.path.startsWith("/")
+          || e.path.split("/").includes("..")
+          || !["file", "dir", "symlink"]
+            .includes(e.kind)
+          || (e.kind === "file"
+            && typeof e.digest !== "string"))
+        throw verr("malformed manifest entry: "
+          + JSON.stringify(e));
+      if (want.has(e.path))
+        throw verr("duplicate manifest path: "
+          + e.path);
+      want.set(e.path, e);
+    }
+    const cur = ctx.fsManifest(path, options);
+    const have = new Map(cur.entries
+      .map((e) => [e.path, e]));
+    const missing = [], extra = [], changed = [];
+    const rels = [...new Set(
+      [...want.keys(), ...have.keys()])].sort();
+    for (const rel of rels) {
+      const a = want.get(rel), b = have.get(rel);
+      if (!b) { missing.push(rel); continue; }
+      if (!a) { extra.push(rel); continue; }
+      let reason = null;
+      if (a.kind !== b.kind) reason = "kind";
+      else if (a.kind === "file"
+          && (a.size !== b.size
+            || a.digest !== b.digest))
+        reason = "content";
+      else if (a.kind === "symlink"
+          && (a.target ?? null) !== b.target)
+        reason = "target";
+      else if ((a.mode ?? null) !== b.mode
+          || (a.mtime ?? null) !== b.mtime
+          || (a.uid ?? null) !== b.uid
+          || (a.gid ?? null) !== b.gid)
+        reason = "metadata";
+      if (reason) changed.push({ path: rel,
+        reason });
+    }
+    return { ok: !missing.length && !extra.length
+        && !changed.length,
+      root: cur.root, digest: cur.digest,
+      expectedDigest: man.digest ?? null,
+      missing, extra, changed };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -16953,6 +17122,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsTree(path, options) { if (!ctx.fsTree) throw new Error("sa-wasm: fsTree needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTree(path, options); },
     fsCompare(left, right, options) { if (!ctx.fsCompare) throw new Error("sa-wasm: fsCompare needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsCompare(left, right, options); },
     fsMirror(src, dst, options) { if (!ctx.fsMirror) throw new Error("sa-wasm: fsMirror needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsMirror(src, dst, options); },
+    fsManifest(path, options) { if (!ctx.fsManifest) throw new Error("sa-wasm: fsManifest needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsManifest(path, options); },
+    fsVerifyManifest(path, manifest, options) { if (!ctx.fsVerifyManifest) throw new Error("sa-wasm: fsVerifyManifest needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsVerifyManifest(path, manifest, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
