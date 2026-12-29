@@ -6613,7 +6613,7 @@ let glue_filter_default_host (extern_names : string list)
                 || has "sa_http_client_websocket_connect"
                 || has "sa_http_client_websocket_connect_v2" in
   let need_server = has_prefix "sa_http_server" in
-  let need_sha = has "hash_digest" in
+  let need_sha = has "hash_digest" || need_auth in
   (* cluster 31: preamble segment reachability *)
   let ident_char c =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -6707,7 +6707,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadFile"; "fsWriteFile"; "fsAppendFile";
         "fsTruncate"; "fsExists"; "fsAccess"; "fsUtimes";
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
-        "fsReplace";
+        "fsReplace"; "fsHash";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6792,6 +6792,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsDiff" line
                 || starts "    fsPatch" line
                 || starts "    fsReplace" line
+                || starts "    fsHash" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -10623,6 +10624,139 @@ function saDefaultHost(ctx) {
           o.text = p.text;
         return o;
       }) };
+  };
+  // fsHash(target, {algorithm, encoding,
+  // followSymlinks, maxFiles, maxFileBytes}):
+  // SHA-256 integrity face (cluster 69), reusing
+  // the pure-JS saSha256.  Target is a path (file
+  // -> single digest; dir / "" -> sorted tree
+  // digests), {text} or {bytes}.  Explicit symlink
+  // followed (dangle ENOENT:3, loop ELOOP:40);
+  // tree scans skip symlinks (skippedLinks) unless
+  // {followSymlinks:true}; hardlink paths each
+  // hashed.  Binary hashed as-is; tree oversize
+  // counts skippedLarge, explicit/buffer oversize
+  // and over-maxFiles refuse loud EINVAL:1 with
+  // no partial result.  Read-only: no watch/mtime
+  // churn.  digest hex (default) / base64 / bytes.
+  ctx.fsHash = (target, options = {}) => {
+    const herr = (msg) => fsDirErr("EINVAL", 1,
+      "fsHash " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw herr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    const algorithm = options.algorithm ?? "sha256";
+    if (algorithm !== "sha256")
+      throw herr("algorithm must be sha256, got "
+        + algorithm);
+    const encoding = options.encoding ?? "hex";
+    if (!["hex", "base64", "bytes"]
+        .includes(encoding))
+      throw herr("encoding must be hex, base64 "
+        + "or bytes, got " + encoding);
+    const maxFiles = capN("maxFiles",
+      options.maxFiles, 1000);
+    const maxFileBytes = capN("maxFileBytes",
+      options.maxFileBytes, 16777216);
+    const enc = (bytes) => {
+      const d = saSha256(bytes);
+      if (encoding === "bytes") return d.slice();
+      if (encoding === "base64") {
+        let bin = "";
+        for (const b of d)
+          bin += String.fromCharCode(b);
+        return btoa(bin);
+      }
+      return [...d].map((b) =>
+        b.toString(16).padStart(2, "0")).join("");
+    };
+    const one = (bytes, path) => {
+      if (bytes.length > maxFileBytes)
+        throw herr((path || "buffer") + " is "
+          + bytes.length + " bytes over "
+          + "maxFileBytes " + maxFileBytes);
+      const o = { algorithm, digest: enc(bytes),
+        size: bytes.length };
+      if (path) o.path = path;
+      return o;
+    };
+    if (target && typeof target === "object") {
+      if (typeof target.text === "string")
+        return one(new TextEncoder()
+          .encode(target.text), null);
+      const b = target.bytes;
+      if (b instanceof ArrayBuffer)
+        return one(new Uint8Array(b), null);
+      if (ArrayBuffer.isView(b))
+        return one(new Uint8Array(b.buffer,
+          b.byteOffset, b.byteLength), null);
+      throw herr("target object must carry "
+        + "{text} or {bytes}");
+    }
+    if (typeof target !== "string")
+      throw herr("target must be a path string, "
+        + "{text} or {bytes}");
+    let norm = fsNormArg("fsHash", target, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsHash symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsHash no such path: " + norm);
+      if (!r.got.dir) return one(r.got.bytes, norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir) return one(raw.bytes, norm);
+    const under = vfsList().filter((e) => !norm
+      || e.path === norm
+      || e.path.startsWith(norm + "/"));
+    if (norm && !raw && !under.length)
+      throw fsDirErr("ENOENT", 3,
+        "fsHash no such path: " + norm);
+    const cands = under.filter((e) => !e.dir)
+      .sort((a, b) => a.path < b.path ? -1
+        : a.path > b.path ? 1 : 0);
+    if (cands.length > maxFiles)
+      throw herr((norm || ".") + " has "
+        + cands.length + " candidate files over "
+        + "maxFiles " + maxFiles
+        + "; raise the cap or narrow the path");
+    let skippedLinks = 0, skippedLarge = 0;
+    const files = [];
+    for (const e of cands) {
+      let bytes;
+      if (e.symlink) {
+        if (options.followSymlinks !== true) {
+          skippedLinks++; continue;
+        }
+        const r = vfsResolve(e.path);
+        if (r.loop || !r.got || r.got.dir) {
+          skippedLinks++; continue;
+        }
+        bytes = r.got.bytes;
+      } else {
+        const got = vfsGetRaw(e.path);
+        if (!got || got.dir) continue;
+        bytes = got.bytes;
+      }
+      if (bytes.length > maxFileBytes) {
+        skippedLarge++; continue;
+      }
+      files.push({ path: e.path,
+        digest: enc(bytes), size: bytes.length });
+    }
+    return { algorithm, files,
+      filesHashed: files.length,
+      skippedLinks, skippedLarge };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -16341,6 +16475,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsDiff(left, right, options) { if (!ctx.fsDiff) throw new Error("sa-wasm: fsDiff needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDiff(left, right, options); },
     fsPatch(target, patch, options) { if (!ctx.fsPatch) throw new Error("sa-wasm: fsPatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsPatch(target, patch, options); },
     fsReplace(pattern, replacement, options) { if (!ctx.fsReplace) throw new Error("sa-wasm: fsReplace needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReplace(pattern, replacement, options); },
+    fsHash(target, options) { if (!ctx.fsHash) throw new Error("sa-wasm: fsHash needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsHash(target, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

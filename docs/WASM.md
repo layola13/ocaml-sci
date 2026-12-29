@@ -1203,6 +1203,28 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   空 pattern/非法正则/含 NUL replacement
   EINVAL:1。授权/OPFS 走 overlay。glue 上限
   e2e<135000（130551）、fs-only<125000。
+- **JS 完整性校验面（cluster 69，本地分支待集成）**：
+  `api.fsHash(target,{algorithm?,encoding?,
+  followSymlinks?,maxFiles?,maxFileBytes?})`
+  （SHA-256，复用纯 JS saSha256 同步算；target
+  路径文件回 `{path,algorithm,digest,size}`、
+  目录/`""` 全根回 `{algorithm,files:[{path,
+  digest,size}] 按 path 序,filesHashed,
+  skippedLinks,skippedLarge}`、`{text}`/`{bytes}`
+  缓冲回 `{algorithm,digest,size}`。显式 symlink
+  跟随（悬空 ENOENT:3、成环 ELOOP:40），树扫
+  symlink 缺省跳过计 skippedLinks、
+  `followSymlinks` 跟随，硬链接各路径分别哈希
+  （同 digest 证同内容）。二进制原样哈希；树内
+  超 maxFileBytes（缺省 16MiB）计 skippedLarge，
+  显式文件/缓冲超限与超 maxFiles（缺省 1000）
+  响亮拒 EINVAL:1 无部分结果。digest 缺省 hex
+  小写，`encoding:'base64'|'bytes'`（32 字节
+  Uint8Array 副本）；algorithm 非 sha256/坏
+  encoding/坏 target EINVAL:1，缺失 ENOENT:3。
+  只读：不发 watch、不动 mtime/mode/owner。
+  授权/OPFS 走 overlay。glue 上限
+  e2e<140000（137064）、fs-only<130000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
