@@ -9207,6 +9207,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-152 batches stay
      cut during shadow *)
   let extern_core_fd_cut = true in
+  (* segment154 (105690/106163): extern core-link
+     eighteenth batch (sa_signal_pending arm, the
+     largest remaining uncovered family: 3
+     entries/3 cases/1 name of the 15) cut flag;
+     shadow first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-153 batches stay
+     cut during shadow *)
+  let extern_core_signal_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13431,6 +13440,12 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      name), single-helper value, no prelude, no
      status arm; a largest remaining uncovered
      family of the 18 (3 entries/3 cases).
+     segment154 (105690/106163): eighteenth
+     batch -- the sa_signal_pending corpus entry
+     (1 name), single-helper value, no prelude,
+     no status arm; the largest remaining
+     uncovered family of the 15 (3 entries/3
+     cases).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14405,6 +14420,15 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_fd_write" ], false,
              extern_core_fd_cut)
+      (* segment154 (105690/106163):
+         sa_signal_pending corpus entry,
+         single-helper value, no prelude, no
+         status arm (signal pending mask via the
+         signal helper) *)
+      | "sa_signal_pending" when n >= 0 ->
+          Some
+            ([ "sa_cx_signal_pending" ], false,
+             extern_core_signal_cut)
       | _ -> None
     in
     match arm with
