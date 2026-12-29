@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 330000
+     && String.length e2e_glue < 345000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9492,6 +9492,46 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadIcs('s/foldfirst.ics'))+','+err(()=>api.fsReadIcs('s/noroot.ics'))+','+err(()=>api.fsReadIcs('s/mismatch.ics'))+','+err(()=>api.fsReadIcs('s/unclosed.ics'))+','+err(()=>api.fsReadIcs('s/badesc.ics'))+','+err(()=>api.fsReadIcs('s/badname.ics'))+','+err(()=>api.fsWriteIcs('s/ok.ics',{name:'VEVENT'}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{'A B':'1'}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{A:1n}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{A:undefined}}))+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{BEGIN:'x'}}))+','+JSON.stringify(api.fsWriteIcs('s/lf.ics',{properties:{VERSION:'2.0'}},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteIcs('s/ok.ics',{properties:{VERSION:'2.0'}},{lineEnding:'x'}))+','+err(()=>api.fsReadIcs('s/ok.ics',{maxProperties:0}))+','+err(()=>api.fsReadIcs('s/ok.ics',{maxBytes:2}))+','+err(()=>api.fsReadIcs('s/bin.dat'))+','+api.fsReadIcs('s/ok.ics').calendar.values.version+','+err(()=>api.fsReadIcs('s'))+','+err(()=>api.fsReadIcs('nope'))+','+err(()=>api.fsReadIcs('dangle'))+','+err(()=>api.fsReadIcs('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"BEGIN:VCALENDAR\\nVERSION:2.0\\nEND:VCALENDAR\\n\",EINVAL,EINVAL,EINVAL,EINVAL,2.0,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 93: fsReadVcard/fsWriteVcard
+     vCard contact face. *)
+  check_glue "vcard93 read fold params group dup multi write"
+    lk55_src
+    (shim_js
+     ^ "const VCF='BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nFN:Doe\\\\, Jane\\r\\nN:Doe;Jane;;;\\r\\nTEL;HOME;VOICE:+1-555\\r\\nitem1.EMAIL;TYPE=\"a:b;c\":j@x.test\\r\\nX-TAG:one\\r\\nx-tag:two\\r\\nNOTE:long\\r\\n folded tail\\r\\nEND:VCARD\\r\\nBEGIN:VCARD\\r\\nVERSION:3.0\\r\\nFN:Bob\\r\\nEND:VCARD\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vcard93a',webFsFiles:{'s/app.vcf':VCF,'s/empty.vcf':''}});"
+     ^ "const r=api.fsReadVcard('s/app.vcf');const c=r.cards[0];"
+     ^ "const w=api.fsWriteVcard('s/out.vcf',[{properties:{VERSION:'4.0',FN:'A,B;C\\nd','item1.EMAIL':'a@x'}},{properties:[{name:'VERSION',value:'3.0'},{name:'FN',value:'Bob'}]}]);"
+     ^ "const back=api.fsReadVcard('s/out.vcf');"
+     ^ "console.log(r.cardCount+'/'+r.propertyCount+','+c.values.fn+','+c.values.n+','+c.values.tel+','+c.properties[3].params.TYPE.join('/')+','+c.properties[4].group+','+c.properties[4].params.TYPE+','+c.values.email+','+c.values['x-tag'].join('/')+','+c.values.note+','+r.cards[1].values.fn+','+api.fsReadVcard('s/empty.vcf').cardCount+','+w.created+'/'+w.cardCount+'/'+w.propertyCount+','+JSON.stringify(w.text)+','+back.cards[0].values.fn.replace(/\\n/g,'|')+','+back.cards[0].properties[2].group+','+back.cards[1].values.fn)")
+    "2/10,Doe, Jane,Doe;Jane;;;,+1-555,HOME/VOICE,item1,a:b;c,j@x.test,one/two,longfolded tail,Bob,0,true/2/5,\"BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nFN:A\\\\,B\\\\;C\\\\nd\\r\\nitem1.EMAIL:a@x\\r\\nEND:VCARD\\r\\nBEGIN:VCARD\\r\\nVERSION:3.0\\r\\nFN:Bob\\r\\nEND:VCARD\\r\\n\",A,B;C|d,item1,Bob";
+  check_glue "vcard93 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const VCF='BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nFN:A\\r\\nEND:VCARD\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vcard93b',webFsFiles:{'s/app.vcf':VCF}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.vcf','s/link.vcf');"
+     ^ "api.fsLink('s/app.vcf','s/hard.vcf');"
+     ^ "api.fsChmod('s/app.vcf',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteVcard('s/link.vcf',{properties:{VERSION:'4.0',FN:'B'}});"
+     ^ "const w2=api.fsWriteVcard('new/deep/cfg.vcf',{properties:{VERSION:'4.0',FN:'C'}},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadVcard('s/app.vcf').cards[0].values.fn+','+api.fsReadVcard('s/hard.vcf').cards[0].values.fn+','+api.fsStat('s/app.vcf').mode.toString(8)+','+w2.created+','+api.fsReadVcard('new/deep/cfg.vcf').cards[0].values.fn+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/app.vcf|modify:s/hard.vcf|create:new|create:new/deep|create:new/deep/cfg.vcf";
+  check_glue "vcard93 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const VCF='BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nFN:A\\r\\nEND:VCARD\\r\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'vcard93c',webFsFiles:{'s/ok.vcf':VCF,'s/foldfirst.vcf':' cont\\r\\nBEGIN:VCARD\\r\\nEND:VCARD\\r\\n','s/outside.vcf':'FN:x\\r\\n','s/nested.vcf':'BEGIN:VCARD\\r\\nBEGIN:VCARD\\r\\nEND:VCARD\\r\\nEND:VCARD\\r\\n','s/unclosed.vcf':'BEGIN:VCARD\\r\\nFN:x\\r\\n','s/badesc.vcf':'BEGIN:VCARD\\r\\nFN:a\\\\qb\\r\\nEND:VCARD\\r\\n','s/badname.vcf':'BEGIN:VCARD\\r\\nA B:1\\r\\nEND:VCARD\\r\\n','s/wrong.vcf':'BEGIN:VEVENT\\r\\nEND:VEVENT\\r\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadVcard('s/foldfirst.vcf'))+','+err(()=>api.fsReadVcard('s/outside.vcf'))+','+err(()=>api.fsReadVcard('s/nested.vcf'))+','+err(()=>api.fsReadVcard('s/unclosed.vcf'))+','+err(()=>api.fsReadVcard('s/badesc.vcf'))+','+err(()=>api.fsReadVcard('s/badname.vcf'))+','+err(()=>api.fsReadVcard('s/wrong.vcf'))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{BEGIN:'x'}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{'A B':'1'}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{A:1n}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{A:undefined}}))+','+JSON.stringify(api.fsWriteVcard('s/lf.vcf',{properties:{VERSION:'4.0',FN:'A'}},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{FN:'A'}},{lineEnding:'x'}))+','+err(()=>api.fsReadVcard('s/ok.vcf',{maxCards:0}))+','+err(()=>api.fsReadVcard('s/ok.vcf',{maxBytes:2}))+','+err(()=>api.fsReadVcard('s/bin.dat'))+','+api.fsReadVcard('s/ok.vcf').cards[0].values.fn+','+err(()=>api.fsReadVcard('s'))+','+err(()=>api.fsReadVcard('nope'))+','+err(()=>api.fsReadVcard('dangle'))+','+err(()=>api.fsReadVcard('loop')))")
+    "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"BEGIN:VCARD\\nVERSION:4.0\\nFN:A\\nEND:VCARD\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9551,7 +9591,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 320000)
+     && String.length g_fs < 335000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

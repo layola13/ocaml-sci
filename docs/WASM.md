@@ -1962,6 +1962,53 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走
   overlay。glue 上限
   e2e<330000（327346）、fs-only<320000。
+- **JS vCard 联系人面（cluster 93，本地分支待集成）**：
+  `api.fsReadVcard(path,{maxBytes?,maxProperties?,
+  maxCards?})`
+  回 `{path,size,cards,cardCount,propertyCount}`，
+  card 为 `{properties,values,keys,propertyCount}`，
+  properties 为 `[{group,name,params,value}]` 出现序
+  （group 无为 null，name/param 名大写归一，已披露），
+  params `{NAME:string|数组}`（引号 param 值去引号，
+  可含 `:;,`；vCard3 裸 param `TEL;HOME;VOICE` 收进
+  `params.TYPE` 数组，已披露），values 键小写归一
+  （group 不入键，已披露）、值恒字符串、重复属性成
+  数组（params/group 仅在 properties）。文件形：零或
+  多张 `BEGIN:VCARD..END:VCARD`（空文件零卡，已
+  披露）；卡外属性、嵌套 BEGIN、END 不配、未闭合
+  EINVAL。行以 CRLF/LF/CR 分、BOM 剥、空行跳过
+  （已披露）。行折叠：SP/HTAB 起行续前一属性，去
+  首字符后原样拼接，无前置 EINVAL。属性
+  `[group.]NAME(;PARAM=v[,v]|;BARE)*:value`，name
+  `[A-Za-z0-9-]+`，冒号须在引号 param 外。TEXT
+  反转义仅 `\\ \n \N \, \;`，其余反斜杠转义
+  EINVAL（已披露，施于所有值；结构化 N/ADR 的分号
+  留在反转义字符串内、不拆字段，已披露）。
+  FN/N/TEL/EMAIL 等恒字符串，VERSION/FN 不强制
+  （已披露）。控制字符 EINVAL。坏行 EINVAL:1 带
+  `e.line` 无部分。NUL EINVAL:1。
+  `api.fsWriteVcard(path,data,{lineEnding?,fold?,
+  maxBytes?,maxProperties?,maxCards?,createParents?,
+  mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,cardCount,
+  propertyCount,text}`：data 为卡数组、单卡
+  `{properties}` 或读回结果 `{cards}`；properties
+  为扁平对象 name->scalar/数组（键可 `group.NAME`）
+  或 `[{group?,name,params?,value}]`。scalar
+  string/有限 number/boolean/null（null 写空）。
+  params 对象 name->scalar/数组，含 `:;,`/空格时
+  引号。TEXT 转义反斜杠/分号/逗号/换行，控制
+  字符 EINVAL。行按 75 字节 UTF-8 安全折叠
+  （`fold:false` 关）。lineEnding 缺省 CRLF 或 LF
+  （其余 EINVAL）。空卡数组写空文件。先完整
+  序列化后写、目标不变。maxBytes 缺省 1048576、
+  maxProperties 10000、maxCards 1000，超限
+  EINVAL:1 无部分。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink 跟随，
+  目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。授权/OPFS 走 overlay。glue 上限
+  e2e<345000（339213）、fs-only<335000（329036）。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
