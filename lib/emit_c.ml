@@ -134,7 +134,100 @@ let reg_name r =
 
 let status_name r = reg_name r ^ "__status"
 let fn_name (s : func_sig) = "sa_" ^ sanitize s.fname
+
+(* Segment130 (relay 103535) shadow linkage: while the
+   streaming driver emits one separate-units chunk,
+   [stream130_foreign] holds that chunk's colon-less
+   @export (foreign) declaration names.  A foreign
+   declaration references the defining chunk's
+   [sa_<name>] symbol (no weak stub), and an @export
+   definition in the chunk gets external linkage.
+   Empty outside the driver: default bytes unchanged.
+   Segment143 (relay 104940): a single-chunk directory
+   does not activate this linkage at all (see
+   [emit_c_stream130_dir]), so a foreign declaration
+   there emits the default SA_WEAK stub under the
+   bare name and an @export definition stays static:
+   single-chunk streaming C is byte-identical to the
+   default, no new semantics.  The cross-chunk
+   reference shape above is the multi-chunk contract
+   only. *)
+let stream130_active : bool ref = ref false
+let stream130_foreign : string list ref = ref []
+let stream130_is_foreign (s : func_sig) =
+  List.mem s.fname !stream130_foreign
+(* Segment144 (105022): union of foreign names over
+   every chunk of a multi-chunk directory, set by
+   the drivers before emitting any chunk.  A plain
+   (non-@export) definition whose name another
+   chunk foreign-declares is that chunk's provider:
+   it must keep external linkage and survive
+   per-chunk shrink as a root, or the referencing
+   chunk's sa_<name> is undefined at link (ococ194
+   runtime chunk: 184 sa_ocaml_* plain definitions
+   foreign-declared by user chunks, static or
+   shrink-dropped in the provider chunk).
+   Empty outside a multi-chunk driver: default and
+   single-chunk bytes unchanged. *)
+let stream130_providers : string list ref = ref []
+let stream130_is_provider (s : func_sig) =
+  !stream130_active
+  && List.mem s.fname !stream130_providers
+(* Segment145 (relay 105207): sa_std runtime
+   provider chunk.  In a multi-chunk stream131
+   emission the carrier union is the provider
+   chunk: the 31 runtime-prelude extern names
+   below (the exact weak-stub residue of the
+   ococ194 extern130 surface after the core
+   mirror, libm forwards, builtins and libc)
+   emit true definitions instead of weak stubs,
+   so they share the carrier static state with
+   the core surface (pty handle table, signal
+   pending mask).  Semantics are the call-site
+   shapes in komodo runtime.sa (bear backend
+   exits: 0 or negated errno, raw 144-byte
+   struct stat, status+out for pty, -1+errno
+   for fd_read/fd_close, always-0 term
+   restore).  [stream145_provider_active] is
+   set only by the stream131 multi-chunk
+   driver around per-chunk emission; default,
+   single-chunk and stream130 bytes are
+   unchanged, and unknown externs keep the
+   loud weak stub (segment143 ruling). *)
+let stream145_provider_active : bool ref = ref false
+let stream145_provider_externs =
+  [ "sa_access"; "sa_alarm"; "sa_chmod"; "sa_dup2";
+    "sa_fchmod"; "sa_fcntl"; "sa_fd_close";
+    "sa_fd_read"; "sa_fstat"; "sa_ioctl";
+    "sa_lstat"; "sa_pipe"; "sa_pty_master_fd";
+    "sa_pty_spawn_cwd"; "sa_signal_default";
+    "sa_signal_ignore"; "sa_signal_watch";
+    "sa_stat"; "sa_term_restore_install";
+    "sa_term_restore_set_active"; "sa_thr_detach";
+    "sa_thr_exit"; "sa_unix_execve";
+    "sa_unix_fork"; "sa_unix_getpgid";
+    "sa_unix_getsid"; "sa_unix_kill";
+    "sa_unix_lockf"; "sa_unix_setpgid";
+    "sa_unix_setsid"; "sa_unix_waitpid" ]
+let stream145_is_provider_extern (s : func_sig) =
+  !stream145_provider_active
+  && List.mem s.fname stream145_provider_externs
+let extern_c_name (s : func_sig) =
+  if stream130_is_foreign s then fn_name s
+  else sanitize s.fname
 let const_name (c : const_decl) = "sa_const_" ^ sanitize c.cname
+(* Segment144 (105022): in a multi-chunk directory
+   the same @const can be duplicated across chunks
+   with identical bytes (ococ194 part chunks share
+   a string pool: 1950 sa_const_* names defined in
+   two or more chunks, bodies identical).  The
+   multi-TU partition externalizes const
+   definitions for shard references, so identical
+   definitions collide as strong symbols at link.
+   Weak linkage merges identical definitions;
+   default and single-chunk keep static bytes. *)
+let const_linkage () =
+  if !stream130_active then "SA_WEAK " else "static "
 
 let c_type = function
   | Void -> "void"
@@ -240,6 +333,12 @@ let core_externs =
     "sa_thr_mutex_unlock"; "sa_thr_cond_wait";
     "sa_thr_cond_broadcast"; "sa_fd_write"; "sa_last_errno";
     "sa_signal_pending";
+    (* segment124 (102728): komodo main-stack spawn
+       trio, formerly weak stubs (hello blocker);
+       semantics from hello.sa call sites, mask bit
+       order registered for ruling, see DESIGN
+       blocklist124 *)
+    "sa_sigprocmask"; "sa_thr_create"; "sa_thr_join";
     "sa_fmt_i64"; "sa_fmt_u64"; "sa_fmt_f64"; "sa_fmt_f64_shortest";
     "sa_fmt_bool"; "sa_fmt_bytes"; "sa_fmt_buffer_data";
     "sa_fmt_buffer_len"; "sa_fmt_buffer_free"; "sa_fmt_i64_into";
@@ -2958,7 +3057,9 @@ let r18_guard_externs =
 
 (* Residual22 (muse 82713) guard lazy emit G2: the
    residual18 guard block split into per-helper chunks
-   (name, dependency chunks, needs registry, text) in
+   (name, dependency chunks, needs registry; the chunk
+   text lives as per-entry pieces in
+   guard_chunk_families, segment108) in
    original order, which is dependency order.  Only
    chunks reachable from actual extern call sites
    (r22_guard_direct below, mirroring the call-site
@@ -2972,1543 +3073,53 @@ let r18_guard_externs =
    call it, so a declared sa_global_* name selects it
    even with no SA call site. *)
 let r22_guard_chunks =
-  [ ("base", [], false,
-     {|/* residual18 emit_c loud guards (muse 82119, route
-   乙): mirror the interpreter Runtime_error shape --
-   stderr "error[Runtime]: <msg>", exit 1 -- for the
-   misuse surface where true libc would continue,
-   segfault or silently over-read.  A pointer is
-   "known" when the allocation registry resolves it
-   (remaining bytes), "derived" when ptr_add recorded
-   a past-end provenance, "wild" below 1 MiB (the
-   forged-integer shape; no live heap/stack/mmap
-   object sits there), otherwise unknown-foreign and
-   passed through bare (registered hole: a forged
-   large integer is indistinguishable from a host
-   pointer).  Guards never truncate silently. */
-static SA_UNUSED void sa_cx_guard_loud(const char *msg) {
-  fprintf(stderr, "error[Runtime]: %s\n", msg);
-  exit(1);
-}
-static SA_UNUSED int sa_cx_guard_wild(const void *p) {
-  return (uintptr_t)p < (uintptr_t)1048576;
-}
-struct stat;
-#if !defined(_WIN32)
-extern int fcntl(int, int, ...);
-extern int getsockopt(int, int, int, void *, unsigned int *);
-#endif|});
-    ("cap", ["base"], true,
-     {|/* cap cluster: send/sendto/write length past the
-   registered source remainder.  The interpreter caps
-   the transfer at the remainder (a legal short
-   transfer); muse 82119 rules the C side loud-rejects
-   instead of silently truncating or over-reading.
-   Null send/sendto buffers pass through (kernel
-   EFAULT shape, interpreter-identical); a wild buffer
-   is loud at any length (interpreter decode order);
-   write null/wild is loud at count > 0.  The cap
-   itself only fires when the fd would actually
-   transfer (writable fd / live socket), so a bad-fd
-   call keeps its kernel EBADF/ENOTSOCK return. */
-static SA_UNUSED void sa_cx_guard_cap(const char *name,
-                                      const void *buf,
-                                      uint64_t len, int fd,
-                                      int is_write) {
-  int64_t rem;
-  int over;
-  if (!buf) {
-    if (is_write && (int64_t)len > 0) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
-               name);
-      sa_cx_guard_loud(msg);
-    }
-    return;
-  }
-  rem = sa_reg_lookup((void *)buf);
-  if (rem < 0) {
-    if (sa_derived_find((void *)buf)) {
-      char msg[96];
-      snprintf(msg, sizeof msg,
-               "%s: buffer pointer out of bounds", name);
-      sa_cx_guard_loud(msg);
-    }
-    if (sa_cx_guard_wild(buf)) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
-               name);
-      sa_cx_guard_loud(msg);
-    }
-    return;
-  }
-  over = is_write ? ((int64_t)len > rem)
-                  : ((int64_t)len < 0 || len > (uint64_t)rem);
-  if (!over) return;
-#if !defined(_WIN32)
-  if (is_write) {
-    if (fd != 1 && fd != 2) {
-      int fl = fcntl(fd, 3 /* F_GETFL */);
-      if (fl < 0 || (fl & 3) == 0) return;
-    }
-  } else {
-    int ty = 0;
-    unsigned int tl = (unsigned int)sizeof ty;
-    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
-                   &ty, &tl) != 0)
-      return;
-  }
-#endif
-  {
-    char msg[96];
-    snprintf(msg, sizeof msg,
-             "%s: length past buffer bound", name);
-    sa_cx_guard_loud(msg);
-  }
-}|});
-    ("cap_in", ["base"], true,
-     {|/* Residual20 inbound cap (muse 82519): read/recv
-   destination length past the registered remainder.
-   The interpreter caps the transfer at the remainder
-   (legal short read); true libc writes through the
-   allocation (silent memory corruption), so the C
-   side loud-rejects like the outbound cap above.
-   Shapes the interpreter answers with an errno
-   return pass through: read count 0 (fd probe, buf
-   unvalidated) and negative count (-1/EFAULT),
-   recv NULL buffer (kernel EFAULT/EAGAIN), and an
-   over-bound call on a fd that would not transfer
-   (bad/write-only/directory read fd, non-socket
-   recv fd) keeps its kernel error.  read null/wild/
-   at-end at count > 0 and recv wild/past-end at any
-   len mirror the interpreter Runtime_error shapes.
-   fread is the same inbound shape with the
-   interpreter already loud ("buffer too small"):
-   size*count past the remainder loud-rejects before
-   libc can write through; size/count <= 0 returns
-   0 in the interpreter and passes. */
-static SA_UNUSED void sa_cx_guard_cap_in(const char *name,
-                                         const void *buf,
-                                         uint64_t len, int fd,
-                                         int is_recv) {
-  int64_t rem;
-  char msg[96];
-  if (!is_recv && (int64_t)len <= 0) return;
-  if (!buf) {
-    if (is_recv) return;
-    snprintf(msg, sizeof msg, "%s: expected buffer pointer",
-             name);
-    sa_cx_guard_loud(msg);
-  }
-  rem = sa_reg_lookup((void *)buf);
-  if (rem < 0) {
-    if (sa_derived_find((void *)buf)) {
-      snprintf(msg, sizeof msg,
-               "%s: buffer pointer out of bounds", name);
-      sa_cx_guard_loud(msg);
-    }
-    if (sa_cx_guard_wild(buf)) {
-      snprintf(msg, sizeof msg,
-               "%s: expected buffer pointer", name);
-      sa_cx_guard_loud(msg);
-    }
-    return;
-  }
-  if (!is_recv && rem == 0) {
-    snprintf(msg, sizeof msg,
-             "%s: buffer pointer out of bounds", name);
-    sa_cx_guard_loud(msg);
-  }
-  if ((int64_t)len >= 0 && len <= (uint64_t)rem) return;
-#if !defined(_WIN32)
-  if (is_recv) {
-    int ty = 0;
-    unsigned int tl = (unsigned int)sizeof ty;
-    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
-                   &ty, &tl) != 0)
-      return;
-  } else {
-    int fl = fcntl(fd, 3 /* F_GETFL */);
-    char st[144];
-    extern int fstat(int, struct stat *);
-    if (fl < 0 || (fl & 3) == 1) return;
-    if (fstat(fd, (struct stat *)st) == 0 &&
-        (*(unsigned *)(st + 24) & 0170000u) == 0040000u)
-      return;
-  }
-#endif
-  snprintf(msg, sizeof msg, "%s: length past buffer bound",
-           name);
-  sa_cx_guard_loud(msg);
-}|});
-    ("fread", ["base"], true,
-     {|static SA_UNUSED void sa_cx_guard_fread(const void *buf,
-                                        uint64_t size,
-                                        uint64_t count) {
-  int64_t rem;
-  if ((int64_t)size <= 0 || (int64_t)count <= 0) return;
-  if (size > (uint64_t)1073741824 ||
-      count > (uint64_t)1073741824 / size)
-    sa_cx_guard_loud("fread: buffer too small");
-  if (!buf) sa_cx_guard_loud("fread: null buffer");
-  rem = sa_reg_lookup((void *)buf);
-  if (rem < 0) {
-    if (sa_derived_find((void *)buf))
-      sa_cx_guard_loud("fread: buffer pointer out of bounds");
-    if (sa_cx_guard_wild(buf))
-      sa_cx_guard_loud("fread: expected buffer pointer");
-    return;
-  }
-  if (size * count > (uint64_t)rem)
-    sa_cx_guard_loud("fread: buffer too small");
-}|});
-    ("cap_in2", ["base"], true,
-     {|/* Residual23 inbound cap family (muse 82940):
-   fgets/gethostname/readlink/getcwd/realpath
-   destination writes past the registered remainder.
-   Unlike read/recv the stated cap alone does not
-   decide: a short line/target/name/path under a
-   large cap is legal, and errno shapes (getcwd
-   ERANGE, readlink failure, realpath NULL path,
-   gethostname len 0) write nothing and pass through.
-   Each guard therefore probes the actual write size
-   (a scratch call with errno saved/restored, or for
-   fgets/realpath a wrapper call -- the wrapper also
-   keeps the call away from glibc fortify, whose
-   __fgets_chk/__realpath_chk abort even fitting
-   shapes when the object size is known small) and
-   loud-rejects only when the actual write would
-   pass the remainder, in the residual20 cap shape
-   "<name>: length past buffer bound" (fgets keeps
-   the interpreter text "fgets: buffer too small",
-   loud on both ends).  The interpreter semantics
-   are unchanged (zero-growth writes pinned as-is);
-   unknown-foreign buffers pass through bare, the
-   registered cap hole.  readv/recvmsg have no
-   implementation on either end (loud unknown
-   extern / weak stub), so no cap surface exists.
-   Windows POSIX shapes stay registered: the three
-   probe guards are no-ops there. */
-#if !defined(_WIN32)
-extern int *__errno_location(void);
-extern int gethostname(char *, size_t);
-extern long readlink(const char *, char *, size_t);
-extern char *getcwd(char *, size_t);
-#endif
-extern char *realpath(const char *, char *);
-#if defined(__GNUC__) || defined(__clang__)
-#define SA_CX_NOINLINE __attribute__((noinline))
-#else
-#define SA_CX_NOINLINE
-#endif
-static SA_UNUSED void sa_cx_guard_gethostname(
-    const void *buf, uint64_t len) {
-#if !defined(_WIN32)
-  int64_t rem;
-  char *tmp;
-  size_t probe;
-  int saved, rc;
-  if (len == 0 || !buf) return;
-  rem = sa_reg_lookup((void *)buf);
-  if (rem < 0 || len <= (uint64_t)rem) return;
-  probe = rem > 4096 ? 4096 : (size_t)rem;
-  tmp = (char *)malloc(probe > 0 ? probe : 1);
-  if (!tmp)
-    sa_cx_guard_loud(
-        "gethostname: length past buffer bound");
-  saved = *__errno_location();
-  rc = gethostname(tmp, probe);
-  *__errno_location() = saved;
-  free(tmp);
-  if (rc != 0)
-    sa_cx_guard_loud(
-        "gethostname: length past buffer bound");
-#else
-  (void)buf; (void)len;
-#endif
-}
-static SA_UNUSED void sa_cx_guard_readlink(
-    const void *path, const void *buf, uint64_t len) {
-#if !defined(_WIN32)
-  int64_t rem;
-  int32_t cap = (int32_t)len;
-  char *tmp;
-  size_t probe;
-  int saved;
-  long n;
-  if (cap <= 0) return;
-  rem = buf ? sa_reg_lookup((void *)buf) : -1;
-  if (buf && rem >= 0 && (int64_t)cap <= rem) return;
-  if (buf && rem < 0 && !sa_derived_find((void *)buf) &&
-      !sa_cx_guard_wild(buf))
-    return;
-  probe = rem >= 0 && rem < 1048576
-              ? (size_t)rem + 1
-              : 1048576;
-  tmp = (char *)malloc(probe);
-  if (!tmp)
-    sa_cx_guard_loud("readlink: length past buffer bound");
-  saved = *__errno_location();
-  n = readlink((const char *)path, tmp, probe);
-  *__errno_location() = saved;
-  free(tmp);
-  if (n < 0) return;
-  if (!buf || rem < 0)
-    sa_cx_guard_loud("readlink expects a pointer");
-  if (n > rem)
-    sa_cx_guard_loud("readlink: length past buffer bound");
-#else
-  (void)path; (void)buf; (void)len;
-#endif
-}
-static SA_UNUSED void sa_cx_guard_getcwd(const void *buf,
-                                         uint64_t size) {
-#if !defined(_WIN32)
-  int64_t rem;
-  char *tmp;
-  size_t len;
-  int saved;
-  if (!buf || size == 0) return;
-  rem = sa_reg_lookup((void *)buf);
-  if (rem >= 0 && size <= (uint64_t)rem) return;
-  if (rem < 0 && !sa_derived_find((void *)buf) &&
-      !sa_cx_guard_wild(buf))
-    return;
-  saved = *__errno_location();
-  tmp = getcwd(NULL, 0);
-  *__errno_location() = saved;
-  if (!tmp) return;
-  len = strlen(tmp);
-  free(tmp);
-  if (size <= (uint64_t)len) return;
-  if (rem < 0)
-    sa_cx_guard_loud("getcwd expects a pointer or null");
-  if ((uint64_t)len + 1 > (uint64_t)rem)
-    sa_cx_guard_loud("getcwd: length past buffer bound");
-#else
-  (void)buf; (void)size;
-#endif
-}
-static SA_UNUSED SA_CX_NOINLINE char *sa_cx_guard_realpath(
-    const void *path, void *resolved) {
-  int64_t rem;
-  char *tmp;
-  size_t len;
-#if !defined(_WIN32)
-  int saved;
-#endif
-  if (!path || !resolved)
-    return realpath((const char *)path, (char *)resolved);
-  rem = sa_reg_lookup(resolved);
-  if (rem < 0)
-    return realpath((const char *)path, (char *)resolved);
-#if !defined(_WIN32)
-  saved = *__errno_location();
-#endif
-  tmp = realpath((const char *)path, NULL);
-  if (tmp) {
-    len = strlen(tmp);
-    free(tmp);
-#if !defined(_WIN32)
-    *__errno_location() = saved;
-#endif
-    /* glibc writes nothing and fails ENAMETOOLONG
-       when the canonical path reaches PATH_MAX with
-       a non-null buffer (measured), so that shape
-       passes through for its errno return. */
-    if (len < 4096 && (uint64_t)len + 1 > (uint64_t)rem)
-      sa_cx_guard_loud(
-          "realpath: length past buffer bound");
-    return realpath((const char *)path, (char *)resolved);
-  }
-  tmp = (char *)malloc(8192);
-  if (!tmp)
-    sa_cx_guard_loud("realpath: length past buffer bound");
-  tmp[0] = 0;
-  (void)realpath((const char *)path, tmp);
-  len = strlen(tmp);
-  free(tmp);
-#if !defined(_WIN32)
-  *__errno_location() = saved;
-#endif
-  if (len > 0 && (uint64_t)len + 1 > (uint64_t)rem)
-    sa_cx_guard_loud("realpath: length past buffer bound");
-  return realpath((const char *)path, (char *)resolved);
-}
-static SA_UNUSED SA_CX_NOINLINE char *sa_cx_guard_fgets(void *buf, int n,
-                                         void *stream) {
-  int64_t rem;
-  char *acc;
-  size_t len = 0, cap = 64;
-  int c;
-  if (n <= 0) return fgets((char *)buf, n, (FILE *)stream);
-  rem = buf ? sa_reg_lookup(buf) : -1;
-  if (buf && rem >= n)
-    return fgets((char *)buf, n, (FILE *)stream);
-  if (buf && rem < 0 && !sa_derived_find(buf) &&
-      !sa_cx_guard_wild(buf))
-    return fgets((char *)buf, n, (FILE *)stream);
-  if (n == 1) {
-    if (!buf) sa_cx_guard_loud("fgets: null buffer");
-    if (rem == 0)
-      sa_cx_guard_loud("fgets: buffer too small");
-    if (rem < 0)
-      sa_cx_guard_loud(sa_derived_find(buf)
-                           ? "fgets: buffer too small"
-                           : "fgets: expected buffer pointer");
-    ((char *)buf)[0] = 0;
-    return (char *)buf;
-  }
-  acc = (char *)malloc(cap);
-  if (!acc) sa_cx_guard_loud("fgets: buffer too small");
-  while (len < (size_t)n - 1 &&
-         (c = fgetc((FILE *)stream)) != EOF) {
-    if (len + 1 >= cap) {
-      char *grown;
-      cap *= 2;
-      grown = (char *)realloc(acc, cap);
-      if (!grown) {
-        free(acc);
-        sa_cx_guard_loud("fgets: buffer too small");
-      }
-      acc = grown;
-    }
-    acc[len++] = (char)c;
-    if (c == '\n') break;
-  }
-  if (len == 0) {
-    free(acc);
-    return NULL;
-  }
-  if (!buf) {
-    free(acc);
-    sa_cx_guard_loud("fgets: null buffer");
-  }
-  if (rem < 0) {
-    int derived = sa_derived_find(buf);
-    free(acc);
-    sa_cx_guard_loud(derived ? "fgets: buffer too small"
-                             : "fgets: expected buffer pointer");
-  }
-  if ((uint64_t)len + 1 > (uint64_t)rem) {
-    free(acc);
-    sa_cx_guard_loud("fgets: buffer too small");
-  }
-  memcpy(buf, acc, len);
-  ((char *)buf)[len] = 0;
-  free(acc);
-  return (char *)buf;
-}|});
-    ("open_accmode", [], false,
-     {|/* L4 unsupported: stdio mode letters, socket
-   domain/type, lseek SEEK_DATA/SEEK_HOLE.  Predicates
-   and validation order mirror lib/interp.ml
-   file_mode / socket / lseek arms; shapes the
-   interpreter answers with an errno return pass
-   through to libc untouched. */
-/* Residual20 errno E3 (muse 82519, design E3):
-   open access mode 3 aligns to the interpreter
-   safe-side shape -1/EINVAL instead of the kernel
-   trap fd (reads/writes EBADF, CREAT side effects).
-   Conditional-call shape: the call site wraps the
-   libc call in a ternary on this predicate, so no
-   file is created/truncated.  Null path still
-   loud-rejects first (guard statement order). */
-static SA_UNUSED int sa_cx_guard_open_accmode(int flags) {
-  if ((flags & 3) != 3) return 0;
-#if !defined(_WIN32)
-  {
-    extern int *__errno_location(void);
-    *__errno_location() = 22 /* EINVAL */;
-  }
-#endif
-  return 1;
-}|});
-    ("null_string", ["base"], false,
-     {|static SA_UNUSED void sa_cx_guard_null_string(const char *name,
-                                              const void *p) {
-  if (!p || sa_cx_guard_wild(p)) {
-    char msg[96];
-    snprintf(msg, sizeof msg, "%s: null string", name);
-    sa_cx_guard_loud(msg);
-  }
-}|});
-    ("mode", ["null_string"; "base"], false,
-     {|static SA_UNUSED void sa_cx_guard_mode(const char *name,
-                                       const void *mode) {
-  const char *m = (const char *)mode;
-  size_t i;
-  sa_cx_guard_null_string(name, mode);
-  if (!m[0]) {
-    char msg[96];
-    snprintf(msg, sizeof msg, "%s: empty mode", name);
-    sa_cx_guard_loud(msg);
-  }
-  if (m[0] != 'r' && m[0] != 'w' && m[0] != 'a')
-    goto unsupported;
-  for (i = 1; m[i]; i++)
-    if (m[i] != '+' && m[i] != 'b' && m[i] != 'e' &&
-        m[i] != 'x')
-      goto unsupported;
-  return;
-unsupported: {
-    char msg[192];
-    /* OCaml %S quoting, common shapes */
-    char q[96];
-    size_t o = 0;
-    q[o++] = '"';
-    for (i = 0; m[i] && o + 6 < sizeof q; i++) {
-      unsigned char c = (unsigned char)m[i];
-      if (c == '"' || c == '\\') {
-        q[o++] = '\\';
-        q[o++] = (char)c;
-      } else if (c >= 32 && c < 127) {
-        q[o++] = (char)c;
-      } else {
-        o += (size_t)snprintf(q + o, sizeof q - o,
-                              "\\%03u", c);
-      }
-    }
-    q[o++] = '"';
-    q[o] = 0;
-    snprintf(msg, sizeof msg, "%s: unsupported mode %s",
-             name, q);
-    sa_cx_guard_loud(msg);
-  }
-}|});
-    ("socket", ["base"], false,
-     {|static SA_UNUSED void sa_cx_guard_socket(int domain, int typ) {
-  int base = typ & 0xf;
-  char msg[96];
-  if ((typ & ~(0xf | 524288 | 2048)) != 0 || base > 10)
-    return;
-  if (domain <= 0 || domain >= 46) return;
-  if (domain != 1 && domain != 2 && domain != 10) {
-    snprintf(msg, sizeof msg,
-             "socket: unsupported domain %d", domain);
-    sa_cx_guard_loud(msg);
-  }
-  if (base == 10)
-    sa_cx_guard_loud("socket: unsupported type SOCK_PACKET");
-}|});
-    ("lseek", ["base"], false,
-     {|static SA_UNUSED void sa_cx_guard_lseek(int fd, int whence) {
-#if !defined(_WIN32)
-  char st[144];
-  unsigned mode;
-  int fl;
-  extern int fstat(int, struct stat *);
-  if (whence != 3 && whence != 4) return;
-  if (fstat(fd, (struct stat *)st) != 0) return;
-  fl = fcntl(fd, 3 /* F_GETFL */);
-  if (fl >= 0 && (fl & 2097152 /* O_PATH */)) return;
-  mode = *(unsigned *)(st + 24) & 0170000u;
-  if (mode == 0010000u || mode == 0140000u ||
-      mode == 0040000u)
-    return;
-  sa_cx_guard_loud(
-      "lseek: SEEK_DATA/SEEK_HOLE unsupported");
-#else
-  (void)fd;
-  (void)whence;
-#endif
-}|});
-    ("execvpe", ["null_string"; "base"], false,
-     {|/* L1 null path/string: sa_cx_guard_null_string above
-   is the shared predicate (null or forged-small).
-   execvpe also walks argv/envp: a null array reads
-   empty (glibc shape, interpreter-identical), a wild
-   array or element is loud.  truncate only judges
-   the path at non-negative length. */
-static SA_UNUSED void sa_cx_guard_execvpe(const void *file,
-                                          const void *argv,
-                                          const void *envp) {
-  const void *arrs[2];
-  const char *what[2];
-  int k;
-  sa_cx_guard_null_string("execvpe", file);
-  arrs[0] = argv;
-  arrs[1] = envp;
-  what[0] = "argv";
-  what[1] = "envp";
-  for (k = 0; k < 2; k++) {
-    char *const *a = (char *const *)arrs[k];
-    long i;
-    if (!a) continue;
-    if (sa_cx_guard_wild(a)) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "execvpe: %s not a pointer",
-               what[k]);
-      sa_cx_guard_loud(msg);
-    }
-    for (i = 0; i < 65536; i++) {
-      if (!a[i]) break;
-      sa_cx_guard_null_string("execvpe", a[i]);
-    }
-    if (i >= 65536) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "execvpe: %s too long",
-               what[k]);
-      sa_cx_guard_loud(msg);
-    }
-  }
-}|});
-    ("truncate", ["null_string"], false,
-     {|static SA_UNUSED void sa_cx_guard_truncate(const void *path,
-                                           int64_t length) {
-  if (length >= 0) sa_cx_guard_null_string("truncate", path);
-}|});
-    ("bad_ptr", ["base"], true,
-     {|/* L6 bad/null pointer arguments.  Each predicate
-   mirrors the interpreter arm's decode order and
-   message; errno-return shapes (null buffer to the
-   kernel, invalid fd judged first, ...) pass through. */
-static SA_UNUSED void sa_cx_guard_bad_ptr(const char *msg,
-                                          const void *p,
-                                          int allow_null) {
-  if (!p) {
-    if (!allow_null) sa_cx_guard_loud(msg);
-    return;
-  }
-  if (sa_cx_guard_wild(p) || sa_derived_find((void *)p))
-    sa_cx_guard_loud(msg);
-}|});
-    ("accept", ["bad_ptr"], false,
-     {|static SA_UNUSED void sa_cx_guard_accept(const void *addr,
-                                         const void *addrlen) {
-  if (!addr) return;
-  sa_cx_guard_bad_ptr("accept: bad sockaddr pointer", addr, 0);
-  if (addrlen)
-    sa_cx_guard_bad_ptr("accept: bad addrlen pointer",
-                        addrlen, 0);
-}|});
-    ("clock", ["base"; "bad_ptr"], false,
-     {|static SA_UNUSED void sa_cx_guard_clock(int id, const void *ts) {
-  int valid = (id >= 0 && id <= 7) || id == 11 ||
-              id == -2 || id == -3 || id == -4;
-  if (!valid) return;
-  if (!ts)
-    sa_cx_guard_loud(
-        "clock_gettime: null timespec pointer");
-  sa_cx_guard_bad_ptr("clock_gettime: bad timespec pointer",
-                      ts, 0);
-}|});
-    ("fcntl", ["bad_ptr"], false,
-     {|static SA_UNUSED void sa_cx_guard_fcntl(int cmd,
-                                        const void *arg) {
-  int image = cmd == 5 || cmd == 6 || cmd == 7 ||
-              cmd == 36 || cmd == 37 || cmd == 38 ||
-              cmd == 15 || cmd == 16 ||
-              (cmd >= 1035 && cmd <= 1038);
-  if (!image || !arg) return;
-  sa_cx_guard_bad_ptr("fcntl: expected argument pointer",
-                      arg, 0);
-}|});
-    ("ioctl", ["bad_ptr"; "base"], true,
-     {|static SA_UNUSED void sa_cx_guard_ioctl(int64_t request,
-                                        const void *arg) {
-  int32_t r = (int32_t)request;
-  int image = r == 21531 || r == 21537 || r == 21521 ||
-              r == 21519 || r == 21520 || r == 21586 ||
-              r == 35077 || r == 21522 || r == 21523 ||
-              r == 21524 || r == 21505 || r == 21506 ||
-              r == 21507 || r == 21508;
-  if (image) {
-    if (arg)
-      sa_cx_guard_bad_ptr("ioctl: expected argument pointer",
-                          arg, 0);
-    return;
-  }
-  if (arg && (sa_reg_lookup((void *)arg) >= 0 ||
-              sa_derived_find((void *)arg)))
-    sa_cx_guard_loud(
-        "ioctl: unknown request with pointer argument");
-}|});
-    ("line_slots", ["base"], true,
-     {|static SA_UNUSED void sa_cx_guard_line_slots(const char *name,
-                                             const void *lp,
-                                             const void *np) {
-  const void *slots[2];
-  int k;
-  slots[0] = lp;
-  slots[1] = np;
-  for (k = 0; k < 2; k++) {
-    char msg[96];
-    int64_t rem;
-    if (!slots[k]) {
-      snprintf(msg, sizeof msg, "%s: null buffer", name);
-      sa_cx_guard_loud(msg);
-    }
-    if (sa_cx_guard_wild(slots[k]) ||
-        sa_derived_find((void *)slots[k])) {
-      snprintf(msg, sizeof msg,
-               "%s: expected buffer pointer", name);
-      sa_cx_guard_loud(msg);
-    }
-    rem = sa_reg_lookup((void *)slots[k]);
-    if (rem >= 0 && rem < 8) {
-      snprintf(msg, sizeof msg, "%s: buffer too small",
-               name);
-      sa_cx_guard_loud(msg);
-    }
-  }
-}|});
-    ("stat_buf", ["base"], false,
-     {|static SA_UNUSED void sa_cx_guard_stat_buf(const char *name,
-                                           const void *path,
-                                           const void *buf,
-                                           int is_lstat) {
-  /* wild buffer is loud only after a successful stat;
-     a null buffer keeps the kernel EFAULT return */
-  if (!buf || !sa_cx_guard_wild(buf)) return;
-#if !defined(_WIN32)
-  {
-    extern int access(const char *, int);
-    extern long readlink(const char *, char *,
-                         unsigned long);
-    extern int *__errno_location(void);
-    int saved = *__errno_location();
-    char tmp[2];
-    int ok = access((const char *)path, 0) == 0 ||
-             (is_lstat &&
-              readlink((const char *)path, tmp, 1) >= 0);
-    *__errno_location() = saved;
-    if (!ok) return;
-  }
-#endif
-  {
-    char msg[96];
-    snprintf(msg, sizeof msg, "%s: bad pointer argument",
-             name);
-    sa_cx_guard_loud(msg);
-  }
-}|});
-    ("poll", ["base"], true,
-     {|static SA_UNUSED void sa_cx_guard_poll(const void *fds,
-                                       int64_t nfds) {
-  int64_t rem;
-  if (nfds == 0) return;
-  if (!fds || sa_cx_guard_wild(fds) ||
-      sa_derived_find((void *)fds))
-    sa_cx_guard_loud("poll: bad fds pointer");
-  rem = sa_reg_lookup((void *)fds);
-  if (rem >= 0 && (nfds < 0 || nfds > rem / 8))
-    sa_cx_guard_loud("poll: fds buffer too small for nfds");
-}|});
-    ("select", ["bad_ptr"], false,
-     {|static SA_UNUSED void sa_cx_guard_select(const void *r,
-                                         const void *w,
-                                         const void *x,
-                                         const void *tv) {
-  if (r)
-    sa_cx_guard_bad_ptr("select: bad fd_set pointer", r, 0);
-  if (w)
-    sa_cx_guard_bad_ptr("select: bad fd_set pointer", w, 0);
-  if (x)
-    sa_cx_guard_bad_ptr("select: bad fd_set pointer", x, 0);
-  if (tv)
-    sa_cx_guard_bad_ptr("select: bad timeval pointer", tv, 0);
-}|});
-    ("streams_state", [], false,
-     {|/* L2 bad stream: live FILE* registry with closed
-   tombstones.  fopen/fdopen/freopen/tmpfile results
-   register, fclose and failed freopen tombstone
-   (the interpreter stream stays closed on freopen
-   failure; glibc keeps the allocation, so the
-   tombstone is what makes later use loud instead of
-   a use-after-close).  A never-seen large pointer is
-   a foreign stream (stdin/stdout/stderr, a runtime
-   FILE*) and passes; null/wild/tombstoned is loud.
-   Address reuse clears the tombstone on register. */
-static void **sa_cx_guard_streams SA_UNUSED;
-static uint64_t sa_cx_guard_streams_n SA_UNUSED;
-static uint64_t sa_cx_guard_streams_cap SA_UNUSED;
-static void **sa_cx_guard_closed SA_UNUSED;
-static uint64_t sa_cx_guard_closed_n SA_UNUSED;
-static uint64_t sa_cx_guard_closed_cap SA_UNUSED;|});
-    ("set_has", [], false,
-     {|static SA_UNUSED int sa_cx_guard_set_has(void **tab,
-                                         uint64_t n,
-                                         const void *p) {
-  uint64_t i;
-  for (i = 0; i < n; i++)
-    if (tab[i] == p) return 1;
-  return 0;
-}|});
-    ("set_add", ["set_has"], false,
-     {|static SA_UNUSED void sa_cx_guard_set_add(void ***tab,
-                                          uint64_t *n,
-                                          uint64_t *cap,
-                                          const void *p) {
-  if (sa_cx_guard_set_has(*tab, *n, p)) return;
-  if (*n == *cap) {
-    uint64_t ncap = *cap ? *cap * 2 : 16;
-    void **nt = (void **)realloc(*tab,
-                                 (size_t)ncap * sizeof *nt);
-    if (!nt) return;
-    *tab = nt;
-    *cap = ncap;
-  }
-  (*tab)[*n] = (void *)p;
-  __atomic_store_n(n, *n + 1, __ATOMIC_RELEASE);
-}|});
-    ("set_del", [], false,
-     {|static SA_UNUSED void sa_cx_guard_set_del(void **tab,
-                                          uint64_t *n,
-                                          const void *p) {
-  uint64_t i;
-  for (i = 0; i < *n; i++)
-    if (tab[i] == p) {
-      tab[i] = tab[*n - 1];
-      __atomic_store_n(n, *n - 1, __ATOMIC_RELEASE);
-      return;
-    }
-}|});
-    ("stream", ["base"; "set_has"; "streams_state"], false,
-     {|static SA_UNUSED SA_INLINE void sa_cx_guard_stream(
-    const char *name, const void *p) {
-  int bad;
-  /* residual22 fast path: no closed-stream tombstone
-     exists (acquire load pairs with the release store in
-     set_add/set_del), so a non-null non-wild stream
-     cannot be tombstoned; skip the global lock.  A
-     concurrent fclose of this same stream racing the
-     call is already libc use-after-close UB; a fclose
-     of another stream cannot make this one bad. */
-  if (p && !sa_cx_guard_wild(p) &&
-      __atomic_load_n(&sa_cx_guard_closed_n,
-                      __ATOMIC_ACQUIRE) == 0)
-    return;
-  sa_cx_glock();
-  bad = !p || sa_cx_guard_wild(p) ||
-        sa_cx_guard_set_has(sa_cx_guard_closed,
-                            sa_cx_guard_closed_n, p);
-  sa_cx_gunlock();
-  if (bad) {
-    char msg[96];
-    snprintf(msg, sizeof msg, "%s: bad stream", name);
-    sa_cx_guard_loud(msg);
-  }
-}|});
-    ("stream_open", ["set_del"; "streams_state"; "set_add"], false,
-     {|static SA_UNUSED void sa_cx_guard_stream_open(const void *p) {
-  if (!p) return;
-  sa_cx_glock();
-  sa_cx_guard_set_del(sa_cx_guard_closed,
-                      &sa_cx_guard_closed_n, p);
-  sa_cx_guard_set_add(&sa_cx_guard_streams,
-                      &sa_cx_guard_streams_n,
-                      &sa_cx_guard_streams_cap, p);
-  sa_cx_gunlock();
-}|});
-    ("stream_close", ["set_del"; "streams_state"; "set_add"], false,
-     {|static SA_UNUSED void sa_cx_guard_stream_close(const void *p) {
-  if (!p) return;
-  sa_cx_glock();
-  sa_cx_guard_set_del(sa_cx_guard_streams,
-                      &sa_cx_guard_streams_n, p);
-  sa_cx_guard_set_add(&sa_cx_guard_closed,
-                      &sa_cx_guard_closed_n,
-                      &sa_cx_guard_closed_cap, p);
-  sa_cx_gunlock();
-}|});
-    ("freopen_post", ["stream_open"; "stream_close"], false,
-     {|static SA_UNUSED void sa_cx_guard_freopen_post(
-    const void *old_stream, const void *result) {
-  if (result) {
-    sa_cx_guard_stream_open(result);
-    if (result != old_stream)
-      sa_cx_guard_stream_close(old_stream);
-  } else {
-    sa_cx_guard_stream_close(old_stream);
-  }
-}|});
-    ("fmt_loud", ["base"], false,
-     {|/* L3 format conversions.  Printf-family validation
-   mirrors interp_format's parse (flags, width,
-   precision, length, conversion set, %n, positional,
-   trailing %, missing argument); snprintf/sprintf
-   also measure the formatted length with vsnprintf
-   and check the destination bound.  sscanf simulates
-   the scan over the known input so unreachable
-   conversions and destination sizes match
-   interp_scan; stream scanf validates the format and
-   destination shapes without input reachability
-   (registered divergence).  Star width/precision
-   values are counted, not cap-checked (hole). */
-#include <stdarg.h>
-static SA_UNUSED void sa_cx_guard_fmt_loud(const char *name,
-                                           const char *what) {
-  char msg[160];
-  snprintf(msg, sizeof msg, "%s: %s", name, what);
-  sa_cx_guard_loud(msg);
-}|});
-    ("fmt", ["base"; "fmt_loud"], false,
-     {|static SA_UNUSED const char *sa_cx_guard_fmt(const char *name,
-                                             const void *fmt) {
-  if (!fmt || sa_cx_guard_wild(fmt))
-    sa_cx_guard_fmt_loud(name, "null format");
-  return (const char *)fmt;
-}|});
-    ("printf_fmt", ["fmt"; "fmt_loud"], false,
-     {|static SA_UNUSED void sa_cx_guard_printf_fmt(const char *name,
-                                             const void *fmtv,
-                                             int nargs) {
-  const char *fmt = sa_cx_guard_fmt(name, fmtv);
-  size_t i = 0, n = strlen(fmt);
-  int need = 0;
-  while (i < n) {
-    int length = 0; /* 0 int 1 char 2 short 3 long 4 llong */
-    char conv;
-    if (fmt[i] != '%') {
-      i++;
-      continue;
-    }
-    i++;
-    if (i >= n)
-      sa_cx_guard_fmt_loud(name, "trailing % in format");
-    while (i < n && (fmt[i] == '-' || fmt[i] == '+' ||
-                     fmt[i] == ' ' || fmt[i] == '#' ||
-                     fmt[i] == '0' || fmt[i] == '\''))
-      i++;
-    if (i < n && fmt[i] == 'I')
-      sa_cx_guard_fmt_loud(name, "unsupported flag 'I'");
-    if (i < n && fmt[i] == '*') {
-      i++;
-      need++;
-    } else {
-      long w = 0;
-      while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
-        w = w * 10 + (fmt[i] - '0');
-        if (w > 1000000)
-          sa_cx_guard_fmt_loud(name, "width too large");
-        i++;
-      }
-    }
-    if (i < n && fmt[i] == '$')
-      sa_cx_guard_fmt_loud(
-          name, "positional parameters unsupported");
-    if (i < n && fmt[i] == '.') {
-      i++;
-      if (i < n && fmt[i] == '*') {
-        i++;
-        need++;
-      } else {
-        long p = 0;
-        while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
-          p = p * 10 + (fmt[i] - '0');
-          if (p > 1000000)
-            sa_cx_guard_fmt_loud(name, "precision too large");
-          i++;
-        }
-      }
-    }
-    if (i < n) {
-      if (fmt[i] == 'h') {
-        i++;
-        if (i < n && fmt[i] == 'h') {
-          i++;
-          length = 1;
-        } else
-          length = 2;
-      } else if (fmt[i] == 'l') {
-        i++;
-        if (i < n && fmt[i] == 'l') {
-          i++;
-          length = 4;
-        } else
-          length = 3;
-      } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
-                 fmt[i] == 't' || fmt[i] == 'q') {
-        i++;
-        length = 4;
-      } else if (fmt[i] == 'L') {
-        sa_cx_guard_fmt_loud(name, "long double unsupported");
-      }
-    }
-    if (i >= n)
-      sa_cx_guard_fmt_loud(name, "trailing % in format");
-    conv = fmt[i++];
-    if (conv == '%') continue;
-    need++;
-    if (conv == 'n')
-      sa_cx_guard_fmt_loud(name, "%n unsupported");
-    if (conv == 'd' || conv == 'i' || conv == 'u' ||
-        conv == 'x' || conv == 'X' || conv == 'o')
-      continue;
-    if (conv == 'c') {
-      if (length != 0)
-        sa_cx_guard_fmt_loud(name, "wide %lc unsupported");
-      continue;
-    }
-    if (conv == 's') {
-      if (length != 0)
-        sa_cx_guard_fmt_loud(name, "wide %ls unsupported");
-      continue;
-    }
-    if (conv == 'p') continue;
-    if (conv == 'f' || conv == 'F' || conv == 'e' ||
-        conv == 'E' || conv == 'g' || conv == 'G' ||
-        conv == 'a' || conv == 'A') {
-      if (length != 0 && length != 3)
-        sa_cx_guard_fmt_loud(name, "bad length for float");
-      continue;
-    }
-    {
-      char what[64];
-      snprintf(what, sizeof what,
-               "unsupported conversion '%%%c'", conv);
-      sa_cx_guard_fmt_loud(name, what);
-    }
-  }
-  if (need > nargs)
-    sa_cx_guard_fmt_loud(name, "missing argument");
-}|});
-    ("dest", ["fmt_loud"; "base"], true,
-     {|static SA_UNUSED void sa_cx_guard_dest(const char *name,
-                                       const void *dest,
-                                       int64_t write_len) {
-  int64_t rem;
-  if (!dest)
-    sa_cx_guard_fmt_loud(name, "null destination");
-  if (sa_cx_guard_wild(dest) ||
-      sa_derived_find((void *)dest))
-    sa_cx_guard_fmt_loud(name,
-                         "expected destination pointer");
-  rem = sa_reg_lookup((void *)dest);
-  if (rem >= 0 && write_len > rem)
-    sa_cx_guard_fmt_loud(name, "destination too small");
-}|});
-    ("is_ws", [], false,
-     {|static SA_UNUSED int sa_cx_guard_is_ws(char c) {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\v' ||
-         c == '\f' || c == '\r';
-}|});
-    ("scan_spec", ["fmt_loud"], false,
-     {|/* one scan conversion spec; returns conv or 0 at end.
-   Advances *ip past the spec (scanset body included,
-   set filled when non-null). */
-static SA_UNUSED char sa_cx_guard_scan_spec(
-    const char *name, const char *fmt, size_t *ip,
-    int *suppress, long *width, int *length, int *nbytes,
-    unsigned char *set, int *negate) {
-  size_t i = *ip, n = strlen(fmt);
-  char conv;
-  *suppress = 0;
-  *width = -1;
-  *length = 0;
-  *nbytes = 4;
-  if (fmt[i] == '*') {
-    *suppress = 1;
-    i++;
-  }
-  {
-    long w = 0;
-    int saw = 0;
-    while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
-      saw = 1;
-      w = w * 10 + (fmt[i] - '0');
-      if (w > 1000000)
-        sa_cx_guard_fmt_loud(name, "width too large");
-      i++;
-    }
-    if (saw && w > 0) *width = w;
-  }
-  if (i < n && fmt[i] == '$')
-    sa_cx_guard_fmt_loud(
-        name, "positional parameters unsupported");
-  if (i < n) {
-    if (fmt[i] == 'h') {
-      i++;
-      if (i < n && fmt[i] == 'h') {
-        i++;
-        *length = 1;
-        *nbytes = 1;
-      } else {
-        *length = 2;
-        *nbytes = 2;
-      }
-    } else if (fmt[i] == 'l') {
-      i++;
-      if (i < n && fmt[i] == 'l') {
-        i++;
-        *length = 4;
-      } else
-        *length = 3;
-      *nbytes = 8;
-    } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
-               fmt[i] == 't' || fmt[i] == 'q') {
-      i++;
-      *length = 4;
-      *nbytes = 8;
-    } else if (fmt[i] == 'L') {
-      sa_cx_guard_fmt_loud(name, "long double unsupported");
-    }
-  }
-  if (i >= n)
-    sa_cx_guard_fmt_loud(name, "trailing % in format");
-  conv = fmt[i++];
-  if (conv == '[') {
-    int first = 1, closed = 0;
-    *negate = 0;
-    if (set) memset(set, 0, 256);
-    if (i < n && fmt[i] == '^') {
-      *negate = 1;
-      i++;
-    }
-    while (i < n && !closed) {
-      char ch = fmt[i];
-      if (ch == ']' && !first) {
-        closed = 1;
-        i++;
-      } else {
-        first = 0;
-        if (i + 2 < n && fmt[i + 1] == '-' &&
-            fmt[i + 2] != ']') {
-          if (set) {
-            int k;
-            for (k = (unsigned char)ch;
-                 k <= (unsigned char)fmt[i + 2]; k++)
-              set[k] = 1;
-          }
-          i += 3;
-        } else {
-          if (set) set[(unsigned char)ch] = 1;
-          i++;
-        }
-      }
-    }
-    if (!closed)
-      sa_cx_guard_fmt_loud(name, "unterminated scanset");
-  }
-  *ip = i;
-  return conv;
-}|});
-    ("scan_conv_check", ["fmt_loud"], false,
-     {|static SA_UNUSED void sa_cx_guard_scan_conv_check(
-    const char *name, char conv, int length) {
-  if (strchr("diuxXo", conv)) return;
-  if (strchr("fFeEgGaA", conv)) {
-    if (length == 1 || length == 2)
-      sa_cx_guard_fmt_loud(name, "unsupported float length");
-    return;
-  }
-  if (conv == 's' || conv == '[') {
-    if (length == 3 || length == 4)
-      sa_cx_guard_fmt_loud(name, "wide string unsupported");
-    return;
-  }
-  if (conv == 'c') {
-    if (length == 3 || length == 4)
-      sa_cx_guard_fmt_loud(name, "wide char unsupported");
-    return;
-  }
-  if (conv == 'n') return;
-  {
-    char what[64];
-    snprintf(what, sizeof what,
-             "unsupported conversion '%%%c'", conv);
-    sa_cx_guard_fmt_loud(name, what);
-  }
-}|});
-    ("scan_stream", ["fmt"; "fmt_loud"; "scan_spec"; "scan_conv_check"; "dest"], false,
-     {|static SA_UNUSED void sa_cx_guard_scan_stream(
-    const char *name, const void *fmtv, int nargs,
-    const uint64_t *dests) {
-  const char *fmt = sa_cx_guard_fmt(name, fmtv);
-  size_t i = 0, n = strlen(fmt);
-  int di = 0;
-  while (i < n) {
-    int suppress, length, nbytes, negate;
-    long width;
-    char conv;
-    if (fmt[i] != '%') {
-      i++;
-      continue;
-    }
-    i++;
-    if (i >= n)
-      sa_cx_guard_fmt_loud(name, "trailing % in format");
-    if (fmt[i] == '%') {
-      i++;
-      continue;
-    }
-    conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
-                                 &width, &length, &nbytes,
-                                 (unsigned char *)0,
-                                 &negate);
-    sa_cx_guard_scan_conv_check(name, conv, length);
-    if (!suppress) {
-      int64_t wl;
-      if (di >= nargs)
-        sa_cx_guard_fmt_loud(name, "missing argument");
-      if (conv == 's' || conv == '[')
-        wl = width >= 0 ? width + 1 : 0;
-      else if (conv == 'c')
-        wl = width >= 0 ? width : 1;
-      else if (strchr("fFeEgGaA", conv))
-        wl = (length == 3 || length == 4) ? 8 : 4;
-      else
-        wl = nbytes;
-      sa_cx_guard_dest(name,
-                       (const void *)(uintptr_t)dests[di],
-                       wl);
-      di++;
-    }
-  }
-}|});
-    ("sscanf", ["base"; "fmt_loud"; "fmt"; "is_ws"; "scan_spec"; "scan_conv_check"; "dest"], false,
-     {|static SA_UNUSED void sa_cx_guard_sscanf(const void *inputv,
-                                         const void *fmtv,
-                                         int nargs, ...) {
-  const char *name = "sscanf";
-  const char *input;
-  const char *fmt;
-  uint64_t dests[64];
-  va_list ap;
-  int k;
-  size_t i = 0, n, pos = 0, ilen;
-  int di = 0;
-  if (!inputv || sa_cx_guard_wild(inputv))
-    sa_cx_guard_fmt_loud(name, "null input");
-  input = (const char *)inputv;
-  fmt = sa_cx_guard_fmt(name, fmtv);
-  if (nargs > 64) nargs = 64;
-  va_start(ap, nargs);
-  for (k = 0; k < nargs; k++) dests[k] = va_arg(ap, uint64_t);
-  va_end(ap);
-  n = strlen(fmt);
-  ilen = strlen(input);
-  while (i < n) {
-    int suppress, length, nbytes, negate;
-    long width;
-    char conv;
-    if (sa_cx_guard_is_ws(fmt[i])) {
-      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
-        pos++;
-      i++;
-      continue;
-    }
-    if (fmt[i] != '%') {
-      if (pos >= ilen || input[pos] != fmt[i]) return;
-      pos++;
-      i++;
-      continue;
-    }
-    i++;
-    if (i >= n)
-      sa_cx_guard_fmt_loud(name, "trailing % in format");
-    if (fmt[i] == '%') {
-      i++;
-      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
-        pos++;
-      if (pos >= ilen || input[pos] != '%') return;
-      pos++;
-      continue;
-    }
-    {
-      unsigned char set[256];
-      size_t start;
-      long limit;
-      conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
-                                   &width, &length, &nbytes,
-                                   set, &negate);
-      sa_cx_guard_scan_conv_check(name, conv, length);
-      if (conv == 'n') {
-        if (!suppress) {
-          if (di >= nargs)
-            sa_cx_guard_fmt_loud(name, "missing argument");
-          sa_cx_guard_dest(
-              name, (const void *)(uintptr_t)dests[di],
-              nbytes);
-          di++;
-        }
-        continue;
-      }
-      if (conv != 'c' && conv != '[')
-        while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
-          pos++;
-      if (pos >= ilen) return;
-      start = pos;
-      limit = width >= 0 ? (long)pos + width : (long)ilen;
-      if (limit > (long)ilen) limit = (long)ilen;
-      if (strchr("diuxXo", conv)) {
-        size_t p = pos;
-        int base = conv == 'o' ? 8
-                   : (conv == 'x' || conv == 'X' ||
-                      conv == 'i')
-                       ? 16
-                       : 10;
-        int digits = 0;
-        if (p < (size_t)limit &&
-            (input[p] == '+' || input[p] == '-'))
-          p++;
-        if (base == 16 && p + 1 < (size_t)limit &&
-            input[p] == '0' &&
-            (input[p + 1] == 'x' || input[p + 1] == 'X'))
-          p += 2;
-        else if (conv == 'i' && p < (size_t)limit &&
-                 input[p] == '0')
-          base = 8;
-        while (p < (size_t)limit) {
-          char c = input[p];
-          int ok = (c >= '0' && c <= '9' &&
-                    c - '0' < base) ||
-                   (base == 16 &&
-                    ((c >= 'a' && c <= 'f') ||
-                     (c >= 'A' && c <= 'F')));
-          if (!ok) break;
-          digits++;
-          p++;
-        }
-        if (!digits) return;
-        pos = p;
-      } else if (strchr("fFeEgGaA", conv)) {
-        size_t p = pos;
-        int digits = 0;
-        if (p < (size_t)limit &&
-            (input[p] == '+' || input[p] == '-'))
-          p++;
-        while (p < (size_t)limit &&
-               ((input[p] >= '0' && input[p] <= '9') ||
-                input[p] == '.')) {
-          if (input[p] != '.') digits++;
-          p++;
-        }
-        if (!digits) {
-          /* inf/nan word shapes */
-          if (p + 2 < (size_t)limit &&
-              (strncmp(input + p, "inf", 3) == 0 ||
-               strncmp(input + p, "INF", 3) == 0 ||
-               strncmp(input + p, "nan", 3) == 0 ||
-               strncmp(input + p, "NAN", 3) == 0))
-            p += 3;
-          else
-            return;
-        }
-        if (p < (size_t)limit &&
-            (input[p] == 'e' || input[p] == 'E' ||
-             input[p] == 'p' || input[p] == 'P')) {
-          p++;
-          if (p < (size_t)limit &&
-              (input[p] == '+' || input[p] == '-'))
-            p++;
-          while (p < (size_t)limit && input[p] >= '0' &&
-                 input[p] <= '9')
-            p++;
-        }
-        pos = p;
-      } else if (conv == 's') {
-        while (pos < (size_t)limit &&
-               !sa_cx_guard_is_ws(input[pos]))
-          pos++;
-        if (pos == start) return;
-      } else if (conv == 'c') {
-        long want = width >= 0 ? width : 1;
-        long avail = (long)ilen - (long)pos;
-        if (want > avail) want = avail;
-        pos += (size_t)want;
-      } else if (conv == '[') {
-        while (pos < (size_t)limit &&
-               (set[(unsigned char)input[pos]] != 0) !=
-                   (negate != 0))
-          pos++;
-        if (pos == start) return;
-      }
-      if (!suppress) {
-        int64_t wl;
-        if (di >= nargs)
-          sa_cx_guard_fmt_loud(name, "missing argument");
-        if (conv == 's' || conv == '[')
-          wl = (int64_t)(pos - start) + 1;
-        else if (conv == 'c')
-          wl = (int64_t)(pos - start);
-        else if (strchr("fFeEgGaA", conv))
-          wl = (length == 3 || length == 4) ? 8 : 4;
-        else
-          wl = nbytes;
-        sa_cx_guard_dest(
-            name, (const void *)(uintptr_t)dests[di], wl);
-        di++;
-      }
-    }
-  }
-}|});
-    ("snprintf_buf", ["fmt_loud"; "base"], true,
-     {|static SA_UNUSED void sa_cx_guard_snprintf_buf(
-    const char *name, const void *buf, int64_t cap,
-    int is_snprintf, const char *fmt, va_list ap) {
-  va_list aq;
-  int len;
-  int64_t write_len;
-  /* residual22 fast path: skip the vsnprintf measure
-     when the bound outcome is already decided.  For
-     snprintf with cap > 0 the write is at most cap
-     bytes including the NUL, so a registered remainder
-     >= cap (or an unknown foreign buffer, remainder
-     < 0) passes for every formatted length, exactly as
-     the measure path below concludes; sprintf likewise
-     passes on an unknown buffer.  Null/wild/derived
-     buffers keep the original measure-first order, so
-     the len < 0 silent return shape is unchanged. */
-  if (buf && !sa_cx_guard_wild(buf) &&
-      !sa_derived_find((void *)buf)) {
-    int64_t rem;
-    /* thread-local memo hit (generation-stamped, the
-       same lock-free predicate the mem fast paths use)
-       proves the remainder without the registry lock */
-    if (sa_reg_memo_base &&
-        sa_reg_memo_gen ==
-            __atomic_load_n(&sa_reg_gen, __ATOMIC_RELAXED) &&
-        (uintptr_t)buf >= (uintptr_t)sa_reg_memo_base &&
-        (uintptr_t)buf - (uintptr_t)sa_reg_memo_base <
-            sa_reg_memo_size) {
-      rem = (int64_t)(sa_reg_memo_size -
-                      ((uintptr_t)buf -
-                       (uintptr_t)sa_reg_memo_base));
-      if (!is_snprintf || (cap > 0 && rem >= cap)) return;
-    }
-    rem = sa_reg_lookup((void *)buf);
-    if (rem < 0 || (is_snprintf && cap > 0 && rem >= cap))
-      return;
-  }
-  va_copy(aq, ap);
-  len = vsnprintf((char *)0, 0, fmt, aq);
-  va_end(aq);
-  if (len < 0) return;
-  if (!is_snprintf)
-    write_len = len;
-  else if (cap == 0)
-    return;
-  else if (cap < 0 || cap > (int64_t)len + 1)
-    write_len = len;
-  else
-    write_len = cap - 1;
-  if (!buf)
-    sa_cx_guard_fmt_loud(name, "null buffer");
-  if (sa_cx_guard_wild(buf) ||
-      sa_derived_find((void *)buf))
-    sa_cx_guard_fmt_loud(name, "expected buffer pointer");
-  {
-    int64_t rem = sa_reg_lookup((void *)buf);
-    if (rem >= 0 && write_len + 1 > rem)
-      sa_cx_guard_fmt_loud(name, "buffer too small");
-  }
-}|});
-    ("snprintf", ["printf_fmt"; "snprintf_buf"], false,
-     {|static SA_UNUSED void sa_cx_guard_snprintf(const void *buf,
-                                           uint64_t cap,
-                                           const void *fmtv,
-                                           int nargs, ...) {
-  const char *fmt;
-  va_list ap;
-  sa_cx_guard_printf_fmt("snprintf", fmtv, nargs);
-  fmt = (const char *)fmtv;
-  va_start(ap, nargs);
-  sa_cx_guard_snprintf_buf("snprintf", buf, (int64_t)cap, 1,
-                           fmt, ap);
-  va_end(ap);
-}|});
-    ("sprintf", ["printf_fmt"; "snprintf_buf"], false,
-     {|static SA_UNUSED void sa_cx_guard_sprintf(const void *buf,
-                                          const void *fmtv,
-                                          int nargs, ...) {
-  const char *fmt;
-  va_list ap;
-  sa_cx_guard_printf_fmt("sprintf", fmtv, nargs);
-  fmt = (const char *)fmtv;
-  va_start(ap, nargs);
-  sa_cx_guard_snprintf_buf("sprintf", buf, 0, 0, fmt, ap);
-  va_end(ap);
-}|});
-    ("ifaddrs_state", [], false,
-     {|/* L5 registry/store: live getifaddrs list heads.
-   freeifaddrs of anything but a live head (second
-   free, interior node, wild/zeroed buffer) is loud;
-   NULL is a no-op.  readdir/closedir carry the D1
-   narrow guard below (mismatch9); a true DIR
-   registry stays with inventory166. */
-static void **sa_cx_guard_ifaddrs SA_UNUSED;
-static uint64_t sa_cx_guard_ifaddrs_n SA_UNUSED;
-static uint64_t sa_cx_guard_ifaddrs_cap SA_UNUSED;|});
-    ("ifaddrs_open", ["set_add"; "ifaddrs_state"], false,
-     {|static SA_UNUSED void sa_cx_guard_ifaddrs_open(
-    const void *head) {
-  if (!head) return;
-  sa_cx_glock();
-  sa_cx_guard_set_add(&sa_cx_guard_ifaddrs,
-                      &sa_cx_guard_ifaddrs_n,
-                      &sa_cx_guard_ifaddrs_cap, head);
-  sa_cx_gunlock();
-}|});
-    ("freeifaddrs", ["set_has"; "ifaddrs_state"; "set_del"; "base"], false,
-     {|static SA_UNUSED void sa_cx_guard_freeifaddrs(
-    const void *head) {
-  int live;
-  if (!head) return;
-  sa_cx_glock();
-  live = sa_cx_guard_set_has(sa_cx_guard_ifaddrs,
-                             sa_cx_guard_ifaddrs_n, head);
-  if (live)
-    sa_cx_guard_set_del(sa_cx_guard_ifaddrs,
-                        &sa_cx_guard_ifaddrs_n, head);
-  sa_cx_gunlock();
-  if (!live)
-    sa_cx_guard_loud(
-        "freeifaddrs: not a live getifaddrs list head "
-        "(glibc double-free / invalid-pointer shape)");
-}|});
-    ("dir", ["base"], true,
-     {|/* DIR narrow guard D1 (mismatch9, muse 84320;
-   DQ1-DQ7 ruling 83278): the interpreter has no DIR
-   source (opendir held with inventory166) and loudly
-   rejects closedir of any non-null pointer and
-   readdir of any pointer.  The C end mirrors that
-   only for provably non-DIR shapes -- readdir(NULL)
-   and pointers the allocation registry resolves
-   (stack_alloc/alloc buffers, incl. derived past-end
-   provenance) -- with the interpreter text verbatim.
-   closedir(NULL) keeps the true -1/EINVAL shape and
-   foreign DIR pointers (rt/FFI supplied, never in the
-   SA registry) pass through to true libc; wild
-   forged pointers stay the registered guard hole. */
-static SA_UNUSED void sa_cx_guard_dir(const char *name,
-                                      const void *p,
-                                      int is_readdir) {
-  char msg[128];
-  if (!p) {
-    if (is_readdir)
-      sa_cx_guard_loud(
-          "readdir: no DIR source in the interpreter "
-          "yet (opendir unimplemented)");
-    return;
-  }
-  if (sa_reg_lookup((void *)p) >= 0
-      || sa_derived_find((void *)p)) {
-    snprintf(msg, sizeof msg,
-             "%s: no DIR source in the interpreter yet "
-             "(opendir unimplemented)",
-             name);
-    sa_cx_guard_loud(msg);
-  }
-}|});
-    ("abort_text", [], false,
-     {|/* abort text AB1 (mismatch9, muse 84320;
-   AQ1-AQ8 ruling 83243): write the interpreter PANIC
-   line verbatim before the true libc abort() call at
-   the call site, so stderr matches while the signal
-   death (SIGABRT, buffered stdio dropped, atexit not
-   run) keeps the glibc shape.  PQ8 (muse 86547)
-   unified the exit form three-end signaled 6 and
-   retired KF-ABT-01. */
-static SA_UNUSED void sa_cx_abort_text(void) {
-  fprintf(stderr, "PANIC: code=134 abort\n");
-}|});
-    ("store_out", ["base"], false,
-     {|static SA_UNUSED void sa_cx_guard_store_out(const void *out) {
-  if (!out || sa_cx_guard_wild(out))
-    sa_cx_guard_loud("store to non-pointer");
-}|}) ]
+  [ ("base", [], false);
+    ("cap", ["base"], true);
+    ("cap_in", ["base"], true);
+    ("fread", ["base"], true);
+    ("cap_in2", ["base"], true);
+    ("open_accmode", [], false);
+    ("null_string", ["base"], false);
+    ("mode", ["null_string"; "base"], false);
+    ("socket", ["base"], false);
+    ("lseek", ["base"], false);
+    ("execvpe", ["null_string"; "base"], false);
+    ("truncate", ["null_string"], false);
+    ("bad_ptr", ["base"], true);
+    ("accept", ["bad_ptr"], false);
+    ("clock", ["base"; "bad_ptr"], false);
+    ("fcntl", ["bad_ptr"], false);
+    ("ioctl", ["bad_ptr"; "base"], true);
+    ("line_slots", ["base"], true);
+    ("stat_buf", ["base"], false);
+    ("poll", ["base"], true);
+    ("select", ["bad_ptr"], false);
+    ("streams_state", [], false);
+    ("set_has", [], false);
+    ("set_add", ["set_has"], false);
+    ("set_del", [], false);
+    ("stream", ["base"; "set_has"; "streams_state"], false);
+    ("stream_open", ["set_del"; "streams_state"; "set_add"], false);
+    ("stream_close", ["set_del"; "streams_state"; "set_add"], false);
+    ("freopen_post", ["stream_open"; "stream_close"], false);
+    ("fmt_loud", ["base"], false);
+    ("fmt", ["base"; "fmt_loud"], false);
+    ("printf_fmt", ["fmt"; "fmt_loud"], false);
+    ("dest", ["fmt_loud"; "base"], true);
+    ("is_ws", [], false);
+    ("scan_spec", ["fmt_loud"], false);
+    ("scan_conv_check", ["fmt_loud"], false);
+    ("scan_stream", ["fmt"; "fmt_loud"; "scan_spec"; "scan_conv_check"; "dest"], false);
+    ("sscanf", ["base"; "fmt_loud"; "fmt"; "is_ws"; "scan_spec"; "scan_conv_check"; "dest"], false);
+    ("snprintf_buf", ["fmt_loud"; "base"], true);
+    ("snprintf", ["printf_fmt"; "snprintf_buf"], false);
+    ("sprintf", ["printf_fmt"; "snprintf_buf"], false);
+    ("ifaddrs_state", [], false);
+    ("ifaddrs_open", ["set_add"; "ifaddrs_state"], false);
+    ("freeifaddrs", ["set_has"; "ifaddrs_state"; "set_del"; "base"], false);
+    ("dir", ["base"], true);
+    ("abort_text", [], false);
+    ("store_out", ["base"], false) ]
 
 (* extern name -> guard chunks its call site references
    (guard statement, post statement, open accmode).
@@ -4791,7 +3402,13 @@ type family_span = {
    segment100 and left no standalone group;
    segment101 (100404) adds the rsa/core2/fe medium
    literals -- rsa 10548B/13 pieces, core2
-   47179B/61, fe (ed||ecdsa field core) 2803B/10)
+   47179B/61, fe (ed||ecdsa field core) 2803B/10;
+   those three rose to families at segment102 and
+   left no standalone group; segment105 (100775)
+   adds the bcrypt/unicode/aes medium literals --
+   bcrypt 23635B/15 pieces, unicode 235554B/15,
+   aes 9978B/8, the last single-literal emit sites
+   >=2000B)
    without extending the
    segment83 family registration to them: a piece
    group declares no defined names, verdict class or
@@ -6761,6 +5378,3520 @@ let mem_decl : family_decl =
         ("sa_cx_libc_realloc", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_libc_realloc"; "sa_cx_libc_realloc_impl"]);
       ];
     fam_unnamed_refs = ["sa_cx_mem_ent"] }
+(* Segment102 (100498): the rsa/core2/fe piece
+   groups of segment101 -- core2 (47179B/61
+   pieces), rsa (10548B/13) and fe (2803B/10,
+   ed||ecdsa field core) -- move to full
+   per-family registration, muse ruling
+   rsa/core2/fe per-family registration after
+   segment101 (probe: core2 52 droppable
+   names/245 reference edges/3 unnamed union
+   edges, rsa 12/58/0, fe 9/38/1; 73 names/341
+   edges total, est. 199 corpus entries at occ
+   1/6/6, all named entries droppable, no root
+   names, unnamed entries root, no variant/
+   multi-name/paste surprise, pp pieces core2 6
+   and rsa 1 ordinary chunks, no plain
+   unit-name or non-sa_/SA_ edges, no name
+   overlap with the twenty-three registered
+   families (1160 names) or each other,
+   closure-extra estimate 0).  The declarations
+   are authored next to the emission literals
+   like the need_*/present/shared/http/task/
+   crypto/env/ed/ecdsa/od1/mem declarations;
+   the pieces and their span registration are
+   segment101's, unchanged.  Shadow first
+   ([fs_cut] false), cut after the dual came
+   back all-zero (corpus aligned 65111 ->
+   65310, name/verdict/straddle/declared-
+   missing/overlap and ref group/closure-
+   missing/decl counters all zero,
+   ref_fallback 0, ref_closure_extra_entry
+   unchanged 1031, bytes identical): trio
+   entries now read verdict and reference list
+   from the declarations under the
+   segment83/84 guards, span counts as family
+   span.  These were the last standalone piece groups,
+   so the [emit_pieces] registrar is removed
+   again (segment93/100 precedent); the
+   piece-group analysis surface stays for the
+   synthetic guards. *)
+let core2_decl : family_decl =
+  { fam_name = "core2_present";
+    fam_droppable_names =
+      [ "sa_cx_parse_ipv4"; "sa_cx_parse_port"; "sa_cx_hex_group";
+        "sa_cx_split"; "sa_cx_expand_side"; "sa_cx_parse_ipv6";
+        "sa_cx_parse_scope"; "sa_cx_parse_ipv6_scoped"; "sa_cx_format_ipv6";
+        "sa_cx_format_out"; "sa_cx_net_ipv4_parse"; "sa_cx_net_ipv6_parse";
+        "sa_cx_net_sock_v4_parse"; "sa_cx_net_sock_v6_parse"; "sa_cx_net_ipv4_format";
+        "sa_cx_net_ipv6_format"; "sa_cx_net_sock_v4_format"; "sa_cx_net_sock_v6_format";
+        "sa_cx_base64url_encode"; "sa_cx_b64url_val"; "sa_cx_base64url_decode";
+        "sa_cx_b64dec"; "sa_cx_hexdec"; "sa_cx_mfind_u8";
+        "sa_cx_mfind_u32"; "sa_cx_esc_html"; "sa_cx_parse_float";
+        "sa_cx_ws_frame_parse"; "sa_cx_ws_unmask"; "sa_cx_ws_loud";
+        "sa_cx_ws_i63"; "sa_cx_ws_rol"; "sa_cx_ws_sha1_block";
+        "sa_cx_ws_sha1_update"; "sa_cx_ws_sha1_final"; "sa_cx_ws_accept_key";
+        "sa_cx_ws_frame_build"; "sa_cx_url_copy_out"; "sa_cx_url_parse_port";
+        "sa_cx_url_parse"; "sa_cx_div_floor"; "sa_cx_mod_floor";
+        "sa_cx_civil_parts"; "sa_cx_days_from_civil"; "sa_cx_time_get";
+        "sa_cx_time_set_field"; "sa_cx_pad_num"; "sa_cx_time_iso_handle";
+        "sa_cx_iso_take"; "sa_cx_parse_iso_ms"; "sa_cx_time_parse_iso";
+        "sa_cx_time_format_utc_handle" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_parse_ipv4", ["SA_UNUSED"; "sa_cx_parse_ipv4"]);
+        ("sa_cx_parse_port", ["SA_UNUSED"; "sa_cx_parse_port"]);
+        ("sa_cx_hex_group", ["SA_UNUSED"; "sa_cx_hex_group"]);
+        ("sa_cx_split", ["SA_UNUSED"; "sa_cx_slice"; "sa_cx_split"]);
+        ("sa_cx_expand_side", ["SA_UNUSED"; "sa_cx_expand_side"; "sa_cx_hex_group"; "sa_cx_parse_ipv4"; "sa_cx_slice"]);
+        ("sa_cx_parse_ipv6", ["SA_UNUSED"; "sa_cx_expand_side"; "sa_cx_parse_ipv6"; "sa_cx_slice"; "sa_cx_split"]);
+        ("sa_cx_parse_scope", ["SA_CX_HAVE_IF_NAMETOINDEX"; "SA_UNUSED"; "sa_cx_parse_scope"]);
+        ("sa_cx_parse_ipv6_scoped", ["SA_UNUSED"; "sa_cx_parse_ipv6"; "sa_cx_parse_ipv6_scoped"; "sa_cx_parse_scope"]);
+        ("sa_cx_format_ipv6", ["SA_UNUSED"; "sa_cx_format_ipv6"]);
+        ("sa_cx_format_out", ["SA_UNUSED"; "sa_cx_format_out"; "sa_cx_out_copy"; "sa_cx_slot64"]);
+        ("sa_cx_net_ipv4_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_net_ipv4_parse"; "sa_cx_out_copy"; "sa_cx_out_zero"; "sa_cx_parse_ipv4"; "sa_cx_stage"]);
+        ("sa_cx_net_ipv6_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_net_ipv6_parse"; "sa_cx_out_copy"; "sa_cx_out_zero"; "sa_cx_parse_ipv6_scoped"; "sa_cx_stage"]);
+        ("sa_cx_net_sock_v4_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_net_sock_v4_parse"; "sa_cx_out_begin"; "sa_cx_out_end"; "sa_cx_out_zero"; "sa_cx_parse_ipv4"; "sa_cx_parse_port"; "sa_cx_stage"]);
+        ("sa_cx_net_sock_v6_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_net_sock_v6_parse"; "sa_cx_out_begin"; "sa_cx_out_end"; "sa_cx_out_zero"; "sa_cx_parse_ipv6_scoped"; "sa_cx_parse_port"; "sa_cx_stage"]);
+        ("sa_cx_net_ipv4_format", ["SA_UNUSED"; "sa_cx_format_out"; "sa_cx_net_ipv4_format"; "sa_cx_slot64"]);
+        ("sa_cx_net_ipv6_format", ["SA_UNUSED"; "sa_cx_format_ipv6"; "sa_cx_format_out"; "sa_cx_net_ipv6_format"; "sa_cx_slot64"]);
+        ("sa_cx_net_sock_v4_format", ["SA_UNUSED"; "sa_cx_format_out"; "sa_cx_net_sock_v4_format"; "sa_cx_slot64"]);
+        ("sa_cx_net_sock_v6_format", ["SA_UNUSED"; "sa_cx_format_ipv6"; "sa_cx_format_out"; "sa_cx_net_sock_v6_format"; "sa_cx_slot64"]);
+        ("sa_cx_base64url_encode", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_base64url_encode"; "sa_cx_out_begin"; "sa_cx_out_end"; "sa_cx_overlap"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_b64url_val", ["SA_UNUSED"; "sa_cx_b64url_val"]);
+        ("sa_cx_base64url_decode", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_b64url_val"; "sa_cx_base64url_decode"; "sa_cx_out_begin"; "sa_cx_out_end"; "sa_cx_overlap"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_b64dec", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_b64dec"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_hexdec", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_hexdec"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_mfind_u8", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_mfind_u8"; "sa_cx_stage"]);
+        ("sa_cx_mfind_u32", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_mfind_u32"; "sa_cx_stage"]);
+        ("sa_cx_esc_html", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_esc_html"; "sa_cx_out_copy"; "sa_cx_stage"]);
+        ("sa_cx_parse_float", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_parse_float"; "sa_cx_stage"]);
+        ("sa_cx_ws_frame_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_slot64"; "sa_cx_stage"; "sa_cx_ws_frame_parse"]);
+        ("sa_cx_ws_unmask", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_stage"; "sa_cx_ws_unmask"]);
+        ("sa_cx_ws_loud", ["SA_UNUSED"; "sa_cx_ws_loud"]);
+        ("sa_cx_ws_i63", ["SA_UNUSED"; "sa_cx_ws_i63"]);
+        ("sa_cx_ws_rol", ["SA_UNUSED"; "sa_cx_ws_rol"]);
+        ("sa_cx_ws_sha1_block", ["SA_UNUSED"; "sa_cx_ws_rol"; "sa_cx_ws_sha1_block"; "sa_cx_ws_sha1_ctx"]);
+        ("sa_cx_ws_sha1_update", ["SA_UNUSED"; "sa_cx_ws_sha1_block"; "sa_cx_ws_sha1_ctx"; "sa_cx_ws_sha1_update"]);
+        ("sa_cx_ws_sha1_final", ["SA_UNUSED"; "sa_cx_ws_sha1_block"; "sa_cx_ws_sha1_ctx"; "sa_cx_ws_sha1_final"; "sa_cx_ws_sha1_update"]);
+        ("sa_cx_ws_accept_key", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"; "sa_cx_ws_accept_key"; "sa_cx_ws_i63"; "sa_cx_ws_loud"; "sa_cx_ws_sha1_ctx"; "sa_cx_ws_sha1_final"; "sa_cx_ws_sha1_update"]);
+        ("sa_cx_ws_frame_build", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"; "sa_cx_ws_frame_build"; "sa_cx_ws_i63"; "sa_cx_ws_loud"]);
+        ("sa_cx_url_copy_out", ["SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_url_copy_out"]);
+        ("sa_cx_url_parse_port", ["SA_UNUSED"; "sa_cx_url_parse_port"]);
+        ("sa_cx_url_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_alias_snapshot"; "sa_cx_overlap"; "sa_cx_slot32"; "sa_cx_stage"; "sa_cx_url_copy_out"; "sa_cx_url_parse"; "sa_cx_url_parse_port"]);
+        ("sa_cx_div_floor", ["SA_UNUSED"; "sa_cx_div_floor"]);
+        ("sa_cx_mod_floor", ["SA_UNUSED"; "sa_cx_mod_floor"]);
+        ("sa_cx_civil_parts", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_div_floor"; "sa_cx_mod_floor"]);
+        ("sa_cx_days_from_civil", ["SA_UNUSED"; "sa_cx_days_from_civil"; "sa_cx_div_floor"; "sa_cx_mod_floor"]);
+        ("sa_cx_time_get", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_mod_floor"; "sa_cx_time_get"]);
+        ("sa_cx_time_set_field", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_days_from_civil"; "sa_cx_div_floor"; "sa_cx_mod_floor"; "sa_cx_time_set_field"]);
+        ("sa_cx_pad_num", ["SA_UNUSED"; "sa_cx_pad_num"]);
+        ("sa_cx_time_iso_handle", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_pad_num"; "sa_cx_time_iso_handle"; "sa_fmt_new"]);
+        ("sa_cx_iso_take", ["SA_UNUSED"; "sa_cx_iso_take"]);
+        ("sa_cx_parse_iso_ms", ["SA_UNUSED"; "sa_cx_days_from_civil"; "sa_cx_iso_take"; "sa_cx_mod_floor"; "sa_cx_parse_iso_ms"]);
+        ("sa_cx_time_parse_iso", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_parse_iso_ms"; "sa_cx_slot64"; "sa_cx_time_parse_iso"; "sa_panic"]);
+        ("sa_cx_time_format_utc_handle", ["SA_UNUSED"; "sa_cx_civil"; "sa_cx_civil_parts"; "sa_cx_mod_floor"; "sa_cx_pad_num"; "sa_cx_time_format_utc_handle"; "sa_fmt_new"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_civil"; "sa_cx_slice"; "sa_cx_ws_sha1_ctx"] }
+let rsa_decl : family_decl =
+  { fam_name = "rsa_present";
+    fam_droppable_names =
+      [ "sa_cx_der_rsa_private"; "sa_cx_bn_limbs"; "sa_cx_bn_of_bytes";
+        "sa_cx_bn_to_bytes"; "sa_cx_bn_cmp"; "sa_cx_bn_sub_inplace";
+        "sa_cx_bn_mulmod"; "sa_cx_bn_modexp"; "sa_cx_rsa_prefix";
+        "sa_cx_rsa_emsa"; "sa_cx_rsa_pkcs1_verify"; "sa_cx_rsa_pkcs1_sign" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_der_rsa_private", ["SA_UNUSED"; "sa_cx_der_children"; "sa_cx_der_elem"; "sa_cx_der_int_mag"; "sa_cx_der_oid_is"; "sa_cx_der_rsa_private"; "sa_cx_der_top"]);
+        ("sa_cx_bn_limbs", ["SA_UNUSED"; "sa_cx_bn_limbs"]);
+        ("sa_cx_bn_of_bytes", ["SA_UNUSED"; "sa_cx_bn_of_bytes"]);
+        ("sa_cx_bn_to_bytes", ["SA_UNUSED"; "sa_cx_bn_to_bytes"]);
+        ("sa_cx_bn_cmp", ["SA_UNUSED"; "sa_cx_bn_cmp"]);
+        ("sa_cx_bn_sub_inplace", ["SA_UNUSED"; "sa_cx_bn_sub_inplace"]);
+        ("sa_cx_bn_mulmod", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_bn_cmp"; "sa_cx_bn_mulmod"; "sa_cx_bn_sub_inplace"]);
+        ("sa_cx_bn_modexp", ["SA_CX_BN_LIMBS"; "SA_UNUSED"; "sa_cx_bn_modexp"; "sa_cx_bn_mulmod"]);
+        ("sa_cx_rsa_prefix", ["SA_UNUSED"; "sa_cx_rsa_prefix"]);
+        ("sa_cx_rsa_emsa", ["SA_UNUSED"; "sa_cx_rsa_emsa"]);
+        ("sa_cx_rsa_pkcs1_verify", ["SA_CX_BN_LIMBS"; "SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bn_cmp"; "sa_cx_bn_limbs"; "sa_cx_bn_modexp"; "sa_cx_bn_of_bytes"; "sa_cx_bn_to_bytes"; "sa_cx_der_rsa_public"; "sa_cx_rsa_emsa"; "sa_cx_rsa_pkcs1_verify"; "sa_cx_rsa_prefix"; "sa_cx_slot32"; "sa_cx_stage"]);
+        ("sa_cx_rsa_pkcs1_sign", ["SA_CX_BN_LIMBS"; "SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bn_limbs"; "sa_cx_bn_modexp"; "sa_cx_bn_of_bytes"; "sa_cx_bn_to_bytes"; "sa_cx_der_rsa_private"; "sa_cx_out_copy"; "sa_cx_rsa_emsa"; "sa_cx_rsa_pkcs1_sign"; "sa_cx_rsa_prefix"; "sa_cx_slot64"; "sa_cx_stage"]);
+      ];
+    fam_unnamed_refs = [] }
+let fe_decl : family_decl =
+  { fam_name = "fe_present";
+    fam_droppable_names =
+      [ "sa_cx_fe_cmp"; "sa_cx_fe_is_zero"; "sa_cx_fe_copy";
+        "sa_cx_fe_add_raw"; "sa_cx_fe_sub_raw"; "sa_cx_fe_addmod";
+        "sa_cx_fe_submod"; "sa_cx_fe_mulmod"; "sa_cx_fe_powmod" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_fe_cmp", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_cmp"]);
+        ("sa_cx_fe_is_zero", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_is_zero"]);
+        ("sa_cx_fe_copy", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_copy"]);
+        ("sa_cx_fe_add_raw", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_add_raw"]);
+        ("sa_cx_fe_sub_raw", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_sub_raw"]);
+        ("sa_cx_fe_addmod", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_add_raw"; "sa_cx_fe_addmod"; "sa_cx_fe_cmp"; "sa_cx_fe_copy"; "sa_cx_fe_sub_raw"]);
+        ("sa_cx_fe_submod", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_add_raw"; "sa_cx_fe_copy"; "sa_cx_fe_sub_raw"; "sa_cx_fe_submod"]);
+        ("sa_cx_fe_mulmod", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_addmod"; "sa_cx_fe_copy"; "sa_cx_fe_mulmod"]);
+        ("sa_cx_fe_powmod", ["SA_UNUSED"; "sa_cx_fe"; "sa_cx_fe_copy"; "sa_cx_fe_mulmod"; "sa_cx_fe_powmod"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_fe"] }
+(* Segment103 (100593): the seven unregistered
+   present families -- multipart (22521B/54
+   pieces), regex (45491B/91), json
+   (50522B/85), toml (59044B/95), yaml
+   (98647B/158), cookie (56736B/102) and term
+   (44506B/141), 377467B/726 pieces total --
+   split per definition and move to full
+   per-family registration in one cut, muse
+   ruling unregistered present families
+   split-then-register after segment102
+   (probe: multipart 38 droppable names/180
+   reference edges/5 unnamed union edges,
+   regex 75/409/35, json 80/445/7, toml
+   87/546/7, yaml 133/962/16, cookie
+   94/449/7, term 62/320/10; 569 names/3311
+   edges/87 unnamed total, corpus and eleven
+   shapes occ 0/0 for every family measured,
+   est. 0 corpus entries, all named entries
+   droppable, no root names, unnamed entries
+   root, multi-name 0, unterminated 0, pp
+   pieces multipart 12/yaml 1/cookie 1/term
+   57 ordinary chunks, variant names 11
+   (forward declaration plus definition:
+   regex 2, toml 1, yaml 8) declared once
+   with union refs, regex paste macro
+   SA_CX_RX_PUSH with no paste invocation,
+   multipart unnamed union carries the plain
+   _getpid edge, no name overlap with the
+   twenty-six registered families (1233
+   names) or each other, closure-extra
+   estimate per pin instance 122 =
+   15+2+0+15+90+0+0).  The declarations are
+   authored next to the emission literals
+   like the need_*/present/shared/http/task/
+   crypto/env/ed/ecdsa/od1/mem/core2/rsa/fe
+   declarations.  Shadow first ([fs_cut]
+   false), cut after the dual came back
+   all-zero (pin program triggering all
+   seven: aligned 719 -> 1445, uncovered
+   803 -> 77, name/verdict/straddle/
+   declared-missing/overlap and ref group/
+   closure-missing/decl counters all zero,
+   ref_fallback 0, ref_closure_extra_entry
+   8 -> 115 in shadow and cut alike, bytes
+   identical; corpus/shapes occ 0 duals
+   unchanged): seven-family entries now read
+   verdict and reference list from the
+   declarations under the segment83/84
+   guards, span counts as family span. *)
+let multipart_decl : family_decl =
+  { fam_name = "multipart_present";
+    fam_droppable_names =
+      [ "sa_cx_mp_docs"; "sa_cx_mp_docs_n"; "sa_cx_mp_builders";
+        "sa_cx_mp_builders_n"; "sa_cx_mp_bufs"; "sa_cx_mp_bufs_n";
+        "sa_cx_mp_bnd_counter"; "sa_cx_mp_loud"; "sa_cx_mp_input_len";
+        "sa_cx_mp_dup"; "sa_cx_mp_find"; "sa_cx_mp_lower";
+        "sa_cx_mp_header_value"; "sa_cx_mp_disp_param"; "sa_cx_mp_extract_boundary";
+        "sa_cx_mp_write_out"; "sa_cx_mp_find_doc"; "sa_cx_mp_find_builder";
+        "sa_cx_mp_find_buf"; "sa_cx_mp_part_at"; "sa_cx_mp_parse";
+        "sa_cx_mp_free_doc"; "sa_cx_mp_count"; "sa_cx_mp_part_field";
+        "sa_cx_mp_part_header"; "sa_cx_mp_part_body"; "sa_cx_mp_builder_new";
+        "sa_cx_mp_builder_free"; "sa_cx_mp_append"; "sa_cx_mp_append_escaped";
+        "sa_cx_mp_add_field"; "sa_cx_mp_add_file"; "sa_cx_mp_builder_boundary";
+        "sa_cx_mp_builder_content_type"; "sa_cx_mp_builder_finish"; "sa_cx_mp_buffer_data";
+        "sa_cx_mp_buffer_len"; "sa_cx_mp_buffer_free" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_mp_docs", ["SA_UNUSED"; "sa_cx_mp_doc"; "sa_cx_mp_docs"]);
+        ("sa_cx_mp_docs_n", ["SA_UNUSED"; "sa_cx_mp_docs_n"]);
+        ("sa_cx_mp_builders", ["SA_UNUSED"; "sa_cx_mp_builder"; "sa_cx_mp_builders"]);
+        ("sa_cx_mp_builders_n", ["SA_UNUSED"; "sa_cx_mp_builders_n"]);
+        ("sa_cx_mp_bufs", ["SA_UNUSED"; "sa_cx_mp_buf"; "sa_cx_mp_bufs"]);
+        ("sa_cx_mp_bufs_n", ["SA_UNUSED"; "sa_cx_mp_bufs_n"]);
+        ("sa_cx_mp_bnd_counter", ["SA_UNUSED"; "sa_cx_mp_bnd_counter"]);
+        ("sa_cx_mp_loud", ["SA_UNUSED"; "sa_cx_mp_loud"]);
+        ("sa_cx_mp_input_len", ["SA_UNUSED"; "sa_cx_mp_input_len"]);
+        ("sa_cx_mp_dup", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_mp_dup"; "sa_cx_mp_loud"; "sa_panic"]);
+        ("sa_cx_mp_find", ["SA_UNUSED"; "sa_cx_mp_find"]);
+        ("sa_cx_mp_lower", ["SA_UNUSED"; "sa_cx_mp_lower"]);
+        ("sa_cx_mp_header_value", ["SA_UNUSED"; "sa_cx_mp_header_value"; "sa_cx_mp_lower"]);
+        ("sa_cx_mp_disp_param", ["SA_UNUSED"; "sa_cx_mp_disp_param"; "sa_cx_mp_find"]);
+        ("sa_cx_mp_extract_boundary", ["SA_UNUSED"; "sa_cx_mp_extract_boundary"; "sa_cx_mp_find"]);
+        ("sa_cx_mp_write_out", ["SA_UNUSED"; "sa_cx_mp_loud"; "sa_cx_mp_write_out"; "sa_cx_out_copy"; "sa_cx_slot64"]);
+        ("sa_cx_mp_find_doc", ["SA_UNUSED"; "sa_cx_mp_doc"; "sa_cx_mp_docs"; "sa_cx_mp_docs_n"; "sa_cx_mp_find_doc"]);
+        ("sa_cx_mp_find_builder", ["SA_UNUSED"; "sa_cx_mp_builder"; "sa_cx_mp_builders"; "sa_cx_mp_builders_n"; "sa_cx_mp_find_builder"]);
+        ("sa_cx_mp_find_buf", ["SA_UNUSED"; "sa_cx_mp_buf"; "sa_cx_mp_bufs"; "sa_cx_mp_bufs_n"; "sa_cx_mp_find_buf"]);
+        ("sa_cx_mp_part_at", ["SA_UNUSED"; "sa_cx_mp_doc"; "sa_cx_mp_find_doc"; "sa_cx_mp_part"; "sa_cx_mp_part_at"]);
+        ("sa_cx_mp_parse", ["SA_UNUSED"; "sa_cx_mp_disp_param"; "sa_cx_mp_doc"; "sa_cx_mp_docs"; "sa_cx_mp_docs_n"; "sa_cx_mp_dup"; "sa_cx_mp_extract_boundary"; "sa_cx_mp_find"; "sa_cx_mp_header_value"; "sa_cx_mp_input_len"; "sa_cx_mp_loud"; "sa_cx_mp_parse"; "sa_cx_mp_part"; "sa_cx_slot64"; "sa_nh_alloc"]);
+        ("sa_cx_mp_free_doc", ["SA_UNUSED"; "sa_cx_mp_doc"; "sa_cx_mp_find_doc"; "sa_cx_mp_free_doc"]);
+        ("sa_cx_mp_count", ["SA_UNUSED"; "sa_cx_mp_count"; "sa_cx_mp_doc"; "sa_cx_mp_find_doc"]);
+        ("sa_cx_mp_part_field", ["SA_UNUSED"; "sa_cx_mp_loud"; "sa_cx_mp_part"; "sa_cx_mp_part_at"; "sa_cx_mp_part_field"; "sa_cx_mp_write_out"; "sa_cx_slot64"]);
+        ("sa_cx_mp_part_header", ["SA_UNUSED"; "sa_cx_mp_dup"; "sa_cx_mp_header_value"; "sa_cx_mp_input_len"; "sa_cx_mp_part"; "sa_cx_mp_part_at"; "sa_cx_mp_part_header"; "sa_cx_mp_write_out"]);
+        ("sa_cx_mp_part_body", ["SA_UNUSED"; "sa_cx_mp_loud"; "sa_cx_mp_part"; "sa_cx_mp_part_at"; "sa_cx_mp_part_body"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_reg_add"]);
+        ("sa_cx_mp_builder_new", ["SA_CX_MP_PID"; "SA_UNUSED"; "sa_cx_mp_bnd_counter"; "sa_cx_mp_builder"; "sa_cx_mp_builder_new"; "sa_cx_mp_builders"; "sa_cx_mp_builders_n"; "sa_cx_mp_loud"; "sa_cx_slot64"; "sa_nh_alloc"]);
+        ("sa_cx_mp_builder_free", ["SA_UNUSED"; "sa_cx_mp_builder"; "sa_cx_mp_builder_free"; "sa_cx_mp_find_builder"]);
+        ("sa_cx_mp_append", ["SA_UNUSED"; "sa_cx_mp_append"; "sa_cx_mp_builder"]);
+        ("sa_cx_mp_append_escaped", ["SA_UNUSED"; "sa_cx_mp_append"; "sa_cx_mp_append_escaped"; "sa_cx_mp_builder"]);
+        ("sa_cx_mp_add_field", ["SA_UNUSED"; "sa_cx_mp_add_field"; "sa_cx_mp_append"; "sa_cx_mp_append_escaped"; "sa_cx_mp_builder"; "sa_cx_mp_dup"; "sa_cx_mp_find_builder"; "sa_cx_mp_input_len"]);
+        ("sa_cx_mp_add_file", ["SA_UNUSED"; "sa_cx_mp_add_file"; "sa_cx_mp_append"; "sa_cx_mp_append_escaped"; "sa_cx_mp_builder"; "sa_cx_mp_dup"; "sa_cx_mp_find_builder"; "sa_cx_mp_input_len"]);
+        ("sa_cx_mp_builder_boundary", ["SA_UNUSED"; "sa_cx_mp_builder"; "sa_cx_mp_builder_boundary"; "sa_cx_mp_find_builder"; "sa_cx_mp_write_out"]);
+        ("sa_cx_mp_builder_content_type", ["SA_UNUSED"; "sa_cx_mp_builder"; "sa_cx_mp_builder_content_type"; "sa_cx_mp_find_builder"; "sa_cx_mp_write_out"]);
+        ("sa_cx_mp_builder_finish", ["SA_UNUSED"; "sa_cx_mp_buf"; "sa_cx_mp_bufs"; "sa_cx_mp_bufs_n"; "sa_cx_mp_builder"; "sa_cx_mp_builder_finish"; "sa_cx_mp_find_builder"; "sa_cx_mp_loud"; "sa_cx_slot64"; "sa_nh_alloc"]);
+        ("sa_cx_mp_buffer_data", ["SA_UNUSED"; "sa_cx_mp_buf"; "sa_cx_mp_buffer_data"; "sa_cx_mp_find_buf"; "sa_reg_add"]);
+        ("sa_cx_mp_buffer_len", ["SA_UNUSED"; "sa_cx_mp_buf"; "sa_cx_mp_buffer_len"; "sa_cx_mp_find_buf"]);
+        ("sa_cx_mp_buffer_free", ["SA_UNUSED"; "sa_cx_mp_buf"; "sa_cx_mp_buffer_free"; "sa_cx_mp_find_buf"]);
+      ];
+    fam_unnamed_refs = ["_getpid"; "sa_cx_mp_buf"; "sa_cx_mp_builder"; "sa_cx_mp_doc"; "sa_cx_mp_part"] }
+let regex_decl : family_decl =
+  { fam_name = "regex_present";
+    fam_droppable_names =
+      [ "sa_cx_rx_progs"; "sa_cx_rx_progs_n"; "sa_cx_rx_matches";
+        "sa_cx_rx_matches_n"; "sa_cx_rx_lists"; "sa_cx_rx_lists_n";
+        "sa_cx_rx_splits"; "sa_cx_rx_splits_n"; "sa_cx_rx_bufs";
+        "sa_cx_rx_bufs_n"; "sa_cx_rx_i63"; "sa_cx_rx_find_prog";
+        "sa_cx_rx_find_match"; "sa_cx_rx_find_list"; "sa_cx_rx_find_split";
+        "sa_cx_rx_find_buf"; "sa_cx_rx_input"; "sa_cx_rx_node";
+        "sa_cx_rx_peek"; "sa_cx_rx_peek2"; "sa_cx_rx_bump";
+        "sa_cx_rx_is_alt_sep"; "sa_cx_rx_is_group_close"; "sa_cx_rx_class_pred";
+        "sa_cx_rx_bm_set"; "sa_cx_rx_word_bm"; "sa_cx_rx_space_bm";
+        "sa_cx_rx_parse_alt"; "sa_cx_rx_parse_class_item"; "sa_cx_rx_parse_class";
+        "sa_cx_rx_escape_node"; "sa_cx_rx_parse_atom"; "sa_cx_rx_read_uint";
+        "sa_cx_rx_parse_interval"; "sa_cx_rx_quantifier_ahead"; "sa_cx_rx_parse_repeat";
+        "sa_cx_rx_parse_concat"; "sa_cx_rx_parse_alt_impl"; "sa_cx_rx_emit";
+        "sa_cx_rx_gen_node"; "sa_cx_rx_gen_node_impl"; "sa_cx_rx_lower";
+        "sa_cx_rx_upper"; "sa_cx_rx_char_eq"; "sa_cx_rx_class_match";
+        "sa_cx_rx_is_word"; "sa_cx_rx_push"; "sa_cx_rx_run";
+        "sa_cx_rx_exec"; "sa_cx_rx_caps_groups"; "sa_cx_rx_collect";
+        "sa_cx_rx_bufw_put"; "sa_cx_rx_expand"; "sa_cx_rx_compile";
+        "sa_cx_rx_new_match"; "sa_cx_rx_do_match"; "sa_cx_rx_group_ptr";
+        "sa_cx_rx_group_len"; "sa_cx_rx_group_start"; "sa_cx_rx_group_count";
+        "sa_cx_rx_free_prog"; "sa_cx_rx_free_match"; "sa_cx_rx_match_all";
+        "sa_cx_rx_list_count"; "sa_cx_rx_list_at"; "sa_cx_rx_free_list";
+        "sa_cx_rx_replace"; "sa_cx_rx_buffer_data"; "sa_cx_rx_buffer_len";
+        "sa_cx_rx_free_buffer"; "sa_cx_rx_do_split"; "sa_cx_rx_split_count";
+        "sa_cx_rx_split_ptr"; "sa_cx_rx_split_len"; "sa_cx_rx_free_split" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_rx_progs", ["SA_UNUSED"; "sa_cx_rx_prog"; "sa_cx_rx_progs"]);
+        ("sa_cx_rx_progs_n", ["SA_UNUSED"; "sa_cx_rx_progs_n"]);
+        ("sa_cx_rx_matches", ["SA_UNUSED"; "sa_cx_rx_match"; "sa_cx_rx_matches"]);
+        ("sa_cx_rx_matches_n", ["SA_UNUSED"; "sa_cx_rx_matches_n"]);
+        ("sa_cx_rx_lists", ["SA_UNUSED"; "sa_cx_rx_list"; "sa_cx_rx_lists"]);
+        ("sa_cx_rx_lists_n", ["SA_UNUSED"; "sa_cx_rx_lists_n"]);
+        ("sa_cx_rx_splits", ["SA_UNUSED"; "sa_cx_rx_split"; "sa_cx_rx_splits"]);
+        ("sa_cx_rx_splits_n", ["SA_UNUSED"; "sa_cx_rx_splits_n"]);
+        ("sa_cx_rx_bufs", ["SA_UNUSED"; "sa_cx_rx_buf"; "sa_cx_rx_bufs"]);
+        ("sa_cx_rx_bufs_n", ["SA_UNUSED"; "sa_cx_rx_bufs_n"]);
+        ("sa_cx_rx_i63", ["SA_UNUSED"; "sa_cx_rx_i63"]);
+        ("sa_cx_rx_find_prog", ["SA_UNUSED"; "sa_cx_rx_find_prog"; "sa_cx_rx_prog"; "sa_cx_rx_progs"; "sa_cx_rx_progs_n"]);
+        ("sa_cx_rx_find_match", ["SA_UNUSED"; "sa_cx_rx_find_match"; "sa_cx_rx_match"; "sa_cx_rx_matches"; "sa_cx_rx_matches_n"]);
+        ("sa_cx_rx_find_list", ["SA_UNUSED"; "sa_cx_rx_find_list"; "sa_cx_rx_list"; "sa_cx_rx_lists"; "sa_cx_rx_lists_n"]);
+        ("sa_cx_rx_find_split", ["SA_UNUSED"; "sa_cx_rx_find_split"; "sa_cx_rx_split"; "sa_cx_rx_splits"; "sa_cx_rx_splits_n"]);
+        ("sa_cx_rx_find_buf", ["SA_UNUSED"; "sa_cx_rx_buf"; "sa_cx_rx_bufs"; "sa_cx_rx_bufs_n"; "sa_cx_rx_find_buf"]);
+        ("sa_cx_rx_input", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_rx_i63"; "sa_cx_rx_input"; "sa_cx_stage"]);
+        ("sa_cx_rx_node", ["SA_UNUSED"; "sa_cx_rx_ast"; "sa_cx_rx_node"; "sa_cx_rx_parser"]);
+        ("sa_cx_rx_peek", ["SA_UNUSED"; "sa_cx_rx_parser"; "sa_cx_rx_peek"]);
+        ("sa_cx_rx_peek2", ["SA_UNUSED"; "sa_cx_rx_parser"; "sa_cx_rx_peek2"]);
+        ("sa_cx_rx_bump", ["SA_UNUSED"; "sa_cx_rx_bump"; "sa_cx_rx_parser"]);
+        ("sa_cx_rx_is_alt_sep", ["SA_UNUSED"; "sa_cx_rx_is_alt_sep"; "sa_cx_rx_parser"; "sa_cx_rx_peek"; "sa_cx_rx_peek2"]);
+        ("sa_cx_rx_is_group_close", ["SA_UNUSED"; "sa_cx_rx_is_group_close"; "sa_cx_rx_parser"; "sa_cx_rx_peek"; "sa_cx_rx_peek2"]);
+        ("sa_cx_rx_class_pred", ["SA_UNUSED"; "sa_cx_rx_class_pred"]);
+        ("sa_cx_rx_bm_set", ["SA_UNUSED"; "sa_cx_rx_bm_set"]);
+        ("sa_cx_rx_word_bm", ["SA_UNUSED"; "sa_cx_rx_bm_set"; "sa_cx_rx_word_bm"]);
+        ("sa_cx_rx_space_bm", ["SA_UNUSED"; "sa_cx_rx_bm_set"; "sa_cx_rx_space_bm"]);
+        ("sa_cx_rx_parse_alt", ["SA_UNUSED"; "sa_cx_rx_parse_alt"; "sa_cx_rx_parse_alt_impl"; "sa_cx_rx_parser"]);
+        ("sa_cx_rx_parse_class_item", ["SA_UNUSED"; "sa_cx_rx_bm_set"; "sa_cx_rx_bump"; "sa_cx_rx_class_pred"; "sa_cx_rx_parse_class_item"; "sa_cx_rx_parser"; "sa_cx_rx_peek"]);
+        ("sa_cx_rx_parse_class", ["SA_CX_RA_CLASS"; "SA_UNUSED"; "sa_cx_rx_node"; "sa_cx_rx_parse_class"; "sa_cx_rx_parse_class_item"; "sa_cx_rx_parser"; "sa_cx_rx_peek"]);
+        ("sa_cx_rx_escape_node", ["SA_CX_RA_BACKREF"; "SA_CX_RA_CHAR"; "SA_CX_RA_CLASS"; "SA_CX_RA_WB"; "SA_UNUSED"; "sa_cx_rx_escape_node"; "sa_cx_rx_node"; "sa_cx_rx_parser"; "sa_cx_rx_space_bm"; "sa_cx_rx_word_bm"]);
+        ("sa_cx_rx_parse_atom", ["SA_CX_RA_ANY"; "SA_CX_RA_BOL"; "SA_CX_RA_CHAR"; "SA_CX_RA_EMPTY"; "SA_CX_RA_EOL"; "SA_CX_RA_GROUP"; "SA_UNUSED"; "sa_cx_rx_bump"; "sa_cx_rx_escape_node"; "sa_cx_rx_is_alt_sep"; "sa_cx_rx_is_group_close"; "sa_cx_rx_node"; "sa_cx_rx_parse_alt"; "sa_cx_rx_parse_atom"; "sa_cx_rx_parse_class"; "sa_cx_rx_parser"]);
+        ("sa_cx_rx_read_uint", ["SA_UNUSED"; "sa_cx_rx_parser"; "sa_cx_rx_read_uint"]);
+        ("sa_cx_rx_parse_interval", ["SA_CX_RA_REPEAT"; "SA_UNUSED"; "sa_cx_rx_node"; "sa_cx_rx_parse_interval"; "sa_cx_rx_parser"; "sa_cx_rx_peek"; "sa_cx_rx_peek2"; "sa_cx_rx_read_uint"]);
+        ("sa_cx_rx_quantifier_ahead", ["SA_UNUSED"; "sa_cx_rx_parser"; "sa_cx_rx_peek"; "sa_cx_rx_peek2"; "sa_cx_rx_quantifier_ahead"]);
+        ("sa_cx_rx_parse_repeat", ["SA_CX_RA_REPEAT"; "SA_UNUSED"; "sa_cx_rx_bump"; "sa_cx_rx_node"; "sa_cx_rx_parse_atom"; "sa_cx_rx_parse_interval"; "sa_cx_rx_parse_repeat"; "sa_cx_rx_parser"; "sa_cx_rx_peek"; "sa_cx_rx_quantifier_ahead"]);
+        ("sa_cx_rx_parse_concat", ["SA_CX_RA_CONCAT"; "SA_CX_RA_EMPTY"; "SA_UNUSED"; "sa_cx_rx_is_alt_sep"; "sa_cx_rx_is_group_close"; "sa_cx_rx_node"; "sa_cx_rx_parse_concat"; "sa_cx_rx_parse_repeat"; "sa_cx_rx_parser"]);
+        ("sa_cx_rx_parse_alt_impl", ["SA_CX_RA_ALT"; "SA_UNUSED"; "sa_cx_rx_is_alt_sep"; "sa_cx_rx_node"; "sa_cx_rx_parse_alt"; "sa_cx_rx_parse_alt_impl"; "sa_cx_rx_parse_concat"; "sa_cx_rx_parser"]);
+        ("sa_cx_rx_emit", ["SA_UNUSED"; "sa_cx_rx_emit"; "sa_cx_rx_gen"; "sa_cx_rx_inst"]);
+        ("sa_cx_rx_gen_node", ["SA_UNUSED"; "sa_cx_rx_gen"; "sa_cx_rx_gen_node"; "sa_cx_rx_gen_node_impl"]);
+        ("sa_cx_rx_gen_node_impl", ["SA_CX_RA_ALT"; "SA_CX_RA_ANY"; "SA_CX_RA_BACKREF"; "SA_CX_RA_BOL"; "SA_CX_RA_CHAR"; "SA_CX_RA_CLASS"; "SA_CX_RA_CONCAT"; "SA_CX_RA_EMPTY"; "SA_CX_RA_EOL"; "SA_CX_RA_GROUP"; "SA_CX_RA_REPEAT"; "SA_CX_RA_WB"; "SA_CX_RX_ANY"; "SA_CX_RX_BACKREF"; "SA_CX_RX_BOL"; "SA_CX_RX_CHAR"; "SA_CX_RX_CLASS"; "SA_CX_RX_EOL"; "SA_CX_RX_JMP"; "SA_CX_RX_SAVE"; "SA_CX_RX_SPLIT"; "SA_CX_RX_WB"; "SA_UNUSED"; "sa_cx_rx_ast"; "sa_cx_rx_emit"; "sa_cx_rx_gen"; "sa_cx_rx_gen_node"; "sa_cx_rx_gen_node_impl"]);
+        ("sa_cx_rx_lower", ["SA_UNUSED"; "sa_cx_rx_lower"]);
+        ("sa_cx_rx_upper", ["SA_UNUSED"; "sa_cx_rx_upper"]);
+        ("sa_cx_rx_char_eq", ["SA_UNUSED"; "sa_cx_rx_char_eq"; "sa_cx_rx_lower"]);
+        ("sa_cx_rx_class_match", ["SA_UNUSED"; "sa_cx_rx_class_match"; "sa_cx_rx_lower"; "sa_cx_rx_upper"]);
+        ("sa_cx_rx_is_word", ["SA_UNUSED"; "sa_cx_rx_is_word"]);
+        ("sa_cx_rx_push", ["SA_UNUSED"; "sa_cx_rx_alt"; "sa_cx_rx_ctx"; "sa_cx_rx_push"]);
+        ("sa_cx_rx_run", ["SA_CX_RX_ANY"; "SA_CX_RX_BACKREF"; "SA_CX_RX_BOL"; "SA_CX_RX_CHAR"; "SA_CX_RX_CLASS"; "SA_CX_RX_EOL"; "SA_CX_RX_JMP"; "SA_CX_RX_MATCH"; "SA_CX_RX_SAVE"; "SA_CX_RX_SPLIT"; "SA_CX_RX_WB"; "SA_UNUSED"; "sa_cx_rx_alt"; "sa_cx_rx_char_eq"; "sa_cx_rx_class_match"; "sa_cx_rx_ctx"; "sa_cx_rx_inst"; "sa_cx_rx_is_word"; "sa_cx_rx_push"; "sa_cx_rx_run"]);
+        ("sa_cx_rx_exec", ["SA_UNUSED"; "sa_cx_rx_ctx"; "sa_cx_rx_exec"; "sa_cx_rx_prog"; "sa_cx_rx_run"]);
+        ("sa_cx_rx_caps_groups", ["SA_UNUSED"; "sa_cx_rx_caps_groups"]);
+        ("sa_cx_rx_collect", ["SA_UNUSED"; "sa_cx_rx_caps_groups"; "sa_cx_rx_collect"; "sa_cx_rx_exec"; "sa_cx_rx_prog"]);
+        ("sa_cx_rx_bufw_put", ["SA_UNUSED"; "sa_cx_rx_bufw"; "sa_cx_rx_bufw_put"]);
+        ("sa_cx_rx_expand", ["SA_UNUSED"; "sa_cx_rx_bufw"; "sa_cx_rx_bufw_put"; "sa_cx_rx_expand"]);
+        ("sa_cx_rx_compile", ["SA_CX_RX_MATCH"; "SA_CX_RX_SAVE"; "SA_UNUSED"; "sa_cx_rx_compile"; "sa_cx_rx_emit"; "sa_cx_rx_gen"; "sa_cx_rx_gen_node"; "sa_cx_rx_input"; "sa_cx_rx_parse_alt"; "sa_cx_rx_parser"; "sa_cx_rx_prog"; "sa_cx_rx_progs"; "sa_cx_rx_progs_n"; "sa_fs_alloc"]);
+        ("sa_cx_rx_new_match", ["SA_UNUSED"; "sa_cx_rx_match"; "sa_cx_rx_matches"; "sa_cx_rx_matches_n"; "sa_cx_rx_new_match"; "sa_fs_alloc"]);
+        ("sa_cx_rx_do_match", ["SA_UNUSED"; "sa_cx_rx_caps_groups"; "sa_cx_rx_do_match"; "sa_cx_rx_exec"; "sa_cx_rx_find_prog"; "sa_cx_rx_input"; "sa_cx_rx_new_match"; "sa_cx_rx_prog"]);
+        ("sa_cx_rx_group_ptr", ["SA_UNUSED"; "sa_cx_rx_find_match"; "sa_cx_rx_group_ptr"; "sa_cx_rx_i63"; "sa_cx_rx_match"; "sa_reg_add"]);
+        ("sa_cx_rx_group_len", ["SA_UNUSED"; "sa_cx_rx_find_match"; "sa_cx_rx_group_len"; "sa_cx_rx_i63"; "sa_cx_rx_match"]);
+        ("sa_cx_rx_group_start", ["SA_UNUSED"; "sa_cx_rx_find_match"; "sa_cx_rx_group_start"; "sa_cx_rx_i63"; "sa_cx_rx_match"]);
+        ("sa_cx_rx_group_count", ["SA_UNUSED"; "sa_cx_rx_find_prog"; "sa_cx_rx_group_count"; "sa_cx_rx_prog"]);
+        ("sa_cx_rx_free_prog", ["SA_UNUSED"; "sa_cx_rx_find_prog"; "sa_cx_rx_free_prog"; "sa_cx_rx_prog"]);
+        ("sa_cx_rx_free_match", ["SA_UNUSED"; "sa_cx_rx_find_match"; "sa_cx_rx_free_match"; "sa_cx_rx_match"]);
+        ("sa_cx_rx_match_all", ["SA_UNUSED"; "sa_cx_rx_collect"; "sa_cx_rx_find_prog"; "sa_cx_rx_input"; "sa_cx_rx_list"; "sa_cx_rx_lists"; "sa_cx_rx_lists_n"; "sa_cx_rx_match_all"; "sa_cx_rx_prog"; "sa_fs_alloc"]);
+        ("sa_cx_rx_list_count", ["SA_UNUSED"; "sa_cx_rx_find_list"; "sa_cx_rx_list"; "sa_cx_rx_list_count"]);
+        ("sa_cx_rx_list_at", ["SA_UNUSED"; "sa_cx_rx_find_list"; "sa_cx_rx_i63"; "sa_cx_rx_list"; "sa_cx_rx_list_at"; "sa_cx_rx_new_match"]);
+        ("sa_cx_rx_free_list", ["SA_UNUSED"; "sa_cx_rx_find_list"; "sa_cx_rx_free_list"; "sa_cx_rx_list"]);
+        ("sa_cx_rx_replace", ["SA_UNUSED"; "sa_cx_rx_buf"; "sa_cx_rx_bufs"; "sa_cx_rx_bufs_n"; "sa_cx_rx_bufw"; "sa_cx_rx_bufw_put"; "sa_cx_rx_caps_groups"; "sa_cx_rx_collect"; "sa_cx_rx_exec"; "sa_cx_rx_expand"; "sa_cx_rx_find_prog"; "sa_cx_rx_i63"; "sa_cx_rx_input"; "sa_cx_rx_prog"; "sa_cx_rx_replace"; "sa_fs_alloc"]);
+        ("sa_cx_rx_buffer_data", ["SA_UNUSED"; "sa_cx_rx_buf"; "sa_cx_rx_buffer_data"; "sa_cx_rx_find_buf"; "sa_reg_add"]);
+        ("sa_cx_rx_buffer_len", ["SA_UNUSED"; "sa_cx_rx_buf"; "sa_cx_rx_buffer_len"; "sa_cx_rx_find_buf"]);
+        ("sa_cx_rx_free_buffer", ["SA_UNUSED"; "sa_cx_rx_buf"; "sa_cx_rx_find_buf"; "sa_cx_rx_free_buffer"]);
+        ("sa_cx_rx_do_split", ["SA_CX_RX_PUSH"; "SA_UNUSED"; "sa_cx_rx_caps_groups"; "sa_cx_rx_do_split"; "sa_cx_rx_exec"; "sa_cx_rx_find_prog"; "sa_cx_rx_input"; "sa_cx_rx_prog"; "sa_cx_rx_split"; "sa_cx_rx_splits"; "sa_cx_rx_splits_n"; "sa_fs_alloc"]);
+        ("sa_cx_rx_split_count", ["SA_UNUSED"; "sa_cx_rx_find_split"; "sa_cx_rx_split"; "sa_cx_rx_split_count"]);
+        ("sa_cx_rx_split_ptr", ["SA_UNUSED"; "sa_cx_rx_find_split"; "sa_cx_rx_i63"; "sa_cx_rx_split"; "sa_cx_rx_split_ptr"; "sa_reg_add"]);
+        ("sa_cx_rx_split_len", ["SA_UNUSED"; "sa_cx_rx_find_split"; "sa_cx_rx_i63"; "sa_cx_rx_split"; "sa_cx_rx_split_len"]);
+        ("sa_cx_rx_free_split", ["SA_UNUSED"; "sa_cx_rx_find_split"; "sa_cx_rx_free_split"; "sa_cx_rx_split"]);
+      ];
+    fam_unnamed_refs = ["SA_CX_RA_ALT"; "SA_CX_RA_ANY"; "SA_CX_RA_BACKREF"; "SA_CX_RA_BOL"; "SA_CX_RA_CHAR"; "SA_CX_RA_CLASS"; "SA_CX_RA_CONCAT"; "SA_CX_RA_EMPTY"; "SA_CX_RA_EOL"; "SA_CX_RA_GROUP"; "SA_CX_RA_REPEAT"; "SA_CX_RA_WB"; "SA_CX_RX_ANY"; "SA_CX_RX_BACKREF"; "SA_CX_RX_BOL"; "SA_CX_RX_CHAR"; "SA_CX_RX_CLASS"; "SA_CX_RX_EOL"; "SA_CX_RX_JMP"; "SA_CX_RX_MATCH"; "SA_CX_RX_SAVE"; "SA_CX_RX_SPLIT"; "SA_CX_RX_WB"; "sa_cx_rx_alt"; "sa_cx_rx_ast"; "sa_cx_rx_buf"; "sa_cx_rx_bufw"; "sa_cx_rx_ctx"; "sa_cx_rx_gen"; "sa_cx_rx_inst"; "sa_cx_rx_list"; "sa_cx_rx_match"; "sa_cx_rx_parser"; "sa_cx_rx_prog"; "sa_cx_rx_split"] }
+let json_decl : family_decl =
+  { fam_name = "json_present";
+    fam_droppable_names =
+      [ "sa_cx_json_nodes"; "sa_cx_json_nodes_n"; "sa_cx_json_bufs";
+        "sa_cx_json_bufs_n"; "sa_cx_json_writers"; "sa_cx_json_writers_n";
+        "sa_cx_json_streams"; "sa_cx_json_streams_n"; "sa_cx_json_scanners";
+        "sa_cx_json_scanners_n"; "sa_cx_json_dup"; "sa_cx_json_find_node";
+        "sa_cx_json_new_node"; "sa_cx_json_find_buf"; "sa_cx_json_new_buf";
+        "sa_cx_json_find_writer"; "sa_cx_json_find_stream_in"; "sa_cx_json_i63";
+        "sa_cx_json_bytes"; "sa_cx_json_clone"; "sa_cx_json_assoc_at";
+        "sa_cx_json_f64_text"; "sa_cx_jbuf_puts"; "sa_cx_jbuf_putn";
+        "sa_cx_json_escape"; "sa_cx_json_stringify"; "sa_cx_json_parse";
+        "sa_cx_json_kind"; "sa_cx_json_object_get"; "sa_cx_json_array_get";
+        "sa_cx_json_object_key_at"; "sa_cx_json_obj_child"; "sa_cx_json_object_get_string";
+        "sa_cx_json_get_bool"; "sa_cx_json_conv_i64"; "sa_cx_json_get_i64";
+        "sa_cx_json_conv_f64"; "sa_cx_json_get_f64"; "sa_cx_json_make_child";
+        "sa_cx_json_object_set"; "sa_cx_json_object_remove"; "sa_cx_json_array_push";
+        "sa_cx_json_string_ptr"; "sa_cx_json_string_len"; "sa_cx_json_value_count";
+        "sa_cx_json_free_node"; "sa_cx_json_stringify_node"; "sa_cx_json_buffer_data";
+        "sa_cx_json_buffer_len"; "sa_cx_json_buffer_free"; "sa_cx_json_indent_unit";
+        "sa_cx_jw_indent"; "sa_cx_jw_sep"; "sa_cx_jw_after_value";
+        "sa_cx_jw_string_text"; "sa_cx_jw_f64_text"; "sa_cx_json_stringify_pretty";
+        "sa_cx_jw_object_field"; "sa_cx_jw_finish_internal"; "sa_cx_json_writer_of";
+        "sa_cx_json_writer_new"; "sa_cx_json_writer_write"; "sa_cx_json_writer_end";
+        "sa_cx_json_writer_object_field"; "sa_cx_json_writer_field"; "sa_cx_json_writer_finish";
+        "sa_cx_json_writer_finish_buffer"; "sa_cx_json_writer_free"; "sa_cx_json_scan_string";
+        "sa_cx_json_scan_number"; "sa_cx_json_scan_token"; "sa_cx_json_stream_new";
+        "sa_cx_json_stream_next"; "sa_cx_json_stream_slice_ptr"; "sa_cx_json_stream_slice_len";
+        "sa_cx_json_stream_free_in"; "sa_cx_json_scanner_new"; "sa_cx_json_scanner_feed";
+        "sa_cx_json_scanner_end_input"; "sa_cx_json_scanner_next" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_json_nodes", ["SA_UNUSED"; "sa_cx_json_node_ent"; "sa_cx_json_nodes"]);
+        ("sa_cx_json_nodes_n", ["SA_UNUSED"; "sa_cx_json_nodes_n"]);
+        ("sa_cx_json_bufs", ["SA_UNUSED"; "sa_cx_json_buf_ent"; "sa_cx_json_bufs"]);
+        ("sa_cx_json_bufs_n", ["SA_UNUSED"; "sa_cx_json_bufs_n"]);
+        ("sa_cx_json_writers", ["SA_UNUSED"; "sa_cx_json_writer_ent"; "sa_cx_json_writers"]);
+        ("sa_cx_json_writers_n", ["SA_UNUSED"; "sa_cx_json_writers_n"]);
+        ("sa_cx_json_streams", ["SA_UNUSED"; "sa_cx_json_stream_ent"; "sa_cx_json_streams"]);
+        ("sa_cx_json_streams_n", ["SA_UNUSED"; "sa_cx_json_streams_n"]);
+        ("sa_cx_json_scanners", ["SA_UNUSED"; "sa_cx_json_scanners"; "sa_cx_json_stream_ent"]);
+        ("sa_cx_json_scanners_n", ["SA_UNUSED"; "sa_cx_json_scanners_n"]);
+        ("sa_cx_json_dup", ["SA_UNUSED"; "sa_cx_json_dup"]);
+        ("sa_cx_json_find_node", ["SA_UNUSED"; "sa_cx_json_find_node"; "sa_cx_json_nodes"; "sa_cx_json_nodes_n"; "sa_cx_jval"]);
+        ("sa_cx_json_new_node", ["SA_UNUSED"; "sa_cx_json_new_node"; "sa_cx_json_node_ent"; "sa_cx_json_nodes"; "sa_cx_json_nodes_n"; "sa_cx_jval"; "sa_fs_alloc"]);
+        ("sa_cx_json_find_buf", ["SA_UNUSED"; "sa_cx_json_buf_ent"; "sa_cx_json_bufs"; "sa_cx_json_bufs_n"; "sa_cx_json_find_buf"]);
+        ("sa_cx_json_new_buf", ["SA_UNUSED"; "sa_cx_json_buf_ent"; "sa_cx_json_bufs"; "sa_cx_json_bufs_n"; "sa_cx_json_dup"; "sa_cx_json_new_buf"; "sa_fs_alloc"]);
+        ("sa_cx_json_find_writer", ["SA_UNUSED"; "sa_cx_json_find_writer"; "sa_cx_json_writers"; "sa_cx_json_writers_n"; "sa_cx_jwriter"]);
+        ("sa_cx_json_find_stream_in", ["SA_UNUSED"; "sa_cx_json_find_stream_in"; "sa_cx_json_stream_ent"]);
+        ("sa_cx_json_i63", ["SA_UNUSED"; "sa_cx_json_i63"]);
+        ("sa_cx_json_bytes", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_json_bytes"; "sa_cx_json_dup"; "sa_cx_stage"]);
+        ("sa_cx_json_clone", ["SA_UNUSED"; "sa_cx_jnew"; "sa_cx_json_clone"; "sa_cx_json_dup"; "sa_cx_jval"]);
+        ("sa_cx_json_assoc_at", ["SA_UNUSED"; "sa_cx_json_assoc_at"; "sa_cx_jval"]);
+        ("sa_cx_json_f64_text", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_json_f64_text"]);
+        ("sa_cx_jbuf_puts", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_puts"]);
+        ("sa_cx_jbuf_putn", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_putn"]);
+        ("sa_cx_json_escape", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_puts"; "sa_cx_json_escape"]);
+        ("sa_cx_json_stringify", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_putn"; "sa_cx_jbuf_puts"; "sa_cx_json_escape"; "sa_cx_json_f64_text"; "sa_cx_json_stringify"; "sa_cx_jval"]);
+        ("sa_cx_json_parse", ["SA_UNUSED"; "sa_cx_jparse_document"; "sa_cx_json_bytes"; "sa_cx_json_i63"; "sa_cx_json_new_node"; "sa_cx_json_parse"; "sa_cx_jval"]);
+        ("sa_cx_json_kind", ["SA_UNUSED"; "sa_cx_json_find_node"; "sa_cx_json_kind"; "sa_cx_jval"]);
+        ("sa_cx_json_object_get", ["SA_UNUSED"; "sa_cx_json_assoc_at"; "sa_cx_json_bytes"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_new_node"; "sa_cx_json_object_get"; "sa_cx_jval"; "sa_cx_slot64"]);
+        ("sa_cx_json_array_get", ["SA_UNUSED"; "sa_cx_json_array_get"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_new_node"; "sa_cx_jval"; "sa_cx_slot64"]);
+        ("sa_cx_json_object_key_at", ["SA_UNUSED"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_object_key_at"; "sa_cx_jval"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_reg_add"]);
+        ("sa_cx_json_obj_child", ["SA_UNUSED"; "sa_cx_json_assoc_at"; "sa_cx_json_bytes"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_obj_child"; "sa_cx_jval"]);
+        ("sa_cx_json_object_get_string", ["SA_UNUSED"; "sa_cx_json_obj_child"; "sa_cx_json_object_get_string"; "sa_cx_jval"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_reg_add"]);
+        ("sa_cx_json_get_bool", ["SA_UNUSED"; "sa_cx_json_find_node"; "sa_cx_json_get_bool"; "sa_cx_json_obj_child"; "sa_cx_jval"; "sa_cx_slot8"]);
+        ("sa_cx_json_conv_i64", ["SA_UNUSED"; "sa_cx_json_conv_i64"; "sa_cx_json_dup"; "sa_cx_jval"]);
+        ("sa_cx_json_get_i64", ["SA_UNUSED"; "sa_cx_json_conv_i64"; "sa_cx_json_find_node"; "sa_cx_json_get_i64"; "sa_cx_json_obj_child"; "sa_cx_jval"; "sa_cx_slot64"]);
+        ("sa_cx_json_conv_f64", ["SA_UNUSED"; "sa_cx_json_conv_f64"; "sa_cx_json_dup"; "sa_cx_jval"]);
+        ("sa_cx_json_get_f64", ["SA_UNUSED"; "sa_cx_json_conv_f64"; "sa_cx_json_find_node"; "sa_cx_json_get_f64"; "sa_cx_json_obj_child"; "sa_cx_jval"; "sa_cx_slotf64"]);
+        ("sa_cx_json_make_child", ["SA_UNUSED"; "sa_cx_jnew"; "sa_cx_json_bytes"; "sa_cx_json_clone"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_make_child"; "sa_cx_jval"]);
+        ("sa_cx_json_object_set", ["SA_UNUSED"; "sa_cx_json_assoc_at"; "sa_cx_json_bytes"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_make_child"; "sa_cx_json_object_set"; "sa_cx_jval"]);
+        ("sa_cx_json_object_remove", ["SA_UNUSED"; "sa_cx_json_assoc_at"; "sa_cx_json_bytes"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_object_remove"; "sa_cx_jval"]);
+        ("sa_cx_json_array_push", ["SA_UNUSED"; "sa_cx_json_array_push"; "sa_cx_json_find_node"; "sa_cx_json_make_child"; "sa_cx_jval"]);
+        ("sa_cx_json_string_ptr", ["SA_UNUSED"; "sa_cx_json_find_node"; "sa_cx_json_string_ptr"; "sa_cx_jval"; "sa_reg_add"]);
+        ("sa_cx_json_string_len", ["SA_UNUSED"; "sa_cx_json_find_node"; "sa_cx_json_string_len"; "sa_cx_jval"]);
+        ("sa_cx_json_value_count", ["SA_UNUSED"; "sa_cx_json_find_node"; "sa_cx_json_value_count"; "sa_cx_jval"; "sa_cx_slot64"]);
+        ("sa_cx_json_free_node", ["SA_UNUSED"; "sa_cx_json_free_node"; "sa_cx_json_nodes"; "sa_cx_json_nodes_n"]);
+        ("sa_cx_json_stringify_node", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_json_find_node"; "sa_cx_json_new_buf"; "sa_cx_json_stringify"; "sa_cx_json_stringify_node"; "sa_cx_jval"; "sa_cx_slot64"]);
+        ("sa_cx_json_buffer_data", ["SA_UNUSED"; "sa_cx_json_buf_ent"; "sa_cx_json_buffer_data"; "sa_cx_json_find_buf"; "sa_reg_add"]);
+        ("sa_cx_json_buffer_len", ["SA_UNUSED"; "sa_cx_json_buf_ent"; "sa_cx_json_buffer_len"; "sa_cx_json_find_buf"]);
+        ("sa_cx_json_buffer_free", ["SA_UNUSED"; "sa_cx_json_buf_ent"; "sa_cx_json_buffer_free"; "sa_cx_json_find_buf"]);
+        ("sa_cx_json_indent_unit", ["SA_UNUSED"; "sa_cx_json_indent_unit"]);
+        ("sa_cx_jw_indent", ["SA_UNUSED"; "sa_cx_jbuf_puts"; "sa_cx_json_indent_unit"; "sa_cx_jw_indent"; "sa_cx_jwriter"]);
+        ("sa_cx_jw_sep", ["SA_UNUSED"; "sa_cx_jbuf_put"; "sa_cx_jw_indent"; "sa_cx_jw_sep"; "sa_cx_jwriter"]);
+        ("sa_cx_jw_after_value", ["SA_UNUSED"; "sa_cx_jw_after_value"; "sa_cx_jwriter"]);
+        ("sa_cx_jw_string_text", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_puts"; "sa_cx_json_escape"; "sa_cx_jw_string_text"; "sa_cx_jwriter"]);
+        ("sa_cx_jw_f64_text", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_json_escape"; "sa_cx_json_f64_text"; "sa_cx_jw_f64_text"; "sa_cx_jwriter"]);
+        ("sa_cx_json_stringify_pretty", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_putn"; "sa_cx_jbuf_puts"; "sa_cx_json_escape"; "sa_cx_json_indent_unit"; "sa_cx_json_stringify_pretty"; "sa_cx_jval"; "sa_cx_jw_f64_text"; "sa_cx_jwriter"]);
+        ("sa_cx_jw_object_field", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_putn"; "sa_cx_jbuf_puts"; "sa_cx_jw_indent"; "sa_cx_jw_object_field"; "sa_cx_jw_string_text"; "sa_cx_jwriter"]);
+        ("sa_cx_jw_finish_internal", ["SA_UNUSED"; "sa_cx_json_new_buf"; "sa_cx_jw_finish_internal"; "sa_cx_jwriter"]);
+        ("sa_cx_json_writer_of", ["SA_UNUSED"; "sa_cx_json_find_writer"; "sa_cx_json_writer_of"; "sa_cx_jwriter"]);
+        ("sa_cx_json_writer_new", ["SA_UNUSED"; "sa_cx_json_i63"; "sa_cx_json_writer_ent"; "sa_cx_json_writer_new"; "sa_cx_json_writers"; "sa_cx_json_writers_n"; "sa_cx_jwriter"; "sa_cx_slot64"; "sa_fs_alloc"]);
+        ("sa_cx_json_writer_write", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_putn"; "sa_cx_jbuf_puts"; "sa_cx_json_bytes"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_stringify_pretty"; "sa_cx_json_writer_of"; "sa_cx_json_writer_write"; "sa_cx_jval"; "sa_cx_jw_after_value"; "sa_cx_jw_f64_text"; "sa_cx_jw_sep"; "sa_cx_jw_string_text"; "sa_cx_jwriter"]);
+        ("sa_cx_json_writer_end", ["SA_UNUSED"; "sa_cx_jbuf_put"; "sa_cx_json_writer_end"; "sa_cx_json_writer_of"; "sa_cx_jw_indent"; "sa_cx_jwriter"]);
+        ("sa_cx_json_writer_object_field", ["SA_UNUSED"; "sa_cx_json_bytes"; "sa_cx_json_i63"; "sa_cx_json_writer_object_field"; "sa_cx_json_writer_of"; "sa_cx_jw_object_field"; "sa_cx_jwriter"]);
+        ("sa_cx_json_writer_field", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_putn"; "sa_cx_jbuf_puts"; "sa_cx_json_bytes"; "sa_cx_json_find_node"; "sa_cx_json_i63"; "sa_cx_json_stringify_pretty"; "sa_cx_json_writer_field"; "sa_cx_json_writer_of"; "sa_cx_jval"; "sa_cx_jw_f64_text"; "sa_cx_jw_object_field"; "sa_cx_jw_string_text"; "sa_cx_jwriter"]);
+        ("sa_cx_json_writer_finish", ["SA_UNUSED"; "sa_cx_json_find_writer"; "sa_cx_json_writer_finish"; "sa_cx_jw_finish_internal"; "sa_cx_jwriter"; "sa_cx_slot64"]);
+        ("sa_cx_json_writer_finish_buffer", ["SA_UNUSED"; "sa_cx_json_find_writer"; "sa_cx_json_writer_finish_buffer"; "sa_cx_jw_finish_internal"; "sa_cx_jwriter"]);
+        ("sa_cx_json_writer_free", ["SA_UNUSED"; "sa_cx_json_writer_free"; "sa_cx_json_writers"; "sa_cx_json_writers_n"]);
+        ("sa_cx_json_scan_string", ["SA_UNUSED"; "sa_cx_jbuf"; "sa_cx_jbuf_put"; "sa_cx_jbuf_utf8"; "sa_cx_jhexval"; "sa_cx_json_dup"; "sa_cx_json_scan_string"]);
+        ("sa_cx_json_scan_number", ["SA_UNUSED"; "sa_cx_json_scan_number"]);
+        ("sa_cx_json_scan_token", ["SA_UNUSED"; "sa_cx_json_dup"; "sa_cx_json_scan_number"; "sa_cx_json_scan_string"; "sa_cx_json_scan_token"]);
+        ("sa_cx_json_stream_new", ["SA_UNUSED"; "sa_cx_json_bytes"; "sa_cx_json_i63"; "sa_cx_json_stream_ent"; "sa_cx_json_stream_new"; "sa_cx_json_streams"; "sa_cx_json_streams_n"; "sa_fs_alloc"]);
+        ("sa_cx_json_stream_next", ["SA_UNUSED"; "sa_cx_json_find_stream_in"; "sa_cx_json_scan_token"; "sa_cx_json_stream_ent"; "sa_cx_json_stream_next"; "sa_cx_json_streams"; "sa_cx_json_streams_n"]);
+        ("sa_cx_json_stream_slice_ptr", ["SA_UNUSED"; "sa_cx_json_find_stream_in"; "sa_cx_json_stream_ent"; "sa_cx_json_stream_slice_ptr"; "sa_cx_json_streams"; "sa_cx_json_streams_n"; "sa_reg_add"]);
+        ("sa_cx_json_stream_slice_len", ["SA_UNUSED"; "sa_cx_json_find_stream_in"; "sa_cx_json_stream_ent"; "sa_cx_json_stream_slice_len"; "sa_cx_json_streams"; "sa_cx_json_streams_n"]);
+        ("sa_cx_json_stream_free_in", ["SA_UNUSED"; "sa_cx_json_find_stream_in"; "sa_cx_json_stream_ent"; "sa_cx_json_stream_free_in"]);
+        ("sa_cx_json_scanner_new", ["SA_UNUSED"; "sa_cx_json_dup"; "sa_cx_json_scanner_new"; "sa_cx_json_scanners"; "sa_cx_json_scanners_n"; "sa_cx_json_stream_ent"; "sa_cx_slot64"; "sa_fs_alloc"]);
+        ("sa_cx_json_scanner_feed", ["SA_UNUSED"; "sa_cx_json_bytes"; "sa_cx_json_find_stream_in"; "sa_cx_json_i63"; "sa_cx_json_scanner_feed"; "sa_cx_json_scanners"; "sa_cx_json_scanners_n"; "sa_cx_json_stream_ent"]);
+        ("sa_cx_json_scanner_end_input", ["SA_UNUSED"; "sa_cx_json_find_stream_in"; "sa_cx_json_scanner_end_input"; "sa_cx_json_scanners"; "sa_cx_json_scanners_n"; "sa_cx_json_stream_ent"]);
+        ("sa_cx_json_scanner_next", ["SA_UNUSED"; "sa_cx_json_find_stream_in"; "sa_cx_json_scan_token"; "sa_cx_json_scanner_next"; "sa_cx_json_scanners"; "sa_cx_json_scanners_n"; "sa_cx_json_stream_ent"; "sa_cx_slot32"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_jbuf"; "sa_cx_json_buf_ent"; "sa_cx_json_node_ent"; "sa_cx_json_stream_ent"; "sa_cx_json_writer_ent"; "sa_cx_jval"; "sa_cx_jwriter"] }
+let toml_decl : family_decl =
+  { fam_name = "toml_present";
+    fam_droppable_names =
+      [ "sa_cx_tbuf_putn"; "sa_cx_tbuf_putc"; "sa_cx_tbuf_puts";
+        "sa_cx_toml_docs"; "sa_cx_toml_docs_n"; "sa_cx_toml_err";
+        "sa_cx_toml_err_len"; "sa_cx_toml_interns"; "sa_cx_toml_interns_n";
+        "sa_cx_toml_dup"; "sa_cx_toml_intern"; "sa_cx_toml_out_str";
+        "sa_cx_tnew"; "sa_cx_ttable"; "sa_cx_tfind";
+        "sa_cx_tappend"; "sa_cx_ta_push"; "sa_cx_tfail";
+        "sa_cx_tfail_s"; "sa_cx_tpeek"; "sa_cx_tskip_inline_ws";
+        "sa_cx_tskip_comment"; "sa_cx_tskip_trivia"; "sa_cx_texpect_eol";
+        "sa_cx_tadd_utf8"; "sa_cx_thexval"; "sa_cx_tparse_escape";
+        "sa_cx_tstarts_with"; "sa_cx_tparse_basic_string"; "sa_cx_tparse_literal_string";
+        "sa_cx_tsegs_push"; "sa_cx_tsegs_free"; "sa_cx_tparse_key_segment";
+        "sa_cx_tparse_dotted_key"; "sa_cx_tdescend"; "sa_cx_tnavigate";
+        "sa_cx_tinsert_value"; "sa_cx_tis_digit"; "sa_cx_tlooks_like_datetime";
+        "sa_cx_tparse_int_token"; "sa_cx_tparse_float_token"; "sa_cx_tdigit_at";
+        "sa_cx_tnum"; "sa_cx_tdigits_us"; "sa_cx_tvalid_date";
+        "sa_cx_tvalid_time"; "sa_cx_tvalidate_scalar"; "sa_cx_tparse_scalar_token";
+        "sa_cx_tparse_value"; "sa_cx_tparse_keyval_into"; "sa_cx_tparse_header";
+        "sa_cx_tparse_document"; "sa_cx_tsplit_path"; "sa_cx_tparse_index";
+        "sa_cx_tresolve"; "sa_cx_twalk_parent"; "sa_cx_tset_value";
+        "sa_cx_tpush_value"; "sa_cx_tremove_at"; "sa_cx_tis_bare_key";
+        "sa_cx_twrite_escaped"; "sa_cx_twrite_key"; "sa_cx_toml_f64_text";
+        "sa_cx_twrite_float"; "sa_cx_twrite_value"; "sa_cx_twrite_table";
+        "sa_cx_toml_find_doc"; "sa_cx_toml_register"; "sa_cx_toml_set_err";
+        "sa_cx_to_i63"; "sa_cx_toml_snapshot"; "sa_cx_toml_parse";
+        "sa_cx_toml_new"; "sa_cx_toml_free"; "sa_cx_toml_last_error";
+        "sa_cx_toml_kind"; "sa_cx_toml_get_text"; "sa_cx_toml_get_scalar";
+        "sa_cx_toml_array_get_string"; "sa_cx_toml_array_get_i64"; "sa_cx_toml_table_key_at";
+        "sa_cx_toml_set_text"; "sa_cx_toml_set_scalar"; "sa_cx_toml_set_table";
+        "sa_cx_toml_push_table"; "sa_cx_toml_remove"; "sa_cx_toml_stringify" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_tbuf_putn", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putn"]);
+        ("sa_cx_tbuf_putc", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tbuf_putn"]);
+        ("sa_cx_tbuf_puts", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putn"; "sa_cx_tbuf_puts"]);
+        ("sa_cx_toml_docs", ["SA_UNUSED"; "sa_cx_toml_doc"; "sa_cx_toml_docs"]);
+        ("sa_cx_toml_docs_n", ["SA_UNUSED"; "sa_cx_toml_docs_n"]);
+        ("sa_cx_toml_err", ["SA_UNUSED"; "sa_cx_toml_err"]);
+        ("sa_cx_toml_err_len", ["SA_UNUSED"; "sa_cx_toml_err_len"]);
+        ("sa_cx_toml_interns", ["SA_UNUSED"; "sa_cx_toml_intern_ent"; "sa_cx_toml_interns"]);
+        ("sa_cx_toml_interns_n", ["SA_UNUSED"; "sa_cx_toml_interns_n"]);
+        ("sa_cx_toml_dup", ["SA_UNUSED"; "sa_cx_toml_dup"]);
+        ("sa_cx_toml_intern", ["SA_UNUSED"; "sa_cx_toml_dup"; "sa_cx_toml_intern"; "sa_cx_toml_intern_ent"; "sa_cx_toml_interns"; "sa_cx_toml_interns_n"; "sa_reg_add"]);
+        ("sa_cx_toml_out_str", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_toml_intern"; "sa_cx_toml_out_str"]);
+        ("sa_cx_tnew", ["SA_UNUSED"; "sa_cx_tnew"; "sa_cx_tval"]);
+        ("sa_cx_ttable", ["SA_UNUSED"; "sa_cx_tnew"; "sa_cx_ttable"; "sa_cx_tval"]);
+        ("sa_cx_tfind", ["SA_UNUSED"; "sa_cx_tfind"; "sa_cx_tval"]);
+        ("sa_cx_tappend", ["SA_UNUSED"; "sa_cx_tappend"; "sa_cx_toml_dup"; "sa_cx_tval"]);
+        ("sa_cx_ta_push", ["SA_UNUSED"; "sa_cx_ta_push"; "sa_cx_tval"]);
+        ("sa_cx_tfail", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putn"; "sa_cx_tbuf_puts"; "sa_cx_tfail"; "sa_cx_tparse"]);
+        ("sa_cx_tfail_s", ["SA_UNUSED"; "sa_cx_tfail"; "sa_cx_tfail_s"; "sa_cx_tparse"]);
+        ("sa_cx_tpeek", ["SA_UNUSED"; "sa_cx_tparse"; "sa_cx_tpeek"]);
+        ("sa_cx_tskip_inline_ws", ["SA_UNUSED"; "sa_cx_tparse"; "sa_cx_tskip_inline_ws"]);
+        ("sa_cx_tskip_comment", ["SA_UNUSED"; "sa_cx_tparse"; "sa_cx_tpeek"; "sa_cx_tskip_comment"]);
+        ("sa_cx_tskip_trivia", ["SA_UNUSED"; "sa_cx_tparse"; "sa_cx_tskip_comment"; "sa_cx_tskip_trivia"]);
+        ("sa_cx_texpect_eol", ["SA_UNUSED"; "sa_cx_texpect_eol"; "sa_cx_tfail_s"; "sa_cx_tparse"; "sa_cx_tskip_comment"; "sa_cx_tskip_inline_ws"]);
+        ("sa_cx_tadd_utf8", ["SA_UNUSED"; "sa_cx_tadd_utf8"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tbuf_putn"]);
+        ("sa_cx_thexval", ["SA_UNUSED"; "sa_cx_thexval"]);
+        ("sa_cx_tparse_escape", ["SA_UNUSED"; "sa_cx_tadd_utf8"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tfail_s"; "sa_cx_thexval"; "sa_cx_tparse"; "sa_cx_tparse_escape"; "sa_cx_tpeek"]);
+        ("sa_cx_tstarts_with", ["SA_UNUSED"; "sa_cx_tparse"; "sa_cx_tstarts_with"]);
+        ("sa_cx_tparse_basic_string", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tfail_s"; "sa_cx_tparse"; "sa_cx_tparse_basic_string"; "sa_cx_tparse_escape"; "sa_cx_tpeek"; "sa_cx_tstarts_with"]);
+        ("sa_cx_tparse_literal_string", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tfail_s"; "sa_cx_tparse"; "sa_cx_tparse_literal_string"; "sa_cx_tpeek"; "sa_cx_tstarts_with"]);
+        ("sa_cx_tsegs_push", ["SA_UNUSED"; "sa_cx_toml_dup"; "sa_cx_tsegs"; "sa_cx_tsegs_push"]);
+        ("sa_cx_tsegs_free", ["SA_UNUSED"; "sa_cx_tsegs"; "sa_cx_tsegs_free"]);
+        ("sa_cx_tparse_key_segment", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putn"; "sa_cx_tfail_s"; "sa_cx_tparse"; "sa_cx_tparse_basic_string"; "sa_cx_tparse_key_segment"; "sa_cx_tparse_literal_string"; "sa_cx_tpeek"; "sa_cx_tskip_inline_ws"]);
+        ("sa_cx_tparse_dotted_key", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tparse"; "sa_cx_tparse_dotted_key"; "sa_cx_tparse_key_segment"; "sa_cx_tpeek"; "sa_cx_tsegs"; "sa_cx_tsegs_push"; "sa_cx_tskip_inline_ws"]);
+        ("sa_cx_tdescend", ["SA_UNUSED"; "sa_cx_tdescend"; "sa_cx_tfail_s"; "sa_cx_tparse"; "sa_cx_tval"]);
+        ("sa_cx_tnavigate", ["SA_UNUSED"; "sa_cx_tappend"; "sa_cx_tdescend"; "sa_cx_tfind"; "sa_cx_tnavigate"; "sa_cx_tparse"; "sa_cx_tsegs"; "sa_cx_ttable"; "sa_cx_tval"]);
+        ("sa_cx_tinsert_value", ["SA_UNUSED"; "sa_cx_tappend"; "sa_cx_tfail"; "sa_cx_tfind"; "sa_cx_tinsert_value"; "sa_cx_tparse"; "sa_cx_tval"]);
+        ("sa_cx_tis_digit", ["SA_UNUSED"; "sa_cx_tis_digit"]);
+        ("sa_cx_tlooks_like_datetime", ["SA_UNUSED"; "sa_cx_tis_digit"; "sa_cx_tlooks_like_datetime"]);
+        ("sa_cx_tparse_int_token", ["SA_UNUSED"; "sa_cx_tis_digit"; "sa_cx_tparse_int_token"]);
+        ("sa_cx_tparse_float_token", ["SA_UNUSED"; "sa_cx_tis_digit"; "sa_cx_tparse_float_token"]);
+        ("sa_cx_tdigit_at", ["SA_UNUSED"; "sa_cx_tdigit_at"; "sa_cx_tis_digit"; "sa_cx_tscalar"]);
+        ("sa_cx_tnum", ["SA_UNUSED"; "sa_cx_tis_digit"; "sa_cx_tnum"; "sa_cx_tscalar"]);
+        ("sa_cx_tdigits_us", ["SA_UNUSED"; "sa_cx_tdigits_us"; "sa_cx_tis_digit"; "sa_cx_tscalar"]);
+        ("sa_cx_tvalid_date", ["SA_UNUSED"; "sa_cx_tnum"; "sa_cx_tscalar"; "sa_cx_tvalid_date"]);
+        ("sa_cx_tvalid_time", ["SA_UNUSED"; "sa_cx_tdigit_at"; "sa_cx_tnum"; "sa_cx_tscalar"; "sa_cx_tvalid_time"]);
+        ("sa_cx_tvalidate_scalar", ["SA_UNUSED"; "sa_cx_tdigit_at"; "sa_cx_tdigits_us"; "sa_cx_tnum"; "sa_cx_tscalar"; "sa_cx_tvalid_date"; "sa_cx_tvalid_time"; "sa_cx_tvalidate_scalar"]);
+        ("sa_cx_tparse_scalar_token", ["SA_UNUSED"; "sa_cx_tfail_s"; "sa_cx_tnew"; "sa_cx_toml_dup"; "sa_cx_tparse"; "sa_cx_tparse_float_token"; "sa_cx_tparse_int_token"; "sa_cx_tparse_scalar_token"; "sa_cx_tval"; "sa_cx_tvalidate_scalar"]);
+        ("sa_cx_tparse_value", ["SA_UNUSED"; "sa_cx_ta_push"; "sa_cx_tbuf"; "sa_cx_tfail_s"; "sa_cx_tis_digit"; "sa_cx_tlooks_like_datetime"; "sa_cx_tnew"; "sa_cx_toml_dup"; "sa_cx_tparse"; "sa_cx_tparse_basic_string"; "sa_cx_tparse_keyval_into"; "sa_cx_tparse_literal_string"; "sa_cx_tparse_scalar_token"; "sa_cx_tparse_value"; "sa_cx_tpeek"; "sa_cx_tskip_inline_ws"; "sa_cx_tskip_trivia"; "sa_cx_tstarts_with"; "sa_cx_ttable"; "sa_cx_tval"]);
+        ("sa_cx_tparse_keyval_into", ["SA_UNUSED"; "sa_cx_tfail_s"; "sa_cx_tinsert_value"; "sa_cx_tnavigate"; "sa_cx_tparse"; "sa_cx_tparse_dotted_key"; "sa_cx_tparse_keyval_into"; "sa_cx_tparse_value"; "sa_cx_tpeek"; "sa_cx_tsegs"; "sa_cx_tsegs_free"; "sa_cx_tskip_inline_ws"; "sa_cx_tval"]);
+        ("sa_cx_tparse_header", ["SA_UNUSED"; "sa_cx_ta_push"; "sa_cx_texpect_eol"; "sa_cx_tfail"; "sa_cx_tfail_s"; "sa_cx_tfind"; "sa_cx_tinsert_value"; "sa_cx_tnavigate"; "sa_cx_tnew"; "sa_cx_tparse"; "sa_cx_tparse_dotted_key"; "sa_cx_tparse_header"; "sa_cx_tpeek"; "sa_cx_tsegs"; "sa_cx_tsegs_free"; "sa_cx_tskip_inline_ws"; "sa_cx_ttable"; "sa_cx_tval"]);
+        ("sa_cx_tparse_document", ["SA_UNUSED"; "sa_cx_texpect_eol"; "sa_cx_tparse"; "sa_cx_tparse_document"; "sa_cx_tparse_header"; "sa_cx_tparse_keyval_into"; "sa_cx_tpeek"; "sa_cx_tskip_trivia"; "sa_cx_ttable"; "sa_cx_tval"]);
+        ("sa_cx_tsplit_path", ["SA_UNUSED"; "sa_cx_tsegs"; "sa_cx_tsegs_push"; "sa_cx_tsplit_path"]);
+        ("sa_cx_tparse_index", ["SA_UNUSED"; "sa_cx_tparse_index"]);
+        ("sa_cx_tresolve", ["SA_UNUSED"; "sa_cx_tfind"; "sa_cx_tparse_index"; "sa_cx_tresolve"; "sa_cx_tsegs"; "sa_cx_tsegs_free"; "sa_cx_tsplit_path"; "sa_cx_tval"]);
+        ("sa_cx_twalk_parent", ["SA_UNUSED"; "sa_cx_tappend"; "sa_cx_tfind"; "sa_cx_tparse_index"; "sa_cx_tsegs"; "sa_cx_ttable"; "sa_cx_tval"; "sa_cx_twalk_parent"]);
+        ("sa_cx_tset_value", ["SA_UNUSED"; "sa_cx_tappend"; "sa_cx_tfind"; "sa_cx_tsegs"; "sa_cx_tsegs_free"; "sa_cx_tset_value"; "sa_cx_tsplit_path"; "sa_cx_tval"; "sa_cx_twalk_parent"]);
+        ("sa_cx_tpush_value", ["SA_UNUSED"; "sa_cx_ta_push"; "sa_cx_tappend"; "sa_cx_tfind"; "sa_cx_tnew"; "sa_cx_tpush_value"; "sa_cx_tresolve"; "sa_cx_tsegs"; "sa_cx_tsegs_free"; "sa_cx_tsplit_path"; "sa_cx_tval"; "sa_cx_twalk_parent"]);
+        ("sa_cx_tremove_at", ["SA_UNUSED"; "sa_cx_tfind"; "sa_cx_tparse_index"; "sa_cx_tremove_at"; "sa_cx_tsegs"; "sa_cx_tsegs_free"; "sa_cx_tsplit_path"; "sa_cx_tval"]);
+        ("sa_cx_tis_bare_key", ["SA_UNUSED"; "sa_cx_tis_bare_key"]);
+        ("sa_cx_twrite_escaped", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tbuf_puts"; "sa_cx_twrite_escaped"]);
+        ("sa_cx_twrite_key", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tbuf_putn"; "sa_cx_tis_bare_key"; "sa_cx_twrite_escaped"; "sa_cx_twrite_key"]);
+        ("sa_cx_toml_f64_text", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tbuf_puts"; "sa_cx_toml_f64_text"]);
+        ("sa_cx_twrite_float", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putn"; "sa_cx_tbuf_puts"; "sa_cx_toml_f64_text"; "sa_cx_twrite_float"]);
+        ("sa_cx_twrite_value", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tbuf_putn"; "sa_cx_tbuf_puts"; "sa_cx_tval"; "sa_cx_twrite_escaped"; "sa_cx_twrite_float"; "sa_cx_twrite_key"; "sa_cx_twrite_value"]);
+        ("sa_cx_twrite_table", ["SA_UNUSED"; "sa_cx_tbuf"; "sa_cx_tbuf_putc"; "sa_cx_tbuf_putn"; "sa_cx_tbuf_puts"; "sa_cx_tval"; "sa_cx_twrite_key"; "sa_cx_twrite_table"; "sa_cx_twrite_value"]);
+        ("sa_cx_toml_find_doc", ["SA_UNUSED"; "sa_cx_toml_doc"; "sa_cx_toml_docs"; "sa_cx_toml_docs_n"; "sa_cx_toml_find_doc"]);
+        ("sa_cx_toml_register", ["SA_UNUSED"; "sa_cx_toml_doc"; "sa_cx_toml_docs"; "sa_cx_toml_docs_n"; "sa_cx_toml_register"; "sa_cx_tval"; "sa_nh_alloc"]);
+        ("sa_cx_toml_set_err", ["SA_UNUSED"; "sa_cx_toml_dup"; "sa_cx_toml_err"; "sa_cx_toml_err_len"; "sa_cx_toml_set_err"]);
+        ("sa_cx_to_i63", ["SA_UNUSED"; "sa_cx_to_i63"]);
+        ("sa_cx_toml_snapshot", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_stage"; "sa_cx_to_i63"; "sa_cx_toml_dup"; "sa_cx_toml_snapshot"]);
+        ("sa_cx_toml_parse", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_to_i63"; "sa_cx_toml_parse"; "sa_cx_toml_register"; "sa_cx_toml_set_err"; "sa_cx_toml_snapshot"; "sa_cx_tparse_document"; "sa_cx_tval"]);
+        ("sa_cx_toml_new", ["SA_UNUSED"; "sa_cx_toml_new"; "sa_cx_toml_register"; "sa_cx_ttable"; "sa_cx_tval"]);
+        ("sa_cx_toml_free", ["SA_UNUSED"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_free"]);
+        ("sa_cx_toml_last_error", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_toml_err"; "sa_cx_toml_err_len"; "sa_cx_toml_last_error"; "sa_cx_toml_out_str"]);
+        ("sa_cx_toml_kind", ["SA_UNUSED"; "sa_cx_slot32"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_kind"; "sa_cx_toml_snapshot"; "sa_cx_tresolve"; "sa_cx_tval"]);
+        ("sa_cx_toml_get_text", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_get_text"; "sa_cx_toml_out_str"; "sa_cx_toml_snapshot"; "sa_cx_tresolve"; "sa_cx_tval"]);
+        ("sa_cx_toml_get_scalar", ["SA_UNUSED"; "sa_cx_slot32"; "sa_cx_slot64"; "sa_cx_slotf64"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_get_scalar"; "sa_cx_toml_snapshot"; "sa_cx_tresolve"; "sa_cx_tval"]);
+        ("sa_cx_toml_array_get_string", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_to_i63"; "sa_cx_toml_array_get_string"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_out_str"; "sa_cx_toml_snapshot"; "sa_cx_tresolve"; "sa_cx_tval"]);
+        ("sa_cx_toml_array_get_i64", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_to_i63"; "sa_cx_toml_array_get_i64"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_snapshot"; "sa_cx_tresolve"; "sa_cx_tval"]);
+        ("sa_cx_toml_table_key_at", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_out_str"; "sa_cx_toml_snapshot"; "sa_cx_toml_table_key_at"; "sa_cx_tresolve"; "sa_cx_tval"]);
+        ("sa_cx_toml_set_text", ["SA_UNUSED"; "sa_cx_tnew"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_set_text"; "sa_cx_toml_snapshot"; "sa_cx_tpush_value"; "sa_cx_tset_value"; "sa_cx_tval"]);
+        ("sa_cx_toml_set_scalar", ["SA_UNUSED"; "sa_cx_tnew"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_set_scalar"; "sa_cx_toml_snapshot"; "sa_cx_tpush_value"; "sa_cx_tset_value"; "sa_cx_tval"]);
+        ("sa_cx_toml_set_table", ["SA_UNUSED"; "sa_cx_tappend"; "sa_cx_tfind"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_set_table"; "sa_cx_toml_snapshot"; "sa_cx_tsegs"; "sa_cx_tsegs_free"; "sa_cx_tsplit_path"; "sa_cx_ttable"; "sa_cx_tval"; "sa_cx_twalk_parent"]);
+        ("sa_cx_toml_push_table", ["SA_UNUSED"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_push_table"; "sa_cx_toml_snapshot"; "sa_cx_tpush_value"; "sa_cx_ttable"; "sa_cx_tval"]);
+        ("sa_cx_toml_remove", ["SA_UNUSED"; "sa_cx_to_i63"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_remove"; "sa_cx_toml_snapshot"; "sa_cx_tremove_at"]);
+        ("sa_cx_toml_stringify", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_tbuf"; "sa_cx_toml_doc"; "sa_cx_toml_find_doc"; "sa_cx_toml_out_str"; "sa_cx_toml_stringify"; "sa_cx_twrite_table"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_tbuf"; "sa_cx_toml_doc"; "sa_cx_toml_intern_ent"; "sa_cx_tparse"; "sa_cx_tscalar"; "sa_cx_tsegs"; "sa_cx_tval"] }
+let yaml_decl : family_decl =
+  { fam_name = "yaml_present";
+    fam_droppable_names =
+      [ "sa_cx_ybuf_putn"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_puts";
+        "sa_cx_ydup"; "sa_cx_ystr_of"; "sa_cx_ystr_lit";
+        "sa_cx_ystr_eq"; "sa_cx_ystr_eq2"; "sa_cx_yaml_docs";
+        "sa_cx_yaml_docs_n"; "sa_cx_yaml_err"; "sa_cx_yaml_err_len";
+        "sa_cx_yaml_interns"; "sa_cx_yaml_interns_n"; "sa_cx_yaml_intern";
+        "sa_cx_yaml_out_str"; "sa_cx_yaml_set_err"; "sa_cx_ynew";
+        "sa_cx_ynull"; "sa_cx_ystring"; "sa_cx_yfind";
+        "sa_cx_ytappend"; "sa_cx_ya_push"; "sa_cx_yclone";
+        "sa_cx_y_cur"; "sa_cx_y_throw"; "sa_cx_y_fail_msg";
+        "sa_cx_y_fail_at"; "sa_cx_y_fail_unsupported"; "sa_cx_y_fail_dup";
+        "sa_cx_y_fail_alias"; "sa_cx_y_starts"; "sa_cx_y_rtrim";
+        "sa_cx_y_trim"; "sa_cx_y_is_blank"; "sa_cx_y_is_comment";
+        "sa_cx_y_strip_comment"; "sa_cx_y_peek"; "sa_cx_y_peek_at";
+        "sa_cx_y_bump"; "sa_cx_y_consume_newline_run"; "sa_cx_y_append_folded";
+        "sa_cx_y_spaces_before_newline"; "sa_cx_y_parse_single"; "sa_cx_y_append_codepoint";
+        "sa_cx_y_parse_double"; "sa_cx_y_is_null"; "sa_cx_y_digit_val";
+        "sa_cx_y_is_digit_base"; "sa_cx_y_valid_digit_run"; "sa_cx_y_int_syntax";
+        "sa_cx_y_parse_int_exact"; "sa_cx_y_float_from_int"; "sa_cx_y_parse_float";
+        "sa_cx_y_resolve_plain"; "sa_cx_y_is_indicator"; "sa_cx_y_scan_block_key";
+        "sa_cx_y_marker_rest"; "sa_cx_y_split_documents"; "sa_cx_y_builder_push";
+        "sa_cx_y_builder_add"; "sa_cx_y_builder_merge"; "sa_cx_y_builder_finish";
+        "sa_cx_y_line_indent"; "sa_cx_y_is_seq_start"; "sa_cx_y_is_anchor_char";
+        "sa_cx_y_valid_anchor"; "sa_cx_y_strip_prefixes"; "sa_cx_y_skip_blank";
+        "sa_cx_y_peek_view"; "sa_cx_y_register"; "sa_cx_y_anchor_find";
+        "sa_cx_y_parse_block_node"; "sa_cx_y_parse_nested_value"; "sa_cx_y_parse_block_mapping";
+        "sa_cx_y_parse_block_sequence"; "sa_cx_y_parse_inline_node"; "sa_cx_y_parse_value_after_key";
+        "sa_cx_y_parse_quoted_gathered"; "sa_cx_y_parse_plain_block"; "sa_cx_y_count_spaces";
+        "sa_cx_y_parse_block_scalar"; "sa_cx_y_flow_balanced"; "sa_cx_y_gather_flow";
+        "sa_cx_y_flow_skip_ws"; "sa_cx_y_flow_read_anchor"; "sa_cx_y_flow_parse_node_full";
+        "sa_cx_y_flow_parse_node"; "sa_cx_y_flow_parse_atom"; "sa_cx_y_fold_flow_plain";
+        "sa_cx_y_flow_parse_plain"; "sa_cx_y_flow_parse_pair_value"; "sa_cx_y_flow_parse_entry";
+        "sa_cx_y_flow_parse_sequence"; "sa_cx_y_flow_parse_mapping"; "sa_cx_y_parse_root";
+        "sa_cx_yaml_parse_index"; "sa_cx_yaml_split_path"; "sa_cx_yaml_resolve";
+        "sa_cx_yaml_walk_parent"; "sa_cx_yaml_set_value"; "sa_cx_yaml_push_value";
+        "sa_cx_yaml_remove_at"; "sa_cx_yaml_plain_safe"; "sa_cx_yaml_write_string";
+        "sa_cx_yaml_f64_text"; "sa_cx_yaml_write_float"; "sa_cx_yaml_write_scalar";
+        "sa_cx_yaml_emit_mapping"; "sa_cx_yaml_emit_sequence"; "sa_cx_yaml_stringify_doc";
+        "sa_cx_yaml_write_json_string"; "sa_cx_yaml_emit_json"; "sa_cx_yaml_find_doc";
+        "sa_cx_yaml_register"; "sa_cx_yaml_i63"; "sa_cx_yaml_snapshot";
+        "sa_cx_yaml_parse_common"; "sa_cx_yaml_parse"; "sa_cx_yaml_parse_at";
+        "sa_cx_yaml_count_documents"; "sa_cx_yaml_free_doc"; "sa_cx_yaml_last_error";
+        "sa_cx_yaml_kind"; "sa_cx_yaml_get_string"; "sa_cx_yaml_get_scalar";
+        "sa_cx_yaml_array_get_string"; "sa_cx_yaml_array_get_i64"; "sa_cx_yaml_new_doc";
+        "sa_cx_yaml_set_text"; "sa_cx_yaml_set_scalar"; "sa_cx_yaml_remove";
+        "sa_cx_yaml_stringify" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_ybuf_putn", ["SA_UNUSED"; "sa_cx_ybuf"; "sa_cx_ybuf_putn"]);
+        ("sa_cx_ybuf_putc", ["SA_UNUSED"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_putn"]);
+        ("sa_cx_ybuf_puts", ["SA_UNUSED"; "sa_cx_ybuf"; "sa_cx_ybuf_putn"; "sa_cx_ybuf_puts"]);
+        ("sa_cx_ydup", ["SA_UNUSED"; "sa_cx_ydup"]);
+        ("sa_cx_ystr_of", ["SA_UNUSED"; "sa_cx_ydup"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_ystr_lit", ["SA_UNUSED"; "sa_cx_ystr"; "sa_cx_ystr_lit"; "sa_cx_ystr_of"]);
+        ("sa_cx_ystr_eq", ["SA_UNUSED"; "sa_cx_ystr"; "sa_cx_ystr_eq"]);
+        ("sa_cx_ystr_eq2", ["SA_UNUSED"; "sa_cx_ystr"; "sa_cx_ystr_eq2"]);
+        ("sa_cx_yaml_docs", ["SA_UNUSED"; "sa_cx_yaml_doc"; "sa_cx_yaml_docs"]);
+        ("sa_cx_yaml_docs_n", ["SA_UNUSED"; "sa_cx_yaml_docs_n"]);
+        ("sa_cx_yaml_err", ["SA_UNUSED"; "sa_cx_yaml_err"]);
+        ("sa_cx_yaml_err_len", ["SA_UNUSED"; "sa_cx_yaml_err_len"]);
+        ("sa_cx_yaml_interns", ["SA_UNUSED"; "sa_cx_yaml_intern_ent"; "sa_cx_yaml_interns"]);
+        ("sa_cx_yaml_interns_n", ["SA_UNUSED"; "sa_cx_yaml_interns_n"]);
+        ("sa_cx_yaml_intern", ["SA_UNUSED"; "sa_cx_yaml_intern"; "sa_cx_yaml_intern_ent"; "sa_cx_yaml_interns"; "sa_cx_yaml_interns_n"; "sa_cx_ydup"; "sa_reg_add"]);
+        ("sa_cx_yaml_out_str", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_yaml_intern"; "sa_cx_yaml_out_str"]);
+        ("sa_cx_yaml_set_err", ["SA_UNUSED"; "sa_cx_yaml_err"; "sa_cx_yaml_err_len"; "sa_cx_yaml_set_err"; "sa_cx_ydup"]);
+        ("sa_cx_ynew", ["SA_UNUSED"; "sa_cx_ynew"; "sa_cx_yval"]);
+        ("sa_cx_ynull", ["SA_UNUSED"; "sa_cx_ynew"; "sa_cx_ynull"; "sa_cx_yval"]);
+        ("sa_cx_ystring", ["SA_UNUSED"; "sa_cx_ynew"; "sa_cx_ystr"; "sa_cx_ystring"; "sa_cx_yval"]);
+        ("sa_cx_yfind", ["SA_UNUSED"; "sa_cx_yfind"; "sa_cx_yval"]);
+        ("sa_cx_ytappend", ["SA_UNUSED"; "sa_cx_ydup"; "sa_cx_ytappend"; "sa_cx_yval"]);
+        ("sa_cx_ya_push", ["SA_UNUSED"; "sa_cx_ya_push"; "sa_cx_yval"]);
+        ("sa_cx_yclone", ["SA_UNUSED"; "sa_cx_ya_push"; "sa_cx_yclone"; "sa_cx_ydup"; "sa_cx_ynew"; "sa_cx_ytappend"; "sa_cx_yval"]);
+        ("sa_cx_y_cur", ["SA_UNUSED"; "sa_cx_y_cur"; "sa_cx_yparser"]);
+        ("sa_cx_y_throw", ["SA_UNUSED"; "sa_cx_y_cur"; "sa_cx_y_throw"; "sa_panic_msg"]);
+        ("sa_cx_y_fail_msg", ["SA_UNUSED"; "sa_cx_y_fail_msg"; "sa_cx_y_throw"; "sa_cx_yaml_set_err"; "sa_cx_ybuf"; "sa_cx_ybuf_putn"; "sa_cx_ybuf_puts"]);
+        ("sa_cx_y_fail_at", ["SA_UNUSED"; "sa_cx_y_fail_at"; "sa_cx_y_fail_msg"]);
+        ("sa_cx_y_fail_unsupported", ["SA_UNUSED"; "sa_cx_y_fail_msg"; "sa_cx_y_fail_unsupported"]);
+        ("sa_cx_y_fail_dup", ["SA_UNUSED"; "sa_cx_y_fail_dup"; "sa_cx_y_fail_msg"; "sa_cx_ystr"]);
+        ("sa_cx_y_fail_alias", ["SA_UNUSED"; "sa_cx_y_fail_alias"; "sa_cx_y_fail_msg"; "sa_cx_ystr"]);
+        ("sa_cx_y_starts", ["SA_UNUSED"; "sa_cx_y_starts"; "sa_cx_ystr"]);
+        ("sa_cx_y_rtrim", ["SA_UNUSED"; "sa_cx_y_rtrim"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_trim", ["SA_UNUSED"; "sa_cx_y_rtrim"; "sa_cx_y_trim"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_is_blank", ["SA_UNUSED"; "sa_cx_y_is_blank"; "sa_cx_ystr"]);
+        ("sa_cx_y_is_comment", ["SA_UNUSED"; "sa_cx_y_is_comment"; "sa_cx_ystr"]);
+        ("sa_cx_y_strip_comment", ["SA_UNUSED"; "sa_cx_y_rtrim"; "sa_cx_y_strip_comment"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_peek", ["SA_UNUSED"; "sa_cx_y_peek"; "sa_cx_ycursor"]);
+        ("sa_cx_y_peek_at", ["SA_UNUSED"; "sa_cx_y_peek_at"; "sa_cx_ycursor"]);
+        ("sa_cx_y_bump", ["SA_UNUSED"; "sa_cx_y_bump"; "sa_cx_y_peek"; "sa_cx_ycursor"]);
+        ("sa_cx_y_consume_newline_run", ["SA_UNUSED"; "sa_cx_y_bump"; "sa_cx_y_consume_newline_run"; "sa_cx_y_peek"; "sa_cx_ycursor"]);
+        ("sa_cx_y_append_folded", ["SA_UNUSED"; "sa_cx_y_append_folded"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"]);
+        ("sa_cx_y_spaces_before_newline", ["SA_UNUSED"; "sa_cx_y_spaces_before_newline"; "sa_cx_ycursor"]);
+        ("sa_cx_y_parse_single", ["SA_UNUSED"; "sa_cx_y_append_folded"; "sa_cx_y_bump"; "sa_cx_y_consume_newline_run"; "sa_cx_y_parse_single"; "sa_cx_y_peek"; "sa_cx_y_peek_at"; "sa_cx_y_spaces_before_newline"; "sa_cx_y_throw"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ycursor"; "sa_cx_ydup"; "sa_cx_ystr"]);
+        ("sa_cx_y_append_codepoint", ["SA_UNUSED"; "sa_cx_y_append_codepoint"; "sa_cx_y_fail_at"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"]);
+        ("sa_cx_y_parse_double", ["SA_UNUSED"; "sa_cx_y_append_codepoint"; "sa_cx_y_append_folded"; "sa_cx_y_bump"; "sa_cx_y_consume_newline_run"; "sa_cx_y_fail_at"; "sa_cx_y_parse_double"; "sa_cx_y_peek"; "sa_cx_y_spaces_before_newline"; "sa_cx_y_throw"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ycursor"; "sa_cx_ydup"; "sa_cx_ystr"]);
+        ("sa_cx_y_is_null", ["SA_UNUSED"; "sa_cx_y_is_null"; "sa_cx_ystr"; "sa_cx_ystr_eq"]);
+        ("sa_cx_y_digit_val", ["SA_UNUSED"; "sa_cx_y_digit_val"]);
+        ("sa_cx_y_is_digit_base", ["SA_UNUSED"; "sa_cx_y_is_digit_base"]);
+        ("sa_cx_y_valid_digit_run", ["SA_UNUSED"; "sa_cx_y_is_digit_base"; "sa_cx_y_valid_digit_run"; "sa_cx_ystr"]);
+        ("sa_cx_y_int_syntax", ["SA_UNUSED"; "sa_cx_y_int_syntax"; "sa_cx_y_valid_digit_run"; "sa_cx_yintsyn"; "sa_cx_ystr"; "sa_cx_ystr_lit"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_parse_int_exact", ["SA_UNUSED"; "sa_cx_y_digit_val"; "sa_cx_y_parse_int_exact"; "sa_cx_yintsyn"]);
+        ("sa_cx_y_float_from_int", ["SA_UNUSED"; "sa_cx_y_digit_val"; "sa_cx_y_float_from_int"; "sa_cx_yintsyn"]);
+        ("sa_cx_y_parse_float", ["SA_UNUSED"; "sa_cx_y_parse_float"; "sa_cx_y_valid_digit_run"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_putn"; "sa_cx_ystr"; "sa_cx_ystr_eq"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_resolve_plain", ["SA_UNUSED"; "sa_cx_y_float_from_int"; "sa_cx_y_int_syntax"; "sa_cx_y_is_null"; "sa_cx_y_parse_float"; "sa_cx_y_parse_int_exact"; "sa_cx_y_resolve_plain"; "sa_cx_yintsyn"; "sa_cx_ynew"; "sa_cx_ynull"; "sa_cx_ystr"; "sa_cx_ystr_eq"; "sa_cx_ystring"; "sa_cx_yval"]);
+        ("sa_cx_y_is_indicator", ["SA_UNUSED"; "sa_cx_y_is_indicator"]);
+        ("sa_cx_y_scan_block_key", ["SA_UNUSED"; "sa_cx_y_is_indicator"; "sa_cx_y_parse_double"; "sa_cx_y_parse_single"; "sa_cx_y_rtrim"; "sa_cx_y_scan_block_key"; "sa_cx_y_throw"; "sa_cx_ycursor"; "sa_cx_yjmp"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_marker_rest", ["SA_UNUSED"; "sa_cx_y_marker_rest"; "sa_cx_y_starts"; "sa_cx_ystr"; "sa_cx_ystr_lit"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_split_documents", ["SA_UNUSED"; "sa_cx_y_fail_at"; "sa_cx_y_fail_unsupported"; "sa_cx_y_is_blank"; "sa_cx_y_is_comment"; "sa_cx_y_marker_rest"; "sa_cx_y_split_documents"; "sa_cx_y_starts"; "sa_cx_y_trim"; "sa_cx_yline"; "sa_cx_yparser"; "sa_cx_yrange"; "sa_cx_ystr"; "sa_cx_ystr_eq"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_builder_push", ["SA_UNUSED"; "sa_cx_y_builder_push"; "sa_cx_ybuilder"; "sa_cx_ypart"; "sa_cx_ystr"; "sa_cx_yval"]);
+        ("sa_cx_y_builder_add", ["SA_UNUSED"; "sa_cx_y_builder_add"; "sa_cx_y_builder_push"; "sa_cx_y_fail_dup"; "sa_cx_ybuilder"; "sa_cx_ystr"; "sa_cx_ystr_eq2"; "sa_cx_yval"]);
+        ("sa_cx_y_builder_merge", ["SA_UNUSED"; "sa_cx_y_builder_merge"; "sa_cx_y_builder_push"; "sa_cx_y_fail_at"; "sa_cx_ybuilder"; "sa_cx_ystr_lit"; "sa_cx_yval"]);
+        ("sa_cx_y_builder_finish", ["SA_UNUSED"; "sa_cx_y_builder_finish"; "sa_cx_ybuilder"; "sa_cx_yfind"; "sa_cx_ynew"; "sa_cx_ytappend"; "sa_cx_yval"]);
+        ("sa_cx_y_line_indent", ["SA_UNUSED"; "sa_cx_y_fail_at"; "sa_cx_y_line_indent"; "sa_cx_yline"]);
+        ("sa_cx_y_is_seq_start", ["SA_UNUSED"; "sa_cx_y_is_seq_start"; "sa_cx_ystr"]);
+        ("sa_cx_y_is_anchor_char", ["SA_UNUSED"; "sa_cx_y_is_anchor_char"]);
+        ("sa_cx_y_valid_anchor", ["SA_UNUSED"; "sa_cx_y_is_anchor_char"; "sa_cx_y_valid_anchor"; "sa_cx_ystr"]);
+        ("sa_cx_y_strip_prefixes", ["SA_UNUSED"; "sa_cx_y_fail_at"; "sa_cx_y_fail_unsupported"; "sa_cx_y_is_anchor_char"; "sa_cx_y_strip_prefixes"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_skip_blank", ["SA_UNUSED"; "sa_cx_y_is_blank"; "sa_cx_y_is_comment"; "sa_cx_y_skip_blank"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_peek_view", ["SA_UNUSED"; "sa_cx_y_line_indent"; "sa_cx_y_peek_view"; "sa_cx_yline"; "sa_cx_yparser"; "sa_cx_ystr_of"; "sa_cx_yview"]);
+        ("sa_cx_y_register", ["SA_UNUSED"; "sa_cx_y_register"; "sa_cx_ydup"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_yval"]);
+        ("sa_cx_y_anchor_find", ["SA_UNUSED"; "sa_cx_y_anchor_find"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_yval"]);
+        ("sa_cx_y_parse_block_node", ["SA_UNUSED"; "sa_cx_y_is_seq_start"; "sa_cx_y_parse_block_mapping"; "sa_cx_y_parse_block_node"; "sa_cx_y_parse_block_sequence"; "sa_cx_y_parse_inline_node"; "sa_cx_y_peek_view"; "sa_cx_y_register"; "sa_cx_y_scan_block_key"; "sa_cx_y_skip_blank"; "sa_cx_y_strip_comment"; "sa_cx_y_strip_prefixes"; "sa_cx_ynull"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_yval"; "sa_cx_yview"]);
+        ("sa_cx_y_parse_nested_value", ["SA_UNUSED"; "sa_cx_y_is_seq_start"; "sa_cx_y_parse_block_node"; "sa_cx_y_parse_block_sequence"; "sa_cx_y_parse_nested_value"; "sa_cx_y_peek_view"; "sa_cx_y_register"; "sa_cx_y_skip_blank"; "sa_cx_y_strip_comment"; "sa_cx_y_strip_prefixes"; "sa_cx_ynull"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_yval"; "sa_cx_yview"]);
+        ("sa_cx_y_parse_block_mapping", ["SA_UNUSED"; "sa_cx_y_builder_add"; "sa_cx_y_builder_finish"; "sa_cx_y_builder_merge"; "sa_cx_y_fail_at"; "sa_cx_y_fail_unsupported"; "sa_cx_y_is_seq_start"; "sa_cx_y_parse_block_mapping"; "sa_cx_y_parse_value_after_key"; "sa_cx_y_peek_view"; "sa_cx_y_register"; "sa_cx_y_scan_block_key"; "sa_cx_y_skip_blank"; "sa_cx_y_strip_comment"; "sa_cx_ybuilder"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_eq"; "sa_cx_ystr_of"; "sa_cx_yval"; "sa_cx_yview"]);
+        ("sa_cx_y_parse_block_sequence", ["SA_UNUSED"; "sa_cx_y_fail_at"; "sa_cx_y_is_seq_start"; "sa_cx_y_parse_block_node"; "sa_cx_y_parse_block_sequence"; "sa_cx_y_parse_nested_value"; "sa_cx_y_peek_view"; "sa_cx_y_register"; "sa_cx_y_skip_blank"; "sa_cx_y_strip_comment"; "sa_cx_ya_push"; "sa_cx_ynew"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_lit"; "sa_cx_ystr_of"; "sa_cx_yval"; "sa_cx_yview"]);
+        ("sa_cx_y_parse_inline_node", ["SA_UNUSED"; "sa_cx_y_anchor_find"; "sa_cx_y_fail_alias"; "sa_cx_y_fail_at"; "sa_cx_y_flow_parse_node"; "sa_cx_y_flow_skip_ws"; "sa_cx_y_gather_flow"; "sa_cx_y_parse_block_scalar"; "sa_cx_y_parse_inline_node"; "sa_cx_y_parse_plain_block"; "sa_cx_y_parse_quoted_gathered"; "sa_cx_y_register"; "sa_cx_y_trim"; "sa_cx_y_valid_anchor"; "sa_cx_ybuf"; "sa_cx_yclone"; "sa_cx_ycursor"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_of"; "sa_cx_ystring"; "sa_cx_yval"]);
+        ("sa_cx_y_parse_value_after_key", ["SA_UNUSED"; "sa_cx_y_parse_inline_node"; "sa_cx_y_parse_nested_value"; "sa_cx_y_parse_value_after_key"; "sa_cx_y_strip_prefixes"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_lit"; "sa_cx_yval"]);
+        ("sa_cx_y_parse_quoted_gathered", ["SA_UNUSED"; "sa_cx_y_fail_at"; "sa_cx_y_parse_double"; "sa_cx_y_parse_quoted_gathered"; "sa_cx_y_parse_single"; "sa_cx_y_strip_comment"; "sa_cx_y_throw"; "sa_cx_y_trim"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_putn"; "sa_cx_ycursor"; "sa_cx_yjmp"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_parse_plain_block", ["SA_UNUSED"; "sa_cx_y_append_folded"; "sa_cx_y_fail_at"; "sa_cx_y_fail_unsupported"; "sa_cx_y_is_blank"; "sa_cx_y_is_comment"; "sa_cx_y_is_seq_start"; "sa_cx_y_line_indent"; "sa_cx_y_parse_plain_block"; "sa_cx_y_resolve_plain"; "sa_cx_y_rtrim"; "sa_cx_y_scan_block_key"; "sa_cx_y_strip_comment"; "sa_cx_ybuf"; "sa_cx_ybuf_putn"; "sa_cx_ydup"; "sa_cx_yline"; "sa_cx_yparser"; "sa_cx_ypart2"; "sa_cx_ystr"; "sa_cx_ystr_of"; "sa_cx_yval"]);
+        ("sa_cx_y_count_spaces", ["SA_UNUSED"; "sa_cx_y_count_spaces"; "sa_cx_yline"]);
+        ("sa_cx_y_parse_block_scalar", ["SA_UNUSED"; "sa_cx_y_count_spaces"; "sa_cx_y_fail_at"; "sa_cx_y_is_blank"; "sa_cx_y_parse_block_scalar"; "sa_cx_y_trim"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_putn"; "sa_cx_ydup"; "sa_cx_yline"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_lit"; "sa_cx_ystr_of"; "sa_cx_ystring"; "sa_cx_yval"]);
+        ("sa_cx_y_flow_balanced", ["SA_UNUSED"; "sa_cx_y_flow_balanced"; "sa_cx_ybuf"]);
+        ("sa_cx_y_gather_flow", ["SA_UNUSED"; "sa_cx_y_fail_at"; "sa_cx_y_flow_balanced"; "sa_cx_y_gather_flow"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_putn"; "sa_cx_yparser"; "sa_cx_ystr"]);
+        ("sa_cx_y_flow_skip_ws", ["SA_UNUSED"; "sa_cx_y_bump"; "sa_cx_y_flow_skip_ws"; "sa_cx_y_peek"; "sa_cx_ycursor"]);
+        ("sa_cx_y_flow_read_anchor", ["SA_UNUSED"; "sa_cx_y_bump"; "sa_cx_y_fail_at"; "sa_cx_y_flow_read_anchor"; "sa_cx_y_is_anchor_char"; "sa_cx_y_peek"; "sa_cx_ycursor"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_flow_parse_node_full", ["SA_UNUSED"; "sa_cx_y_bump"; "sa_cx_y_fail_at"; "sa_cx_y_fail_unsupported"; "sa_cx_y_flow_parse_atom"; "sa_cx_y_flow_parse_node_full"; "sa_cx_y_flow_read_anchor"; "sa_cx_y_flow_skip_ws"; "sa_cx_y_peek"; "sa_cx_y_register"; "sa_cx_ycursor"; "sa_cx_yflow_node"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_lit"]);
+        ("sa_cx_y_flow_parse_node", ["SA_UNUSED"; "sa_cx_y_flow_parse_node"; "sa_cx_y_flow_parse_node_full"; "sa_cx_ycursor"; "sa_cx_yparser"; "sa_cx_yval"]);
+        ("sa_cx_y_flow_parse_atom", ["SA_UNUSED"; "sa_cx_y_anchor_find"; "sa_cx_y_bump"; "sa_cx_y_fail_alias"; "sa_cx_y_fail_at"; "sa_cx_y_flow_parse_atom"; "sa_cx_y_flow_parse_mapping"; "sa_cx_y_flow_parse_plain"; "sa_cx_y_flow_parse_sequence"; "sa_cx_y_flow_read_anchor"; "sa_cx_y_parse_double"; "sa_cx_y_parse_single"; "sa_cx_y_peek"; "sa_cx_y_throw"; "sa_cx_yclone"; "sa_cx_ycursor"; "sa_cx_yflow_node"; "sa_cx_yjmp"; "sa_cx_yparser"; "sa_cx_ystr"; "sa_cx_ystr_of"; "sa_cx_ystring"; "sa_cx_yval"]);
+        ("sa_cx_y_fold_flow_plain", ["SA_UNUSED"; "sa_cx_y_append_folded"; "sa_cx_y_fold_flow_plain"; "sa_cx_y_trim"; "sa_cx_ybuf"; "sa_cx_ybuf_putn"; "sa_cx_ydup"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_y_flow_parse_plain", ["SA_UNUSED"; "sa_cx_y_bump"; "sa_cx_y_fail_at"; "sa_cx_y_flow_parse_plain"; "sa_cx_y_fold_flow_plain"; "sa_cx_y_peek"; "sa_cx_y_peek_at"; "sa_cx_y_resolve_plain"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ycursor"; "sa_cx_ydup"; "sa_cx_yflow_node"; "sa_cx_ystr"]);
+        ("sa_cx_y_flow_parse_pair_value", ["SA_UNUSED"; "sa_cx_y_flow_parse_node"; "sa_cx_y_flow_parse_pair_value"; "sa_cx_y_flow_skip_ws"; "sa_cx_y_peek"; "sa_cx_ycursor"; "sa_cx_ynull"; "sa_cx_yparser"; "sa_cx_yval"]);
+        ("sa_cx_y_flow_parse_entry", ["SA_UNUSED"; "sa_cx_y_builder_add"; "sa_cx_y_builder_finish"; "sa_cx_y_builder_merge"; "sa_cx_y_bump"; "sa_cx_y_fail_at"; "sa_cx_y_flow_parse_entry"; "sa_cx_y_flow_parse_node_full"; "sa_cx_y_flow_parse_pair_value"; "sa_cx_y_flow_skip_ws"; "sa_cx_y_peek"; "sa_cx_ybuilder"; "sa_cx_ycursor"; "sa_cx_yflow_node"; "sa_cx_yparser"; "sa_cx_ystr_eq"; "sa_cx_yval"]);
+        ("sa_cx_y_flow_parse_sequence", ["SA_UNUSED"; "sa_cx_y_bump"; "sa_cx_y_fail_at"; "sa_cx_y_flow_parse_entry"; "sa_cx_y_flow_parse_sequence"; "sa_cx_y_flow_skip_ws"; "sa_cx_y_peek"; "sa_cx_ya_push"; "sa_cx_ycursor"; "sa_cx_yflow_node"; "sa_cx_ynew"; "sa_cx_yparser"; "sa_cx_ystr_lit"; "sa_cx_yval"]);
+        ("sa_cx_y_flow_parse_mapping", ["SA_UNUSED"; "sa_cx_y_builder_add"; "sa_cx_y_builder_finish"; "sa_cx_y_builder_merge"; "sa_cx_y_bump"; "sa_cx_y_fail_at"; "sa_cx_y_fail_unsupported"; "sa_cx_y_flow_parse_mapping"; "sa_cx_y_flow_parse_node_full"; "sa_cx_y_flow_parse_pair_value"; "sa_cx_y_flow_skip_ws"; "sa_cx_y_peek"; "sa_cx_y_peek_at"; "sa_cx_ybuilder"; "sa_cx_ycursor"; "sa_cx_yflow_node"; "sa_cx_ynull"; "sa_cx_yparser"; "sa_cx_ystr_eq"; "sa_cx_ystr_lit"; "sa_cx_yval"]);
+        ("sa_cx_y_parse_root", ["SA_UNUSED"; "sa_cx_y_fail_at"; "sa_cx_y_parse_block_node"; "sa_cx_y_parse_root"; "sa_cx_y_skip_blank"; "sa_cx_yline"; "sa_cx_ynull"; "sa_cx_yparser"; "sa_cx_ystr_lit"; "sa_cx_yval"]);
+        ("sa_cx_yaml_parse_index", ["SA_UNUSED"; "sa_cx_yaml_parse_index"; "sa_cx_ystr"]);
+        ("sa_cx_yaml_split_path", ["SA_UNUSED"; "sa_cx_yaml_split_path"; "sa_cx_ysegs"; "sa_cx_ystr"; "sa_cx_ystr_of"]);
+        ("sa_cx_yaml_resolve", ["SA_UNUSED"; "sa_cx_yaml_parse_index"; "sa_cx_yaml_resolve"; "sa_cx_yaml_split_path"; "sa_cx_yfind"; "sa_cx_ysegs"; "sa_cx_yval"]);
+        ("sa_cx_yaml_walk_parent", ["SA_UNUSED"; "sa_cx_yaml_parse_index"; "sa_cx_yaml_walk_parent"; "sa_cx_yfind"; "sa_cx_ynew"; "sa_cx_ysegs"; "sa_cx_ytappend"; "sa_cx_yval"]);
+        ("sa_cx_yaml_set_value", ["SA_UNUSED"; "sa_cx_yaml_set_value"; "sa_cx_yaml_split_path"; "sa_cx_yaml_walk_parent"; "sa_cx_yfind"; "sa_cx_ysegs"; "sa_cx_ystr"; "sa_cx_ytappend"; "sa_cx_yval"]);
+        ("sa_cx_yaml_push_value", ["SA_UNUSED"; "sa_cx_ya_push"; "sa_cx_yaml_push_value"; "sa_cx_yaml_resolve"; "sa_cx_yaml_split_path"; "sa_cx_yaml_walk_parent"; "sa_cx_yfind"; "sa_cx_ynew"; "sa_cx_ysegs"; "sa_cx_ystr"; "sa_cx_ytappend"; "sa_cx_yval"]);
+        ("sa_cx_yaml_remove_at", ["SA_UNUSED"; "sa_cx_yaml_parse_index"; "sa_cx_yaml_remove_at"; "sa_cx_yaml_split_path"; "sa_cx_yfind"; "sa_cx_ysegs"; "sa_cx_ystr"; "sa_cx_yval"]);
+        ("sa_cx_yaml_plain_safe", ["SA_UNUSED"; "sa_cx_y_int_syntax"; "sa_cx_y_is_indicator"; "sa_cx_y_is_null"; "sa_cx_y_parse_float"; "sa_cx_yaml_plain_safe"; "sa_cx_ystr"; "sa_cx_ystr_eq"; "sa_cx_ystr_of"]);
+        ("sa_cx_yaml_write_string", ["SA_UNUSED"; "sa_cx_yaml_plain_safe"; "sa_cx_yaml_write_string"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_putn"; "sa_cx_ybuf_puts"]);
+        ("sa_cx_yaml_f64_text", ["SA_UNUSED"; "sa_cx_yaml_f64_text"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_puts"]);
+        ("sa_cx_yaml_write_float", ["SA_UNUSED"; "sa_cx_yaml_f64_text"; "sa_cx_yaml_write_float"; "sa_cx_ybuf"; "sa_cx_ybuf_putn"; "sa_cx_ybuf_puts"]);
+        ("sa_cx_yaml_write_scalar", ["SA_UNUSED"; "sa_cx_yaml_write_float"; "sa_cx_yaml_write_scalar"; "sa_cx_yaml_write_string"; "sa_cx_ybuf"; "sa_cx_ybuf_puts"; "sa_cx_yval"]);
+        ("sa_cx_yaml_emit_mapping", ["SA_UNUSED"; "sa_cx_yaml_emit_mapping"; "sa_cx_yaml_emit_sequence"; "sa_cx_yaml_write_scalar"; "sa_cx_yaml_write_string"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_puts"; "sa_cx_yval"]);
+        ("sa_cx_yaml_emit_sequence", ["SA_UNUSED"; "sa_cx_yaml_emit_mapping"; "sa_cx_yaml_emit_sequence"; "sa_cx_yaml_write_scalar"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_puts"; "sa_cx_yval"]);
+        ("sa_cx_yaml_stringify_doc", ["SA_UNUSED"; "sa_cx_yaml_emit_mapping"; "sa_cx_yaml_emit_sequence"; "sa_cx_yaml_stringify_doc"; "sa_cx_yaml_write_scalar"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_puts"; "sa_cx_yval"]);
+        ("sa_cx_yaml_write_json_string", ["SA_UNUSED"; "sa_cx_yaml_write_json_string"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_puts"]);
+        ("sa_cx_yaml_emit_json", ["SA_UNUSED"; "sa_cx_yaml_emit_json"; "sa_cx_yaml_write_float"; "sa_cx_yaml_write_json_string"; "sa_cx_ybuf"; "sa_cx_ybuf_putc"; "sa_cx_ybuf_puts"; "sa_cx_yval"]);
+        ("sa_cx_yaml_find_doc", ["SA_UNUSED"; "sa_cx_yaml_doc"; "sa_cx_yaml_docs"; "sa_cx_yaml_docs_n"; "sa_cx_yaml_find_doc"]);
+        ("sa_cx_yaml_register", ["SA_UNUSED"; "sa_cx_yaml_doc"; "sa_cx_yaml_docs"; "sa_cx_yaml_docs_n"; "sa_cx_yaml_register"; "sa_cx_yval"; "sa_nh_alloc"]);
+        ("sa_cx_yaml_i63", ["SA_UNUSED"; "sa_cx_yaml_i63"]);
+        ("sa_cx_yaml_snapshot", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_stage"; "sa_cx_yaml_i63"; "sa_cx_yaml_snapshot"; "sa_cx_ydup"]);
+        ("sa_cx_yaml_parse_common", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_y_cur"; "sa_cx_y_parse_root"; "sa_cx_y_split_documents"; "sa_cx_yaml_i63"; "sa_cx_yaml_parse_common"; "sa_cx_yaml_register"; "sa_cx_yaml_set_err"; "sa_cx_yaml_snapshot"; "sa_cx_yjmp"; "sa_cx_yline"; "sa_cx_ynull"; "sa_cx_yparser"; "sa_cx_yrange"; "sa_cx_yval"]);
+        ("sa_cx_yaml_parse", ["SA_UNUSED"; "sa_cx_yaml_parse"; "sa_cx_yaml_parse_common"]);
+        ("sa_cx_yaml_parse_at", ["SA_UNUSED"; "sa_cx_yaml_i63"; "sa_cx_yaml_parse_at"; "sa_cx_yaml_parse_common"]);
+        ("sa_cx_yaml_count_documents", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_slot64"; "sa_cx_y_cur"; "sa_cx_y_split_documents"; "sa_cx_yaml_count_documents"; "sa_cx_yaml_i63"; "sa_cx_yaml_set_err"; "sa_cx_yaml_snapshot"; "sa_cx_yjmp"; "sa_cx_yline"; "sa_cx_yparser"; "sa_cx_yrange"]);
+        ("sa_cx_yaml_free_doc", ["SA_UNUSED"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_free_doc"]);
+        ("sa_cx_yaml_last_error", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_yaml_err"; "sa_cx_yaml_err_len"; "sa_cx_yaml_last_error"; "sa_cx_yaml_out_str"]);
+        ("sa_cx_yaml_kind", ["SA_UNUSED"; "sa_cx_slot32"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_i63"; "sa_cx_yaml_kind"; "sa_cx_yaml_resolve"; "sa_cx_yaml_snapshot"; "sa_cx_yval"]);
+        ("sa_cx_yaml_get_string", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_get_string"; "sa_cx_yaml_i63"; "sa_cx_yaml_out_str"; "sa_cx_yaml_resolve"; "sa_cx_yaml_snapshot"; "sa_cx_yval"]);
+        ("sa_cx_yaml_get_scalar", ["SA_UNUSED"; "sa_cx_slot32"; "sa_cx_slot64"; "sa_cx_slotf64"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_get_scalar"; "sa_cx_yaml_i63"; "sa_cx_yaml_resolve"; "sa_cx_yaml_snapshot"; "sa_cx_yval"]);
+        ("sa_cx_yaml_array_get_string", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_yaml_array_get_string"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_i63"; "sa_cx_yaml_out_str"; "sa_cx_yaml_resolve"; "sa_cx_yaml_snapshot"; "sa_cx_yval"]);
+        ("sa_cx_yaml_array_get_i64", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_yaml_array_get_i64"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_i63"; "sa_cx_yaml_resolve"; "sa_cx_yaml_snapshot"; "sa_cx_yval"]);
+        ("sa_cx_yaml_new_doc", ["SA_UNUSED"; "sa_cx_yaml_new_doc"; "sa_cx_yaml_register"; "sa_cx_yaml_set_err"; "sa_cx_ynew"]);
+        ("sa_cx_yaml_set_text", ["SA_UNUSED"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_i63"; "sa_cx_yaml_push_value"; "sa_cx_yaml_set_text"; "sa_cx_yaml_set_value"; "sa_cx_yaml_snapshot"; "sa_cx_ynew"; "sa_cx_yval"]);
+        ("sa_cx_yaml_set_scalar", ["SA_UNUSED"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_i63"; "sa_cx_yaml_push_value"; "sa_cx_yaml_set_scalar"; "sa_cx_yaml_set_value"; "sa_cx_yaml_snapshot"; "sa_cx_ynew"; "sa_cx_yval"]);
+        ("sa_cx_yaml_remove", ["SA_UNUSED"; "sa_cx_yaml_doc"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_i63"; "sa_cx_yaml_remove"; "sa_cx_yaml_remove_at"; "sa_cx_yaml_snapshot"]);
+        ("sa_cx_yaml_stringify", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_slotptr"; "sa_cx_yaml_doc"; "sa_cx_yaml_emit_json"; "sa_cx_yaml_find_doc"; "sa_cx_yaml_out_str"; "sa_cx_yaml_set_err"; "sa_cx_yaml_stringify"; "sa_cx_yaml_stringify_doc"; "sa_cx_ybuf"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_yaml_doc"; "sa_cx_yaml_intern_ent"; "sa_cx_ybuf"; "sa_cx_ybuilder"; "sa_cx_ycursor"; "sa_cx_yflow_node"; "sa_cx_yintsyn"; "sa_cx_yjmp"; "sa_cx_yline"; "sa_cx_yparser"; "sa_cx_ypart"; "sa_cx_yrange"; "sa_cx_ysegs"; "sa_cx_ystr"; "sa_cx_yval"; "sa_cx_yview"] }
+let cookie_decl : family_decl =
+  { fam_name = "cookie_present";
+    fam_droppable_names =
+      [ "sa_cx_ckbuf_putn"; "sa_cx_ckbuf_putc"; "sa_cx_ckbuf_puts";
+        "sa_cx_cookies"; "sa_cx_cookies_n"; "sa_cx_jars";
+        "sa_cx_jars_n"; "sa_cx_cookie_err"; "sa_cx_cookie_err_len";
+        "sa_cx_cookie_interns"; "sa_cx_cookie_interns_n"; "sa_cx_ck_dup";
+        "sa_cx_ck_intern"; "sa_cx_ck_set_err"; "sa_cx_ck_clear_err";
+        "sa_cx_ck_new"; "sa_cx_ck_copy"; "sa_cx_ck_register";
+        "sa_cx_ck_find"; "sa_cx_jar_find"; "sa_cx_ck_bytes";
+        "sa_cx_ck_is_token_char"; "sa_cx_ck_valid_name"; "sa_cx_ck_valid_value";
+        "sa_cx_ck_trim"; "sa_cx_ck_lower"; "sa_cx_ck_eq_fold";
+        "sa_cx_ck_is_ctl"; "sa_cx_ck_valid_domain"; "sa_cx_ck_normalize_domain";
+        "sa_cx_ck_days_from_civil"; "sa_cx_ck_civil_from_days"; "sa_cx_ck_month_names";
+        "sa_cx_ck_is_date_delim"; "sa_cx_ck_leading_uint"; "sa_cx_ck_token_time";
+        "sa_cx_ck_parse_date"; "sa_cx_ck_weekday_names"; "sa_cx_ck_month_names_full";
+        "sa_cx_ck_format_imf"; "sa_cx_ck_parse_max_age"; "sa_cx_ck_parse_pair";
+        "sa_cx_ck_free_cookie"; "sa_cx_ck_parse_set_cookie"; "sa_cx_ck_serialize";
+        "sa_cx_ck_host_is_ip"; "sa_cx_ck_domain_match"; "sa_cx_ck_path_match";
+        "sa_cx_ck_default_path"; "sa_cx_ck_split_url"; "sa_cx_ck_ends_with_fold";
+        "sa_cx_ck_origin_trustworthy"; "sa_cx_jar_find_entry"; "sa_cx_jar_insert";
+        "sa_cx_jar_evict_expired"; "sa_cx_jar_store_parsed"; "sa_cx_jar_header_value";
+        "sa_cx_jar_save_text"; "sa_cx_ck_parse_bool_word"; "sa_cx_ck_parse_i64_strict";
+        "sa_cx_ck_parse_netscape"; "sa_cx_ck_out_string"; "sa_cx_cookie_last_error";
+        "sa_cx_cookie_parse_set_cookie"; "sa_cx_cookie_new"; "sa_cx_cookie_free";
+        "sa_cx_cookie_read_string"; "sa_cx_cookie_read_expiry"; "sa_cx_cookie_flags";
+        "sa_cx_cookie_read_flag"; "sa_cx_cookie_set_domain"; "sa_cx_cookie_set_path";
+        "sa_cx_cookie_set_expiry"; "sa_cx_cookie_set_flag"; "sa_cx_cookie_set_same_site";
+        "sa_cx_cookie_is_expired"; "sa_cx_cookie_match"; "sa_cx_cookie_header_pair_count";
+        "sa_cx_cookie_header_pair_at"; "sa_cx_cookie_jar_new"; "sa_cx_cookie_jar_free";
+        "sa_cx_cookie_jar_set_policy"; "sa_cx_cookie_jar_policy"; "sa_cx_jar_store_at";
+        "sa_cx_jar_header_at"; "sa_cx_cookie_jar_count"; "sa_cx_cookie_jar_at";
+        "sa_cx_cookie_jar_clear"; "sa_cx_cookie_jar_evict_expired"; "sa_cx_ck_path_arg";
+        "sa_cx_cookie_jar_save"; "sa_cx_cookie_jar_load"; "sa_cx_cookie_jar_request_header";
+        "sa_cx_cookie_jar_store_response" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_ckbuf_putn", ["SA_UNUSED"; "sa_cx_ckbuf"; "sa_cx_ckbuf_putn"]);
+        ("sa_cx_ckbuf_putc", ["SA_UNUSED"; "sa_cx_ckbuf"; "sa_cx_ckbuf_putc"; "sa_cx_ckbuf_putn"]);
+        ("sa_cx_ckbuf_puts", ["SA_UNUSED"; "sa_cx_ckbuf"; "sa_cx_ckbuf_putn"; "sa_cx_ckbuf_puts"]);
+        ("sa_cx_cookies", ["SA_UNUSED"; "sa_cx_cookie_ent"; "sa_cx_cookies"]);
+        ("sa_cx_cookies_n", ["SA_UNUSED"; "sa_cx_cookies_n"]);
+        ("sa_cx_jars", ["SA_UNUSED"; "sa_cx_jar"; "sa_cx_jars"]);
+        ("sa_cx_jars_n", ["SA_UNUSED"; "sa_cx_jars_n"]);
+        ("sa_cx_cookie_err", ["SA_UNUSED"; "sa_cx_cookie_err"]);
+        ("sa_cx_cookie_err_len", ["SA_UNUSED"; "sa_cx_cookie_err_len"]);
+        ("sa_cx_cookie_interns", ["SA_UNUSED"; "sa_cx_cookie_intern_ent"; "sa_cx_cookie_interns"]);
+        ("sa_cx_cookie_interns_n", ["SA_UNUSED"; "sa_cx_cookie_interns_n"]);
+        ("sa_cx_ck_dup", ["SA_UNUSED"; "sa_cx_ck_dup"]);
+        ("sa_cx_ck_intern", ["SA_UNUSED"; "sa_cx_ck_dup"; "sa_cx_ck_intern"; "sa_cx_cookie_intern_ent"; "sa_cx_cookie_interns"; "sa_cx_cookie_interns_n"; "sa_reg_add"]);
+        ("sa_cx_ck_set_err", ["SA_UNUSED"; "sa_cx_ck_dup"; "sa_cx_ck_set_err"; "sa_cx_cookie_err"; "sa_cx_cookie_err_len"]);
+        ("sa_cx_ck_clear_err", ["SA_UNUSED"; "sa_cx_ck_clear_err"; "sa_cx_cookie_err"; "sa_cx_cookie_err_len"]);
+        ("sa_cx_ck_new", ["SA_UNUSED"; "sa_cx_ck_dup"; "sa_cx_ck_new"; "sa_cx_cookie"]);
+        ("sa_cx_ck_copy", ["SA_UNUSED"; "sa_cx_ck_copy"; "sa_cx_ck_dup"; "sa_cx_ck_new"; "sa_cx_cookie"]);
+        ("sa_cx_ck_register", ["SA_UNUSED"; "sa_cx_ck_register"; "sa_cx_cookie"; "sa_cx_cookie_ent"; "sa_cx_cookies"; "sa_cx_cookies_n"; "sa_nh_alloc"]);
+        ("sa_cx_ck_find", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie_ent"; "sa_cx_cookies"; "sa_cx_cookies_n"]);
+        ("sa_cx_jar_find", ["SA_UNUSED"; "sa_cx_jar"; "sa_cx_jar_find"; "sa_cx_jars"; "sa_cx_jars_n"]);
+        ("sa_cx_ck_bytes", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_stage"]);
+        ("sa_cx_ck_is_token_char", ["SA_UNUSED"; "sa_cx_ck_is_token_char"]);
+        ("sa_cx_ck_valid_name", ["SA_UNUSED"; "sa_cx_ck_is_token_char"; "sa_cx_ck_valid_name"]);
+        ("sa_cx_ck_valid_value", ["SA_UNUSED"; "sa_cx_ck_valid_value"]);
+        ("sa_cx_ck_trim", ["SA_UNUSED"; "sa_cx_ck_trim"]);
+        ("sa_cx_ck_lower", ["SA_UNUSED"; "sa_cx_ck_lower"]);
+        ("sa_cx_ck_eq_fold", ["SA_UNUSED"; "sa_cx_ck_eq_fold"; "sa_cx_ck_lower"]);
+        ("sa_cx_ck_is_ctl", ["SA_UNUSED"; "sa_cx_ck_is_ctl"]);
+        ("sa_cx_ck_valid_domain", ["SA_UNUSED"; "sa_cx_ck_valid_domain"]);
+        ("sa_cx_ck_normalize_domain", ["SA_UNUSED"; "sa_cx_ck_dup"; "sa_cx_ck_lower"; "sa_cx_ck_normalize_domain"; "sa_cx_ck_valid_domain"]);
+        ("sa_cx_ck_days_from_civil", ["SA_UNUSED"; "sa_cx_ck_days_from_civil"]);
+        ("sa_cx_ck_civil_from_days", ["SA_UNUSED"; "sa_cx_ck_civil_from_days"]);
+        ("sa_cx_ck_month_names", ["SA_UNUSED"; "sa_cx_ck_month_names"]);
+        ("sa_cx_ck_is_date_delim", ["SA_UNUSED"; "sa_cx_ck_is_date_delim"]);
+        ("sa_cx_ck_leading_uint", ["SA_UNUSED"; "sa_cx_ck_leading_uint"]);
+        ("sa_cx_ck_token_time", ["SA_UNUSED"; "sa_cx_ck_leading_uint"; "sa_cx_ck_token_time"]);
+        ("sa_cx_ck_parse_date", ["SA_UNUSED"; "sa_cx_ck_days_from_civil"; "sa_cx_ck_eq_fold"; "sa_cx_ck_is_date_delim"; "sa_cx_ck_leading_uint"; "sa_cx_ck_month_names"; "sa_cx_ck_parse_date"; "sa_cx_ck_token_time"]);
+        ("sa_cx_ck_weekday_names", ["SA_UNUSED"; "sa_cx_ck_weekday_names"]);
+        ("sa_cx_ck_month_names_full", ["SA_UNUSED"; "sa_cx_ck_month_names_full"]);
+        ("sa_cx_ck_format_imf", ["SA_UNUSED"; "sa_cx_ck_civil_from_days"; "sa_cx_ck_format_imf"; "sa_cx_ck_month_names_full"; "sa_cx_ck_weekday_names"; "sa_cx_ckbuf"; "sa_cx_ckbuf_puts"]);
+        ("sa_cx_ck_parse_max_age", ["SA_UNUSED"; "sa_cx_ck_parse_max_age"]);
+        ("sa_cx_ck_parse_pair", ["SA_UNUSED"; "sa_cx_ck_new"; "sa_cx_ck_parse_pair"; "sa_cx_ck_trim"; "sa_cx_ck_valid_name"; "sa_cx_ck_valid_value"; "sa_cx_cookie"]);
+        ("sa_cx_ck_free_cookie", ["SA_UNUSED"; "sa_cx_ck_free_cookie"; "sa_cx_cookie"]);
+        ("sa_cx_ck_parse_set_cookie", ["SA_UNUSED"; "sa_cx_ck_dup"; "sa_cx_ck_eq_fold"; "sa_cx_ck_is_ctl"; "sa_cx_ck_normalize_domain"; "sa_cx_ck_parse_date"; "sa_cx_ck_parse_max_age"; "sa_cx_ck_parse_pair"; "sa_cx_ck_parse_set_cookie"; "sa_cx_ck_trim"; "sa_cx_cookie"]);
+        ("sa_cx_ck_serialize", ["SA_UNUSED"; "sa_cx_ck_format_imf"; "sa_cx_ck_serialize"; "sa_cx_ckbuf"; "sa_cx_ckbuf_putc"; "sa_cx_ckbuf_putn"; "sa_cx_ckbuf_puts"; "sa_cx_cookie"]);
+        ("sa_cx_ck_host_is_ip", ["SA_UNUSED"; "sa_cx_ck_host_is_ip"]);
+        ("sa_cx_ck_domain_match", ["SA_UNUSED"; "sa_cx_ck_domain_match"; "sa_cx_ck_eq_fold"; "sa_cx_ck_host_is_ip"]);
+        ("sa_cx_ck_path_match", ["SA_UNUSED"; "sa_cx_ck_path_match"]);
+        ("sa_cx_ck_default_path", ["SA_UNUSED"; "sa_cx_ck_default_path"]);
+        ("sa_cx_ck_split_url", ["SA_UNUSED"; "sa_cx_ck_is_ctl"; "sa_cx_ck_split_url"; "sa_cx_ck_url"]);
+        ("sa_cx_ck_ends_with_fold", ["SA_UNUSED"; "sa_cx_ck_ends_with_fold"; "sa_cx_ck_eq_fold"]);
+        ("sa_cx_ck_origin_trustworthy", ["SA_UNUSED"; "sa_cx_ck_ends_with_fold"; "sa_cx_ck_eq_fold"; "sa_cx_ck_origin_trustworthy"]);
+        ("sa_cx_jar_find_entry", ["SA_UNUSED"; "sa_cx_cookie"; "sa_cx_jar"; "sa_cx_jar_find_entry"]);
+        ("sa_cx_jar_insert", ["SA_UNUSED"; "sa_cx_cookie"; "sa_cx_jar"; "sa_cx_jar_entry"; "sa_cx_jar_find_entry"; "sa_cx_jar_insert"]);
+        ("sa_cx_jar_evict_expired", ["SA_UNUSED"; "sa_cx_cookie"; "sa_cx_jar"; "sa_cx_jar_evict_expired"]);
+        ("sa_cx_jar_store_parsed", ["SA_UNUSED"; "sa_cx_ck_copy"; "sa_cx_ck_default_path"; "sa_cx_ck_domain_match"; "sa_cx_ck_dup"; "sa_cx_ck_lower"; "sa_cx_ck_origin_trustworthy"; "sa_cx_ck_url"; "sa_cx_cookie"; "sa_cx_jar"; "sa_cx_jar_find_entry"; "sa_cx_jar_insert"; "sa_cx_jar_store_parsed"]);
+        ("sa_cx_jar_header_value", ["SA_UNUSED"; "sa_cx_ck_domain_match"; "sa_cx_ck_eq_fold"; "sa_cx_ck_origin_trustworthy"; "sa_cx_ck_path_match"; "sa_cx_ck_serialize"; "sa_cx_ck_url"; "sa_cx_ckbuf"; "sa_cx_ckbuf_puts"; "sa_cx_cookie"; "sa_cx_jar"; "sa_cx_jar_evict_expired"; "sa_cx_jar_header_value"]);
+        ("sa_cx_jar_save_text", ["SA_UNUSED"; "sa_cx_ckbuf"; "sa_cx_ckbuf_putc"; "sa_cx_ckbuf_putn"; "sa_cx_ckbuf_puts"; "sa_cx_cookie"; "sa_cx_jar"; "sa_cx_jar_save_text"]);
+        ("sa_cx_ck_parse_bool_word", ["SA_UNUSED"; "sa_cx_ck_parse_bool_word"]);
+        ("sa_cx_ck_parse_i64_strict", ["SA_UNUSED"; "sa_cx_ck_parse_i64_strict"]);
+        ("sa_cx_ck_parse_netscape", ["SA_UNUSED"; "sa_cx_ck_dup"; "sa_cx_ck_free_cookie"; "sa_cx_ck_lower"; "sa_cx_ck_new"; "sa_cx_ck_parse_bool_word"; "sa_cx_ck_parse_i64_strict"; "sa_cx_ck_parse_netscape"; "sa_cx_ck_set_err"; "sa_cx_ck_valid_domain"; "sa_cx_ck_valid_name"; "sa_cx_ck_valid_value"; "sa_cx_cookie"]);
+        ("sa_cx_ck_out_string", ["SA_UNUSED"; "sa_cx_ck_intern"; "sa_cx_ck_out_string"; "sa_cx_slot64"; "sa_cx_slotptr"]);
+        ("sa_cx_cookie_last_error", ["SA_UNUSED"; "sa_cx_ck_intern"; "sa_cx_cookie_err"; "sa_cx_cookie_err_len"; "sa_cx_cookie_last_error"; "sa_cx_slot64"; "sa_cx_slotptr"]);
+        ("sa_cx_cookie_parse_set_cookie", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_clear_err"; "sa_cx_ck_parse_set_cookie"; "sa_cx_ck_register"; "sa_cx_ck_set_err"; "sa_cx_cookie"; "sa_cx_cookie_parse_set_cookie"]);
+        ("sa_cx_cookie_new", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_clear_err"; "sa_cx_ck_new"; "sa_cx_ck_register"; "sa_cx_ck_set_err"; "sa_cx_ck_valid_name"; "sa_cx_ck_valid_value"; "sa_cx_cookie_new"]);
+        ("sa_cx_cookie_free", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie_ent"; "sa_cx_cookie_free"]);
+        ("sa_cx_cookie_read_string", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_ck_out_string"; "sa_cx_ck_serialize"; "sa_cx_ckbuf"; "sa_cx_cookie"; "sa_cx_cookie_ent"; "sa_cx_cookie_read_string"]);
+        ("sa_cx_cookie_read_expiry", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie"; "sa_cx_cookie_ent"; "sa_cx_cookie_read_expiry"; "sa_cx_slot64"]);
+        ("sa_cx_cookie_flags", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie_ent"; "sa_cx_cookie_flags"; "sa_cx_slot32"]);
+        ("sa_cx_cookie_read_flag", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie_ent"; "sa_cx_cookie_read_flag"; "sa_cx_slot32"]);
+        ("sa_cx_cookie_set_domain", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_find"; "sa_cx_ck_normalize_domain"; "sa_cx_cookie_ent"; "sa_cx_cookie_set_domain"]);
+        ("sa_cx_cookie_set_path", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_dup"; "sa_cx_ck_find"; "sa_cx_ck_is_ctl"; "sa_cx_cookie_ent"; "sa_cx_cookie_set_path"]);
+        ("sa_cx_cookie_set_expiry", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie_ent"; "sa_cx_cookie_set_expiry"]);
+        ("sa_cx_cookie_set_flag", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie_ent"; "sa_cx_cookie_set_flag"]);
+        ("sa_cx_cookie_set_same_site", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie_ent"; "sa_cx_cookie_set_same_site"]);
+        ("sa_cx_cookie_is_expired", ["SA_UNUSED"; "sa_cx_ck_find"; "sa_cx_cookie_ent"; "sa_cx_cookie_is_expired"; "sa_cx_slot32"]);
+        ("sa_cx_cookie_match", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_domain_match"; "sa_cx_ck_path_match"; "sa_cx_cookie_match"; "sa_cx_slot32"]);
+        ("sa_cx_cookie_header_pair_count", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_free_cookie"; "sa_cx_ck_parse_pair"; "sa_cx_ck_trim"; "sa_cx_cookie"; "sa_cx_cookie_header_pair_count"; "sa_cx_slot64"]);
+        ("sa_cx_cookie_header_pair_at", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_clear_err"; "sa_cx_ck_parse_pair"; "sa_cx_ck_register"; "sa_cx_ck_set_err"; "sa_cx_ck_trim"; "sa_cx_cookie"; "sa_cx_cookie_header_pair_at"]);
+        ("sa_cx_cookie_jar_new", ["SA_UNUSED"; "sa_cx_cookie_jar_new"; "sa_cx_jar"; "sa_cx_jars"; "sa_cx_jars_n"; "sa_nh_alloc"]);
+        ("sa_cx_cookie_jar_free", ["SA_UNUSED"; "sa_cx_cookie_jar_free"; "sa_cx_jar"; "sa_cx_jar_find"]);
+        ("sa_cx_cookie_jar_set_policy", ["SA_UNUSED"; "sa_cx_cookie_jar_set_policy"; "sa_cx_jar"; "sa_cx_jar_find"]);
+        ("sa_cx_cookie_jar_policy", ["SA_UNUSED"; "sa_cx_cookie_jar_policy"; "sa_cx_jar"; "sa_cx_jar_find"; "sa_cx_slot32"]);
+        ("sa_cx_jar_store_at", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_parse_set_cookie"; "sa_cx_ck_split_url"; "sa_cx_ck_url"; "sa_cx_cookie"; "sa_cx_jar"; "sa_cx_jar_find"; "sa_cx_jar_store_at"; "sa_cx_jar_store_parsed"; "sa_cx_slot32"]);
+        ("sa_cx_jar_header_at", ["SA_UNUSED"; "sa_cx_ck_bytes"; "sa_cx_ck_out_string"; "sa_cx_ck_split_url"; "sa_cx_ck_url"; "sa_cx_ckbuf"; "sa_cx_jar"; "sa_cx_jar_find"; "sa_cx_jar_header_at"; "sa_cx_jar_header_value"; "sa_cx_slot64"; "sa_cx_slotptr"]);
+        ("sa_cx_cookie_jar_count", ["SA_UNUSED"; "sa_cx_cookie_jar_count"; "sa_cx_jar"; "sa_cx_jar_find"; "sa_cx_slot64"]);
+        ("sa_cx_cookie_jar_at", ["SA_UNUSED"; "sa_cx_ck_copy"; "sa_cx_ck_register"; "sa_cx_cookie"; "sa_cx_cookie_jar_at"; "sa_cx_jar"; "sa_cx_jar_find"]);
+        ("sa_cx_cookie_jar_clear", ["SA_UNUSED"; "sa_cx_cookie_jar_clear"; "sa_cx_jar"; "sa_cx_jar_find"]);
+        ("sa_cx_cookie_jar_evict_expired", ["SA_UNUSED"; "sa_cx_cookie_jar_evict_expired"; "sa_cx_jar"; "sa_cx_jar_evict_expired"; "sa_cx_jar_find"; "sa_cx_slot64"]);
+        ("sa_cx_ck_path_arg", ["SA_UNUSED"; "sa_cx_ck_dup"; "sa_cx_ck_path_arg"]);
+        ("sa_cx_cookie_jar_save", ["SA_UNUSED"; "sa_cx_ck_path_arg"; "sa_cx_ckbuf"; "sa_cx_cookie_jar_save"; "sa_cx_jar"; "sa_cx_jar_find"; "sa_cx_jar_save_text"]);
+        ("sa_cx_cookie_jar_load", ["SA_UNUSED"; "sa_cx_ck_parse_netscape"; "sa_cx_ck_path_arg"; "sa_cx_cookie"; "sa_cx_cookie_jar_load"; "sa_cx_jar"; "sa_cx_jar_find"; "sa_cx_jar_insert"; "sa_cx_slot64"]);
+        ("sa_cx_cookie_jar_request_header", ["SA_UNUSED"; "sa_cx_cookie_jar_request_header"; "sa_cx_jar_header_at"]);
+        ("sa_cx_cookie_jar_store_response", ["SA_UNUSED"; "sa_cx_cookie_jar_store_response"; "sa_cx_jar_store_at"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_ck_url"; "sa_cx_ckbuf"; "sa_cx_cookie"; "sa_cx_cookie_ent"; "sa_cx_cookie_intern_ent"; "sa_cx_jar"; "sa_cx_jar_entry"] }
+let term_decl : family_decl =
+  { fam_name = "term_present";
+    fam_droppable_names =
+      [ "sa_cx_tm_raw"; "sa_cx_tm_ioctl_winsz"; "sa_cx_tm_fd_of";
+        "sa_cx_tm_i63"; "sa_cx_ptys"; "sa_cx_ptys_n";
+        "sa_cx_pty_next"; "sa_cx_pty_find"; "sa_cx_pty_spawn";
+        "sa_cx_pty_read"; "sa_cx_pty_write"; "sa_cx_pty_poll";
+        "sa_cx_pty_resize"; "sa_cx_pty_winsize"; "sa_cx_pty_pid";
+        "sa_cx_pty_kill"; "sa_cx_pty_try_wait"; "sa_cx_pty_close";
+        "sa_cx_tm_sessions"; "sa_cx_tm_sessions_n"; "sa_cx_tm_raw_enter";
+        "sa_cx_tm_raw_leave"; "sa_cx_tm_env_dim"; "sa_cx_tm_winsize";
+        "sa_cx_tm_eps"; "sa_cx_tm_eps_n"; "sa_cx_tm_ep_find";
+        "sa_cx_tm_epoll_create"; "sa_cx_tm_epoll_ctl"; "sa_cx_tm_epoll_wait";
+        "sa_cx_tm_epoll_close"; "sa_cx_tuis"; "sa_cx_tuis_n";
+        "sa_cx_tui_find"; "sa_cx_tui_fill"; "sa_cx_tui_supported";
+        "sa_cx_tui_create"; "sa_cx_tui_write_all"; "sa_cx_tui_leave_sess";
+        "sa_cx_tui_destroy"; "sa_cx_tui_enter"; "sa_cx_tui_leave";
+        "sa_cx_tui_resize"; "sa_cx_tui_size"; "sa_cx_tui_clear";
+        "sa_cx_tui_invalidate"; "sa_cx_tui_set_cell_in"; "sa_cx_tui_set_cell";
+        "sa_cx_tui_utf8_decode"; "sa_cx_tui_write_text"; "sa_cx_tui_buf_put";
+        "sa_cx_tui_buf_puts"; "sa_cx_tui_render"; "sa_cx_tui_render_arm";
+        "sa_cx_tui_flush"; "sa_cx_tui_queue_push"; "sa_cx_tui_consume";
+        "sa_cx_tui_feed"; "sa_cx_tui_param"; "sa_cx_tui_parse";
+        "sa_cx_tui_now"; "sa_cx_tui_poll_event" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_tm_raw", ["SA_UNUSED"; "sa_cx_tm_raw"]);
+        ("sa_cx_tm_ioctl_winsz", ["SA_UNUSED"; "sa_cx_tm_ioctl_winsz"; "sa_cx_tm_winsz"]);
+        ("sa_cx_tm_fd_of", ["SA_UNUSED"; "sa_cx_fs_ent"; "sa_cx_fs_find"; "sa_cx_fs_i63"; "sa_cx_net_fd_ent"; "sa_cx_net_fd_find"; "sa_cx_tm_fd_of"]);
+        ("sa_cx_tm_i63", ["SA_UNUSED"; "sa_cx_fs_i63"; "sa_cx_tm_i63"]);
+        ("sa_cx_ptys", ["SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_ptys"]);
+        ("sa_cx_ptys_n", ["SA_UNUSED"; "sa_cx_ptys_n"]);
+        ("sa_cx_pty_next", ["SA_UNUSED"; "sa_cx_pty_next"]);
+        ("sa_cx_pty_find", ["SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_ptys"; "sa_cx_ptys_n"; "sa_cx_tm_i63"]);
+        ("sa_cx_pty_spawn", ["SA_CX_FS_CLOSE"; "SA_CX_FS_OPEN"; "SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_next"; "sa_cx_pty_spawn"; "sa_cx_ptys"; "sa_cx_ptys_n"; "sa_cx_slot64"; "sa_cx_tm_i63"; "sa_cx_tm_ioctl_winsz"]);
+        ("sa_cx_pty_read", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_out_ok"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_pty_read"; "sa_cx_slot64"; "sa_cx_tm_i63"]);
+        ("sa_cx_pty_write", ["SA_CX_DATA_MAX"; "SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_pty_write"; "sa_cx_slot64"; "sa_cx_stage"; "sa_cx_tm_i63"]);
+        ("sa_cx_pty_poll", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_pty_poll"; "sa_cx_slot32"]);
+        ("sa_cx_pty_resize", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_pty_resize"; "sa_cx_tm_ioctl_winsz"]);
+        ("sa_cx_pty_winsize", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_pty_winsize"; "sa_cx_tm_ioctl_winsz"]);
+        ("sa_cx_pty_pid", ["SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_pty_pid"; "sa_cx_slot32"]);
+        ("sa_cx_pty_kill", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_pty_kill"]);
+        ("sa_cx_pty_try_wait", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_pty_ent"; "sa_cx_pty_find"; "sa_cx_pty_try_wait"; "sa_cx_slot32"]);
+        ("sa_cx_pty_close", ["SA_CX_FS_CLOSE"; "SA_UNUSED"; "sa_cx_pty_close"; "sa_cx_ptys"; "sa_cx_ptys_n"; "sa_cx_tm_i63"]);
+        ("sa_cx_tm_sessions", ["SA_UNUSED"; "sa_cx_tm_sess"; "sa_cx_tm_sessions"]);
+        ("sa_cx_tm_sessions_n", ["SA_UNUSED"; "sa_cx_tm_sessions_n"]);
+        ("sa_cx_tm_raw_enter", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tm_fd_of"; "sa_cx_tm_raw"; "sa_cx_tm_raw_enter"; "sa_cx_tm_sess"; "sa_cx_tm_sessions"; "sa_cx_tm_sessions_n"; "sa_nh_alloc"]);
+        ("sa_cx_tm_raw_leave", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_tm_i63"; "sa_cx_tm_raw_leave"; "sa_cx_tm_sessions"; "sa_cx_tm_sessions_n"]);
+        ("sa_cx_tm_env_dim", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_tm_env_dim"]);
+        ("sa_cx_tm_winsize", ["SA_CX_FS_ISATTY"; "SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tm_env_dim"; "sa_cx_tm_fd_of"; "sa_cx_tm_winsize"]);
+        ("sa_cx_tm_eps", ["SA_UNUSED"; "sa_cx_tm_ep"; "sa_cx_tm_eps"]);
+        ("sa_cx_tm_eps_n", ["SA_UNUSED"; "sa_cx_tm_eps_n"]);
+        ("sa_cx_tm_ep_find", ["SA_UNUSED"; "sa_cx_tm_ep"; "sa_cx_tm_ep_find"; "sa_cx_tm_eps"; "sa_cx_tm_eps_n"; "sa_cx_tm_i63"]);
+        ("sa_cx_tm_epoll_create", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tm_ep"; "sa_cx_tm_epoll_create"; "sa_cx_tm_eps"; "sa_cx_tm_eps_n"; "sa_cx_tm_i63"; "sa_nh_alloc"]);
+        ("sa_cx_tm_epoll_ctl", ["SA_UNUSED"; "sa_cx_tm_ep"; "sa_cx_tm_ep_ent"; "sa_cx_tm_ep_find"; "sa_cx_tm_epoll_ctl"; "sa_cx_tm_fd_of"; "sa_cx_tm_i63"]);
+        ("sa_cx_tm_epoll_wait", ["SA_CX_DATA_MAX"; "SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_out_ok"; "sa_cx_slot64"; "sa_cx_tm_ep"; "sa_cx_tm_ep_find"; "sa_cx_tm_epoll_wait"; "sa_cx_tm_i63"]);
+        ("sa_cx_tm_epoll_close", ["SA_UNUSED"; "sa_cx_tm_epoll_close"; "sa_cx_tm_eps"; "sa_cx_tm_eps_n"; "sa_cx_tm_i63"]);
+        ("sa_cx_tuis", ["SA_UNUSED"; "sa_cx_tui_sess"; "sa_cx_tuis"]);
+        ("sa_cx_tuis_n", ["SA_UNUSED"; "sa_cx_tuis_n"]);
+        ("sa_cx_tui_find", ["SA_UNUSED"; "sa_cx_tm_i63"; "sa_cx_tui_find"; "sa_cx_tui_sess"; "sa_cx_tuis"; "sa_cx_tuis_n"]);
+        ("sa_cx_tui_fill", ["SA_UNUSED"; "sa_cx_tui_cell"; "sa_cx_tui_fill"]);
+        ("sa_cx_tui_supported", ["SA_UNUSED"; "sa_cx_slot32"; "sa_cx_tui_supported"]);
+        ("sa_cx_tui_create", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tui_cell"; "sa_cx_tui_create"; "sa_cx_tui_fill"; "sa_cx_tui_sess"; "sa_cx_tuis"; "sa_cx_tuis_n"; "sa_nh_alloc"]);
+        ("sa_cx_tui_write_all", ["SA_CX_FS_WRITE"; "SA_UNUSED"; "sa_cx_tui_write_all"]);
+        ("sa_cx_tui_leave_sess", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_tui_leave_sess"; "sa_cx_tui_sess"; "sa_cx_tui_write_all"]);
+        ("sa_cx_tui_destroy", ["SA_UNUSED"; "sa_cx_tm_i63"; "sa_cx_tui_destroy"; "sa_cx_tui_leave_sess"; "sa_cx_tuis"; "sa_cx_tuis_n"]);
+        ("sa_cx_tui_enter", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_tm_raw"; "sa_cx_tui_enter"; "sa_cx_tui_fill"; "sa_cx_tui_find"; "sa_cx_tui_sess"; "sa_cx_tui_write_all"]);
+        ("sa_cx_tui_leave", ["SA_UNUSED"; "sa_cx_tui_find"; "sa_cx_tui_leave"; "sa_cx_tui_leave_sess"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_resize", ["SA_UNUSED"; "sa_cx_tui_cell"; "sa_cx_tui_fill"; "sa_cx_tui_find"; "sa_cx_tui_resize"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_size", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tui_find"; "sa_cx_tui_sess"; "sa_cx_tui_size"]);
+        ("sa_cx_tui_clear", ["SA_UNUSED"; "sa_cx_tui_clear"; "sa_cx_tui_fill"; "sa_cx_tui_find"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_invalidate", ["SA_UNUSED"; "sa_cx_tui_fill"; "sa_cx_tui_find"; "sa_cx_tui_invalidate"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_set_cell_in", ["SA_UNUSED"; "sa_cx_tui_cell"; "sa_cx_tui_sess"; "sa_cx_tui_set_cell_in"]);
+        ("sa_cx_tui_set_cell", ["SA_UNUSED"; "sa_cx_tui_find"; "sa_cx_tui_sess"; "sa_cx_tui_set_cell"; "sa_cx_tui_set_cell_in"]);
+        ("sa_cx_tui_utf8_decode", ["SA_UNUSED"; "sa_cx_tui_utf8_decode"]);
+        ("sa_cx_tui_write_text", ["SA_UNUSED"; "sa_cx_slot64"; "sa_cx_tui_find"; "sa_cx_tui_sess"; "sa_cx_tui_set_cell_in"; "sa_cx_tui_utf8_decode"; "sa_cx_tui_write_text"]);
+        ("sa_cx_tui_buf_put", ["SA_UNUSED"; "sa_cx_tui_buf"; "sa_cx_tui_buf_put"]);
+        ("sa_cx_tui_buf_puts", ["SA_UNUSED"; "sa_cx_tui_buf"; "sa_cx_tui_buf_put"; "sa_cx_tui_buf_puts"]);
+        ("sa_cx_tui_render", ["SA_UNUSED"; "sa_cx_tui_buf"; "sa_cx_tui_buf_put"; "sa_cx_tui_buf_puts"; "sa_cx_tui_cell"; "sa_cx_tui_render"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_render_arm", ["SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_tui_cell"; "sa_cx_tui_find"; "sa_cx_tui_render"; "sa_cx_tui_render_arm"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_flush", ["SA_UNUSED"; "sa_cx_tui_find"; "sa_cx_tui_flush"; "sa_cx_tui_render"; "sa_cx_tui_sess"; "sa_cx_tui_write_all"]);
+        ("sa_cx_tui_queue_push", ["SA_UNUSED"; "sa_cx_tui_queue_push"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_consume", ["SA_UNUSED"; "sa_cx_tui_consume"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_feed", ["SA_UNUSED"; "sa_cx_tui_feed"; "sa_cx_tui_find"; "sa_cx_tui_queue_push"; "sa_cx_tui_sess"]);
+        ("sa_cx_tui_param", ["SA_UNUSED"; "sa_cx_tui_param"]);
+        ("sa_cx_tui_parse", ["SA_UNUSED"; "sa_cx_tui_consume"; "sa_cx_tui_event"; "sa_cx_tui_param"; "sa_cx_tui_parse"; "sa_cx_tui_sess"; "sa_cx_tui_utf8_decode"]);
+        ("sa_cx_tui_now", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_tui_now"]);
+        ("sa_cx_tui_poll_event", ["SA_CX_TM_POSIX"; "SA_UNUSED"; "sa_cx_tui_consume"; "sa_cx_tui_event"; "sa_cx_tui_find"; "sa_cx_tui_now"; "sa_cx_tui_parse"; "sa_cx_tui_poll_event"; "sa_cx_tui_queue_push"; "sa_cx_tui_sess"]);
+      ];
+    fam_unnamed_refs = ["SA_CX_TM_POSIX"; "sa_cx_pty_ent"; "sa_cx_tm_ep"; "sa_cx_tm_ep_ent"; "sa_cx_tm_sess"; "sa_cx_tm_winsz"; "sa_cx_tui_buf"; "sa_cx_tui_cell"; "sa_cx_tui_event"; "sa_cx_tui_sess"] }
+
+(* Segment104 (100685): the two unregistered
+   present families -- compress (8756B/18
+   pieces) and js (9734B/28 pieces), 18490B/46
+   pieces total -- split per definition and
+   move to full per-family registration in one
+   cut, muse ruling compress/js unregistered
+   present families split-then-register after
+   segment103 (probe: compress 17 droppable
+   names/71 reference edges/1 unnamed union
+   edge, js 23/104/5; 40 names/175 edges/6
+   unnamed total, corpus and eleven shapes
+   occ 0/0 for both families measured, est. 0
+   corpus entries, all named entries
+   droppable, no root names, unnamed entries
+   root, multi-name 0, unterminated 0, pp
+   pieces 0, variant names 0, no paste macro,
+   no plain edges, no name overlap with the
+   thirty-three registered families (1802
+   names) or each other, closure-extra
+   estimate per pin instance 0).  The
+   declarations are authored next to the
+   emission literals like the need_*/present/
+   shared/http/task/crypto/env/ed/ecdsa/od1/
+   mem/core2/rsa/fe/multipart/regex/json/
+   toml/yaml/cookie/term declarations.  Shadow
+   first ([fs_cut] false), cut after the dual
+   came back all-zero (pin program triggering
+   both: aligned 162 -> 208, uncovered
+   114 -> 68, name/verdict/straddle/
+   declared-missing/overlap and ref group/
+   closure-missing/decl counters all zero,
+   ref_fallback 0, ref_closure_extra_entry
+   0 in shadow and cut alike, bytes
+   identical; corpus/shapes occ 0 duals
+   unchanged): two-family entries now read
+   verdict and reference list from the
+   declarations under the segment83/84
+   guards, span counts as family span. *)
+let compress_decl : family_decl =
+  { fam_name = "compress_present";
+    fam_droppable_names =
+      [ "sa_cx_comp_bufs"; "sa_cx_comp_bufs_n"; "sa_cx_comp_find";
+        "sa_cx_comp_new"; "sa_cx_comp_crc32"; "sa_cx_comp_adler32";
+        "sa_cx_comp_stored"; "sa_cx_comp_unstored"; "sa_cx_comp_loud";
+        "sa_cx_comp_i63"; "sa_cx_comp_input"; "sa_cx_comp_supported";
+        "sa_cx_comp_encode"; "sa_cx_comp_decode"; "sa_cx_comp_buffer_data";
+        "sa_cx_comp_buffer_len"; "sa_cx_comp_buffer_free" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_comp_bufs", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_bufs"]);
+        ("sa_cx_comp_bufs_n", ["SA_UNUSED"; "sa_cx_comp_bufs_n"]);
+        ("sa_cx_comp_find", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_bufs"; "sa_cx_comp_bufs_n"; "sa_cx_comp_find"]);
+        ("sa_cx_comp_new", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_bufs"; "sa_cx_comp_bufs_n"; "sa_cx_comp_new"; "sa_nh_alloc"]);
+        ("sa_cx_comp_crc32", ["SA_UNUSED"; "sa_cx_comp_crc32"]);
+        ("sa_cx_comp_adler32", ["SA_UNUSED"; "sa_cx_comp_adler32"]);
+        ("sa_cx_comp_stored", ["SA_UNUSED"; "sa_cx_comp_stored"]);
+        ("sa_cx_comp_unstored", ["SA_UNUSED"; "sa_cx_comp_unstored"]);
+        ("sa_cx_comp_loud", ["SA_UNUSED"; "sa_cx_comp_loud"]);
+        ("sa_cx_comp_i63", ["SA_UNUSED"; "sa_cx_comp_i63"]);
+        ("sa_cx_comp_input", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_comp_i63"; "sa_cx_comp_input"; "sa_cx_comp_loud"; "sa_panic"]);
+        ("sa_cx_comp_supported", ["SA_UNUSED"; "sa_cx_comp_loud"; "sa_cx_comp_supported"; "sa_cx_slot32"]);
+        ("sa_cx_comp_encode", ["SA_UNUSED"; "sa_cx_comp_adler32"; "sa_cx_comp_crc32"; "sa_cx_comp_encode"; "sa_cx_comp_i63"; "sa_cx_comp_input"; "sa_cx_comp_loud"; "sa_cx_comp_new"; "sa_cx_comp_stored"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_comp_decode", ["SA_UNUSED"; "sa_cx_comp_decode"; "sa_cx_comp_i63"; "sa_cx_comp_input"; "sa_cx_comp_loud"; "sa_cx_comp_new"; "sa_cx_comp_unstored"; "sa_cx_slot64"; "sa_cx_stage"]);
+        ("sa_cx_comp_buffer_data", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_buffer_data"; "sa_cx_comp_find"; "sa_reg_add"]);
+        ("sa_cx_comp_buffer_len", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_buffer_len"; "sa_cx_comp_find"]);
+        ("sa_cx_comp_buffer_free", ["SA_UNUSED"; "sa_cx_comp_buf"; "sa_cx_comp_buffer_free"; "sa_cx_comp_find"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_comp_buf"] }
+
+let js_decl : family_decl =
+  { fam_name = "js_present";
+    fam_droppable_names =
+      [ "sa_cx_js_i63"; "sa_cx_js_btoa"; "sa_cx_js_b64val";
+        "sa_cx_js_atob"; "sa_cx_js_uuid"; "sa_cx_js_rand_state";
+        "sa_cx_js_rand_next"; "sa_cx_js_random"; "sa_cx_js_ees";
+        "sa_cx_js_cbs"; "sa_cx_js_qhead"; "sa_cx_js_qtail";
+        "sa_cx_js_ee_find"; "sa_cx_js_ee_new"; "sa_cx_js_ee_on";
+        "sa_cx_js_ee_emit"; "sa_cx_js_make_callback"; "sa_cx_js_callback_poll";
+        "sa_cx_js_value_release"; "sa_cx_js_assert_eq"; "sa_cx_js_tds";
+        "sa_cx_js_tds_n"; "sa_cx_js_test_debug" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_js_i63", ["SA_UNUSED"; "sa_cx_js_i63"]);
+        ("sa_cx_js_btoa", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_btoa"; "sa_cx_js_i63"; "sa_fmt_new"; "sa_panic"]);
+        ("sa_cx_js_b64val", ["SA_UNUSED"; "sa_cx_js_b64val"]);
+        ("sa_cx_js_atob", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_atob"; "sa_cx_js_b64val"; "sa_cx_js_i63"; "sa_fmt_new"; "sa_panic"]);
+        ("sa_cx_js_uuid", ["SA_UNUSED"; "sa_cx_js_uuid"; "sa_fmt_new"]);
+        ("sa_cx_js_rand_state", ["SA_UNUSED"; "sa_cx_js_rand_state"]);
+        ("sa_cx_js_rand_next", ["SA_UNUSED"; "sa_cx_js_rand_next"; "sa_cx_js_rand_state"]);
+        ("sa_cx_js_random", ["SA_UNUSED"; "sa_cx_js_rand_next"; "sa_cx_js_random"]);
+        ("sa_cx_js_ees", ["SA_UNUSED"; "sa_cx_js_ee"; "sa_cx_js_ees"]);
+        ("sa_cx_js_cbs", ["SA_UNUSED"; "sa_cx_js_cb"; "sa_cx_js_cbs"]);
+        ("sa_cx_js_qhead", ["SA_UNUSED"; "sa_cx_js_q"; "sa_cx_js_qhead"]);
+        ("sa_cx_js_qtail", ["SA_UNUSED"; "sa_cx_js_q"; "sa_cx_js_qtail"]);
+        ("sa_cx_js_ee_find", ["SA_UNUSED"; "sa_cx_js_ee"; "sa_cx_js_ee_find"; "sa_cx_js_ees"]);
+        ("sa_cx_js_ee_new", ["SA_UNUSED"; "sa_cx_js_ee_find"; "sa_cx_js_ee_new"; "sa_nh_alloc"]);
+        ("sa_cx_js_ee_on", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_ee"; "sa_cx_js_ee_find"; "sa_cx_js_ee_on"; "sa_cx_js_i63"; "sa_cx_js_listener"; "sa_panic"]);
+        ("sa_cx_js_ee_emit", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_cb"; "sa_cx_js_cbs"; "sa_cx_js_ee"; "sa_cx_js_ee_emit"; "sa_cx_js_ee_find"; "sa_cx_js_i63"; "sa_cx_js_listener"; "sa_cx_js_q"; "sa_cx_js_qhead"; "sa_cx_js_qtail"; "sa_panic"]);
+        ("sa_cx_js_make_callback", ["SA_UNUSED"; "sa_cx_js_cb"; "sa_cx_js_cbs"; "sa_cx_js_make_callback"; "sa_nh_alloc"]);
+        ("sa_cx_js_callback_poll", ["SA_UNUSED"; "sa_cx_js_callback_poll"; "sa_cx_js_q"; "sa_cx_js_qhead"; "sa_cx_js_qtail"; "sa_cx_slot64"; "sa_cx_slotf64"]);
+        ("sa_cx_js_value_release", ["SA_UNUSED"; "sa_cx_js_cb"; "sa_cx_js_cbs"; "sa_cx_js_ee"; "sa_cx_js_ees"; "sa_cx_js_listener"; "sa_cx_js_value_release"]);
+        ("sa_cx_js_assert_eq", ["SA_UNUSED"; "sa_cx_js_assert_eq"; "sa_cx_js_i63"; "sa_panic_user"]);
+        ("sa_cx_js_tds", ["SA_UNUSED"; "sa_cx_js_td"; "sa_cx_js_tds"]);
+        ("sa_cx_js_tds_n", ["SA_UNUSED"; "sa_cx_js_tds_n"]);
+        ("sa_cx_js_test_debug", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_js_i63"; "sa_cx_js_td"; "sa_cx_js_tds"; "sa_cx_js_tds_n"; "sa_cx_js_test_debug"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_js_cb"; "sa_cx_js_ee"; "sa_cx_js_listener"; "sa_cx_js_q"; "sa_cx_js_td"] }
+
+(* Segment106 (100886): the bcrypt/unicode/aes
+   piece groups of segment105 -- bcrypt
+   (23635B/15 pieces), unicode (235554B/15)
+   and aes (9978B/8) -- move to full
+   per-family registration, muse ruling
+   bcrypt/unicode/aes per-family registration
+   after segment105 (probe: bcrypt 14
+   droppable names/60 reference edges/1
+   unnamed union edge, unicode 14/52/1, aes
+   8/29/0; 36 names/141 edges total, est. 38
+   corpus entries at occ 1/1/1, all named
+   entries droppable, no root names, unnamed
+   entries root, no variant/multi-name/paste
+   surprise, pp 0, no plain unit-name or
+   non-sa_/SA_ edges, no name overlap with
+   the thirty-five registered families (1842
+   names) or each other, closure-extra
+   estimate 0).  The declarations are
+   authored next to the emission literals
+   like the need_*/present/shared/http/task/
+   crypto/env/ed/ecdsa/od1/mem/core2/rsa/fe/
+   multipart/regex/json/toml/yaml/cookie/
+   term/compress/js declarations; the pieces
+   and their span registration are
+   segment105's, unchanged.  Shadow first
+   ([fs_cut] false), cut after the dual came
+   back all-zero (corpus aligned 65310 ->
+   65348, name/verdict/straddle/declared-
+   missing/overlap and ref group/closure-
+   missing/decl counters all zero,
+   ref_fallback 0, ref_closure_extra_entry
+   unchanged 1031, bytes identical): trio
+   entries now read verdict and reference list
+   from the declarations under the
+   segment83/84 guards, span counts as family
+   span.  These were the last standalone piece groups,
+   so the [emit_pieces] registrar is removed
+   again (segment93/100/102 precedent); the
+   piece-group analysis surface stays for the
+   synthetic guards. *)
+let bcrypt_decl : family_decl =
+  { fam_name = "bcrypt_present";
+    fam_droppable_names =
+      [ "sa_cx_bcrypt_pi"; "sa_cx_bcrypt_f"; "sa_cx_bcrypt_encrypt";
+        "sa_cx_bcrypt_stream_word"; "sa_cx_bcrypt_expand_salt"; "sa_cx_bcrypt_expand_zero";
+        "sa_cx_bcrypt_alpha"; "sa_cx_bcrypt_encode"; "sa_cx_bcrypt_b64val";
+        "sa_cx_bcrypt_decode"; "sa_cx_bcrypt_ciphertext"; "sa_cx_bcrypt_format";
+        "sa_cx_bcrypt_hash"; "sa_cx_bcrypt_verify" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_bcrypt_pi", ["SA_UNUSED"; "sa_cx_bcrypt_pi"]);
+        ("sa_cx_bcrypt_f", ["SA_UNUSED"; "sa_cx_bcrypt_f"; "sa_cx_bcrypt_state"]);
+        ("sa_cx_bcrypt_encrypt", ["SA_UNUSED"; "sa_cx_bcrypt_encrypt"; "sa_cx_bcrypt_f"; "sa_cx_bcrypt_state"]);
+        ("sa_cx_bcrypt_stream_word", ["SA_UNUSED"; "sa_cx_bcrypt_stream_word"]);
+        ("sa_cx_bcrypt_expand_salt", ["SA_UNUSED"; "sa_cx_bcrypt_encrypt"; "sa_cx_bcrypt_expand_salt"; "sa_cx_bcrypt_state"; "sa_cx_bcrypt_stream_word"]);
+        ("sa_cx_bcrypt_expand_zero", ["SA_UNUSED"; "sa_cx_bcrypt_encrypt"; "sa_cx_bcrypt_expand_zero"; "sa_cx_bcrypt_state"; "sa_cx_bcrypt_stream_word"]);
+        ("sa_cx_bcrypt_alpha", ["SA_UNUSED"; "sa_cx_bcrypt_alpha"]);
+        ("sa_cx_bcrypt_encode", ["SA_UNUSED"; "sa_cx_bcrypt_alpha"; "sa_cx_bcrypt_encode"]);
+        ("sa_cx_bcrypt_b64val", ["SA_UNUSED"; "sa_cx_bcrypt_alpha"; "sa_cx_bcrypt_b64val"]);
+        ("sa_cx_bcrypt_decode", ["SA_UNUSED"; "sa_cx_bcrypt_b64val"; "sa_cx_bcrypt_decode"]);
+        ("sa_cx_bcrypt_ciphertext", ["SA_UNUSED"; "sa_cx_bcrypt_ciphertext"; "sa_cx_bcrypt_encrypt"; "sa_cx_bcrypt_expand_salt"; "sa_cx_bcrypt_expand_zero"; "sa_cx_bcrypt_pi"; "sa_cx_bcrypt_state"]);
+        ("sa_cx_bcrypt_format", ["SA_UNUSED"; "sa_cx_bcrypt_encode"; "sa_cx_bcrypt_format"]);
+        ("sa_cx_bcrypt_hash", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bcrypt_ciphertext"; "sa_cx_bcrypt_format"; "sa_cx_bcrypt_hash"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"; "sa_panic"]);
+        ("sa_cx_bcrypt_verify", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_bcrypt_ciphertext"; "sa_cx_bcrypt_decode"; "sa_cx_bcrypt_format"; "sa_cx_bcrypt_verify"; "sa_cx_slot32"; "sa_cx_stage"; "sa_panic"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_bcrypt_state"] }
+let unicode_decl : family_decl =
+  { fam_name = "unicode_present";
+    fam_droppable_names =
+      [ "sa_cx_uni_canon_entries"; "sa_cx_uni_canon_pool"; "sa_cx_uni_compat_entries";
+        "sa_cx_uni_compat_pool"; "sa_cx_uni_ccc_entries"; "sa_cx_uni_compose_entries";
+        "sa_cx_uni_bsearch"; "sa_cx_uni_ccc"; "sa_cx_uni_push";
+        "sa_cx_uni_decompose"; "sa_cx_uni_compose_pair"; "sa_cx_uni_encode_len";
+        "sa_cx_uni_encode"; "sa_cx_unicode_normalize" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_uni_canon_entries", ["SA_UNUSED"; "sa_cx_uni_canon_entries"]);
+        ("sa_cx_uni_canon_pool", ["SA_UNUSED"; "sa_cx_uni_canon_pool"]);
+        ("sa_cx_uni_compat_entries", ["SA_UNUSED"; "sa_cx_uni_compat_entries"]);
+        ("sa_cx_uni_compat_pool", ["SA_UNUSED"; "sa_cx_uni_compat_pool"]);
+        ("sa_cx_uni_ccc_entries", ["SA_UNUSED"; "sa_cx_uni_ccc_entries"]);
+        ("sa_cx_uni_compose_entries", ["SA_UNUSED"; "sa_cx_uni_compose_entries"]);
+        ("sa_cx_uni_bsearch", ["SA_UNUSED"; "sa_cx_uni_bsearch"]);
+        ("sa_cx_uni_ccc", ["SA_UNUSED"; "sa_cx_uni_bsearch"; "sa_cx_uni_ccc"; "sa_cx_uni_ccc_entries"]);
+        ("sa_cx_uni_push", ["SA_UNUSED"; "sa_cx_uni_push"; "sa_cx_uni_vec"; "sa_panic_msg"]);
+        ("sa_cx_uni_decompose", ["SA_UNUSED"; "sa_cx_uni_bsearch"; "sa_cx_uni_canon_entries"; "sa_cx_uni_canon_pool"; "sa_cx_uni_compat_entries"; "sa_cx_uni_compat_pool"; "sa_cx_uni_decompose"; "sa_cx_uni_push"; "sa_cx_uni_vec"]);
+        ("sa_cx_uni_compose_pair", ["SA_UNUSED"; "sa_cx_uni_bsearch"; "sa_cx_uni_compose_entries"; "sa_cx_uni_compose_pair"]);
+        ("sa_cx_uni_encode_len", ["SA_UNUSED"; "sa_cx_uni_encode_len"]);
+        ("sa_cx_uni_encode", ["SA_UNUSED"; "sa_cx_uni_encode"]);
+        ("sa_cx_unicode_normalize", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_out_copy"; "sa_cx_stage"; "sa_cx_uni_ccc"; "sa_cx_uni_compose_pair"; "sa_cx_uni_decompose"; "sa_cx_uni_encode"; "sa_cx_uni_encode_len"; "sa_cx_uni_vec"; "sa_cx_unicode_normalize"; "sa_panic"; "sa_panic_msg"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_uni_vec"] }
+let aes_decl : family_decl =
+  { fam_name = "aes_present";
+    fam_droppable_names =
+      [ "sa_cx_aes_sbox"; "sa_cx_aes_xtime"; "sa_cx_aes_expand";
+        "sa_cx_aes_block"; "sa_cx_ghash_mul"; "sa_cx_ghash";
+        "sa_cx_aes_gcm_crypt"; "sa_cx_aes_gcm" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_aes_sbox", ["SA_UNUSED"; "sa_cx_aes_sbox"]);
+        ("sa_cx_aes_xtime", ["SA_UNUSED"; "sa_cx_aes_xtime"]);
+        ("sa_cx_aes_expand", ["SA_UNUSED"; "sa_cx_aes_expand"; "sa_cx_aes_sbox"; "sa_cx_aes_xtime"]);
+        ("sa_cx_aes_block", ["SA_UNUSED"; "sa_cx_aes_block"; "sa_cx_aes_sbox"; "sa_cx_aes_xtime"]);
+        ("sa_cx_ghash_mul", ["SA_UNUSED"; "sa_cx_ghash_mul"]);
+        ("sa_cx_ghash", ["SA_UNUSED"; "sa_cx_ghash"; "sa_cx_ghash_mul"]);
+        ("sa_cx_aes_gcm_crypt", ["SA_UNUSED"; "sa_cx_aes_block"; "sa_cx_aes_expand"; "sa_cx_aes_gcm_crypt"; "sa_cx_ghash"]);
+        ("sa_cx_aes_gcm", ["SA_CX_DATA_MAX"; "SA_UNUSED"; "sa_cx_aes_gcm"; "sa_cx_aes_gcm_crypt"; "sa_cx_out_copy"; "sa_cx_slot64"; "sa_cx_stage"]);
+      ];
+    fam_unnamed_refs = [] }
+(* Segment107 (100963): uncovered-29258 composition
+   probe -- the always-emitted head scaffolding is
+   the largest safely cuttable group (60 entries per
+   program: head_inc 8 pp, head_port 24 pp,
+   head_core 28 incl. 12 droppable names; corpus
+   est 21780 of 29258 uncovered).  The three groups
+   are static text, byte-identical in every corpus
+   and shape program (probe), declared here like the
+   segment83-106 families.  head_inc starts at
+   <stddef.h> (the <stdint.h> line merges into the
+   header comment chunk) and head_port at the first
+   SA_UNUSED define (the __GNUC__ #if merges into a
+   preceding math comment chunk in 22 corpus cases);
+   both end in a pp line, so they use the exact_last
+   registrar variant below (pp chunk span includes
+   its trailing newline).  Shadow first
+   ([fs_cut] false), cut after the dual came back
+   all-zero. *)
+let head_inc_decl : family_decl =
+  { fam_name = "head_inc_always";
+    fam_droppable_names =
+      [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+      ];
+    fam_unnamed_refs = [] }
+let head_port_decl : family_decl =
+  { fam_name = "head_port_always";
+    fam_droppable_names =
+      [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+      ];
+    fam_unnamed_refs = [] }
+let head_core_decl : family_decl =
+  { fam_name = "head_core_always";
+    fam_droppable_names =
+      [ "sa_f64"; "sa_bits"; "sa_f32";
+        "sa_bits32"; "sa_sext"; "sa_panic_user";
+        "sa_panic_msg"; "sa_panic"; "sa_cx_glock_w";
+        "sa_cx_glock_depth"; "sa_cx_glock"; "sa_cx_gunlock" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_f64", ["SA_UNUSED"; "sa_f64"]);
+        ("sa_bits", ["SA_UNUSED"; "sa_bits"]);
+        ("sa_f32", ["SA_UNUSED"; "sa_f32"]);
+        ("sa_bits32", ["SA_UNUSED"; "sa_bits32"]);
+        ("sa_sext", ["SA_UNUSED"; "sa_sext"]);
+        ("sa_panic_user", ["SA_UNUSED"; "sa_panic_user"]);
+        ("sa_panic_msg", ["SA_UNUSED"; "sa_panic_msg"; "sa_panic_user"]);
+        ("sa_panic", ["SA_UNUSED"; "sa_panic"; "sa_panic_user"]);
+        ("sa_cx_glock_w", ["SA_UNUSED"; "sa_cx_glock_w"]);
+        ("sa_cx_glock_depth", ["SA_UNUSED"; "sa_cx_glock_depth"]);
+        ("sa_cx_glock", ["SA_CX_GLOCK_FUTEX_NR"; "SA_INLINE"; "SA_UNUSED"; "sa_cx_glock"; "sa_cx_glock_depth"; "sa_cx_glock_w"]);
+        ("sa_cx_gunlock", ["SA_CX_GLOCK_FUTEX_NR"; "SA_INLINE"; "SA_UNUSED"; "sa_cx_glock_depth"; "sa_cx_glock_w"; "sa_cx_gunlock"]);
+      ];
+    fam_unnamed_refs = ["sa_fallible"] }
+(* Segment110 (101269): the always-emitted argc/argv
+   globals and the builtin extern definitions.  The
+   globals emit as one line holding two decl chunks
+   (the second chunk owns the separating space), so
+   they register as a two-piece family whose pieces
+   concatenate to the former line byte for byte; the
+   builtin definitions emit a program-dependent
+   subset (externs order, multi-line bodies for
+   sys_write_file/sys_read_file), so they register
+   through the segment109 dynamic collector with a
+   declaration built from the same externs list.
+   Shadow first, cut after the dual came back
+   all-zero.  Internal registration only: the
+   emit_c interface and build-c wiring are
+   unchanged. *)
+let argc_argv_decl : family_decl =
+  { fam_name = "argc_argv_always";
+    fam_droppable_names = [ "sa_argc_g"; "sa_argv_g" ];
+    fam_root_names = []; fam_unnamed_root = false;
+    fam_refs =
+      [
+        ("sa_argc_g", [ "SA_UNUSED"; "sa_argc_g" ]);
+        ("sa_argv_g", [ "SA_UNUSED"; "sa_argv_g" ]);
+      ];
+    fam_unnamed_refs = [] }
+(* Segment111 (101380): fs/nh/std shared-helper
+   pairs.  Each pair is a conditional small emit
+   (fs_next counter under probe/regex/json/string/
+   fs/proc/net/http/term presence, next_handle
+   counter under multipart/toml/yaml/compress/
+   cookie/crypto/string/env/js/task/http/term
+   presence, std last-error under fs/proc/net/
+   http/term/parse_iso presence without io+time,
+   whose own family already registers the same two
+   names when it emits them), so no constant
+   emission is claimed: the family registers only
+   where the pair actually emits, as two pieces
+   (comment+decl, func) whose concatenation is
+   the former literal byte for byte.  Shadow
+   first, cut after the dual came back all-zero.
+   Internal registration only: the emit_c
+   interface and build-c wiring are unchanged. *)
+let fs_counter_decl : family_decl =
+  { fam_name = "fs_counter_shared";
+    fam_droppable_names = [ "sa_fs_next"; "sa_fs_alloc" ];
+    fam_root_names = []; fam_unnamed_root = false;
+    fam_refs =
+      [
+        ("sa_fs_next", [ "SA_UNUSED"; "sa_fs_next" ]);
+        ( "sa_fs_alloc",
+          [ "SA_UNUSED"; "sa_fs_alloc"; "sa_fs_next" ] );
+      ];
+    fam_unnamed_refs = [] }
+let nh_counter_decl : family_decl =
+  { fam_name = "nh_counter_shared";
+    fam_droppable_names = [ "sa_nh_next"; "sa_nh_alloc" ];
+    fam_root_names = []; fam_unnamed_root = false;
+    fam_refs =
+      [
+        ("sa_nh_next", [ "SA_UNUSED"; "sa_nh_next" ]);
+        ( "sa_nh_alloc",
+          [ "SA_UNUSED"; "sa_nh_alloc"; "sa_nh_next" ] );
+      ];
+    fam_unnamed_refs = [] }
+let std_last_error_decl : family_decl =
+  { fam_name = "std_last_error_shared";
+    fam_droppable_names =
+      [ "sa_cx_std_last_error"; "sa_cx_finish_std" ];
+    fam_root_names = []; fam_unnamed_root = false;
+    fam_refs =
+      [
+        ( "sa_cx_std_last_error",
+          [ "SA_UNUSED"; "sa_cx_std_last_error" ] );
+        ( "sa_cx_finish_std",
+          [ "SA_UNUSED"; "sa_cx_finish_std";
+            "sa_cx_std_last_error" ] );
+      ];
+    fam_unnamed_refs = [] }
+(* Segment112 (101471): thr/fd/sig small emit.
+   The thr_present literal (TLS slot, futex
+   mutex/cond, raw fd write, errno read, signal
+   pending mask, with its POSIX prototype/pp
+   preamble) is one conditional emit under the
+   nine sa_thr_*/sa_fd_write/sa_last_errno/
+   sa_signal_pending externs, so no constant
+   emission is claimed: the families register
+   only where the literal actually emits.  It
+   splits at the two comment chunks the segment108
+   classification counted as other (the thr
+   header comment merged with the _WIN32 pp line,
+   the KF-NBR-07 comment merged with the signal
+   declaration): those two chunks stay plain
+   emits, unregistered, and the 54 remaining
+   classifier chunks register as two families --
+   the pp/prototype preamble (19 unnamed chunks)
+   and the thr/fd/sig definitions (35 chunks,
+   16 droppable names) -- pieces concatenating
+   with the plain emits to the former literal
+   byte for byte.  Shadow first, cut after the
+   dual came back all-zero.  Internal
+   registration only: the emit_c interface and
+   build-c wiring are unchanged. *)
+let thr_pp_decl : family_decl =
+  { fam_name = "thr_fd_sig_pp";
+    fam_droppable_names = [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs = [];
+    fam_unnamed_refs = ["sa_cx_timespec"] }
+let thr_fd_sig_decl : family_decl =
+  { fam_name = "thr_fd_sig";
+    fam_droppable_names = [ "sa_cx_thr_tls"; "sa_cx_thr_tls_get"; "sa_cx_thr_tls_set";
+      "sa_cx_futex"; "sa_cx_thr_null_mutex"; "sa_cx_thr_null_cond";
+      "sa_cx_thr_mutex_lock"; "sa_cx_thr_mutex_unlock"; "sa_cx_thr_cond_wait";
+      "sa_cx_thr_cond_broadcast"; "sa_cx_fd_write"; "sa_cx_last_errno";
+      "sa_cx_sig_mask"; "sa_cx_sig_installed"; "sa_cx_sig_handler";
+      "sa_cx_signal_pending" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_thr_tls", ["SA_UNUSED"; "sa_cx_thr_tls"]);
+        ("sa_cx_thr_tls_get", ["SA_UNUSED"; "sa_cx_thr_tls"; "sa_cx_thr_tls_get"]);
+        ("sa_cx_thr_tls_set", ["SA_UNUSED"; "sa_cx_thr_tls"; "sa_cx_thr_tls_set"]);
+        ("sa_cx_futex", ["SA_CX_FUTEX_NR"; "SA_CX_THR_TS"; "SA_UNUSED"; "sa_cx_futex"]);
+        ("sa_cx_thr_null_mutex", ["SA_UNUSED"; "sa_cx_thr_null_mutex"]);
+        ("sa_cx_thr_null_cond", ["SA_UNUSED"; "sa_cx_thr_null_cond"]);
+        ("sa_cx_thr_mutex_lock", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_mutex_lock"; "sa_cx_thr_null_mutex"]);
+        ("sa_cx_thr_mutex_unlock", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_mutex_unlock"; "sa_cx_thr_null_mutex"]);
+        ("sa_cx_thr_cond_wait", ["SA_CX_THR_CLOCK_MONO"; "SA_CX_THR_TS"; "SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_cond_wait"; "sa_cx_thr_mutex_lock"; "sa_cx_thr_mutex_unlock"; "sa_cx_thr_null_cond"]);
+        ("sa_cx_thr_cond_broadcast", ["SA_UNUSED"; "sa_cx_futex"; "sa_cx_thr_cond_broadcast"; "sa_cx_thr_null_cond"]);
+        ("sa_cx_fd_write", ["SA_UNUSED"; "sa_cx_fd_write"]);
+        ("sa_cx_last_errno", ["SA_UNUSED"; "sa_cx_last_errno"]);
+        ("sa_cx_sig_mask", ["SA_UNUSED"; "sa_cx_sig_mask"]);
+        ("sa_cx_sig_installed", ["SA_UNUSED"; "sa_cx_sig_installed"]);
+        ("sa_cx_sig_handler", ["SA_UNUSED"; "sa_cx_sig_handler"; "sa_cx_sig_mask"]);
+        ("sa_cx_signal_pending", ["SA_UNUSED"; "sa_cx_sig_handler"; "sa_cx_sig_installed"; "sa_cx_sig_mask"; "sa_cx_signal_pending"]);
+      ];
+    fam_unnamed_refs = [] }
+(* Segment113 (101543): other small emit.  The two
+   comment chunks segment112 left as plain emits
+   (the thr header comment merged with the _WIN32
+   pp line, the KF-NBR-07 comment merged with the
+   signal declaration -- the segment108 "other"
+   residue, 2 chunks in each of the 5 thr cases)
+   register as two single-piece families beside
+   the segment112 pair, so the existing families'
+   accounting is untouched and the shadow dual
+   stays a true zero-diff check.  The head piece
+   carries its trailing newline (exact_last, the
+   pp chunk span includes it) and its span starts
+   at the two blank-line bytes before the comment
+   (ws prefix); the KF piece span starts at the
+   newline after the write prototype (ws prefix
+   1).  Neither chunk references an sa_/SA_ name
+   (classifier refs empty / void,signal,int,void),
+   so both unnamed_refs are empty and both are
+   unnamed roots.  Shadow first, cut after the
+   dual came back all-zero.  Internal registration
+   only: the emit_c interface and build-c wiring
+   are unchanged. *)
+let thr_other_head_decl : family_decl =
+  { fam_name = "thr_other_head";
+    fam_droppable_names = [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs = [];
+    fam_unnamed_refs = [] }
+let thr_other_kf_decl : family_decl =
+  { fam_name = "thr_other_kf";
+    fam_droppable_names = [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs = [];
+    fam_unnamed_refs = [] }
+(* Segment124 (102728): thr spawn trio helpers
+   (sigprocmask / thr_create / thr_join, the komodo
+   hello weak-stub blockers).  A separate conditional
+   chunk beside the thr chunk, emitted only when one
+   of the three names is declared, so programs that
+   declare none (the whole corpus) keep byte-equal
+   output; the pp/prototype preamble piece is an
+   unnamed root, the five definitions are droppable
+   names with per-piece reference rows.  Internal
+   registration only: the emit_c interface and
+   build-c wiring are unchanged. *)
+let thr_spawn_decl : family_decl =
+  { fam_name = "thr_spawn";
+    fam_droppable_names = [ "sa_cx_sigprocmask";
+      "sa_cx_thr_trampoline";
+      "sa_cx_thr_create"; "sa_cx_thr_join" ];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs =
+      [
+        ("sa_cx_sigprocmask",
+         ["SA_UNUSED"; "sa_cx_sigprocmask"]);
+        ("sa_cx_thr_trampoline",
+         ["SA_UNUSED"; "sa_cx_thr_spawn_box";
+          "sa_cx_thr_trampoline"]);
+        ("sa_cx_thr_create",
+         ["SA_UNUSED"; "sa_cx_thr_spawn_box";
+          "sa_cx_thr_trampoline"; "sa_cx_thr_create"]);
+        ("sa_cx_thr_join", ["SA_UNUSED"; "sa_cx_thr_join"]);
+      ];
+    fam_unnamed_refs = ["sa_cx_thr_spawn_box"] }
+(* Segment114 (101628): header comment family.
+   The header chunk (the five header comments plus
+   the optional declared-core signature comment,
+   merged by the classifier into the following
+   [#include <stdint.h>] pp chunk -- 1 chunk in
+   every program, offset 0, classifier refs empty,
+   unnamed root, the last fine-derived residue)
+   registers as a single-piece unnamed root family.
+   The declared-core lines vary per program but sit
+   inside the comment, so the declaration is static
+   and the piece span is recorded after the
+   existing emits: no emission byte moves and the
+   segment79 header block boundary (before the
+   stdint line) is untouched, keeping the shadow
+   dual a true zero-diff check.  The extern block
+   root residue (649 entries, 376 names) was the
+   other candidate; its per-body sa_* reference
+   table is authored nowhere on the source side
+   (emit_core / weak-stub bodies), so it waits for
+   a collector that can declare root names and
+   refs from the emission conditions.  Shadow
+   first, cut after the dual came back all-zero.
+   Internal registration only: the emit_c
+   interface and build-c wiring are unchanged. *)
+let header_decl : family_decl =
+  { fam_name = "header";
+    fam_droppable_names = [];
+    fam_root_names = []; fam_unnamed_root = true;
+    fam_refs = [];
+    fam_unnamed_refs = [] }
+(* Segment108 (101061): guard chunk families.  Each
+   r22_guard_chunks entry rises to a family in the
+   segment83/84/85 shape: authored declaration
+   (droppable names, reference table, unnamed union)
+   plus per-entry pieces whose concatenation is the
+   chunk text (base, ending in a preprocessor line,
+   carries its trailing newline in the last piece,
+   exact_last).  Selection stays the r22 dependency
+   closure; only selected chunks emit, in list order.
+   Shadow first, cut after the dual came back
+   all-zero. *)
+let guard_chunk_families
+    : (string * bool * family_decl * string list) list =
+  [
+    ("base", true,
+     { fam_name = "guard_base";
+       fam_droppable_names = [ "sa_cx_guard_loud"; "sa_cx_guard_wild" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_loud", ["SA_UNUSED"; "sa_cx_guard_loud"]);
+           ("sa_cx_guard_wild", ["SA_UNUSED"; "sa_cx_guard_wild"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* residual18 emit_c loud guards (muse 82119, route
+   乙): mirror the interpreter Runtime_error shape --
+   stderr "error[Runtime]: <msg>", exit 1 -- for the
+   misuse surface where true libc would continue,
+   segfault or silently over-read.  A pointer is
+   "known" when the allocation registry resolves it
+   (remaining bytes), "derived" when ptr_add recorded
+   a past-end provenance, "wild" below 1 MiB (the
+   forged-integer shape; no live heap/stack/mmap
+   object sits there), otherwise unknown-foreign and
+   passed through bare (registered hole: a forged
+   large integer is indistinguishable from a host
+   pointer).  Guards never truncate silently. */
+static SA_UNUSED void sa_cx_guard_loud(const char *msg) {
+  fprintf(stderr, "error[Runtime]: %s\n", msg);
+  exit(1);
+}|} ;
+       {|
+static SA_UNUSED int sa_cx_guard_wild(const void *p) {
+  return (uintptr_t)p < (uintptr_t)1048576;
+}|} ;
+       {|
+struct stat;|} ;
+       {|
+#if !defined(_WIN32)
+|} ;
+       {|extern int fcntl(int, int, ...);|} ;
+       {|
+extern int getsockopt(int, int, int, void *, unsigned int *);|} ;
+       {|
+#endif
+|} ]);
+    ("cap", false,
+     { fam_name = "guard_cap";
+       fam_droppable_names = [ "sa_cx_guard_cap" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_cap", ["SA_UNUSED"; "sa_cx_guard_cap"; "sa_cx_guard_loud"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* cap cluster: send/sendto/write length past the
+   registered source remainder.  The interpreter caps
+   the transfer at the remainder (a legal short
+   transfer); muse 82119 rules the C side loud-rejects
+   instead of silently truncating or over-reading.
+   Null send/sendto buffers pass through (kernel
+   EFAULT shape, interpreter-identical); a wild buffer
+   is loud at any length (interpreter decode order);
+   write null/wild is loud at count > 0.  The cap
+   itself only fires when the fd would actually
+   transfer (writable fd / live socket), so a bad-fd
+   call keeps its kernel EBADF/ENOTSOCK return. */
+static SA_UNUSED void sa_cx_guard_cap(const char *name,
+                                      const void *buf,
+                                      uint64_t len, int fd,
+                                      int is_write) {
+  int64_t rem;
+  int over;
+  if (!buf) {
+    if (is_write && (int64_t)len > 0) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf)) {
+      char msg[96];
+      snprintf(msg, sizeof msg,
+               "%s: buffer pointer out of bounds", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(buf)) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  over = is_write ? ((int64_t)len > rem)
+                  : ((int64_t)len < 0 || len > (uint64_t)rem);
+  if (!over) return;
+#if !defined(_WIN32)
+  if (is_write) {
+    if (fd != 1 && fd != 2) {
+      int fl = fcntl(fd, 3 /* F_GETFL */);
+      if (fl < 0 || (fl & 3) == 0) return;
+    }
+  } else {
+    int ty = 0;
+    unsigned int tl = (unsigned int)sizeof ty;
+    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
+                   &ty, &tl) != 0)
+      return;
+  }
+#endif
+  {
+    char msg[96];
+    snprintf(msg, sizeof msg,
+             "%s: length past buffer bound", name);
+    sa_cx_guard_loud(msg);
+  }
+}|} ]);
+    ("cap_in", false,
+     { fam_name = "guard_cap_in";
+       fam_droppable_names = [ "sa_cx_guard_cap_in" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_cap_in", ["SA_UNUSED"; "sa_cx_guard_cap_in"; "sa_cx_guard_loud"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* Residual20 inbound cap (muse 82519): read/recv
+   destination length past the registered remainder.
+   The interpreter caps the transfer at the remainder
+   (legal short read); true libc writes through the
+   allocation (silent memory corruption), so the C
+   side loud-rejects like the outbound cap above.
+   Shapes the interpreter answers with an errno
+   return pass through: read count 0 (fd probe, buf
+   unvalidated) and negative count (-1/EFAULT),
+   recv NULL buffer (kernel EFAULT/EAGAIN), and an
+   over-bound call on a fd that would not transfer
+   (bad/write-only/directory read fd, non-socket
+   recv fd) keeps its kernel error.  read null/wild/
+   at-end at count > 0 and recv wild/past-end at any
+   len mirror the interpreter Runtime_error shapes.
+   fread is the same inbound shape with the
+   interpreter already loud ("buffer too small"):
+   size*count past the remainder loud-rejects before
+   libc can write through; size/count <= 0 returns
+   0 in the interpreter and passes. */
+static SA_UNUSED void sa_cx_guard_cap_in(const char *name,
+                                         const void *buf,
+                                         uint64_t len, int fd,
+                                         int is_recv) {
+  int64_t rem;
+  char msg[96];
+  if (!is_recv && (int64_t)len <= 0) return;
+  if (!buf) {
+    if (is_recv) return;
+    snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+             name);
+    sa_cx_guard_loud(msg);
+  }
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf)) {
+      snprintf(msg, sizeof msg,
+               "%s: buffer pointer out of bounds", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(buf)) {
+      snprintf(msg, sizeof msg,
+               "%s: expected buffer pointer", name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  if (!is_recv && rem == 0) {
+    snprintf(msg, sizeof msg,
+             "%s: buffer pointer out of bounds", name);
+    sa_cx_guard_loud(msg);
+  }
+  if ((int64_t)len >= 0 && len <= (uint64_t)rem) return;
+#if !defined(_WIN32)
+  if (is_recv) {
+    int ty = 0;
+    unsigned int tl = (unsigned int)sizeof ty;
+    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
+                   &ty, &tl) != 0)
+      return;
+  } else {
+    int fl = fcntl(fd, 3 /* F_GETFL */);
+    char st[144];
+    extern int fstat(int, struct stat *);
+    if (fl < 0 || (fl & 3) == 1) return;
+    if (fstat(fd, (struct stat *)st) == 0 &&
+        (*(unsigned *)(st + 24) & 0170000u) == 0040000u)
+      return;
+  }
+#endif
+  snprintf(msg, sizeof msg, "%s: length past buffer bound",
+           name);
+  sa_cx_guard_loud(msg);
+}|} ]);
+    ("fread", false,
+     { fam_name = "guard_fread";
+       fam_droppable_names = [ "sa_cx_guard_fread" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_fread", ["SA_UNUSED"; "sa_cx_guard_fread"; "sa_cx_guard_loud"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_fread(const void *buf,
+                                        uint64_t size,
+                                        uint64_t count) {
+  int64_t rem;
+  if ((int64_t)size <= 0 || (int64_t)count <= 0) return;
+  if (size > (uint64_t)1073741824 ||
+      count > (uint64_t)1073741824 / size)
+    sa_cx_guard_loud("fread: buffer too small");
+  if (!buf) sa_cx_guard_loud("fread: null buffer");
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf))
+      sa_cx_guard_loud("fread: buffer pointer out of bounds");
+    if (sa_cx_guard_wild(buf))
+      sa_cx_guard_loud("fread: expected buffer pointer");
+    return;
+  }
+  if (size * count > (uint64_t)rem)
+    sa_cx_guard_loud("fread: buffer too small");
+}|} ]);
+    ("cap_in2", false,
+     { fam_name = "guard_cap_in2";
+       fam_droppable_names = [ "sa_cx_guard_gethostname"; "sa_cx_guard_readlink"; "sa_cx_guard_getcwd";
+         "sa_cx_guard_realpath"; "sa_cx_guard_fgets" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_gethostname", ["SA_UNUSED"; "sa_cx_guard_gethostname"; "sa_cx_guard_loud"; "sa_reg_lookup"]);
+           ("sa_cx_guard_readlink", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_readlink"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+           ("sa_cx_guard_getcwd", ["SA_UNUSED"; "sa_cx_guard_getcwd"; "sa_cx_guard_loud"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+           ("sa_cx_guard_realpath", ["SA_CX_NOINLINE"; "SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_realpath"; "sa_reg_lookup"]);
+           ("sa_cx_guard_fgets", ["SA_CX_NOINLINE"; "SA_UNUSED"; "sa_cx_guard_fgets"; "sa_cx_guard_loud"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* Residual23 inbound cap family (muse 82940):
+   fgets/gethostname/readlink/getcwd/realpath
+   destination writes past the registered remainder.
+   Unlike read/recv the stated cap alone does not
+   decide: a short line/target/name/path under a
+   large cap is legal, and errno shapes (getcwd
+   ERANGE, readlink failure, realpath NULL path,
+   gethostname len 0) write nothing and pass through.
+   Each guard therefore probes the actual write size
+   (a scratch call with errno saved/restored, or for
+   fgets/realpath a wrapper call -- the wrapper also
+   keeps the call away from glibc fortify, whose
+   __fgets_chk/__realpath_chk abort even fitting
+   shapes when the object size is known small) and
+   loud-rejects only when the actual write would
+   pass the remainder, in the residual20 cap shape
+   "<name>: length past buffer bound" (fgets keeps
+   the interpreter text "fgets: buffer too small",
+   loud on both ends).  The interpreter semantics
+   are unchanged (zero-growth writes pinned as-is);
+   unknown-foreign buffers pass through bare, the
+   registered cap hole.  readv/recvmsg have no
+   implementation on either end (loud unknown
+   extern / weak stub), so no cap surface exists.
+   Windows POSIX shapes stay registered: the three
+   probe guards are no-ops there. */
+#if !defined(_WIN32)
+|} ;
+       {|extern int *__errno_location(void);|} ;
+       {|
+extern int gethostname(char *, size_t);|} ;
+       {|
+extern long readlink(const char *, char *, size_t);|} ;
+       {|
+extern char *getcwd(char *, size_t);|} ;
+       {|
+#endif
+|} ;
+       {|extern char *realpath(const char *, char *);|} ;
+       {|
+#if defined(__GNUC__) || defined(__clang__)
+|} ;
+       {|#define SA_CX_NOINLINE __attribute__((noinline))
+|} ;
+       {|#else
+|} ;
+       {|#define SA_CX_NOINLINE
+|} ;
+       {|#endif
+|} ;
+       {|static SA_UNUSED void sa_cx_guard_gethostname(
+    const void *buf, uint64_t len) {
+#if !defined(_WIN32)
+  int64_t rem;
+  char *tmp;
+  size_t probe;
+  int saved, rc;
+  if (len == 0 || !buf) return;
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0 || len <= (uint64_t)rem) return;
+  probe = rem > 4096 ? 4096 : (size_t)rem;
+  tmp = (char *)malloc(probe > 0 ? probe : 1);
+  if (!tmp)
+    sa_cx_guard_loud(
+        "gethostname: length past buffer bound");
+  saved = *__errno_location();
+  rc = gethostname(tmp, probe);
+  *__errno_location() = saved;
+  free(tmp);
+  if (rc != 0)
+    sa_cx_guard_loud(
+        "gethostname: length past buffer bound");
+#else
+  (void)buf; (void)len;
+#endif
+}|} ;
+       {|
+static SA_UNUSED void sa_cx_guard_readlink(
+    const void *path, const void *buf, uint64_t len) {
+#if !defined(_WIN32)
+  int64_t rem;
+  int32_t cap = (int32_t)len;
+  char *tmp;
+  size_t probe;
+  int saved;
+  long n;
+  if (cap <= 0) return;
+  rem = buf ? sa_reg_lookup((void *)buf) : -1;
+  if (buf && rem >= 0 && (int64_t)cap <= rem) return;
+  if (buf && rem < 0 && !sa_derived_find((void *)buf) &&
+      !sa_cx_guard_wild(buf))
+    return;
+  probe = rem >= 0 && rem < 1048576
+              ? (size_t)rem + 1
+              : 1048576;
+  tmp = (char *)malloc(probe);
+  if (!tmp)
+    sa_cx_guard_loud("readlink: length past buffer bound");
+  saved = *__errno_location();
+  n = readlink((const char *)path, tmp, probe);
+  *__errno_location() = saved;
+  free(tmp);
+  if (n < 0) return;
+  if (!buf || rem < 0)
+    sa_cx_guard_loud("readlink expects a pointer");
+  if (n > rem)
+    sa_cx_guard_loud("readlink: length past buffer bound");
+#else
+  (void)path; (void)buf; (void)len;
+#endif
+}|} ;
+       {|
+static SA_UNUSED void sa_cx_guard_getcwd(const void *buf,
+                                         uint64_t size) {
+#if !defined(_WIN32)
+  int64_t rem;
+  char *tmp;
+  size_t len;
+  int saved;
+  if (!buf || size == 0) return;
+  rem = sa_reg_lookup((void *)buf);
+  if (rem >= 0 && size <= (uint64_t)rem) return;
+  if (rem < 0 && !sa_derived_find((void *)buf) &&
+      !sa_cx_guard_wild(buf))
+    return;
+  saved = *__errno_location();
+  tmp = getcwd(NULL, 0);
+  *__errno_location() = saved;
+  if (!tmp) return;
+  len = strlen(tmp);
+  free(tmp);
+  if (size <= (uint64_t)len) return;
+  if (rem < 0)
+    sa_cx_guard_loud("getcwd expects a pointer or null");
+  if ((uint64_t)len + 1 > (uint64_t)rem)
+    sa_cx_guard_loud("getcwd: length past buffer bound");
+#else
+  (void)buf; (void)size;
+#endif
+}|} ;
+       {|
+static SA_UNUSED SA_CX_NOINLINE char *sa_cx_guard_realpath(
+    const void *path, void *resolved) {
+  int64_t rem;
+  char *tmp;
+  size_t len;
+#if !defined(_WIN32)
+  int saved;
+#endif
+  if (!path || !resolved)
+    return realpath((const char *)path, (char *)resolved);
+  rem = sa_reg_lookup(resolved);
+  if (rem < 0)
+    return realpath((const char *)path, (char *)resolved);
+#if !defined(_WIN32)
+  saved = *__errno_location();
+#endif
+  tmp = realpath((const char *)path, NULL);
+  if (tmp) {
+    len = strlen(tmp);
+    free(tmp);
+#if !defined(_WIN32)
+    *__errno_location() = saved;
+#endif
+    /* glibc writes nothing and fails ENAMETOOLONG
+       when the canonical path reaches PATH_MAX with
+       a non-null buffer (measured), so that shape
+       passes through for its errno return. */
+    if (len < 4096 && (uint64_t)len + 1 > (uint64_t)rem)
+      sa_cx_guard_loud(
+          "realpath: length past buffer bound");
+    return realpath((const char *)path, (char *)resolved);
+  }
+  tmp = (char *)malloc(8192);
+  if (!tmp)
+    sa_cx_guard_loud("realpath: length past buffer bound");
+  tmp[0] = 0;
+  (void)realpath((const char *)path, tmp);
+  len = strlen(tmp);
+  free(tmp);
+#if !defined(_WIN32)
+  *__errno_location() = saved;
+#endif
+  if (len > 0 && (uint64_t)len + 1 > (uint64_t)rem)
+    sa_cx_guard_loud("realpath: length past buffer bound");
+  return realpath((const char *)path, (char *)resolved);
+}|} ;
+       {|
+static SA_UNUSED SA_CX_NOINLINE char *sa_cx_guard_fgets(void *buf, int n,
+                                         void *stream) {
+  int64_t rem;
+  char *acc;
+  size_t len = 0, cap = 64;
+  int c;
+  if (n <= 0) return fgets((char *)buf, n, (FILE *)stream);
+  rem = buf ? sa_reg_lookup(buf) : -1;
+  if (buf && rem >= n)
+    return fgets((char *)buf, n, (FILE *)stream);
+  if (buf && rem < 0 && !sa_derived_find(buf) &&
+      !sa_cx_guard_wild(buf))
+    return fgets((char *)buf, n, (FILE *)stream);
+  if (n == 1) {
+    if (!buf) sa_cx_guard_loud("fgets: null buffer");
+    if (rem == 0)
+      sa_cx_guard_loud("fgets: buffer too small");
+    if (rem < 0)
+      sa_cx_guard_loud(sa_derived_find(buf)
+                           ? "fgets: buffer too small"
+                           : "fgets: expected buffer pointer");
+    ((char *)buf)[0] = 0;
+    return (char *)buf;
+  }
+  acc = (char *)malloc(cap);
+  if (!acc) sa_cx_guard_loud("fgets: buffer too small");
+  while (len < (size_t)n - 1 &&
+         (c = fgetc((FILE *)stream)) != EOF) {
+    if (len + 1 >= cap) {
+      char *grown;
+      cap *= 2;
+      grown = (char *)realloc(acc, cap);
+      if (!grown) {
+        free(acc);
+        sa_cx_guard_loud("fgets: buffer too small");
+      }
+      acc = grown;
+    }
+    acc[len++] = (char)c;
+    if (c == '\n') break;
+  }
+  if (len == 0) {
+    free(acc);
+    return NULL;
+  }
+  if (!buf) {
+    free(acc);
+    sa_cx_guard_loud("fgets: null buffer");
+  }
+  if (rem < 0) {
+    int derived = sa_derived_find(buf);
+    free(acc);
+    sa_cx_guard_loud(derived ? "fgets: buffer too small"
+                             : "fgets: expected buffer pointer");
+  }
+  if ((uint64_t)len + 1 > (uint64_t)rem) {
+    free(acc);
+    sa_cx_guard_loud("fgets: buffer too small");
+  }
+  memcpy(buf, acc, len);
+  ((char *)buf)[len] = 0;
+  free(acc);
+  return (char *)buf;
+}|} ]);
+    ("open_accmode", false,
+     { fam_name = "guard_open_accmode";
+       fam_droppable_names = [ "sa_cx_guard_open_accmode" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_open_accmode", ["SA_UNUSED"; "sa_cx_guard_open_accmode"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* L4 unsupported: stdio mode letters, socket
+   domain/type, lseek SEEK_DATA/SEEK_HOLE.  Predicates
+   and validation order mirror lib/interp.ml
+   file_mode / socket / lseek arms; shapes the
+   interpreter answers with an errno return pass
+   through to libc untouched. */
+/* Residual20 errno E3 (muse 82519, design E3):
+   open access mode 3 aligns to the interpreter
+   safe-side shape -1/EINVAL instead of the kernel
+   trap fd (reads/writes EBADF, CREAT side effects).
+   Conditional-call shape: the call site wraps the
+   libc call in a ternary on this predicate, so no
+   file is created/truncated.  Null path still
+   loud-rejects first (guard statement order). */
+static SA_UNUSED int sa_cx_guard_open_accmode(int flags) {
+  if ((flags & 3) != 3) return 0;
+#if !defined(_WIN32)
+  {
+    extern int *__errno_location(void);
+    *__errno_location() = 22 /* EINVAL */;
+  }
+#endif
+  return 1;
+}|} ]);
+    ("null_string", false,
+     { fam_name = "guard_null_string";
+       fam_droppable_names = [ "sa_cx_guard_null_string" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_null_string", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_null_string"; "sa_cx_guard_wild"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_null_string(const char *name,
+                                              const void *p) {
+  if (!p || sa_cx_guard_wild(p)) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: null string", name);
+    sa_cx_guard_loud(msg);
+  }
+}|} ]);
+    ("mode", false,
+     { fam_name = "guard_mode";
+       fam_droppable_names = [ "sa_cx_guard_mode" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_mode", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_mode"; "sa_cx_guard_null_string"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_mode(const char *name,
+                                       const void *mode) {
+  const char *m = (const char *)mode;
+  size_t i;
+  sa_cx_guard_null_string(name, mode);
+  if (!m[0]) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: empty mode", name);
+    sa_cx_guard_loud(msg);
+  }
+  if (m[0] != 'r' && m[0] != 'w' && m[0] != 'a')
+    goto unsupported;
+  for (i = 1; m[i]; i++)
+    if (m[i] != '+' && m[i] != 'b' && m[i] != 'e' &&
+        m[i] != 'x')
+      goto unsupported;
+  return;
+unsupported: {
+    char msg[192];
+    /* OCaml %S quoting, common shapes */
+    char q[96];
+    size_t o = 0;
+    q[o++] = '"';
+    for (i = 0; m[i] && o + 6 < sizeof q; i++) {
+      unsigned char c = (unsigned char)m[i];
+      if (c == '"' || c == '\\') {
+        q[o++] = '\\';
+        q[o++] = (char)c;
+      } else if (c >= 32 && c < 127) {
+        q[o++] = (char)c;
+      } else {
+        o += (size_t)snprintf(q + o, sizeof q - o,
+                              "\\%03u", c);
+      }
+    }
+    q[o++] = '"';
+    q[o] = 0;
+    snprintf(msg, sizeof msg, "%s: unsupported mode %s",
+             name, q);
+    sa_cx_guard_loud(msg);
+  }
+}|} ]);
+    ("socket", false,
+     { fam_name = "guard_socket";
+       fam_droppable_names = [ "sa_cx_guard_socket" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_socket", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_socket"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_socket(int domain, int typ) {
+  int base = typ & 0xf;
+  char msg[96];
+  if ((typ & ~(0xf | 524288 | 2048)) != 0 || base > 10)
+    return;
+  if (domain <= 0 || domain >= 46) return;
+  if (domain != 1 && domain != 2 && domain != 10) {
+    snprintf(msg, sizeof msg,
+             "socket: unsupported domain %d", domain);
+    sa_cx_guard_loud(msg);
+  }
+  if (base == 10)
+    sa_cx_guard_loud("socket: unsupported type SOCK_PACKET");
+}|} ]);
+    ("lseek", false,
+     { fam_name = "guard_lseek";
+       fam_droppable_names = [ "sa_cx_guard_lseek" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_lseek", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_lseek"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_lseek(int fd, int whence) {
+#if !defined(_WIN32)
+  char st[144];
+  unsigned mode;
+  int fl;
+  extern int fstat(int, struct stat *);
+  if (whence != 3 && whence != 4) return;
+  if (fstat(fd, (struct stat *)st) != 0) return;
+  fl = fcntl(fd, 3 /* F_GETFL */);
+  if (fl >= 0 && (fl & 2097152 /* O_PATH */)) return;
+  mode = *(unsigned *)(st + 24) & 0170000u;
+  if (mode == 0010000u || mode == 0140000u ||
+      mode == 0040000u)
+    return;
+  sa_cx_guard_loud(
+      "lseek: SEEK_DATA/SEEK_HOLE unsupported");
+#else
+  (void)fd;
+  (void)whence;
+#endif
+}|} ]);
+    ("execvpe", false,
+     { fam_name = "guard_execvpe";
+       fam_droppable_names = [ "sa_cx_guard_execvpe" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_execvpe", ["SA_UNUSED"; "sa_cx_guard_execvpe"; "sa_cx_guard_loud"; "sa_cx_guard_null_string"; "sa_cx_guard_wild"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* L1 null path/string: sa_cx_guard_null_string above
+   is the shared predicate (null or forged-small).
+   execvpe also walks argv/envp: a null array reads
+   empty (glibc shape, interpreter-identical), a wild
+   array or element is loud.  truncate only judges
+   the path at non-negative length. */
+static SA_UNUSED void sa_cx_guard_execvpe(const void *file,
+                                          const void *argv,
+                                          const void *envp) {
+  const void *arrs[2];
+  const char *what[2];
+  int k;
+  sa_cx_guard_null_string("execvpe", file);
+  arrs[0] = argv;
+  arrs[1] = envp;
+  what[0] = "argv";
+  what[1] = "envp";
+  for (k = 0; k < 2; k++) {
+    char *const *a = (char *const *)arrs[k];
+    long i;
+    if (!a) continue;
+    if (sa_cx_guard_wild(a)) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "execvpe: %s not a pointer",
+               what[k]);
+      sa_cx_guard_loud(msg);
+    }
+    for (i = 0; i < 65536; i++) {
+      if (!a[i]) break;
+      sa_cx_guard_null_string("execvpe", a[i]);
+    }
+    if (i >= 65536) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "execvpe: %s too long",
+               what[k]);
+      sa_cx_guard_loud(msg);
+    }
+  }
+}|} ]);
+    ("truncate", false,
+     { fam_name = "guard_truncate";
+       fam_droppable_names = [ "sa_cx_guard_truncate" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_truncate", ["SA_UNUSED"; "sa_cx_guard_null_string"; "sa_cx_guard_truncate"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_truncate(const void *path,
+                                           int64_t length) {
+  if (length >= 0) sa_cx_guard_null_string("truncate", path);
+}|} ]);
+    ("bad_ptr", false,
+     { fam_name = "guard_bad_ptr";
+       fam_droppable_names = [ "sa_cx_guard_bad_ptr" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_bad_ptr", ["SA_UNUSED"; "sa_cx_guard_bad_ptr"; "sa_cx_guard_loud"; "sa_cx_guard_wild"; "sa_derived_find"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* L6 bad/null pointer arguments.  Each predicate
+   mirrors the interpreter arm's decode order and
+   message; errno-return shapes (null buffer to the
+   kernel, invalid fd judged first, ...) pass through. */
+static SA_UNUSED void sa_cx_guard_bad_ptr(const char *msg,
+                                          const void *p,
+                                          int allow_null) {
+  if (!p) {
+    if (!allow_null) sa_cx_guard_loud(msg);
+    return;
+  }
+  if (sa_cx_guard_wild(p) || sa_derived_find((void *)p))
+    sa_cx_guard_loud(msg);
+}|} ]);
+    ("accept", false,
+     { fam_name = "guard_accept";
+       fam_droppable_names = [ "sa_cx_guard_accept" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_accept", ["SA_UNUSED"; "sa_cx_guard_accept"; "sa_cx_guard_bad_ptr"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_accept(const void *addr,
+                                         const void *addrlen) {
+  if (!addr) return;
+  sa_cx_guard_bad_ptr("accept: bad sockaddr pointer", addr, 0);
+  if (addrlen)
+    sa_cx_guard_bad_ptr("accept: bad addrlen pointer",
+                        addrlen, 0);
+}|} ]);
+    ("clock", false,
+     { fam_name = "guard_clock";
+       fam_droppable_names = [ "sa_cx_guard_clock" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_clock", ["SA_UNUSED"; "sa_cx_guard_bad_ptr"; "sa_cx_guard_clock"; "sa_cx_guard_loud"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_clock(int id, const void *ts) {
+  int valid = (id >= 0 && id <= 7) || id == 11 ||
+              id == -2 || id == -3 || id == -4;
+  if (!valid) return;
+  if (!ts)
+    sa_cx_guard_loud(
+        "clock_gettime: null timespec pointer");
+  sa_cx_guard_bad_ptr("clock_gettime: bad timespec pointer",
+                      ts, 0);
+}|} ]);
+    ("fcntl", false,
+     { fam_name = "guard_fcntl";
+       fam_droppable_names = [ "sa_cx_guard_fcntl" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_fcntl", ["SA_UNUSED"; "sa_cx_guard_bad_ptr"; "sa_cx_guard_fcntl"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_fcntl(int cmd,
+                                        const void *arg) {
+  int image = cmd == 5 || cmd == 6 || cmd == 7 ||
+              cmd == 36 || cmd == 37 || cmd == 38 ||
+              cmd == 15 || cmd == 16 ||
+              (cmd >= 1035 && cmd <= 1038);
+  if (!image || !arg) return;
+  sa_cx_guard_bad_ptr("fcntl: expected argument pointer",
+                      arg, 0);
+}|} ]);
+    ("ioctl", false,
+     { fam_name = "guard_ioctl";
+       fam_droppable_names = [ "sa_cx_guard_ioctl" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_ioctl", ["SA_UNUSED"; "sa_cx_guard_bad_ptr"; "sa_cx_guard_ioctl"; "sa_cx_guard_loud"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_ioctl(int64_t request,
+                                        const void *arg) {
+  int32_t r = (int32_t)request;
+  int image = r == 21531 || r == 21537 || r == 21521 ||
+              r == 21519 || r == 21520 || r == 21586 ||
+              r == 35077 || r == 21522 || r == 21523 ||
+              r == 21524 || r == 21505 || r == 21506 ||
+              r == 21507 || r == 21508;
+  if (image) {
+    if (arg)
+      sa_cx_guard_bad_ptr("ioctl: expected argument pointer",
+                          arg, 0);
+    return;
+  }
+  if (arg && (sa_reg_lookup((void *)arg) >= 0 ||
+              sa_derived_find((void *)arg)))
+    sa_cx_guard_loud(
+        "ioctl: unknown request with pointer argument");
+}|} ]);
+    ("line_slots", false,
+     { fam_name = "guard_line_slots";
+       fam_droppable_names = [ "sa_cx_guard_line_slots" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_line_slots", ["SA_UNUSED"; "sa_cx_guard_line_slots"; "sa_cx_guard_loud"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_line_slots(const char *name,
+                                             const void *lp,
+                                             const void *np) {
+  const void *slots[2];
+  int k;
+  slots[0] = lp;
+  slots[1] = np;
+  for (k = 0; k < 2; k++) {
+    char msg[96];
+    int64_t rem;
+    if (!slots[k]) {
+      snprintf(msg, sizeof msg, "%s: null buffer", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(slots[k]) ||
+        sa_derived_find((void *)slots[k])) {
+      snprintf(msg, sizeof msg,
+               "%s: expected buffer pointer", name);
+      sa_cx_guard_loud(msg);
+    }
+    rem = sa_reg_lookup((void *)slots[k]);
+    if (rem >= 0 && rem < 8) {
+      snprintf(msg, sizeof msg, "%s: buffer too small",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+  }
+}|} ]);
+    ("stat_buf", false,
+     { fam_name = "guard_stat_buf";
+       fam_droppable_names = [ "sa_cx_guard_stat_buf" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_stat_buf", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_stat_buf"; "sa_cx_guard_wild"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_stat_buf(const char *name,
+                                           const void *path,
+                                           const void *buf,
+                                           int is_lstat) {
+  /* wild buffer is loud only after a successful stat;
+     a null buffer keeps the kernel EFAULT return */
+  if (!buf || !sa_cx_guard_wild(buf)) return;
+#if !defined(_WIN32)
+  {
+    extern int access(const char *, int);
+    extern long readlink(const char *, char *,
+                         unsigned long);
+    extern int *__errno_location(void);
+    int saved = *__errno_location();
+    char tmp[2];
+    int ok = access((const char *)path, 0) == 0 ||
+             (is_lstat &&
+              readlink((const char *)path, tmp, 1) >= 0);
+    *__errno_location() = saved;
+    if (!ok) return;
+  }
+#endif
+  {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: bad pointer argument",
+             name);
+    sa_cx_guard_loud(msg);
+  }
+}|} ]);
+    ("poll", false,
+     { fam_name = "guard_poll";
+       fam_droppable_names = [ "sa_cx_guard_poll" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_poll", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_poll"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_poll(const void *fds,
+                                       int64_t nfds) {
+  int64_t rem;
+  if (nfds == 0) return;
+  if (!fds || sa_cx_guard_wild(fds) ||
+      sa_derived_find((void *)fds))
+    sa_cx_guard_loud("poll: bad fds pointer");
+  rem = sa_reg_lookup((void *)fds);
+  if (rem >= 0 && (nfds < 0 || nfds > rem / 8))
+    sa_cx_guard_loud("poll: fds buffer too small for nfds");
+}|} ]);
+    ("select", false,
+     { fam_name = "guard_select";
+       fam_droppable_names = [ "sa_cx_guard_select" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_select", ["SA_UNUSED"; "sa_cx_guard_bad_ptr"; "sa_cx_guard_select"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_select(const void *r,
+                                         const void *w,
+                                         const void *x,
+                                         const void *tv) {
+  if (r)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", r, 0);
+  if (w)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", w, 0);
+  if (x)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", x, 0);
+  if (tv)
+    sa_cx_guard_bad_ptr("select: bad timeval pointer", tv, 0);
+}|} ]);
+    ("streams_state", false,
+     { fam_name = "guard_streams_state";
+       fam_droppable_names = [ "sa_cx_guard_streams"; "sa_cx_guard_streams_n"; "sa_cx_guard_streams_cap";
+         "sa_cx_guard_closed"; "sa_cx_guard_closed_n"; "sa_cx_guard_closed_cap" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_streams", ["SA_UNUSED"; "sa_cx_guard_streams"]);
+           ("sa_cx_guard_streams_n", ["SA_UNUSED"; "sa_cx_guard_streams_n"]);
+           ("sa_cx_guard_streams_cap", ["SA_UNUSED"; "sa_cx_guard_streams_cap"]);
+           ("sa_cx_guard_closed", ["SA_UNUSED"; "sa_cx_guard_closed"]);
+           ("sa_cx_guard_closed_n", ["SA_UNUSED"; "sa_cx_guard_closed_n"]);
+           ("sa_cx_guard_closed_cap", ["SA_UNUSED"; "sa_cx_guard_closed_cap"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* L2 bad stream: live FILE* registry with closed
+   tombstones.  fopen/fdopen/freopen/tmpfile results
+   register, fclose and failed freopen tombstone
+   (the interpreter stream stays closed on freopen
+   failure; glibc keeps the allocation, so the
+   tombstone is what makes later use loud instead of
+   a use-after-close).  A never-seen large pointer is
+   a foreign stream (stdin/stdout/stderr, a runtime
+   FILE*) and passes; null/wild/tombstoned is loud.
+   Address reuse clears the tombstone on register. */
+static void **sa_cx_guard_streams SA_UNUSED;|} ;
+       {|
+static uint64_t sa_cx_guard_streams_n SA_UNUSED;|} ;
+       {|
+static uint64_t sa_cx_guard_streams_cap SA_UNUSED;|} ;
+       {|
+static void **sa_cx_guard_closed SA_UNUSED;|} ;
+       {|
+static uint64_t sa_cx_guard_closed_n SA_UNUSED;|} ;
+       {|
+static uint64_t sa_cx_guard_closed_cap SA_UNUSED;|} ]);
+    ("set_has", false,
+     { fam_name = "guard_set_has";
+       fam_droppable_names = [ "sa_cx_guard_set_has" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_set_has", ["SA_UNUSED"; "sa_cx_guard_set_has"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED int sa_cx_guard_set_has(void **tab,
+                                         uint64_t n,
+                                         const void *p) {
+  uint64_t i;
+  for (i = 0; i < n; i++)
+    if (tab[i] == p) return 1;
+  return 0;
+}|} ]);
+    ("set_add", false,
+     { fam_name = "guard_set_add";
+       fam_droppable_names = [ "sa_cx_guard_set_add" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_set_add", ["SA_UNUSED"; "sa_cx_guard_set_add"; "sa_cx_guard_set_has"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_set_add(void ***tab,
+                                          uint64_t *n,
+                                          uint64_t *cap,
+                                          const void *p) {
+  if (sa_cx_guard_set_has(*tab, *n, p)) return;
+  if (*n == *cap) {
+    uint64_t ncap = *cap ? *cap * 2 : 16;
+    void **nt = (void **)realloc(*tab,
+                                 (size_t)ncap * sizeof *nt);
+    if (!nt) return;
+    *tab = nt;
+    *cap = ncap;
+  }
+  (*tab)[*n] = (void *)p;
+  __atomic_store_n(n, *n + 1, __ATOMIC_RELEASE);
+}|} ]);
+    ("set_del", false,
+     { fam_name = "guard_set_del";
+       fam_droppable_names = [ "sa_cx_guard_set_del" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_set_del", ["SA_UNUSED"; "sa_cx_guard_set_del"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_set_del(void **tab,
+                                          uint64_t *n,
+                                          const void *p) {
+  uint64_t i;
+  for (i = 0; i < *n; i++)
+    if (tab[i] == p) {
+      tab[i] = tab[*n - 1];
+      __atomic_store_n(n, *n - 1, __ATOMIC_RELEASE);
+      return;
+    }
+}|} ]);
+    ("stream", false,
+     { fam_name = "guard_stream";
+       fam_droppable_names = [ "sa_cx_guard_stream" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_stream", ["SA_INLINE"; "SA_UNUSED"; "sa_cx_glock"; "sa_cx_guard_closed"; "sa_cx_guard_closed_n"; "sa_cx_guard_loud"; "sa_cx_guard_set_has"; "sa_cx_guard_stream"; "sa_cx_guard_wild"; "sa_cx_gunlock"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED SA_INLINE void sa_cx_guard_stream(
+    const char *name, const void *p) {
+  int bad;
+  /* residual22 fast path: no closed-stream tombstone
+     exists (acquire load pairs with the release store in
+     set_add/set_del), so a non-null non-wild stream
+     cannot be tombstoned; skip the global lock.  A
+     concurrent fclose of this same stream racing the
+     call is already libc use-after-close UB; a fclose
+     of another stream cannot make this one bad. */
+  if (p && !sa_cx_guard_wild(p) &&
+      __atomic_load_n(&sa_cx_guard_closed_n,
+                      __ATOMIC_ACQUIRE) == 0)
+    return;
+  sa_cx_glock();
+  bad = !p || sa_cx_guard_wild(p) ||
+        sa_cx_guard_set_has(sa_cx_guard_closed,
+                            sa_cx_guard_closed_n, p);
+  sa_cx_gunlock();
+  if (bad) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: bad stream", name);
+    sa_cx_guard_loud(msg);
+  }
+}|} ]);
+    ("stream_open", false,
+     { fam_name = "guard_stream_open";
+       fam_droppable_names = [ "sa_cx_guard_stream_open" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_stream_open", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_guard_closed"; "sa_cx_guard_closed_n"; "sa_cx_guard_set_add"; "sa_cx_guard_set_del"; "sa_cx_guard_stream_open"; "sa_cx_guard_streams"; "sa_cx_guard_streams_cap"; "sa_cx_guard_streams_n"; "sa_cx_gunlock"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_stream_open(const void *p) {
+  if (!p) return;
+  sa_cx_glock();
+  sa_cx_guard_set_del(sa_cx_guard_closed,
+                      &sa_cx_guard_closed_n, p);
+  sa_cx_guard_set_add(&sa_cx_guard_streams,
+                      &sa_cx_guard_streams_n,
+                      &sa_cx_guard_streams_cap, p);
+  sa_cx_gunlock();
+}|} ]);
+    ("stream_close", false,
+     { fam_name = "guard_stream_close";
+       fam_droppable_names = [ "sa_cx_guard_stream_close" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_stream_close", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_guard_closed"; "sa_cx_guard_closed_cap"; "sa_cx_guard_closed_n"; "sa_cx_guard_set_add"; "sa_cx_guard_set_del"; "sa_cx_guard_stream_close"; "sa_cx_guard_streams"; "sa_cx_guard_streams_n"; "sa_cx_gunlock"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_stream_close(const void *p) {
+  if (!p) return;
+  sa_cx_glock();
+  sa_cx_guard_set_del(sa_cx_guard_streams,
+                      &sa_cx_guard_streams_n, p);
+  sa_cx_guard_set_add(&sa_cx_guard_closed,
+                      &sa_cx_guard_closed_n,
+                      &sa_cx_guard_closed_cap, p);
+  sa_cx_gunlock();
+}|} ]);
+    ("freopen_post", false,
+     { fam_name = "guard_freopen_post";
+       fam_droppable_names = [ "sa_cx_guard_freopen_post" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_freopen_post", ["SA_UNUSED"; "sa_cx_guard_freopen_post"; "sa_cx_guard_stream_close"; "sa_cx_guard_stream_open"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_freopen_post(
+    const void *old_stream, const void *result) {
+  if (result) {
+    sa_cx_guard_stream_open(result);
+    if (result != old_stream)
+      sa_cx_guard_stream_close(old_stream);
+  } else {
+    sa_cx_guard_stream_close(old_stream);
+  }
+}|} ]);
+    ("fmt_loud", false,
+     { fam_name = "guard_fmt_loud";
+       fam_droppable_names = [ "sa_cx_guard_fmt_loud" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_fmt_loud", ["SA_UNUSED"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_loud"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* L3 format conversions.  Printf-family validation
+   mirrors interp_format's parse (flags, width,
+   precision, length, conversion set, %n, positional,
+   trailing %, missing argument); snprintf/sprintf
+   also measure the formatted length with vsnprintf
+   and check the destination bound.  sscanf simulates
+   the scan over the known input so unreachable
+   conversions and destination sizes match
+   interp_scan; stream scanf validates the format and
+   destination shapes without input reachability
+   (registered divergence).  Star width/precision
+   values are counted, not cap-checked (hole). */
+#include <stdarg.h>
+|} ;
+       {|static SA_UNUSED void sa_cx_guard_fmt_loud(const char *name,
+                                           const char *what) {
+  char msg[160];
+  snprintf(msg, sizeof msg, "%s: %s", name, what);
+  sa_cx_guard_loud(msg);
+}|} ]);
+    ("fmt", false,
+     { fam_name = "guard_fmt";
+       fam_droppable_names = [ "sa_cx_guard_fmt" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_fmt", ["SA_UNUSED"; "sa_cx_guard_fmt"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_wild"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED const char *sa_cx_guard_fmt(const char *name,
+                                             const void *fmt) {
+  if (!fmt || sa_cx_guard_wild(fmt))
+    sa_cx_guard_fmt_loud(name, "null format");
+  return (const char *)fmt;
+}|} ]);
+    ("printf_fmt", false,
+     { fam_name = "guard_printf_fmt";
+       fam_droppable_names = [ "sa_cx_guard_printf_fmt" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_printf_fmt", ["SA_UNUSED"; "sa_cx_guard_fmt"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_printf_fmt"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_printf_fmt(const char *name,
+                                             const void *fmtv,
+                                             int nargs) {
+  const char *fmt = sa_cx_guard_fmt(name, fmtv);
+  size_t i = 0, n = strlen(fmt);
+  int need = 0;
+  while (i < n) {
+    int length = 0; /* 0 int 1 char 2 short 3 long 4 llong */
+    char conv;
+    if (fmt[i] != '%') {
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    while (i < n && (fmt[i] == '-' || fmt[i] == '+' ||
+                     fmt[i] == ' ' || fmt[i] == '#' ||
+                     fmt[i] == '0' || fmt[i] == '\''))
+      i++;
+    if (i < n && fmt[i] == 'I')
+      sa_cx_guard_fmt_loud(name, "unsupported flag 'I'");
+    if (i < n && fmt[i] == '*') {
+      i++;
+      need++;
+    } else {
+      long w = 0;
+      while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+        w = w * 10 + (fmt[i] - '0');
+        if (w > 1000000)
+          sa_cx_guard_fmt_loud(name, "width too large");
+        i++;
+      }
+    }
+    if (i < n && fmt[i] == '$')
+      sa_cx_guard_fmt_loud(
+          name, "positional parameters unsupported");
+    if (i < n && fmt[i] == '.') {
+      i++;
+      if (i < n && fmt[i] == '*') {
+        i++;
+        need++;
+      } else {
+        long p = 0;
+        while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+          p = p * 10 + (fmt[i] - '0');
+          if (p > 1000000)
+            sa_cx_guard_fmt_loud(name, "precision too large");
+          i++;
+        }
+      }
+    }
+    if (i < n) {
+      if (fmt[i] == 'h') {
+        i++;
+        if (i < n && fmt[i] == 'h') {
+          i++;
+          length = 1;
+        } else
+          length = 2;
+      } else if (fmt[i] == 'l') {
+        i++;
+        if (i < n && fmt[i] == 'l') {
+          i++;
+          length = 4;
+        } else
+          length = 3;
+      } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
+                 fmt[i] == 't' || fmt[i] == 'q') {
+        i++;
+        length = 4;
+      } else if (fmt[i] == 'L') {
+        sa_cx_guard_fmt_loud(name, "long double unsupported");
+      }
+    }
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    conv = fmt[i++];
+    if (conv == '%') continue;
+    need++;
+    if (conv == 'n')
+      sa_cx_guard_fmt_loud(name, "%n unsupported");
+    if (conv == 'd' || conv == 'i' || conv == 'u' ||
+        conv == 'x' || conv == 'X' || conv == 'o')
+      continue;
+    if (conv == 'c') {
+      if (length != 0)
+        sa_cx_guard_fmt_loud(name, "wide %lc unsupported");
+      continue;
+    }
+    if (conv == 's') {
+      if (length != 0)
+        sa_cx_guard_fmt_loud(name, "wide %ls unsupported");
+      continue;
+    }
+    if (conv == 'p') continue;
+    if (conv == 'f' || conv == 'F' || conv == 'e' ||
+        conv == 'E' || conv == 'g' || conv == 'G' ||
+        conv == 'a' || conv == 'A') {
+      if (length != 0 && length != 3)
+        sa_cx_guard_fmt_loud(name, "bad length for float");
+      continue;
+    }
+    {
+      char what[64];
+      snprintf(what, sizeof what,
+               "unsupported conversion '%%%c'", conv);
+      sa_cx_guard_fmt_loud(name, what);
+    }
+  }
+  if (need > nargs)
+    sa_cx_guard_fmt_loud(name, "missing argument");
+}|} ]);
+    ("dest", false,
+     { fam_name = "guard_dest";
+       fam_droppable_names = [ "sa_cx_guard_dest" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_dest", ["SA_UNUSED"; "sa_cx_guard_dest"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_dest(const char *name,
+                                       const void *dest,
+                                       int64_t write_len) {
+  int64_t rem;
+  if (!dest)
+    sa_cx_guard_fmt_loud(name, "null destination");
+  if (sa_cx_guard_wild(dest) ||
+      sa_derived_find((void *)dest))
+    sa_cx_guard_fmt_loud(name,
+                         "expected destination pointer");
+  rem = sa_reg_lookup((void *)dest);
+  if (rem >= 0 && write_len > rem)
+    sa_cx_guard_fmt_loud(name, "destination too small");
+}|} ]);
+    ("is_ws", false,
+     { fam_name = "guard_is_ws";
+       fam_droppable_names = [ "sa_cx_guard_is_ws" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_is_ws", ["SA_UNUSED"; "sa_cx_guard_is_ws"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED int sa_cx_guard_is_ws(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\v' ||
+         c == '\f' || c == '\r';
+}|} ]);
+    ("scan_spec", false,
+     { fam_name = "guard_scan_spec";
+       fam_droppable_names = [ "sa_cx_guard_scan_spec" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_scan_spec", ["SA_UNUSED"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_scan_spec"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* one scan conversion spec; returns conv or 0 at end.
+   Advances *ip past the spec (scanset body included,
+   set filled when non-null). */
+static SA_UNUSED char sa_cx_guard_scan_spec(
+    const char *name, const char *fmt, size_t *ip,
+    int *suppress, long *width, int *length, int *nbytes,
+    unsigned char *set, int *negate) {
+  size_t i = *ip, n = strlen(fmt);
+  char conv;
+  *suppress = 0;
+  *width = -1;
+  *length = 0;
+  *nbytes = 4;
+  if (fmt[i] == '*') {
+    *suppress = 1;
+    i++;
+  }
+  {
+    long w = 0;
+    int saw = 0;
+    while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+      saw = 1;
+      w = w * 10 + (fmt[i] - '0');
+      if (w > 1000000)
+        sa_cx_guard_fmt_loud(name, "width too large");
+      i++;
+    }
+    if (saw && w > 0) *width = w;
+  }
+  if (i < n && fmt[i] == '$')
+    sa_cx_guard_fmt_loud(
+        name, "positional parameters unsupported");
+  if (i < n) {
+    if (fmt[i] == 'h') {
+      i++;
+      if (i < n && fmt[i] == 'h') {
+        i++;
+        *length = 1;
+        *nbytes = 1;
+      } else {
+        *length = 2;
+        *nbytes = 2;
+      }
+    } else if (fmt[i] == 'l') {
+      i++;
+      if (i < n && fmt[i] == 'l') {
+        i++;
+        *length = 4;
+      } else
+        *length = 3;
+      *nbytes = 8;
+    } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
+               fmt[i] == 't' || fmt[i] == 'q') {
+      i++;
+      *length = 4;
+      *nbytes = 8;
+    } else if (fmt[i] == 'L') {
+      sa_cx_guard_fmt_loud(name, "long double unsupported");
+    }
+  }
+  if (i >= n)
+    sa_cx_guard_fmt_loud(name, "trailing % in format");
+  conv = fmt[i++];
+  if (conv == '[') {
+    int first = 1, closed = 0;
+    *negate = 0;
+    if (set) memset(set, 0, 256);
+    if (i < n && fmt[i] == '^') {
+      *negate = 1;
+      i++;
+    }
+    while (i < n && !closed) {
+      char ch = fmt[i];
+      if (ch == ']' && !first) {
+        closed = 1;
+        i++;
+      } else {
+        first = 0;
+        if (i + 2 < n && fmt[i + 1] == '-' &&
+            fmt[i + 2] != ']') {
+          if (set) {
+            int k;
+            for (k = (unsigned char)ch;
+                 k <= (unsigned char)fmt[i + 2]; k++)
+              set[k] = 1;
+          }
+          i += 3;
+        } else {
+          if (set) set[(unsigned char)ch] = 1;
+          i++;
+        }
+      }
+    }
+    if (!closed)
+      sa_cx_guard_fmt_loud(name, "unterminated scanset");
+  }
+  *ip = i;
+  return conv;
+}|} ]);
+    ("scan_conv_check", false,
+     { fam_name = "guard_scan_conv_check";
+       fam_droppable_names = [ "sa_cx_guard_scan_conv_check" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_scan_conv_check", ["SA_UNUSED"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_scan_conv_check"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_scan_conv_check(
+    const char *name, char conv, int length) {
+  if (strchr("diuxXo", conv)) return;
+  if (strchr("fFeEgGaA", conv)) {
+    if (length == 1 || length == 2)
+      sa_cx_guard_fmt_loud(name, "unsupported float length");
+    return;
+  }
+  if (conv == 's' || conv == '[') {
+    if (length == 3 || length == 4)
+      sa_cx_guard_fmt_loud(name, "wide string unsupported");
+    return;
+  }
+  if (conv == 'c') {
+    if (length == 3 || length == 4)
+      sa_cx_guard_fmt_loud(name, "wide char unsupported");
+    return;
+  }
+  if (conv == 'n') return;
+  {
+    char what[64];
+    snprintf(what, sizeof what,
+             "unsupported conversion '%%%c'", conv);
+    sa_cx_guard_fmt_loud(name, what);
+  }
+}|} ]);
+    ("scan_stream", false,
+     { fam_name = "guard_scan_stream";
+       fam_droppable_names = [ "sa_cx_guard_scan_stream" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_scan_stream", ["SA_UNUSED"; "sa_cx_guard_dest"; "sa_cx_guard_fmt"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_scan_conv_check"; "sa_cx_guard_scan_spec"; "sa_cx_guard_scan_stream"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_scan_stream(
+    const char *name, const void *fmtv, int nargs,
+    const uint64_t *dests) {
+  const char *fmt = sa_cx_guard_fmt(name, fmtv);
+  size_t i = 0, n = strlen(fmt);
+  int di = 0;
+  while (i < n) {
+    int suppress, length, nbytes, negate;
+    long width;
+    char conv;
+    if (fmt[i] != '%') {
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    if (fmt[i] == '%') {
+      i++;
+      continue;
+    }
+    conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
+                                 &width, &length, &nbytes,
+                                 (unsigned char *)0,
+                                 &negate);
+    sa_cx_guard_scan_conv_check(name, conv, length);
+    if (!suppress) {
+      int64_t wl;
+      if (di >= nargs)
+        sa_cx_guard_fmt_loud(name, "missing argument");
+      if (conv == 's' || conv == '[')
+        wl = width >= 0 ? width + 1 : 0;
+      else if (conv == 'c')
+        wl = width >= 0 ? width : 1;
+      else if (strchr("fFeEgGaA", conv))
+        wl = (length == 3 || length == 4) ? 8 : 4;
+      else
+        wl = nbytes;
+      sa_cx_guard_dest(name,
+                       (const void *)(uintptr_t)dests[di],
+                       wl);
+      di++;
+    }
+  }
+}|} ]);
+    ("sscanf", false,
+     { fam_name = "guard_sscanf";
+       fam_droppable_names = [ "sa_cx_guard_sscanf" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_sscanf", ["SA_UNUSED"; "sa_cx_guard_dest"; "sa_cx_guard_fmt"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_is_ws"; "sa_cx_guard_scan_conv_check"; "sa_cx_guard_scan_spec"; "sa_cx_guard_sscanf"; "sa_cx_guard_wild"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_sscanf(const void *inputv,
+                                         const void *fmtv,
+                                         int nargs, ...) {
+  const char *name = "sscanf";
+  const char *input;
+  const char *fmt;
+  uint64_t dests[64];
+  va_list ap;
+  int k;
+  size_t i = 0, n, pos = 0, ilen;
+  int di = 0;
+  if (!inputv || sa_cx_guard_wild(inputv))
+    sa_cx_guard_fmt_loud(name, "null input");
+  input = (const char *)inputv;
+  fmt = sa_cx_guard_fmt(name, fmtv);
+  if (nargs > 64) nargs = 64;
+  va_start(ap, nargs);
+  for (k = 0; k < nargs; k++) dests[k] = va_arg(ap, uint64_t);
+  va_end(ap);
+  n = strlen(fmt);
+  ilen = strlen(input);
+  while (i < n) {
+    int suppress, length, nbytes, negate;
+    long width;
+    char conv;
+    if (sa_cx_guard_is_ws(fmt[i])) {
+      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+        pos++;
+      i++;
+      continue;
+    }
+    if (fmt[i] != '%') {
+      if (pos >= ilen || input[pos] != fmt[i]) return;
+      pos++;
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    if (fmt[i] == '%') {
+      i++;
+      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+        pos++;
+      if (pos >= ilen || input[pos] != '%') return;
+      pos++;
+      continue;
+    }
+    {
+      unsigned char set[256];
+      size_t start;
+      long limit;
+      conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
+                                   &width, &length, &nbytes,
+                                   set, &negate);
+      sa_cx_guard_scan_conv_check(name, conv, length);
+      if (conv == 'n') {
+        if (!suppress) {
+          if (di >= nargs)
+            sa_cx_guard_fmt_loud(name, "missing argument");
+          sa_cx_guard_dest(
+              name, (const void *)(uintptr_t)dests[di],
+              nbytes);
+          di++;
+        }
+        continue;
+      }
+      if (conv != 'c' && conv != '[')
+        while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+          pos++;
+      if (pos >= ilen) return;
+      start = pos;
+      limit = width >= 0 ? (long)pos + width : (long)ilen;
+      if (limit > (long)ilen) limit = (long)ilen;
+      if (strchr("diuxXo", conv)) {
+        size_t p = pos;
+        int base = conv == 'o' ? 8
+                   : (conv == 'x' || conv == 'X' ||
+                      conv == 'i')
+                       ? 16
+                       : 10;
+        int digits = 0;
+        if (p < (size_t)limit &&
+            (input[p] == '+' || input[p] == '-'))
+          p++;
+        if (base == 16 && p + 1 < (size_t)limit &&
+            input[p] == '0' &&
+            (input[p + 1] == 'x' || input[p + 1] == 'X'))
+          p += 2;
+        else if (conv == 'i' && p < (size_t)limit &&
+                 input[p] == '0')
+          base = 8;
+        while (p < (size_t)limit) {
+          char c = input[p];
+          int ok = (c >= '0' && c <= '9' &&
+                    c - '0' < base) ||
+                   (base == 16 &&
+                    ((c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F')));
+          if (!ok) break;
+          digits++;
+          p++;
+        }
+        if (!digits) return;
+        pos = p;
+      } else if (strchr("fFeEgGaA", conv)) {
+        size_t p = pos;
+        int digits = 0;
+        if (p < (size_t)limit &&
+            (input[p] == '+' || input[p] == '-'))
+          p++;
+        while (p < (size_t)limit &&
+               ((input[p] >= '0' && input[p] <= '9') ||
+                input[p] == '.')) {
+          if (input[p] != '.') digits++;
+          p++;
+        }
+        if (!digits) {
+          /* inf/nan word shapes */
+          if (p + 2 < (size_t)limit &&
+              (strncmp(input + p, "inf", 3) == 0 ||
+               strncmp(input + p, "INF", 3) == 0 ||
+               strncmp(input + p, "nan", 3) == 0 ||
+               strncmp(input + p, "NAN", 3) == 0))
+            p += 3;
+          else
+            return;
+        }
+        if (p < (size_t)limit &&
+            (input[p] == 'e' || input[p] == 'E' ||
+             input[p] == 'p' || input[p] == 'P')) {
+          p++;
+          if (p < (size_t)limit &&
+              (input[p] == '+' || input[p] == '-'))
+            p++;
+          while (p < (size_t)limit && input[p] >= '0' &&
+                 input[p] <= '9')
+            p++;
+        }
+        pos = p;
+      } else if (conv == 's') {
+        while (pos < (size_t)limit &&
+               !sa_cx_guard_is_ws(input[pos]))
+          pos++;
+        if (pos == start) return;
+      } else if (conv == 'c') {
+        long want = width >= 0 ? width : 1;
+        long avail = (long)ilen - (long)pos;
+        if (want > avail) want = avail;
+        pos += (size_t)want;
+      } else if (conv == '[') {
+        while (pos < (size_t)limit &&
+               (set[(unsigned char)input[pos]] != 0) !=
+                   (negate != 0))
+          pos++;
+        if (pos == start) return;
+      }
+      if (!suppress) {
+        int64_t wl;
+        if (di >= nargs)
+          sa_cx_guard_fmt_loud(name, "missing argument");
+        if (conv == 's' || conv == '[')
+          wl = (int64_t)(pos - start) + 1;
+        else if (conv == 'c')
+          wl = (int64_t)(pos - start);
+        else if (strchr("fFeEgGaA", conv))
+          wl = (length == 3 || length == 4) ? 8 : 4;
+        else
+          wl = nbytes;
+        sa_cx_guard_dest(
+            name, (const void *)(uintptr_t)dests[di], wl);
+        di++;
+      }
+    }
+  }
+}|} ]);
+    ("snprintf_buf", false,
+     { fam_name = "guard_snprintf_buf";
+       fam_droppable_names = [ "sa_cx_guard_snprintf_buf" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_snprintf_buf", ["SA_UNUSED"; "sa_cx_guard_fmt_loud"; "sa_cx_guard_snprintf_buf"; "sa_cx_guard_wild"; "sa_derived_find"; "sa_reg_gen"; "sa_reg_lookup"; "sa_reg_memo_base"; "sa_reg_memo_gen"; "sa_reg_memo_size"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_snprintf_buf(
+    const char *name, const void *buf, int64_t cap,
+    int is_snprintf, const char *fmt, va_list ap) {
+  va_list aq;
+  int len;
+  int64_t write_len;
+  /* residual22 fast path: skip the vsnprintf measure
+     when the bound outcome is already decided.  For
+     snprintf with cap > 0 the write is at most cap
+     bytes including the NUL, so a registered remainder
+     >= cap (or an unknown foreign buffer, remainder
+     < 0) passes for every formatted length, exactly as
+     the measure path below concludes; sprintf likewise
+     passes on an unknown buffer.  Null/wild/derived
+     buffers keep the original measure-first order, so
+     the len < 0 silent return shape is unchanged. */
+  if (buf && !sa_cx_guard_wild(buf) &&
+      !sa_derived_find((void *)buf)) {
+    int64_t rem;
+    /* thread-local memo hit (generation-stamped, the
+       same lock-free predicate the mem fast paths use)
+       proves the remainder without the registry lock */
+    if (sa_reg_memo_base &&
+        sa_reg_memo_gen ==
+            __atomic_load_n(&sa_reg_gen, __ATOMIC_RELAXED) &&
+        (uintptr_t)buf >= (uintptr_t)sa_reg_memo_base &&
+        (uintptr_t)buf - (uintptr_t)sa_reg_memo_base <
+            sa_reg_memo_size) {
+      rem = (int64_t)(sa_reg_memo_size -
+                      ((uintptr_t)buf -
+                       (uintptr_t)sa_reg_memo_base));
+      if (!is_snprintf || (cap > 0 && rem >= cap)) return;
+    }
+    rem = sa_reg_lookup((void *)buf);
+    if (rem < 0 || (is_snprintf && cap > 0 && rem >= cap))
+      return;
+  }
+  va_copy(aq, ap);
+  len = vsnprintf((char *)0, 0, fmt, aq);
+  va_end(aq);
+  if (len < 0) return;
+  if (!is_snprintf)
+    write_len = len;
+  else if (cap == 0)
+    return;
+  else if (cap < 0 || cap > (int64_t)len + 1)
+    write_len = len;
+  else
+    write_len = cap - 1;
+  if (!buf)
+    sa_cx_guard_fmt_loud(name, "null buffer");
+  if (sa_cx_guard_wild(buf) ||
+      sa_derived_find((void *)buf))
+    sa_cx_guard_fmt_loud(name, "expected buffer pointer");
+  {
+    int64_t rem = sa_reg_lookup((void *)buf);
+    if (rem >= 0 && write_len + 1 > rem)
+      sa_cx_guard_fmt_loud(name, "buffer too small");
+  }
+}|} ]);
+    ("snprintf", false,
+     { fam_name = "guard_snprintf";
+       fam_droppable_names = [ "sa_cx_guard_snprintf" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_snprintf", ["SA_UNUSED"; "sa_cx_guard_printf_fmt"; "sa_cx_guard_snprintf"; "sa_cx_guard_snprintf_buf"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_snprintf(const void *buf,
+                                           uint64_t cap,
+                                           const void *fmtv,
+                                           int nargs, ...) {
+  const char *fmt;
+  va_list ap;
+  sa_cx_guard_printf_fmt("snprintf", fmtv, nargs);
+  fmt = (const char *)fmtv;
+  va_start(ap, nargs);
+  sa_cx_guard_snprintf_buf("snprintf", buf, (int64_t)cap, 1,
+                           fmt, ap);
+  va_end(ap);
+}|} ]);
+    ("sprintf", false,
+     { fam_name = "guard_sprintf";
+       fam_droppable_names = [ "sa_cx_guard_sprintf" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_sprintf", ["SA_UNUSED"; "sa_cx_guard_printf_fmt"; "sa_cx_guard_snprintf_buf"; "sa_cx_guard_sprintf"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_sprintf(const void *buf,
+                                          const void *fmtv,
+                                          int nargs, ...) {
+  const char *fmt;
+  va_list ap;
+  sa_cx_guard_printf_fmt("sprintf", fmtv, nargs);
+  fmt = (const char *)fmtv;
+  va_start(ap, nargs);
+  sa_cx_guard_snprintf_buf("sprintf", buf, 0, 0, fmt, ap);
+  va_end(ap);
+}|} ]);
+    ("ifaddrs_state", false,
+     { fam_name = "guard_ifaddrs_state";
+       fam_droppable_names = [ "sa_cx_guard_ifaddrs"; "sa_cx_guard_ifaddrs_n"; "sa_cx_guard_ifaddrs_cap" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_ifaddrs", ["SA_UNUSED"; "sa_cx_guard_ifaddrs"]);
+           ("sa_cx_guard_ifaddrs_n", ["SA_UNUSED"; "sa_cx_guard_ifaddrs_n"]);
+           ("sa_cx_guard_ifaddrs_cap", ["SA_UNUSED"; "sa_cx_guard_ifaddrs_cap"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* L5 registry/store: live getifaddrs list heads.
+   freeifaddrs of anything but a live head (second
+   free, interior node, wild/zeroed buffer) is loud;
+   NULL is a no-op.  readdir/closedir carry the D1
+   narrow guard below (mismatch9); a true DIR
+   registry stays with inventory166. */
+static void **sa_cx_guard_ifaddrs SA_UNUSED;|} ;
+       {|
+static uint64_t sa_cx_guard_ifaddrs_n SA_UNUSED;|} ;
+       {|
+static uint64_t sa_cx_guard_ifaddrs_cap SA_UNUSED;|} ]);
+    ("ifaddrs_open", false,
+     { fam_name = "guard_ifaddrs_open";
+       fam_droppable_names = [ "sa_cx_guard_ifaddrs_open" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_ifaddrs_open", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_guard_ifaddrs"; "sa_cx_guard_ifaddrs_cap"; "sa_cx_guard_ifaddrs_n"; "sa_cx_guard_ifaddrs_open"; "sa_cx_guard_set_add"; "sa_cx_gunlock"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_ifaddrs_open(
+    const void *head) {
+  if (!head) return;
+  sa_cx_glock();
+  sa_cx_guard_set_add(&sa_cx_guard_ifaddrs,
+                      &sa_cx_guard_ifaddrs_n,
+                      &sa_cx_guard_ifaddrs_cap, head);
+  sa_cx_gunlock();
+}|} ]);
+    ("freeifaddrs", false,
+     { fam_name = "guard_freeifaddrs";
+       fam_droppable_names = [ "sa_cx_guard_freeifaddrs" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_freeifaddrs", ["SA_UNUSED"; "sa_cx_glock"; "sa_cx_guard_freeifaddrs"; "sa_cx_guard_ifaddrs"; "sa_cx_guard_ifaddrs_n"; "sa_cx_guard_loud"; "sa_cx_guard_set_del"; "sa_cx_guard_set_has"; "sa_cx_gunlock"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_freeifaddrs(
+    const void *head) {
+  int live;
+  if (!head) return;
+  sa_cx_glock();
+  live = sa_cx_guard_set_has(sa_cx_guard_ifaddrs,
+                             sa_cx_guard_ifaddrs_n, head);
+  if (live)
+    sa_cx_guard_set_del(sa_cx_guard_ifaddrs,
+                        &sa_cx_guard_ifaddrs_n, head);
+  sa_cx_gunlock();
+  if (!live)
+    sa_cx_guard_loud(
+        "freeifaddrs: not a live getifaddrs list head "
+        "(glibc double-free / invalid-pointer shape)");
+}|} ]);
+    ("dir", false,
+     { fam_name = "guard_dir";
+       fam_droppable_names = [ "sa_cx_guard_dir" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_dir", ["SA_UNUSED"; "sa_cx_guard_dir"; "sa_cx_guard_loud"; "sa_derived_find"; "sa_reg_lookup"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* DIR narrow guard D1 (mismatch9, muse 84320;
+   DQ1-DQ7 ruling 83278): the interpreter has no DIR
+   source (opendir held with inventory166) and loudly
+   rejects closedir of any non-null pointer and
+   readdir of any pointer.  The C end mirrors that
+   only for provably non-DIR shapes -- readdir(NULL)
+   and pointers the allocation registry resolves
+   (stack_alloc/alloc buffers, incl. derived past-end
+   provenance) -- with the interpreter text verbatim.
+   closedir(NULL) keeps the true -1/EINVAL shape and
+   foreign DIR pointers (rt/FFI supplied, never in the
+   SA registry) pass through to true libc; wild
+   forged pointers stay the registered guard hole. */
+static SA_UNUSED void sa_cx_guard_dir(const char *name,
+                                      const void *p,
+                                      int is_readdir) {
+  char msg[128];
+  if (!p) {
+    if (is_readdir)
+      sa_cx_guard_loud(
+          "readdir: no DIR source in the interpreter "
+          "yet (opendir unimplemented)");
+    return;
+  }
+  if (sa_reg_lookup((void *)p) >= 0
+      || sa_derived_find((void *)p)) {
+    snprintf(msg, sizeof msg,
+             "%s: no DIR source in the interpreter yet "
+             "(opendir unimplemented)",
+             name);
+    sa_cx_guard_loud(msg);
+  }
+}|} ]);
+    ("abort_text", false,
+     { fam_name = "guard_abort_text";
+       fam_droppable_names = [ "sa_cx_abort_text" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_abort_text", ["SA_UNUSED"; "sa_cx_abort_text"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|/* abort text AB1 (mismatch9, muse 84320;
+   AQ1-AQ8 ruling 83243): write the interpreter PANIC
+   line verbatim before the true libc abort() call at
+   the call site, so stderr matches while the signal
+   death (SIGABRT, buffered stdio dropped, atexit not
+   run) keeps the glibc shape.  PQ8 (muse 86547)
+   unified the exit form three-end signaled 6 and
+   retired KF-ABT-01. */
+static SA_UNUSED void sa_cx_abort_text(void) {
+  fprintf(stderr, "PANIC: code=134 abort\n");
+}|} ]);
+    ("store_out", false,
+     { fam_name = "guard_store_out";
+       fam_droppable_names = [ "sa_cx_guard_store_out" ];
+       fam_root_names = []; fam_unnamed_root = true;
+       fam_refs =
+         [
+           ("sa_cx_guard_store_out", ["SA_UNUSED"; "sa_cx_guard_loud"; "sa_cx_guard_store_out"; "sa_cx_guard_wild"]);
+         ];
+       fam_unnamed_refs = [] },
+     [ {|static SA_UNUSED void sa_cx_guard_store_out(const void *out) {
+  if (!out || sa_cx_guard_wild(out))
+    sa_cx_guard_loud("store to non-pointer");
+}|} ]);
+  ]
 let emit_c_full_blocks_pieces (m : module_)
     : string * block_entry list * family_span list
       * piece_group list =
@@ -6784,7 +8915,18 @@ let emit_c_full_blocks_pieces (m : module_)
     if synth = [] then m else { m with sigs = m.sigs @ synth }
   in
   let buf = Buffer.create 8192 in
+  (* segment109 (101151): dynamic family collector
+     hook -- while a collector is open, [emit] records
+     each line's buffer offset and text; the bytes
+     emitted are unchanged *)
+  let dyn_collect : (int * string) list ref option ref =
+    ref None
+  in
   let emit s =
+    (match !dyn_collect with
+     | Some lines ->
+         lines := (Buffer.length buf, s) :: !lines
+     | None -> ());
     Buffer.add_string buf s;
     Buffer.add_char buf '\n'
   in
@@ -6816,7 +8958,8 @@ let emit_c_full_blocks_pieces (m : module_)
      byte-identical to the former single literal.
      Segment86 shares the recording with standalone
      piece groups ([emit_pieces]). *)
-  let emit_pieces_record (pieces : string list) =
+  let emit_pieces_record ?(exact_last = false)
+      (pieces : string list) =
     let start = Buffer.length buf in
     let is_ws c =
       c = ' ' || c = '\t' || c = '\n' || c = '\r'
@@ -6843,42 +8986,267 @@ let emit_c_full_blocks_pieces (m : module_)
           go
             ({ fp_start = s; fp_stop = e;
                fp_core_stop =
-                 (if rest = [] then trail e else e) }
+                 (if rest = [] && not exact_last
+                  then trail e else e) }
              :: acc)
             rest
     in
     let spans = go [] pieces in
-    Buffer.add_char buf '\n';
+    (* segment107: a family ending in a preprocessor
+       line has its last chunk span including the
+       trailing newline; [exact_last] pieces already
+       carry it, so no extra newline is added and
+       the last core stop is the piece stop, keeping
+       span exactness instead of a ws-diff fallback *)
+    if not exact_last then Buffer.add_char buf '\n';
     (start, Buffer.length buf, spans, prefix)
   in
   let emit_family_pieces ?(cut = true)
+      ?(exact_last = false) ?(exact_first = false)
       (decl : family_decl) (pieces : string list) =
     let (start, stop, spans, prefix) =
-      emit_pieces_record pieces
+      emit_pieces_record ~exact_last pieces
     in
+    (* segment107: a family immediately after a
+       preprocessor chunk starts exactly at its first
+       chunk (the pp chunk already owns its trailing
+       newline), so the ws prefix is zero, not the
+       buffer whitespace run *)
+    let prefix = if exact_first then 0 else prefix in
     families83 :=
       { fs_decl = decl; fs_start = start;
         fs_stop = stop; fs_pieces = spans;
         fs_ws_prefix = prefix; fs_cut = cut }
       :: !families83
   in
-  let emit_pieces (name : string)
-      (pieces : string list) =
-    let (start, stop, spans, prefix) =
-      emit_pieces_record pieces
-    in
-    piece_groups86 :=
-      { pg_name = name; pg_start = start;
-        pg_stop = stop; pg_pieces = spans;
-        pg_ws_prefix = prefix }
-      :: !piece_groups86
+  (* Segment109 (101151): conditional extern
+     prototype/pp dynamic registration.  The head
+     conditional region (per-name POSIX prototype
+     self-declarations under [#if !defined(_WIN32)],
+     the math/mem include blocks plus the portability
+     [#if] line, and the atomic/rdtsc [#error] pp
+     blocks) emits a program-dependent subset of
+     lines, so no static family text or declaration
+     fits it: a static declaration would report
+     declared-missing names in programs without the
+     trigger and group-extra unnamed references in
+     programs without clock_gettime/nanosleep.  The
+     collector instead records the lines actually
+     emitted in a bracketed region (one chunk per
+     line, a comment line merging into the following
+     chunk as the classifier chunks it) and the
+     declaration is built at close time from the
+     same trigger conditions that emitted the lines
+     (droppable [_getpid] only when declared,
+     unnamed [sa_cx_timespec] only when
+     clock_gettime/nanosleep is declared).  Each
+     region follows a preprocessor chunk, so the
+     first chunk starts exactly at the region start
+     (the segment107 exact_first situation,
+     [fs_ws_prefix] 0); a pp chunk span includes its
+     trailing newline, a decl/func/type chunk span
+     ends at its [;]/[}].  Shadow first
+     ([cond_dyn_cut] false), cut after the dual
+     came back all-zero.  Internal registration
+     only: the emit_c interface and build-c wiring
+     are unchanged. *)
+  let cond_dyn_cut = true in
+  (* segment110 (101269): argc/argv + builtin cut
+     flag; shadow first, cut after the dual came
+     back all-zero *)
+  let argc_builtin_cut = true in
+  (* segment111 (101380): fs/nh/std cut flag;
+     shadow first, cut after the dual came back
+     all-zero *)
+  let fs_nh_std_cut = true in
+  (* segment112 (101471): thr/fd/sig cut flag;
+     shadow first, cut after the dual came back
+     all-zero *)
+  let thr_fd_sig_cut = true in
+  (* segment113 (101543): other cut flag; shadow
+     first, cut after the dual came back all-zero *)
+  let thr_other_cut = true in
+  (* segment114 (101628): header cut flag; shadow
+     first, cut after the dual came back all-zero *)
+  let header_cut = true in
+  (* segment115 (101699): extern weak-stub root cut
+     flag; shadow first, cut after the dual came
+     back all-zero *)
+  let extern_weak_cut = true in
+  (* segment116 (101786): extern core-link root cut
+     flag (first batch: sa_global arms); shadow
+     first, cut after the dual came back all-zero *)
+  let extern_core_cut = true in
+  (* segment117 (101888): extern core-link second
+     batch (sa_fs + sa_env arms) cut flag; shadow
+     first, cut after the dual came back all-zero.
+     Separate from [extern_core_cut] so the segment116
+     sa_global batch stays cut during shadow *)
+  let extern_core_fs_env_cut = true in
+  (* segment118 (101989): extern core-link third
+     batch (sa_http_client arms) cut flag; shadow
+     first, cut after the dual came back all-zero.
+     Separate from the earlier batch flags so the
+     segment116/117 batches stay cut during shadow *)
+  let extern_core_http_client_cut = true in
+  (* segment119 (102080): extern core-link fourth
+     batch (sa_http_server arms) cut flag; shadow
+     first, cut after the dual came back all-zero.
+     Separate from the earlier batch flags so the
+     segment116-118 batches stay cut during shadow *)
+  let extern_core_http_server_cut = true in
+  (* segment120 (102190): extern core-link fifth
+     batch (sa_net + sa_thr arms) cut flag; shadow
+     first, cut after the dual comes back all-zero.
+     Separate from the earlier batch flags so the
+     segment116-119 batches stay cut during shadow *)
+  let extern_core_net_thr_cut = true in
+  (* segment121 (102341): extern core-link sixth
+     batch (sa_http remaining + sa_fmt arms) cut
+     flag; shadow first, cut after the dual comes
+     back all-zero.  Separate from the earlier
+     batch flags so the segment116-120 batches
+     stay cut during shadow *)
+  let extern_core_http_fmt_cut = true in
+  (* segment122 (102468): extern core-link seventh
+     batch (sa_netx + sa_rsa + sa_modstate arms)
+     cut flag; shadow first, cut after the dual
+     comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-121
+     batches stay cut during shadow *)
+  let extern_core_netx_rsa_modstate_cut = true in
+  (* segment123 (102646): extern core-link eighth
+     batch (sa_ecdsa + sa_x509 + sa_ed25519 +
+     sa_time arms) cut flag; shadow first, cut
+     after the dual comes back all-zero.
+     Separate from the earlier batch flags so
+     the segment116-122 batches stay cut
+     during shadow *)
+  let extern_core_ecdsa_x509_ed25519_time_cut = true in
+  (* segment124 (102728): thr spawn trio core-link
+     cut flag; shadow first, cut after the dual
+     comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-123
+     batches stay cut during shadow *)
+  let extern_core_thr_spawn_cut = true in
+  (* segment129 (103383): extern core-link ninth
+     batch (sa_std_tls_client + sa_std_tls_shaped
+     arms) cut flag; shadow first, cut after the
+     dual comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-124
+     batches stay cut during shadow *)
+  let extern_core_tls_client_shaped_cut = true in
+  (* segment146 (105510): extern core-link tenth
+     batch (sa_std_ssh arms, the largest uncovered
+     family: 140 entries/16 cases/26 names of the
+     218) cut flag; shadow first, cut after the
+     dual comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-129
+     batches stay cut during shadow *)
+  let extern_core_ssh_cut = true in
+  (* segment147 (105658): extern core-link eleventh
+     batch (sa_std_tls_server arms, the largest
+     remaining uncovered family: 23 entries/3
+     cases/17 names of the 78) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-146 batches stay
+     cut during shadow *)
+  let extern_core_tls_server_cut = true in
+  let dyn_begin () =
+    match !dyn_collect with
+    | Some _ ->
+        failwith "emit_c: dyn family collector nested"
+    | None -> dyn_collect := Some (ref [])
   in
-  (* segment100 (100339): [emit_pieces] registrar
-     removed -- the ecdsa/ed/od1/mem groups were
-     the last standalone piece groups and rose to
-     families.  Segment101 (100404) reinstates it
-     for the rsa/core2/fe medium literals, the
-     same registrar shape as segments86-98. *)
+  let dyn_close ~name ~droppable ~refs ~unnamed_refs
+      ?(cut = cond_dyn_cut) ?(ws_prefix = 0)
+      ?(unnamed_root = true) ?(group_braces = false)
+      ?(root_names = []) () =
+    let lines =
+      match !dyn_collect with
+      | Some lines ->
+          dyn_collect := None;
+          List.rev !lines
+      | None ->
+          failwith "emit_c: dyn family collector not open"
+    in
+    match lines with
+    | [] -> ()
+    | (start, _) :: _ ->
+        let is_comment s =
+          let len = String.length s in
+          len >= 4 && String.sub s 0 2 = "/*"
+          && String.sub s (len - 2) 2 = "*/"
+        in
+        (* segment110: [group_braces] merges the
+           lines of one multi-line definition into
+           one chunk (builtin sys_write_file/
+           sys_read_file bodies); brace counting is
+           exact for those bodies (no braces inside
+           string literals).  The cond regions keep
+           the one-line-one-chunk shape. *)
+        let brace_delta s =
+          let d = ref 0 in
+          String.iter
+            (fun c ->
+               if c = '{' then incr d
+               else if c = '}' then decr d)
+            s;
+          !d
+        in
+        let rec go chunk_start balance acc = function
+          | [] -> List.rev acc
+          | (off, s) :: rest ->
+              if is_comment s && rest <> [] && balance = 0
+              then go chunk_start balance acc rest
+              else
+                let balance =
+                  if group_braces then
+                    balance + brace_delta s
+                  else 0
+                in
+                if group_braces && balance > 0 then
+                  go chunk_start balance acc rest
+                else
+                  let is_pp =
+                    String.length s > 0 && s.[0] = '#'
+                  in
+                  let core_stop =
+                    off + String.length s
+                    + (if is_pp then 1 else 0)
+                  in
+                  go core_stop 0
+                    ({ fp_start = chunk_start;
+                       fp_stop =
+                         (if rest = [] then
+                            Buffer.length buf
+                          else core_stop);
+                       fp_core_stop = core_stop }
+                     :: acc)
+                    rest
+        in
+        families83 :=
+          { fs_decl =
+              { fam_name = name;
+                fam_droppable_names = droppable;
+                fam_root_names = root_names;
+                fam_unnamed_root = unnamed_root;
+                fam_refs = refs;
+                fam_unnamed_refs = unnamed_refs };
+            fs_start = start;
+            fs_stop = Buffer.length buf;
+            fs_pieces = go start 0 [] lines;
+            fs_ws_prefix = ws_prefix; fs_cut = cut }
+          :: !families83
+  in
+  (* segment106 (100886): [emit_pieces] registrar
+     removed again -- the bcrypt/unicode/aes
+     groups were the last standalone piece
+     groups and rose to families;
+     [piece_groups86] stays empty and the
+     piece-group analysis surface remains for
+     the synthetic guards *)
   let defined =
     List.filter (fun s -> has_body s && s.fkind <> Test_func) m.sigs
   in
@@ -6904,7 +9272,7 @@ let emit_c_full_blocks_pieces (m : module_)
                   Printf.sprintf "((uint64_t)(uintptr_t)%s)" (fn_name s)
               | Some s ->
                   Printf.sprintf "((uint64_t)(uintptr_t)%s)"
-                    (sanitize s.fname)
+                    (extern_c_name s)
               | None ->
                   emit_error
                     (Printf.sprintf
@@ -6968,6 +9336,7 @@ let emit_c_full_blocks_pieces (m : module_)
              ps)
         ^ (if s.is_variadic then ", ..." else "")
   in
+  let header_start = Buffer.length buf in
   emit "/* generated by ocaml-sci emit_c (ruili-c) */";
   emit
     "/* link: -lm when sa_math_* are used, -ldl when the dl*\n\
@@ -7039,22 +9408,48 @@ let emit_c_full_blocks_pieces (m : module_)
        emit "   */");
   close_seg79 Bk_pp true "header" [] false true;
   emit "#include <stdint.h>";
-  emit "#include <stddef.h>";
-  emit "#include <stdlib.h>";
-  emit "#include <string.h>";
-  emit "#include <stdio.h>";
+  (* segment114 (101628): register the header chunk
+     (header comments plus the stdint pp line above)
+     as a single-piece family; recorded after the
+     emits so no byte or block boundary moves *)
+  families83 :=
+    { fs_decl = header_decl; fs_start = header_start;
+      fs_stop = Buffer.length buf;
+      fs_pieces =
+        [ { fp_start = header_start; fp_stop = Buffer.length buf;
+            fp_core_stop = Buffer.length buf } ];
+      fs_ws_prefix = 0; fs_cut = header_cut }
+    :: !families83;
+  (* segment107 head_inc family: the
+     <time.h>/<process.h> notes below stay with
+     the family call *)
   (* time is a libc-direct name (inventory69) whose prototype
      lives in <time.h>; without it a declared time() call is
      an implicit declaration (measured), unlike atoi/strtod/
      getenv (stdlib.h) and strchr/strncmp (string.h) above *)
-  emit "#include <time.h>";
+  (* <time.h> is a head_inc piece *)
   (* windows _getpid sites (net peer-cred, proc id, multipart/
      task pid macros) need <process.h>; blocks that include it
      themselves are unaffected by the repeat (zigcc-targets
      windows 26例同因) *)
-  emit "#if defined(_WIN32)";
-  emit "#include <process.h>";
-  emit "#endif";
+  emit_family_pieces ~exact_last:true ~exact_first:true
+    head_inc_decl
+    [ {|#include <stddef.h>
+|};
+    {|#include <stdlib.h>
+|};
+    {|#include <string.h>
+|};
+    {|#include <stdio.h>
+|};
+    {|#include <time.h>
+|};
+    {|#if defined(_WIN32)
+|};
+    {|#include <process.h>
+|};
+    {|#endif
+|} ];
   (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location,
      getcwd (inventory70), chdir (inventory71), readlink
      (inventory72), getlogin (inventory73), read
@@ -7095,7 +9490,7 @@ let emit_c_full_blocks_pieces (m : module_)
      chunk's <sys/socket.h> only when an sa_net_* name
      is declared, and the self-declaration beside it is
      compatible. *)
-  if
+  let cond_extern_present =
     List.exists
       (fun s ->
          s.fname = "fileno" || s.fname = "fdopen"
@@ -7152,7 +9547,9 @@ let emit_c_full_blocks_pieces (m : module_)
          || s.fname = "setuid"
          || s.fname = "truncate")
       externs
-  then begin
+  in
+  dyn_begin ();
+  if cond_extern_present then begin
     emit "#if !defined(_WIN32)";
     if List.exists (fun s -> s.fname = "__errno_location") externs then
       emit "extern int *__errno_location(void);";
@@ -8082,6 +10479,28 @@ let emit_c_full_blocks_pieces (m : module_)
     end;
     emit "#endif"
   end;
+  dyn_close ~name:"cond_extern"
+    ~droppable:
+      (if
+         List.exists (fun s -> s.fname = "_getpid") externs
+       then [ "_getpid" ]
+       else [])
+    ~refs:
+      (if
+         List.exists (fun s -> s.fname = "_getpid") externs
+       then [ ("_getpid", [ "_getpid" ]) ]
+       else [])
+    ~unnamed_refs:
+      (if
+         List.exists
+           (fun s ->
+              s.fname = "clock_gettime"
+              || s.fname = "nanosleep")
+           externs
+       then [ "sa_cx_timespec" ]
+       else [])
+    ();
+  dyn_begin ();
   let math_present =
     List.exists
       (fun s ->
@@ -8194,30 +10613,58 @@ let emit_c_full_blocks_pieces (m : module_)
        non-GNU TU must reach one of those before reading the
        const through a bare libc pointer. *)
   emit "#if defined(__GNUC__) || defined(__clang__)";
-  emit "#define SA_UNUSED __attribute__((unused))";
-  emit "#define SA_WEAK __attribute__((weak))";
-  emit "#define SA_CORE_LINK __attribute__((weak))";
-  emit "#define SA_INLINE __attribute__((always_inline)) inline";
-  emit "#else";
-  emit "#define SA_UNUSED";
-  emit "#define SA_WEAK";
-  emit "#define SA_CORE_LINK static";
-  emit "#define SA_INLINE inline";
-  emit "#endif";
-  emit "#if defined(__has_include)";
-  emit "# if __has_include(<alloca.h>)";
-  emit "#  include <alloca.h>";
-  emit "#  define SA_ALLOCA alloca";
-  emit "# endif";
-  emit "#endif";
-  emit "#ifndef SA_ALLOCA";
-  emit "# if defined(_MSC_VER)";
-  emit "#  include <malloc.h>";
-  emit "#  define SA_ALLOCA _alloca";
-  emit "# else";
-  emit "#  define SA_ALLOCA __builtin_alloca";
-  emit "# endif";
-  emit "#endif";
+  dyn_close ~name:"cond_math_mem_gnuc" ~droppable:[]
+    ~refs:[] ~unnamed_refs:[] ();
+  emit_family_pieces ~exact_last:true ~exact_first:true
+    head_port_decl
+    [ {|#define SA_UNUSED __attribute__((unused))
+|};
+    {|#define SA_WEAK __attribute__((weak))
+|};
+    {|#define SA_CORE_LINK __attribute__((weak))
+|};
+    {|#define SA_INLINE __attribute__((always_inline)) inline
+|};
+    {|#else
+|};
+    {|#define SA_UNUSED
+|};
+    {|#define SA_WEAK
+|};
+    {|#define SA_CORE_LINK static
+|};
+    {|#define SA_INLINE inline
+|};
+    {|#endif
+|};
+    {|#if defined(__has_include)
+|};
+    {|# if __has_include(<alloca.h>)
+|};
+    {|#  include <alloca.h>
+|};
+    {|#  define SA_ALLOCA alloca
+|};
+    {|# endif
+|};
+    {|#endif
+|};
+    {|#ifndef SA_ALLOCA
+|};
+    {|# if defined(_MSC_VER)
+|};
+    {|#  include <malloc.h>
+|};
+    {|#  define SA_ALLOCA _alloca
+|};
+    {|# else
+|};
+    {|#  define SA_ALLOCA __builtin_alloca
+|};
+    {|# endif
+|};
+    {|#endif
+|} ];
   let uses_atomic =
     Array.exists
       (fun inst ->
@@ -8232,6 +10679,7 @@ let emit_c_full_blocks_pieces (m : module_)
       (fun inst -> match inst.body with Rdtsc _ -> true | _ -> false)
       m.insts
   in
+  dyn_begin ();
   if uses_atomic then begin
     emit "#if !defined(__GNUC__) && !defined(__clang__)";
     emit
@@ -8245,17 +10693,8 @@ let emit_c_full_blocks_pieces (m : module_)
       "#error \"emit_c: rdtsc uses __builtin_ia32_rdtsc (x86 GNU/Clang only)\"";
     emit "#endif"
   end;
-  emit "struct sa_fallible { uint64_t status; uint64_t value; };";
-  emit "static SA_UNUSED double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }";
-  emit "static SA_UNUSED uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }";
-  emit "static SA_UNUSED float sa_f32(uint64_t x) { uint32_t u = (uint32_t)x; float f; memcpy(&f, &u, 4); return f; }";
-  emit "static SA_UNUSED uint64_t sa_bits32(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }";
-  emit "static SA_UNUSED uint64_t sa_sext(uint64_t x, int bits) {";
-  emit "  if (bits >= 64) return x;";
-  emit "  uint64_t m = 1ULL << (bits - 1);";
-  emit "  x &= ((1ULL << bits) - 1ULL);";
-  emit "  return (x ^ m) - m;";
-  emit "}";
+  dyn_close ~name:"cond_atomic_rdtsc" ~droppable:[]
+    ~refs:[] ~unnamed_refs:[] ();
   (* Residual22 P1b B-lite (muse 82713): panic stderr
      aligns the interpreter shape "PANIC: code=<n> <msg>".
      Internal panics take the canonical interp msg for
@@ -8276,7 +10715,51 @@ let emit_c_full_blocks_pieces (m : module_)
      one trailing newline even if the text ends with
      one).  Unknown internal codes (fallible status)
      print "panic". *)
-  emit {|static SA_UNUSED void sa_panic_user(uint64_t code,
+  (* Data-arm over-read cap (muse 62170): the interpreter
+     bytes_of_ptr bounds-checks ptr+len against its 1 GiB
+     max_block_bytes and panics 101 past it (arms with a
+     catch-all return their sentinel instead).  Generated C
+     has no bounds table, so a huge positive length on a
+     small buffer over-reads in memcpy/malloc/parser loops.
+     Core entry funnels cap data lengths at the same 1 GiB:
+     sentinel-returning funnels fail with their existing
+     bad-input code, panic arms sa_panic(101).  Sub-cap
+     oversized lengths still over-read (the interpreter
+     zero-grows its block); that class needs an allocation
+     registry and stays registered.  The SA_CX_DATA_MAX
+     define is a head_core piece. *)
+  (* Residual17 (muse 81895 Q9): one recursive global lock
+     guards every emit_c runtime table (allocation registry,
+     shadow/derived/const, fmt/modstate, mem, task/chan/sync
+     and the pthread thread table) now that pthread_spawn
+     runs entries on real threads.  Recursion is a
+     thread-local depth counter, so helper call chains
+     (reg_add -> interval_add, mem_release -> reg_remove)
+     re-enter freely; the lock is never held across an entry
+     call, a pthread_join, a sleep or a cond_wait.  Futex
+     word on Linux (0/1/2 like the thr mutex), atomic spin
+     elsewhere; on Windows pthread spawn stays synchronous
+     (Q6 registered fork) and the depth counter is a plain
+     static.  Uncontended cost is one CAS pair. *)
+  emit_family_pieces ~exact_first:true head_core_decl
+    [ {|struct sa_fallible { uint64_t status; uint64_t value; };|};
+    {|
+static SA_UNUSED double sa_f64(uint64_t x) { double d; memcpy(&d, &x, 8); return d; }|};
+    {|
+static SA_UNUSED uint64_t sa_bits(double d) { uint64_t x; memcpy(&x, &d, 8); return x; }|};
+    {|
+static SA_UNUSED float sa_f32(uint64_t x) { uint32_t u = (uint32_t)x; float f; memcpy(&f, &u, 4); return f; }|};
+    {|
+static SA_UNUSED uint64_t sa_bits32(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }|};
+    {|
+static SA_UNUSED uint64_t sa_sext(uint64_t x, int bits) {
+  if (bits >= 64) return x;
+  uint64_t m = 1ULL << (bits - 1);
+  x &= ((1ULL << bits) - 1ULL);
+  return (x ^ m) - m;
+}|};
+    {|
+static SA_UNUSED void sa_panic_user(uint64_t code,
                                          const char *msg,
                                          uint64_t len) {
   /* KF-ASM-01 B1 (muse 84911; PQ6 83211): code and
@@ -8298,11 +10781,13 @@ let emit_c_full_blocks_pieces (m : module_)
     fwrite(msg, 1, (size_t)n, stderr);
   fputc('\n', stderr);
   exit((int)(128 + (code & 127)));
-}
+}|};
+    {|
 static SA_UNUSED void sa_panic_msg(uint64_t code,
                                    const char *msg) {
   sa_panic_user(code, msg, strlen(msg));
-}
+}|};
+    {|
 static SA_UNUSED void sa_panic(uint64_t code) {
   const char *msg;
   switch (code) {
@@ -8322,51 +10807,44 @@ static SA_UNUSED void sa_panic(uint64_t code) {
   }
   sa_panic_user(code, msg, strlen(msg));
 }|};
-  (* Data-arm over-read cap (muse 62170): the interpreter
-     bytes_of_ptr bounds-checks ptr+len against its 1 GiB
-     max_block_bytes and panics 101 past it (arms with a
-     catch-all return their sentinel instead).  Generated C
-     has no bounds table, so a huge positive length on a
-     small buffer over-reads in memcpy/malloc/parser loops.
-     Core entry funnels cap data lengths at the same 1 GiB:
-     sentinel-returning funnels fail with their existing
-     bad-input code, panic arms sa_panic(101).  Sub-cap
-     oversized lengths still over-read (the interpreter
-     zero-grows its block); that class needs an allocation
-     registry and stays registered. *)
-  emit "#define SA_CX_DATA_MAX 1073741824LL";
-  (* Residual17 (muse 81895 Q9): one recursive global lock
-     guards every emit_c runtime table (allocation registry,
-     shadow/derived/const, fmt/modstate, mem, task/chan/sync
-     and the pthread thread table) now that pthread_spawn
-     runs entries on real threads.  Recursion is a
-     thread-local depth counter, so helper call chains
-     (reg_add -> interval_add, mem_release -> reg_remove)
-     re-enter freely; the lock is never held across an entry
-     call, a pthread_join, a sleep or a cond_wait.  Futex
-     word on Linux (0/1/2 like the thr mutex), atomic spin
-     elsewhere; on Windows pthread spawn stays synchronous
-     (Q6 registered fork) and the depth counter is a plain
-     static.  Uncontended cost is one CAS pair. *)
-  emit {|/* residual17 global table lock (recursive, futex/spin) */
+    {|
+#define SA_CX_DATA_MAX 1073741824LL
+|};
+    {|/* residual17 global table lock (recursive, futex/spin) */
 #if defined(__linux__) && !defined(_WIN32)
-long syscall(long, ...);
+|};
+    {|long syscall(long, ...);|};
+    {|
 #if defined(__x86_64__)
-#define SA_CX_GLOCK_FUTEX_NR 202
-#elif defined(__aarch64__)
-#define SA_CX_GLOCK_FUTEX_NR 98
-#endif
-#endif
-static uint32_t sa_cx_glock_w SA_UNUSED;
+|};
+    {|#define SA_CX_GLOCK_FUTEX_NR 202
+|};
+    {|#elif defined(__aarch64__)
+|};
+    {|#define SA_CX_GLOCK_FUTEX_NR 98
+|};
+    {|#endif
+|};
+    {|#endif
+|};
+    {|static uint32_t sa_cx_glock_w SA_UNUSED;|};
+    {|
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
     && !defined(_WIN32)
-static _Thread_local int sa_cx_glock_depth SA_UNUSED;
+|};
+    {|static _Thread_local int sa_cx_glock_depth SA_UNUSED;|};
+    {|
 #elif defined(__GNUC__) && !defined(_WIN32)
-static __thread int sa_cx_glock_depth SA_UNUSED;
+|};
+    {|static __thread int sa_cx_glock_depth SA_UNUSED;|};
+    {|
 #else
-static int sa_cx_glock_depth SA_UNUSED;
+|};
+    {|static int sa_cx_glock_depth SA_UNUSED;|};
+    {|
 #endif
-static SA_UNUSED SA_INLINE void sa_cx_glock(void) {
+|};
+    {|static SA_UNUSED SA_INLINE void sa_cx_glock(void) {
   uint32_t exp;
   if (sa_cx_glock_depth++ > 0) return;
   exp = 0;
@@ -8383,7 +10861,8 @@ static SA_UNUSED SA_INLINE void sa_cx_glock(void) {
             (void *)0, (void *)0, 0u);
 #endif
   }
-}
+}|};
+    {|
 static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
   if (--sa_cx_glock_depth > 0) return;
   if (__atomic_exchange_n(&sa_cx_glock_w, 0u,
@@ -8394,7 +10873,7 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
 #endif
   }
 }
-|};
+|} ];
   (* Allocation registry cut 1: exact-base hash of live alloc
      blocks plus @const arrays (registered lazily by
      sa_reg_init, defined after the const tables).  Read
@@ -8525,7 +11004,7 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
     let rec close () =
       let before = List.length !sel in
       List.iter
-        (fun (name, deps, _, _) ->
+        (fun (name, deps, _) ->
            if List.mem name !sel then List.iter add deps)
         r22_guard_chunks;
       if List.length !sel <> before then close ()
@@ -8537,7 +11016,7 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
     has_mem_inst || has_alloc_inst || core_declared
     || builtin_stage || mem_declared
     || List.exists
-         (fun (name, _, reg, _) -> reg && List.mem name r22_selected)
+         (fun (name, _, reg) -> reg && List.mem name r22_selected)
          r22_guard_chunks
   in
   let need_frame = has_stack_alloc || mem_declared in
@@ -10559,11 +13038,41 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
   sa_cx_atomic_store_bits(base, off, width, ord, v);
 }
 |} ];
+  (* segment108 (101061): guard chunks emit as families
+     (guard_chunk_families); shadow dual all-zero
+     (corpus fam_aligned 87128->90723, uncovered
+     7478->3883, span/ref/fam diffs zero, bytes equal),
+     cut: verdict/reference/span read the declaration
+     under the per-entry exact guards.  A chunk after
+     the pp-ended base chunk starts exactly at its first
+     chunk (exact_first), as in segment107. *)
+  let guard_prev_pp = ref false in
   List.iter
-    (fun (name, _, _, text) ->
-       if List.mem name r22_selected then emit text)
+    (fun (name, _, _) ->
+       if List.mem name r22_selected then
+         match
+           List.find_opt
+             (fun (n, _, _, _) -> n = name)
+             guard_chunk_families
+         with
+         | Some (_, exact_last, decl, pieces) ->
+             emit_family_pieces ~exact_last
+               ~exact_first:!guard_prev_pp decl pieces;
+             guard_prev_pp := exact_last
+         | None -> ())
     r22_guard_chunks;
-  emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
+  (* segment110 (101269): argc/argv globals as a
+     two-piece family (pieces concatenate to the
+     former single line; the second chunk owns the
+     separating space).  After a pp-ended guard
+     chunk the first chunk starts exactly at the
+     line (exact_first, segment107 shape); otherwise
+     the preceding newline belongs to it. *)
+  emit_family_pieces ~cut:argc_builtin_cut
+    ~exact_first:!guard_prev_pp argc_argv_decl
+    [ "static SA_UNUSED int sa_argc_g;";
+      " static SA_UNUSED char **sa_argv_g;" ];
+  dyn_begin ();
   List.iter
     (fun (s : func_sig) ->
        if List.mem s.fname builtin_externs then
@@ -10622,6 +13131,54 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
              emit "}"
          | _ -> ())
     externs;
+  (* segment110: builtin extern definitions as a
+     dynamic family; the declaration is built from
+     the same externs list that emitted the bodies
+     (droppable names and reference table per
+     present builtin), so a program without a
+     builtin declares nothing for it.  The region
+     follows the argc/argv line, whose trailing
+     newline belongs to the first builtin chunk
+     ([ws_prefix] 1). *)
+  dyn_close ~name:"builtin_externs"
+    ~droppable:
+      (List.filter_map
+         (fun (s : func_sig) ->
+            if List.mem s.fname builtin_externs then
+              Some s.fname
+            else None)
+         externs)
+    ~refs:
+      (List.filter_map
+         (fun (s : func_sig) ->
+            match s.fname with
+            | "sa_print_bytes" | "sys_print" ->
+                Some
+                  ( s.fname,
+                    [ "SA_CX_DATA_MAX"; "sa_cx_stage";
+                      "sa_panic"; s.fname ] )
+            | "sys_exit" | "sa_sys_exit" ->
+                Some (s.fname, [ s.fname ])
+            | "sys_argc" ->
+                Some ("sys_argc", [ "sa_argc_g"; "sys_argc" ])
+            | "sys_argv" ->
+                Some
+                  ( "sys_argv",
+                    [ "sa_argc_g"; "sa_argv_g"; "sys_argv" ] )
+            | "sys_write_file" ->
+                Some
+                  ( "sys_write_file",
+                    [ "SA_CX_DATA_MAX"; "sa_cx_stage";
+                      "sys_write_file" ] )
+            | "sys_read_file" ->
+                Some
+                  ( "sys_read_file",
+                    [ "SA_CX_DATA_MAX"; "sa_cx_slot64";
+                      "sa_cx_stage"; "sys_read_file" ] )
+            | _ -> None)
+         externs)
+    ~unnamed_refs:[] ~cut:argc_builtin_cut ~ws_prefix:1
+    ~unnamed_root:false ~group_braces:true ();
   (* Extern runtime linking: core externs get SA_CORE_LINK
      definitions with
      interpreter semantics, libc externs resolve against libc, and
@@ -10650,6 +13207,1048 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
              ps)
         ^ (if s.is_variadic then ", ..." else "")
   in
+  (* segment115 (101699): weak-stub reference table,
+     declared from the same signature conditions that
+     emit the body (never scanned from the emitted
+     text): the SA_WEAK link macro, the defined name
+     itself, one [sa_p<i>] per declared parameter
+     (header declarator plus the [(void)sa_p<i>;]
+     lines), and [sa_fallible] exactly when the
+     return is fallible (header and sentinel return);
+     [c_type] carries no sa_*/SA_* name, and the
+     fprintf/exit lines name no sa_*/SA_* identifier
+     outside the stripped string literal.  Probe:
+     exact on all 68 corpus weak stubs. *)
+  let weak_stub_refs (s : func_sig) =
+    List.sort_uniq String.compare
+      ([ "SA_WEAK"; sanitize s.fname ]
+       @ List.mapi
+           (fun i _ -> Printf.sprintf "sa_p%d" i)
+           s.params
+       @ (if s.return_fallible then [ "sa_fallible" ]
+          else []))
+  in
+  (* segment116 (101786): first core-link batch --
+     the sa_global family (6 contiguous emit_core
+     arms, single-helper value, no prelude).
+     segment117 (101888): second batch -- sa_env
+     whole block (23 arms) plus sa_fs metadata
+     status four / metadata field 37 /
+     metadata_free / read_buffer three / path_op
+     twelve / two_path four (61 names; the fs
+     file/read/write/dir/watch arms stay for a
+     later batch).  segment118 (101989): third
+     batch -- the sa_http_client whole contiguous
+     block (53 arms: new/free/req/async/resp/
+     websocket/sse, single-helper value, no
+     prelude, no status arm).  segment119 (102080):
+     fourth batch -- the sa_http_server whole
+     contiguous block (54 arms: new/start/accept/
+     req/resp/hist/free/serve/websocket,
+     single-helper value, no prelude, no status
+     arm).  segment120 (102190): fifth batch --
+     the sa_net arms (63: parse/format/tcp/udp/
+     unix/addr, incl. the zero-helper flush arm
+     and eleven status-prelude arms) plus the
+     sa_thr arms (6: tls/mutex/cond, single-helper
+     value), scattered in emit_core and recorded
+     arm by arm.  segment121 (102341): sixth
+     batch -- the sa_http remaining arms (9:
+     fetch_bytes plus websocket write/read/poll/
+     close/free, single-helper value) plus the
+     sa_fmt whole group (16: f64/i64/u64/
+     f64_shortest/bool/bytes producers, buffer
+     data/len/free/write_to, and the _into forms;
+     the fmt_text prelude arms declare the
+     [sa_tmp]/[sa_tl] locals, recorded in the row,
+     and [float_p 0] adds [sa_f64] exactly when
+     parameter 0 is not F64/F32, recorded from
+     the same type condition).  segment122
+     (102468): seventh batch -- the sa_netx whole
+     group (7: init/listen/recv_ticket/
+     push_outbound/broadcast/close_slot/shutdown),
+     the sa_rsa whole group (6: jwk/spki, pkcs1
+     sign/verify, oaep decrypt, keygen) and the
+     sa_modstate whole group (4: get/set pairs
+     sharing a helper), all single-helper value,
+     no prelude, no status arm, no conditional
+     name.  segment123 (102646): eighth batch --
+     the sa_ecdsa corpus group (6), the sa_x509
+     group (5, spki/subject sharing a helper),
+     the sa_ed25519 group (5) and the sa_time
+     corpus group (3, instant/cpu sharing a
+     helper), all single-helper value, no
+     prelude, no status arm, no conditional
+     name.  The reference row is declared
+     per arm from the same conditions that emit
+     the body (never scanned from the emitted
+     text): the SA_CORE_LINK macro and the defined
+     name in the header, one [sa_p<i>] per declared
+     parameter (header declarators; the arm reads
+     the first [guard] of them), the helper(s) the
+     prelude/value calls (two for
+     sa_fs_read_buffer_len/free), [sa_fallible]
+     exactly when the return is fallible (header
+     and return) or the arm is a status arm, and
+     [sa_fr] exactly for the status arms whose
+     prelude declares [struct sa_fallible sa_fr]
+     (the four fs metadata/read_dir arms and the
+     eleven sa_net arms; the status-return list
+     in emit_core names the same eleven); [slot_type] and the return
+     casts carry no sa_*/SA_* name.  [None]
+     outside the batches or below the arm's arity
+     guard (emit_core declines there and the
+     weak-stub path registers instead).  Probe:
+     exact on all 84 segment116 corpus entries,
+     all 61 segment117 corpus entries
+     (33 names, refs 278, bytes 9482, fallible 6,
+     sa_fr 6), all 46 segment118 corpus
+     entries (40 names, refs 316, bytes 11345,
+     fallible 0, sa_fr 0) and all 36 segment119
+     corpus entries (36 names, refs 215, bytes
+     7818, fallible 0, sa_fr 0) and all 46 segment120
+     corpus entries (34 names, refs 238, bytes
+     8209, fallible 0, sa_fr 0) and all 18
+     segment121 corpus entries (17 names, refs
+     130, bytes 4531, fallible 0, sa_fr 0) and all
+     23 segment122 corpus entries (17 names, refs
+     158, bytes 5623, fallible 0, sa_fr 0) and all
+     22 segment123 corpus entries (19 names, refs
+     137, bytes 4935, fallible 0, sa_fr 0) and all
+     27 segment129 corpus entries (25 names, refs
+     152, bytes 4914, fallible 0, sa_fr 0).
+     segment129 (103383): ninth batch -- the
+     sa_std_tls_client corpus group (11) and the
+     sa_std_tls_shaped corpus group (14), all
+     single-helper value, no prelude, no status
+     arm, no conditional name.  segment146
+     (105510): tenth batch -- the sa_std_ssh
+     corpus group (26: buffer trio, og1
+     client/session/channel/sftp 14, oh1 server
+     9), all single-helper value, no prelude,
+     no status arm, no conditional name; the
+     largest uncovered family of the 218
+     (140 entries/16 cases).  segment147
+     (105658): eleventh batch -- the
+     sa_std_tls_server corpus group (17: probe
+     status/buffer pair, oc1 supported, od1 ctx
+     ten, oe1 read/write/close), all
+     single-helper value, no prelude, no status
+     arm; the largest remaining uncovered family
+     of the 78 (23 entries/3 cases).
+     Returns the row
+     with the batch's
+     cut flag.  Later batches extend this table
+     arm by arm on the same channel. *)
+  let core_batch_refs (s : func_sig) =
+    let n = List.length s.params in
+    let arm =
+      match s.fname with
+      | "sa_global_u64_add" when n >= 4 ->
+          Some
+            ( [ "sa_cx_st_global_u64_add" ], false,
+              extern_core_cut )
+      | "sa_global_u64_set" when n >= 3 ->
+          Some
+            ( [ "sa_cx_st_global_u64_set" ], false,
+              extern_core_cut )
+      | "sa_global_u64_set_once" when n >= 4 ->
+          Some
+            ( [ "sa_cx_st_global_u64_set_once" ], false,
+              extern_core_cut )
+      | "sa_global_u64_get" when n >= 3 ->
+          Some
+            ( [ "sa_cx_st_global_u64_get" ], false,
+              extern_core_cut )
+      | "sa_global_bytes_set" when n >= 4 ->
+          Some
+            ( [ "sa_cx_st_global_bytes_set" ], false,
+              extern_core_cut )
+      | "sa_global_bytes_get" when n >= 5 ->
+          Some
+            ( [ "sa_cx_st_global_bytes_get" ], false,
+              extern_core_cut )
+      (* segment117 (101888): sa_env whole block *)
+      | "sa_env_get" when n >= 2 ->
+          Some ([ "sa_cx_env_get" ], false, extern_core_fs_env_cut)
+      | "sa_env_has" when n >= 2 ->
+          Some ([ "sa_cx_env_has" ], false, extern_core_fs_env_cut)
+      | "sa_env_set_var" when n >= 4 ->
+          Some ([ "sa_cx_env_set_var" ], false, extern_core_fs_env_cut)
+      | "sa_env_remove_var" when n >= 2 ->
+          Some ([ "sa_cx_env_set_var" ], false, extern_core_fs_env_cut)
+      | "sa_env_vars_json" when n >= 0 ->
+          Some ([ "sa_cx_env_vars_json" ], false, extern_core_fs_env_cut)
+      | "sa_env_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_env_buffer_data" ], false, extern_core_fs_env_cut)
+      | "sa_env_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_env_buffer_len" ], false, extern_core_fs_env_cut)
+      | "sa_env_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_env_buffer_free" ], false, extern_core_fs_env_cut)
+      | "sa_env_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_home_dir" ], false, extern_core_fs_env_cut)
+      | "sa_env_temp_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_temp_dir" ], false, extern_core_fs_env_cut)
+      | "sa_env_current_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_current_dir" ], false, extern_core_fs_env_cut)
+      | "sa_env_set_current_dir" when n >= 2 ->
+          Some ([ "sa_cx_env_set_current_dir" ], false, extern_core_fs_env_cut)
+      | "sa_env_current_exe" when n >= 0 ->
+          Some ([ "sa_cx_env_current_exe" ], false, extern_core_fs_env_cut)
+      | "sa_env_argc" when n >= 0 ->
+          Some ([ "sa_cx_env_argc" ], false, extern_core_fs_env_cut)
+      | "sa_env_args_json" when n >= 0 ->
+          Some ([ "sa_cx_env_args_json" ], false, extern_core_fs_env_cut)
+      | "sa_env_split_paths_json" when n >= 2 ->
+          Some ([ "sa_cx_env_split_paths" ], false, extern_core_fs_env_cut)
+      | "sa_env_join_paths_json" when n >= 2 ->
+          Some ([ "sa_cx_env_join_paths" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_data_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_config_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_state_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_cache_home_dir" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_data_dirs" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_dirs" ], false, extern_core_fs_env_cut)
+      | "sa_env_xdg_config_dirs" when n >= 0 ->
+          Some ([ "sa_cx_env_xdg_dirs" ], false, extern_core_fs_env_cut)
+      (* segment117: sa_fs metadata status four
+         (sa_fr prelude) *)
+      | "sa_fs_metadata" when n >= 2 ->
+          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+      | "sa_fs_metadata_json" when n >= 2 ->
+          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+      | "sa_fs_read_dir_json" when n >= 3 ->
+          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+      | "sa_fs_read_dir_entries" when n >= 3 ->
+          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+      (* segment117: sa_fs metadata field 37 *)
+      | "sa_fs_metadata_is_file" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_directory" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_symlink" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_block_device" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_char_device" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_fifo" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_is_socket" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_len" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_size" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_mode" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_mode" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_uid" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_uid" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_gid" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_gid" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_ino" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_ino" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_dev" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_dev" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_nlink" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_nlink" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_rdev" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_rdev" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_blksize" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_blksize" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_blocks" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_blocks" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_modified_ms" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_created_ms" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_accessed_ms" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_changed_ms" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_atime" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_atime_nsec" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_mtime" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_mtime_nsec" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_ctime" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      | "sa_fs_metadata_st_ctime_nsec" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+      (* segment117: sa_fs metadata_free/read_buffer *)
+      | "sa_fs_metadata_free" when n >= 1 ->
+          Some ([ "sa_cx_fs_meta_free" ], false, extern_core_fs_env_cut)
+      | "sa_fs_read_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_fs_buffer_data" ], false, extern_core_fs_env_cut)
+      | "sa_fs_read_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_fs_i63"; "sa_fmt_len" ], false, extern_core_fs_env_cut)
+      | "sa_fs_read_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_fs_i63"; "sa_fmt_free" ], false, extern_core_fs_env_cut)
+      (* segment117: sa_fs path_op 12 / two_path 4 *)
+      | "sa_fs_remove_file" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_remove_dir" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_create_dir" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_create_dir_mode" when n >= 3 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_set_permissions" when n >= 3 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_mkfifo" when n >= 3 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_chroot" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_make_dir" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_mkdir_p" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_make_dir_mode" when n >= 3 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_remove_path" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_remove_dir_all" when n >= 2 ->
+          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+      | "sa_fs_rename" when n >= 4 ->
+          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+      | "sa_fs_hard_link" when n >= 4 ->
+          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+      | "sa_fs_symlink" when n >= 4 ->
+          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+      | "sa_fs_copy_file" when n >= 4 ->
+          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+      (* segment118 (101989): sa_http_client whole
+         block, 53 arms *)
+      | "sa_http_client_new" when n >= 2 ->
+          Some ([ "sa_cx_hc_new" ], false, extern_core_http_client_cut)
+      | "sa_http_client_new_v2" when n >= 4 ->
+          Some ([ "sa_cx_hc_new_v2" ], false, extern_core_http_client_cut)
+      | "sa_http_client_new_with_profile" when n >= 4 ->
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+      | "sa_http_client_new_with_proxy" when n >= 4 ->
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+      | "sa_http_client_new_with_profile_proxy" when n >= 6 ->
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+      | "sa_http_client_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_client_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_new" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_new" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_new_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_new" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_new_joined" when n >= 8 ->
+          Some ([ "sa_cx_hc_req_new_joined" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_add_header" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_add_header" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_add_header_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_add_header" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_add_openai_auth" when n >= 3 ->
+          Some ([ "sa_cx_hc_req_add_openai_auth" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_set_body" when n >= 3 ->
+          Some ([ "sa_cx_hc_req_set_body" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_set_body_v2" when n >= 3 ->
+          Some ([ "sa_cx_hc_req_set_body" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_set_timeout_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_set_timeout" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_set_max_response_bytes_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_set_max" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_send" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_send" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_send_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_send" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_send_async" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_send_async" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_send_async_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_req_send_async" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_req_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_poll" when n >= 2 ->
+          Some ([ "sa_cx_hc_async_poll" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_poll_v2" when n >= 3 ->
+          Some ([ "sa_cx_hc_async_poll" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_take_response" when n >= 2 ->
+          Some ([ "sa_cx_hc_async_take" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_take_response_v2" when n >= 2 ->
+          Some ([ "sa_cx_hc_async_take" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_cancel_v2" when n >= 1 ->
+          Some ([ "sa_cx_hc_async_cancel" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_async_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_async_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hc_async_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_status" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_status" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_body_len" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_body_len" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_body_ptr" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_body_ptr" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_body_slice" when n >= 3 ->
+          Some ([ "sa_cx_hc_resp_body_slice" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_body_reader" when n >= 2 ->
+          Some ([ "sa_cx_hc_resp_body_reader" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_read_chunk" when n >= 4 ->
+          Some ([ "sa_cx_hc_resp_read_chunk" ], false, extern_core_http_client_cut)
+      | "sa_http_client_body_reader_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_body_reader_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_get_header" when n >= 5 ->
+          Some ([ "sa_cx_hc_resp_get_header" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_header_count" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_header_count" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_header_at" when n >= 6 ->
+          Some ([ "sa_cx_hc_resp_header_at" ], false, extern_core_http_client_cut)
+      | "sa_http_client_resp_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_resp_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_websocket_connect" when n >= 4 ->
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+      | "sa_http_client_websocket_connect_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+      | "sa_http_client_websocket_connect_unix_v2" when n >= 7 ->
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_websocket_connect_v2" when n >= 3 ->
+          Some ([ "sa_cx_hc_req_ws_connect" ], false, extern_core_http_client_cut)
+      | "sa_http_client_req_websocket_connect_unix_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_req_ws_connect" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_post" when n >= 7 ->
+          Some ([ "sa_cx_hc_sse_post" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_read" when n >= 4 ->
+          Some ([ "sa_cx_hc_sse_read" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_poll" when n >= 2 ->
+          Some ([ "sa_cx_hc_sse_poll" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_status" when n >= 1 ->
+          Some ([ "sa_cx_hc_sse_status" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_sse_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_turn" when n >= 11 ->
+          Some ([ "sa_cx_hc_sse_turn" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_turn_ex" when n >= 15 ->
+          Some ([ "sa_cx_hc_sse_turn" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_turn_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_sse_turn_free" ], false, extern_core_http_client_cut)
+      | "sa_http_client_sse_turn_free_all" when n >= 0 ->
+          Some ([ "sa_cx_hc_sse_turn_free" ], false, extern_core_http_client_cut)
+      (* segment119 (102080): sa_http_server whole
+         block, 54 arms *)
+      | "sa_http_server_new" when n >= 1 ->
+          Some ([ "sa_cx_hs_new" ], false, extern_core_http_server_cut)
+      | "sa_http_server_new_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_new" ], false, extern_core_http_server_cut)
+      | "sa_http_server_start" when n >= 4 ->
+          Some ([ "sa_cx_hs_start" ], false, extern_core_http_server_cut)
+      | "sa_http_server_start_v2" when n >= 4 ->
+          Some ([ "sa_cx_hs_start" ], false, extern_core_http_server_cut)
+      | "sa_http_server_accept" when n >= 2 ->
+          Some ([ "sa_cx_hs_accept" ], false, extern_core_http_server_cut)
+      | "sa_http_server_accept_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_accept" ], false, extern_core_http_server_cut)
+      | "sa_http_server_try_ready_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_accept" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_get_method" when n >= 3 ->
+          Some ([ "sa_cx_hs_req_text" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_get_path" when n >= 3 ->
+          Some ([ "sa_cx_hs_req_text" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_get_body" when n >= 3 ->
+          Some ([ "sa_cx_hs_req_text" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_get_target_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_req_target" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_get_query_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_req_target" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_get_header" when n >= 5 ->
+          Some ([ "sa_cx_hs_req_header" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_peer_addr_v2" when n >= 5 ->
+          Some ([ "sa_cx_hs_req_peer" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_free" when n >= 1 ->
+          Some ([ "sa_cx_hs_req_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_req_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_req_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_new" when n >= 3 ->
+          Some ([ "sa_cx_hs_resp_new" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_new_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_resp_new" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_new" when n >= 3 ->
+          Some ([ "sa_cx_hs_resp_new" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_new_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_resp_new" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_add_header_v2" when n >= 5 ->
+          Some ([ "sa_cx_hs_resp_add_header" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_add_header_v2" when n >= 5 ->
+          Some ([ "sa_cx_hs_resp_add_header" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_send_head_v2" when n >= 2 ->
+          Some ([ "sa_cx_hs_resp_send_head" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_set_content_type" when n >= 3 ->
+          Some ([ "sa_cx_hs_resp_set_ct" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_write" when n >= 3 ->
+          Some ([ "sa_cx_hs_stream_write" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_write_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_stream_write" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_flush" when n >= 1 ->
+          Some ([ "sa_cx_hs_stream_flush" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_flush_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_stream_flush" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_end" when n >= 1 ->
+          Some ([ "sa_cx_hs_stream_end" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_end_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_stream_end" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_send" when n >= 3 ->
+          Some ([ "sa_cx_hs_resp_send" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_send_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_resp_send" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_send_file_v2" when n >= 6 ->
+          Some ([ "sa_cx_hs_resp_send_file" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_free" when n >= 1 ->
+          Some ([ "sa_cx_hs_resp_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_resp_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_free" when n >= 1 ->
+          Some ([ "sa_cx_hs_resp_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_resp_stream_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_resp_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_hist_v2" when n >= 3 ->
+          Some ([ "sa_cx_hs_hist" ], false, extern_core_http_server_cut)
+      | "sa_http_server_hist_reset_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_hist_reset" ], false, extern_core_http_server_cut)
+      | "sa_http_server_free" when n >= 1 ->
+          Some ([ "sa_cx_hs_server_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_server_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_set_max_body_bytes" when n >= 2 ->
+          Some ([ "sa_cx_hs_set_max_body" ], false, extern_core_http_server_cut)
+      | "sa_http_server_stop_serving" when n >= 1 ->
+          Some ([ "sa_cx_hs_stop_serving" ], false, extern_core_http_server_cut)
+      | "sa_http_server_serve_threaded" when n >= 5 ->
+          Some ([ "sa_cx_hs_serve_threaded" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_upgrade" when n >= 2 ->
+          Some ([ "sa_cx_hs_ws_upgrade" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_upgrade_v2" when n >= 2 ->
+          Some ([ "sa_cx_hs_ws_upgrade" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_read" when n >= 5 ->
+          Some ([ "sa_cx_hs_ws_read" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_read_v2" when n >= 5 ->
+          Some ([ "sa_cx_hs_ws_read" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_write" when n >= 4 ->
+          Some ([ "sa_cx_hs_ws_write" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_write_v2" when n >= 5 ->
+          Some ([ "sa_cx_hs_ws_write" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_poll_v2" when n >= 4 ->
+          Some ([ "sa_cx_hs_ws_poll" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_close_v2" when n >= 4 ->
+          Some ([ "sa_cx_hs_ws_close" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_free" when n >= 1 ->
+          Some ([ "sa_cx_hs_ws_free" ], false, extern_core_http_server_cut)
+      | "sa_http_server_websocket_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hs_ws_free" ], false, extern_core_http_server_cut)
+      (* segment120 (102190): sa_net + sa_thr arms,
+         69 arms (net 63 incl. flush zero-helper and
+         eleven status arms, thr 6) *)
+      | "sa_thr_tls_get" when n >= 0 ->
+          Some ([ "sa_cx_thr_tls_get" ], false, extern_core_net_thr_cut)
+      | "sa_thr_tls_set" when n >= 1 ->
+          Some ([ "sa_cx_thr_tls_set" ], false, extern_core_net_thr_cut)
+      | "sa_thr_mutex_lock" when n >= 1 ->
+          Some ([ "sa_cx_thr_mutex_lock" ], false, extern_core_net_thr_cut)
+      | "sa_thr_mutex_unlock" when n >= 1 ->
+          Some ([ "sa_cx_thr_mutex_unlock" ], false, extern_core_net_thr_cut)
+      | "sa_thr_cond_wait" when n >= 3 ->
+          Some ([ "sa_cx_thr_cond_wait" ], false, extern_core_net_thr_cut)
+      | "sa_thr_cond_broadcast" when n >= 1 ->
+          Some ([ "sa_cx_thr_cond_broadcast" ], false, extern_core_net_thr_cut)
+      (* segment124 (102728): thr spawn trio arms *)
+      | "sa_sigprocmask" when n >= 3 ->
+          Some
+            ([ "sa_cx_sigprocmask" ], false,
+             extern_core_thr_spawn_cut)
+      | "sa_thr_create" when n >= 4 ->
+          Some
+            ([ "sa_cx_thr_create" ], false,
+             extern_core_thr_spawn_cut)
+      | "sa_thr_join" when n >= 2 ->
+          Some
+            ([ "sa_cx_thr_join" ], false,
+             extern_core_thr_spawn_cut)
+      | "sa_net_ipv4_parse_ascii" when n >= 3 ->
+          Some ([ "sa_cx_net_ipv4_parse" ], false, extern_core_net_thr_cut)
+      | "sa_net_ipv6_parse_ascii" when n >= 3 ->
+          Some ([ "sa_cx_net_ipv6_parse" ], false, extern_core_net_thr_cut)
+      | "sa_net_socket_addr_v4_parse_ascii" when n >= 3 ->
+          Some ([ "sa_cx_net_sock_v4_parse" ], false, extern_core_net_thr_cut)
+      | "sa_net_socket_addr_v6_parse_ascii" when n >= 3 ->
+          Some ([ "sa_cx_net_sock_v6_parse" ], false, extern_core_net_thr_cut)
+      | "sa_net_ipv4_format_ascii" when n >= 4 ->
+          Some ([ "sa_cx_net_ipv4_format" ], false, extern_core_net_thr_cut)
+      | "sa_net_ipv6_format_ascii" when n >= 4 ->
+          Some ([ "sa_cx_net_ipv6_format" ], false, extern_core_net_thr_cut)
+      | "sa_net_socket_addr_v4_format_ascii" when n >= 4 ->
+          Some ([ "sa_cx_net_sock_v4_format" ], false, extern_core_net_thr_cut)
+      | "sa_net_socket_addr_v6_format_ascii" when n >= 4 ->
+          Some ([ "sa_cx_net_sock_v6_format" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_nonblocking" when n >= 2 ->
+          Some ([ "sa_cx_net_set_nonblocking" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_read_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_write_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_nodelay" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_set_ttl" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_read_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_write_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_get_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_peer_addr" when n >= 1 ->
+          Some ([ "sa_cx_net_peer_addr_plain" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_peek" when n >= 3 ->
+          Some ([ "sa_cx_net_stream_peek" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_write" when n >= 3 ->
+          Some ([ "sa_cx_net_stream_write" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_shutdown" when n >= 2 ->
+          Some ([ "sa_cx_net_shutdown" ], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_flush" when n >= 0 ->
+          Some ([], false, extern_core_net_thr_cut)
+      | "sa_net_tcp_listener_bind" when n >= 3 ->
+          Some ([ "sa_cx_net_bind_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_connect" when n >= 3 ->
+          Some ([ "sa_cx_net_connect_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_listener_accept" when n >= 1 ->
+          Some ([ "sa_cx_net_accept_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_listener_local_addr" when n >= 1 ->
+          Some ([ "sa_cx_net_local_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_read" when n >= 3 ->
+          Some ([ "sa_cx_net_read_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_write_all" when n >= 3 ->
+          Some ([ "sa_cx_net_write_all_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_read_exact" when n >= 3 ->
+          Some ([ "sa_cx_net_read_exact_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_stream_close" when n >= 1 ->
+          Some ([ "sa_cx_net_close_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_tcp_listener_close" when n >= 1 ->
+          Some ([ "sa_cx_net_close_fallible" ], true, extern_core_net_thr_cut)
+      | "sa_net_udp_set_nonblocking" when n >= 2 ->
+          Some ([ "sa_cx_net_set_nonblocking" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_join_multicast_v4" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_leave_multicast_v4" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_join_multicast_v6" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_leave_multicast_v6" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_bind" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_bind_plain" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_connect" when n >= 4 ->
+          Some ([ "sa_cx_net_udp_connect" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_local_addr" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_local_plain" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_send" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_send" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_recv" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_recv" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_peek" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_recv" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_send_to" when n >= 6 ->
+          Some ([ "sa_cx_net_udp_send_to" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_recv_from" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_recv_from" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_peek_from" when n >= 3 ->
+          Some ([ "sa_cx_net_udp_recv_from" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_read_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_write_timeout" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_broadcast" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_ttl" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_multicast_loop_v4" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_set_multicast_ttl_v4" when n >= 2 ->
+          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+      | "sa_net_udp_close" when n >= 1 ->
+          Some ([ "sa_cx_net_udp_close" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_kind" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_kind" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_is_unnamed" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_is_unnamed" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_path_ptr" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_path_ptr" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_path_len" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_path_len" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_abstract_ptr" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_abstract_ptr" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_abstract_len" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_abstract_len" ], false, extern_core_net_thr_cut)
+      | "sa_net_unix_addr_free" when n >= 1 ->
+          Some ([ "sa_cx_net_unix_addr_free" ], true, extern_core_net_thr_cut)
+      | "sa_net_addr_host" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_host" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_host_len" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_host_len" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_port" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_port" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_family" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_family" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_scope_id" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_scope_id" ], false, extern_core_net_thr_cut)
+      | "sa_net_addr_free" when n >= 1 ->
+          Some ([ "sa_cx_net_addr_free" ], true, extern_core_net_thr_cut)
+      (* segment121 (102341): sa_fmt whole group *)
+      | "sa_fmt_f64" when n >= 1 ->
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_f64_handle" ]), false, extern_core_http_fmt_cut)
+      | "sa_fmt_i64" when n >= 1 ->
+          Some ([ "sa_fmt_new"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_u64" when n >= 1 ->
+          Some ([ "sa_fmt_new"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_f64_shortest" when n >= 1 ->
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_new"; "sa_fmt_shortest"; "sa_tmp"; "sa_tl" ]), false, extern_core_http_fmt_cut)
+      | "sa_fmt_bool" when n >= 1 ->
+          Some ([ "sa_fmt_new" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_bytes" when n >= 2 ->
+          Some ([ "sa_fmt_new" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_buffer_data" when n >= 1 ->
+          Some ([ "sa_fmt_data" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_buffer_len" when n >= 1 ->
+          Some ([ "sa_fmt_len" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_buffer_free" when n >= 1 ->
+          Some ([ "sa_fmt_free" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_f64_into" when n >= 5 ->
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_f64_into_cap" ]), false, extern_core_http_fmt_cut)
+      | "sa_fmt_i64_into" when n >= 5 ->
+          Some ([ "sa_fmt_into"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_u64_into" when n >= 5 ->
+          Some ([ "sa_fmt_into"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_bool_into" when n >= 4 ->
+          Some ([ "sa_fmt_into" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_f64_shortest_into" when n >= 4 ->
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_into"; "sa_fmt_shortest"; "sa_tmp"; "sa_tl" ]), false, extern_core_http_fmt_cut)
+      | "sa_fmt_bytes_into" when n >= 5 ->
+          Some ([ "sa_fmt_into" ], false, extern_core_http_fmt_cut)
+      | "sa_fmt_buffer_write_to" when n >= 2 ->
+          Some ([ "sa_cx_st_fmt_write_to" ], false, extern_core_http_fmt_cut)
+      (* segment121 (102341): sa_http remaining *)
+      | "sa_http_fetch_bytes" when n >= 5 ->
+          Some ([ "sa_cx_hc_fetch_bytes" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_write" when n >= 4 ->
+          Some ([ "sa_cx_hc_ws_write" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_write_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_ws_write_v2" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_read" when n >= 5 ->
+          Some ([ "sa_cx_hc_ws_read" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_read_v2" when n >= 5 ->
+          Some ([ "sa_cx_hc_ws_read" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_poll_v2" when n >= 4 ->
+          Some ([ "sa_cx_hc_ws_poll_v2" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_close_v2" when n >= 4 ->
+          Some ([ "sa_cx_hc_ws_close_v2" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_free" when n >= 1 ->
+          Some ([ "sa_cx_hc_ws_free" ], false, extern_core_http_fmt_cut)
+      | "sa_http_websocket_free_v2" when n >= 1 ->
+          Some ([ "sa_cx_hc_ws_free" ], false, extern_core_http_fmt_cut)
+      (* segment122 (102468): sa_netx whole group *)
+      | "sa_netx_init" when n >= 2 ->
+          Some ([ "sa_cx_netx_init" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_listen" when n >= 3 ->
+          Some ([ "sa_cx_netx_listen" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_recv_ticket" when n >= 2 ->
+          Some ([ "sa_cx_netx_recv_ticket" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_push_outbound" when n >= 4 ->
+          Some ([ "sa_cx_netx_push" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_broadcast" when n >= 5 ->
+          Some ([ "sa_cx_netx_broadcast" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_close_slot" when n >= 1 ->
+          Some ([ "sa_cx_netx_close_slot" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_netx_shutdown" when n >= 0 ->
+          Some ([ "sa_cx_netx_shutdown" ], false, extern_core_netx_rsa_modstate_cut)
+      (* segment122 (102468): sa_rsa whole group *)
+      | "sa_rsa_jwk_to_spki" when n >= 7 ->
+          Some ([ "sa_cx_der_rsa_jwk_to_spki" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_spki_to_jwk" when n >= 5 ->
+          Some ([ "sa_cx_der_rsa_spki_to_jwk" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_pkcs1_verify" when n >= 8 ->
+          Some ([ "sa_cx_rsa_pkcs1_verify" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_pkcs1_sign" when n >= 8 ->
+          Some ([ "sa_cx_rsa_pkcs1_sign" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_oaep_sha256_decrypt" when n >= 9 ->
+          Some ([ "sa_cx_cr_rsa_oaep_decrypt" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_rsa_generate_keypair" when n >= 7 ->
+          Some ([ "sa_cx_cr_rsa_keygen" ], false, extern_core_netx_rsa_modstate_cut)
+      (* segment122 (102468): sa_modstate whole group *)
+      | "sa_modstate_get_u64" when n >= 1 ->
+          Some ([ "sa_cx_modstate_get" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_modstate_get" when n >= 1 ->
+          Some ([ "sa_cx_modstate_get" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_modstate_set_u64" when n >= 2 ->
+          Some ([ "sa_cx_modstate_set" ], false, extern_core_netx_rsa_modstate_cut)
+      | "sa_modstate_set" when n >= 2 ->
+          Some ([ "sa_cx_modstate_set" ], false, extern_core_netx_rsa_modstate_cut)
+      (* segment123 (102646): sa_ecdsa corpus group *)
+      | "sa_ecdsa_p256_public_key_from_spki" when n >= 3 ->
+          Some ([ "sa_cx_der_ecdsa_from_spki" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_p256_sign" when n >= 4 ->
+          Some ([ "sa_cx_ecdsa_sign" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_p256_verify" when n >= 5 ->
+          Some ([ "sa_cx_ecdsa_verify" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_p256_verify_prehashed" when n >= 4 ->
+          Some ([ "sa_cx_ecdsa_verify_prehashed" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_signature_der_to_raw" when n >= 3 ->
+          Some ([ "sa_cx_cr_ecdsa_der_to_raw" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ecdsa_signature_raw_to_der" when n >= 4 ->
+          Some ([ "sa_cx_cr_ecdsa_raw_to_der" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      (* segment123 (102646): sa_x509 group *)
+      | "sa_x509_spki" when n >= 5 ->
+          Some ([ "sa_cx_der_x509_field" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_x509_subject" when n >= 5 ->
+          Some ([ "sa_cx_der_x509_field" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_x509_subject_cn" when n >= 5 ->
+          Some ([ "sa_cx_der_x509_subject_cn" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_x509_public_key" when n >= 6 ->
+          Some ([ "sa_cx_der_x509_public_key" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_x509_validity" when n >= 4 ->
+          Some ([ "sa_cx_cr_x509_validity" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      (* segment123 (102646): sa_ed25519 group *)
+      | "sa_ed25519_public_key_from_spki" when n >= 3 ->
+          Some ([ "sa_cx_der_ed_from_spki" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ed25519_seed_from_pkcs8" when n >= 3 ->
+          Some ([ "sa_cx_der_ed_seed_pkcs8" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ed25519_public_key" when n >= 2 ->
+          Some ([ "sa_cx_ed_public_key" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ed25519_sign" when n >= 4 ->
+          Some ([ "sa_cx_ed_sign" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_ed25519_verify" when n >= 5 ->
+          Some ([ "sa_cx_ed_verify" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      (* segment123 (102646): sa_time corpus group *)
+      | "sa_time_instant_ns" when n >= 0 ->
+          Some ([ "sa_cx_time_now_ns" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_time_cpu_ns" when n >= 0 ->
+          Some ([ "sa_cx_time_now_ns" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      | "sa_time_sleep_ms" when n >= 1 ->
+          Some ([ "sa_cx_time_sleep_ms" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+      (* segment129 (103383): sa_std_tls_client +
+         sa_std_tls_shaped corpus groups *)
+      | "sa_std_tls_client_connect" when n >= 4 ->
+          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_connect_config" when n >= 5 ->
+          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_start_tls" when n >= 5 ->
+          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_add_ca_file" when n >= 2 ->
+          Some ([ "sa_cx_oi1_add_ca" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_read" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_write" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_close" when n >= 1 ->
+          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_status_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_client_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_start_tls" when n >= 6 ->
+          Some ([ "sa_cx_of1_connect" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_read" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_write" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_close" when n >= 1 ->
+          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_negotiated_json" when n >= 2 ->
+          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_peer_cert_chain_json" when n >= 2 ->
+          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_session_blob" when n >= 2 ->
+          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_hello_ja3" when n >= 4 ->
+          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_hello_ja3_string" when n >= 4 ->
+          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_hello_ja4" when n >= 4 ->
+          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_client_shaped_cut)
+      | "sa_std_tls_shaped_supported" when n >= 1 ->
+          Some ([ "sa_cx_oc1_supported" ], false, extern_core_tls_client_shaped_cut)
+      (* segment146 (105510): sa_std_ssh corpus
+         group, all single-helper value, no
+         prelude, no status arm, no conditional
+         name (buffer trio probe fam 7, og1
+         client/session/channel/sftp, oh1 server) *)
+      | "sa_std_ssh_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_probe_data" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_supported" when n >= 1 ->
+          Some ([ "sa_cx_og1_supported" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_client_connect" when n >= 4 ->
+          Some ([ "sa_cx_og1_connect" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_hostkey_fingerprint" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_auth_password" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_auth_keyfile" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_exec" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_sftp_read" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_sftp_write" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_sftp_stat" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_session_close" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_channel_write" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_channel_read" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_channel_send_exit" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_channel_close" when n >= 1 ->
+          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_listen" when n >= 6 ->
+          Some ([ "sa_cx_oh1_listen" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_accept" when n >= 2 ->
+          Some ([ "sa_cx_oh1_accept" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_channel_accept" when n >= 2 ->
+          Some ([ "sa_cx_oh1_accept" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_auth_next" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_auth_accept" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_auth_deny" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_bind_close" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_channel_exec" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      | "sa_std_ssh_server_session_close" when n >= 1 ->
+          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+      (* segment147 (105658): sa_std_tls_server
+         corpus group, all single-helper value,
+         no prelude, no status arm (probe
+         status/buffer pair, oc1 supported, od1
+         ctx ten, oe1 read/write/close) *)
+      | "sa_std_tls_server_status_json" when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_supported" when n >= 1 ->
+          Some ([ "sa_cx_oc1_supported" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_create" when n >= 5 ->
+          Some ([ "sa_cx_od1_create_files" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_create_memory" when n >= 5 ->
+          Some ([ "sa_cx_od1_create_memory" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_free" when n >= 1 ->
+          Some ([ "sa_cx_od1_ctx_free" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_require_client_cert" when n >= 3 ->
+          Some ([ "sa_cx_od1_require" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_set_alpn" when n >= 3 ->
+          Some ([ "sa_cx_od1_set_alpn" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_ctx_set_version_bounds" when n >= 3 ->
+          Some ([ "sa_cx_od1_version_bounds" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_accept" when n >= 3 ->
+          Some ([ "sa_cx_od1_accept" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_negotiated_json" when n >= 2 ->
+          Some ([ "sa_cx_od1_session_json" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_peer_cert_chain_json" when n >= 2 ->
+          Some ([ "sa_cx_od1_session_json" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_session_verify_result" when n >= 2 ->
+          Some ([ "sa_cx_od1_verify" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_read" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_write" when n >= 4 ->
+          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_server_cut)
+      | "sa_std_tls_server_close" when n >= 1 ->
+          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_server_cut)
+      | _ -> None
+    in
+    match arm with
+    | None -> None
+    | Some (helpers, status, cut) ->
+        Some
+          ( List.sort_uniq String.compare
+              ([ "SA_CORE_LINK"; sanitize s.fname ] @ helpers
+               @ List.mapi
+                   (fun i _ -> Printf.sprintf "sa_p%d" i)
+                   s.params
+               @ (if s.return_fallible || status then
+                    [ "sa_fallible" ]
+                  else [])
+               @ (if status then [ "sa_fr" ] else [])),
+            cut )
+  in
+  (* segment116 (101786): whitespace run before the
+     next extern body chunk (one newline after a
+     definition, two after a blank-line family
+     tail), except a preceding preprocessor chunk
+     owns its trailing newline (segment107 shape);
+     shared by the weak-stub (segment115) and
+     core-link registrations *)
+  let preceding_ws_prefix () =
+    let start = Buffer.length buf in
+    let is_ws c =
+      c = ' ' || c = '\t' || c = '\n' || c = '\r'
+    in
+    let rec back i =
+      if i > 0 && is_ws (Buffer.nth buf (i - 1))
+      then back (i - 1)
+      else i
+    in
+    let run_start = back start in
+    if run_start = 0 then start
+    else begin
+      let rec line_start i =
+        if i > 0 && Buffer.nth buf (i - 1) <> '\n'
+        then line_start (i - 1)
+        else i
+      in
+      let ls = line_start run_start in
+      if ls < run_start && Buffer.nth buf ls = '#'
+      then begin
+        let rec first_nl i =
+          if i < start && Buffer.nth buf i <> '\n'
+          then first_nl (i + 1)
+          else i
+        in
+        let nl = first_nl run_start in
+        if nl < start then start - (nl + 1) else 0
+      end
+      else start - run_start
+    end
+  in
   let emit_weak_stub ~fatal (s : func_sig) =
     (* parameters are named (and voided) because omitting parameter
        names in a definition is a pre-C23 extension that
@@ -10677,6 +14276,327 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
            emit (Printf.sprintf "  return (%s)-1;" (c_type t))
        | t -> emit (Printf.sprintf "  return (%s)0;" (c_type t)));
     emit "}"
+  in
+  (* segment145 (relay 105207): provider chunk
+     true definitions for the 31 runtime-prelude
+     names, emitted only under
+     [stream145_provider_active] (stream131
+     multi-chunk).  Signature shape is the weak
+     stub's (declared C types), linkage strong:
+     the carrier union dedups identical pieces
+     to one definition, sharing carrier static
+     state with the core surface.  An arity or
+     fallible mismatch declines to the weak
+     stub, loud as before.  Bodies call the
+     sa_cx_prov_* helpers emitted once per
+     chunk right before the extern loop. *)
+  let provider_arity = function
+    | "sa_access" | "sa_chmod" | "sa_dup2"
+    | "sa_fcntl" | "sa_fd_read" | "sa_ioctl"
+    | "sa_lstat" | "sa_stat"
+    | "sa_unix_lockf"
+    | "sa_unix_waitpid" -> 3
+    | "sa_fchmod" | "sa_pipe" | "sa_fstat"
+    | "sa_pty_master_fd" | "sa_unix_kill"
+    | "sa_unix_setpgid"
+    | "sa_term_restore_install" -> 2
+    | "sa_alarm" | "sa_fd_close"
+    | "sa_signal_default" | "sa_signal_ignore"
+    | "sa_signal_watch"
+    | "sa_term_restore_set_active"
+    | "sa_thr_detach" | "sa_thr_exit"
+    | "sa_unix_getpgid" | "sa_unix_getsid" -> 1
+    | "sa_unix_fork" | "sa_unix_setsid" -> 0
+    | "sa_unix_execve" -> 6
+    | "sa_pty_spawn_cwd" -> 9
+    | _ -> -1
+  in
+  let provider_refs (s : func_sig) =
+    List.sort_uniq String.compare
+      ([ sanitize s.fname ]
+       @ List.mapi
+           (fun i _ -> Printf.sprintf "sa_p%d" i)
+           s.params
+       @ [ "sa_cx_prov_path"; "sa_cx_prov_neg";
+           "sa_cx_prov_stat_fill";
+           "sa_cx_prov_execve";
+           "sa_cx_prov_pty_spawn_cwd";
+           "sa_cx_prov_term_restore_install";
+           "sa_cx_prov_term_restore_set_active";
+           "sa_cx_prov_alarm"; "sa_cx_sig_handler";
+           "sa_cx_sig_mask"; "sa_cx_pty_find";
+           "sa_cx_pty_ent"; "sa_cx_ptys";
+           "sa_cx_ptys_n"; "sa_cx_pty_next";
+           "sa_cx_tm_ioctl_winsz";
+           "sa_cx_prov_open_options";
+           "sa_cx_prov_file_seek";
+           "sa_cx_prov_file_sync";
+           "sa_cx_prov_file_truncate";
+           "sa_cx_prov_fd_dup_raw";
+           "sa_cx_prov_fd_is_terminal";
+           "sa_cx_prov_term_winsize";
+           "sa_cx_prov_term_raw_enter";
+           "sa_cx_prov_term_raw_leave";
+           "sa_cx_prov_epoll_create";
+           "sa_cx_prov_epoll_ctl";
+           "sa_cx_prov_epoll_wait";
+           "sa_cx_prov_epoll_close";
+           "sa_cx_prov_shutdown";
+           "sa_cx_prov_set_nonblocking" ])
+  in
+  let emit_provider (s : func_sig) : bool =
+    let n = List.length s.params in
+    if s.return_fallible
+       || provider_arity s.fname <> n
+    then false
+    else begin
+      let body =
+        match s.fname with
+        | "sa_fd_read" ->
+            "  if (sa_p2 < 0) { errno = 22; return -1; }\n\
+            \  return (int64_t)read((int)sa_p0, sa_p1, \
+             (unsigned long)sa_p2);"
+        | "sa_fd_close" ->
+            "  return (int64_t)close((int)sa_p0);"
+        | "sa_access" ->
+            "  char *p = sa_cx_prov_path(sa_p0, sa_p1);\n\
+            \  int r;\n\
+            \  if (!p) return sa_cx_prov_neg();\n\
+            \  r = access(p, (int)sa_p2);\n\
+            \  free(p);\n\
+            \  return r == 0 ? 0 : sa_cx_prov_neg();"
+        | "sa_chmod" ->
+            "  char *p = sa_cx_prov_path(sa_p0, sa_p1);\n\
+            \  int r;\n\
+            \  if (!p) return sa_cx_prov_neg();\n\
+            \  r = chmod(p, (unsigned int)sa_p2);\n\
+            \  free(p);\n\
+            \  return r == 0 ? 0 : sa_cx_prov_neg();"
+        | "sa_fchmod" ->
+            "  return fchmod((int)sa_p0, \
+             (unsigned int)sa_p1) == 0 ? 0 \
+             : sa_cx_prov_neg();"
+        | "sa_dup2" ->
+            "  int r = (sa_p2 & 524288) \
+             ? dup3((int)sa_p0, (int)sa_p1, 524288) \
+             : dup2((int)sa_p0, (int)sa_p1);\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_fcntl" ->
+            "  int r = fcntl((int)sa_p0, (int)sa_p1, \
+             (long)sa_p2);\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_ioctl" ->
+            "  int r = ioctl((int)sa_p0, \
+             (unsigned long)sa_p1, (long)sa_p2);\n\
+            \  return r < 0 ? (int64_t)sa_cx_prov_neg() \
+             : (int64_t)r;"
+        | "sa_pipe" ->
+            "  int fds[2];\n\
+            \  int fl = (int)sa_p1 & (524288 | 2048);\n\
+            \  if (!sa_p0) { errno = 22; \
+             return sa_cx_prov_neg(); }\n\
+            \  if (pipe2(fds, fl) != 0) \
+             return sa_cx_prov_neg();\n\
+            \  ((int32_t *)sa_p0)[0] = fds[0];\n\
+            \  ((int32_t *)sa_p0)[1] = fds[1];\n\
+            \  return 0;"
+        | "sa_stat" | "sa_lstat" ->
+            Printf.sprintf
+              "  char *p = sa_cx_prov_path(sa_p0, sa_p1);\n\
+              \  int r;\n\
+              \  if (!p) return sa_cx_prov_neg();\n\
+              \  r = sa_cx_prov_stat_fill(%s, p, -1, sa_p2);\n\
+              \  free(p);\n\
+              \  return r;"
+              (if s.fname = "sa_stat" then "0" else "1")
+        | "sa_fstat" ->
+            "  return sa_cx_prov_stat_fill(2, \
+             (const char *)0, (int)sa_p0, sa_p1);"
+        | "sa_signal_watch" ->
+            "  return signal((int)sa_p0, \
+             (void *)(uintptr_t)sa_cx_sig_handler) \
+             == (void *)(uintptr_t)-1 \
+             ? (int64_t)sa_cx_prov_neg() : 0;"
+        | "sa_signal_ignore" ->
+            "  return signal((int)sa_p0, \
+             (void *)(uintptr_t)1) \
+             == (void *)(uintptr_t)-1 \
+             ? (int64_t)sa_cx_prov_neg() : 0;"
+        | "sa_signal_default" ->
+            "  return signal((int)sa_p0, (void *)0) \
+             == (void *)(uintptr_t)-1 \
+             ? (int64_t)sa_cx_prov_neg() : 0;"
+        | "sa_alarm" ->
+            "  return sa_cx_prov_alarm(sa_p0);"
+        | "sa_thr_detach" ->
+            "  int r = pthread_detach(\
+             (unsigned long)sa_p0);\n\
+            \  return r == 0 ? 0 : -r;"
+        | "sa_thr_exit" ->
+            "  pthread_exit((void *)(uintptr_t)sa_p0);"
+        | "sa_unix_fork" ->
+            "  int r = fork();\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_unix_execve" ->
+            "  return sa_cx_prov_execve(sa_p0, sa_p1, \
+             sa_p2, sa_p3, sa_p4, sa_p5);"
+        | "sa_unix_waitpid" ->
+            "  int st = 0;\n\
+            \  int r = waitpid((int)sa_p0, &st, \
+             (int)sa_p2);\n\
+            \  if (r < 0) return sa_cx_prov_neg();\n\
+            \  if (sa_p1) *(int32_t *)sa_p1 = st;\n\
+            \  return r;"
+        | "sa_unix_kill" ->
+            "  return kill((int)sa_p0, (int)sa_p1) == 0 \
+             ? 0 : sa_cx_prov_neg();"
+        | "sa_unix_setsid" ->
+            "  int r = setsid();\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_unix_setpgid" ->
+            "  return setpgid((int)sa_p0, (int)sa_p1) \
+             == 0 ? 0 : sa_cx_prov_neg();"
+        | "sa_unix_getpgid" ->
+            "  int r = getpgid((int)sa_p0);\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_unix_getsid" ->
+            "  int r = getsid((int)sa_p0);\n\
+            \  return r < 0 ? sa_cx_prov_neg() : r;"
+        | "sa_unix_lockf" ->
+            "  return lockf((int)sa_p0, (int)sa_p1, \
+             (long)sa_p2) == 0 ? 0 : sa_cx_prov_neg();"
+        | "sa_pty_master_fd" ->
+            "  sa_cx_pty_ent *e = \
+             sa_cx_pty_find((uint64_t)sa_p0);\n\
+            \  if (!sa_p1) return 1;\n\
+            \  if (!e) return 2;\n\
+            \  *(int64_t *)sa_p1 = e->master;\n\
+            \  return 0;"
+        | "sa_pty_spawn_cwd" ->
+            "  return sa_cx_prov_pty_spawn_cwd(sa_p0, \
+             sa_p1, sa_p2, sa_p3, sa_p4, sa_p5, sa_p6, \
+             sa_p7, sa_p8);"
+        | "sa_term_restore_install" ->
+            "  return sa_cx_prov_term_restore_install(\
+             sa_p0, sa_p1);"
+        | "sa_term_restore_set_active" ->
+            "  return \
+             sa_cx_prov_term_restore_set_active(sa_p0);"
+        | _ -> ""
+      in
+      if body = "" then false
+      else begin
+        emit
+          (Printf.sprintf "%s %s(%s) {"
+             (extern_ret_type s) (sanitize s.fname)
+             (extern_params s true));
+        emit "#if defined(_WIN32)";
+        emit
+          (match s.fname with
+           | "sa_thr_exit" -> "  return;"
+           | "sa_term_restore_install"
+           | "sa_term_restore_set_active" ->
+               "  return 0;"
+           | _ ->
+               Printf.sprintf "  return (%s)-38;"
+                 (extern_ret_type s));
+        emit "#else";
+        emit body;
+        emit "#endif";
+        emit "}";
+        true
+      end
+    end
+  in
+  (* segment145 (relay 105207): bear-shape
+     fd-handle overrides.  The komodo runtime
+     contract (runtime.sa call sites) spells
+     fs/term/epoll handles as fd + 1000000 and
+     seek/sync/truncate take the bare fd; the
+     core mirror's fs_next table handles make
+     the runtime compute fd = handle - 1000000
+     onto the std descriptors (strace: version
+     text written to a closed stdout).  In
+     provider mode these core names emit the
+     bear shape instead of the core mirror;
+     default/single/stream130 keep the core
+     mirror bytes.  Signature is the core slot
+     form, linkage strong, carrier-union
+     deduped like the provider definitions. *)
+  let stream145_override_externs =
+    [ "sa_std_fs_open_options";
+      "sa_std_fs_file_seek"; "sa_fs_file_sync";
+      "sa_fs_file_truncate"; "sa_std_fd_dup_raw";
+      "sa_std_fd_is_terminal"; "sa_term_winsize";
+      "sa_term_raw_enter"; "sa_term_raw_leave";
+      "sa_term_epoll_create"; "sa_term_epoll_ctl";
+      "sa_term_epoll_wait"; "sa_term_epoll_close";
+      "sa_net_tcp_stream_shutdown";
+      "sa_std_net_tcp_stream_set_nonblocking" ]
+  in
+  let stream145_is_override_extern (s : func_sig) =
+    !stream145_provider_active
+    && List.mem s.fname stream145_override_externs
+  in
+  let emit_provider_override (s : func_sig) : bool =
+    let n = List.length s.params in
+    let call =
+      match (s.fname, n) with
+      | "sa_std_fs_open_options", 6 ->
+          Some
+            "sa_cx_prov_open_options(sa_p0, sa_p1, \
+             sa_p2, sa_p3, sa_p4, sa_p5)"
+      | "sa_std_fs_file_seek", 4 ->
+          Some
+            "sa_cx_prov_file_seek(sa_p0, sa_p1, \
+             sa_p2, sa_p3)"
+      | "sa_fs_file_sync", 1 ->
+          Some "sa_cx_prov_file_sync(sa_p0)"
+      | "sa_fs_file_truncate", 2 ->
+          Some "sa_cx_prov_file_truncate(sa_p0, sa_p1)"
+      | "sa_std_fd_dup_raw", 2 ->
+          Some "sa_cx_prov_fd_dup_raw(sa_p0, sa_p1)"
+      | "sa_std_fd_is_terminal", 2 ->
+          Some
+            "sa_cx_prov_fd_is_terminal(sa_p0, sa_p1)"
+      | "sa_term_winsize", 2 ->
+          Some "sa_cx_prov_term_winsize(sa_p0, sa_p1)"
+      | "sa_term_raw_enter", 2 ->
+          Some "sa_cx_prov_term_raw_enter(sa_p0, sa_p1)"
+      | "sa_term_raw_leave", 1 ->
+          Some "sa_cx_prov_term_raw_leave(sa_p0)"
+      | "sa_term_epoll_create", 2 ->
+          Some "sa_cx_prov_epoll_create(sa_p0, sa_p1)"
+      | "sa_term_epoll_ctl", 5 ->
+          Some
+            "sa_cx_prov_epoll_ctl(sa_p0, sa_p1, \
+             sa_p2, sa_p3, sa_p4)"
+      | "sa_term_epoll_wait", 5 ->
+          Some
+            "sa_cx_prov_epoll_wait(sa_p0, sa_p1, \
+             sa_p2, sa_p3, sa_p4)"
+      | "sa_term_epoll_close", 1 ->
+          Some "sa_cx_prov_epoll_close(sa_p0)"
+      | "sa_net_tcp_stream_shutdown", 2 ->
+          Some "sa_cx_prov_shutdown(sa_p0, sa_p1)"
+      | "sa_std_net_tcp_stream_set_nonblocking", 2 ->
+          Some "sa_cx_prov_set_nonblocking(sa_p0, sa_p1)"
+      | _ -> None
+    in
+    match call with
+    | None -> false
+    | Some c ->
+        emit
+          (Printf.sprintf "%s %s(%s) {"
+             (core_ret_type s) (sanitize s.fname)
+             (core_params s));
+        emit "#if defined(_WIN32)";
+        emit "  return (uint64_t)-38;";
+        emit "#else";
+        emit (Printf.sprintf "  return (uint64_t)%s;" c);
+        emit "#endif";
+        emit "}";
+        true
   in
   let core_present =
     List.exists (fun s -> List.mem s.fname core_externs) externs
@@ -10889,6 +14809,17 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
   return r;
 }
 |} ];
+  let thr_spawn_present =
+    List.exists
+      (fun s ->
+         List.mem s.fname
+           [ "sa_sigprocmask"; "sa_thr_create";
+             "sa_thr_join" ]
+         || (stream145_is_provider_extern s
+             && List.mem s.fname
+                  [ "sa_thr_detach"; "sa_thr_exit" ]))
+      externs
+  in
   let thr_present =
     List.exists
       (fun s ->
@@ -10897,12 +14828,19 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
              "sa_thr_mutex_lock"; "sa_thr_mutex_unlock";
              "sa_thr_cond_wait"; "sa_thr_cond_broadcast";
              "sa_fd_write"; "sa_last_errno";
-             "sa_signal_pending" ])
+             "sa_signal_pending" ]
+         || (stream145_is_provider_extern s
+             && List.mem s.fname
+                  [ "sa_fd_read"; "sa_fd_close";
+                    "sa_signal_watch";
+                    "sa_signal_ignore";
+                    "sa_signal_default"; "sa_alarm" ]))
       externs
   in
-  if thr_present then
-    emit
-      {|/* thr family + fd/errno/signal gaps (ococ hello
+  if thr_present then begin
+    emit_family_pieces ~cut:thr_other_cut
+      ~exact_last:true thr_other_head_decl
+      [ {|/* thr family + fd/errno/signal gaps (ococ hello
    blocker, komodo 67800 signatures, 67894 nails): one
    _Thread_local slot, unset reads 0; mutex/cond live in
    zeroed 32-byte slots and are NOT cast to pthread
@@ -10921,63 +14859,108 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
    Non-linux: mutex/cond degrade to atomic spin/spurious
    shapes (registered), windows TLS is a plain static. */
 #if !defined(_WIN32)
-#include <errno.h>
-#if defined(__has_include)
-# if __has_include(<time.h>)
-#  include <time.h>
-# endif
-#endif
-/* Strict C99 hides the POSIX prototypes used below
+|} ];
+    emit_family_pieces ~cut:thr_fd_sig_cut
+      ~exact_first:true thr_pp_decl
+      [ {|#include <errno.h>
+|};
+        {|#if defined(__has_include)
+|};
+        {|# if __has_include(<time.h>)
+|};
+        {|#  include <time.h>
+|};
+        {|# endif
+|};
+        {|#endif
+|};
+        {|/* Strict C99 hides the POSIX prototypes used below
    (write/syscall/signal/clock_gettime, struct timespec);
    self-declare over ABI-identical shapes, the io_time
    chunk precedent.  signal() replaces sigaction so no
    struct sigaction layout is needed. */
 #if defined(CLOCK_MONOTONIC)
-#define SA_CX_THR_TS struct timespec
-#define SA_CX_THR_CLOCK_MONO CLOCK_MONOTONIC
-#elif defined(__linux__)
-#ifndef SA_CX_TIMESPEC_DEFINED
-#define SA_CX_TIMESPEC_DEFINED 1
-struct sa_cx_timespec { long tv_sec; long tv_nsec; };
+|};
+        {|#define SA_CX_THR_TS struct timespec
+|};
+        {|#define SA_CX_THR_CLOCK_MONO CLOCK_MONOTONIC
+|};
+        {|#elif defined(__linux__)
+|};
+        {|#ifndef SA_CX_TIMESPEC_DEFINED
+|};
+        {|#define SA_CX_TIMESPEC_DEFINED 1
+|};
+        {|struct sa_cx_timespec { long tv_sec; long tv_nsec; };|};
+        {|
 #endif
-int clock_gettime(int, struct sa_cx_timespec *);
+|};
+        {|int clock_gettime(int, struct sa_cx_timespec *);|};
+        {|
 #define SA_CX_THR_TS struct sa_cx_timespec
-#define SA_CX_THR_CLOCK_MONO 1
-#endif
-long write(int, const void *, unsigned long);
-/* KF-NBR-07 (muse 86837): the SA-shape void* declaration,
+|};
+        {|#define SA_CX_THR_CLOCK_MONO 1
+|};
+        {|#endif
+|};
+        {|long write(int, const void *, unsigned long);|} ];
+    emit_family_pieces ~cut:thr_other_cut
+      thr_other_kf_decl
+      [ {|/* KF-NBR-07 (muse 86837): the SA-shape void* declaration,
    the same shape the mem_direct chunk emits for a declared
    signal extern; the ISO fn-pointer shape here conflicted
    with it when both chunks were present (signal +
    sa_last_errno failed to compile).  The ABI is the same
    pointer either way. */
-void *signal(int, void *);
-#if defined(__linux__)
-long syscall(long, ...);
+void *signal(int, void *);|} ];
+    emit_family_pieces ~cut:thr_fd_sig_cut
+      thr_fd_sig_decl
+      [ {|#if defined(__linux__)
+|};
+        {|long syscall(long, ...);|};
+        {|
 #if defined(SYS_futex)
-#define SA_CX_FUTEX_NR SYS_futex
-#elif defined(__x86_64__)
-#define SA_CX_FUTEX_NR 202
-#elif defined(__aarch64__)
-#define SA_CX_FUTEX_NR 98
-#endif
-#endif
-#endif
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+|};
+        {|#define SA_CX_FUTEX_NR SYS_futex
+|};
+        {|#elif defined(__x86_64__)
+|};
+        {|#define SA_CX_FUTEX_NR 202
+|};
+        {|#elif defined(__aarch64__)
+|};
+        {|#define SA_CX_FUTEX_NR 98
+|};
+        {|#endif
+|};
+        {|#endif
+|};
+        {|#endif
+|};
+        {|#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
     && !defined(_WIN32)
-static _Thread_local uint64_t sa_cx_thr_tls SA_UNUSED;
+|};
+        {|static _Thread_local uint64_t sa_cx_thr_tls SA_UNUSED;|};
+        {|
 #elif defined(__GNUC__) && !defined(_WIN32)
-static __thread uint64_t sa_cx_thr_tls SA_UNUSED;
+|};
+        {|static __thread uint64_t sa_cx_thr_tls SA_UNUSED;|};
+        {|
 #else
-static uint64_t sa_cx_thr_tls SA_UNUSED;
+|};
+        {|static uint64_t sa_cx_thr_tls SA_UNUSED;|};
+        {|
 #endif
-static SA_UNUSED uint64_t sa_cx_thr_tls_get(void) {
+|};
+        {|static SA_UNUSED uint64_t sa_cx_thr_tls_get(void) {
   return sa_cx_thr_tls;
-}
+}|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_tls_set(uint64_t v) {
   sa_cx_thr_tls = v;
   return 0;
-}
+}|};
+        {|
 static SA_UNUSED int sa_cx_futex(uint32_t *u, int op, uint32_t v,
                                  int64_t timeout_ms) {
 #if defined(SA_CX_FUTEX_NR)
@@ -10993,9 +14976,12 @@ static SA_UNUSED int sa_cx_futex(uint32_t *u, int op, uint32_t v,
   (void)u; (void)op; (void)v; (void)timeout_ms;
   return -1;
 #endif
-}
-static uint32_t sa_cx_thr_null_mutex SA_UNUSED;
-static uint32_t sa_cx_thr_null_cond SA_UNUSED;
+}|};
+        {|
+static uint32_t sa_cx_thr_null_mutex SA_UNUSED;|};
+        {|
+static uint32_t sa_cx_thr_null_cond SA_UNUSED;|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_mutex_lock(void *m) {
   uint32_t *w = (uint32_t *)(m ? m : (void *)&sa_cx_thr_null_mutex);
   uint32_t exp = 0;
@@ -11008,13 +14994,15 @@ static SA_UNUSED int32_t sa_cx_thr_mutex_lock(void *m) {
       return 0;
     sa_cx_futex(w, 0, 2u, -1);
   }
-}
+}|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_mutex_unlock(void *m) {
   uint32_t *w = (uint32_t *)(m ? m : (void *)&sa_cx_thr_null_mutex);
   if (__atomic_exchange_n(w, 0u, __ATOMIC_RELEASE) == 2u)
     sa_cx_futex(w, 1, 1u, -1);
   return 0;
-}
+}|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_cond_wait(void *c, void *m,
                                              int64_t timeout_ms) {
   uint32_t *seq = (uint32_t *)(c ? c : (void *)&sa_cx_thr_null_cond);
@@ -11050,13 +15038,15 @@ static SA_UNUSED int32_t sa_cx_thr_cond_wait(void *c, void *m,
   }
   sa_cx_thr_mutex_lock(m);
   return rc;
-}
+}|};
+        {|
 static SA_UNUSED int32_t sa_cx_thr_cond_broadcast(void *c) {
   uint32_t *seq = (uint32_t *)(c ? c : (void *)&sa_cx_thr_null_cond);
   __atomic_add_fetch(seq, 1u, __ATOMIC_RELEASE);
   sa_cx_futex(seq, 1, 0x7fffffffu, -1);
   return 0;
-}
+}|};
+        {|
 static SA_UNUSED int64_t sa_cx_fd_write(int64_t fd, void *buf,
                                         int64_t len) {
 #if defined(_WIN32)
@@ -11068,24 +15058,31 @@ static SA_UNUSED int64_t sa_cx_fd_write(int64_t fd, void *buf,
   r = write((int)fd, buf, (size_t)len);
   return (int64_t)r;
 #endif
-}
+}|};
+        {|
 static SA_UNUSED int64_t sa_cx_last_errno(void) {
 #if defined(_WIN32)
   return 0;
 #else
   return (int64_t)errno;
 #endif
-}
-static uint64_t sa_cx_sig_mask SA_UNUSED;
-static int sa_cx_sig_installed SA_UNUSED;
+}|};
+        {|
+static uint64_t sa_cx_sig_mask SA_UNUSED;|};
+        {|
+static int sa_cx_sig_installed SA_UNUSED;|};
+        {|
 #if !defined(_WIN32)
-static SA_UNUSED void sa_cx_sig_handler(int sig) {
+|};
+        {|static SA_UNUSED void sa_cx_sig_handler(int sig) {
   if (sig >= 0 && sig < 64)
     __atomic_fetch_or(&sa_cx_sig_mask, (uint64_t)1 << sig,
                       __ATOMIC_SEQ_CST);
-}
+}|};
+        {|
 #endif
-static SA_UNUSED int64_t sa_cx_signal_pending(void) {
+|};
+        {|static SA_UNUSED int64_t sa_cx_signal_pending(void) {
 #if defined(_WIN32)
   return 0;
 #else
@@ -11102,11 +15099,191 @@ static SA_UNUSED int64_t sa_cx_signal_pending(void) {
                                       __ATOMIC_SEQ_CST);
 #endif
 }
+|} ];
+  end;
+  (* segment124 (102728): thr spawn trio helpers,
+     emitted only when one of the three names is
+     declared; see thr_spawn_decl.  Semantics from
+     the hello.sa call sites: how 0/1/2 is the POSIX
+     block/unblock/setmask selector, the mask is the
+     kernel sigset word (bit signo-1, ruled POSIX
+     at relay 102960), old is written only when
+     non-null, success is 0 and failure is -errno
+     (segment125: the linux syscall wrapper returns
+     -1 with errno set, so the helper negates errno,
+     and all three helpers return int64_t so negative
+     codes sign-extend into the slot like fd_write);
+     create runs entry(arg) on a fresh thread with
+     the requested stack size (0 means an explicit
+     8MiB stack per relay 102960, other sizes below
+     16KiB the default stack), out null is EINVAL
+     -22 with no thread created (ruled 102960), the
+     handle is the pthread_t word written to out;
+     join stores the entry return code to out.
+     Windows degrades to -38 (ENOSYS), registered.
+     pthread prototypes are self-declared over the
+     pointer-width pthread_t shape, the residual17
+     precedent; no -lpthread is added by build-c
+     (frozen wiring), glibc>=2.34 carries pthread in
+     libc, older libcs need the flag from the driver,
+     registered. *)
+  if thr_spawn_present then
+    emit_family_pieces thr_spawn_decl
+    [ {|/* thr spawn trio: signal mask + main-stack
+   thread create/join (segment124). */
+#if !defined(_WIN32)
 |};
+      {|int pthread_create(unsigned long *, const void *,
+                   void *(*)(void *), void *);|};
+      {|
+int pthread_join(unsigned long, void **);|};
+      {|
+int pthread_attr_init(void *);|};
+      {|
+int pthread_attr_destroy(void *);|};
+      {|
+int pthread_attr_setstacksize(void *, unsigned long);|};
+      {|
+#if defined(__linux__)
+|};
+      {|long syscall(long, ...);|};
+      {|
+#else
+|};
+      {|int sigemptyset(void *);|};
+      {|
+int sigaddset(void *, int);|};
+      {|
+int sigismember(const void *, int);|};
+      {|
+int pthread_sigmask(int, const void *, void *);|};
+      {|
+#endif
+|};
+      {|#endif
+|};
+      {|static SA_UNUSED int64_t sa_cx_sigprocmask(int64_t how,
+                                             uint64_t set,
+                                             void *oldp) {
+#if defined(_WIN32)
+  (void)how; (void)set; (void)oldp;
+  return -38;
+#elif defined(__linux__)
+  uint64_t oldv = 0;
+  long r;
+#if defined(__x86_64__)
+  r = syscall(14, (int)how, &set,
+              oldp ? (void *)&oldv : (void *)0,
+              (unsigned long)8);
+#elif defined(__aarch64__) || defined(__riscv)
+  r = syscall(135, (int)how, &set,
+              oldp ? (void *)&oldv : (void *)0,
+              (unsigned long)8);
+#else
+  return -38;
+#endif
+  if (r != 0) {
+    extern int *__errno_location(void);
+    return -(int64_t)*__errno_location();
+  }
+  if (oldp) *(uint64_t *)oldp = oldv;
+  return 0;
+#else
+  unsigned char setbuf[128];
+  unsigned char oldbuf[128];
+  int i;
+  int rc;
+  sigemptyset(setbuf);
+  sigemptyset(oldbuf);
+  for (i = 1; i <= 64; i++)
+    if (set & ((uint64_t)1 << (i - 1)))
+      sigaddset(setbuf, i);
+  rc = pthread_sigmask((int)how, setbuf,
+                       oldp ? (void *)oldbuf : (void *)0);
+  if (rc != 0) return -(int64_t)rc;
+  if (oldp) {
+    uint64_t v = 0;
+    for (i = 1; i <= 64; i++)
+      if (sigismember(oldbuf, i) == 1)
+        v |= (uint64_t)1 << (i - 1);
+    *(uint64_t *)oldp = v;
+  }
+  return 0;
+#endif
+}|};
+      {|
+struct sa_cx_thr_spawn_box {
+  uint64_t (*entry)(uint64_t);
+  uint64_t arg;
+};|};
+      {|
+static SA_UNUSED void *sa_cx_thr_trampoline(void *p) {
+  struct sa_cx_thr_spawn_box *box =
+    (struct sa_cx_thr_spawn_box *)p;
+  uint64_t (*entry)(uint64_t) = box->entry;
+  uint64_t arg = box->arg;
+  free(box);
+  return (void *)(uintptr_t)entry(arg);
+}|};
+      {|
+static SA_UNUSED int64_t sa_cx_thr_create(void *entry,
+                                            uint64_t arg,
+                                            uint64_t stack_bytes,
+                                            void *outp) {
+#if defined(_WIN32)
+  (void)entry; (void)arg; (void)stack_bytes; (void)outp;
+  return -38;
+#else
+  struct sa_cx_thr_spawn_box *box;
+  unsigned long tid = 0;
+  int rc;
+  if (!entry || !outp) return -22;
+  box = (struct sa_cx_thr_spawn_box *)malloc(sizeof *box);
+  if (!box) return -12;
+  box->entry = (uint64_t (*)(uint64_t))entry;
+  box->arg = arg;
+  if (stack_bytes == 0) stack_bytes = 8388608;
+  if (stack_bytes >= 16384) {
+    union { void *p; unsigned char b[128]; } attr;
+    rc = pthread_attr_init(&attr);
+    if (rc == 0)
+      rc = pthread_attr_setstacksize(
+        &attr, (unsigned long)stack_bytes);
+    if (rc == 0)
+      rc = pthread_create(&tid, &attr,
+                          sa_cx_thr_trampoline, box);
+    pthread_attr_destroy(&attr);
+  } else {
+    rc = pthread_create(&tid, (void *)0,
+                        sa_cx_thr_trampoline, box);
+  }
+  if (rc != 0) {
+    free(box);
+    return -(int64_t)rc;
+  }
+  *(uint64_t *)outp = (uint64_t)tid;
+  return 0;
+#endif
+}|};
+      {|
+static SA_UNUSED int64_t sa_cx_thr_join(uint64_t handle,
+                                          void *outp) {
+#if defined(_WIN32)
+  (void)handle; (void)outp;
+  return -38;
+#else
+  void *ret = (void *)0;
+  int rc = pthread_join((unsigned long)handle, &ret);
+  if (rc != 0) return -(int64_t)rc;
+  if (outp) *(uint64_t *)outp = (uint64_t)(uintptr_t)ret;
+  return 0;
+#endif
+}|} ];
   let core2_present =
     List.exists (fun s -> List.mem s.fname core2_externs) externs
   in
-  if core2_present then emit_pieces "core2"
+  if core2_present then
+    emit_family_pieces core2_decl
     [ {|/* A-class core helpers (muse 60270): pure-small externs mirrored
    from lib/interp.ml semantics byte for byte (out clearing,
    failure codes, cap and argument order). */
@@ -13138,7 +17315,8 @@ static SA_UNUSED int32_t sa_cx_der_x509_public_key(
                              kids[1].content + 1, kids[1].clen - 1);
 }
 |} ];
-  if rsa_present then emit_pieces "rsa"
+  if rsa_present then
+    emit_family_pieces rsa_decl
     [ {|/* B-class RSA PKCS1 core helpers (muse 60335, order 5):
    sa_rsa_pkcs1_verify/sign mirrored from lib/interp.ml byte for
    byte (SPKI/PKCS#1 public and PKCS#8/PKCS#1 private DER via the
@@ -13427,7 +17605,9 @@ static SA_UNUSED int32_t sa_cx_rsa_pkcs1_sign(
   let bcrypt_present =
     List.exists (fun s -> List.mem s.fname bcrypt_externs) externs
   in
-  if bcrypt_present then emit {|/* B-class bcrypt core helpers (muse 60335, order 6): the two
+  if bcrypt_present then
+    emit_family_pieces bcrypt_decl
+    [ {|/* B-class bcrypt core helpers (muse 60335, order 6): the two
    sa_bcrypt_* names mirrored from lib/bcrypt.ml via
    lib/interp.ml byte for byte (EksBlowfish over the pi-digit
    P-array/S-boxes, bcrypt base64, $2a$/$2b$/$2y$ identical,
@@ -13613,17 +17793,20 @@ static SA_UNUSED const uint32_t sa_cx_bcrypt_pi[1042] = {
   0x85cbfe4eu, 0x8ae88dd8u, 0x7aaaf9b0u, 0x4cf9aa7eu, 0x1948c25cu, 0x02fb8a8cu,
   0x01c36ae4u, 0xd6ebe1f9u, 0x90d4f869u, 0xa65cdea0u, 0x3f09252du, 0xc208e69fu,
   0xb74e6132u, 0xce77e25bu, 0x578fdfe3u, 0x3ac372e6u,
-};
+};|};
+    {|
 typedef struct {
   uint32_t p[18];
   uint32_t s[1024];
-} sa_cx_bcrypt_state;
+} sa_cx_bcrypt_state;|};
+    {|
 static SA_UNUSED uint32_t sa_cx_bcrypt_f(const sa_cx_bcrypt_state *st,
                                          uint32_t x) {
   return ((st->s[(x >> 24) & 0xFF] + st->s[256 + ((x >> 16) & 0xFF)]) ^
           st->s[512 + ((x >> 8) & 0xFF)]) +
          st->s[768 + (x & 0xFF)];
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bcrypt_encrypt(sa_cx_bcrypt_state *st,
                                            uint32_t blk[2]) {
   uint32_t l = blk[0], r = blk[1];
@@ -13645,7 +17828,8 @@ static SA_UNUSED void sa_cx_bcrypt_encrypt(sa_cx_bcrypt_state *st,
   l ^= st->p[17];
   blk[0] = l;
   blk[1] = r;
-}
+}|};
+    {|
 /* Cyclic big-endian word stream over data[0..len); with
    sign_extend, bytes >= 0x80 sign-extend into the word (the
    $2x$ bug).  len is never 0 here (key carries its NUL
@@ -13662,7 +17846,8 @@ static SA_UNUSED uint32_t sa_cx_bcrypt_stream_word(
     w = (w << 8) | b;
   }
   return w;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bcrypt_expand_salt(
     sa_cx_bcrypt_state *st, const unsigned char *key, int64_t klen,
     const unsigned char *salt, int sign_extend) {
@@ -13686,7 +17871,8 @@ static SA_UNUSED void sa_cx_bcrypt_expand_salt(
     st->s[2 * i] = blk[0];
     st->s[2 * i + 1] = blk[1];
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bcrypt_expand_zero(
     sa_cx_bcrypt_state *st, const unsigned char *key, int64_t klen,
     int sign_extend) {
@@ -13706,9 +17892,11 @@ static SA_UNUSED void sa_cx_bcrypt_expand_zero(
     st->s[2 * i] = blk[0];
     st->s[2 * i + 1] = blk[1];
   }
-}
+}|};
+    {|
 static SA_UNUSED const char sa_cx_bcrypt_alpha[] =
-    "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";|};
+    {|
 /* bcrypt's non-standard base64: LSB-first packing.  Writes
    exactly the encoded length (22 for 16 bytes, 31 for 23). */
 static SA_UNUSED void sa_cx_bcrypt_encode(const unsigned char *data,
@@ -13733,11 +17921,13 @@ static SA_UNUSED void sa_cx_bcrypt_encode(const unsigned char *data,
       }
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_bcrypt_b64val(char c) {
   const char *p = strchr(sa_cx_bcrypt_alpha, c);
   return p ? (int)(p - sa_cx_bcrypt_alpha) : -1;
-}
+}|};
+    {|
 /* Decode exactly len bytes; 0 when a character is outside the
    alphabet (the interpreter's decode_base64 raises Not_found
    the same way, reading only the characters it needs). */
@@ -13764,7 +17954,8 @@ static SA_UNUSED int sa_cx_bcrypt_decode(const char *text, int len,
     }
   }
   return 1;
-}
+}|};
+    {|
 /* 23-byte ciphertext for pw[0..pw_len) under 16-byte salt.
    Key material is the password up to its first NUL plus the
    terminator, built in a scratch copy so out may alias pw. */
@@ -13807,7 +17998,8 @@ static SA_UNUSED void sa_cx_bcrypt_ciphertext(
             (unsigned char)(cdata[i] >> (24 - 8 * j));
   free(key);
   free(st);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_bcrypt_format(char minor, int cost,
                                           const unsigned char *salt,
                                           const unsigned char *ct,
@@ -13821,7 +18013,8 @@ static SA_UNUSED void sa_cx_bcrypt_format(char minor, int cost,
   out[6] = '$';
   sa_cx_bcrypt_encode(salt, 16, out + 7);
   sa_cx_bcrypt_encode(ct, 23, out + 29);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_bcrypt_hash(void *pw, int64_t pw_len,
                                            int64_t cost, void *out,
                                            int64_t cap,
@@ -13851,7 +18044,8 @@ static SA_UNUSED int32_t sa_cx_bcrypt_hash(void *pw, int64_t pw_len,
   if (!out) return 1;
   sa_cx_out_copy(out, text, 60);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_bcrypt_verify(void *pw, int64_t pw_len,
                                              void *hash,
                                              int64_t hash_len,
@@ -13886,11 +18080,13 @@ static SA_UNUSED int32_t sa_cx_bcrypt_verify(void *pw, int64_t pw_len,
   sa_cx_slot32(out_match, diff == 0 ? 1 : 0);
   return 0;
 }
-|};
+|} ];
   let unicode_present =
     List.exists (fun s -> List.mem s.fname unicode_externs) externs
   in
-  if unicode_present then emit {|/* B-class unicode_normalize core helpers (muse 60335, order 7):
+  if unicode_present then
+    emit_family_pieces unicode_decl
+    [ {|/* B-class unicode_normalize core helpers (muse 60335, order 7):
    sa_unicode_normalize mirrored from lib/interp.ml over the
    Unicode 15.0 tables in lib/unicode_data.ml (decomposition
    fully expanded, Hangul algorithmic, canonical ordering,
@@ -14349,7 +18545,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_canon_entries[6183] = {
   195093, 3397, 1, 195094, 3398, 1, 195095, 3399, 1, 195096, 3400, 1,
   195097, 3401, 1, 195098, 3402, 1, 195099, 3403, 1, 195100, 3404, 1,
   195101, 3405, 1,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_canon_pool[3406] = {
   65, 768, 65, 769, 65, 770, 65, 771, 65, 776, 65, 778, 67, 807, 69, 768,
   69, 769, 69, 770, 69, 776, 73, 768, 73, 769, 73, 770, 73, 776, 78, 771,
@@ -14623,7 +18820,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_canon_pool[3406] = {
   169398, 39138, 19251, 39209, 39335, 39362, 39422, 19406, 170800, 39698,
   40000, 40189, 19662, 19693, 40295, 172238, 19704, 172293, 172558, 172689,
   40635, 19798, 40697, 40702, 40709, 40719, 40726, 40763, 173568,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_compat_entries[17571] = {
   160, 0, 1, 168, 1, 2, 170, 3, 1, 175, 4, 2, 178, 6, 1, 179, 7, 1, 180, 8,
   2, 181, 10, 1, 184, 11, 2, 185, 13, 1, 186, 14, 1, 188, 15, 3, 189, 18, 3,
@@ -15939,7 +20137,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_compat_entries[17571] = {
   195092, 9102, 1, 195093, 9103, 1, 195094, 9104, 1, 195095, 9105, 1,
   195096, 9106, 1, 195097, 9107, 1, 195098, 9108, 1, 195099, 9109, 1,
   195100, 9110, 1, 195101, 9111, 1,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_compat_pool[9112] = {
   32, 32, 776, 97, 32, 772, 50, 51, 32, 769, 956, 32, 807, 49, 111, 49,
   8260, 52, 49, 8260, 50, 51, 8260, 52, 65, 768, 65, 769, 65, 770, 65, 771,
@@ -16641,7 +20840,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_compat_pool[9112] = {
   38953, 169398, 39138, 19251, 39209, 39335, 39362, 39422, 19406, 170800,
   39698, 40000, 40189, 19662, 19693, 40295, 172238, 19704, 172293, 172558,
   172689, 40635, 19798, 40697, 40702, 40709, 40719, 40726, 40763, 173568,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_ccc_entries[1844] = {
   768, 230, 769, 230, 770, 230, 771, 230, 772, 230, 773, 230, 774, 230, 775,
   230, 776, 230, 777, 230, 778, 230, 779, 230, 780, 230, 781, 230, 782, 230,
@@ -16784,7 +20984,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_ccc_entries[1844] = {
   220, 124143, 230, 125136, 220, 125137, 220, 125138, 220, 125139, 220,
   125140, 220, 125141, 220, 125142, 220, 125252, 230, 125253, 230, 125254,
   230, 125255, 230, 125256, 230, 125257, 230, 125258, 7,
-};
+};|};
+    {|
 static SA_UNUSED const uint32_t sa_cx_uni_compose_entries[2823] = {
   60, 824, 8814, 61, 824, 8800, 62, 824, 8815, 65, 768, 192, 65, 769, 193,
   65, 770, 194, 65, 771, 195, 65, 772, 256, 65, 774, 258, 65, 775, 550, 65,
@@ -16996,7 +21197,8 @@ static SA_UNUSED const uint32_t sa_cx_uni_compose_entries[2823] = {
   69938, 69927, 69935, 70471, 70462, 70475, 70471, 70487, 70476, 70841,
   70832, 70844, 70841, 70842, 70843, 70841, 70845, 70846, 71096, 71087,
   71098, 71097, 71087, 71099, 71989, 71984, 71992,
-};
+};|};
+    {|
 
 static SA_UNUSED int64_t sa_cx_uni_bsearch(const uint32_t *entries,
     int64_t stride, uint32_t key0, int64_t key1, int64_t count) {
@@ -17014,13 +21216,16 @@ static SA_UNUSED int64_t sa_cx_uni_bsearch(const uint32_t *entries,
     if (cmp < 0) lo = mid + 1; else hi = mid - 1;
   }
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_uni_ccc(uint32_t cp) {
   int64_t i = sa_cx_uni_bsearch(sa_cx_uni_ccc_entries, 2, cp, -1,
       (int64_t)(sizeof sa_cx_uni_ccc_entries / sizeof(uint32_t)));
   return i < 0 ? 0 : (int64_t)sa_cx_uni_ccc_entries[i * 2 + 1];
-}
-typedef struct { uint32_t *v; int64_t n; int64_t cap; } sa_cx_uni_vec;
+}|};
+    {|
+typedef struct { uint32_t *v; int64_t n; int64_t cap; } sa_cx_uni_vec;|};
+    {|
 static SA_UNUSED void sa_cx_uni_push(sa_cx_uni_vec *vec, uint32_t cp) {
   if (vec->n >= vec->cap) {
     int64_t ncap = vec->cap > 0 ? vec->cap * 2 : 64;
@@ -17029,7 +21234,8 @@ static SA_UNUSED void sa_cx_uni_push(sa_cx_uni_vec *vec, uint32_t cp) {
     vec->v = nv; vec->cap = ncap;
   }
   vec->v[vec->n++] = cp;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_uni_decompose(int64_t form, uint32_t cp,
     sa_cx_uni_vec *acc) {
   if (cp >= 0xAC00 && cp <= 0xD7A3) {
@@ -17054,7 +21260,8 @@ static SA_UNUSED void sa_cx_uni_decompose(int64_t form, uint32_t cp,
       for (k = 0; k < len; k++) sa_cx_uni_push(acc, pool[off + k]);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_uni_compose_pair(uint32_t a, uint32_t b) {
   int64_t i;
   if (a >= 0x1100 && a <= 0x1112 && b >= 0x1161 && b <= 0x1175)
@@ -17065,10 +21272,12 @@ static SA_UNUSED int64_t sa_cx_uni_compose_pair(uint32_t a, uint32_t b) {
   i = sa_cx_uni_bsearch(sa_cx_uni_compose_entries, 3, a, (int64_t)b,
       (int64_t)(sizeof sa_cx_uni_compose_entries / sizeof(uint32_t)));
   return i < 0 ? -1 : (int64_t)sa_cx_uni_compose_entries[i * 3 + 2];
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_uni_encode_len(uint32_t cp) {
   return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_uni_encode(unsigned char *dst, uint32_t cp) {
   if (cp < 0x80) dst[0] = (unsigned char)cp;
   else if (cp < 0x800) {
@@ -17084,7 +21293,8 @@ static SA_UNUSED void sa_cx_uni_encode(unsigned char *dst, uint32_t cp) {
     dst[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
     dst[3] = (unsigned char)(0x80 | (cp & 0x3F));
   }
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
     int64_t len, int64_t form, void *out, int64_t cap) {
   const unsigned char *s = (const unsigned char *)text;
@@ -17186,7 +21396,7 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   free(result);
   return needed;
 }
-|};
+|} ];
   let probe_present =
     List.exists (fun s -> List.mem s.fname probe_externs) externs
   in
@@ -17217,20 +21427,31 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
       externs
   in
   let term_present =
-    List.exists (fun s -> List.mem s.fname term_externs) externs
+    List.exists
+      (fun s ->
+         List.mem s.fname term_externs
+         || (stream145_is_provider_extern s
+             && List.mem s.fname
+                  [ "sa_pty_spawn_cwd";
+                    "sa_pty_master_fd";
+                    "sa_term_restore_install";
+                    "sa_term_restore_set_active" ]))
+      externs
   in
   if probe_present || regex_present || json_present || string_present
      || fs_present || proc_present || net_present
      || http_server_present || http_client_present
      || term_present then
-    emit {|/* Shared fs_next handle counter (base 1000000, append-only,
+    emit_family_pieces ~cut:fs_nh_std_cut fs_counter_decl
+      [ {|/* Shared fs_next handle counter (base 1000000, append-only,
    never reused): the D-class probe family, the E-class
    regex/json families and the fs file family allocate from
    the same sequence as the interpreter fs_next, so
    interleaved handles keep the interpreter numbering. */
-static uint64_t sa_fs_next SA_UNUSED = 1000000;
+static uint64_t sa_fs_next SA_UNUSED = 1000000;|};
+        {|
 static SA_UNUSED uint64_t sa_fs_alloc(void) { return sa_fs_next++; }
-|};
+|} ];
   if probe_present || json_present || http_client_present then
     emit_family_pieces shared_json_decl
     [ {|/* Shared JSON document parser: a faithful mirror of the
@@ -18511,19 +22732,23 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
      || string_present || env_present || js_present
      || task_present || http_server_present
      || http_client_present || term_present then
-    emit {|/* Shared next_handle counter (base 100000, append-only,
+    emit_family_pieces ~cut:fs_nh_std_cut nh_counter_decl
+      [ {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
    and the F-class compress, cookie and crypto_rest families
    allocate from the same sequence as the interpreter
    next_handle, so interleaved handles keep the interpreter
    numbering; distinct from the fs_next counter (base
    1000000). */
-static uint64_t sa_nh_next SA_UNUSED = 100000;
+static uint64_t sa_nh_next SA_UNUSED = 100000;|};
+        {|
 static SA_UNUSED uint64_t sa_nh_alloc(void) {
   return __atomic_fetch_add(&sa_nh_next, 1, __ATOMIC_RELAXED);
 }
-|};
-  if multipart_present then emit {|/* E-class multipart whole-family core helpers (muse 60634, first
+|} ];
+  if multipart_present then
+    emit_family_pieces multipart_decl
+    [ {|/* E-class multipart whole-family core helpers (muse 60634, first
    of multipart/regex/json/toml/yaml; ts not mirrored): all 18
    sa_std_multipart_* names mirrored from lib/interp.ml (boundary
    extraction 1-200, CRLF part grammar, disposition params,
@@ -18542,18 +22767,30 @@ static SA_UNUSED uint64_t sa_nh_alloc(void) {
    the interpreter, so only its format/roundtrip is pinned.
    No dependency beyond libc. */
 #if defined(_WIN32)
-#include <process.h>
-#define SA_CX_MP_PID() ((long)_getpid())
-#elif defined(__has_include)
-# if __has_include(<unistd.h>)
-#  include <unistd.h>
-#  define SA_CX_MP_PID() ((long)getpid())
-# endif
-#endif
-#ifndef SA_CX_MP_PID
-#define SA_CX_MP_PID() (0L)
-#endif
-typedef struct {
+|};
+    {|#include <process.h>
+|};
+    {|#define SA_CX_MP_PID() ((long)_getpid())
+|};
+    {|#elif defined(__has_include)
+|};
+    {|# if __has_include(<unistd.h>)
+|};
+    {|#  include <unistd.h>
+|};
+    {|#  define SA_CX_MP_PID() ((long)getpid())
+|};
+    {|# endif
+|};
+    {|#endif
+|};
+    {|#ifndef SA_CX_MP_PID
+|};
+    {|#define SA_CX_MP_PID() (0L)
+|};
+    {|#endif
+|};
+    {|typedef struct {
   char *name;
   uint64_t name_len;
   char *filename;
@@ -18566,15 +22803,19 @@ typedef struct {
   uint64_t headers_len;
   char *body;
   uint64_t body_len;
-} sa_cx_mp_part;
+} sa_cx_mp_part;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
   sa_cx_mp_part *parts;
   uint64_t n;
-} sa_cx_mp_doc;
-static sa_cx_mp_doc *sa_cx_mp_docs SA_UNUSED;
-static uint64_t sa_cx_mp_docs_n SA_UNUSED;
+} sa_cx_mp_doc;|};
+    {|
+static sa_cx_mp_doc *sa_cx_mp_docs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_mp_docs_n SA_UNUSED;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
@@ -18584,37 +22825,47 @@ typedef struct {
   char *body;
   uint64_t body_len;
   uint64_t body_cap;
-} sa_cx_mp_builder;
-static sa_cx_mp_builder *sa_cx_mp_builders SA_UNUSED;
-static uint64_t sa_cx_mp_builders_n SA_UNUSED;
+} sa_cx_mp_builder;|};
+    {|
+static sa_cx_mp_builder *sa_cx_mp_builders SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_mp_builders_n SA_UNUSED;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
   char *data;
   uint64_t len;
-} sa_cx_mp_buf;
-static sa_cx_mp_buf *sa_cx_mp_bufs SA_UNUSED;
-static uint64_t sa_cx_mp_bufs_n SA_UNUSED;
-static uint64_t sa_cx_mp_bnd_counter SA_UNUSED;
+} sa_cx_mp_buf;|};
+    {|
+static sa_cx_mp_buf *sa_cx_mp_bufs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_mp_bufs_n SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_mp_bnd_counter SA_UNUSED;|};
+    {|
 static SA_UNUSED void sa_cx_mp_loud(const char *msg) {
   /* mp1 (90469): interpreter Runtime loud shapes, rc1. */
   fprintf(stderr, "error[Runtime]: %s\n", msg);
   exit(1);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_mp_input_len(uint64_t len) {
   /* mp1 (90469): interpreter Int64.to_int i63 length (huge62
      negative, bit63 zero); len <= 0 is the empty string. */
   int64_t v = (int64_t)(len << 1);
   v >>= 1;
   return v > 0 ? (uint64_t)v : 0;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_mp_dup(const char *p, uint64_t len) {
   if (len && !p) sa_cx_mp_loud("expected pointer");
   if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101);
   char *copy = malloc(len ? (size_t)len : 1);
   if (len) memcpy(copy, p, (size_t)len);
   return copy;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_mp_find(const char *hay, uint64_t hlen,
                                        const char *needle, uint64_t nlen,
                                        uint64_t start) {
@@ -18622,10 +22873,12 @@ static SA_UNUSED int64_t sa_cx_mp_find(const char *hay, uint64_t hlen,
   for (uint64_t i = start; i + nlen <= hlen; i++)
     if (memcmp(hay + i, needle, (size_t)nlen) == 0) return (int64_t)i;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED char sa_cx_mp_lower(char c) {
   return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
-}
+}|};
+    {|
 /* mp_header_value: first line whose trimmed name matches
    case-insensitively; value trimmed of space/tab.  Returns 1 and
    the value range within headers, or 0. */
@@ -18670,7 +22923,8 @@ static SA_UNUSED int sa_cx_mp_header_value(const char *headers,
     start = end + 1;
   }
   return 0;
-}
+}|};
+    {|
 /* mp_disposition_param: substring search with the interpreter's
    preceding-char and '=' rules; quoted values end at the next
    quote (no escape processing), bare values at ;/space/tab. */
@@ -18711,7 +22965,8 @@ static SA_UNUSED int sa_cx_mp_disp_param(const char *disp, uint64_t dlen,
     *vlen = k - j;
     return 1;
   }
-}
+}|};
+    {|
 /* mp_extract_boundary: first "boundary=" wins (quoted or bare
    token), else a bare boundary text with no '/' or ';'. */
 static SA_UNUSED int sa_cx_mp_extract_boundary(const char *ct, uint64_t clen,
@@ -18751,7 +23006,8 @@ static SA_UNUSED int sa_cx_mp_extract_boundary(const char *ct, uint64_t clen,
   *boff = lo;
   *blen = k - lo;
   return 1;
-}
+}|};
+    {|
 /* mp_write_out: out_len written first, cap short returns 9 with
    out untouched, null out with cap enough returns 0. */
 static SA_UNUSED int32_t sa_cx_mp_write_out(const char *data, uint64_t len,
@@ -18765,28 +23021,32 @@ static SA_UNUSED int32_t sa_cx_mp_write_out(const char *data, uint64_t len,
   if (cap63 < (int64_t)len) return 9;
   if (out && len) sa_cx_out_copy(out, data, (int64_t)len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_mp_doc *sa_cx_mp_find_doc(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_mp_docs_n; i++)
     if (sa_cx_mp_docs[i].alive && sa_cx_mp_docs[i].h == h)
       return &sa_cx_mp_docs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_mp_builder *sa_cx_mp_find_builder(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_mp_builders_n; i++)
     if (sa_cx_mp_builders[i].alive && sa_cx_mp_builders[i].h == h)
       return &sa_cx_mp_builders[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_mp_buf *sa_cx_mp_find_buf(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_mp_bufs_n; i++)
     if (sa_cx_mp_bufs[i].alive && sa_cx_mp_bufs[i].h == h)
       return &sa_cx_mp_bufs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_mp_part *sa_cx_mp_part_at(uint64_t h, uint64_t idx) {
   sa_cx_mp_doc *d = sa_cx_mp_find_doc(h);
   /* mp1 (90469): idx i63-normalised (bit63 is part 0). */
@@ -18794,7 +23054,8 @@ static SA_UNUSED sa_cx_mp_part *sa_cx_mp_part_at(uint64_t h, uint64_t idx) {
   i63 >>= 1;
   if (!d || i63 < 0 || (uint64_t)i63 >= d->n) return 0;
   return &d->parts[i63];
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_parse(void *body, uint64_t body_len,
                                         void *ct, uint64_t ct_len,
                                         void *out) {
@@ -18905,17 +23166,20 @@ static SA_UNUSED int32_t sa_cx_mp_parse(void *body, uint64_t body_len,
   sa_cx_mp_docs_n++;
   sa_cx_slot64(out, h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_free_doc(uint64_t h) {
   sa_cx_mp_doc *d = sa_cx_mp_find_doc(h);
   if (!d) return 2;
   d->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_mp_count(uint64_t h) {
   sa_cx_mp_doc *d = sa_cx_mp_find_doc(h);
   return d ? d->n : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_part_field(int which, uint64_t h,
                                              uint64_t idx, void *out,
                                              uint64_t cap, void *out_len) {
@@ -18938,7 +23202,8 @@ static SA_UNUSED int32_t sa_cx_mp_part_field(int which, uint64_t h,
     return 100;
   }
   return sa_cx_mp_write_out(p->ct, p->ct_len, out, cap, out_len);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_part_header(uint64_t h, uint64_t idx,
                                               void *name, uint64_t name_len,
                                               void *out, uint64_t cap,
@@ -18960,7 +23225,8 @@ static SA_UNUSED int32_t sa_cx_mp_part_header(uint64_t h, uint64_t idx,
   int32_t r = sa_cx_mp_write_out(p->headers + voff, vlen, out, cap, out_len);
   free(ncopy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_part_body(uint64_t h, uint64_t idx,
                                             void *out_ptr, void *out_len) {
   sa_cx_mp_part *p = sa_cx_mp_part_at(h, idx);
@@ -18971,7 +23237,8 @@ static SA_UNUSED int32_t sa_cx_mp_part_body(uint64_t h, uint64_t idx,
   if (!out_len) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slot64(out_len, p->body_len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_builder_new(void *out) {
   uint64_t n = sa_cx_mp_bnd_counter++;
   char *boundary = malloc(64);
@@ -18994,13 +23261,15 @@ static SA_UNUSED int32_t sa_cx_mp_builder_new(void *out) {
   if (!out) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slot64(out, h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_builder_free(uint64_t h) {
   sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
   if (!b) return 2;
   b->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_mp_append(sa_cx_mp_builder *b, const char *data,
                                       uint64_t len) {
   if (b->body_len + len > b->body_cap) {
@@ -19011,7 +23280,8 @@ static SA_UNUSED void sa_cx_mp_append(sa_cx_mp_builder *b, const char *data,
   }
   if (len) memcpy(b->body + b->body_len, data, (size_t)len);
   b->body_len += len;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_mp_append_escaped(sa_cx_mp_builder *b,
                                               const char *data,
                                               uint64_t len) {
@@ -19022,7 +23292,8 @@ static SA_UNUSED void sa_cx_mp_append_escaped(sa_cx_mp_builder *b,
     if (c == '"' || c == '\\') sa_cx_mp_append(b, "\\", 1);
     if (c != '\r' && c != '\n') sa_cx_mp_append(b, &c, 1);
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_add_field(uint64_t h, void *name,
                                             uint64_t name_len, void *val,
                                             uint64_t val_len) {
@@ -19043,7 +23314,8 @@ static SA_UNUSED int32_t sa_cx_mp_add_field(uint64_t h, void *name,
   free(ncopy);
   free(vcopy);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_add_file(uint64_t h, void *name,
                                            uint64_t name_len, void *file,
                                            uint64_t file_len, void *ct,
@@ -19076,14 +23348,16 @@ static SA_UNUSED int32_t sa_cx_mp_add_file(uint64_t h, void *name,
   free(ccopy);
   free(dcopy);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_builder_boundary(uint64_t h, void *out,
                                                    uint64_t cap,
                                                    void *out_len) {
   sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
   if (!b) return 2;
   return sa_cx_mp_write_out(b->boundary, b->boundary_len, out, cap, out_len);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_builder_content_type(uint64_t h, void *out,
                                                        uint64_t cap,
                                                        void *out_len) {
@@ -19096,7 +23370,8 @@ static SA_UNUSED int32_t sa_cx_mp_builder_content_type(uint64_t h, void *out,
   int32_t r = sa_cx_mp_write_out(text, len, out, cap, out_len);
   free(text);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_builder_finish(uint64_t h, void *out) {
   if (!out) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slot64(out, 0);
@@ -19120,24 +23395,29 @@ static SA_UNUSED int32_t sa_cx_mp_builder_finish(uint64_t h, void *out) {
   sa_cx_mp_bufs_n++;
   sa_cx_slot64(out, bh);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_mp_buffer_data(uint64_t h) {
   sa_cx_mp_buf *b = sa_cx_mp_find_buf(h);
   if (b && b->data) sa_reg_add(b->data, b->len);
   return b ? (void *)b->data : (void *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_mp_buffer_len(uint64_t h) {
   sa_cx_mp_buf *b = sa_cx_mp_find_buf(h);
   return b ? b->len : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_mp_buffer_free(uint64_t h) {
   sa_cx_mp_buf *b = sa_cx_mp_find_buf(h);
   if (!b) return 2;
   b->alive = 0;
   return 0;
 }
-|};
-  if regex_present then emit {|/* E-class regex whole-family core helpers (muse 60634, second
+|} ];
+  if regex_present then
+    emit_family_pieces regex_decl
+    [ {|/* E-class regex whole-family core helpers (muse 60634, second
    of multipart/regex/json/toml/yaml; ts not mirrored): all 22
    sa_regex_* names mirrored from lib/interp.ml.  The engine is
    the interpreter's own BRE/ERE parser (flags bit0=ERE,
@@ -19167,14 +23447,16 @@ enum {
   SA_CX_RX_CHAR, SA_CX_RX_ANY, SA_CX_RX_CLASS, SA_CX_RX_BOL,
   SA_CX_RX_EOL, SA_CX_RX_SAVE, SA_CX_RX_SPLIT, SA_CX_RX_JMP,
   SA_CX_RX_MATCH, SA_CX_RX_BACKREF, SA_CX_RX_WB
-};
+};|};
+    {|
 typedef struct {
   int op;
   int a;
   int b;
   unsigned char ch;
   unsigned char bm[32];
-} sa_cx_rx_inst;
+} sa_cx_rx_inst;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
@@ -19183,9 +23465,12 @@ typedef struct {
   int ngroups;
   int icase;
   int newline;
-} sa_cx_rx_prog;
-static sa_cx_rx_prog *sa_cx_rx_progs SA_UNUSED;
-static uint64_t sa_cx_rx_progs_n SA_UNUSED;
+} sa_cx_rx_prog;|};
+    {|
+static sa_cx_rx_prog *sa_cx_rx_progs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_rx_progs_n SA_UNUSED;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
@@ -19195,9 +23480,12 @@ typedef struct {
   int64_t *gs;
   int64_t *ge;
   char **gptr;
-} sa_cx_rx_match;
-static sa_cx_rx_match *sa_cx_rx_matches SA_UNUSED;
-static uint64_t sa_cx_rx_matches_n SA_UNUSED;
+} sa_cx_rx_match;|};
+    {|
+static sa_cx_rx_match *sa_cx_rx_matches SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_rx_matches_n SA_UNUSED;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
@@ -19207,9 +23495,12 @@ typedef struct {
   uint64_t n;
   int64_t *gs;
   int64_t *ge;
-} sa_cx_rx_list;
-static sa_cx_rx_list *sa_cx_rx_lists SA_UNUSED;
-static uint64_t sa_cx_rx_lists_n SA_UNUSED;
+} sa_cx_rx_list;|};
+    {|
+static sa_cx_rx_list *sa_cx_rx_lists SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_rx_lists_n SA_UNUSED;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
@@ -19219,57 +23510,69 @@ typedef struct {
   int64_t *ps;
   int64_t *pe;
   char **pptr;
-} sa_cx_rx_split;
-static sa_cx_rx_split *sa_cx_rx_splits SA_UNUSED;
-static uint64_t sa_cx_rx_splits_n SA_UNUSED;
+} sa_cx_rx_split;|};
+    {|
+static sa_cx_rx_split *sa_cx_rx_splits SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_rx_splits_n SA_UNUSED;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
   char *data;
   uint64_t len;
-} sa_cx_rx_buf;
-static sa_cx_rx_buf *sa_cx_rx_bufs SA_UNUSED;
-static uint64_t sa_cx_rx_bufs_n SA_UNUSED;
+} sa_cx_rx_buf;|};
+    {|
+static sa_cx_rx_buf *sa_cx_rx_bufs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_rx_bufs_n SA_UNUSED;|};
+    {|
 static SA_UNUSED int64_t sa_cx_rx_i63(int64_t v) {
   int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
   if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
   return r;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_rx_prog *sa_cx_rx_find_prog(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_rx_progs_n; i++)
     if (sa_cx_rx_progs[i].alive && sa_cx_rx_progs[i].h == h)
       return &sa_cx_rx_progs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_rx_match *sa_cx_rx_find_match(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_rx_matches_n; i++)
     if (sa_cx_rx_matches[i].alive && sa_cx_rx_matches[i].h == h)
       return &sa_cx_rx_matches[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_rx_list *sa_cx_rx_find_list(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_rx_lists_n; i++)
     if (sa_cx_rx_lists[i].alive && sa_cx_rx_lists[i].h == h)
       return &sa_cx_rx_lists[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_rx_split *sa_cx_rx_find_split(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_rx_splits_n; i++)
     if (sa_cx_rx_splits[i].alive && sa_cx_rx_splits[i].h == h)
       return &sa_cx_rx_splits[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_rx_buf *sa_cx_rx_find_buf(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_rx_bufs_n; i++)
     if (sa_cx_rx_bufs[i].alive && sa_cx_rx_bufs[i].h == h)
       return &sa_cx_rx_bufs[i];
   return 0;
-}
+}|};
+    {|
 /* Snapshot an input byte string like the interpreter
    bytes_of_ptr: len <= 0 is empty (null pointer legal), len > 0
    with a null pointer fails.  truncate_nul stops the pattern at
@@ -19305,13 +23608,15 @@ static SA_UNUSED int sa_cx_rx_input(void *ptr, int64_t len,
   *out = copy;
   *out_len = n;
   return 1;
-}
+}|};
+    {|
 /* --- parser: AST pool mirroring rx_parse_pattern --- */
 enum {
   SA_CX_RA_EMPTY, SA_CX_RA_CHAR, SA_CX_RA_ANY, SA_CX_RA_CLASS,
   SA_CX_RA_BOL, SA_CX_RA_EOL, SA_CX_RA_GROUP, SA_CX_RA_CONCAT,
   SA_CX_RA_ALT, SA_CX_RA_REPEAT, SA_CX_RA_BACKREF, SA_CX_RA_WB
-};
+};|};
+    {|
 typedef struct {
   int kind;
   int a;
@@ -19320,7 +23625,8 @@ typedef struct {
   int64_t hi;
   unsigned char ch;
   unsigned char bm[32];
-} sa_cx_rx_ast;
+} sa_cx_rx_ast;|};
+    {|
 typedef struct {
   const unsigned char *s;
   uint64_t n;
@@ -19333,7 +23639,8 @@ typedef struct {
   sa_cx_rx_ast *pool;
   uint64_t pn;
   uint64_t pcap;
-} sa_cx_rx_parser;
+} sa_cx_rx_parser;|};
+    {|
 static SA_UNUSED int sa_cx_rx_node(sa_cx_rx_parser *p, int kind) {
   if (p->pn == p->pcap) {
     p->pcap = p->pcap ? p->pcap * 2 : 64;
@@ -19344,26 +23651,32 @@ static SA_UNUSED int sa_cx_rx_node(sa_cx_rx_parser *p, int kind) {
   memset(&p->pool[idx], 0, sizeof(sa_cx_rx_ast));
   p->pool[idx].kind = kind;
   return idx;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_peek(sa_cx_rx_parser *p) {
   return p->pos < p->n ? p->s[p->pos] : -1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_peek2(sa_cx_rx_parser *p) {
   return p->pos + 1 < p->n ? p->s[p->pos + 1] : -1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_bump(sa_cx_rx_parser *p) {
   return p->pos < p->n ? p->s[p->pos++] : -1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_is_alt_sep(sa_cx_rx_parser *p) {
   int c = sa_cx_rx_peek(p);
   if (p->extended) return c == '|';
   return c == '\\' && sa_cx_rx_peek2(p) == '|';
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_is_group_close(sa_cx_rx_parser *p) {
   int c = sa_cx_rx_peek(p);
   if (p->extended) return c == ')';
   return c == '\\' && sa_cx_rx_peek2(p) == ')';
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_class_pred(const unsigned char *name,
                                          uint64_t nlen, int c) {
   /* returns -1 for an unknown class name (compile error) */
@@ -19396,10 +23709,12 @@ static SA_UNUSED int sa_cx_rx_class_pred(const unsigned char *name,
   case 10: return c >= 33 && c <= 126;
   default: return c >= 32 && c <= 126;
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_rx_bm_set(unsigned char *bm, int code) {
   bm[code / 8] |= (unsigned char)(1 << (code & 7));
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_rx_word_bm(unsigned char *bm, int neg) {
   memset(bm, 0, 32);
   for (int code = 0; code < 256; code++) {
@@ -19408,7 +23723,8 @@ static SA_UNUSED void sa_cx_rx_word_bm(unsigned char *bm, int neg) {
              (code >= '0' && code <= '9') || code == '_';
     if (is != neg) sa_cx_rx_bm_set(bm, code);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_rx_space_bm(unsigned char *bm, int neg) {
   memset(bm, 0, 32);
   for (int code = 0; code < 256; code++) {
@@ -19416,8 +23732,10 @@ static SA_UNUSED void sa_cx_rx_space_bm(unsigned char *bm, int neg) {
              code == 11 || code == 12 || code == 13;
     if (is != neg) sa_cx_rx_bm_set(bm, code);
   }
-}
-static SA_UNUSED int sa_cx_rx_parse_alt(sa_cx_rx_parser *p);
+}|};
+    {|
+static SA_UNUSED int sa_cx_rx_parse_alt(sa_cx_rx_parser *p);|};
+    {|
 static SA_UNUSED void sa_cx_rx_parse_class_item(sa_cx_rx_parser *p,
                                                 unsigned char *bm) {
   int c1 = sa_cx_rx_bump(p);
@@ -19460,7 +23778,8 @@ static SA_UNUSED void sa_cx_rx_parse_class_item(sa_cx_rx_parser *p,
       for (int code = c1; code <= c2; code++) sa_cx_rx_bm_set(bm, code);
     } else p->err = 1;
   } else sa_cx_rx_bm_set(bm, c1);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_parse_class(sa_cx_rx_parser *p) {
   unsigned char bm[32];
   memset(bm, 0, 32);
@@ -19482,7 +23801,8 @@ static SA_UNUSED int sa_cx_rx_parse_class(sa_cx_rx_parser *p) {
   int node = sa_cx_rx_node(p, SA_CX_RA_CLASS);
   memcpy(p->pool[node].bm, bm, 32);
   return node;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_escape_node(sa_cx_rx_parser *p, int c2) {
   int node;
   if (c2 >= '1' && c2 <= '9') {
@@ -19511,7 +23831,8 @@ static SA_UNUSED int sa_cx_rx_escape_node(sa_cx_rx_parser *p, int c2) {
     p->pool[node].ch = (unsigned char)c2;
     return node;
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_parse_atom(sa_cx_rx_parser *p, int first) {
   int c = sa_cx_rx_bump(p);
   if (c < 0) return sa_cx_rx_node(p, SA_CX_RA_EMPTY);
@@ -19576,7 +23897,8 @@ static SA_UNUSED int sa_cx_rx_parse_atom(sa_cx_rx_parser *p, int first) {
   int node = sa_cx_rx_node(p, SA_CX_RA_CHAR);
   p->pool[node].ch = (unsigned char)c;
   return node;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_read_uint(sa_cx_rx_parser *p,
                                         int64_t *out) {
   /* OCaml int arithmetic wraps at 63 bits */
@@ -19593,7 +23915,8 @@ static SA_UNUSED int sa_cx_rx_read_uint(sa_cx_rx_parser *p,
              ? (int64_t)(acc - ((uint64_t)1 << 63))
              : (int64_t)acc;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_parse_interval(sa_cx_rx_parser *p,
                                              int node) {
   int64_t lo, hi;
@@ -19617,7 +23940,8 @@ static SA_UNUSED int sa_cx_rx_parse_interval(sa_cx_rx_parser *p,
   p->pool[rep].lo = lo;
   p->pool[rep].hi = hi;
   return rep;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_quantifier_ahead(sa_cx_rx_parser *p) {
   int c = sa_cx_rx_peek(p);
   if (c == '*') return 1;
@@ -19627,7 +23951,8 @@ static SA_UNUSED int sa_cx_rx_quantifier_ahead(sa_cx_rx_parser *p) {
     return c2 == '+' || c2 == '?' || c2 == '{';
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_parse_repeat(sa_cx_rx_parser *p,
                                            int first) {
   int node = sa_cx_rx_parse_atom(p, first);
@@ -19668,7 +23993,8 @@ static SA_UNUSED int sa_cx_rx_parse_repeat(sa_cx_rx_parser *p,
     }
   }
   return node;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_parse_concat(sa_cx_rx_parser *p) {
   int last = -1;
   int any = 0;
@@ -19687,7 +24013,8 @@ static SA_UNUSED int sa_cx_rx_parse_concat(sa_cx_rx_parser *p) {
   }
   if (last < 0) last = sa_cx_rx_node(p, SA_CX_RA_EMPTY);
   return last;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_parse_alt_impl(sa_cx_rx_parser *p) {
   int first = sa_cx_rx_parse_concat(p);
   if (p->err) return 0;
@@ -19701,7 +24028,8 @@ static SA_UNUSED int sa_cx_rx_parse_alt_impl(sa_cx_rx_parser *p) {
     return node;
   }
   return first;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_parse_alt(sa_cx_rx_parser *p) {
   /* depth guard: the interpreter catches Stack_overflow at the
      dispatch and returns compile failure 0 */
@@ -19709,7 +24037,8 @@ static SA_UNUSED int sa_cx_rx_parse_alt(sa_cx_rx_parser *p) {
   int r = sa_cx_rx_parse_alt_impl(p);
   p->depth--;
   return r;
-}
+}|};
+    {|
 /* --- compiler: AST -> instruction VM, mirroring rx_compile_ast --- */
 typedef struct {
   sa_cx_rx_parser *p;
@@ -19718,7 +24047,8 @@ typedef struct {
   uint64_t cap;
   int err;
   int depth;
-} sa_cx_rx_gen;
+} sa_cx_rx_gen;|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_emit(sa_cx_rx_gen *g, int op,
                                         int a, int b) {
   if (g->n == g->cap) {
@@ -19732,8 +24062,10 @@ static SA_UNUSED uint64_t sa_cx_rx_emit(sa_cx_rx_gen *g, int op,
   g->insts[idx].a = a;
   g->insts[idx].b = b;
   return idx;
-}
-static SA_UNUSED void sa_cx_rx_gen_node(sa_cx_rx_gen *g, int node);
+}|};
+    {|
+static SA_UNUSED void sa_cx_rx_gen_node(sa_cx_rx_gen *g, int node);|};
+    {|
 static SA_UNUSED void sa_cx_rx_gen_node_impl(sa_cx_rx_gen *g,
                                              int node) {
   if (g->err) return;
@@ -19814,19 +24146,22 @@ static SA_UNUSED void sa_cx_rx_gen_node_impl(sa_cx_rx_gen *g,
     break;
   case SA_CX_RA_WB: sa_cx_rx_emit(g, SA_CX_RX_WB, nd.a, 0); break;
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_rx_gen_node(sa_cx_rx_gen *g, int node) {
   if (++g->depth > 20000) { g->err = 1; g->depth--; return; }
   sa_cx_rx_gen_node_impl(g, node);
   g->depth--;
-}
+}|};
+    {|
 /* --- executor: backtracking VM mirroring rx_exec --- */
 typedef struct {
   int64_t pc;
   int64_t sp;
   int cap;
   int64_t old;
-} sa_cx_rx_alt;
+} sa_cx_rx_alt;|};
+    {|
 typedef struct {
   sa_cx_rx_prog *prog;
   const unsigned char *text;
@@ -19838,27 +24173,33 @@ typedef struct {
   sa_cx_rx_alt *stack;
   uint64_t sn;
   uint64_t scap;
-} sa_cx_rx_ctx;
+} sa_cx_rx_ctx;|};
+    {|
 static SA_UNUSED int sa_cx_rx_lower(int c) {
   return c >= 'A' && c <= 'Z' ? c + 32 : c;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_upper(int c) {
   return c >= 'a' && c <= 'z' ? c - 32 : c;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_char_eq(int icase, int a, int b) {
   return icase ? sa_cx_rx_lower(a) == sa_cx_rx_lower(b) : a == b;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_class_match(const unsigned char *bm,
                                           int icase, int c) {
   int hit = (bm[c / 8] >> (c & 7)) & 1;
   if (hit || !icase) return hit;
   int u = sa_cx_rx_upper(c), l = sa_cx_rx_lower(c);
   return ((bm[u / 8] >> (u & 7)) & 1) || ((bm[l / 8] >> (l & 7)) & 1);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_rx_is_word(int c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
          (c >= '0' && c <= '9') || c == '_';
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_rx_push(sa_cx_rx_ctx *x, int64_t pc,
                                     int64_t sp, int cap, int64_t old) {
   if (x->sn == x->scap) {
@@ -19870,7 +24211,8 @@ static SA_UNUSED void sa_cx_rx_push(sa_cx_rx_ctx *x, int64_t pc,
   x->stack[x->sn].cap = cap;
   x->stack[x->sn].old = old;
   x->sn++;
-}
+}|};
+    {|
 /* Iterative form of the interpreter recursive run: split pushes
    its second branch, save pushes a caps-restore marker; on
    failure markers restore caps while popping to the next
@@ -19989,7 +24331,8 @@ static SA_UNUSED int sa_cx_rx_run(sa_cx_rx_ctx *x, int64_t pc,
       break;
     }
   }
-}
+}|};
+    {|
 /* caps_out has 2*(ngroups+1) slots; returns 1 on match */
 static SA_UNUSED int sa_cx_rx_exec(sa_cx_rx_prog *prog,
                                    const unsigned char *text,
@@ -20013,7 +24356,8 @@ static SA_UNUSED int sa_cx_rx_exec(sa_cx_rx_prog *prog,
   }
   free(x.stack);
   return found;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_rx_caps_groups(const int64_t *caps,
                                            int ngroups, int64_t *gs,
                                            int64_t *ge) {
@@ -20022,7 +24366,8 @@ static SA_UNUSED void sa_cx_rx_caps_groups(const int64_t *caps,
     if (so < 0 || eo < 0) { gs[i] = -1; ge[i] = -1; }
     else { gs[i] = so; ge[i] = eo; }
   }
-}
+}|};
+    {|
 /* collect all matches: gs/ge grown to n*(ngroups+1) entries */
 static SA_UNUSED uint64_t sa_cx_rx_collect(sa_cx_rx_prog *prog,
                                            const unsigned char *text,
@@ -20051,12 +24396,14 @@ static SA_UNUSED uint64_t sa_cx_rx_collect(sa_cx_rx_prog *prog,
   *gs_out = gs;
   *ge_out = ge;
   return count;
-}
+}|};
+    {|
 typedef struct {
   char *data;
   uint64_t len;
   uint64_t cap;
-} sa_cx_rx_bufw;
+} sa_cx_rx_bufw;|};
+    {|
 static SA_UNUSED void sa_cx_rx_bufw_put(sa_cx_rx_bufw *b,
                                         const char *data, uint64_t len) {
   if (b->len + len + 1 > b->cap) {
@@ -20066,7 +24413,8 @@ static SA_UNUSED void sa_cx_rx_bufw_put(sa_cx_rx_bufw *b,
   if (len) memcpy(b->data + b->len, data, (size_t)len);
   b->len += len;
   b->data[b->len] = 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_rx_expand(sa_cx_rx_bufw *buf,
                                       const unsigned char *text,
                                       int64_t n, const int64_t *gs,
@@ -20127,7 +24475,8 @@ static SA_UNUSED void sa_cx_rx_expand(sa_cx_rx_bufw *buf,
       i++;
     }
   }
-}
+}|};
+    {|
 /* --- dispatch arms --- */
 static SA_UNUSED uint64_t sa_cx_rx_compile(void *pat, int64_t plen,
                                            int64_t cflags) {
@@ -20172,7 +24521,8 @@ static SA_UNUSED uint64_t sa_cx_rx_compile(void *pat, int64_t plen,
   e->icase = (cflags & 2) != 0;
   e->newline = p.newline;
   return e->h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_new_match(char *text, uint64_t tlen,
                                              int ngroups,
                                              const int64_t *gs,
@@ -20192,7 +24542,8 @@ static SA_UNUSED uint64_t sa_cx_rx_new_match(char *text, uint64_t tlen,
   memcpy(e->gs, gs, (size_t)(ngroups + 1) * sizeof(int64_t));
   memcpy(e->ge, ge, (size_t)(ngroups + 1) * sizeof(int64_t));
   return e->h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_do_match(uint64_t re, void *text,
                                          int64_t tlen) {
   sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
@@ -20217,7 +24568,8 @@ static SA_UNUSED uint64_t sa_cx_rx_do_match(uint64_t re, void *text,
   free(gs);
   free(ge);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_rx_group_ptr(uint64_t m, int64_t idx) {
   sa_cx_rx_match *e = sa_cx_rx_find_match(m);
   idx = sa_cx_rx_i63(idx);
@@ -20230,35 +24582,41 @@ static SA_UNUSED void *sa_cx_rx_group_ptr(uint64_t m, int64_t idx) {
   }
   sa_reg_add(e->gptr[idx], (uint64_t)(e->ge[idx] - e->gs[idx]));
   return e->gptr[idx];
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_group_len(uint64_t m, int64_t idx) {
   sa_cx_rx_match *e = sa_cx_rx_find_match(m);
   idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || idx > e->ngroups || e->gs[idx] < 0) return 0;
   return (uint64_t)(e->ge[idx] - e->gs[idx]);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_group_start(uint64_t m, int64_t idx) {
   sa_cx_rx_match *e = sa_cx_rx_find_match(m);
   idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || idx > e->ngroups || e->gs[idx] < 0) return 0;
   return (uint64_t)e->gs[idx];
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_group_count(uint64_t re) {
   sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
   return prog ? (uint64_t)(prog->ngroups + 1) : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_rx_free_prog(uint64_t h) {
   sa_cx_rx_prog *e = sa_cx_rx_find_prog(h);
   if (!e) return 2;
   e->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_rx_free_match(uint64_t h) {
   sa_cx_rx_match *e = sa_cx_rx_find_match(h);
   if (!e) return 2;
   e->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_match_all(uint64_t re, void *text,
                                              int64_t tlen) {
   sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
@@ -20282,11 +24640,13 @@ static SA_UNUSED uint64_t sa_cx_rx_match_all(uint64_t re, void *text,
   e->gs = gs;
   e->ge = ge;
   return e->h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_list_count(uint64_t l) {
   sa_cx_rx_list *e = sa_cx_rx_find_list(l);
   return e ? e->n : 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_list_at(uint64_t l, int64_t idx) {
   sa_cx_rx_list *e = sa_cx_rx_find_list(l);
   idx = sa_cx_rx_i63(idx);
@@ -20298,13 +24658,15 @@ static SA_UNUSED uint64_t sa_cx_rx_list_at(uint64_t l, int64_t idx) {
   return sa_cx_rx_new_match(copy, e->tlen, ng,
                             e->gs + (uint64_t)idx * (ng + 1),
                             e->ge + (uint64_t)idx * (ng + 1));
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_rx_free_list(uint64_t h) {
   sa_cx_rx_list *e = sa_cx_rx_find_list(h);
   if (!e) return 2;
   e->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_replace(uint64_t re, void *text,
                                            int64_t tlen, void *repl,
                                            int64_t rlen, int global) {
@@ -20377,22 +24739,26 @@ static SA_UNUSED uint64_t sa_cx_rx_replace(uint64_t re, void *text,
   e->data = buf.data;
   e->len = buf.len;
   return e->h;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_rx_buffer_data(uint64_t b) {
   sa_cx_rx_buf *e = sa_cx_rx_find_buf(b);
   if (e && e->data) sa_reg_add(e->data, e->len);
   return e ? (void *)e->data : (void *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_buffer_len(uint64_t b) {
   sa_cx_rx_buf *e = sa_cx_rx_find_buf(b);
   return e ? e->len : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_rx_free_buffer(uint64_t h) {
   sa_cx_rx_buf *e = sa_cx_rx_find_buf(h);
   if (!e) return 2;
   e->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_do_split(uint64_t re, void *text,
                                          int64_t tlen, int64_t limit) {
   sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
@@ -20472,11 +24838,13 @@ static SA_UNUSED uint64_t sa_cx_rx_do_split(uint64_t re, void *text,
   e->pe = pe;
   e->pptr = calloc(count ? (size_t)count : 1, sizeof(char *));
   return e->h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_split_count(uint64_t s) {
   sa_cx_rx_split *e = sa_cx_rx_find_split(s);
   return e ? e->n : 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_rx_split_ptr(uint64_t s, int64_t idx) {
   sa_cx_rx_split *e = sa_cx_rx_find_split(s);
   idx = sa_cx_rx_i63(idx);
@@ -20490,25 +24858,29 @@ static SA_UNUSED void *sa_cx_rx_split_ptr(uint64_t s, int64_t idx) {
   }
   sa_reg_add(e->pptr[idx], (uint64_t)(e->pe[idx] - e->ps[idx]));
   return e->pptr[idx];
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_rx_split_len(uint64_t s, int64_t idx) {
   sa_cx_rx_split *e = sa_cx_rx_find_split(s);
   idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || (uint64_t)idx >= e->n || e->ps[idx] < 0)
     return 0;
   return (uint64_t)(e->pe[idx] - e->ps[idx]);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_rx_free_split(uint64_t h) {
   sa_cx_rx_split *e = sa_cx_rx_find_split(h);
   if (!e) return 2;
   e->alive = 0;
   return 0;
 }
-|};
+|} ];
   let aes_present =
     List.exists (fun s -> List.mem s.fname aes_externs) externs
   in
-  if aes_present then emit {|/* B-class AES-GCM core helpers (muse 60335, order 2):
+  if aes_present then
+    emit_family_pieces aes_decl
+    [ {|/* B-class AES-GCM core helpers (muse 60335, order 2):
    sa_aes_gcm_encrypt/decrypt mirrored from lib/interp.ml
    (AES-128/256, 12-byte nonce, out = ct||tag16, out_len written
    before the cap/out/key-length checks, cap short returns 9,
@@ -20533,12 +24905,14 @@ static SA_UNUSED const unsigned char sa_cx_aes_sbox[256] = {
   0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
   0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
   0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16
-};
+};|};
+    {|
 static SA_UNUSED unsigned char sa_cx_aes_xtime(unsigned char x) {
   unsigned int v = (unsigned int)x << 1;
   if (v & 0x100) v ^= 0x11b;
   return (unsigned char)(v & 0xff);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_aes_expand(const unsigned char *key,
                                       int64_t klen, unsigned char *w) {
   int nk = (int)(klen / 4);
@@ -20562,7 +24936,8 @@ static SA_UNUSED int sa_cx_aes_expand(const unsigned char *key,
       w[4 * i + j] = (unsigned char)(w[4 * (i - nk) + j] ^ t[j]);
   }
   return nr;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_aes_block(const unsigned char *w, int nr,
                                       const unsigned char *in,
                                       unsigned char *out) {
@@ -20592,7 +24967,8 @@ static SA_UNUSED void sa_cx_aes_block(const unsigned char *w, int nr,
       s[i] = (unsigned char)(s[i] ^ w[16 * round + i]);
   }
   memcpy(out, s, 16);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ghash_mul(const unsigned char *x,
                                       const unsigned char *h,
                                       unsigned char *z) {
@@ -20608,7 +24984,8 @@ static SA_UNUSED void sa_cx_ghash_mul(const unsigned char *x,
     v[0] = (unsigned char)(v[0] >> 1);
     if (lsb) v[0] = (unsigned char)(v[0] ^ 0xe1);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ghash(const unsigned char *h,
                                   const unsigned char *aad, int64_t alen,
                                   const unsigned char *ct, int64_t clen,
@@ -20637,7 +25014,8 @@ static SA_UNUSED void sa_cx_ghash(const unsigned char *h,
                  ^ (unsigned char)(cbits >> (8 * (7 - i))));
   }
   sa_cx_ghash_mul(x, h, out);
-}
+}|};
+    {|
 /* body is the plaintext (encrypt) or ciphertext without tag
    (decrypt); writes the transformed body to out and the tag to
    tag, mirroring aes_gcm_crypt in lib/interp.ml */
@@ -20678,7 +25056,8 @@ static SA_UNUSED void sa_cx_aes_gcm_crypt(const unsigned char *key,
   sa_cx_ghash(h, aad, alen, encrypt ? out : data, dlen, s);
   sa_cx_aes_block(w, nr, j0, ej0);
   for (int i = 0; i < 16; i++) tag[i] = (unsigned char)(s[i] ^ ej0[i]);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
                                        void *nonce, void *aad,
                                        int64_t alen, void *data,
@@ -20726,7 +25105,7 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
   free(tmp);
   return 0;
 }
-|};
+|} ];
   let ed_present =
     List.exists (fun s -> List.mem s.fname ed_externs) externs
   in
@@ -20739,7 +25118,8 @@ static SA_UNUSED int32_t sa_cx_aes_gcm(void *key, int64_t klen,
   let ecdsa_present =
     List.exists (fun s -> List.mem s.fname ecdsa_externs) externs
   in
-  if ed_present || ecdsa_present then emit_pieces "fe"
+  if ed_present || ecdsa_present then
+    emit_family_pieces fe_decl
     [ {|/* Generic-modulus 8x32-limb field core (sa_cx_fe_*, the
    interpreter's p256_*_m double-and-add shape), shared by the
    Ed25519 and ECDSA P-256 core helpers. */
@@ -22429,7 +26809,9 @@ static SA_UNUSED int32_t sa_cx_od1_verify(uint64_t h, void *out) {
   return -22;
 }
 |} ];
-  if json_present then emit {|/* E-class json whole-family core helpers (muse 60634, third of
+  if json_present then
+    emit_family_pieces json_decl
+    [ {|/* E-class json whole-family core helpers (muse 60634, third of
    multipart/regex/json/toml/yaml; ts not mirrored): all 64
    sa_json_* names mirrored from lib/interp.ml over the shared
    fs_next counter (base 1000000).  Five tables (nodes, buffers,
@@ -22447,17 +26829,23 @@ typedef struct {
   uint64_t h;
   sa_cx_jval *v;
   int alive;
-} sa_cx_json_node_ent;
-static sa_cx_json_node_ent *sa_cx_json_nodes SA_UNUSED;
-static uint64_t sa_cx_json_nodes_n SA_UNUSED;
+} sa_cx_json_node_ent;|};
+    {|
+static sa_cx_json_node_ent *sa_cx_json_nodes SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_json_nodes_n SA_UNUSED;|};
+    {|
 typedef struct {
   uint64_t h;
   char *data;
   uint64_t len;
   int alive;
-} sa_cx_json_buf_ent;
-static sa_cx_json_buf_ent *sa_cx_json_bufs SA_UNUSED;
-static uint64_t sa_cx_json_bufs_n SA_UNUSED;
+} sa_cx_json_buf_ent;|};
+    {|
+static sa_cx_json_buf_ent *sa_cx_json_bufs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_json_bufs_n SA_UNUSED;|};
+    {|
 typedef struct {
   sa_cx_jbuf buf;
   int ws;
@@ -22471,14 +26859,18 @@ typedef struct {
   int complete;
   int pending;
   uint64_t result;
-} sa_cx_jwriter;
+} sa_cx_jwriter;|};
+    {|
 typedef struct {
   uint64_t h;
   sa_cx_jwriter *w;
   int alive;
-} sa_cx_json_writer_ent;
-static sa_cx_json_writer_ent *sa_cx_json_writers SA_UNUSED;
-static uint64_t sa_cx_json_writers_n SA_UNUSED;
+} sa_cx_json_writer_ent;|};
+    {|
+static sa_cx_json_writer_ent *sa_cx_json_writers SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_json_writers_n SA_UNUSED;|};
+    {|
 typedef struct {
   uint64_t h;
   char *text;
@@ -22490,24 +26882,31 @@ typedef struct {
   int has_slice;
   int ended;
   int alive;
-} sa_cx_json_stream_ent;
-static sa_cx_json_stream_ent *sa_cx_json_streams SA_UNUSED;
-static uint64_t sa_cx_json_streams_n SA_UNUSED;
-static sa_cx_json_stream_ent *sa_cx_json_scanners SA_UNUSED;
-static uint64_t sa_cx_json_scanners_n SA_UNUSED;
+} sa_cx_json_stream_ent;|};
+    {|
+static sa_cx_json_stream_ent *sa_cx_json_streams SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_json_streams_n SA_UNUSED;|};
+    {|
+static sa_cx_json_stream_ent *sa_cx_json_scanners SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_json_scanners_n SA_UNUSED;|};
+    {|
 static SA_UNUSED char *sa_cx_json_dup(const void *p, uint64_t n) {
   char *copy = malloc(n ? (size_t)n + 1 : 1);
   if (n) memcpy(copy, p, (size_t)n);
   copy[n] = 0;
   return copy;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_json_find_node(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_json_nodes_n; i++)
     if (sa_cx_json_nodes[i].h == h && sa_cx_json_nodes[i].alive)
       return sa_cx_json_nodes[i].v;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_json_new_node(sa_cx_jval *v) {
   sa_cx_json_nodes = realloc(sa_cx_json_nodes,
       (sa_cx_json_nodes_n + 1) * sizeof(sa_cx_json_node_ent));
@@ -22517,14 +26916,16 @@ static SA_UNUSED uint64_t sa_cx_json_new_node(sa_cx_jval *v) {
   sa_cx_json_nodes[sa_cx_json_nodes_n].alive = 1;
   sa_cx_json_nodes_n++;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_json_buf_ent *sa_cx_json_find_buf(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_json_bufs_n; i++)
     if (sa_cx_json_bufs[i].h == h && sa_cx_json_bufs[i].alive)
       return &sa_cx_json_bufs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_json_new_buf(const char *data,
                                              uint64_t len) {
   sa_cx_json_bufs = realloc(sa_cx_json_bufs,
@@ -22536,21 +26937,24 @@ static SA_UNUSED uint64_t sa_cx_json_new_buf(const char *data,
   sa_cx_json_bufs[sa_cx_json_bufs_n].alive = 1;
   sa_cx_json_bufs_n++;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jwriter *sa_cx_json_find_writer(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_json_writers_n; i++)
     if (sa_cx_json_writers[i].h == h && sa_cx_json_writers[i].alive)
       return sa_cx_json_writers[i].w;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_json_stream_ent *sa_cx_json_find_stream_in(
     sa_cx_json_stream_ent *ents, uint64_t n, uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < n; i++)
     if (ents[i].h == h && ents[i].alive) return &ents[i];
   return 0;
-}
+}|};
+    {|
 /* js1 (90161): interp Int64.to_int i63-normalises
    len/klen/vlen/index (huge62 negative, bit63 zero);
    negative klen/vlen is the empty key/value, klen 0
@@ -22561,7 +26965,8 @@ static SA_UNUSED int64_t sa_cx_json_i63(int64_t v) {
   int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
   if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
   return r;
-}
+}|};
+    {|
 /* bytes_of_ptr mirror: len <= 0 is the empty string with no
    dereference; a null pointer with len > 0 fails.  Returns 0 on
    failure, else a malloc'd copy (len_out set). */
@@ -22574,7 +26979,8 @@ static SA_UNUSED char *sa_cx_json_bytes(void *p, int64_t len,
   if (!p || len > SA_CX_DATA_MAX) return 0;
   *len_out = (uint64_t)len;
   return sa_cx_json_dup(sa_cx_stage(p, len), (uint64_t)len);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jval *sa_cx_json_clone(sa_cx_jval *v) {
   sa_cx_jval *c = sa_cx_jnew(v->jk);
   c->jb = v->jb;
@@ -22600,7 +27006,8 @@ static SA_UNUSED sa_cx_jval *sa_cx_json_clone(sa_cx_jval *v) {
     c->jo_n = v->jo_n;
   }
   return c;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_json_assoc_at(sa_cx_jval *obj,
                                              const char *key,
                                              uint64_t klen) {
@@ -22609,7 +27016,8 @@ static SA_UNUSED int64_t sa_cx_json_assoc_at(sa_cx_jval *obj,
         memcmp(obj->jo_keys[i], key, (size_t)klen) == 0)
       return (int64_t)i;
   return -1;
-}
+}|};
+    {|
 /* json_f64_text mirror: shortest round-trip digits via %.*e,
    always fixed notation (no exponent, no trailing .0), sign from
    the bit pattern; non-finite fails. */
@@ -22654,14 +27062,17 @@ static SA_UNUSED int sa_cx_json_f64_text(sa_cx_jbuf *b, double v) {
     for (int i = 0; i < n; i++) sa_cx_jbuf_put(b, digits[i]);
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_jbuf_puts(sa_cx_jbuf *b, const char *s) {
   while (*s) sa_cx_jbuf_put(b, (unsigned char)*s++);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_jbuf_putn(sa_cx_jbuf *b, const char *s,
                                       uint64_t n) {
   for (uint64_t i = 0; i < n; i++) sa_cx_jbuf_put(b, (unsigned char)s[i]);
-}
+}|};
+    {|
 /* json_escape_append mirror, including the escape_unicode UTF-8
    validation quirks (lead byte ranges without overlong checks,
    continuation shape only). */
@@ -22738,7 +27149,8 @@ static SA_UNUSED int sa_cx_json_escape(sa_cx_jbuf *b, const char *s,
   }
   sa_cx_jbuf_put(b, '"');
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_json_stringify(sa_cx_jbuf *b, int esc,
                                           sa_cx_jval *v) {
   char tmp[32];
@@ -22776,7 +27188,8 @@ static SA_UNUSED int sa_cx_json_stringify(sa_cx_jbuf *b, int esc,
     }
     default: return 0;
   }
-}
+}|};
+    {|
 /* ---- node family ---- */
 static SA_UNUSED uint64_t sa_cx_json_parse(void *p, int64_t len) {
   len = sa_cx_json_i63(len);
@@ -22787,11 +27200,13 @@ static SA_UNUSED uint64_t sa_cx_json_parse(void *p, int64_t len) {
   free(data);
   if (!v) return 0;
   return sa_cx_json_new_node(v);
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_json_kind(uint64_t h) {
   sa_cx_jval *v = sa_cx_json_find_node(h);
   return v ? (uint32_t)v->jk : 4294967295U;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_object_get(uint64_t h, void *key,
                                                int64_t klen,
                                                void *out) {
@@ -22809,7 +27224,8 @@ static SA_UNUSED int32_t sa_cx_json_object_get(uint64_t h, void *key,
   if (at < 0) return 3;
   sa_cx_slot64(out, sa_cx_json_new_node(v->jo_vals[at]));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_array_get(uint64_t h, int64_t idx,
                                               void *out) {
   if (!out) return 1;
@@ -22820,7 +27236,8 @@ static SA_UNUSED int32_t sa_cx_json_array_get(uint64_t h, int64_t idx,
   if (idx < 0 || (uint64_t)idx >= v->ja_n) return 3;
   sa_cx_slot64(out, sa_cx_json_new_node(v->ja[idx]));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_object_key_at(uint64_t h,
                                                   int64_t idx,
                                                   void *out_ptr,
@@ -22836,7 +27253,8 @@ static SA_UNUSED int32_t sa_cx_json_object_key_at(uint64_t h,
   sa_cx_slotptr(out_ptr, v->jo_keys[idx]);
   sa_cx_slot64(out_len, v->jo_key_lens[idx]);
   return 0;
-}
+}|};
+    {|
 /* shared object-child lookup for get_string/get_bool/get_i64/
    get_f64: returns child or 0 with *code set.  The interpreter
    get_bool/i64/f64 arms check handle/kind before the key (bad
@@ -22887,7 +27305,8 @@ static SA_UNUSED sa_cx_jval *sa_cx_json_obj_child(uint64_t h, void *key,
     return 0;
   }
   return v->jo_vals[at];
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_object_get_string(
     uint64_t h, void *key, int64_t klen, void *out_ptr,
     void *out_len) {
@@ -22902,7 +27321,8 @@ static SA_UNUSED int32_t sa_cx_json_object_get_string(
   sa_cx_slotptr(out_ptr, child->js);
   sa_cx_slot64(out_len, child->js_len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_get_bool(int is_obj, uint64_t h,
                                              void *key, int64_t klen,
                                              void *out) {
@@ -22920,7 +27340,8 @@ static SA_UNUSED int32_t sa_cx_json_get_bool(int is_obj, uint64_t h,
   if (child->jk != 1) return 1;
   sa_cx_slot8(out, child->jb ? 1 : 0);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_json_conv_i64(sa_cx_jval *c, int64_t *out) {
   if (c->jk == 2) { *out = c->ji; return 1; }
   if (c->jk == 3) {
@@ -22999,7 +27420,8 @@ static SA_UNUSED int sa_cx_json_conv_i64(sa_cx_jval *c, int64_t *out) {
     return 1;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_get_i64(int is_obj, uint64_t h,
                                             void *key, int64_t klen,
                                             void *out) {
@@ -23018,7 +27440,8 @@ static SA_UNUSED int32_t sa_cx_json_get_i64(int is_obj, uint64_t h,
   if (!sa_cx_json_conv_i64(child, &iv)) return 1;
   sa_cx_slot64(out, iv);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_json_conv_f64(sa_cx_jval *c, double *out) {
   if (c->jk == 2) { *out = (double)c->ji; return 1; }
   if (c->jk == 3) {
@@ -23044,7 +27467,8 @@ static SA_UNUSED int sa_cx_json_conv_f64(sa_cx_jval *c, double *out) {
     return 1;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_get_f64(int is_obj, uint64_t h,
                                             void *key, int64_t klen,
                                             void *out) {
@@ -23063,7 +27487,8 @@ static SA_UNUSED int32_t sa_cx_json_get_f64(int is_obj, uint64_t h,
   if (!sa_cx_json_conv_f64(child, &f)) return 1;
   sa_cx_slotf64(out, f);
   return 0;
-}
+}|};
+    {|
 /* set/push child builders: kind selects the value form; returns
    0 with *code set on failure (1 bad bytes, 2 bad child node) */
 static SA_UNUSED sa_cx_jval *sa_cx_json_make_child(int kind, void *data,
@@ -23093,7 +27518,8 @@ static SA_UNUSED sa_cx_jval *sa_cx_json_make_child(int kind, void *data,
       return sa_cx_json_clone(cv);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_object_set(int kind, uint64_t h,
                                                void *key, int64_t klen,
                                                void *data, int64_t dlen,
@@ -23126,7 +27552,8 @@ static SA_UNUSED int32_t sa_cx_json_object_set(int kind, uint64_t h,
     root->jo_n++;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_object_remove(uint64_t h, void *key,
                                                   int64_t klen) {
   klen = sa_cx_json_i63(klen);
@@ -23145,7 +27572,8 @@ static SA_UNUSED int32_t sa_cx_json_object_remove(uint64_t h, void *key,
   }
   root->jo_n--;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_array_push(int kind, uint64_t h,
                                                void *data, int64_t dlen,
                                                int64_t iv, double fv,
@@ -23159,18 +27587,21 @@ static SA_UNUSED int32_t sa_cx_json_array_push(int kind, uint64_t h,
   root->ja = realloc(root->ja, (root->ja_n + 1) * sizeof(sa_cx_jval *));
   root->ja[root->ja_n++] = child;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_json_string_ptr(uint64_t h) {
   sa_cx_jval *v = sa_cx_json_find_node(h);
   if (!v || (v->jk != 5 && v->jk != 4)) return 0;
   if (v->js) sa_reg_add(v->js, v->js_len);
   return v->js;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_json_string_len(uint64_t h) {
   sa_cx_jval *v = sa_cx_json_find_node(h);
   if (!v || (v->jk != 5 && v->jk != 4)) return 0;
   return v->js_len;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_value_count(uint64_t h, void *out) {
   if (!out) return 1;
   sa_cx_slot64(out, 0);
@@ -23179,7 +27610,8 @@ static SA_UNUSED int32_t sa_cx_json_value_count(uint64_t h, void *out) {
   if (v->jk == 6) { sa_cx_slot64(out, v->ja_n); return 0; }
   if (v->jk == 7) { sa_cx_slot64(out, v->jo_n); return 0; }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_free_node(uint64_t h) {
   if ((int64_t)h < 0) return 2;
   for (uint64_t i = 0; i < sa_cx_json_nodes_n; i++)
@@ -23188,7 +27620,8 @@ static SA_UNUSED int32_t sa_cx_json_free_node(uint64_t h) {
       return 0;
     }
   return 2;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_stringify_node(uint64_t h,
                                                    void *out) {
   if (!out) return 1;
@@ -23204,22 +27637,26 @@ static SA_UNUSED int32_t sa_cx_json_stringify_node(uint64_t h,
   sa_cx_slot64(out, sa_cx_json_new_buf(b.buf ? b.buf : "", b.len));
   free(b.buf);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_json_buffer_data(uint64_t h) {
   sa_cx_json_buf_ent *e = sa_cx_json_find_buf(h);
   if (e && e->data) sa_reg_add(e->data, e->len);
   return e ? (void *)e->data : (void *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_json_buffer_len(uint64_t h) {
   sa_cx_json_buf_ent *e = sa_cx_json_find_buf(h);
   return e ? e->len : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_buffer_free(uint64_t h) {
   sa_cx_json_buf_ent *e = sa_cx_json_find_buf(h);
   if (!e) return 2;
   e->alive = 0;
   return 0;
-}
+}|};
+    {|
 /* ---- writer family ---- */
 static SA_UNUSED const char *sa_cx_json_indent_unit(int ws) {
   switch (ws) {
@@ -23231,11 +27668,13 @@ static SA_UNUSED const char *sa_cx_json_indent_unit(int ws) {
     case 6: return "\t";
     default: return "";
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_jw_indent(sa_cx_jwriter *w, uint64_t depth) {
   const char *unit = sa_cx_json_indent_unit(w->ws);
   for (uint64_t i = 0; i < depth; i++) sa_cx_jbuf_puts(&w->buf, unit);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_jw_sep(sa_cx_jwriter *w) {
   if (w->stack_n == 0) return 1;
   if (w->stack[w->stack_n - 1] == 7 && w->pending) {
@@ -23249,13 +27688,15 @@ static SA_UNUSED int sa_cx_jw_sep(sa_cx_jwriter *w) {
     sa_cx_jw_indent(w, w->stack_n);
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_jw_after_value(sa_cx_jwriter *w,
                                            int consumed) {
   w->started = 1;
   if (w->stack_n == 0) w->complete = 1;
   else if (consumed) w->counts[w->stack_n - 1]++;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_jw_string_text(sa_cx_jwriter *w,
                                           const char *data, uint64_t n,
                                           sa_cx_jbuf *out) {
@@ -23271,7 +27712,8 @@ static SA_UNUSED int sa_cx_jw_string_text(sa_cx_jwriter *w,
     return 1;
   }
   return sa_cx_json_escape(out, data, n, w->esc_unicode);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_jw_f64_text(sa_cx_jwriter *w, double v,
                                        sa_cx_jbuf *out) {
   if (sa_cx_json_f64_text(out, v)) return 1;
@@ -23282,7 +27724,8 @@ static SA_UNUSED int sa_cx_jw_f64_text(sa_cx_jwriter *w, double v,
       (bits & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL ? "nan"
       : (bits >> 63) ? "-inf" : "inf";
   return sa_cx_json_escape(out, word, strlen(word), 0);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_json_stringify_pretty(sa_cx_jwriter *w,
                                                   sa_cx_jbuf *b,
                                                   sa_cx_jval *v,
@@ -23348,7 +27791,8 @@ static SA_UNUSED int sa_cx_json_stringify_pretty(sa_cx_jwriter *w,
     }
     default: return 0;
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_jw_object_field(sa_cx_jwriter *w,
                                            const char *key,
                                            uint64_t klen) {
@@ -23372,7 +27816,8 @@ static SA_UNUSED int sa_cx_jw_object_field(sa_cx_jwriter *w,
   w->pending = 1;
   w->counts[w->stack_n - 1]++;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_jw_finish_internal(sa_cx_jwriter *w,
                                                    int *ok) {
   if (w->result != 0) {
@@ -23388,12 +27833,14 @@ static SA_UNUSED uint64_t sa_cx_jw_finish_internal(sa_cx_jwriter *w,
   w->result = h;
   *ok = 1;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jwriter *sa_cx_json_writer_of(uint64_t h) {
   sa_cx_jwriter *w = sa_cx_json_find_writer(h);
   if (!w || w->result != 0) return 0;
   return w;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_writer_new(int64_t ws, int64_t str_arr,
                                                int64_t esc,
                                                int64_t nonport,
@@ -23416,7 +27863,8 @@ static SA_UNUSED int32_t sa_cx_json_writer_new(int64_t ws, int64_t str_arr,
   sa_cx_json_writers_n++;
   sa_cx_slot64(out, h);
   return 0;
-}
+}|};
+    {|
 /* write-kind: 0 begin_object, 1 begin_array, 2 bool, 3 i64,
    4 f64, 5 string, 6 null, 7 node */
 static SA_UNUSED int32_t sa_cx_json_writer_write(int kind, uint64_t h,
@@ -23479,7 +27927,8 @@ static SA_UNUSED int32_t sa_cx_json_writer_write(int kind, uint64_t h,
   free(text.buf);
   sa_cx_jw_after_value(w, consumed);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_writer_end(int want, uint64_t h) {
   sa_cx_jwriter *w = sa_cx_json_writer_of(h);
   if (!w) return 2;
@@ -23494,7 +27943,8 @@ static SA_UNUSED int32_t sa_cx_json_writer_end(int want, uint64_t h) {
   sa_cx_jbuf_put(&w->buf, want == 7 ? '}' : ']');
   if (w->stack_n == 0) w->complete = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_writer_object_field(
     uint64_t h, void *key, int64_t klen) {
   sa_cx_jwriter *w = sa_cx_json_writer_of(h);
@@ -23506,7 +27956,8 @@ static SA_UNUSED int32_t sa_cx_json_writer_object_field(
   int ok = sa_cx_jw_object_field(w, k, kn);
   free(k);
   return ok ? 0 : 1;
-}
+}|};
+    {|
 /* field-kind: 5 string, 1 bool, 2 i64, 3 f64, 0 null, 7 node */
 static SA_UNUSED int32_t sa_cx_json_writer_field(int kind, uint64_t h,
                                                  void *key, int64_t klen,
@@ -23565,7 +28016,8 @@ static SA_UNUSED int32_t sa_cx_json_writer_field(int kind, uint64_t h,
   w->started = 1;
   if (w->stack_n == 0) w->complete = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_writer_finish(uint64_t h, void *out) {
   if (!out) return 1;
   sa_cx_slot64(out, 0);
@@ -23576,14 +28028,16 @@ static SA_UNUSED int32_t sa_cx_json_writer_finish(uint64_t h, void *out) {
   if (!ok) return 1;
   sa_cx_slot64(out, bh);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_json_writer_finish_buffer(uint64_t h) {
   sa_cx_jwriter *w = sa_cx_json_find_writer(h);
   if (!w) return 0;
   int ok;
   uint64_t bh = sa_cx_jw_finish_internal(w, &ok);
   return ok ? bh : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_writer_free(uint64_t h) {
   if ((int64_t)h < 0) return 2;
   for (uint64_t i = 0; i < sa_cx_json_writers_n; i++)
@@ -23592,7 +28046,8 @@ static SA_UNUSED int32_t sa_cx_json_writer_free(uint64_t h) {
       return 0;
     }
   return 2;
-}
+}|};
+    {|
 /* ---- stream/scanner family ---- */
 /* scan token: status 0 ok, 1 partial, 2 invalid; slice malloc'd
    when has_slice.  Kinds: 0 {, 1 }, 2 [, 3 ], 4 true, 5 false,
@@ -23675,7 +28130,8 @@ static SA_UNUSED int sa_cx_json_scan_string(const char *text, uint64_t n,
       i++;
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_json_scan_number(const char *text, uint64_t n,
                                             uint64_t start,
                                             uint64_t *endpos) {
@@ -23700,7 +28156,8 @@ static SA_UNUSED int sa_cx_json_scan_number(const char *text, uint64_t n,
   }
   *endpos = i;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_json_scan_token(const char *text, uint64_t n,
                                            uint64_t start, int ended,
                                            int64_t *kind, char **slice,
@@ -23789,7 +28246,8 @@ static SA_UNUSED int sa_cx_json_scan_token(const char *text, uint64_t n,
   *kind = -1;
   *newpos = i;
   return 2;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_json_stream_new(void *p, int64_t len) {
   len = sa_cx_json_i63(len);
   if (len > 0 && !p) return 0;
@@ -23812,7 +28270,8 @@ static SA_UNUSED uint64_t sa_cx_json_stream_new(void *p, int64_t len) {
   e->alive = 1;
   sa_cx_json_streams_n++;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_json_stream_next(uint64_t h) {
   sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
       sa_cx_json_streams, sa_cx_json_streams_n, h);
@@ -23830,27 +28289,31 @@ static SA_UNUSED uint32_t sa_cx_json_stream_next(uint64_t h) {
   e->slice_len = slice_len;
   e->has_slice = has_slice;
   return (uint32_t)kind;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_json_stream_slice_ptr(uint64_t h) {
   sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
       sa_cx_json_streams, sa_cx_json_streams_n, h);
   if (!e || !e->has_slice) return 0;
   if (e->slice) sa_reg_add(e->slice, e->slice_len);
   return e->slice;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_json_stream_slice_len(uint64_t h) {
   sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
       sa_cx_json_streams, sa_cx_json_streams_n, h);
   if (!e || !e->has_slice) return 0;
   return e->slice_len;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_stream_free_in(
     sa_cx_json_stream_ent *ents, uint64_t n, uint64_t h) {
   sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(ents, n, h);
   if (!e) return 2;
   e->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_scanner_new(void *out) {
   if (!out) return 1;
   sa_cx_slot64(out, 0);
@@ -23871,7 +28334,8 @@ static SA_UNUSED int32_t sa_cx_json_scanner_new(void *out) {
   sa_cx_json_scanners_n++;
   sa_cx_slot64(out, h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_scanner_feed(uint64_t h, void *p,
                                                  int64_t len) {
   sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
@@ -23892,14 +28356,16 @@ static SA_UNUSED int32_t sa_cx_json_scanner_feed(uint64_t h, void *p,
   e->text[e->len] = 0;
   free(data);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_scanner_end_input(uint64_t h) {
   sa_cx_json_stream_ent *e = sa_cx_json_find_stream_in(
       sa_cx_json_scanners, sa_cx_json_scanners_n, h);
   if (!e) return 2;
   e->ended = 1;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_json_scanner_next(uint64_t h, void *tok) {
   if (!tok) return 1;
   sa_cx_slot32(tok, 4294967295U);
@@ -23928,8 +28394,10 @@ static SA_UNUSED int32_t sa_cx_json_scanner_next(uint64_t h, void *tok) {
   }
   return 0;
 }
-|};
-  if toml_present then emit {|/* E-class toml whole-family core helpers (muse 60634, fourth
+|} ];
+  if toml_present then
+    emit_family_pieces toml_decl
+    [ {|/* E-class toml whole-family core helpers (muse 60634, fourth
    of multipart/regex/json/toml/yaml; ts not mirrored): all 29
    sa_toml_* names mirrored from lib/interp.ml (TOML v1.0
    document model, tval kind 1 string/2 int/3 float/4 bool/
@@ -23952,7 +28420,8 @@ typedef struct {
   char *s;
   uint64_t n;
   uint64_t cap;
-} sa_cx_tbuf;
+} sa_cx_tbuf;|};
+    {|
 static SA_UNUSED void sa_cx_tbuf_putn(sa_cx_tbuf *b, const char *s,
                                       uint64_t n) {
   if (b->n + n + 1 > b->cap) {
@@ -23964,13 +28433,16 @@ static SA_UNUSED void sa_cx_tbuf_putn(sa_cx_tbuf *b, const char *s,
   if (n) memcpy(b->s + b->n, s, (size_t)n);
   b->n += n;
   b->s[b->n] = 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tbuf_putc(sa_cx_tbuf *b, char c) {
   sa_cx_tbuf_putn(b, &c, 1);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tbuf_puts(sa_cx_tbuf *b, const char *s) {
   sa_cx_tbuf_putn(b, s, strlen(s));
-}
+}|};
+    {|
 typedef struct sa_cx_tval {
   int tk;
   int tb;
@@ -23989,27 +28461,37 @@ typedef struct sa_cx_tval {
   int t_aot;
   int t_created;
   int t_header;
-} sa_cx_tval;
+} sa_cx_tval;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
   sa_cx_tval *root;
-} sa_cx_toml_doc;
-static sa_cx_toml_doc *sa_cx_toml_docs SA_UNUSED;
-static uint64_t sa_cx_toml_docs_n SA_UNUSED;
-static char *sa_cx_toml_err SA_UNUSED;
-static uint64_t sa_cx_toml_err_len SA_UNUSED;
+} sa_cx_toml_doc;|};
+    {|
+static sa_cx_toml_doc *sa_cx_toml_docs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_toml_docs_n SA_UNUSED;|};
+    {|
+static char *sa_cx_toml_err SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_toml_err_len SA_UNUSED;|};
+    {|
 typedef struct {
   char *s;
   uint64_t n;
-} sa_cx_toml_intern_ent;
-static sa_cx_toml_intern_ent *sa_cx_toml_interns SA_UNUSED;
-static uint64_t sa_cx_toml_interns_n SA_UNUSED;
+} sa_cx_toml_intern_ent;|};
+    {|
+static sa_cx_toml_intern_ent *sa_cx_toml_interns SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_toml_interns_n SA_UNUSED;|};
+    {|
 static SA_UNUSED char *sa_cx_toml_dup(const char *s, uint64_t n) {
   char *copy = malloc(n ? (size_t)n : 1);
   if (n) memcpy(copy, s, (size_t)n);
   return copy;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_toml_intern(const char *s, uint64_t n) {
   for (uint64_t i = 0; i < sa_cx_toml_interns_n; i++)
     if (sa_cx_toml_interns[i].n == n &&
@@ -24026,22 +28508,26 @@ static SA_UNUSED char *sa_cx_toml_intern(const char *s, uint64_t n) {
   sa_cx_toml_interns_n++;
   sa_reg_add(copy, n);
   return copy;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_toml_out_str(void *out_ptr, void *out_len,
                                          const char *s, uint64_t n) {
   sa_cx_slotptr(out_ptr, sa_cx_toml_intern(s, n));
   sa_cx_slot64(out_len, n);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_tnew(int tk) {
   sa_cx_tval *v = calloc(1, sizeof(sa_cx_tval));
   v->tk = tk;
   return v;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_ttable(int created) {
   sa_cx_tval *v = sa_cx_tnew(7);
   v->t_created = created;
   return v;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_tfind(sa_cx_tval *table, const char *key,
                                      uint64_t klen) {
   for (uint64_t i = 0; i < table->tk_n; i++)
@@ -24050,7 +28536,8 @@ static SA_UNUSED int64_t sa_cx_tfind(sa_cx_tval *table, const char *key,
          memcmp(table->tk_keys[i], key, (size_t)klen) == 0))
       return (int64_t)i;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tappend(sa_cx_tval *table, const char *key,
                                     uint64_t klen, sa_cx_tval *value) {
   if (table->tk_n == table->tk_cap) {
@@ -24066,14 +28553,16 @@ static SA_UNUSED void sa_cx_tappend(sa_cx_tval *table, const char *key,
   table->tk_key_lens[table->tk_n] = klen;
   table->tk_vals[table->tk_n] = value;
   table->tk_n++;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ta_push(sa_cx_tval *arr, sa_cx_tval *value) {
   if (arr->ta_n == arr->ta_cap) {
     arr->ta_cap = arr->ta_cap ? arr->ta_cap * 2 : 8;
     arr->ta = realloc(arr->ta, arr->ta_cap * sizeof(sa_cx_tval *));
   }
   arr->ta[arr->ta_n++] = value;
-}
+}|};
+    {|
 typedef struct {
   const unsigned char *s;
   uint64_t n;
@@ -24081,7 +28570,8 @@ typedef struct {
   int failed;
   char *err;
   uint64_t err_len;
-} sa_cx_tparse;
+} sa_cx_tparse;|};
+    {|
 static SA_UNUSED int sa_cx_tfail(sa_cx_tparse *p, int dup,
                                  const char *msg, uint64_t msg_len) {
   if (!p->failed) {
@@ -24105,21 +28595,26 @@ static SA_UNUSED int sa_cx_tfail(sa_cx_tparse *p, int dup,
     p->failed = 1;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tfail_s(sa_cx_tparse *p, const char *msg) {
   return sa_cx_tfail(p, 0, msg, strlen(msg));
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tpeek(sa_cx_tparse *p) {
   return p->pos < p->n ? p->s[p->pos] : -1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tskip_inline_ws(sa_cx_tparse *p) {
   while (p->pos < p->n && (p->s[p->pos] == ' ' || p->s[p->pos] == '\t'))
     p->pos++;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tskip_comment(sa_cx_tparse *p) {
   if (sa_cx_tpeek(p) == '#')
     while (p->pos < p->n && p->s[p->pos] != '\n') p->pos++;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tskip_trivia(sa_cx_tparse *p) {
   int go = 1;
   while (go && p->pos < p->n) {
@@ -24128,7 +28623,8 @@ static SA_UNUSED void sa_cx_tskip_trivia(sa_cx_tparse *p) {
     else if (c == '#') sa_cx_tskip_comment(p);
     else go = 0;
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_texpect_eol(sa_cx_tparse *p) {
   sa_cx_tskip_inline_ws(p);
   sa_cx_tskip_comment(p);
@@ -24138,7 +28634,8 @@ static SA_UNUSED int sa_cx_texpect_eol(sa_cx_tparse *p) {
     else return sa_cx_tfail_s(p, "expected end of line");
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tadd_utf8(sa_cx_tbuf *b, uint32_t cp) {
   char tmp[4];
   if (cp < 0x80) {
@@ -24159,13 +28656,15 @@ static SA_UNUSED void sa_cx_tadd_utf8(sa_cx_tbuf *b, uint32_t cp) {
     tmp[3] = (char)(0x80 | (cp & 0x3F));
     sa_cx_tbuf_putn(b, tmp, 4);
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_thexval(unsigned char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tparse_escape(sa_cx_tparse *p, sa_cx_tbuf *b) {
   int c = sa_cx_tpeek(p);
   if (c < 0) return sa_cx_tfail_s(p, "dangling escape");
@@ -24198,11 +28697,13 @@ static SA_UNUSED int sa_cx_tparse_escape(sa_cx_tparse *p, sa_cx_tbuf *b) {
     }
     default: return sa_cx_tfail_s(p, "unknown escape");
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tstarts_with(sa_cx_tparse *p, const char *s) {
   uint64_t m = strlen(s);
   return p->pos + m <= p->n && memcmp(p->s + p->pos, s, (size_t)m) == 0;
-}
+}|};
+    {|
 /* pos is just past the opening quote(s); result in b (reset) */
 static SA_UNUSED int sa_cx_tparse_basic_string(sa_cx_tparse *p,
                                                int multiline,
@@ -24248,7 +28749,8 @@ static SA_UNUSED int sa_cx_tparse_basic_string(sa_cx_tparse *p,
       p->pos++;
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tparse_literal_string(sa_cx_tparse *p,
                                                  int multiline,
                                                  sa_cx_tbuf *b) {
@@ -24279,13 +28781,15 @@ static SA_UNUSED int sa_cx_tparse_literal_string(sa_cx_tparse *p,
       p->pos++;
     }
   }
-}
+}|};
+    {|
 typedef struct {
   char **segs;
   uint64_t *lens;
   uint64_t n;
   uint64_t cap;
-} sa_cx_tsegs;
+} sa_cx_tsegs;|};
+    {|
 static SA_UNUSED void sa_cx_tsegs_push(sa_cx_tsegs *g, const char *s,
                                        uint64_t n) {
   if (g->n == g->cap) {
@@ -24296,7 +28800,8 @@ static SA_UNUSED void sa_cx_tsegs_push(sa_cx_tsegs *g, const char *s,
   g->segs[g->n] = sa_cx_toml_dup(s, n);
   g->lens[g->n] = n;
   g->n++;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tsegs_free(sa_cx_tsegs *g) {
   for (uint64_t i = 0; i < g->n; i++) free(g->segs[i]);
   free(g->segs);
@@ -24305,7 +28810,8 @@ static SA_UNUSED void sa_cx_tsegs_free(sa_cx_tsegs *g) {
   g->lens = 0;
   g->n = 0;
   g->cap = 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tparse_key_segment(sa_cx_tparse *p,
                                               sa_cx_tbuf *b) {
   sa_cx_tskip_inline_ws(p);
@@ -24332,7 +28838,8 @@ static SA_UNUSED int sa_cx_tparse_key_segment(sa_cx_tparse *p,
   b->n = 0;
   sa_cx_tbuf_putn(b, (const char *)p->s + start, p->pos - start);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tparse_dotted_key(sa_cx_tparse *p,
                                              sa_cx_tsegs *g) {
   sa_cx_tbuf b = {0, 0, 0};
@@ -24345,7 +28852,8 @@ static SA_UNUSED int sa_cx_tparse_dotted_key(sa_cx_tparse *p,
   }
   free(b.s);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_tdescend(sa_cx_tparse *p,
                                             sa_cx_tval *v) {
   if (v->tk == 7) {
@@ -24363,7 +28871,8 @@ static SA_UNUSED sa_cx_tval *sa_cx_tdescend(sa_cx_tparse *p,
   }
   sa_cx_tfail_s(p, "key conflicts with an existing value");
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_tnavigate(sa_cx_tparse *p,
                                              sa_cx_tval *root,
                                              sa_cx_tsegs *g,
@@ -24381,7 +28890,8 @@ static SA_UNUSED sa_cx_tval *sa_cx_tnavigate(sa_cx_tparse *p,
     }
   }
   return current;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tinsert_value(sa_cx_tparse *p,
                                          sa_cx_tval *table,
                                          const char *key, uint64_t klen,
@@ -24390,17 +28900,20 @@ static SA_UNUSED int sa_cx_tinsert_value(sa_cx_tparse *p,
     return sa_cx_tfail(p, 1, key, klen);
   sa_cx_tappend(table, key, klen, value);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tis_digit(unsigned char c) {
   return c >= '0' && c <= '9';
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tlooks_like_datetime(const unsigned char *t,
                                                 uint64_t m) {
   return (m >= 5 && sa_cx_tis_digit(t[0]) && sa_cx_tis_digit(t[1]) &&
           sa_cx_tis_digit(t[2]) && sa_cx_tis_digit(t[3]) && t[4] == '-') ||
          (m >= 5 && sa_cx_tis_digit(t[0]) && sa_cx_tis_digit(t[1]) &&
           t[2] == ':');
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tparse_int_token(const unsigned char *t,
                                             uint64_t m, int64_t *out) {
   if (m == 0) return 0;
@@ -24429,7 +28942,8 @@ static SA_UNUSED int sa_cx_tparse_int_token(const unsigned char *t,
   }
   *out = neg ? (int64_t)(0 - acc) : (int64_t)acc;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tparse_float_token(const unsigned char *t,
                                               uint64_t m, double *out) {
   uint64_t i = 0;
@@ -24465,16 +28979,19 @@ static SA_UNUSED int sa_cx_tparse_float_token(const unsigned char *t,
   *out = strtod(tmp, 0);
   free(tmp);
   return 1;
-}
+}|};
+    {|
 /* Strict TOML v1.0 scalar validation mirror: categories
    1 int, 2 float, 3 datetime, 4 inf/nan, 0 invalid. */
 typedef struct {
   const unsigned char *t;
   uint64_t m;
-} sa_cx_tscalar;
+} sa_cx_tscalar;|};
+    {|
 static SA_UNUSED int sa_cx_tdigit_at(sa_cx_tscalar *s, uint64_t i) {
   return i < s->m && sa_cx_tis_digit(s->t[i]);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tnum(sa_cx_tscalar *s, uint64_t i, uint64_t len,
                                 int *out) {
   if (i + len > s->m) return 0;
@@ -24485,7 +29002,8 @@ static SA_UNUSED int sa_cx_tnum(sa_cx_tscalar *s, uint64_t i, uint64_t len,
   }
   *out = acc;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tdigits_us(sa_cx_tscalar *s, uint64_t i,
                                        int radix, uint64_t *count_out,
                                        uint64_t *next_out) {
@@ -24529,7 +29047,8 @@ static SA_UNUSED void sa_cx_tdigits_us(sa_cx_tscalar *s, uint64_t i,
   }
   *count_out = count;
   *next_out = j;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tvalid_date(sa_cx_tscalar *s, uint64_t i,
                                        uint64_t *next_out) {
   int y, mo, d;
@@ -24545,7 +29064,8 @@ static SA_UNUSED int sa_cx_tvalid_date(sa_cx_tscalar *s, uint64_t i,
   if (d < 1 || d > dim) return 0;
   *next_out = i + 10;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tvalid_time(sa_cx_tscalar *s, uint64_t i,
                                        uint64_t *next_out) {
   int h, mi, sec;
@@ -24564,7 +29084,8 @@ static SA_UNUSED int sa_cx_tvalid_time(sa_cx_tscalar *s, uint64_t i,
   } else
     *next_out = j;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tvalidate_scalar(const unsigned char *t,
                                             uint64_t m) {
   sa_cx_tscalar sc;
@@ -24652,7 +29173,8 @@ static SA_UNUSED int sa_cx_tvalidate_scalar(const unsigned char *t,
   }
   if (!ok || j != m) return 0;
   return is_float ? 2 : 1;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_tparse_scalar_token(
     sa_cx_tparse *p, const unsigned char *t, uint64_t m) {
   if ((m == 4 && memcmp(t, "true", 4) == 0) ||
@@ -24697,8 +29219,10 @@ static SA_UNUSED sa_cx_tval *sa_cx_tparse_scalar_token(
   free(cleaned);
   if (!v) sa_cx_tfail_s(p, "unrecognized value");
   return v;
-}
-static SA_UNUSED sa_cx_tval *sa_cx_tparse_value(sa_cx_tparse *p);
+}|};
+    {|
+static SA_UNUSED sa_cx_tval *sa_cx_tparse_value(sa_cx_tparse *p);|};
+    {|
 static SA_UNUSED int sa_cx_tparse_keyval_into(sa_cx_tparse *p,
                                               sa_cx_tval *table) {
   sa_cx_tsegs g = {0, 0, 0, 0};
@@ -24717,7 +29241,8 @@ static SA_UNUSED int sa_cx_tparse_keyval_into(sa_cx_tparse *p,
                                g.lens[g.n - 1], value);
   sa_cx_tsegs_free(&g);
   return ok;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_tparse_value(sa_cx_tparse *p) {
   sa_cx_tskip_inline_ws(p);
   int c = sa_cx_tpeek(p);
@@ -24826,7 +29351,8 @@ static SA_UNUSED sa_cx_tval *sa_cx_tparse_value(sa_cx_tparse *p) {
     p->pos = tail_start - 1;
   }
   return sa_cx_tparse_scalar_token(p, p->s + start, tlen);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_tparse_header(sa_cx_tparse *p,
                                                  sa_cx_tval *root) {
   p->pos++;
@@ -24897,7 +29423,8 @@ static SA_UNUSED sa_cx_tval *sa_cx_tparse_header(sa_cx_tparse *p,
   }
   sa_cx_tsegs_free(&g);
   return result;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_tparse_document(
     const unsigned char *src, uint64_t n, char **err_out,
     uint64_t *err_len_out) {
@@ -24928,7 +29455,8 @@ static SA_UNUSED sa_cx_tval *sa_cx_tparse_document(
     return 0;
   }
   return root;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tsplit_path(const char *path, uint64_t n,
                                         sa_cx_tsegs *g) {
   uint64_t i = 0;
@@ -24948,7 +29476,8 @@ static SA_UNUSED void sa_cx_tsplit_path(const char *path, uint64_t n,
       sa_cx_tsegs_push(g, path + start, i - start);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tparse_index(const char *seg, uint64_t n,
                                         int64_t *out) {
   uint64_t i = 0;
@@ -24964,7 +29493,8 @@ static SA_UNUSED int sa_cx_tparse_index(const char *seg, uint64_t n,
   }
   *out = acc;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_tval *sa_cx_tresolve(sa_cx_tval *root,
                                             const char *path,
                                             uint64_t plen) {
@@ -24993,7 +29523,8 @@ static SA_UNUSED sa_cx_tval *sa_cx_tresolve(sa_cx_tval *root,
   }
   sa_cx_tsegs_free(&g);
   return failed ? 0 : current;
-}
+}|};
+    {|
 /* walk result: 0 ok (table out), 1 not found, 2 invalid */
 static SA_UNUSED int sa_cx_twalk_parent(sa_cx_tval *root, sa_cx_tsegs *g,
                                         uint64_t count, int create,
@@ -25029,7 +29560,8 @@ static SA_UNUSED int sa_cx_twalk_parent(sa_cx_tval *root, sa_cx_tsegs *g,
   }
   *out = table;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tset_value(sa_cx_tval *root,
                                           const char *path, uint64_t plen,
                                           sa_cx_tval *value) {
@@ -25048,7 +29580,8 @@ static SA_UNUSED int32_t sa_cx_tset_value(sa_cx_tval *root,
     sa_cx_tappend(parent, g.segs[g.n - 1], g.lens[g.n - 1], value);
   sa_cx_tsegs_free(&g);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tpush_value(sa_cx_tval *root,
                                            const char *path,
                                            uint64_t plen,
@@ -25079,7 +29612,8 @@ static SA_UNUSED int32_t sa_cx_tpush_value(sa_cx_tval *root,
   }
   sa_cx_tsegs_free(&g);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tremove_at(sa_cx_tval *root,
                                           const char *path,
                                           uint64_t plen) {
@@ -25133,7 +29667,8 @@ static SA_UNUSED int32_t sa_cx_tremove_at(sa_cx_tval *root,
   }
   sa_cx_tsegs_free(&g);
   return result;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tis_bare_key(const char *key, uint64_t n) {
   if (n == 0) return 0;
   for (uint64_t i = 0; i < n; i++) {
@@ -25143,7 +29678,8 @@ static SA_UNUSED int sa_cx_tis_bare_key(const char *key, uint64_t n) {
       return 0;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_twrite_escaped(sa_cx_tbuf *b, const char *s,
                                            uint64_t n) {
   static const char hexd[] = "0123456789ABCDEF";
@@ -25166,7 +29702,8 @@ static SA_UNUSED void sa_cx_twrite_escaped(sa_cx_tbuf *b, const char *s,
           sa_cx_tbuf_putc(b, (char)c);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_twrite_key(sa_cx_tbuf *b, const char *key,
                                        uint64_t n) {
   if (sa_cx_tis_bare_key(key, n)) {
@@ -25176,7 +29713,8 @@ static SA_UNUSED void sa_cx_twrite_key(sa_cx_tbuf *b, const char *key,
     sa_cx_twrite_escaped(b, key, n);
     sa_cx_tbuf_putc(b, '"');
   }
-}
+}|};
+    {|
 /* json_f64_text mirror (same shortest-digit fixed form as the
    json family copy): non-finite fails. */
 static SA_UNUSED int sa_cx_toml_f64_text(sa_cx_tbuf *b, double v) {
@@ -25219,7 +29757,8 @@ static SA_UNUSED int sa_cx_toml_f64_text(sa_cx_tbuf *b, double v) {
     for (int i = 0; i < n; i++) sa_cx_tbuf_putc(b, digits[i]);
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_twrite_float(sa_cx_tbuf *b, double v) {
   uint64_t bits;
   memcpy(&bits, &v, sizeof bits);
@@ -25241,7 +29780,8 @@ static SA_UNUSED void sa_cx_twrite_float(sa_cx_tbuf *b, double v) {
       sa_cx_tbuf_puts(b, "nan");
     free(text.s);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_twrite_value(sa_cx_tbuf *b, sa_cx_tval *v) {
   char tmp[32];
   switch (v->tk) {
@@ -25286,7 +29826,8 @@ static SA_UNUSED void sa_cx_twrite_value(sa_cx_tbuf *b, sa_cx_tval *v) {
     default:
       break;
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_twrite_table(sa_cx_tbuf *b, sa_cx_tval *table,
                                          const char *prefix,
                                          uint64_t prefix_len) {
@@ -25330,13 +29871,15 @@ static SA_UNUSED void sa_cx_twrite_table(sa_cx_tbuf *b, sa_cx_tval *table,
       free(child.s);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_toml_doc *sa_cx_toml_find_doc(uint64_t h) {
   for (uint64_t i = 0; i < sa_cx_toml_docs_n; i++)
     if (sa_cx_toml_docs[i].alive && sa_cx_toml_docs[i].h == h)
       return &sa_cx_toml_docs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_toml_register(sa_cx_tval *root) {
   uint64_t h = sa_nh_alloc();
   sa_cx_toml_docs = realloc(sa_cx_toml_docs,
@@ -25347,12 +29890,14 @@ static SA_UNUSED uint64_t sa_cx_toml_register(sa_cx_tval *root) {
   sa_cx_toml_docs[sa_cx_toml_docs_n].root = root;
   sa_cx_toml_docs_n++;
   return h;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_toml_set_err(const char *s, uint64_t n) {
   free(sa_cx_toml_err);
   sa_cx_toml_err = sa_cx_toml_dup(s, n);
   sa_cx_toml_err_len = n;
-}
+}|};
+    {|
 /* Input snapshot: interpreter bytes_of_ptr reads len <= 0 (as
    int64) as empty; snapshot before clearing out slots or
    mutating so aliased inputs read as the interpreter's. */
@@ -25360,7 +29905,8 @@ static SA_UNUSED int64_t sa_cx_to_i63(int64_t v) {
   int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
   if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
   return r;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_toml_snapshot(const void *p, int64_t len,
                                            uint64_t *out_len) {
   len = sa_cx_to_i63(len);
@@ -25376,7 +29922,8 @@ static SA_UNUSED char *sa_cx_toml_snapshot(const void *p, int64_t len,
   if (!p) return sa_cx_toml_dup("", 0);
   return sa_cx_toml_dup((const char *)sa_cx_stage(p, len),
                         (uint64_t)len);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_toml_parse(void *bytes, uint64_t len_slot) {
   int64_t len = sa_cx_to_i63((int64_t)len_slot);
   sa_cx_toml_set_err("", 0);
@@ -25402,18 +29949,21 @@ static SA_UNUSED uint64_t sa_cx_toml_parse(void *bytes, uint64_t len_slot) {
     return 0;
   }
   return sa_cx_toml_register(root);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_toml_new(void) {
   sa_cx_tval *root = sa_cx_ttable(2);
   root->t_header = 1;
   return sa_cx_toml_register(root);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_free(uint64_t h) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
   if (!d) return 2;
   d->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_last_error(void *out_ptr,
                                                void *out_len) {
   if (!out_ptr || !out_len) return 1;
@@ -25425,7 +29975,8 @@ static SA_UNUSED int32_t sa_cx_toml_last_error(void *out_ptr,
   sa_cx_toml_out_str(out_ptr, out_len, sa_cx_toml_err,
                      sa_cx_toml_err_len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_kind(uint64_t h, void *path,
                                          uint64_t plen_slot, void *out) {
   if (!out) return 1;
@@ -25451,7 +30002,8 @@ static SA_UNUSED int32_t sa_cx_toml_kind(uint64_t h, void *path,
   }
   free(copy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_get_text(int want, uint64_t h,
                                              void *path,
                                              uint64_t plen_slot,
@@ -25479,7 +30031,8 @@ static SA_UNUSED int32_t sa_cx_toml_get_text(int want, uint64_t h,
   }
   free(copy);
   return r;
-}
+}|};
+    {|
 /* which: 0 get_i64, 1 get_f64, 2 get_bool, 3 array_len,
    4 table_len */
 static SA_UNUSED int32_t sa_cx_toml_get_scalar(int which, uint64_t h,
@@ -25523,7 +30076,8 @@ static SA_UNUSED int32_t sa_cx_toml_get_scalar(int which, uint64_t h,
   }
   free(copy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_array_get_string(
     uint64_t h, void *path, uint64_t plen_slot, uint64_t idx_slot,
     void *out_ptr, void *out_len) {
@@ -25553,7 +30107,8 @@ static SA_UNUSED int32_t sa_cx_toml_array_get_string(
   }
   free(copy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_array_get_i64(
     uint64_t h, void *path, uint64_t plen_slot, uint64_t idx_slot,
     void *out) {
@@ -25581,7 +30136,8 @@ static SA_UNUSED int32_t sa_cx_toml_array_get_i64(
   }
   free(copy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_table_key_at(
     uint64_t h, void *path, uint64_t plen_slot, uint64_t idx_slot,
     void *out_ptr, void *out_len) {
@@ -25615,7 +30171,8 @@ static SA_UNUSED int32_t sa_cx_toml_table_key_at(
   }
   free(copy);
   return r;
-}
+}|};
+    {|
 /* mode: 0 set, 1 push; kind 1 string / 5 datetime */
 static SA_UNUSED int32_t sa_cx_toml_set_text(int mode, int kind,
                                              uint64_t h, void *path,
@@ -25643,7 +30200,8 @@ static SA_UNUSED int32_t sa_cx_toml_set_text(int mode, int kind,
                         : sa_cx_tpush_value(d->root, pcopy, n, v, 0);
   free(pcopy);
   return r;
-}
+}|};
+    {|
 /* mode: 0 set, 1 push; which: 0 i64, 1 f64, 2 bool */
 static SA_UNUSED int32_t sa_cx_toml_set_scalar(int mode, int which,
                                                uint64_t h, void *path,
@@ -25671,7 +30229,8 @@ static SA_UNUSED int32_t sa_cx_toml_set_scalar(int mode, int which,
                         : sa_cx_tpush_value(d->root, pcopy, n, v, 0);
   free(pcopy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_set_table(uint64_t h, void *path,
                                               uint64_t plen_slot) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
@@ -25711,7 +30270,8 @@ static SA_UNUSED int32_t sa_cx_toml_set_table(uint64_t h, void *path,
   sa_cx_tsegs_free(&g);
   free(pcopy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_push_table(uint64_t h, void *path,
                                                uint64_t plen_slot) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
@@ -25726,7 +30286,8 @@ static SA_UNUSED int32_t sa_cx_toml_push_table(uint64_t h, void *path,
   int32_t r = sa_cx_tpush_value(d->root, pcopy, n, t, 1);
   free(pcopy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_remove(uint64_t h, void *path,
                                            uint64_t plen_slot) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
@@ -25739,7 +30300,8 @@ static SA_UNUSED int32_t sa_cx_toml_remove(uint64_t h, void *path,
   int32_t r = sa_cx_tremove_at(d->root, pcopy, n);
   free(pcopy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_toml_stringify(uint64_t h, void *out_ptr,
                                               void *out_len) {
   if (!out_ptr || !out_len) return 1;
@@ -25753,8 +30315,10 @@ static SA_UNUSED int32_t sa_cx_toml_stringify(uint64_t h, void *out_ptr,
   free(b.s);
   return 0;
 }
-|};
-  if yaml_present then emit {|/* E-class yaml whole-family core helpers (muse 60634, fifth
+|} ];
+  if yaml_present then
+    emit_family_pieces yaml_decl
+    [ {|/* E-class yaml whole-family core helpers (muse 60634, fifth
    and last of multipart/regex/json/toml/yaml; ts not
    mirrored): all 31 sa_yaml_* names mirrored from
    lib/interp.ml (YAML 1.2 config subset, tval kind 1 null/
@@ -25779,11 +30343,13 @@ static SA_UNUSED int32_t sa_cx_toml_stringify(uint64_t h, void *out_ptr,
    unterminated-quoted signal the interpreter raises as a
    separate exception).  No dependency beyond libc. */
 #include <setjmp.h>
-typedef struct {
+|};
+    {|typedef struct {
   char *s;
   uint64_t n;
   uint64_t cap;
-} sa_cx_ybuf;
+} sa_cx_ybuf;|};
+    {|
 static SA_UNUSED void sa_cx_ybuf_putn(sa_cx_ybuf *b, const char *s,
                                       uint64_t n) {
   if (b->n + n + 1 > b->cap) {
@@ -25795,39 +30361,48 @@ static SA_UNUSED void sa_cx_ybuf_putn(sa_cx_ybuf *b, const char *s,
   if (n) memcpy(b->s + b->n, s, (size_t)n);
   b->n += n;
   b->s[b->n] = 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ybuf_putc(sa_cx_ybuf *b, char c) {
   sa_cx_ybuf_putn(b, &c, 1);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ybuf_puts(sa_cx_ybuf *b, const char *s) {
   sa_cx_ybuf_putn(b, s, strlen(s));
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_ydup(const char *s, uint64_t n) {
   char *copy = malloc((size_t)n + 1);
   if (n) memcpy(copy, s, (size_t)n);
   copy[n] = 0;
   return copy;
-}
+}|};
+    {|
 typedef struct {
   char *s;
   uint64_t n;
-} sa_cx_ystr;
+} sa_cx_ystr;|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_ystr_of(const char *s, uint64_t n) {
   sa_cx_ystr r;
   r.s = sa_cx_ydup(s, n);
   r.n = n;
   return r;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_ystr_lit(const char *s) {
   return sa_cx_ystr_of(s, strlen(s));
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ystr_eq(sa_cx_ystr a, const char *b) {
   uint64_t n = strlen(b);
   return a.n == n && (n == 0 || memcmp(a.s, b, (size_t)n) == 0);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ystr_eq2(sa_cx_ystr a, sa_cx_ystr b) {
   return a.n == b.n && (a.n == 0 || memcmp(a.s, b.s, (size_t)a.n) == 0);
-}
+}|};
+    {|
 typedef struct sa_cx_yval {
   int k;
   int b;
@@ -25843,22 +30418,31 @@ typedef struct sa_cx_yval {
   struct sa_cx_yval **vals;
   uint64_t t_n;
   uint64_t t_cap;
-} sa_cx_yval;
+} sa_cx_yval;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
   sa_cx_yval *root;
-} sa_cx_yaml_doc;
-static sa_cx_yaml_doc *sa_cx_yaml_docs SA_UNUSED;
-static uint64_t sa_cx_yaml_docs_n SA_UNUSED;
-static char *sa_cx_yaml_err SA_UNUSED;
-static uint64_t sa_cx_yaml_err_len SA_UNUSED;
+} sa_cx_yaml_doc;|};
+    {|
+static sa_cx_yaml_doc *sa_cx_yaml_docs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_yaml_docs_n SA_UNUSED;|};
+    {|
+static char *sa_cx_yaml_err SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_yaml_err_len SA_UNUSED;|};
+    {|
 typedef struct {
   char *s;
   uint64_t n;
-} sa_cx_yaml_intern_ent;
-static sa_cx_yaml_intern_ent *sa_cx_yaml_interns SA_UNUSED;
-static uint64_t sa_cx_yaml_interns_n SA_UNUSED;
+} sa_cx_yaml_intern_ent;|};
+    {|
+static sa_cx_yaml_intern_ent *sa_cx_yaml_interns SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_yaml_interns_n SA_UNUSED;|};
+    {|
 static SA_UNUSED char *sa_cx_yaml_intern(const char *s, uint64_t n) {
   for (uint64_t i = 0; i < sa_cx_yaml_interns_n; i++)
     if (sa_cx_yaml_interns[i].n == n &&
@@ -25875,29 +30459,35 @@ static SA_UNUSED char *sa_cx_yaml_intern(const char *s, uint64_t n) {
   sa_cx_yaml_interns_n++;
   sa_reg_add(copy, n);
   return copy;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_yaml_out_str(void *out_ptr, void *out_len,
                                          const char *s, uint64_t n) {
   sa_cx_slotptr(out_ptr, sa_cx_yaml_intern(s, n));
   sa_cx_slot64(out_len, n);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_yaml_set_err(const char *s, uint64_t n) {
   free(sa_cx_yaml_err);
   sa_cx_yaml_err = sa_cx_ydup(s, n);
   sa_cx_yaml_err_len = n;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_ynew(int k) {
   sa_cx_yval *v = calloc(1, sizeof(sa_cx_yval));
   v->k = k;
   return v;
-}
-static SA_UNUSED sa_cx_yval *sa_cx_ynull(void) { return sa_cx_ynew(1); }
+}|};
+    {|
+static SA_UNUSED sa_cx_yval *sa_cx_ynull(void) { return sa_cx_ynew(1); }|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_ystring(sa_cx_ystr s) {
   sa_cx_yval *v = sa_cx_ynew(5);
   v->s = s.s;
   v->s_len = s.n;
   return v;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_yfind(sa_cx_yval *table, const char *key,
                                      uint64_t klen) {
   for (uint64_t i = 0; i < table->t_n; i++)
@@ -25905,7 +30495,8 @@ static SA_UNUSED int64_t sa_cx_yfind(sa_cx_yval *table, const char *key,
         (klen == 0 || memcmp(table->keys[i], key, (size_t)klen) == 0))
       return (int64_t)i;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ytappend(sa_cx_yval *table, const char *key,
                                      uint64_t klen, sa_cx_yval *value) {
   if (table->t_n == table->t_cap) {
@@ -25920,14 +30511,16 @@ static SA_UNUSED void sa_cx_ytappend(sa_cx_yval *table, const char *key,
   table->key_lens[table->t_n] = klen;
   table->vals[table->t_n] = value;
   table->t_n++;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ya_push(sa_cx_yval *arr, sa_cx_yval *value) {
   if (arr->a_n == arr->a_cap) {
     arr->a_cap = arr->a_cap ? arr->a_cap * 2 : 8;
     arr->a = realloc(arr->a, arr->a_cap * sizeof(sa_cx_yval *));
   }
   arr->a[arr->a_n++] = value;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_yclone(sa_cx_yval *v) {
   sa_cx_yval *out = sa_cx_ynew(v->k);
   out->b = v->b;
@@ -25941,25 +30534,29 @@ static SA_UNUSED sa_cx_yval *sa_cx_yclone(sa_cx_yval *v) {
     sa_cx_ytappend(out, v->keys[i], v->key_lens[i],
                    sa_cx_yclone(v->vals[i]));
   return out;
-}
+}|};
+    {|
 /* parser state; failures longjmp to the innermost catch */
 typedef struct sa_cx_yjmp {
   jmp_buf buf;
   struct sa_cx_yjmp *prev;
-} sa_cx_yjmp;
+} sa_cx_yjmp;|};
+    {|
 typedef struct {
   int no;
   char *raw;
   uint64_t raw_len;
   int col0;
-} sa_cx_yline;
+} sa_cx_yline;|};
+    {|
 typedef struct {
   int no;
   int64_t ind;
   sa_cx_ystr content;
   int col;
   int physical;
-} sa_cx_yview;
+} sa_cx_yview;|};
+    {|
 typedef struct {
   sa_cx_yline *lines;
   uint64_t nlines;
@@ -25973,8 +30570,10 @@ typedef struct {
   int has_pending;
   sa_cx_yview pending;
   sa_cx_yjmp *jmp;
-} sa_cx_yparser;
-static sa_cx_yparser *sa_cx_y_cur SA_UNUSED;
+} sa_cx_yparser;|};
+    {|
+static sa_cx_yparser *sa_cx_y_cur SA_UNUSED;|};
+    {|
 static SA_UNUSED void sa_cx_y_throw(int code) {
   if (sa_cx_y_cur && sa_cx_y_cur->jmp)
     longjmp(sa_cx_y_cur->jmp->buf, code);
@@ -25982,7 +30581,8 @@ static SA_UNUSED void sa_cx_y_throw(int code) {
      wording, no longer borrowing the 100 division
      text; code/rc unchanged. */
   sa_panic_msg(100, "yaml: throw without handler");
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_fail_msg(int kind, const char *key,
                                        uint64_t klen, const char *msg,
                                        int line, int col) {
@@ -26001,49 +30601,59 @@ static SA_UNUSED void sa_cx_y_fail_msg(int kind, const char *key,
   sa_cx_yaml_set_err(b.s ? b.s : "", b.n);
   free(b.s);
   sa_cx_y_throw(1);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_fail_at(int line, int col,
                                       const char *msg) {
   sa_cx_y_fail_msg(0, 0, 0, msg, line, col);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_fail_unsupported(int line, int col,
                                                const char *msg) {
   sa_cx_y_fail_msg(1, 0, 0, msg, line, col);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_fail_dup(sa_cx_ystr key, int line,
                                        int col) {
   sa_cx_y_fail_msg(2, key.s, key.n, 0, line, col);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_fail_alias(sa_cx_ystr name, int line,
                                          int col) {
   sa_cx_y_fail_msg(3, name.s, name.n, 0, line, col);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_starts(sa_cx_ystr s, const char *prefix) {
   uint64_t n = strlen(prefix);
   return s.n >= n && memcmp(s.s, prefix, (size_t)n) == 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_y_rtrim(sa_cx_ystr s) {
   uint64_t e = s.n;
   while (e > 0 &&
          (s.s[e - 1] == ' ' || s.s[e - 1] == '\t' || s.s[e - 1] == '\r'))
     e--;
   return sa_cx_ystr_of(s.s, e);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_y_trim(sa_cx_ystr s) {
   uint64_t i = 0;
   while (i < s.n && (s.s[i] == ' ' || s.s[i] == '\t')) i++;
   return sa_cx_y_rtrim(sa_cx_ystr_of(s.s + i, s.n - i));
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_is_blank(sa_cx_ystr s) {
   for (uint64_t i = 0; i < s.n; i++)
     if (s.s[i] != ' ' && s.s[i] != '\t') return 0;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_is_comment(sa_cx_ystr s) {
   uint64_t i = 0;
   while (i < s.n && (s.s[i] == ' ' || s.s[i] == '\t')) i++;
   return i < s.n && s.s[i] == '#';
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_y_strip_comment(sa_cx_ystr s) {
   uint64_t n = s.n;
   uint64_t i = 0;
@@ -26074,21 +30684,25 @@ static SA_UNUSED sa_cx_ystr sa_cx_y_strip_comment(sa_cx_ystr s) {
     }
   }
   return sa_cx_y_rtrim(s);
-}
+}|};
+    {|
 typedef struct {
   char *buf;
   uint64_t n;
   uint64_t i;
   int line;
   int col;
-} sa_cx_ycursor;
+} sa_cx_ycursor;|};
+    {|
 static SA_UNUSED int sa_cx_y_peek(sa_cx_ycursor *cur) {
   return cur->i < cur->n ? (unsigned char)cur->buf[cur->i] : -1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_peek_at(sa_cx_ycursor *cur, uint64_t off) {
   uint64_t j = cur->i + off;
   return j < cur->n ? (unsigned char)cur->buf[j] : -1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_bump(sa_cx_ycursor *cur) {
   int c = sa_cx_y_peek(cur);
   if (c < 0) return -1;
@@ -26096,7 +30710,8 @@ static SA_UNUSED int sa_cx_y_bump(sa_cx_ycursor *cur) {
   if (c == '\n') { cur->line++; cur->col = 1; }
   else cur->col++;
   return c;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_consume_newline_run(sa_cx_ycursor *cur) {
   int n = 0;
   while (sa_cx_y_peek(cur) == '\n') {
@@ -26106,17 +30721,20 @@ static SA_UNUSED int sa_cx_y_consume_newline_run(sa_cx_ycursor *cur) {
       sa_cx_y_bump(cur);
   }
   return n;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_append_folded(sa_cx_ybuf *b, int newlines) {
   if (newlines <= 1) sa_cx_ybuf_putc(b, ' ');
   else
     for (int i = 1; i < newlines; i++) sa_cx_ybuf_putc(b, '\n');
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_spaces_before_newline(sa_cx_ycursor *cur) {
   uint64_t j = cur->i;
   while (j < cur->n && (cur->buf[j] == ' ' || cur->buf[j] == '\t')) j++;
   return j < cur->n && cur->buf[j] == '\n';
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_y_parse_single(sa_cx_ycursor *cur) {
   sa_cx_y_bump(cur);
   sa_cx_ybuf b = {0, 0, 0};
@@ -26149,7 +30767,8 @@ static SA_UNUSED sa_cx_ystr sa_cx_y_parse_single(sa_cx_ycursor *cur) {
       sa_cx_y_bump(cur);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_append_codepoint(sa_cx_ybuf *b,
                                                uint32_t cp, int line,
                                                int col) {
@@ -26171,7 +30790,8 @@ static SA_UNUSED void sa_cx_y_append_codepoint(sa_cx_ybuf *b,
     sa_cx_ybuf_putc(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
     sa_cx_ybuf_putc(b, (char)(0x80 | (cp & 0x3F)));
   }
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_y_parse_double(sa_cx_ycursor *cur) {
   sa_cx_y_bump(cur);
   sa_cx_ybuf b = {0, 0, 0};
@@ -26252,17 +30872,20 @@ static SA_UNUSED sa_cx_ystr sa_cx_y_parse_double(sa_cx_ycursor *cur) {
       sa_cx_y_bump(cur);
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_is_null(sa_cx_ystr t) {
   return t.n == 0 || sa_cx_ystr_eq(t, "~") || sa_cx_ystr_eq(t, "null") ||
          sa_cx_ystr_eq(t, "Null") || sa_cx_ystr_eq(t, "NULL");
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_digit_val(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_is_digit_base(char c, int base) {
   int v;
   if (c >= '0' && c <= '9') v = c - '0';
@@ -26270,7 +30893,8 @@ static SA_UNUSED int sa_cx_y_is_digit_base(char c, int base) {
   else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
   else return 0;
   return v < base;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_valid_digit_run(sa_cx_ystr s, int base) {
   if (s.n == 0 || s.s[0] == '_' || s.s[s.n - 1] == '_') return 0;
   int prev_us = 0;
@@ -26286,13 +30910,15 @@ static SA_UNUSED int sa_cx_y_valid_digit_run(sa_cx_ystr s, int base) {
     }
   }
   return ok;
-}
+}|};
+    {|
 typedef struct {
   int ok;
   int neg;
   int base;
   sa_cx_ystr digits;
-} sa_cx_yintsyn;
+} sa_cx_yintsyn;|};
+    {|
 static SA_UNUSED sa_cx_yintsyn sa_cx_y_int_syntax(sa_cx_ystr text) {
   sa_cx_yintsyn r;
   r.ok = 0;
@@ -26335,7 +30961,8 @@ static SA_UNUSED sa_cx_yintsyn sa_cx_y_int_syntax(sa_cx_ystr text) {
     r.ok = 1; r.base = 10; r.digits = s;
   }
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_parse_int_exact(sa_cx_yintsyn syn,
                                              int64_t *out) {
   uint64_t mag = 0;
@@ -26360,7 +30987,8 @@ static SA_UNUSED int sa_cx_y_parse_int_exact(sa_cx_yintsyn syn,
   if (mag > 9223372036854775807ULL) return 0;
   *out = (int64_t)mag;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED double sa_cx_y_float_from_int(sa_cx_yintsyn syn) {
   double v = 0.0;
   for (uint64_t i = 0; i < syn.digits.n; i++) {
@@ -26369,7 +30997,8 @@ static SA_UNUSED double sa_cx_y_float_from_int(sa_cx_yintsyn syn) {
       v = v * (double)syn.base + (double)sa_cx_y_digit_val(c);
   }
   return syn.neg ? -v : v;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_parse_float(sa_cx_ystr text, double *out) {
   int neg = 0;
   uint64_t start = 0;
@@ -26444,7 +31073,8 @@ static SA_UNUSED int sa_cx_y_parse_float(sa_cx_ystr text, double *out) {
   if (!ok) return 0;
   *out = v;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_resolve_plain(sa_cx_ystr text) {
   if (sa_cx_y_is_null(text)) return sa_cx_ynull();
   if (sa_cx_ystr_eq(text, "true") || sa_cx_ystr_eq(text, "True") ||
@@ -26475,7 +31105,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_resolve_plain(sa_cx_ystr text) {
     return v;
   }
   return sa_cx_ystring(text);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_is_indicator(char c) {
   switch (c) {
     case '!': case '&': case '*': case '[': case ']': case '{':
@@ -26485,7 +31116,8 @@ static SA_UNUSED int sa_cx_y_is_indicator(char c) {
     default:
       return 0;
   }
-}
+}|};
+    {|
 /* (key, colon index); returns 0 when no block key */
 static SA_UNUSED int sa_cx_y_scan_block_key(sa_cx_yparser *p,
                                             sa_cx_ystr content,
@@ -26543,7 +31175,8 @@ static SA_UNUSED int sa_cx_y_scan_block_key(sa_cx_yparser *p,
     } else i++;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_marker_rest(sa_cx_ystr raw,
                                          const char *marker,
                                          sa_cx_ystr *rest_out) {
@@ -26557,11 +31190,13 @@ static SA_UNUSED int sa_cx_y_marker_rest(sa_cx_ystr raw,
   if (c != ' ' && c != '\t') return 0;
   *rest_out = sa_cx_ystr_of(raw.s + m + 1, raw.n - m - 1);
   return 1;
-}
+}|};
+    {|
 typedef struct {
   uint64_t start;
   uint64_t end;
-} sa_cx_yrange;
+} sa_cx_yrange;|};
+    {|
 /* lines array + document ranges; fails via longjmp */
 static SA_UNUSED void sa_cx_y_split_documents(
     sa_cx_yparser *p, const char *src, uint64_t src_len,
@@ -26715,17 +31350,20 @@ static SA_UNUSED void sa_cx_y_split_documents(
   *nlines_out = nlines;
   *ranges_out = ranges;
   *nranges_out = nranges;
-}
+}|};
+    {|
 typedef struct {
   int is_merge;
   sa_cx_ystr key;
   sa_cx_yval *v;
-} sa_cx_ypart;
+} sa_cx_ypart;|};
+    {|
 typedef struct {
   sa_cx_ypart *parts;
   uint64_t n;
   uint64_t cap;
-} sa_cx_ybuilder;
+} sa_cx_ybuilder;|};
+    {|
 static SA_UNUSED void sa_cx_y_builder_push(sa_cx_ybuilder *b,
                                            int is_merge, sa_cx_ystr key,
                                            sa_cx_yval *v) {
@@ -26737,7 +31375,8 @@ static SA_UNUSED void sa_cx_y_builder_push(sa_cx_ybuilder *b,
   b->parts[b->n].key = key;
   b->parts[b->n].v = v;
   b->n++;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_builder_add(sa_cx_ybuilder *b,
                                           sa_cx_ystr key,
                                           sa_cx_yval *value, int line,
@@ -26746,7 +31385,8 @@ static SA_UNUSED void sa_cx_y_builder_add(sa_cx_ybuilder *b,
     if (!b->parts[i].is_merge && sa_cx_ystr_eq2(b->parts[i].key, key))
       sa_cx_y_fail_dup(key, line, col);
   sa_cx_y_builder_push(b, 0, key, value);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_builder_merge(sa_cx_ybuilder *b,
                                             sa_cx_yval *value, int line,
                                             int col) {
@@ -26765,7 +31405,8 @@ static SA_UNUSED void sa_cx_y_builder_merge(sa_cx_ybuilder *b,
         line, col,
         "merge key value must be a mapping or a sequence of mappings");
   }
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_builder_finish(sa_cx_ybuilder *b) {
   sa_cx_yval *table = sa_cx_ynew(7);
   for (uint64_t i = 0; i < b->n; i++) {
@@ -26790,7 +31431,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_builder_finish(sa_cx_ybuilder *b) {
     }
   }
   return table;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_y_line_indent(sa_cx_yline *line) {
   uint64_t i = 0;
   int64_t first_tab = -1;
@@ -26804,21 +31446,25 @@ static SA_UNUSED int64_t sa_cx_y_line_indent(sa_cx_yline *line) {
     sa_cx_y_fail_at(line->no, line->col0 + (int)first_tab + 1,
                     "tab character used for indentation");
   return (int64_t)i;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_is_seq_start(sa_cx_ystr content) {
   return (content.n == 1 && content.s[0] == '-') ||
          (content.n > 1 && content.s[0] == '-' && content.s[1] == ' ');
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_is_anchor_char(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
          (c >= '0' && c <= '9') || c == '_' || c == '-';
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_valid_anchor(sa_cx_ystr name) {
   if (name.n == 0) return 0;
   for (uint64_t i = 0; i < name.n; i++)
     if (!sa_cx_y_is_anchor_char(name.s[i])) return 0;
   return 1;
-}
+}|};
+    {|
 /* (anchor, rest, col); anchor in/out via has_anchor/anchor */
 static SA_UNUSED sa_cx_ystr sa_cx_y_strip_prefixes(
     sa_cx_ystr text, int line_no, int col, int *has_anchor,
@@ -26849,7 +31495,8 @@ static SA_UNUSED sa_cx_ystr sa_cx_y_strip_prefixes(
   }
   *col_out = c;
   return rest;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_skip_blank(sa_cx_yparser *p) {
   while (p->pos < p->end) {
     sa_cx_ystr raw = sa_cx_ystr_of(p->lines[p->pos].raw,
@@ -26857,7 +31504,8 @@ static SA_UNUSED void sa_cx_y_skip_blank(sa_cx_yparser *p) {
     if (!sa_cx_y_is_blank(raw) && !sa_cx_y_is_comment(raw)) break;
     p->pos++;
   }
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yview sa_cx_y_peek_view(sa_cx_yparser *p) {
   sa_cx_yline *line = &p->lines[p->pos];
   int64_t ind = sa_cx_y_line_indent(line);
@@ -26869,7 +31517,8 @@ static SA_UNUSED sa_cx_yview sa_cx_y_peek_view(sa_cx_yparser *p) {
   v.col = line->col0 + (int)ind + 1;
   v.physical = 1;
   return v;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_register(sa_cx_yparser *p, int has_anchor,
                                        sa_cx_ystr anchor,
                                        sa_cx_yval *value) {
@@ -26895,7 +31544,8 @@ static SA_UNUSED void sa_cx_y_register(sa_cx_yparser *p, int has_anchor,
   p->anchor_lens[p->anchors_n] = anchor.n;
   p->anchor_vals[p->anchors_n] = value;
   p->anchors_n++;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_anchor_find(sa_cx_yparser *p,
                                                  sa_cx_ystr name) {
   for (uint64_t i = 0; i < p->anchors_n; i++)
@@ -26904,22 +31554,28 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_anchor_find(sa_cx_yparser *p,
          memcmp(p->anchor_names[i], name.s, (size_t)name.n) == 0))
       return p->anchor_vals[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_node(
     sa_cx_yparser *p, int64_t min_indent, int has_anchor,
-    sa_cx_ystr anchor, int64_t parent_indent);
+    sa_cx_ystr anchor, int64_t parent_indent);|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_nested_value(
     sa_cx_yparser *p, int64_t key_indent, int has_anchor,
-    sa_cx_ystr anchor, int allow_same_seq);
+    sa_cx_ystr anchor, int allow_same_seq);|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_mapping(
     sa_cx_yparser *p, int64_t indent, int has_anchor,
-    sa_cx_ystr anchor, sa_cx_yview first);
+    sa_cx_ystr anchor, sa_cx_yview first);|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_sequence(
     sa_cx_yparser *p, int64_t indent, int has_anchor,
-    sa_cx_ystr anchor, sa_cx_yview first);
+    sa_cx_ystr anchor, sa_cx_yview first);|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_inline_node(
     sa_cx_yparser *p, sa_cx_ystr text, int line_no, int col,
-    int64_t parent_indent, int has_anchor, sa_cx_ystr anchor);
+    int64_t parent_indent, int has_anchor, sa_cx_ystr anchor);|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_node(
     sa_cx_yparser *p, int64_t min_indent, int has_anchor,
     sa_cx_ystr anchor, int64_t parent_indent) {
@@ -26984,7 +31640,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_node(
   if (first.physical) p->pos++;
   return sa_cx_y_parse_inline_node(p, rest, first.no, pfx_col,
                                    parent_indent, pfx_has, pfx_anchor);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_nested_value(
     sa_cx_yparser *p, int64_t key_indent, int has_anchor,
     sa_cx_ystr anchor, int allow_same_seq) {
@@ -27020,7 +31677,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_nested_value(
   sa_cx_yval *nullv = sa_cx_ynull();
   sa_cx_y_register(p, has_anchor, anchor, nullv);
   return sa_cx_ynull();
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_value_after_key(
     sa_cx_yparser *p, sa_cx_ystr rest_raw, int line_no, int rest_col,
     int64_t key_indent) {
@@ -27034,7 +31692,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_value_after_key(
                                       1);
   return sa_cx_y_parse_inline_node(p, rest, line_no, col, key_indent,
                                    has_anchor, anchor);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_mapping(
     sa_cx_yparser *p, int64_t indent, int has_anchor,
     sa_cx_ystr anchor, sa_cx_yview first) {
@@ -27089,7 +31748,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_mapping(
   sa_cx_yval *result = sa_cx_y_builder_finish(&parts);
   sa_cx_y_register(p, has_anchor, anchor, result);
   return result;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_sequence(
     sa_cx_yparser *p, int64_t indent, int has_anchor,
     sa_cx_ystr anchor, sa_cx_yview first) {
@@ -27142,7 +31802,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_sequence(
   }
   sa_cx_y_register(p, has_anchor, anchor, result);
   return result;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_y_parse_quoted_gathered(
     sa_cx_yparser *p, sa_cx_ystr first_text, int line_no, int col,
     char quote) {
@@ -27187,7 +31848,8 @@ static SA_UNUSED sa_cx_ystr sa_cx_y_parse_quoted_gathered(
                       "unexpected content after quoted scalar");
     return text;
   }
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_plain_block(
     sa_cx_yparser *p, sa_cx_ystr first_text, int line_no, int col,
     int64_t parent_indent) {
@@ -27266,12 +31928,14 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_plain_block(
   text.s = buf.s ? buf.s : sa_cx_ydup("", 0);
   text.n = buf.n;
   return sa_cx_y_resolve_plain(text);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_y_count_spaces(sa_cx_yline *line) {
   uint64_t k = 0;
   while (k < line->raw_len && line->raw[k] == ' ') k++;
   return k;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_scalar(
     sa_cx_yparser *p, sa_cx_ystr header, int line_no, int col,
     int64_t parent_indent) {
@@ -27414,7 +32078,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_block_scalar(
     }
   }
   return sa_cx_ystring(text);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_y_flow_balanced(sa_cx_ybuf *buf) {
   int depth = 0;
   int quote = 0;
@@ -27450,7 +32115,8 @@ static SA_UNUSED int sa_cx_y_flow_balanced(sa_cx_ybuf *buf) {
     }
   }
   return depth <= 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ybuf sa_cx_y_gather_flow(sa_cx_yparser *p,
                                                  sa_cx_ystr first_text,
                                                  int line_no) {
@@ -27465,7 +32131,8 @@ static SA_UNUSED sa_cx_ybuf sa_cx_y_gather_flow(sa_cx_yparser *p,
     p->pos++;
   }
   return buf;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_y_flow_skip_ws(sa_cx_ycursor *cur) {
   for (;;) {
     int c = sa_cx_y_peek(cur);
@@ -27476,7 +32143,8 @@ static SA_UNUSED void sa_cx_y_flow_skip_ws(sa_cx_ycursor *cur) {
         sa_cx_y_bump(cur);
     } else break;
   }
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_y_flow_read_anchor(
     sa_cx_ycursor *cur) {
   uint64_t start = cur->i;
@@ -27488,20 +32156,25 @@ static SA_UNUSED sa_cx_ystr sa_cx_y_flow_read_anchor(
   if (cur->i == start)
     sa_cx_y_fail_at(cur->line, cur->col, "empty anchor name");
   return sa_cx_ystr_of(cur->buf + start, cur->i - start);
-}
+}|};
+    {|
 typedef struct {
   sa_cx_yval *v;
   int has_key;
   sa_cx_ystr key;
-} sa_cx_yflow_node;
+} sa_cx_yflow_node;|};
+    {|
 static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_node_full(
-    sa_cx_yparser *p, sa_cx_ycursor *cur);
+    sa_cx_yparser *p, sa_cx_ycursor *cur);|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_flow_parse_node(
     sa_cx_yparser *p, sa_cx_ycursor *cur) {
   return sa_cx_y_flow_parse_node_full(p, cur).v;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_atom(
-    sa_cx_yparser *p, sa_cx_ycursor *cur);
+    sa_cx_yparser *p, sa_cx_ycursor *cur);|};
+    {|
 static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_node_full(
     sa_cx_yparser *p, sa_cx_ycursor *cur) {
   int has_anchor = 0;
@@ -27527,7 +32200,8 @@ static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_node_full(
   sa_cx_yflow_node node = sa_cx_y_flow_parse_atom(p, cur);
   sa_cx_y_register(p, has_anchor, anchor, node.v);
   return node;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ystr sa_cx_y_fold_flow_plain(sa_cx_ystr raw) {
   sa_cx_ybuf buf = {0, 0, 0};
   int started = 0;
@@ -27557,7 +32231,8 @@ static SA_UNUSED sa_cx_ystr sa_cx_y_fold_flow_plain(sa_cx_ystr raw) {
   r.s = buf.s ? buf.s : sa_cx_ydup("", 0);
   r.n = buf.n;
   return r;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_plain(
     sa_cx_ycursor *cur) {
   int start_line = cur->line;
@@ -27592,14 +32267,16 @@ static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_plain(
   node.has_key = 1;
   node.key = text;
   return node;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_flow_parse_pair_value(
     sa_cx_yparser *p, sa_cx_ycursor *cur) {
   sa_cx_y_flow_skip_ws(cur);
   int c = sa_cx_y_peek(cur);
   if (c < 0 || c == ',' || c == '}' || c == ']') return sa_cx_ynull();
   return sa_cx_y_flow_parse_node(p, cur);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_flow_parse_entry(
     sa_cx_yparser *p, sa_cx_ycursor *cur) {
   sa_cx_yflow_node first = sa_cx_y_flow_parse_node_full(p, cur);
@@ -27621,7 +32298,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_flow_parse_entry(
     return sa_cx_y_builder_finish(&parts);
   }
   return first.v;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_sequence(
     sa_cx_yparser *p, sa_cx_ycursor *cur) {
   sa_cx_y_bump(cur);
@@ -27658,7 +32336,8 @@ static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_sequence(
     }
   }
   return node;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_mapping(
     sa_cx_yparser *p, sa_cx_ycursor *cur) {
   sa_cx_y_bump(cur);
@@ -27721,7 +32400,8 @@ static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_mapping(
   }
   node.v = sa_cx_y_builder_finish(&parts);
   return node;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_atom(
     sa_cx_yparser *p, sa_cx_ycursor *cur) {
   int c = sa_cx_y_peek(cur);
@@ -27768,7 +32448,8 @@ static SA_UNUSED sa_cx_yflow_node sa_cx_y_flow_parse_atom(
     return node;
   }
   return sa_cx_y_flow_parse_plain(cur);
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_inline_node(
     sa_cx_yparser *p, sa_cx_ystr text, int line_no, int col,
     int64_t parent_indent, int has_anchor, sa_cx_ystr anchor) {
@@ -27807,7 +32488,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_inline_node(
   }
   sa_cx_y_register(p, has_anchor, anchor, value);
   return value;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_y_parse_root(sa_cx_yparser *p) {
   sa_cx_y_skip_blank(p);
   if (p->pos >= p->end) return sa_cx_ynull();
@@ -27820,7 +32502,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_y_parse_root(sa_cx_yparser *p) {
                     "unexpected content after the document's root node");
   }
   return v;
-}
+}|};
+    {|
 /* ---- path resolution and write side ---- */
 static SA_UNUSED int sa_cx_yaml_parse_index(sa_cx_ystr seg,
                                             int64_t *out) {
@@ -27835,11 +32518,13 @@ static SA_UNUSED int sa_cx_yaml_parse_index(sa_cx_ystr seg,
   }
   *out = (int64_t)v;
   return 1;
-}
+}|};
+    {|
 typedef struct {
   sa_cx_ystr *segs;
   uint64_t n;
-} sa_cx_ysegs;
+} sa_cx_ysegs;|};
+    {|
 static SA_UNUSED sa_cx_ysegs sa_cx_yaml_split_path(const char *path,
                                                    uint64_t plen) {
   sa_cx_ysegs g;
@@ -27859,7 +32544,8 @@ static SA_UNUSED sa_cx_ysegs sa_cx_yaml_split_path(const char *path,
     pos = e + 1;
   }
   return g;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_yval *sa_cx_yaml_resolve(sa_cx_yval *root,
                                                 const char *path,
                                                 uint64_t plen) {
@@ -27882,7 +32568,8 @@ static SA_UNUSED sa_cx_yval *sa_cx_yaml_resolve(sa_cx_yval *root,
     }
   }
   return cursor;
-}
+}|};
+    {|
 /* walk parent segments creating tables; 0 ok (parent in out),
    else error code 1/3 */
 static SA_UNUSED int32_t sa_cx_yaml_walk_parent(sa_cx_yval *root,
@@ -27912,7 +32599,8 @@ static SA_UNUSED int32_t sa_cx_yaml_walk_parent(sa_cx_yval *root,
   if (cursor->k != 7) return 1;
   *out = cursor;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_set_value(sa_cx_yval *root,
                                               const char *path,
                                               uint64_t plen,
@@ -27927,7 +32615,8 @@ static SA_UNUSED int32_t sa_cx_yaml_set_value(sa_cx_yval *root,
   if (at >= 0) parent->vals[at] = value;
   else sa_cx_ytappend(parent, key.s, key.n, value);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_push_value(sa_cx_yval *root,
                                                const char *path,
                                                uint64_t plen,
@@ -27949,7 +32638,8 @@ static SA_UNUSED int32_t sa_cx_yaml_push_value(sa_cx_yval *root,
     sa_cx_ytappend(parent, key.s, key.n, arr);
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_remove_at(sa_cx_yval *root,
                                               const char *path,
                                               uint64_t plen) {
@@ -27992,7 +32682,8 @@ static SA_UNUSED int32_t sa_cx_yaml_remove_at(sa_cx_yval *root,
     return 0;
   }
   return 1;
-}
+}|};
+    {|
 /* ---- stringify / to_json ---- */
 static SA_UNUSED int sa_cx_yaml_plain_safe(const char *s, uint64_t n,
                                            int is_key) {
@@ -28025,7 +32716,8 @@ static SA_UNUSED int sa_cx_yaml_plain_safe(const char *s, uint64_t n,
       if (s[i] == ':') return 0;
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_yaml_write_string(sa_cx_ybuf *b,
                                               const char *s, uint64_t n,
                                               int is_key) {
@@ -28050,7 +32742,8 @@ static SA_UNUSED void sa_cx_yaml_write_string(sa_cx_ybuf *b,
     } else sa_cx_ybuf_putc(b, c);
   }
   sa_cx_ybuf_putc(b, '"');
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_yaml_f64_text(sa_cx_ybuf *b, double v) {
   uint64_t bits;
   memcpy(&bits, &v, sizeof bits);
@@ -28091,7 +32784,8 @@ static SA_UNUSED int sa_cx_yaml_f64_text(sa_cx_ybuf *b, double v) {
     for (int i = 0; i < n; i++) sa_cx_ybuf_putc(b, digits[i]);
   }
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_yaml_write_float(sa_cx_ybuf *b, double v) {
   uint64_t bits;
   memcpy(&bits, &v, sizeof bits);
@@ -28114,7 +32808,8 @@ static SA_UNUSED void sa_cx_yaml_write_float(sa_cx_ybuf *b, double v) {
     }
     free(text.s);
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_yaml_write_scalar(sa_cx_ybuf *b,
                                               sa_cx_yval *v) {
   char tmp[32];
@@ -28130,10 +32825,12 @@ static SA_UNUSED void sa_cx_yaml_write_scalar(sa_cx_ybuf *b,
     case 7: sa_cx_ybuf_puts(b, "{}"); break;
     default: sa_cx_ybuf_puts(b, "null"); break;
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_yaml_emit_mapping(sa_cx_ybuf *b,
                                               sa_cx_yval *table,
-                                              int indent);
+                                              int indent);|};
+    {|
 static SA_UNUSED void sa_cx_yaml_emit_sequence(sa_cx_ybuf *b,
                                                sa_cx_yval *arr,
                                                int indent) {
@@ -28160,7 +32857,8 @@ static SA_UNUSED void sa_cx_yaml_emit_sequence(sa_cx_ybuf *b,
       sa_cx_ybuf_putc(b, '\n');
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_yaml_emit_mapping(sa_cx_ybuf *b,
                                               sa_cx_yval *table,
                                               int indent) {
@@ -28189,7 +32887,8 @@ static SA_UNUSED void sa_cx_yaml_emit_mapping(sa_cx_ybuf *b,
       sa_cx_ybuf_putc(b, '\n');
     }
   }
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_ybuf sa_cx_yaml_stringify_doc(sa_cx_yval *root) {
   sa_cx_ybuf b = {0, 0, 0};
   if (root->k == 7) {
@@ -28203,7 +32902,8 @@ static SA_UNUSED sa_cx_ybuf sa_cx_yaml_stringify_doc(sa_cx_yval *root) {
     sa_cx_ybuf_putc(&b, '\n');
   }
   return b;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_yaml_write_json_string(sa_cx_ybuf *b,
                                                    const char *s,
                                                    uint64_t n) {
@@ -28225,7 +32925,8 @@ static SA_UNUSED void sa_cx_yaml_write_json_string(sa_cx_ybuf *b,
     } else sa_cx_ybuf_putc(b, c);
   }
   sa_cx_ybuf_putc(b, '"');
-}
+}|};
+    {|
 /* returns 0 on non-finite float */
 static SA_UNUSED int sa_cx_yaml_emit_json(sa_cx_ybuf *b,
                                           sa_cx_yval *v) {
@@ -28269,14 +32970,16 @@ static SA_UNUSED int sa_cx_yaml_emit_json(sa_cx_ybuf *b,
     default:
       return 0;
   }
-}
+}|};
+    {|
 /* ---- dispatch entry points ---- */
 static SA_UNUSED sa_cx_yaml_doc *sa_cx_yaml_find_doc(uint64_t h) {
   for (uint64_t i = 0; i < sa_cx_yaml_docs_n; i++)
     if (sa_cx_yaml_docs[i].alive && sa_cx_yaml_docs[i].h == h)
       return &sa_cx_yaml_docs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_yaml_register(sa_cx_yval *root) {
   sa_cx_yaml_docs = realloc(
       sa_cx_yaml_docs, (sa_cx_yaml_docs_n + 1) * sizeof(sa_cx_yaml_doc));
@@ -28286,7 +32989,8 @@ static SA_UNUSED uint64_t sa_cx_yaml_register(sa_cx_yval *root) {
   sa_cx_yaml_docs[sa_cx_yaml_docs_n].root = root;
   sa_cx_yaml_docs_n++;
   return h;
-}
+}|};
+    {|
 /* ya1 (90036): interp Int64.to_int i63-normalises
    len/plen/vlen/index (huge62 negative, bit63 zero);
    over DATA_MAX the caught bounds check returns
@@ -28296,7 +33000,8 @@ static SA_UNUSED int64_t sa_cx_yaml_i63(int64_t v) {
   int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
   if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
   return r;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_yaml_snapshot(void *ptr, int64_t len,
                                            uint64_t *n_out) {
   len = sa_cx_yaml_i63(len);
@@ -28310,7 +33015,8 @@ static SA_UNUSED char *sa_cx_yaml_snapshot(void *ptr, int64_t len,
                         ? (const char *)sa_cx_stage(ptr, len)
                         : "",
                     n);
-}
+}|};
+    {|
 /* parse one document; index_flag/index for parse_at.  Returns the
    handle or 0 with sa_cx_yaml_err set (or cleared for the
    negative-index exception path the interpreter swallows). */
@@ -28377,17 +33083,20 @@ static SA_UNUSED uint64_t sa_cx_yaml_parse_common(void *bytes,
   sa_cx_y_cur = saved;
   free(data);
   return sa_cx_yaml_register(root);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_yaml_parse(void *bytes,
                                            uint64_t len_slot) {
   return sa_cx_yaml_parse_common(bytes, len_slot, 0, 0);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_yaml_parse_at(void *bytes,
                                               uint64_t len_slot,
                                               uint64_t index_slot) {
   return sa_cx_yaml_parse_common(
       bytes, len_slot, 1, sa_cx_yaml_i63((int64_t)index_slot));
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_count_documents(void *bytes,
                                                     uint64_t len_slot,
                                                     void *out) {
@@ -28423,13 +33132,15 @@ static SA_UNUSED int32_t sa_cx_yaml_count_documents(void *bytes,
   free(data);
   sa_cx_slot64(out, nranges);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_free_doc(uint64_t h) {
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
   d->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_last_error(void *out_ptr,
                                                void *out_len) {
   if (!out_ptr || !out_len) return 1;
@@ -28441,7 +33152,8 @@ static SA_UNUSED int32_t sa_cx_yaml_last_error(void *out_ptr,
   sa_cx_yaml_out_str(out_ptr, out_len, sa_cx_yaml_err,
                      sa_cx_yaml_err_len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_kind(uint64_t h, void *path,
                                          uint64_t plen_slot,
                                          void *out) {
@@ -28462,7 +33174,8 @@ static SA_UNUSED int32_t sa_cx_yaml_kind(uint64_t h, void *path,
   if (!v) return 3;
   sa_cx_slot32(out, (uint32_t)v->k);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_get_string(uint64_t h, void *path,
                                                uint64_t plen_slot,
                                                void *out_ptr,
@@ -28486,7 +33199,8 @@ static SA_UNUSED int32_t sa_cx_yaml_get_string(uint64_t h, void *path,
   if (v->k != 5) return 1;
   sa_cx_yaml_out_str(out_ptr, out_len, v->s, v->s_len);
   return 0;
-}
+}|};
+    {|
 /* which: 0 get_i64, 1 get_f64, 2 get_bool, 3 array_len,
    4 table_len */
 static SA_UNUSED int32_t sa_cx_yaml_get_scalar(int which, uint64_t h,
@@ -28537,7 +33251,8 @@ static SA_UNUSED int32_t sa_cx_yaml_get_scalar(int which, uint64_t h,
       sa_cx_slot64(out, v->t_n);
       return 0;
   }
-}
+}|};
+    {|
 /* which: 0 array_get_string, 1 table_key_at */
 static SA_UNUSED int32_t sa_cx_yaml_array_get_string(
     int which, uint64_t h, void *path, uint64_t plen_slot,
@@ -28572,7 +33287,8 @@ static SA_UNUSED int32_t sa_cx_yaml_array_get_string(
   if (item->k != 5) return 1;
   sa_cx_yaml_out_str(out_ptr, out_len, item->s, item->s_len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_array_get_i64(uint64_t h, void *path,
                                                   uint64_t plen_slot,
                                                   uint64_t index_slot,
@@ -28599,11 +33315,13 @@ static SA_UNUSED int32_t sa_cx_yaml_array_get_i64(uint64_t h, void *path,
   if (item->k != 3) return 1;
   sa_cx_slot64(out, item->i);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_yaml_new_doc(void) {
   sa_cx_yaml_set_err("", 0);
   return sa_cx_yaml_register(sa_cx_ynew(7));
-}
+}|};
+    {|
 /* push: 0 set, 1 array_push */
 static SA_UNUSED int32_t sa_cx_yaml_set_text(int push, uint64_t h,
                                              void *path,
@@ -28631,7 +33349,8 @@ static SA_UNUSED int32_t sa_cx_yaml_set_text(int push, uint64_t h,
                    : sa_cx_yaml_set_value(d->root, pcopy, n, v);
   free(pcopy);
   return r;
-}
+}|};
+    {|
 /* which: 0 i64, 1 f64, 2 bool, 3 null, 4 table */
 static SA_UNUSED int32_t sa_cx_yaml_set_scalar(int push, int which,
                                                uint64_t h, void *path,
@@ -28662,7 +33381,8 @@ static SA_UNUSED int32_t sa_cx_yaml_set_scalar(int push, int which,
                    : sa_cx_yaml_set_value(d->root, pcopy, n, v);
   free(pcopy);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_yaml_remove(uint64_t h, void *path,
                                            uint64_t plen_slot) {
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
@@ -28678,7 +33398,8 @@ static SA_UNUSED int32_t sa_cx_yaml_remove(uint64_t h, void *path,
   int32_t r = sa_cx_yaml_remove_at(d->root, pcopy, n);
   free(pcopy);
   return r;
-}
+}|};
+    {|
 /* which: 0 stringify, 1 to_json */
 static SA_UNUSED int32_t sa_cx_yaml_stringify(int which, uint64_t h,
                                               void *out_ptr,
@@ -28705,8 +33426,10 @@ static SA_UNUSED int32_t sa_cx_yaml_stringify(int which, uint64_t h,
   free(b.s);
   return 0;
 }
-|};
-  if compress_present then emit {|/* F-class compress whole-family core helpers (inventory order 1):
+|} ];
+  if compress_present then
+    emit_family_pieces compress_decl
+    [ {|/* F-class compress whole-family core helpers (inventory order 1):
    all 6 sa_std_compress_* names mirrored from lib/interp.ml
    stored-block gzip/zlib/deflate (fmt 1/2/3, fmt 4 returns 8,
    other fmt 1; no -lz, the byte form differs from zlib).
@@ -28732,15 +33455,19 @@ typedef struct {
   char *data;
   uint64_t len;
   int alive;
-} sa_cx_comp_buf;
-static sa_cx_comp_buf *sa_cx_comp_bufs SA_UNUSED;
-static uint64_t sa_cx_comp_bufs_n SA_UNUSED;
+} sa_cx_comp_buf;|};
+    {|
+static sa_cx_comp_buf *sa_cx_comp_bufs SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_comp_bufs_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_comp_buf *sa_cx_comp_find(uint64_t h) {
   for (uint64_t i = 0; i < sa_cx_comp_bufs_n; i++)
     if (sa_cx_comp_bufs[i].alive && sa_cx_comp_bufs[i].h == h)
       return &sa_cx_comp_bufs[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_comp_new(const char *data, uint64_t len) {
   sa_cx_comp_bufs = realloc(sa_cx_comp_bufs,
                             (size_t)(sa_cx_comp_bufs_n + 1) *
@@ -28753,7 +33480,8 @@ static SA_UNUSED uint64_t sa_cx_comp_new(const char *data, uint64_t len) {
   b->len = len;
   b->alive = 1;
   return b->h;
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_comp_crc32(const unsigned char *data,
                                            uint64_t len) {
   uint32_t crc = 0xFFFFFFFFu;
@@ -28763,7 +33491,8 @@ static SA_UNUSED uint32_t sa_cx_comp_crc32(const unsigned char *data,
       crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1u)));
   }
   return crc ^ 0xFFFFFFFFu;
-}
+}|};
+    {|
 static SA_UNUSED uint32_t sa_cx_comp_adler32(const unsigned char *data,
                                              uint64_t len) {
   uint32_t a = 1, b = 0;
@@ -28772,7 +33501,8 @@ static SA_UNUSED uint32_t sa_cx_comp_adler32(const unsigned char *data,
     b = (b + a) % 65521u;
   }
   return (b << 16) | a;
-}
+}|};
+    {|
 /* stored-block deflate; returns malloc'd bytes, length via out_len */
 static SA_UNUSED char *sa_cx_comp_stored(const char *data, uint64_t len,
                                          uint64_t *out_len) {
@@ -28795,7 +33525,8 @@ static SA_UNUSED char *sa_cx_comp_stored(const char *data, uint64_t len,
   }
   *out_len = o;
   return buf;
-}
+}|};
+    {|
 /* stored-block deflate decode from start; 0 ok (malloc'd bytes via
    out/out_len), -1 on the interpreter Deflate_error conditions */
 static SA_UNUSED int sa_cx_comp_unstored(const unsigned char *data,
@@ -28821,15 +33552,18 @@ static SA_UNUSED int sa_cx_comp_unstored(const unsigned char *data,
   *out = buf;
   *out_len = o;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_comp_loud(const char *msg) {
   fprintf(stderr, "error[Runtime]: %s\n", msg);
   exit(1);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_comp_i63(int64_t v) {
   int64_t r = (int64_t)((uint64_t)v << 1);
   return r >> 1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_comp_input(void *data, int64_t len) {
   /* interpreter bytes_of_ptr on the i63 length: <= 0 empty,
      null positive loud, over DATA_MAX panic101. */
@@ -28838,12 +33572,14 @@ static SA_UNUSED uint64_t sa_cx_comp_input(void *data, int64_t len) {
   if (!data) sa_cx_comp_loud("expected pointer");
   if (v > SA_CX_DATA_MAX) sa_panic(101);
   return (uint64_t)v;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_comp_supported(void *out) {
   if (!out) sa_cx_comp_loud("store to non-pointer");
   sa_cx_slot32(out, 1);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_comp_encode(int64_t fmt, void *data,
                                            int64_t len, void *out) {
   uint64_t n = sa_cx_comp_input(data, len);
@@ -28888,7 +33624,8 @@ static SA_UNUSED int32_t sa_cx_comp_encode(int64_t fmt, void *data,
   sa_cx_slot64(out, sa_cx_comp_new(full, full_len));
   free(full);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
                                            int64_t len, void *out) {
   uint64_t n = sa_cx_comp_input(data, len);
@@ -28932,24 +33669,29 @@ static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
   sa_cx_slot64(out, sa_cx_comp_new(plain, plain_len));
   free(plain);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void *sa_cx_comp_buffer_data(uint64_t h) {
   sa_cx_comp_buf *b = sa_cx_comp_find(h);
   if (b && b->data) sa_reg_add(b->data, b->len);
   return b ? (void *)b->data : (void *)0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_comp_buffer_len(uint64_t h) {
   sa_cx_comp_buf *b = sa_cx_comp_find(h);
   return b ? b->len : 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_comp_buffer_free(uint64_t h) {
   sa_cx_comp_buf *b = sa_cx_comp_find(h);
   if (!b) return 2;
   b->alive = 0;
   return 0;
 }
-|};
-  if cookie_present then emit {|/* F-class cookie whole-family core helpers (muse 61117 order 2):
+|} ];
+  if cookie_present then
+    emit_family_pieces cookie_decl
+    [ {|/* F-class cookie whole-family core helpers (muse 61117 order 2):
    all 43 sa_cookie_* names mirrored from lib/interp.ml (RFC 6265
    value layer + jar storage model).  Handles come from the
    shared next_handle counter (base 100000, append-only, never
@@ -28963,11 +33705,13 @@ static SA_UNUSED int32_t sa_cx_comp_buffer_free(uint64_t h) {
    16 MiB cap); jar_request_header/jar_store_response read the
    wall clock.  No dependency beyond libc. */
 #include <time.h>
-typedef struct {
+|};
+    {|typedef struct {
   char *s;
   uint64_t n;
   uint64_t cap;
-} sa_cx_ckbuf;
+} sa_cx_ckbuf;|};
+    {|
 static SA_UNUSED void sa_cx_ckbuf_putn(sa_cx_ckbuf *b, const char *s,
                                        uint64_t n) {
   if (b->n + n + 1 > b->cap) {
@@ -28979,13 +33723,16 @@ static SA_UNUSED void sa_cx_ckbuf_putn(sa_cx_ckbuf *b, const char *s,
   if (n) memcpy(b->s + b->n, s, (size_t)n);
   b->n += n;
   b->s[b->n] = 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ckbuf_putc(sa_cx_ckbuf *b, char c) {
   sa_cx_ckbuf_putn(b, &c, 1);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ckbuf_puts(sa_cx_ckbuf *b, const char *s) {
   sa_cx_ckbuf_putn(b, s, strlen(s));
-}
+}|};
+    {|
 typedef struct {
   char *name;
   uint64_t name_len;
@@ -29006,18 +33753,23 @@ typedef struct {
   int partitioned;
   int same_site;
   int host_only;
-} sa_cx_cookie;
+} sa_cx_cookie;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
   sa_cx_cookie *c;
-} sa_cx_cookie_ent;
-static sa_cx_cookie_ent *sa_cx_cookies SA_UNUSED;
-static uint64_t sa_cx_cookies_n SA_UNUSED;
+} sa_cx_cookie_ent;|};
+    {|
+static sa_cx_cookie_ent *sa_cx_cookies SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_cookies_n SA_UNUSED;|};
+    {|
 typedef struct {
   sa_cx_cookie *c;
   uint64_t seq;
-} sa_cx_jar_entry;
+} sa_cx_jar_entry;|};
+    {|
 typedef struct {
   uint64_t h;
   int alive;
@@ -29026,23 +33778,32 @@ typedef struct {
   uint64_t entries_n;
   uint64_t entries_cap;
   uint64_t next_seq;
-} sa_cx_jar;
-static sa_cx_jar *sa_cx_jars SA_UNUSED;
-static uint64_t sa_cx_jars_n SA_UNUSED;
-static char *sa_cx_cookie_err SA_UNUSED;
-static uint64_t sa_cx_cookie_err_len SA_UNUSED;
+} sa_cx_jar;|};
+    {|
+static sa_cx_jar *sa_cx_jars SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_jars_n SA_UNUSED;|};
+    {|
+static char *sa_cx_cookie_err SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_cookie_err_len SA_UNUSED;|};
+    {|
 typedef struct {
   char *s;
   uint64_t n;
-} sa_cx_cookie_intern_ent;
-static sa_cx_cookie_intern_ent *sa_cx_cookie_interns SA_UNUSED;
-static uint64_t sa_cx_cookie_interns_n SA_UNUSED;
+} sa_cx_cookie_intern_ent;|};
+    {|
+static sa_cx_cookie_intern_ent *sa_cx_cookie_interns SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_cookie_interns_n SA_UNUSED;|};
+    {|
 static SA_UNUSED char *sa_cx_ck_dup(const char *s, uint64_t n) {
   char *copy = malloc((size_t)(n + 1));
   if (n) memcpy(copy, s, (size_t)n);
   copy[n] = 0;
   return copy;
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_ck_intern(const char *s, uint64_t n) {
   for (uint64_t i = 0; i < sa_cx_cookie_interns_n; i++)
     if (sa_cx_cookie_interns[i].n == n &&
@@ -29059,17 +33820,20 @@ static SA_UNUSED char *sa_cx_ck_intern(const char *s, uint64_t n) {
   sa_cx_cookie_interns_n++;
   sa_reg_add(copy, n);
   return copy;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ck_set_err(const char *s) {
   free(sa_cx_cookie_err);
   sa_cx_cookie_err_len = strlen(s);
   sa_cx_cookie_err = sa_cx_ck_dup(s, sa_cx_cookie_err_len);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ck_clear_err(void) {
   free(sa_cx_cookie_err);
   sa_cx_cookie_err = 0;
   sa_cx_cookie_err_len = 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_cookie *sa_cx_ck_new(const char *name, uint64_t nlen,
                                             const char *value, uint64_t vlen) {
   sa_cx_cookie *c = calloc(1, sizeof(sa_cx_cookie));
@@ -29079,7 +33843,8 @@ static SA_UNUSED sa_cx_cookie *sa_cx_ck_new(const char *name, uint64_t nlen,
   c->value_len = vlen;
   c->host_only = 1;
   return c;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_cookie *sa_cx_ck_copy(sa_cx_cookie *c) {
   sa_cx_cookie *d = sa_cx_ck_new(c->name, c->name_len, c->value, c->value_len);
   if (c->has_domain) {
@@ -29102,7 +33867,8 @@ static SA_UNUSED sa_cx_cookie *sa_cx_ck_copy(sa_cx_cookie *c) {
   d->same_site = c->same_site;
   d->host_only = c->host_only;
   return d;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_ck_register(sa_cx_cookie *c) {
   sa_cx_cookies = realloc(sa_cx_cookies,
                           (size_t)(sa_cx_cookies_n + 1) * sizeof(sa_cx_cookie_ent));
@@ -29111,18 +33877,21 @@ static SA_UNUSED uint64_t sa_cx_ck_register(sa_cx_cookie *c) {
   e->alive = 1;
   e->c = c;
   return e->h;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_cookie_ent *sa_cx_ck_find(uint64_t h) {
   for (uint64_t i = 0; i < sa_cx_cookies_n; i++)
     if (sa_cx_cookies[i].alive && sa_cx_cookies[i].h == h)
       return &sa_cx_cookies[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED sa_cx_jar *sa_cx_jar_find(uint64_t h) {
   for (uint64_t i = 0; i < sa_cx_jars_n; i++)
     if (sa_cx_jars[i].alive && sa_cx_jars[i].h == h) return &sa_cx_jars[i];
   return 0;
-}
+}|};
+    {|
 /* interpreter bytes_of_ptr: len <= 0 (as int64) is empty; the
    null-with-nonzero-length check is the caller's, on the same
    truncated length.  Returns 1 when the argument is usable.
@@ -29138,7 +33907,8 @@ static SA_UNUSED int sa_cx_ck_bytes(void *ptr, int64_t len, const char **out,
   *out = len > 0 ? (const char *)sa_cx_stage(ptr, len) : "";
   *out_len = len > 0 ? (uint64_t)len : 0;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_is_token_char(unsigned char c) {
   if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
       (c >= 'a' && c <= 'z'))
@@ -29151,13 +33921,15 @@ static SA_UNUSED int sa_cx_ck_is_token_char(unsigned char c) {
     default:
       return 0;
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_valid_name(const char *s, uint64_t n) {
   if (n == 0) return 0;
   for (uint64_t i = 0; i < n; i++)
     if (!sa_cx_ck_is_token_char((unsigned char)s[i])) return 0;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_valid_value(const char *s, uint64_t n) {
   for (uint64_t i = 0; i < n; i++) {
     unsigned int c = (unsigned char)s[i];
@@ -29166,7 +33938,8 @@ static SA_UNUSED int sa_cx_ck_valid_value(const char *s, uint64_t n) {
       return 0;
   }
   return 1;
-}
+}|};
+    {|
 /* trim OWS in place by adjusting start/length */
 static SA_UNUSED void sa_cx_ck_trim(const char **s, uint64_t *n) {
   while (*n > 0 && ((*s)[0] == ' ' || (*s)[0] == '\t')) {
@@ -29174,10 +33947,12 @@ static SA_UNUSED void sa_cx_ck_trim(const char **s, uint64_t *n) {
     (*n)--;
   }
   while (*n > 0 && ((*s)[*n - 1] == ' ' || (*s)[*n - 1] == '\t')) (*n)--;
-}
+}|};
+    {|
 static SA_UNUSED unsigned char sa_cx_ck_lower(unsigned char c) {
   return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + 32) : c;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_eq_fold(const char *a, uint64_t an,
                                       const char *b, uint64_t bn) {
   if (an != bn) return 0;
@@ -29186,10 +33961,12 @@ static SA_UNUSED int sa_cx_ck_eq_fold(const char *a, uint64_t an,
         sa_cx_ck_lower((unsigned char)b[i]))
       return 0;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_is_ctl(unsigned char c) {
   return c < 0x20 || c == 0x7f;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_valid_domain(const char *s, uint64_t n) {
   if (n == 0) return 0;
   for (uint64_t i = 0; i < n; i++) {
@@ -29199,7 +33976,8 @@ static SA_UNUSED int sa_cx_ck_valid_domain(const char *s, uint64_t n) {
     if (!alnum && c != '-' && c != '.' && c != '_') return 0;
   }
   return 1;
-}
+}|};
+    {|
 /* normalize domain: strip one leading dot, validate, lowercase.
    On success returns malloc'd text via out/out_len. */
 static SA_UNUSED int sa_cx_ck_normalize_domain(const char *s, uint64_t n,
@@ -29214,7 +33992,8 @@ static SA_UNUSED int sa_cx_ck_normalize_domain(const char *s, uint64_t n,
   *out = d;
   *out_len = n;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_ck_days_from_civil(int64_t y0, int m, int d) {
   int64_t y = m <= 2 ? y0 - 1 : y0;
   int64_t era = y >= 0 ? y / 400 : (y - 399) / 400;
@@ -29223,7 +34002,8 @@ static SA_UNUSED int64_t sa_cx_ck_days_from_civil(int64_t y0, int m, int d) {
   int64_t doy = (153 * mp + 2) / 5 + (d - 1);
   int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
   return era * 146097 + doe - 719468;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ck_civil_from_days(int64_t z0, int64_t *yy,
                                                int *mm, int *dd) {
   int64_t z = z0 + 719468;
@@ -29238,14 +34018,17 @@ static SA_UNUSED void sa_cx_ck_civil_from_days(int64_t z0, int64_t *yy,
   *yy = m <= 2 ? y + 1 : y;
   *mm = m;
   *dd = d;
-}
+}|};
+    {|
 static const char *sa_cx_ck_month_names[12] SA_UNUSED = {
     "jan", "feb", "mar", "apr", "may", "jun",
-    "jul", "aug", "sep", "oct", "nov", "dec"};
+    "jul", "aug", "sep", "oct", "nov", "dec"};|};
+    {|
 static SA_UNUSED int sa_cx_ck_is_date_delim(unsigned char c) {
   return c == 0x09 || (c >= 0x20 && c <= 0x2f) || (c >= 0x3b && c <= 0x40) ||
          (c >= 0x5b && c <= 0x60) || (c >= 0x7b && c <= 0x7e);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_leading_uint(const char *tok, uint64_t n,
                                            int max_digits, int *value,
                                            uint64_t *digits) {
@@ -29259,7 +34042,8 @@ static SA_UNUSED int sa_cx_ck_leading_uint(const char *tok, uint64_t n,
   *value = v;
   *digits = i;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_token_time(const char *tok, uint64_t n, int *h,
                                          int *mi, int *sec) {
   int v;
@@ -29281,7 +34065,8 @@ static SA_UNUSED int sa_cx_ck_token_time(const char *tok, uint64_t n, int *h,
   if (!sa_cx_ck_leading_uint(tok, n, 2, &v, &d)) return 0;
   *sec = v;
   return 1;
-}
+}|};
+    {|
 /* RFC 6265 5.1.1 cookie-date parser; 0 = not a cookie date */
 static SA_UNUSED int sa_cx_ck_parse_date(const char *s, uint64_t n,
                                          int64_t *out) {
@@ -29340,12 +34125,15 @@ static SA_UNUSED int sa_cx_ck_parse_date(const char *s, uint64_t n,
   *out = sa_cx_ck_days_from_civil(year, month, day) * 86400 +
          (th * 3600 + tmi * 60 + tsec);
   return 1;
-}
+}|};
+    {|
 static const char *sa_cx_ck_weekday_names[7] SA_UNUSED = {
-    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};|};
+    {|
 static const char *sa_cx_ck_month_names_full[12] SA_UNUSED = {
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};|};
+    {|
 static SA_UNUSED void sa_cx_ck_format_imf(sa_cx_ckbuf *b, int64_t unix_ts) {
   int64_t days = unix_ts >= 0 ? unix_ts / 86400 : (unix_ts - 86399) / 86400;
   int64_t rem = unix_ts - days * 86400;
@@ -29368,7 +34156,8 @@ static SA_UNUSED void sa_cx_ck_format_imf(sa_cx_ckbuf *b, int64_t unix_ts) {
              sa_cx_ck_weekday_names[wd], d, sa_cx_ck_month_names_full[mo - 1],
              (long long)y, hh, mi, sec);
   sa_cx_ckbuf_puts(b, tmp);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_parse_max_age(const char *s, uint64_t n,
                                             int64_t *out) {
   if (n == 0) return 0;
@@ -29393,7 +34182,8 @@ static SA_UNUSED int sa_cx_ck_parse_max_age(const char *s, uint64_t n,
   if (!ok) return 0;
   *out = neg ? -v : v;
   return 1;
-}
+}|};
+    {|
 /* strict name=value pair; NULL = invalid */
 static SA_UNUSED sa_cx_cookie *sa_cx_ck_parse_pair(const char *seg,
                                                    uint64_t n) {
@@ -29419,14 +34209,16 @@ static SA_UNUSED sa_cx_cookie *sa_cx_ck_parse_pair(const char *seg,
   }
   if (!sa_cx_ck_valid_value(value, vlen)) return 0;
   return sa_cx_ck_new(name, nlen, value, vlen);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ck_free_cookie(sa_cx_cookie *c) {
   free(c->name);
   free(c->value);
   free(c->domain);
   free(c->path);
   free(c);
-}
+}|};
+    {|
 /* one Set-Cookie header value; NULL = bad name-value pair */
 static SA_UNUSED sa_cx_cookie *sa_cx_ck_parse_set_cookie(const char *raw,
                                                          uint64_t n) {
@@ -29517,7 +34309,8 @@ static SA_UNUSED sa_cx_cookie *sa_cx_ck_parse_set_cookie(const char *raw,
     }
   }
   return cookie;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ck_serialize(sa_cx_ckbuf *b, sa_cx_cookie *c,
                                          int pair_only) {
   sa_cx_ckbuf_putn(b, c->name, c->name_len);
@@ -29551,7 +34344,8 @@ static SA_UNUSED void sa_cx_ck_serialize(sa_cx_ckbuf *b, sa_cx_cookie *c,
       sa_cx_ckbuf_puts(b, "; SameSite=None");
     if (c->partitioned) sa_cx_ckbuf_puts(b, "; Partitioned");
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_host_is_ip(const char *host, uint64_t n) {
   if (n == 0) return 0;
   for (uint64_t i = 0; i < n; i++)
@@ -29569,7 +34363,8 @@ static SA_UNUSED int sa_cx_ck_host_is_ip(const char *host, uint64_t n) {
     }
   }
   return parts == 4;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_domain_match(const char *domain, uint64_t dn,
                                            const char *host, uint64_t hn) {
   if (dn == 0 || hn == 0) return 0;
@@ -29577,7 +34372,8 @@ static SA_UNUSED int sa_cx_ck_domain_match(const char *domain, uint64_t dn,
   if (sa_cx_ck_host_is_ip(host, hn)) return 0;
   return hn > dn && host[hn - dn - 1] == '.' &&
          sa_cx_ck_eq_fold(host + hn - dn, dn, domain, dn);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_path_match(const char *cp, uint64_t cn,
                                          const char *rp, uint64_t rn) {
   if (cn == 0) return 0;
@@ -29588,7 +34384,8 @@ static SA_UNUSED int sa_cx_ck_path_match(const char *cp, uint64_t cn,
   if (cn == rn && memcmp(cp, rp, (size_t)cn) == 0) return 1;
   return rn > cn && memcmp(rp, cp, (size_t)cn) == 0 &&
          (cp[cn - 1] == '/' || rp[cn] == '/');
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_ck_default_path(const char *uri, uint64_t n,
                                             const char **out, uint64_t *out_len) {
   if (n == 0 || uri[0] != '/') {
@@ -29606,7 +34403,8 @@ static SA_UNUSED void sa_cx_ck_default_path(const char *uri, uint64_t n,
     *out = uri;
     *out_len = (uint64_t)last;
   }
-}
+}|};
+    {|
 typedef struct {
   const char *scheme;
   uint64_t scheme_len;
@@ -29614,7 +34412,8 @@ typedef struct {
   uint64_t host_len;
   const char *path;
   uint64_t path_len;
-} sa_cx_ck_url;
+} sa_cx_ck_url;|};
+    {|
 static SA_UNUSED int sa_cx_ck_split_url(const char *url, uint64_t n,
                                         sa_cx_ck_url *out) {
   uint64_t scheme_end = 0;
@@ -29687,11 +34486,13 @@ static SA_UNUSED int sa_cx_ck_split_url(const char *url, uint64_t n,
   out->path = path;
   out->path_len = path_n;
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_ends_with_fold(const char *s, uint64_t n,
                                              const char *suffix, uint64_t mn) {
   return n >= mn && sa_cx_ck_eq_fold(s + n - mn, mn, suffix, mn);
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_origin_trustworthy(const char *scheme,
                                                  uint64_t sn,
                                                  const char *host,
@@ -29702,7 +34503,8 @@ static SA_UNUSED int sa_cx_ck_origin_trustworthy(const char *scheme,
          sa_cx_ck_ends_with_fold(host, hn, ".localhost", 10) ||
          (hn == 9 && memcmp(host, "127.0.0.1", 9) == 0) ||
          (hn == 3 && memcmp(host, "::1", 3) == 0);
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_jar_find_entry(sa_cx_jar *jar,
                                               const char *name, uint64_t nlen,
                                               const char *domain, uint64_t dlen,
@@ -29716,7 +34518,8 @@ static SA_UNUSED int64_t sa_cx_jar_find_entry(sa_cx_jar *jar,
       return (int64_t)i;
   }
   return -1;
-}
+}|};
+    {|
 /* insert fully-formed entry; 1 = replaced (keeps seq/position),
    0 = stored */
 static SA_UNUSED int sa_cx_jar_insert(sa_cx_jar *jar, sa_cx_cookie *entry) {
@@ -29739,7 +34542,8 @@ static SA_UNUSED int sa_cx_jar_insert(sa_cx_jar *jar, sa_cx_cookie *entry) {
   jar->entries[jar->entries_n].seq = jar->next_seq++;
   jar->entries_n++;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_jar_evict_expired(sa_cx_jar *jar,
                                                   int64_t now) {
   uint64_t before = jar->entries_n;
@@ -29750,7 +34554,8 @@ static SA_UNUSED uint64_t sa_cx_jar_evict_expired(sa_cx_jar *jar,
   }
   jar->entries_n = w;
   return before - w;
-}
+}|};
+    {|
 /* SA_COOKIE_STORE_* outcome */
 static SA_UNUSED int sa_cx_jar_store_parsed(sa_cx_jar *jar, sa_cx_ck_url *url,
                                             sa_cx_cookie *parsed,
@@ -29833,7 +34638,8 @@ static SA_UNUSED int sa_cx_jar_store_parsed(sa_cx_jar *jar, sa_cx_ck_url *url,
     return 3;
   }
   return sa_cx_jar_insert(jar, entry) ? 1 : 0;
-}
+}|};
+    {|
 /* Cookie header value; 0 = nothing matches.  Evicts expired
    entries first (lazy sweep).  Result in buf (caller frees). */
 static SA_UNUSED int sa_cx_jar_header_value(sa_cx_jar *jar, sa_cx_ck_url *url,
@@ -29893,7 +34699,8 @@ static SA_UNUSED int sa_cx_jar_header_value(sa_cx_jar *jar, sa_cx_ck_url *url,
   }
   free(match);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_jar_save_text(sa_cx_jar *jar, sa_cx_ckbuf *b) {
   sa_cx_ckbuf_puts(b, "# Netscape HTTP Cookie File\n"
                       "# Written by sa_std (sa_cookie_jar_save). HttpOnly "
@@ -29920,7 +34727,8 @@ static SA_UNUSED void sa_cx_jar_save_text(sa_cx_jar *jar, sa_cx_ckbuf *b) {
     sa_cx_ckbuf_putn(b, c->value, c->value_len);
     sa_cx_ckbuf_putc(b, '\n');
   }
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_parse_bool_word(const char *s, uint64_t n,
                                               int *out) {
   if (n == 4 && memcmp(s, "TRUE", 4) == 0) {
@@ -29932,7 +34740,8 @@ static SA_UNUSED int sa_cx_ck_parse_bool_word(const char *s, uint64_t n,
     return 1;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_ck_parse_i64_strict(const char *s, uint64_t n,
                                                int64_t *out) {
   if (n == 0) return 0;
@@ -29966,7 +34775,8 @@ static SA_UNUSED int sa_cx_ck_parse_i64_strict(const char *s, uint64_t n,
   else
     *out = (int64_t)v;
   return 1;
-}
+}|};
+    {|
 /* parse a whole Netscape cookie file into pending entries (not
    yet inserted); 0 = error, detail in sa_cx_cookie_err */
 static SA_UNUSED int sa_cx_ck_parse_netscape(const char *data, uint64_t n,
@@ -30109,7 +34919,8 @@ static SA_UNUSED int sa_cx_ck_parse_netscape(const char *data, uint64_t n,
   *out_entries = pending;
   *out_n = pending_n;
   return 1;
-}
+}|};
+    {|
 /* ck_out_string: out slots cleared first; None -> 3; empty text
    leaves the pointer null */
 static SA_UNUSED int32_t sa_cx_ck_out_string(void *out_ptr, void *out_len,
@@ -30122,7 +34933,8 @@ static SA_UNUSED int32_t sa_cx_ck_out_string(void *out_ptr, void *out_len,
   if (n > 0) sa_cx_slotptr(out_ptr, sa_cx_ck_intern(s, n));
   sa_cx_slot64(out_len, n);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_last_error(void *out_ptr, void *out_len) {
   if (!out_ptr || !out_len) return 1;
   if (sa_cx_cookie_err_len == 0) {
@@ -30133,7 +34945,8 @@ static SA_UNUSED int32_t sa_cx_cookie_last_error(void *out_ptr, void *out_len) {
   sa_cx_slotptr(out_ptr, sa_cx_ck_intern(sa_cx_cookie_err, sa_cx_cookie_err_len));
   sa_cx_slot64(out_len, sa_cx_cookie_err_len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cookie_parse_set_cookie(void *ptr, int64_t len) {
   sa_cx_ck_clear_err();
   const char *raw;
@@ -30156,7 +34969,8 @@ static SA_UNUSED uint64_t sa_cx_cookie_parse_set_cookie(void *ptr, int64_t len) 
     return 0;
   }
   return sa_cx_ck_register(c);
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cookie_new(void *name_ptr, int64_t name_len,
                                            void *value_ptr, int64_t value_len) {
   sa_cx_ck_clear_err();
@@ -30174,13 +34988,15 @@ static SA_UNUSED uint64_t sa_cx_cookie_new(void *name_ptr, int64_t name_len,
     return 0;
   }
   return sa_cx_ck_register(sa_cx_ck_new(name, nlen, value, vlen));
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_free(uint64_t h) {
   sa_cx_cookie_ent *e = sa_cx_ck_find(h);
   if (!e) return 2;
   e->alive = 0;
   return 0;
-}
+}|};
+    {|
 /* which: 0 name, 1 value, 2 domain, 3 path, 4 serialize,
    5 serialize_pair */
 static SA_UNUSED int32_t sa_cx_cookie_read_string(uint64_t h, void *out_ptr,
@@ -30207,7 +35023,8 @@ static SA_UNUSED int32_t sa_cx_cookie_read_string(uint64_t h, void *out_ptr,
       return r;
     }
   }
-}
+}|};
+    {|
 /* which: 0 expires, 1 max_age */
 static SA_UNUSED int32_t sa_cx_cookie_read_expiry(uint64_t h, void *out,
                                                   int which) {
@@ -30219,7 +35036,8 @@ static SA_UNUSED int32_t sa_cx_cookie_read_expiry(uint64_t h, void *out,
   if (which == 0 ? !c->has_expires : !c->has_max_age) return 3;
   sa_cx_slot64(out, which == 0 ? c->expires : c->max_age);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_flags(uint64_t h, void *out_secure,
                                             void *out_http_only,
                                             void *out_partitioned) {
@@ -30230,7 +35048,8 @@ static SA_UNUSED int32_t sa_cx_cookie_flags(uint64_t h, void *out_secure,
   sa_cx_slot32(out_http_only, e->c->http_only ? 1 : 0);
   sa_cx_slot32(out_partitioned, e->c->partitioned ? 1 : 0);
   return 0;
-}
+}|};
+    {|
 /* which: 0 same_site, 1 is_host_only */
 static SA_UNUSED int32_t sa_cx_cookie_read_flag(uint64_t h, void *out,
                                                 int which) {
@@ -30241,7 +35060,8 @@ static SA_UNUSED int32_t sa_cx_cookie_read_flag(uint64_t h, void *out,
   sa_cx_slot32(out,
       (uint32_t)(which == 0 ? e->c->same_site : (e->c->host_only ? 1 : 0)));
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_set_domain(uint64_t h, void *ptr,
                                                  int64_t len) {
   sa_cx_cookie_ent *e = sa_cx_ck_find(h);
@@ -30258,7 +35078,8 @@ static SA_UNUSED int32_t sa_cx_cookie_set_domain(uint64_t h, void *ptr,
   e->c->has_domain = 1;
   e->c->host_only = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_set_path(uint64_t h, void *ptr,
                                                int64_t len) {
   sa_cx_cookie_ent *e = sa_cx_ck_find(h);
@@ -30274,7 +35095,8 @@ static SA_UNUSED int32_t sa_cx_cookie_set_path(uint64_t h, void *ptr,
   e->c->path_len = n;
   e->c->has_path = 1;
   return 0;
-}
+}|};
+    {|
 /* which: 0 set_expires, 1 set_max_age, 2 clear_expiry */
 static SA_UNUSED int32_t sa_cx_cookie_set_expiry(uint64_t h, int64_t v,
                                                  int which) {
@@ -30291,7 +35113,8 @@ static SA_UNUSED int32_t sa_cx_cookie_set_expiry(uint64_t h, int64_t v,
     e->c->has_max_age = 0;
   }
   return 0;
-}
+}|};
+    {|
 /* which: 0 secure, 1 http_only, 2 partitioned */
 static SA_UNUSED int32_t sa_cx_cookie_set_flag(uint64_t h, int64_t on,
                                                int which) {
@@ -30304,7 +35127,8 @@ static SA_UNUSED int32_t sa_cx_cookie_set_flag(uint64_t h, int64_t on,
   else
     e->c->partitioned = on != 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_set_same_site(uint64_t h, uint64_t mode) {
   sa_cx_cookie_ent *e = sa_cx_ck_find(h);
   if (!e) return 2;
@@ -30312,7 +35136,8 @@ static SA_UNUSED int32_t sa_cx_cookie_set_same_site(uint64_t h, uint64_t mode) {
   if (mode > 3) return 1;
   e->c->same_site = (int)mode;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_is_expired(uint64_t h, int64_t now,
                                                  void *out) {
   if (!out) return 1;
@@ -30321,7 +35146,8 @@ static SA_UNUSED int32_t sa_cx_cookie_is_expired(uint64_t h, int64_t now,
   if (!e) return 2;
   if (e->c->has_expires && e->c->expires <= now) sa_cx_slot32(out, 1);
   return 0;
-}
+}|};
+    {|
 /* which: 0 domain_match, 1 path_match */
 static SA_UNUSED int32_t sa_cx_cookie_match(void *a_ptr, int64_t a_len,
                                             void *b_ptr, int64_t b_len,
@@ -30345,7 +35171,8 @@ static SA_UNUSED int32_t sa_cx_cookie_match(void *a_ptr, int64_t a_len,
   }
   sa_cx_slot32(out, flag ? 1 : 0);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_header_pair_count(void *ptr, int64_t len,
                                                         void *out) {
   if (!out) return 1;
@@ -30372,7 +35199,8 @@ static SA_UNUSED int32_t sa_cx_cookie_header_pair_count(void *ptr, int64_t len,
   }
   sa_cx_slot64(out, count);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cookie_header_pair_at(void *ptr, int64_t len,
                                                       int64_t want) {
   sa_cx_ck_clear_err();
@@ -30402,7 +35230,8 @@ static SA_UNUSED uint64_t sa_cx_cookie_header_pair_at(void *ptr, int64_t len,
     pos = end + 1;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cookie_jar_new(void) {
   sa_cx_jars = realloc(sa_cx_jars,
                        (size_t)(sa_cx_jars_n + 1) * sizeof(sa_cx_jar));
@@ -30412,13 +35241,15 @@ static SA_UNUSED uint64_t sa_cx_cookie_jar_new(void) {
   jar->alive = 1;
   jar->next_seq = 1;
   return jar->h;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_free(uint64_t h) {
   sa_cx_jar *jar = sa_cx_jar_find(h);
   if (!jar) return 2;
   jar->alive = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_set_policy(uint64_t h,
                                                      uint64_t policy) {
   sa_cx_jar *jar = sa_cx_jar_find(h);
@@ -30427,7 +35258,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_set_policy(uint64_t h,
   if (policy > 2) return 1;
   jar->policy = (int)policy;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_policy(uint64_t h, void *out) {
   if (!out) return 1;
   sa_cx_slot32(out, 0);
@@ -30435,7 +35267,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_policy(uint64_t h, void *out) {
   if (!jar) return 2;
   sa_cx_slot32(out, jar->policy);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_jar_store_at(uint64_t h, void *url_ptr,
                                             int64_t url_len, void *sc_ptr,
                                             int64_t sc_len, int64_t now,
@@ -30455,7 +35288,8 @@ static SA_UNUSED int32_t sa_cx_jar_store_at(uint64_t h, void *url_ptr,
   int result = sa_cx_jar_store_parsed(jar, &url, parsed, now);
   sa_cx_slot32(out, result);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_jar_header_at(uint64_t h, void *url_ptr,
                                              int64_t url_len, int64_t now,
                                              void *out_ptr, void *out_len) {
@@ -30477,7 +35311,8 @@ static SA_UNUSED int32_t sa_cx_jar_header_at(uint64_t h, void *url_ptr,
   int32_t r = sa_cx_ck_out_string(out_ptr, out_len, b.s ? b.s : "", b.n, 1);
   free(b.s);
   return r;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_count(uint64_t h, void *out) {
   if (!out) return 1;
   sa_cx_slot64(out, 0);
@@ -30485,7 +35320,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_count(uint64_t h, void *out) {
   if (!jar) return 2;
   sa_cx_slot64(out, jar->entries_n);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_cookie_jar_at(uint64_t h, int64_t index) {
   sa_cx_jar *jar = sa_cx_jar_find(h);
   if (!jar) return 0;
@@ -30493,13 +35329,15 @@ static SA_UNUSED uint64_t sa_cx_cookie_jar_at(uint64_t h, int64_t index) {
   sa_cx_cookie *copy = sa_cx_ck_copy(jar->entries[index].c);
   copy->has_max_age = 0;
   return sa_cx_ck_register(copy);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_clear(uint64_t h) {
   sa_cx_jar *jar = sa_cx_jar_find(h);
   if (!jar) return 2;
   jar->entries_n = 0;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_evict_expired(uint64_t h, int64_t now,
                                                         void *out) {
   if (!out) return 1;
@@ -30508,7 +35346,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_evict_expired(uint64_t h, int64_t now,
   if (!jar) return 2;
   sa_cx_slot64(out, sa_cx_jar_evict_expired(jar, now));
   return 0;
-}
+}|};
+    {|
 /* path argument shared by save/load: 0 usable (malloc'd,
    NUL-terminated), else the interpreter return code */
 static SA_UNUSED int sa_cx_ck_path_arg(void *ptr, int64_t len, char **out) {
@@ -30519,7 +35358,8 @@ static SA_UNUSED int sa_cx_ck_path_arg(void *ptr, int64_t len, char **out) {
   if (memchr(raw, 0, (size_t)len)) return 6;
   *out = sa_cx_ck_dup(raw, (uint64_t)len);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_save(uint64_t h, void *ptr,
                                                int64_t len) {
   sa_cx_jar *jar = sa_cx_jar_find(h);
@@ -30537,7 +35377,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_save(uint64_t h, void *ptr,
   free(b.s);
   if (fclose(f) != 0) ok = 0;
   return ok ? 0 : 6;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_load(uint64_t h, void *ptr,
                                                int64_t len, void *out) {
   if (!out) return 1;
@@ -30589,7 +35430,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_load(uint64_t h, void *ptr,
   free(pending);
   sa_cx_slot64(out, pending_n);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_request_header(uint64_t h,
                                                          void *url_ptr,
                                                          int64_t url_len,
@@ -30597,7 +35439,8 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_request_header(uint64_t h,
                                                          void *out_len) {
   return sa_cx_jar_header_at(h, url_ptr, url_len, (int64_t)time(0), out_ptr,
                              out_len);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_cookie_jar_store_response(uint64_t h,
                                                          void *url_ptr,
                                                          int64_t url_len,
@@ -30607,7 +35450,7 @@ static SA_UNUSED int32_t sa_cx_cookie_jar_store_response(uint64_t h,
   return sa_cx_jar_store_at(h, url_ptr, url_len, sc_ptr, sc_len,
                             (int64_t)time(0), &scratch);
 }
-|};
+|} ];
   if crypto_present then
     emit_family_pieces crypto_decl
     [ {|/* F-class crypto_rest whole-family core helpers (muse 61117
@@ -34396,7 +39239,9 @@ static SA_UNUSED int32_t sa_cx_time_buffer_free(uint64_t h) {
   return sa_cx_finish_std(2);
 }
 |} ];
-  if js_present then emit {|/* F-class js/deno/ee/misc whole-family core helpers (muse
+  if js_present then
+    emit_family_pieces js_decl
+    [ {|/* F-class js/deno/ee/misc whole-family core helpers (muse
    61117 order 7): the 15 remaining names of the inventory
    family (sa_std_last_error landed with io+time_rest),
    mirrored from lib/interp.ml.  deno btoa/atob/uuid produce
@@ -34412,7 +39257,8 @@ static SA_UNUSED int64_t sa_cx_js_i63(int64_t v) {
   /* interpreter Int64.to_int on 63-bit int: keep low 63 bits,
      sign-extended (same truncation as the env/string arms) */
   return (int64_t)((uint64_t)v << 1) >> 1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_btoa(const void *p, int64_t len) {
   static const char tab[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -34445,7 +39291,8 @@ static SA_UNUSED uint64_t sa_cx_js_btoa(const void *p, int64_t len) {
   h = sa_fmt_new(out, (uint64_t)o);
   free(out);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_js_b64val(int c) {
   if (c >= 'A' && c <= 'Z') return c - 65;
   if (c >= 'a' && c <= 'z') return c - 71;
@@ -34453,7 +39300,8 @@ static SA_UNUSED int sa_cx_js_b64val(int c) {
   if (c == '+') return 62;
   if (c == '/') return 63;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_atob(const void *p, int64_t len) {
   int64_t n = sa_cx_js_i63(len);
   const unsigned char *s = (const unsigned char *)p;
@@ -34487,7 +39335,8 @@ static SA_UNUSED uint64_t sa_cx_js_atob(const void *p, int64_t len) {
   h = sa_fmt_new(out, (uint64_t)o);
   free(out);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_uuid(void) {
   static const char hexd[] = "0123456789abcdef";
   unsigned char raw[16];
@@ -34506,10 +39355,12 @@ static SA_UNUSED uint64_t sa_cx_js_uuid(void) {
     out[o++] = hexd[raw[i] & 15];
   }
   return sa_fmt_new(out, 36);
-}
+}|};
+    {|
 static uint64_t sa_cx_js_rand_state[4] SA_UNUSED = {
   0x00434f29874c34d3ULL, 0xa37f6dcb497ef56fULL,
-  0x0a1cacd0a2a2d710ULL, 0xab24446a83712cadULL };
+  0x0a1cacd0a2a2d710ULL, 0xab24446a83712cadULL };|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_rand_next(void) {
   uint64_t *s = sa_cx_js_rand_state;
   uint64_t z = s[1] + s[2];
@@ -34521,37 +39372,47 @@ static SA_UNUSED uint64_t sa_cx_js_rand_next(void) {
   s[2] = ((s[2] << 24) | (s[2] >> 40)) ^ x ^ (x << 16);
   s[3] = (x << 37) | (x >> 27);
   return z ^ (z >> 32);
-}
+}|};
+    {|
 static SA_UNUSED double sa_cx_js_random(void) {
   uint64_t n;
   do { n = sa_cx_js_rand_next() >> 11; } while (n == 0);
   return (double)n * 0x1.p-53;
-}
+}|};
+    {|
 typedef struct sa_cx_js_listener {
   char *ev;
   uint64_t ev_len;
   uint64_t cb;
   struct sa_cx_js_listener *next;
-} sa_cx_js_listener;
+} sa_cx_js_listener;|};
+    {|
 typedef struct sa_cx_js_ee {
   uint64_t h;
   sa_cx_js_listener *listeners;
   struct sa_cx_js_ee *next;
-} sa_cx_js_ee;
-static sa_cx_js_ee *sa_cx_js_ees SA_UNUSED;
+} sa_cx_js_ee;|};
+    {|
+static sa_cx_js_ee *sa_cx_js_ees SA_UNUSED;|};
+    {|
 typedef struct sa_cx_js_cb {
   uint64_t h;
   uint64_t fnv;
   struct sa_cx_js_cb *next;
-} sa_cx_js_cb;
-static sa_cx_js_cb *sa_cx_js_cbs SA_UNUSED;
+} sa_cx_js_cb;|};
+    {|
+static sa_cx_js_cb *sa_cx_js_cbs SA_UNUSED;|};
+    {|
 typedef struct sa_cx_js_q {
   uint64_t fnv;
   double arg;
   struct sa_cx_js_q *next;
-} sa_cx_js_q;
-static sa_cx_js_q *sa_cx_js_qhead SA_UNUSED;
-static sa_cx_js_q *sa_cx_js_qtail SA_UNUSED;
+} sa_cx_js_q;|};
+    {|
+static sa_cx_js_q *sa_cx_js_qhead SA_UNUSED;|};
+    {|
+static sa_cx_js_q *sa_cx_js_qtail SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_js_ee *sa_cx_js_ee_find(uint64_t h, int create) {
   sa_cx_js_ee *e;
   for (e = sa_cx_js_ees; e; e = e->next) if (e->h == h) return e;
@@ -34562,12 +39423,14 @@ static SA_UNUSED sa_cx_js_ee *sa_cx_js_ee_find(uint64_t h, int create) {
   e->next = sa_cx_js_ees;
   sa_cx_js_ees = e;
   return e;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_ee_new(void) {
   uint64_t h = sa_nh_alloc();
   sa_cx_js_ee_find(h, 1);
   return h;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_ee_on(uint64_t self, const void *evp,
                                          int64_t ev_len, uint64_t cb) {
   int64_t n = sa_cx_js_i63(ev_len);
@@ -34584,7 +39447,8 @@ static SA_UNUSED uint64_t sa_cx_js_ee_on(uint64_t self, const void *evp,
   l->next = e->listeners;
   e->listeners = l;
   return self;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_ee_emit(uint64_t self, const void *evp,
                                           int64_t ev_len, double arg) {
   int64_t n = sa_cx_js_i63(ev_len);
@@ -34612,7 +39476,8 @@ static SA_UNUSED int64_t sa_cx_js_ee_emit(uint64_t self, const void *evp,
     fired++;
   }
   return fired;
-}
+}|};
+    {|
 static SA_UNUSED uint64_t sa_cx_js_make_callback(uint64_t v) {
   uint64_t h = sa_nh_alloc();
   sa_cx_js_cb *c = calloc(1, sizeof *c);
@@ -34623,7 +39488,8 @@ static SA_UNUSED uint64_t sa_cx_js_make_callback(uint64_t v) {
     sa_cx_js_cbs = c;
   }
   return h;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_callback_poll(void *fnv, void *flag,
                                                 void *arg) {
   sa_cx_js_q *q = sa_cx_js_qhead;
@@ -34635,7 +39501,8 @@ static SA_UNUSED int64_t sa_cx_js_callback_poll(void *fnv, void *flag,
   if (arg) sa_cx_slotf64(arg, q->arg);
   free(q);
   return 1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_value_release(uint64_t h) {
   sa_cx_js_ee **ep = &sa_cx_js_ees;
   sa_cx_js_cb **cp = &sa_cx_js_cbs;
@@ -34665,21 +39532,26 @@ static SA_UNUSED int64_t sa_cx_js_value_release(uint64_t h) {
     cp = &(*cp)->next;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_assert_eq(int64_t a, int64_t b,
                                             int64_t code) {
   if (a != b)
     sa_panic_user((uint64_t)sa_cx_js_i63(code), "assert_eq", 9);
   return 0;
-}
+}|};
+    {|
 typedef struct sa_cx_js_td {
   char *name;
   uint64_t nlen;
   int64_t v;
   struct sa_cx_js_td *next;
-} sa_cx_js_td;
-static sa_cx_js_td *sa_cx_js_tds SA_UNUSED;
-static int sa_cx_js_tds_n SA_UNUSED;
+} sa_cx_js_td;|};
+    {|
+static sa_cx_js_td *sa_cx_js_tds SA_UNUSED;|};
+    {|
+static int sa_cx_js_tds_n SA_UNUSED;|};
+    {|
 static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
                                              int64_t v) {
   int64_t n = sa_cx_js_i63(nlen);
@@ -34708,7 +39580,7 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
   }
   return 0;
 }
-|};
+|} ];
   if task_present then
     emit_family_pieces task_decl
     [ {|/* F-class task/thread/sync/chan/coop whole-family core
@@ -36249,16 +41121,20 @@ static SA_UNUSED void * sa_cx_libc_realloc(void *ptr, uint64_t size) {
   if (fs_present || proc_present || net_present
       || http_server_present || http_client_present
       || term_present || parse_iso_present)
-     && not io_time_present then emit {|
+     && not io_time_present then
+    emit_family_pieces ~cut:fs_nh_std_cut
+      std_last_error_decl
+      [ {|
 /* std last-error state shared with the io+time block:
    emitted here when that block is absent so fs/proc/net
    programs still carry it (addr arms write it) */
-static int64_t sa_cx_std_last_error SA_UNUSED;
+static int64_t sa_cx_std_last_error SA_UNUSED;|};
+        {|
 static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
   sa_cx_std_last_error = code;
   return code;
 }
-|};
+|} ];
   if fs_present || proc_present || net_present
      || http_server_present || http_client_present
      || term_present then
@@ -48018,7 +52894,9 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn(
 static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
   return 0;
 }
-|} ];  if term_present then emit {|/* tui/term/pty whole-family core helpers (last unruled mirror
+|} ];  if term_present then
+    emit_family_pieces term_decl
+    [ {|/* tui/term/pty whole-family core helpers (last unruled mirror
    family; tls/ssh/quic/db protocol strong symbols and
    C/ts/keyring ruled not mirrored): all 32 names mirrored
    from lib/interp.ml + lib/tui.ml.  tui sessions, term raw
@@ -48033,87 +52911,157 @@ static SA_UNUSED int32_t sa_cx_hc_sse_turn_free(void) {
    keeps the tables and the tui memory session; tty/pty arms
    fail, unverified. */
 #if !defined(_WIN32) && defined(__has_include)
-# if __has_include(<termios.h>)
-#  include <termios.h>
-#  define SA_CX_TM_HAVE_TERMIOS 1
-# endif
-# if __has_include(<poll.h>)
-#  include <poll.h>
-#  define SA_CX_TM_HAVE_POLL 1
-# endif
-# if __has_include(<sys/ioctl.h>)
-#  include <sys/ioctl.h>
-#  define SA_CX_TM_HAVE_IOCTL 1
-# endif
-# if __has_include(<sys/select.h>)
-#  include <sys/select.h>
-# endif
-#endif
-#if defined(SA_CX_TM_HAVE_TERMIOS) && defined(SA_CX_TM_HAVE_POLL) \
+|};
+    {|# if __has_include(<termios.h>)
+|};
+    {|#  include <termios.h>
+|};
+    {|#  define SA_CX_TM_HAVE_TERMIOS 1
+|};
+    {|# endif
+|};
+    {|# if __has_include(<poll.h>)
+|};
+    {|#  include <poll.h>
+|};
+    {|#  define SA_CX_TM_HAVE_POLL 1
+|};
+    {|# endif
+|};
+    {|# if __has_include(<sys/ioctl.h>)
+|};
+    {|#  include <sys/ioctl.h>
+|};
+    {|#  define SA_CX_TM_HAVE_IOCTL 1
+|};
+    {|# endif
+|};
+    {|# if __has_include(<sys/select.h>)
+|};
+    {|#  include <sys/select.h>
+|};
+    {|# endif
+|};
+    {|#endif
+|};
+    {|#if defined(SA_CX_TM_HAVE_TERMIOS) && defined(SA_CX_TM_HAVE_POLL) \
     && defined(SA_CX_TM_HAVE_IOCTL)
-#define SA_CX_TM_POSIX 1
-#else
-#define SA_CX_TM_POSIX 0
-#endif
-#ifndef EINTR
-#define EINTR 4
-#endif
-#ifndef EIO
-#define EIO 5
-#endif
-#ifndef EBADF
-#define EBADF 9
-#endif
-#ifndef ENOTTY
-#define ENOTTY 25
-#endif
-#ifndef WNOHANG
-#define WNOHANG 1
-#endif
-#ifndef O_NOCTTY
-#define O_NOCTTY 256
-#endif
-#if SA_CX_TM_POSIX
-/* ioctl prototype comes from the included <sys/ioctl.h>
+|};
+    {|#define SA_CX_TM_POSIX 1
+|};
+    {|#else
+|};
+    {|#define SA_CX_TM_POSIX 0
+|};
+    {|#endif
+|};
+    {|#ifndef EINTR
+|};
+    {|#define EINTR 4
+|};
+    {|#endif
+|};
+    {|#ifndef EIO
+|};
+    {|#define EIO 5
+|};
+    {|#endif
+|};
+    {|#ifndef EBADF
+|};
+    {|#define EBADF 9
+|};
+    {|#endif
+|};
+    {|#ifndef ENOTTY
+|};
+    {|#define ENOTTY 25
+|};
+    {|#endif
+|};
+    {|#ifndef WNOHANG
+|};
+    {|#define WNOHANG 1
+|};
+    {|#endif
+|};
+    {|#ifndef O_NOCTTY
+|};
+    {|#define O_NOCTTY 256
+|};
+    {|#endif
+|};
+    {|#if SA_CX_TM_POSIX
+|};
+    {|/* ioctl prototype comes from the included <sys/ioctl.h>
    (SA_CX_TM_POSIX requires it): glibc declares the request
    unsigned long, musl int, so a self-declaration conflicts
    on one of them (zigcc-targets musl 3例).  Call sites cast
    the request to unsigned long, which converts to either. */
-extern int tcgetattr(int, struct termios *);
-extern int tcsetattr(int, int, const struct termios *);
-extern int fork(void);
-extern int dup2(int, int);
-extern int execvpe(const char *, char *const *, char *const *);
-extern int waitpid(int, int *, int);
-extern int kill(int, int);
-extern int setsid(void);
-extern char **environ;
-extern void _exit(int);
-extern int poll(struct pollfd *, unsigned long, int);
+extern int tcgetattr(int, struct termios *);|};
+    {|
+extern int tcsetattr(int, int, const struct termios *);|};
+    {|
+extern int fork(void);|};
+    {|
+extern int dup2(int, int);|};
+    {|
+extern int execvpe(const char *, char *const *, char *const *);|};
+    {|
+extern int waitpid(int, int *, int);|};
+    {|
+extern int kill(int, int);|};
+    {|
+extern int setsid(void);|};
+    {|
+extern char **environ;|};
+    {|
+extern void _exit(int);|};
+    {|
+extern int poll(struct pollfd *, unsigned long, int);|};
+    {|
 extern int select(int, fd_set *, fd_set *, fd_set *,
-                  struct timeval *);
-extern char *getenv(const char *);
+                  struct timeval *);|};
+    {|
+extern char *getenv(const char *);|};
+    {|
 #ifndef TCSANOW
-#define TCSANOW 0
-#endif
-#ifndef TCSAFLUSH
-#define TCSAFLUSH 2
-#endif
-#ifndef TIOCGWINSZ
-#define TIOCGWINSZ 0x5413
-#endif
-#ifndef TIOCSWINSZ
-#define TIOCSWINSZ 0x5414
-#endif
-#ifndef TIOCSCTTY
-#define TIOCSCTTY 0x540E
-#endif
-typedef struct {
+|};
+    {|#define TCSANOW 0
+|};
+    {|#endif
+|};
+    {|#ifndef TCSAFLUSH
+|};
+    {|#define TCSAFLUSH 2
+|};
+    {|#endif
+|};
+    {|#ifndef TIOCGWINSZ
+|};
+    {|#define TIOCGWINSZ 0x5413
+|};
+    {|#endif
+|};
+    {|#ifndef TIOCSWINSZ
+|};
+    {|#define TIOCSWINSZ 0x5414
+|};
+    {|#endif
+|};
+    {|#ifndef TIOCSCTTY
+|};
+    {|#define TIOCSCTTY 0x540E
+|};
+    {|#endif
+|};
+    {|typedef struct {
   unsigned short ws_row;
   unsigned short ws_col;
   unsigned short ws_xpixel;
   unsigned short ws_ypixel;
-} sa_cx_tm_winsz;
+} sa_cx_tm_winsz;|};
+    {|
 static SA_UNUSED void sa_cx_tm_raw(struct termios *t) {
   /* interpreter raw form: orig with the named fields cleared,
      csize 8, parenb off, cread on, vmin 1 vtime 0; every
@@ -48126,7 +53074,8 @@ static SA_UNUSED void sa_cx_tm_raw(struct termios *t) {
   t->c_lflag &= ~(ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHONL);
   t->c_cc[VMIN] = 1;
   t->c_cc[VTIME] = 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tm_ioctl_winsz(int fd, int set,
                                           unsigned int cols,
                                           unsigned int rows,
@@ -48142,9 +53091,11 @@ static SA_UNUSED int sa_cx_tm_ioctl_winsz(int fd, int set,
   if (ocols) *ocols = ws.ws_col;
   if (orows) *orows = ws.ws_row;
   return 0;
-}
+}|};
+    {|
 #endif
-/* ---- shared fd resolution (term_fd_of_handle) ---- */
+|};
+    {|/* ---- shared fd resolution (term_fd_of_handle) ---- */
 static SA_UNUSED int sa_cx_tm_fd_of(int64_t h) {
   int64_t hi = sa_cx_fs_i63(h);
   sa_cx_fs_ent *fe;
@@ -48161,19 +53112,25 @@ static SA_UNUSED int sa_cx_tm_fd_of(int64_t h) {
   ne = sa_cx_net_fd_find(h, 3);
   if (ne) return ne->fd;
   return -1;
-}
+}|};
+    {|
 static SA_UNUSED int64_t sa_cx_tm_i63(uint64_t v) {
   return sa_cx_fs_i63((int64_t)v);
-}
+}|};
+    {|
 /* ---- pty ---- */
 typedef struct {
   uint64_t h;
   int master;
   int pid;
-} sa_cx_pty_ent;
-static sa_cx_pty_ent *sa_cx_ptys SA_UNUSED;
-static uint64_t sa_cx_ptys_n SA_UNUSED;
-static uint64_t sa_cx_pty_next SA_UNUSED = 1;
+} sa_cx_pty_ent;|};
+    {|
+static sa_cx_pty_ent *sa_cx_ptys SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_ptys_n SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_pty_next SA_UNUSED = 1;|};
+    {|
 static SA_UNUSED sa_cx_pty_ent *sa_cx_pty_find(uint64_t h) {
   int64_t hi = sa_cx_tm_i63(h);
   uint64_t i;
@@ -48181,7 +53138,8 @@ static SA_UNUSED sa_cx_pty_ent *sa_cx_pty_find(uint64_t h) {
   for (i = 0; i < sa_cx_ptys_n; i++)
     if (sa_cx_ptys[i].h == (uint64_t)hi) return &sa_cx_ptys[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_spawn(const void *file,
                                          uint64_t file_len,
                                          const void *argv,
@@ -48295,7 +53253,8 @@ static SA_UNUSED int32_t sa_cx_pty_spawn(const void *file,
   (void)cols; (void)rows; (void)has_nul;
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_read(uint64_t h, void *buf,
                                         uint64_t cap, void *out) {
   sa_cx_pty_ent *e;
@@ -48321,7 +53280,8 @@ static SA_UNUSED int32_t sa_cx_pty_read(uint64_t h, void *buf,
 #else
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_write(uint64_t h,
                                          const void *buf,
                                          uint64_t len, void *out) {
@@ -48352,7 +53312,8 @@ static SA_UNUSED int32_t sa_cx_pty_write(uint64_t h,
 #else
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_poll(uint64_t h,
                                         uint64_t timeout,
                                         void *out) {
@@ -48381,7 +53342,8 @@ static SA_UNUSED int32_t sa_cx_pty_poll(uint64_t h,
   (void)t;
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_resize(uint64_t h, uint64_t cols,
                                           uint64_t rows) {
   sa_cx_pty_ent *e = sa_cx_pty_find(h);
@@ -48395,7 +53357,8 @@ static SA_UNUSED int32_t sa_cx_pty_resize(uint64_t h, uint64_t cols,
   (void)cols; (void)rows;
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_winsize(uint64_t h, void *ocols,
                                            void *orows) {
   sa_cx_pty_ent *e;
@@ -48415,7 +53378,8 @@ static SA_UNUSED int32_t sa_cx_pty_winsize(uint64_t h, void *ocols,
 #else
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_pid(uint64_t h, void *out) {
   sa_cx_pty_ent *e;
   if (!out) return 1;
@@ -48424,7 +53388,8 @@ static SA_UNUSED int32_t sa_cx_pty_pid(uint64_t h, void *out) {
   if (!e) return 2;
   sa_cx_slot32(out, (int32_t)e->pid);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_kill(uint64_t h, uint64_t sig) {
   sa_cx_pty_ent *e = sa_cx_pty_find(h);
   if (!e) return 2;
@@ -48441,7 +53406,8 @@ static SA_UNUSED int32_t sa_cx_pty_kill(uint64_t h, uint64_t sig) {
   (void)sig;
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_try_wait(uint64_t h, void *done,
                                             void *status) {
   sa_cx_pty_ent *e;
@@ -48474,7 +53440,8 @@ static SA_UNUSED int32_t sa_cx_pty_try_wait(uint64_t h, void *done,
 #else
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_pty_close(uint64_t h) {
   int64_t hi = sa_cx_tm_i63(h);
   uint64_t i;
@@ -48487,7 +53454,8 @@ static SA_UNUSED int32_t sa_cx_pty_close(uint64_t h) {
     }
   }
   return 2;
-}
+}|};
+    {|
 /* ---- term raw sessions ---- */
 typedef struct {
   uint64_t h;
@@ -48495,9 +53463,12 @@ typedef struct {
 #if SA_CX_TM_POSIX
   struct termios orig;
 #endif
-} sa_cx_tm_sess;
-static sa_cx_tm_sess *sa_cx_tm_sessions SA_UNUSED;
-static uint64_t sa_cx_tm_sessions_n SA_UNUSED;
+} sa_cx_tm_sess;|};
+    {|
+static sa_cx_tm_sess *sa_cx_tm_sessions SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_tm_sessions_n SA_UNUSED;|};
+    {|
 static SA_UNUSED int32_t sa_cx_tm_raw_enter(uint64_t h, void *out) {
   int fd;
   if (!out) return 1;
@@ -48528,7 +53499,8 @@ static SA_UNUSED int32_t sa_cx_tm_raw_enter(uint64_t h, void *out) {
 #else
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tm_raw_leave(uint64_t h) {
   int64_t hi = sa_cx_tm_i63(h);
   uint64_t i;
@@ -48550,7 +53522,8 @@ static SA_UNUSED int32_t sa_cx_tm_raw_leave(uint64_t h) {
     }
   }
   return 2;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tm_env_dim(const char *name, int dflt) {
 #if SA_CX_TM_POSIX
   const char *s = getenv(name);
@@ -48571,7 +53544,8 @@ static SA_UNUSED int sa_cx_tm_env_dim(const char *name, int dflt) {
   (void)name;
   return dflt;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tm_winsize(uint64_t h, void *out) {
   int fd;
   int rows, cols;
@@ -48585,21 +53559,26 @@ static SA_UNUSED int32_t sa_cx_tm_winsize(uint64_t h, void *out) {
   *(uint16_t *)out = (uint16_t)rows;
   *(uint16_t *)((unsigned char *)out + 2) = (uint16_t)cols;
   return 0;
-}
+}|};
+    {|
 /* ---- term epoll (pure table over select) ---- */
 typedef struct {
   uint64_t target;
   int fd;
   int64_t events;
   uint64_t data;
-} sa_cx_tm_ep_ent;
+} sa_cx_tm_ep_ent;|};
+    {|
 typedef struct {
   uint64_t h;
   sa_cx_tm_ep_ent *ents;
   uint64_t n;
-} sa_cx_tm_ep;
-static sa_cx_tm_ep *sa_cx_tm_eps SA_UNUSED;
-static uint64_t sa_cx_tm_eps_n SA_UNUSED;
+} sa_cx_tm_ep;|};
+    {|
+static sa_cx_tm_ep *sa_cx_tm_eps SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_tm_eps_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_tm_ep *sa_cx_tm_ep_find(uint64_t h) {
   int64_t hi = sa_cx_tm_i63(h);
   uint64_t i;
@@ -48607,7 +53586,8 @@ static SA_UNUSED sa_cx_tm_ep *sa_cx_tm_ep_find(uint64_t h) {
   for (i = 0; i < sa_cx_tm_eps_n; i++)
     if (sa_cx_tm_eps[i].h == (uint64_t)hi) return &sa_cx_tm_eps[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tm_epoll_create(uint64_t flags,
                                                void *out) {
   int64_t f = sa_cx_tm_i63(flags);
@@ -48624,7 +53604,8 @@ static SA_UNUSED int32_t sa_cx_tm_epoll_create(uint64_t flags,
   sa_cx_tm_eps_n++;
   sa_cx_slot64(out, nh);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tm_epoll_ctl(uint64_t ep,
                                             uint64_t op_v,
                                             uint64_t target,
@@ -48664,7 +53645,8 @@ static SA_UNUSED int32_t sa_cx_tm_epoll_ctl(uint64_t ep,
   e->ents[e->n].data = data;
   e->n++;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tm_epoll_wait(uint64_t ep, void *buf,
                                              uint64_t max_v,
                                              uint64_t timeout_v,
@@ -48728,7 +53710,8 @@ static SA_UNUSED int32_t sa_cx_tm_epoll_wait(uint64_t ep, void *buf,
 #endif
   sa_cx_slot64(out, count);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tm_epoll_close(uint64_t ep) {
   int64_t hi = sa_cx_tm_i63(ep);
   uint64_t i;
@@ -48741,14 +53724,16 @@ static SA_UNUSED int32_t sa_cx_tm_epoll_close(uint64_t ep) {
     }
   }
   return 2;
-}
+}|};
+    {|
 /* ---- tui ---- */
 typedef struct {
   int32_t cp;
   uint32_t fg;
   uint32_t bg;
   uint32_t attrs;
-} sa_cx_tui_cell;
+} sa_cx_tui_cell;|};
+    {|
 typedef struct {
   uint64_t h;
   int cols;
@@ -48763,9 +53748,12 @@ typedef struct {
   unsigned char *queue;
   uint64_t qlen;
   uint64_t qcap;
-} sa_cx_tui_sess;
-static sa_cx_tui_sess *sa_cx_tuis SA_UNUSED;
-static uint64_t sa_cx_tuis_n SA_UNUSED;
+} sa_cx_tui_sess;|};
+    {|
+static sa_cx_tui_sess *sa_cx_tuis SA_UNUSED;|};
+    {|
+static uint64_t sa_cx_tuis_n SA_UNUSED;|};
+    {|
 static SA_UNUSED sa_cx_tui_sess *sa_cx_tui_find(uint64_t h) {
   int64_t hi = sa_cx_tm_i63(h);
   uint64_t i;
@@ -48773,7 +53761,8 @@ static SA_UNUSED sa_cx_tui_sess *sa_cx_tui_find(uint64_t h) {
   for (i = 0; i < sa_cx_tuis_n; i++)
     if (sa_cx_tuis[i].h == (uint64_t)hi) return &sa_cx_tuis[i];
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tui_fill(sa_cx_tui_cell *cells, int n,
                                      int invalid) {
   int i;
@@ -48783,12 +53772,14 @@ static SA_UNUSED void sa_cx_tui_fill(sa_cx_tui_cell *cells, int n,
     cells[i].bg = invalid ? 0 : 0xFFFFFFFFu;
     cells[i].attrs = 0;
   }
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_supported(void *out) {
   if (!out) return 1;
   sa_cx_slot32(out, 15);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_create(uint64_t cols_v,
                                           uint64_t rows_v,
                                           void *out) {
@@ -48813,7 +53804,8 @@ static SA_UNUSED int32_t sa_cx_tui_create(uint64_t cols_v,
   sa_cx_tuis_n++;
   sa_cx_slot64(out, s->h);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tui_write_all(int fd, const char *data,
                                          uint64_t len) {
   uint64_t off = 0;
@@ -48823,7 +53815,8 @@ static SA_UNUSED int sa_cx_tui_write_all(int fd, const char *data,
     off += (uint64_t)n;
   }
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_leave_sess(sa_cx_tui_sess *s) {
   static const char leave_seq[] =
     "\033[?25h\033[?1006l\033[?1000l\033[?1049l";
@@ -48839,7 +53832,8 @@ static SA_UNUSED int32_t sa_cx_tui_leave_sess(sa_cx_tui_sess *s) {
   }
 #endif
   return rc;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_destroy(uint64_t h) {
   int64_t hi = sa_cx_tm_i63(h);
   uint64_t i;
@@ -48855,7 +53849,8 @@ static SA_UNUSED int32_t sa_cx_tui_destroy(uint64_t h) {
     }
   }
   return 2;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_enter(uint64_t h) {
   static const char enter_seq[] =
     "\033[?1049h\033[?1000h\033[?1006h\033[?25l\033[2J\033[H";
@@ -48886,12 +53881,14 @@ static SA_UNUSED int32_t sa_cx_tui_enter(uint64_t h) {
 #else
   return 6;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_leave(uint64_t h) {
   sa_cx_tui_sess *s = sa_cx_tui_find(h);
   if (!s) return 2;
   return sa_cx_tui_leave_sess(s);
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_resize(uint64_t h,
                                           uint64_t cols_v,
                                           uint64_t rows_v) {
@@ -48917,7 +53914,8 @@ static SA_UNUSED int32_t sa_cx_tui_resize(uint64_t h,
   s->cols = (int)cols;
   s->rows = (int)rows;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_size(uint64_t h, void *ocols,
                                         void *orows) {
   sa_cx_tui_sess *s = sa_cx_tui_find(h);
@@ -48926,19 +53924,22 @@ static SA_UNUSED int32_t sa_cx_tui_size(uint64_t h, void *ocols,
   sa_cx_slot64(ocols, (uint64_t)s->cols);
   sa_cx_slot64(orows, (uint64_t)s->rows);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_clear(uint64_t h) {
   sa_cx_tui_sess *s = sa_cx_tui_find(h);
   if (!s) return 2;
   sa_cx_tui_fill(s->cur, s->cols * s->rows, 0);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_invalidate(uint64_t h) {
   sa_cx_tui_sess *s = sa_cx_tui_find(h);
   if (!s) return 2;
   sa_cx_tui_fill(s->prev, s->cols * s->rows, 1);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_set_cell_in(sa_cx_tui_sess *s,
                                                int64_t x, int64_t y,
                                                uint32_t cp,
@@ -48954,7 +53955,8 @@ static SA_UNUSED int32_t sa_cx_tui_set_cell_in(sa_cx_tui_sess *s,
   c->bg = bg;
   c->attrs = attrs & 0x7F;
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_set_cell(uint64_t h, uint64_t x,
                                             uint64_t y, uint64_t cp,
                                             uint64_t fg, uint64_t bg,
@@ -48964,7 +53966,8 @@ static SA_UNUSED int32_t sa_cx_tui_set_cell(uint64_t h, uint64_t x,
   return sa_cx_tui_set_cell_in(s, (int64_t)x, (int64_t)y,
                                (uint32_t)cp, (uint32_t)fg,
                                (uint32_t)bg, (uint32_t)attrs);
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tui_utf8_decode(const unsigned char *str,
                                             uint64_t n, uint64_t i,
                                             int32_t *cp, int *w) {
@@ -48998,7 +54001,8 @@ static SA_UNUSED void sa_cx_tui_utf8_decode(const unsigned char *str,
   }
   *cp = (int32_t)b0;
   *w = 1;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_write_text(uint64_t h, uint64_t x_v,
                                               uint64_t y_v,
                                               const void *text,
@@ -49044,12 +54048,14 @@ static SA_UNUSED int32_t sa_cx_tui_write_text(uint64_t h, uint64_t x_v,
   }
   sa_cx_slot64(out, (uint64_t)written);
   return 0;
-}
+}|};
+    {|
 typedef struct {
   char *data;
   uint64_t len;
   uint64_t cap;
-} sa_cx_tui_buf;
+} sa_cx_tui_buf;|};
+    {|
 static SA_UNUSED void sa_cx_tui_buf_put(sa_cx_tui_buf *b,
                                         const char *data,
                                         uint64_t len) {
@@ -49061,11 +54067,13 @@ static SA_UNUSED void sa_cx_tui_buf_put(sa_cx_tui_buf *b,
   }
   memcpy(b->data + b->len, data, (size_t)len);
   b->len += len;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tui_buf_puts(sa_cx_tui_buf *b,
                                          const char *s) {
   sa_cx_tui_buf_put(b, s, strlen(s));
-}
+}|};
+    {|
 static SA_UNUSED char *sa_cx_tui_render(sa_cx_tui_sess *s,
                                         uint64_t *out_len) {
   static const struct { uint32_t bit; const char *code; } attr_sgr[7] =
@@ -49137,7 +54145,8 @@ static SA_UNUSED char *sa_cx_tui_render(sa_cx_tui_sess *s,
   *out_len = b.len;
   if (!b.data) b.data = malloc(1);
   return b.data;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_render_arm(uint64_t h, void *out,
                                               uint64_t cap_v,
                                               void *out_len) {
@@ -49170,7 +54179,8 @@ static SA_UNUSED int32_t sa_cx_tui_render_arm(uint64_t h, void *out,
   if (need > 0) sa_cx_out_copy(out, rendered, (int64_t)need);
   free(rendered);
   return 0;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_flush(uint64_t h) {
   sa_cx_tui_sess *s = sa_cx_tui_find(h);
   char *rendered;
@@ -49181,7 +54191,8 @@ static SA_UNUSED int32_t sa_cx_tui_flush(uint64_t h) {
   rc = sa_cx_tui_write_all(1, rendered, len) == 0 ? 0 : 6;
   free(rendered);
   return rc;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tui_queue_push(sa_cx_tui_sess *s,
                                            const unsigned char *data,
                                            uint64_t len) {
@@ -49193,13 +54204,15 @@ static SA_UNUSED void sa_cx_tui_queue_push(sa_cx_tui_sess *s,
   }
   memcpy(s->queue + s->qlen, data, (size_t)len);
   s->qlen += len;
-}
+}|};
+    {|
 static SA_UNUSED void sa_cx_tui_consume(sa_cx_tui_sess *s,
                                         uint64_t n) {
   if (n >= s->qlen) { s->qlen = 0; return; }
   memmove(s->queue, s->queue + n, (size_t)(s->qlen - n));
   s->qlen -= n;
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_feed(uint64_t h, const void *bytes,
                                         uint64_t len_v) {
   int64_t len = (int64_t)len_v;
@@ -49212,7 +54225,8 @@ static SA_UNUSED int32_t sa_cx_tui_feed(uint64_t h, const void *bytes,
     sa_cx_tui_queue_push(s, (const unsigned char *)bytes,
                          (uint64_t)len);
   return 0;
-}
+}|};
+    {|
 typedef struct {
   int32_t kind;
   int32_t code;
@@ -49220,7 +54234,8 @@ typedef struct {
   int32_t y;
   int32_t mods;
   int32_t button;
-} sa_cx_tui_event;
+} sa_cx_tui_event;|};
+    {|
 static SA_UNUSED int64_t sa_cx_tui_param(const unsigned char *p,
                                          uint64_t n) {
   /* tu1 (91448): interpreter int_of_string on a CSI param piece,
@@ -49237,7 +54252,8 @@ static SA_UNUSED int64_t sa_cx_tui_param(const unsigned char *p,
     v = v * 10 + (p[i] - '0');
   }
   return v;
-}
+}|};
+    {|
 static SA_UNUSED int sa_cx_tui_parse(sa_cx_tui_sess *s,
                                      sa_cx_tui_event *ev) {
   const unsigned char *q = s->queue;
@@ -49390,7 +54406,8 @@ static SA_UNUSED int sa_cx_tui_parse(sa_cx_tui_sess *s,
     ev->mods = 2;
     return 1;
   }
-}
+}|};
+    {|
 static SA_UNUSED double sa_cx_tui_now(void) {
 #if SA_CX_TM_POSIX
   struct timeval tv;
@@ -49400,7 +54417,8 @@ static SA_UNUSED double sa_cx_tui_now(void) {
 #else
   return 0;
 #endif
-}
+}|};
+    {|
 static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                                               uint64_t timeout_v,
                                               void *out) {
@@ -49486,7 +54504,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     memcpy((unsigned char *)out + i * 4, &fields[i], 4);
   return rc;
 }
-|};
+|} ];
 
   let emit_core (s : func_sig) =
     let n = List.length s.params in
@@ -49713,6 +54731,23 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       | "sa_last_errno" when n >= 0 -> Some ([], "sa_cx_last_errno()")
       | "sa_signal_pending" when n >= 0 ->
           Some ([], "sa_cx_signal_pending()")
+      (* segment124 (102728): thr spawn trio *)
+      | "sa_sigprocmask" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_sigprocmask(%s, %s, %s)"
+                (int_p 0) (u64_p 1) (ptr_p 2) )
+      | "sa_thr_create" when n >= 4 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_thr_create(%s, %s, %s, %s)"
+                (ptr_p 0) (u64_p 1) (u64_p 2) (ptr_p 3) )
+      | "sa_thr_join" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_thr_join(%s, %s)"
+                (u64_p 0) (ptr_p 1) )
       | "sa_fmt_f64" when n >= 1 ->
           let prec = if n >= 2 then p 1 else "6" in
           Some
@@ -55803,6 +60838,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_mod_vals"; "sa_mod_n"; "sa_cx_modstate_get";
            "sa_cx_modstate_set" ]
        else [])
+    @ (if thr_spawn_present then
+         [ "sa_cx_sigprocmask"; "sa_cx_thr_spawn_box";
+           "sa_cx_thr_trampoline"; "sa_cx_thr_create";
+           "sa_cx_thr_join" ]
+       else [])
     @ (if thr_present then
          [ "sa_cx_thr_tls"; "sa_cx_thr_tls_get";
            "sa_cx_thr_tls_set"; "sa_cx_futex";
@@ -55815,7 +60855,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     @ List.filter_map
         (fun (s : func_sig) ->
            if List.mem s.fname libc_externs then None
-           else Some (sanitize s.fname))
+           else Some (extern_c_name s))
         externs
     @ List.map fn_name defined
     @ List.map const_name m.consts
@@ -55833,36 +60873,729 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
   in
   check_symbols [] emitted_symbols;
   close_seg79 Bk_func true "runtime_prelude" [] false true;
+  (* segment145 (relay 105207): provider helper
+     block, emitted once per chunk before the
+     extern definitions when the provider chunk
+     is active and a provider name is declared;
+     the stream131 union dedups it into the
+     carrier.  POSIX shapes are the komodo
+     runtime.sa call-site contracts; Windows
+     definitions degrade to -38 (term restore
+     stays always-0), registered unverified
+     like the term family. *)
+  let provider_present =
+    List.exists
+      (fun s ->
+         stream145_is_provider_extern s
+         || stream145_is_override_extern s)
+      externs
+  in
+  let provider_has_override =
+    List.exists stream145_is_override_extern externs
+  in
+  let provider_has names =
+    List.exists
+      (fun s ->
+         stream145_is_provider_extern s
+         && List.mem s.fname names)
+      externs
+  in
+  if provider_present then begin
+    dyn_begin ();
+    List.iter emit
+      [ "/* segment145 provider chunk helpers \
+         (relay 105207) */";
+        "#if !defined(_WIN32)";
+        "#if defined(__has_include)";
+        "# if __has_include(<sys/stat.h>)";
+        "#  include <sys/stat.h>";
+        "# endif";
+        "# if __has_include(<termios.h>)";
+        "#  include <termios.h>";
+        "# endif";
+        "#endif";
+        "#include <errno.h>";
+        "long read(int, void *, unsigned long);";
+        "long write(int, const void *, unsigned long);";
+        "void *signal(int, void *);";
+        "int tcgetattr(int, struct termios *);";
+        "int tcsetattr(int, int,          const struct termios *);";
+        "#if defined(__linux__)";
+        "long syscall(long, ...);";
+        "#endif";
+        "int fstat(int, struct stat *);";
+        "int close(int);";
+        "int access(const char *, int);";
+        "int chmod(const char *, unsigned int);";
+        "int fchmod(int, unsigned int);";
+        "int dup2(int, int);";
+        "int dup3(int, int, int);";
+        "int pipe2(int *, int);";
+        "int fcntl(int, int, ...);";
+        "int ioctl(int, unsigned long, ...);";
+        "int fork(void);";
+        "int execve(const char *, char *const *, \
+         char *const *);";
+        "int waitpid(int, int *, int);";
+        "int kill(int, int);";
+        "int setsid(void);";
+        "int setpgid(int, int);";
+        "int getpgid(int);";
+        "int getsid(int);";
+        "int lockf(int, int, long);";
+        "int chdir(const char *);";
+        "int open(const char *, int, ...);";
+        "int getpid(void);";
+        "void _exit(int);";
+        "extern char **environ;";
+        "int pthread_detach(unsigned long);";
+        "void pthread_exit(void *);";
+        "static SA_UNUSED int32_t sa_cx_prov_neg(void) {";
+        "  int e = errno;";
+        "  return -(e ? e : 5);";
+        "}";
+        "static SA_UNUSED char *sa_cx_prov_path(\
+         const void *p, uint64_t len) {";
+        "  char *r;";
+        "  if (!p || (int64_t)len < 0 || len > 1048576) {";
+        "    errno = 22; return (char *)0; }";
+        "  if (memchr(p, 0, (size_t)len)) {";
+        "    errno = 22; return (char *)0; }";
+        "  r = (char *)malloc((size_t)len + 1);";
+        "  if (!r) { errno = 12; return (char *)0; }";
+        "  memcpy(r, p, (size_t)len);";
+        "  r[len] = 0;";
+        "  return r;";
+        "}";
+        "static SA_UNUSED int32_t \
+         sa_cx_prov_stat_fill(int kind, \
+         const char *path, int fd, void *out) {";
+        "  struct stat st;";
+        "  unsigned char *o = (unsigned char *)out;";
+        "  int r;";
+        "  if (!out) { errno = 22; \
+         return sa_cx_prov_neg(); }";
+        "  r = kind == 0 ? stat(path, &st)";
+        "      : kind == 1 ? lstat(path, &st)";
+        "      : fstat(fd, &st);";
+        "  if (r != 0) return sa_cx_prov_neg();";
+        "  memset(o, 0, 144);";
+        "  memcpy(o + 0, &st.st_dev, 8);";
+        "  memcpy(o + 8, &st.st_ino, 8);";
+        "  memcpy(o + 16, &st.st_nlink, 8);";
+        "  memcpy(o + 24, &st.st_mode, 4);";
+        "  memcpy(o + 28, &st.st_uid, 4);";
+        "  memcpy(o + 32, &st.st_gid, 4);";
+        "  memcpy(o + 40, &st.st_rdev, 8);";
+        "  memcpy(o + 48, &st.st_size, 8);";
+        "  memcpy(o + 56, &st.st_blksize, 8);";
+        "  memcpy(o + 64, &st.st_blocks, 8);";
+        "  memcpy(o + 72, &st.st_atime, 8);";
+        "  memcpy(o + 80, &st.st_atimensec, 8);";
+        "  memcpy(o + 88, &st.st_mtime, 8);";
+        "  memcpy(o + 96, &st.st_mtimensec, 8);";
+        "  memcpy(o + 104, &st.st_ctime, 8);";
+        "  memcpy(o + 112, &st.st_ctimensec, 8);";
+        "  return 0;";
+        "}";
+        "static SA_UNUSED char **sa_cx_prov_vec(\
+         const void *v, uint64_t n, int *bad) {";
+        "  char **r = (char **)malloc(\
+         ((size_t)n + 1) * sizeof(char *));";
+        "  uint64_t i;";
+        "  if (!r) { *bad = 12; return (char **)0; }";
+        "  for (i = 0; i < n; i++) {";
+        "    const unsigned char *e =";
+        "      (const unsigned char *)v + i * 16;";
+        "    uint64_t sp; uint64_t sl;";
+        "    memcpy(&sp, e, 8);";
+        "    memcpy(&sl, e + 8, 8);";
+        "    r[i] = sa_cx_prov_path(\
+         (const void *)(uintptr_t)sp, sl);";
+        "    if (!r[i]) { *bad = errno; return r; }";
+        "  }";
+        "  r[n] = (char *)0;";
+        "  return r;";
+        "}";
+        "static SA_UNUSED int32_t sa_cx_prov_execve(\
+         const void *path, uint64_t plen,";
+        "    const void *argv, uint64_t an,";
+        "    const void *envp, uint64_t en) {";
+        "  char *p = sa_cx_prov_path(path, plen);";
+        "  char **av; char **ev; int bad = 0;";
+        "  if (!p) return sa_cx_prov_neg();";
+        "  if (an > 65536 || en > 65536) {";
+        "    free(p); errno = 7; \
+         return sa_cx_prov_neg(); }";
+        "  av = sa_cx_prov_vec(argv, an, &bad);";
+        "  if (bad) { free(p); errno = bad; \
+         return sa_cx_prov_neg(); }";
+        "  ev = envp ? sa_cx_prov_vec(envp, en, &bad)";
+        "            : environ;";
+        "  if (bad) { free(p); errno = bad; \
+         return sa_cx_prov_neg(); }";
+        "  execve(p, av, ev);";
+        "  return sa_cx_prov_neg();";
+        "}";
+        "static SA_UNUSED int64_t sa_cx_prov_alarm(\
+         int64_t ms) {";
+        "  long it[4]; long old[4]; int64_t prev;";
+        "#if defined(__linux__) && defined(__x86_64__)";
+        "  const long nr = 38;";
+        "#elif defined(__linux__) && \
+         (defined(__aarch64__) || defined(__riscv))";
+        "  const long nr = 103;";
+        "#else";
+        "  (void)ms; return -38;";
+        "#endif";
+        "  memset(it, 0, sizeof it);";
+        "  memset(old, 0, sizeof old);";
+        "  if (ms > 0) {";
+        "    it[2] = ms / 1000;";
+        "    it[3] = (ms % 1000) * 1000;";
+        "  }";
+        "  if (syscall(nr, 0, it, old) != 0)";
+        "    return (int64_t)sa_cx_prov_neg();";
+        "  prev = (int64_t)old[2] * 1000 + old[3] / 1000;";
+        "  if (prev == 0 && old[3] % 1000) prev = 1;";
+        "  return prev;";
+        "}";
+        ];
+    if provider_has
+         [ "sa_term_restore_install";
+           "sa_term_restore_set_active" ]
+    then
+      List.iter emit
+        [ "static char sa_cx_prov_restore_seq[256] \
+         SA_UNUSED;";
+        "static uint64_t sa_cx_prov_restore_len \
+         SA_UNUSED;";
+        "static int sa_cx_prov_restore_active \
+         SA_UNUSED;";
+        "static int sa_cx_prov_restore_pid SA_UNUSED;";
+        "static int sa_cx_prov_restore_have_termios \
+         SA_UNUSED;";
+        "static struct termios \
+         sa_cx_prov_restore_termios SA_UNUSED;";
+        "static SA_UNUSED void \
+         sa_cx_prov_restore_handler(int sig) {";
+        "  if (sa_cx_prov_restore_active";
+        "      && getpid() == sa_cx_prov_restore_pid) {";
+        "    long w = write(1, sa_cx_prov_restore_seq,";
+        "                   (unsigned long)\
+         sa_cx_prov_restore_len);";
+        "    (void)w;";
+        "    if (sa_cx_prov_restore_have_termios)";
+        "      tcsetattr(0, 0, \
+         &sa_cx_prov_restore_termios);";
+        "  }";
+        "  signal(sig, (void *)0);";
+        "  kill(getpid(), sig);";
+        "}";
+        "static SA_UNUSED int32_t \
+         sa_cx_prov_term_restore_install(\
+         const void *seq, uint64_t len) {";
+        "  static const int sigs[] = { 1, 2, 3, 6, 15 };";
+        "  size_t i;";
+        "  if (len > 255) len = 255;";
+        "  if (seq && len) memcpy(\
+         sa_cx_prov_restore_seq, seq, (size_t)len);";
+        "  sa_cx_prov_restore_len = seq ? len : 0;";
+        "  sa_cx_prov_restore_pid = getpid();";
+        "  sa_cx_prov_restore_have_termios =";
+        "    tcgetattr(0, &sa_cx_prov_restore_termios) \
+         == 0;";
+        "  for (i = 0; i < sizeof sigs / sizeof sigs[0]; \
+         i++)";
+        "    signal(sigs[i], (void *)(uintptr_t)\
+         sa_cx_prov_restore_handler);";
+        "  return 0;";
+        "}";
+        "static SA_UNUSED int32_t \
+         sa_cx_prov_term_restore_set_active(\
+         int64_t active) {";
+        "  sa_cx_prov_restore_active = active != 0;";
+        "  return 0;";
+        "}";
+        ];
+    if provider_has [ "sa_pty_spawn_cwd" ] then
+      List.iter emit
+        [ "static SA_UNUSED int32_t \
+         sa_cx_prov_pty_spawn_cwd(const void *file,";
+        "    uint64_t file_len, const void *argv,";
+        "    uint64_t argv_len, uint16_t cols,";
+        "    uint16_t rows, const void *cwd,";
+        "    uint64_t cwd_len, void *out) {";
+        "  char *cfile; char **cargv; char *ccwd = 0;";
+        "  int master, slave, pid, bad = 0;";
+        "  unsigned int ptsn = 0; int unlock = 0;";
+        "  char pts_path[64];";
+        "  if (!out) return 1;";
+        "  *(uint64_t *)out = 0;";
+        "  if (!file || file_len == 0 || !argv";
+        "      || argv_len == 0 || argv_len > 65536)";
+        "    return 1;";
+        "  cfile = sa_cx_prov_path(file, file_len);";
+        "  if (!cfile) return 1;";
+        "  cargv = sa_cx_prov_vec(argv, argv_len, &bad);";
+        "  if (bad) { free(cfile); return 1; }";
+        "  if (cwd && cwd_len) {";
+        "    ccwd = sa_cx_prov_path(cwd, cwd_len);";
+        "    if (!ccwd) { free(cfile); return 1; }";
+        "  }";
+        "  master = open(\"/dev/ptmx\", 02 | 040000, 0);";
+        "  if (master < 0) { free(cfile); return 6; }";
+        "  if (ioctl(master, 0x80045430UL, &ptsn) != 0";
+        "      || ioctl(master, 0x40045431UL, &unlock) \
+         != 0) {";
+        "    close(master); free(cfile); return 6; }";
+        "  snprintf(pts_path, sizeof pts_path,";
+        "           \"/dev/pts/%u\", ptsn);";
+        "  slave = open(pts_path, 02 | 040000, 0);";
+        "  if (slave < 0) {";
+        "    close(master); free(cfile); return 6; }";
+        "  if (sa_cx_tm_ioctl_winsz(master, 1, cols,";
+        "                           rows, 0, 0) != 0) {";
+        "    close(slave); close(master);";
+        "    free(cfile); return 6; }";
+        "  pid = fork();";
+        "  if (pid < 0) {";
+        "    close(slave); close(master);";
+        "    free(cfile); return 6; }";
+        "  if (pid == 0) {";
+        "    close(master);";
+        "    (void)setsid();";
+        "    if (dup2(slave, 0) < 0 || dup2(slave, 1) < 0";
+        "        || dup2(slave, 2) < 0)";
+        "      _exit(127);";
+        "    if (slave > 2) close(slave);";
+        "    (void)ioctl(0, 0x540EUL, 0);";
+        "    if (ccwd && chdir(ccwd) != 0) _exit(127);";
+        "    execve(cfile, cargv, environ);";
+        "    _exit(127);";
+        "  }";
+        "  close(slave);";
+        "  sa_cx_ptys = (sa_cx_pty_ent *)realloc(";
+        "      sa_cx_ptys,";
+        "      (sa_cx_ptys_n + 1) * \
+         sizeof(sa_cx_pty_ent));";
+        "  sa_cx_ptys[sa_cx_ptys_n].h = sa_cx_pty_next;";
+        "  sa_cx_ptys[sa_cx_ptys_n].master = master;";
+        "  sa_cx_ptys[sa_cx_ptys_n].pid = pid;";
+        "  sa_cx_ptys_n++;";
+        "  *(uint64_t *)out = sa_cx_pty_next;";
+        "  sa_cx_pty_next++;";
+        "  free(cfile); free(ccwd);";
+        "  return 0;";
+        "}" ];
+    if provider_has_override then
+      List.iter emit
+        [ "long lseek(int, long, int);";
+          "int fsync(int);";
+          "int ftruncate(int, long);";
+          "int dup(int);";
+          "int isatty(int);";
+          "int shutdown(int, int);";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_open_options(const void *p,";
+          "    uint64_t plen, uint64_t flags,";
+          "    uint64_t cmode, uint64_t custom,";
+          "    void *out) {";
+          "  char *path; int fl; int fd;";
+          "  if (!out) { errno = 22; return 1; }";
+          "  *(uint64_t *)out = 0;";
+          "  path = sa_cx_prov_path(p, plen);";
+          "  if (!path) return 1;";
+          "  fl = (flags & 1) && (flags & 18) ? 02";
+          "       : (flags & 18) ? 01 : 0;";
+          "  if (flags & 4) fl |= 0100;";
+          "  if (flags & 8) fl |= 01000;";
+          "  if (flags & 16) fl |= 02000;";
+          "  fl |= (int)custom & (02000000 | 02000 | \
+           04000 | 010000 | 0200 | 040000 | 0100000 | \
+           0200000 | 0400000 | 01000000 | 020000000);";
+          "  fd = open(path, fl, (int)cmode);";
+          "  free(path);";
+          "  if (fd < 0) return 1;";
+          "  *(uint64_t *)out = (uint64_t)fd + 1000000;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_file_seek(uint64_t file,";
+          "    uint64_t whence, uint64_t off,";
+          "    void *out) {";
+          "  long r = lseek((int)file, (long)off,";
+          "                 (int)whence);";
+          "  if (r < 0) return 1;";
+          "  if (out) *(uint64_t *)out = (uint64_t)r;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_file_sync(uint64_t file) {";
+          "  return fsync((int)file) == 0 ? 0 : 1;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_file_truncate(uint64_t file,";
+          "    uint64_t size) {";
+          "  return ftruncate((int)file, (long)size) \
+           == 0 ? 0 : 1;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_fd_dup_raw(uint64_t fd,";
+          "    void *out) {";
+          "  int d;";
+          "  if (!out) { errno = 22; return 1; }";
+          "  *(uint64_t *)out = 0;";
+          "  d = dup((int)fd);";
+          "  if (d < 0) return 1;";
+          "  *(uint64_t *)out = (uint64_t)d + 1000000;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_fd_is_terminal(uint64_t h,";
+          "    void *out) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  if (out) *(uint64_t *)out =";
+          "    (fd >= 0 && isatty(fd)) ? 1 : 0;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_term_winsize(uint64_t h,";
+          "    void *out) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  unsigned short ws[4];";
+          "  if (!out) return 1;";
+          "  memset(out, 0, 8);";
+          "  memset(ws, 0, sizeof ws);";
+          "  if (fd < 0 || ioctl(fd, 0x5413UL, ws) != 0)";
+          "    return errno == 9 ? 2 : 8;";
+          "  ((unsigned short *)out)[0] = ws[0];";
+          "  ((unsigned short *)out)[1] = ws[1];";
+          "  return 0;";
+          "}";
+          "struct sa_cx_prov_raw_sess {";
+          "  int fd; struct termios orig; };";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_term_raw_enter(uint64_t h,";
+          "    void *out) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  struct sa_cx_prov_raw_sess *s;";
+          "  struct termios raw;";
+          "  if (!out) return 1;";
+          "  *(uint64_t *)out = 0;";
+          "  s = (struct sa_cx_prov_raw_sess *)malloc(";
+          "      sizeof *s);";
+          "  if (!s) return 6;";
+          "  if (tcgetattr(fd, &s->orig) != 0) {";
+          "    free(s); return errno == 9 ? 2 : 8; }";
+          "  raw = s->orig;";
+          "  raw.c_iflag &= ~(unsigned)(0000001 | \
+           0000002 | 0000020 | 0000040 | 0000400);";
+          "  raw.c_oflag &= ~(unsigned)0000001;";
+          "  raw.c_lflag &= ~(unsigned)(0000010 | \
+           0000002 | 0000001 | 0100000);";
+          "  raw.c_cflag &= ~(unsigned)(0000400 | \
+           0000060);";
+          "  raw.c_cflag |= 0000060;";
+          "  raw.c_cc[6] = 1; raw.c_cc[5] = 0;";
+          "  if (tcsetattr(fd, 0, &raw) != 0) {";
+          "    free(s); return 6; }";
+          "  s->fd = fd;";
+          "  *(uint64_t *)out = (uint64_t)(uintptr_t)s;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_term_raw_leave(uint64_t sess) {";
+          "  struct sa_cx_prov_raw_sess *s =";
+          "    (struct sa_cx_prov_raw_sess *)\
+           (uintptr_t)sess;";
+          "  int r;";
+          "  if (!s) return 1;";
+          "  r = tcsetattr(s->fd, 0, &s->orig);";
+          "  free(s);";
+          "  return r == 0 ? 0 : 6;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_epoll_create(uint64_t flags,";
+          "    void *out) {";
+          "  long r;";
+          "  if (!out) { errno = 22; return 1; }";
+          "  *(uint64_t *)out = 0;";
+          "#if defined(__linux__) && defined(__x86_64__)";
+          "  r = syscall(291, (int)flags & 02000000);";
+          "#elif defined(__linux__) && \\
+           (defined(__aarch64__) || defined(__riscv))";
+          "  r = syscall(20, (int)flags & 02000000);";
+          "#else";
+          "  r = -1; errno = 38;";
+          "#endif";
+          "  if (r < 0) return 1;";
+          "  *(uint64_t *)out = (uint64_t)r + 1000000;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_epoll_ctl(uint64_t ep,";
+          "    uint64_t op, uint64_t target,";
+          "    uint64_t events, uint64_t data) {";
+          "  unsigned char ev[16]; long r;";
+          "  int epfd = (int)((int64_t)ep - 1000000);";
+          "  int fd = (int)((int64_t)target - 1000000);";
+          "  memset(ev, 0, sizeof ev);";
+          "  *(uint32_t *)ev = (uint32_t)events;";
+          "  memcpy(ev + 4, &data, 8);";
+          "#if defined(__linux__) && defined(__x86_64__)";
+          "  r = syscall(233, epfd, (int)op, fd, ev);";
+          "#elif defined(__linux__) && \\
+           (defined(__aarch64__) || defined(__riscv))";
+          "  r = syscall(21, epfd, (int)op, fd, ev);";
+          "#else";
+          "  r = -1; errno = 38;";
+          "#endif";
+          "  if (r == 0) return 0;";
+          "  return errno == 9 ? 2 : 6;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_epoll_wait(uint64_t ep,";
+          "    void *events, uint64_t max_events,";
+          "    uint64_t timeout_ms, void *out) {";
+          "  int epfd = (int)((int64_t)ep - 1000000);";
+          "  unsigned char *ev; long r; long i;";
+          "  if (!out) return 1;";
+          "  *(uint64_t *)out = 0;";
+          "  if (!events || max_events == 0 ||";
+          "      max_events > 65536) return 1;";
+          "  ev = (unsigned char *)malloc(";
+          "      (size_t)max_events * 16);";
+          "  if (!ev) return 6;";
+          "#if defined(__linux__) && defined(__x86_64__)";
+          "  r = syscall(232, epfd, ev, (int)max_events,";
+          "              (int)(int64_t)timeout_ms);";
+          "#elif defined(__linux__) && \\
+           (defined(__aarch64__) || defined(__riscv))";
+          "  r = syscall(22, epfd, ev, (int)max_events,";
+          "              (int)(int64_t)timeout_ms,";
+          "              (void *)0, (unsigned long)0);";
+          "#else";
+          "  r = -1; errno = 38;";
+          "#endif";
+          "  if (r < 0) {";
+          "    free(ev);";
+          "    return errno == 4 ? 0 : 6; }";
+          "  for (i = 0; i < r; i++) {";
+          "    unsigned char *d =";
+          "      (unsigned char *)events + i * 16;";
+          "    memset(d, 0, 16);";
+          "    memcpy(d, ev + i * 12, 4);";
+          "    memcpy(d + 8, ev + i * 12 + 4, 8);";
+          "  }";
+          "  free(ev);";
+          "  *(uint64_t *)out = (uint64_t)r;";
+          "  return 0;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_epoll_close(uint64_t ep) {";
+          "  int epfd = (int)((int64_t)ep - 1000000);";
+          "  return close(epfd) == 0 ? 0 : 1;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_shutdown(uint64_t h,";
+          "    uint64_t how) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  return shutdown(fd, (int)how) == 0 ? 0 : 1;";
+          "}";
+          "static SA_UNUSED int32_t \
+           sa_cx_prov_set_nonblocking(uint64_t h,";
+          "    uint64_t enabled) {";
+          "  int fd = (int)((int64_t)h - 1000000);";
+          "  int fl = fcntl(fd, 3, 0L);";
+          "  if (fl < 0) return 1;";
+          "  fl = enabled ? fl | 04000 : fl & ~04000;";
+          "  return fcntl(fd, 4, (long)fl) == 0 ? 0 : 1;";
+          "}" ];
+    emit "#endif";
+    let prov_names =
+      [ "sa_cx_prov_neg"; "sa_cx_prov_path";
+        "sa_cx_prov_stat_fill"; "sa_cx_prov_vec";
+        "sa_cx_prov_execve"; "sa_cx_prov_alarm" ]
+      @ (if provider_has
+              [ "sa_term_restore_install";
+                "sa_term_restore_set_active" ]
+         then
+           [ "sa_cx_prov_restore_seq";
+             "sa_cx_prov_restore_len";
+             "sa_cx_prov_restore_active";
+             "sa_cx_prov_restore_pid";
+             "sa_cx_prov_restore_have_termios";
+             "sa_cx_prov_restore_termios";
+             "sa_cx_prov_restore_handler";
+             "sa_cx_prov_term_restore_install";
+             "sa_cx_prov_term_restore_set_active" ]
+         else [])
+      @ (if provider_has [ "sa_pty_spawn_cwd" ]
+         then [ "sa_cx_prov_pty_spawn_cwd" ]
+         else [])
+      @ (if provider_has_override
+         then
+           [ "sa_cx_prov_open_options";
+             "sa_cx_prov_file_seek";
+             "sa_cx_prov_file_sync";
+             "sa_cx_prov_file_truncate";
+             "sa_cx_prov_fd_dup_raw";
+             "sa_cx_prov_fd_is_terminal";
+             "sa_cx_prov_term_winsize";
+             "sa_cx_prov_term_raw_enter";
+             "sa_cx_prov_term_raw_leave";
+             "sa_cx_prov_raw_sess";
+             "sa_cx_prov_epoll_create";
+             "sa_cx_prov_epoll_ctl";
+             "sa_cx_prov_epoll_wait";
+             "sa_cx_prov_epoll_close";
+             "sa_cx_prov_shutdown";
+             "sa_cx_prov_set_nonblocking" ]
+         else [])
+    in
+    let prov_refs =
+      [ "SA_UNUSED"; "sa_cx_ptys"; "sa_cx_ptys_n";
+        "sa_cx_pty_next"; "sa_cx_pty_ent";
+        "sa_cx_tm_ioctl_winsz" ] @ prov_names
+    in
+    dyn_close ~name:"stream145_provider"
+      ~droppable:prov_names
+      ~refs:(List.map (fun n -> (n, prov_refs)) prov_names)
+      ~unnamed_refs:prov_refs ~cut:true
+      ~group_braces:true ()
+  end;
   List.iter
     (fun (s : func_sig) ->
        begin
-       if List.mem s.fname builtin_externs
+       if stream130_is_foreign s
+          && not (List.mem s.fname builtin_externs)
+          && not (List.mem s.fname libc_externs)
+          && not (List.mem s.fname core_externs)
+       then
+         (* foreign @export declaration: prototype for
+            the defining chunk's sa_<name>, no stub *)
+         emit
+           (Printf.sprintf "%s %s(%s);" (ret_c_type s)
+              (fn_name s) (params_decl s))
+       else if List.mem s.fname builtin_externs
           || List.mem s.fname libc_externs
        then ()
+       else if stream145_is_override_extern s then begin
+         let ov_ws_prefix = preceding_ws_prefix () in
+         dyn_begin ();
+         if not (emit_provider_override s) then
+           emit_weak_stub ~fatal:true s;
+         dyn_close ~name:"extern_weak" ~droppable:[]
+           ~root_names:[ sanitize s.fname ]
+           ~refs:[ (sanitize s.fname, provider_refs s) ]
+           ~unnamed_refs:[] ~cut:extern_weak_cut
+           ~ws_prefix:ov_ws_prefix ~unnamed_root:false
+           ~group_braces:true ()
+       end
        else if
          (List.mem s.fname core_externs
           || List.mem_assoc s.fname math_direct_externs)
-         && emit_core s
+         && (match core_batch_refs s with
+             | Some (refs, batch_cut) ->
+                 (* segment116 (101786) / segment117
+                    (101888) / segment118 (101989) /
+                    segment119 (102080): core-link
+                    batches (sa_global, then sa_fs +
+                    sa_env, then sa_http_client, then
+                    sa_http_server) register as their own
+                    extern_core dynamic family on the
+                    segment115 root_names channel; root
+                    name and reference row declared per
+                    arm (see [core_batch_refs]), body
+                    chunk carries the measured preceding
+                    whitespace run, [group_braces] merges
+                    the multi-line body into one piece.
+                    The arity guard in [core_batch_refs]
+                    mirrors the emit_core arm, so a
+                    [Some] row means emit_core emits;
+                    the empty-collector close on decline
+                    is defensive only.  Shadow first
+                    (batch cut flag false), cut after
+                    the dual came back all-zero.
+                    Internal registration only: the
+                    emit_c interface and build-c wiring
+                    are unchanged. *)
+                 let core_ws_prefix = preceding_ws_prefix () in
+                 dyn_begin ();
+                 let emitted = emit_core s in
+                 dyn_close ~name:"extern_core" ~droppable:[]
+                   ~root_names:[ sanitize s.fname ]
+                   ~refs:[ (sanitize s.fname, refs) ]
+                   ~unnamed_refs:[] ~cut:batch_cut
+                   ~ws_prefix:core_ws_prefix
+                   ~unnamed_root:false ~group_braces:true ();
+                 emitted
+             | None -> emit_core s)
        then ()
-       else
+       else begin
          (* hybrid: core/math names reaching here are arity
             fallbacks (emit_core declined) and exit like the
             interpreter missing-argument trap, even inside a
             ruled prefix; other names exit unless ruled-family *)
-         emit_weak_stub
-           ~fatal:
-             (List.mem s.fname core_externs
-              || List.mem_assoc s.fname math_direct_externs
-              || not (ruled_stub_name s.fname))
-           s
+         (* segment115 (101699): each weak stub registers
+            as its own dynamic family -- the first
+            root_names user of the collector.  Root
+            names and the reference row are declared per
+            program from the signature (see
+            [weak_stub_refs]); the body chunk carries
+            the preceding whitespace run ([ws_prefix]
+            measured at the emission point, 1 on all 68
+            corpus stubs), [group_braces] merges the
+            multi-line
+            body into one piece.  Core-link bodies
+            register in batches on this same channel
+            (segment116 first batch: sa_global).
+            Shadow first ([extern_weak_cut] false), cut
+            after the dual came back all-zero.  Internal
+            registration only: the emit_c interface and
+            build-c wiring are unchanged. *)
+         let weak_ws_prefix = preceding_ws_prefix () in
+         dyn_begin ();
+         let provided =
+           stream145_is_provider_extern s
+           && emit_provider s
+         in
+         if not provided then
+           emit_weak_stub
+             ~fatal:
+               (List.mem s.fname core_externs
+                || List.mem_assoc s.fname
+                     math_direct_externs
+                || not (ruled_stub_name s.fname))
+             s;
+         dyn_close ~name:"extern_weak" ~droppable:[]
+           ~root_names:[ sanitize s.fname ]
+           ~refs:
+             [ (sanitize s.fname,
+                if provided then provider_refs s
+                else weak_stub_refs s) ]
+           ~unnamed_refs:[] ~cut:extern_weak_cut
+           ~ws_prefix:weak_ws_prefix ~unnamed_root:false
+           ~group_braces:true ()
+       end
        end;
-       close_seg79 Bk_func true (sanitize s.fname)
-         [ sanitize s.fname ] false true)
+       if stream130_is_foreign s then
+         close_seg79 Bk_decl false (fn_name s)
+           [ fn_name s ] true false
+       else
+         close_seg79 Bk_func true (sanitize s.fname)
+           [ sanitize s.fname ] false true)
     externs;
   List.iter
     (fun s ->
        emit
-         (Printf.sprintf "static %s %s(%s);" (ret_c_type s) (fn_name s)
+         (Printf.sprintf "%s%s %s(%s);"
+            (if !stream130_active
+                && (s.fkind = Exported
+                    || stream130_is_provider s)
+             then "" else "static ")
+            (ret_c_type s) (fn_name s)
             (params_decl s));
        close_seg79 Bk_decl false (fn_name s) [ fn_name s ] true false)
     defined;
@@ -55911,8 +61644,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                   | Some s when has_body s ->
                       Printf.sprintf "(uint64_t)(uintptr_t)%s" (fn_name s)
                   | Some s ->
+                      (* segment144 (105022): a vtable slot
+                         naming a body-less signature must
+                         use the same C name as its
+                         declaration -- the bare name for
+                         the default weak stub, sa_<name>
+                         for a multi-chunk foreign
+                         reference (extern_c_name); the
+                         bare name alone left 38 ococ194
+                         part chunks uncompilable *)
                       Printf.sprintf "(uint64_t)(uintptr_t)%s"
-                        (sanitize s.fname)
+                        (extern_c_name s)
                   | None ->
                       emit_error
                         (Printf.sprintf
@@ -55921,19 +61663,20 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                c.vtable_slots
            in
            emit
-             (Printf.sprintf "static uint64_t %s[] = { %s };"
-                (const_name c)
+             (Printf.sprintf "%suint64_t %s[] = { %s };"
+                (const_linkage ()) (const_name c)
                 (if slots = [] then "0" else String.concat ", " slots))
        | Utf8 | Hex | Repeat | Struct_ when large_repeat c ->
            emit
-             (Printf.sprintf "static unsigned char %s[%d];"
-                (const_name c) (const_size c + 1))
+             (Printf.sprintf "%sunsigned char %s[%d];"
+                (const_linkage ()) (const_name c)
+                (const_size c + 1))
        | Utf8 | Hex | Repeat | Struct_ ->
            let bytes = const_bytes c in
            if String.length bytes = 0 then
              emit
-               (Printf.sprintf "static const unsigned char %s[1] = { 0 };"
-                  (const_name c))
+               (Printf.sprintf "%sconst unsigned char %s[1] = { 0 };"
+                  (const_linkage ()) (const_name c))
            else begin
              let parts = ref [] in
              String.iter
@@ -55947,8 +61690,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                 length stays exact and checked loads zero-fill
                 past it either way *)
              emit
-               (Printf.sprintf "static const unsigned char %s[] = { %s, 0 };"
-                  (const_name c)
+               (Printf.sprintf "%sconst unsigned char %s[] = { %s, 0 };"
+                  (const_linkage ()) (const_name c)
                   (String.concat ", " (List.rev !parts)))
            end
        end;
@@ -56504,7 +62247,12 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       if has_stack then "sa_reg_frame_pop(sa_frame_mark); " else ""
     in
     emit
-      (Printf.sprintf "static %s %s(%s) {" (ret_c_type s) (fn_name s)
+      (Printf.sprintf "%s%s %s(%s) {"
+         (if !stream130_active
+             && (s.fkind = Exported
+                 || stream130_is_provider s)
+          then "" else "static ")
+         (ret_c_type s) (fn_name s)
          (params_decl s));
     if has_stack then
       emit "  uint64_t sa_frame_mark = sa_reg_frame_mark();";
@@ -57009,7 +62757,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                        Printf.sprintf "%s(%s)" helper
                          (String.concat ", " family_args)
                    | None ->
-                       Printf.sprintf "%s(%s)" (sanitize cs.fname)
+                       Printf.sprintf "%s(%s)" (extern_c_name cs)
                          (String.concat ", " (cast_args @ extra))
                  in
                  (* residual18 loud guards (muse 82119): a
@@ -57660,7 +63408,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     (fun s ->
        emit_function s;
        close_seg79 Bk_user_func false (fn_name s) [ fn_name s ]
-         (s.fkind <> Exported) (s.fkind = Exported))
+         (s.fkind <> Exported
+          && not (stream130_is_provider s))
+         (s.fkind = Exported
+          || stream130_is_provider s))
     defined;
   (match List.find_opt (fun s -> s.fname = "main") defined with
    | Some s ->
@@ -58550,6 +64301,11 @@ type family_result = {
   fr_declared_missing : int;
   fr_aligned_starts : int list;
   fr_examples : string list;
+  (* segment146 (105510): every uncovered entry
+     named (kind|name|names|drop|root) for the
+     uncovered classification inventory; report
+     only, output bytes never depend on it *)
+  fr_uncovered_list : string list;
 }
 
 (* the family an entry aligns to, if any: exactly one
@@ -58630,6 +64386,7 @@ let family_align (text : string)
   let straddle = ref 0 in
   let aligned_starts = ref [] in
   let examples = ref [] in
+  let uncovered_list = ref [] in
   let example fam name why =
     if List.length !examples < 5 then
       examples :=
@@ -58647,7 +64404,14 @@ let family_align (text : string)
            families
        in
        match homes with
-       | [] -> incr uncovered
+       | [] ->
+           incr uncovered;
+           uncovered_list :=
+             Printf.sprintf "%s|%s|%s|%b|%b"
+               (block_kind_name e.bkind) e.bname
+               (String.concat "," e.bnames)
+               e.bdroppable e.broot
+             :: !uncovered_list
        | _ :: _ :: _ ->
            incr entries;
            entry_bytes := !entry_bytes + (e.bstop - e.bstart);
@@ -58777,7 +64541,8 @@ let family_align (text : string)
     fr_straddle = !straddle;
     fr_declared_missing = !declared_missing;
     fr_aligned_starts = List.rev !aligned_starts;
-    fr_examples = List.rev !examples }
+    fr_examples = List.rev !examples;
+    fr_uncovered_list = List.rev !uncovered_list }
 
 (* units: (start, stop, names, droppable, root, refs,
    kind, fine, chunk_names, chunk_droppable_any) *)
@@ -59231,7 +64996,12 @@ let blocklist_analyze_families ~extra_roots
               the segment101 rsa/core2/fe groups cut
               after their shadow dual (corpus
               span_exact = span_covered 65310 incl.
-              piece 199, zero diff; shapes occ 0).
+              piece 199, zero diff; shapes occ 0);
+              the segment105 bcrypt/unicode/aes
+              groups cut after their shadow dual
+              (corpus span_exact = span_covered
+              65348 incl. piece 38, zero diff;
+              shapes occ 0).
               Entries with no home keep the classifier
               span. *)
            let (unit_lo, unit_hi) =
@@ -60164,7 +65934,8 @@ let blocklist_dual_families ~extra_roots
        \"span_piece_from_source\":%d,\
        \"span_examples\":[%s],\
        \"ref_examples\":[%s],\
-       \"fam_examples\":[%s]}"
+       \"fam_examples\":[%s],\
+       \"fam_uncovered_list\":[%s]}"
       n (List.length blocks) (Array.length units)
       (Array.length chunks) !gap_bytes !straddle !coarse_chunks
       !ambig_chunks !ambig_bytes (List.length extra_roots)
@@ -60212,6 +65983,9 @@ let blocklist_dual_families ~extra_roots
       (String.concat ","
          (List.map (Printf.sprintf "%S")
             a.bla_family.fr_examples))
+      (String.concat ","
+         (List.map (Printf.sprintf "%S")
+            a.bla_family.fr_uncovered_list))
   in
   { dr_json = json; dr_text_only = !text_only;
     dr_list_only = !list_only; dr_name_mismatch = !name_mismatch;
@@ -60754,7 +66528,1854 @@ let constpool_dual ~extra_roots (text : string)
     (blocks : block_entry list) : constpool_dual_result =
   constpool_dual_families ~extra_roots text blocks []
 
-let emit_c_opt ~shrink ~constpool (m : module_) : string =
+(* Segment125 (relay 102960) shadow pre-analysis +
+   streaming equivalence, ahead of the TU ruling
+   (A/B/C pending): a function-level reference graph
+   built from the SA module (not the C text) whose
+   retained set is reconciled against the current
+   shrink verdict, and a segmented write of the
+   final generated string whose md5 must equal the
+   whole-string md5.  Both are shadow only: gated
+   by SA_EMIT_C_SHADOW125_REPORT, read-only, the
+   output bytes never depend on them.  The whole
+   string stays resident, so the streaming shadow
+   proves byte equivalence only and claims no
+   memory saving; real streaming needs the
+   pre-analysis to move ahead of emission. *)
+type shadow125_result = {
+  s125_roots : int;
+  s125_defined : int;
+  s125_edges : int;
+  s125_extern_edges : int;
+  s125_pre_retained : string list;
+  s125_shrink_retained : string list;
+  s125_pre_only : string list;
+  s125_shrink_only : string list;
+  s125_const_pre : int;
+  s125_const_shrink : int;
+  s125_const_pre_only : int;
+  s125_const_shrink_only : int;
+}
+
+let shadow125_preanalyze (m : module_)
+    ~extra_roots (text : string)
+    (blocks : block_entry list)
+    (families : family_span list)
+    ?(piece_groups : piece_group list = []) ()
+    : shadow125_result =
+  let defined =
+    List.filter
+      (fun s -> has_body s && s.fkind <> Test_func) m.sigs
+  in
+  let has_main =
+    List.exists (fun s -> s.fname = "main") defined
+  in
+  let fn_of_name = Hashtbl.create 64 in
+  List.iter
+    (fun s -> Hashtbl.replace fn_of_name s.fname (fn_name s))
+    defined;
+  let const_of_name = Hashtbl.create 64 in
+  List.iter
+    (fun c ->
+       Hashtbl.replace const_of_name c.cname (const_name c))
+    m.consts;
+  let edges = Hashtbl.create 64 in
+  let edge_count = ref 0 in
+  let extern_edges = ref 0 in
+  let add_edge from_name to_name =
+    let prev =
+      match Hashtbl.find_opt edges from_name with
+      | Some l -> l
+      | None -> []
+    in
+    if not (List.mem to_name prev) then begin
+      Hashtbl.replace edges from_name (to_name :: prev);
+      incr edge_count
+    end
+  in
+  let value_ref from_name = function
+    | Const_ref nm ->
+        (match Hashtbl.find_opt const_of_name nm with
+         | Some cn -> add_edge from_name cn
+         | None ->
+             (match Hashtbl.find_opt fn_of_name nm with
+              | Some fn -> add_edge from_name fn
+              | None -> incr extern_edges))
+    | _ -> ()
+  in
+  let name_ref from_name nm =
+    match Hashtbl.find_opt const_of_name nm with
+    | Some cn -> add_edge from_name cn
+    | None ->
+        (match Hashtbl.find_opt fn_of_name nm with
+         | Some fn -> add_edge from_name fn
+         | None -> ())
+  in
+  List.iter
+    (fun s ->
+       let from_name = fn_name s in
+       let (lo, hi) = func_range m s in
+       for i = lo to hi - 1 do
+         (match m.insts.(i).body with
+          | Call { func; args; _ } ->
+              (match Hashtbl.find_opt fn_of_name func with
+               | Some fn -> add_edge from_name fn
+               | None -> incr extern_edges);
+              List.iter
+                (fun a -> value_ref from_name a.aval) args
+          | Call_indirect { fn; args; _ } ->
+              value_ref from_name fn;
+              List.iter
+                (fun a -> value_ref from_name a.aval) args
+          | Alloc { size; _ } -> value_ref from_name size
+          | Assign { src; _ } -> value_ref from_name src
+          | Op { a; b; c; _ } ->
+              value_ref from_name a;
+              (match b with
+               | Some v -> value_ref from_name v
+               | None -> ());
+              (match c with
+               | Some v -> value_ref from_name v
+               | None -> ())
+          | Ptr_add { base; off; _ } ->
+              name_ref from_name base;
+              value_ref from_name off
+          | Borrow { src; _ } -> name_ref from_name src
+          | Load { base; _ } -> name_ref from_name base
+          | Store { base; value; _ } ->
+              name_ref from_name base;
+              value_ref from_name value
+          | Atomic_load { base; _ } ->
+              name_ref from_name base
+          | Atomic_store { base; value; _ } ->
+              name_ref from_name base;
+              value_ref from_name value
+          | Cmpxchg { base; expected; new_value; _ } ->
+              name_ref from_name base;
+              value_ref from_name expected;
+              value_ref from_name new_value
+          | Atomic_rmw { base; value; _ } ->
+              name_ref from_name base;
+              value_ref from_name value
+          | Panic v -> value_ref from_name v
+          | Panic_msg { code; msg; len } ->
+              value_ref from_name code;
+              (match msg with
+               | Some v -> value_ref from_name v
+               | None -> ());
+              (match len with
+               | Some v -> value_ref from_name v
+               | None -> ())
+          | Return (Some v) -> value_ref from_name v
+          | Memcpy { dst; src; n }
+          | Memmove { dst; src; n } ->
+              value_ref from_name dst;
+              value_ref from_name src;
+              value_ref from_name n
+          | Memset { dst; val_byte; n } ->
+              value_ref from_name dst;
+              value_ref from_name val_byte;
+              value_ref from_name n
+          | _ -> ())
+       done)
+    defined;
+  List.iter
+    (fun c ->
+       List.iter
+         (fun (_, fname) ->
+            match Hashtbl.find_opt fn_of_name fname with
+            | Some fn -> add_edge (const_name c) fn
+            | None -> incr extern_edges)
+         c.vtable_slots)
+    m.consts;
+  let roots =
+    List.filter_map
+      (fun s ->
+         if (not has_main) || s.fname = "main"
+            || s.fkind = Exported
+            || stream130_is_provider s
+         then Some (fn_name s)
+         else None)
+      defined
+  in
+  let retained = Hashtbl.create 64 in
+  let work = ref roots in
+  while !work <> [] do
+    match !work with
+    | [] -> ()
+    | nm :: rest ->
+        work := rest;
+        if not (Hashtbl.mem retained nm) then begin
+          Hashtbl.replace retained nm ();
+          (match Hashtbl.find_opt edges nm with
+           | Some l -> work := l @ !work
+           | None -> ())
+        end
+  done;
+  let pre_funcs =
+    List.sort compare
+      (List.filter
+         (fun nm -> Hashtbl.mem retained nm)
+         (List.map fn_name defined))
+  in
+  let pre_consts =
+    List.filter
+      (fun nm -> Hashtbl.mem retained nm)
+      (List.map const_name m.consts)
+  in
+  let a =
+    blocklist_analyze_families ~extra_roots ~piece_groups
+      text blocks families
+  in
+  let shrink_names kind =
+    let acc = ref [] in
+    Array.iteri
+      (fun idx
+           (_, _, names, droppable, _, _, k, _, _, _) ->
+         if k = kind
+            && ((not droppable) || a.bla_reach.(idx))
+         then acc := names @ !acc)
+      a.bla_units;
+    List.sort_uniq compare !acc
+  in
+  let defined_names = List.map fn_name defined in
+  let shrink_funcs =
+    List.filter
+      (fun nm -> List.mem nm defined_names)
+      (shrink_names Bk_user_func)
+  in
+  let const_names = List.map const_name m.consts in
+  let shrink_consts =
+    List.filter
+      (fun nm -> List.mem nm const_names)
+      (shrink_names Bk_const)
+  in
+  let diff xs ys =
+    List.filter (fun x -> not (List.mem x ys)) xs
+  in
+  { s125_roots = List.length roots;
+    s125_defined = List.length defined;
+    s125_edges = !edge_count;
+    s125_extern_edges = !extern_edges;
+    s125_pre_retained = pre_funcs;
+    s125_shrink_retained = shrink_funcs;
+    s125_pre_only = diff pre_funcs shrink_funcs;
+    s125_shrink_only = diff shrink_funcs pre_funcs;
+    s125_const_pre = List.length pre_consts;
+    s125_const_shrink = List.length shrink_consts;
+    s125_const_pre_only =
+      List.length (diff pre_consts shrink_consts);
+    s125_const_shrink_only =
+      List.length (diff shrink_consts pre_consts) }
+
+(* Segmented write of [text]: fixed-size segments and
+   line-boundary segments, each written to a temp
+   file and md5-compared against the whole string.
+   Returns (bytes, fixed_segments, fixed_eq,
+   line_segments, line_eq). *)
+let shadow125_stream_equiv (text : string)
+    : int * int * bool * int * bool =
+  let n = String.length text in
+  let whole = Digest.string text in
+  let run segments =
+    let (path, oc) =
+      Filename.open_temp_file "sa_shadow125_" ".c"
+    in
+    let count = ref 0 in
+    List.iter
+      (fun (lo, hi) ->
+         if hi > lo then begin
+           output_substring oc text lo (hi - lo);
+           incr count
+         end)
+      segments;
+    close_out oc;
+    let eq = Digest.file path = whole in
+    Sys.remove path;
+    (!count, eq)
+  in
+  let fixed =
+    let rec go lo acc =
+      if lo >= n then List.rev acc
+      else go (lo + 65536) ((lo, min n (lo + 65536)) :: acc)
+    in
+    go 0 []
+  in
+  let line =
+    let acc = ref [] in
+    let start = ref 0 in
+    for i = 0 to n - 1 do
+      if text.[i] = '\n' && i + 1 - !start >= 8192 then begin
+        acc := (!start, i + 1) :: !acc;
+        start := i + 1
+      end
+    done;
+    if !start < n then acc := (!start, n) :: !acc;
+    List.rev !acc
+  in
+  let (fc, fe) = run fixed in
+  let (lc, le) = run line in
+  (n, fc, fe, lc, le)
+
+
+(* Segment126 (relay 102980) TU-A function-level
+   shadow: Jev ruled A (function-level TU split).
+   Env-gated (SA_EMIT_C_TU126_DIR, default off),
+   zero default output change: the default string
+   never depends on the shadow files.  Partition
+   source is the unshrunk full text plus the
+   Bk_user_func block spans (segment79 registry);
+   user function definitions are sharded across
+   .c files by function-count/byte caps, everything
+   else (header, helper/core/weak definitions,
+   consts, main wrapper) stays in one runtime TU
+   (helper ownership ruled to emit_c in 102960;
+   concentrated single definition chosen over weak
+   per-TU copies because the static runtime state
+   -- registry/glock/const shadow/TLS tables --
+   must stay a singleton).  Top-level [static] and
+   SA_INLINE are stripped so cross-TU symbols are
+   external (sa_ prefix already globally unique);
+   the shared header carries the extracted
+   declaration surface (pp lines in order, type
+   definitions verbatim, function heads as
+   declarations, variables/consts as extern),
+   deduplicated under its pp conditional stack.
+   Dead functions are sharded too: the shrink
+   verdict is not moved ahead of emission (knife5
+   not done), so equivalence is behavioural
+   (rc/output against the default single TU), not
+   byte equivalence.  The source cap is untouched
+   (102960: cap by real scale, no hard top; the
+   per-shard caps below are TU granularity, not a
+   source cap).  Multi-TU driving stays in the
+   shadow probe script; build-c wiring (frozen)
+   is not touched. *)
+
+let shadow126_is_ident c =
+  (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+  || (c >= '0' && c <= '9') || c = '_'
+
+(* Replace comments with a space (newlines kept),
+   string/char literals preserved verbatim. *)
+let shadow126_strip_comments (text : string) : string =
+  let n = String.length text in
+  let b = Buffer.create n in
+  let rec go i =
+    if i < n then
+      let c = text.[i] in
+      if c = '"' || c = '\'' then begin
+        Buffer.add_char b c;
+        let rec lit j =
+          if j < n then begin
+            Buffer.add_char b text.[j];
+            if text.[j] = '\\' && j + 1 < n then begin
+              Buffer.add_char b text.[j + 1];
+              lit (j + 2)
+            end
+            else if text.[j] = c then go (j + 1)
+            else lit (j + 1)
+          end
+        in
+        lit (i + 1)
+      end
+      else if c = '/' && i + 1 < n && text.[i + 1] = '*'
+      then begin
+        Buffer.add_char b ' ';
+        let rec com j =
+          if j + 1 < n then
+            if text.[j] = '*' && text.[j + 1] = '/' then
+              go (j + 2)
+            else begin
+              if text.[j] = '\n' then Buffer.add_char b '\n';
+              com (j + 1)
+            end
+        in
+        com (i + 2)
+      end
+      else if c = '/' && i + 1 < n && text.[i + 1] = '/'
+      then begin
+        let rec com j =
+          if j < n && text.[j] <> '\n' then com (j + 1)
+          else go j
+        in
+        com (i + 2)
+      end
+      else begin
+        Buffer.add_char b c;
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents b
+
+(* Strip top-level (brace depth 0) [static], [inline]
+   and SA_INLINE words: cross-TU definitions become
+   external symbols, and an always_inline external
+   definition would not guarantee an emitted symbol.
+   Function-local statics (depth > 0) are untouched;
+   string/char/comment contents are preserved. *)
+let shadow126_externalize (text : string) : string =
+  let n = String.length text in
+  let b = Buffer.create n in
+  let depth = ref 0 in
+  let rec go i =
+    if i < n then
+      let c = text.[i] in
+      if c = '#'
+         && (i = 0 || text.[i - 1] = '\n'
+             || ((text.[i - 1] = ' ' || text.[i - 1] = '\t')
+                 && (let j = ref (i - 1) in
+                     while !j >= 0
+                           && (text.[!j] = ' '
+                               || text.[!j] = '\t')
+                     do
+                       decr j
+                     done;
+                     !j < 0 || text.[!j] = '\n')))
+      then begin
+        (* pp directive: continuations kept.  A #define
+           body drops [static]/[inline]/SA_INLINE words
+           (macro-defined helpers such as SA_CX_TK_WRAP*
+           define static functions; SA_CORE_LINK's
+           non-GNU [static] fallback likewise), but the
+           macro name itself is kept; other directives
+           are verbatim. *)
+        let j = ref i in
+        let cont = ref true in
+        while !cont && !j < n do
+          while !j < n && text.[!j] <> '\n' do
+            incr j
+          done;
+          if !j > i && text.[!j - 1] = '\\' && !j < n
+          then incr j
+          else cont := false
+        done;
+        let directive = String.sub text i (!j - i) in
+        let is_define =
+          let dn0 = String.length directive in
+          let k = ref 1 in
+          while !k < dn0
+                && (directive.[!k] = ' '
+                    || directive.[!k] = '\t')
+          do
+            incr k
+          done;
+          !k + 6 <= dn0
+          && String.sub directive !k 6 = "define"
+        in
+        if not is_define then Buffer.add_string b directive
+        else begin
+          let dn = String.length directive in
+          let seen_name = ref false in
+          let rec scan k =
+            if k < dn then
+              let ch = directive.[k] in
+              if shadow126_is_ident ch
+                 && (k = 0
+                     || not
+                          (shadow126_is_ident
+                             directive.[k - 1]))
+              then begin
+                let e = ref k in
+                while !e < dn
+                      && shadow126_is_ident directive.[!e]
+                do
+                  incr e
+                done;
+                let word =
+                  String.sub directive k (!e - k)
+                in
+                if word = "define" then begin
+                  Buffer.add_string b word;
+                  scan !e
+                end
+                else if not !seen_name then begin
+                  seen_name := true;
+                  Buffer.add_string b word;
+                  scan !e
+                end
+                else if word = "static" || word = "inline"
+                        || word = "SA_INLINE"
+                then begin
+                  let e2 = ref !e in
+                  if !e2 < dn && directive.[!e2] = ' '
+                  then incr e2;
+                  scan !e2
+                end
+                else begin
+                  Buffer.add_string b word;
+                  scan !e
+                end
+              end
+              else begin
+                Buffer.add_char b ch;
+                scan (k + 1)
+              end
+          in
+          scan 0
+        end;
+        go !j
+      end
+      else if c = '"' || c = '\'' then begin
+        Buffer.add_char b c;
+        let rec lit j =
+          if j < n then begin
+            Buffer.add_char b text.[j];
+            if text.[j] = '\\' && j + 1 < n then begin
+              Buffer.add_char b text.[j + 1];
+              lit (j + 2)
+            end
+            else if text.[j] = c then go (j + 1)
+            else lit (j + 1)
+          end
+        in
+        lit (i + 1)
+      end
+      else if c = '/' && i + 1 < n
+              && (text.[i + 1] = '*' || text.[i + 1] = '/')
+      then begin
+        (* copy the comment verbatim *)
+        Buffer.add_char b c;
+        Buffer.add_char b text.[i + 1];
+        if text.[i + 1] = '*' then begin
+          let rec com j =
+            if j + 1 < n then begin
+              Buffer.add_char b text.[j];
+              if text.[j] = '*' && text.[j + 1] = '/'
+              then begin
+                Buffer.add_char b '/';
+                go (j + 2)
+              end
+              else com (j + 1)
+            end
+            else go j
+          in
+          com (i + 2)
+        end
+        else begin
+          let rec com j =
+            if j < n && text.[j] <> '\n' then begin
+              Buffer.add_char b text.[j];
+              com (j + 1)
+            end
+            else go j
+          in
+          com (i + 2)
+        end
+      end
+      else if shadow126_is_ident c
+              && (i = 0 || not (shadow126_is_ident text.[i - 1]))
+      then begin
+        let j = ref i in
+        while !j < n && shadow126_is_ident text.[!j] do
+          incr j
+        done;
+        let word = String.sub text i (!j - i) in
+        if !depth = 0
+           && (word = "static" || word = "inline"
+               || word = "SA_INLINE")
+        then begin
+          let k = ref !j in
+          if !k < n && text.[!k] = ' ' then incr k;
+          go !k
+        end
+        else begin
+          Buffer.add_string b word;
+          go !j
+        end
+      end
+      else begin
+        if c = '{' then incr depth
+        else if c = '}' then decr depth;
+        Buffer.add_char b c;
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents b
+
+let shadow126_trim s =
+  let n = String.length s in
+  let lo = ref 0 in
+  while !lo < n
+        && (s.[!lo] = ' ' || s.[!lo] = '\t'
+            || s.[!lo] = '\n' || s.[!lo] = '\r')
+  do
+    incr lo
+  done;
+  let hi = ref n in
+  while !hi > !lo
+        && (s.[!hi - 1] = ' ' || s.[!hi - 1] = '\t'
+            || s.[!hi - 1] = '\n' || s.[!hi - 1] = '\r')
+  do
+    decr hi
+  done;
+  String.sub s !lo (!hi - !lo)
+
+(* Remove whole words (attribute macros) outside
+   string literals; used on declaration heads. *)
+let shadow126_drop_words words (text : string) : string =
+  let n = String.length text in
+  let b = Buffer.create n in
+  let rec go i =
+    if i < n then
+      let c = text.[i] in
+      if c = '"' || c = '\'' then begin
+        Buffer.add_char b c;
+        let rec lit j =
+          if j < n then begin
+            Buffer.add_char b text.[j];
+            if text.[j] = '\\' && j + 1 < n then begin
+              Buffer.add_char b text.[j + 1];
+              lit (j + 2)
+            end
+            else if text.[j] = c then go (j + 1)
+            else lit (j + 1)
+          end
+        in
+        lit (i + 1)
+      end
+      else if shadow126_is_ident c
+              && (i = 0 || not (shadow126_is_ident text.[i - 1]))
+      then begin
+        let j = ref i in
+        while !j < n && shadow126_is_ident text.[!j] do
+          incr j
+        done;
+        let word = String.sub text i (!j - i) in
+        if List.mem word words then begin
+          let k = ref !j in
+          if !k < n && text.[!k] = ' ' then incr k;
+          go !k
+        end
+        else begin
+          Buffer.add_string b word;
+          go !j
+        end
+      end
+      else begin
+        Buffer.add_char b c;
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents b
+
+let shadow126_words (s : string) : string list =
+  let n = String.length s in
+  let acc = ref [] in
+  let i = ref 0 in
+  while !i < n do
+    if shadow126_is_ident s.[!i]
+       && not (s.[!i] >= '0' && s.[!i] <= '9'
+               && (!i = 0
+                   || not (shadow126_is_ident s.[!i - 1])))
+    then begin
+      let j = ref !i in
+      while !j < n && shadow126_is_ident s.[!j] do
+        incr j
+      done;
+      acc := String.sub s !i (!j - !i) :: !acc;
+      i := !j
+    end
+    else incr i
+  done;
+  List.rev !acc
+
+(* Index of the first [target] at paren/bracket
+   depth 0 outside literals, or -1. *)
+let shadow126_find_top target (s : string) : int =
+  let n = String.length s in
+  let paren = ref 0 in
+  let brack = ref 0 in
+  let found = ref (-1) in
+  let i = ref 0 in
+  while !i < n && !found < 0 do
+    let c = s.[!i] in
+    if c = '"' || c = '\'' then begin
+      incr i;
+      while !i < n && s.[!i] <> c do
+        if s.[!i] = '\\' then incr i;
+        incr i
+      done;
+      incr i
+    end
+    else begin
+      if c = target && !paren = 0 && !brack = 0 then
+        found := !i;
+      (match c with
+       | '(' -> incr paren
+       | ')' -> decr paren
+       | '[' -> incr brack
+       | ']' -> decr brack
+       | _ -> ());
+      incr i
+    end
+  done;
+  !found
+
+(* Extract the shared-header declaration surface from
+   the (externalized) runtime text: pp directives in
+   order, type definitions verbatim, function heads
+   as declarations, variables/consts as extern.
+   Returns (header body, declared names). *)
+let shadow126_extract_header (runtime : string)
+    : string * string list =
+  let text = shadow126_strip_comments runtime in
+  let n = String.length text in
+  let out = Buffer.create 8192 in
+  let names = ref [] in
+  let seen = Hashtbl.create 256 in
+  let pp_stack = ref [] in
+  (* function-like macros whose body contains a brace
+     define functions (SA_CX_TK_WRAP family): their
+     invocations are definitions living in the runtime
+     TU, never header declarations; the explicit
+     prototypes emitted beside them carry the
+     declaration surface *)
+  let def_macros =
+    let acc = ref [] in
+    let i = ref 0 in
+    while !i < n do
+      if text.[!i] = '#'
+         && (!i = 0 || text.[!i - 1] = '\n')
+      then begin
+        let j = ref !i in
+        let cont = ref true in
+        while !cont && !j < n do
+          while !j < n && text.[!j] <> '\n' do
+            incr j
+          done;
+          if !j > !i && text.[!j - 1] = '\\' && !j < n
+          then incr j
+          else cont := false
+        done;
+        let directive = String.sub text !i (!j - !i) in
+        (match shadow126_words directive with
+         | "define" :: name :: _
+           when String.contains directive '{'
+                && String.contains directive '(' ->
+             acc := name :: !acc
+         | _ -> ());
+        i := !j
+      end
+      else incr i
+    done;
+    !acc
+  in
+  let emit_decl decl =
+    let decl = shadow126_trim decl in
+    if decl <> "" then begin
+      let key =
+        String.concat "\x00" !pp_stack ^ "\x01" ^ decl
+      in
+      if not (Hashtbl.mem seen key) then begin
+        Hashtbl.replace seen key ();
+        Buffer.add_string out decl;
+        Buffer.add_char out '\n'
+      end
+    end
+  in
+  let note_name decl =
+    (* last identifier before '(' / '[' / ';' that is
+       not a keyword or attribute macro *)
+    let stop =
+      let cands =
+        List.filter
+          (fun i -> i >= 0)
+          [ shadow126_find_top '(' decl;
+            shadow126_find_top '[' decl;
+            shadow126_find_top ';' decl ]
+      in
+      match cands with
+      | [] -> String.length decl
+      | _ -> List.fold_left min max_int cands
+    in
+    let ws =
+      shadow126_words (String.sub decl 0 stop)
+    in
+    let keywords =
+      [ "extern"; "const"; "volatile"; "struct";
+        "union"; "enum"; "typedef"; "void"; "char";
+        "short"; "int"; "long"; "unsigned"; "signed";
+        "float"; "double"; "size_t"; "uint8_t";
+        "uint16_t"; "uint32_t"; "uint64_t"; "int8_t";
+        "int16_t"; "int32_t"; "int64_t"; "uintptr_t";
+        "intptr_t"; "_Thread_local"; "__thread";
+        "SA_UNUSED"; "SA_WEAK"; "SA_CORE_LINK" ]
+    in
+    match
+      List.filter (fun w -> not (List.mem w keywords)) ws
+    with
+    | [] -> ()
+    | ws -> names := List.nth ws (List.length ws - 1) :: !names
+  in
+  let classify ~head ~full ~has_brace =
+    let head_t = shadow126_trim head in
+    let full_t = shadow126_trim full in
+    let drop_attrs s =
+      shadow126_trim
+        (shadow126_drop_words
+           [ "SA_WEAK"; "SA_CORE_LINK"; "SA_UNUSED";
+             "SA_INLINE" ]
+           s)
+    in
+    let strip_ctor_attr s =
+      let prefix = "__attribute__((constructor))" in
+      if String.starts_with ~prefix s then
+        shadow126_trim
+          (String.sub s (String.length prefix)
+             (String.length s - String.length prefix))
+      else s
+    in
+    let words = shadow126_words head_t in
+    let starts kw =
+      match words with w :: _ -> w = kw | [] -> false
+    in
+    if starts "typedef" then begin
+      emit_decl full_t;
+      note_name full_t
+    end
+    else if has_brace
+            && (starts "struct" || starts "union"
+                || starts "enum")
+            && List.length words = 2
+            && shadow126_find_top '=' head_t < 0
+    then emit_decl full_t
+    else begin
+      let eq = shadow126_find_top '=' head_t in
+      if eq >= 0 then begin
+        (* variable/const with initializer *)
+        let decl =
+          "extern "
+          ^ drop_attrs (String.sub head_t 0 eq)
+          ^ ";"
+        in
+        emit_decl decl;
+        note_name decl
+      end
+      else if shadow126_find_top '(' head_t >= 0
+              && (let p = shadow126_find_top '(' head_t in
+                  List.length
+                    (shadow126_words
+                       (String.sub head_t 0 p))
+                  = 1)
+      then
+        (* declaration-macro invocation: verbatim, the
+           macro definition itself is emitted above *)
+        emit_decl (head_t ^ ";")
+      else if shadow126_find_top '(' head_t >= 0 then begin
+        (* function definition head or prototype *)
+        let decl =
+          drop_attrs (strip_ctor_attr head_t) ^ ";"
+        in
+        emit_decl decl;
+        note_name decl
+      end
+      else if starts "extern" then begin
+        let decl = drop_attrs head_t ^ ";" in
+        emit_decl decl;
+        note_name decl
+      end
+      else if (starts "struct" || starts "union"
+               || starts "enum")
+              && List.length words = 2
+      then emit_decl (head_t ^ ";")
+      else begin
+        let decl = "extern " ^ drop_attrs head_t ^ ";" in
+        emit_decl decl;
+        note_name decl
+      end
+    end
+  in
+  let skip_ws i =
+    let j = ref i in
+    while !j < n
+          && (text.[!j] = ' ' || text.[!j] = '\t'
+              || text.[!j] = '\n' || text.[!j] = '\r')
+    do
+      incr j
+    done;
+    !j
+  in
+  (* scan a literal starting at [i] (quote char),
+     return index just past it *)
+  let scan_lit i =
+    let c = text.[i] in
+    let j = ref (i + 1) in
+    while !j < n && text.[!j] <> c do
+      if text.[!j] = '\\' then incr j;
+      incr j
+    done;
+    min n (!j + 1)
+  in
+  let rec chunks i =
+    let i = skip_ws i in
+    if i < n then
+      if text.[i] = '#' then begin
+        (* pp directive, backslash continuations kept *)
+        let j = ref i in
+        let cont = ref true in
+        while !cont && !j < n do
+          while !j < n && text.[!j] <> '\n' do
+            incr j
+          done;
+          if !j > i && text.[!j - 1] = '\\' && !j < n
+          then incr j
+          else cont := false
+        done;
+        let line =
+          shadow126_trim (String.sub text i (!j - i))
+        in
+        Buffer.add_string out line;
+        Buffer.add_char out '\n';
+        let ws = shadow126_words line in
+        (match ws with
+         | ("if" | "ifdef" | "ifndef") :: _ ->
+             pp_stack := line :: !pp_stack
+         | ("elif" | "else") :: _ ->
+             (match !pp_stack with
+              | _ :: rest -> pp_stack := line :: rest
+              | [] -> pp_stack := [ line ])
+         | "endif" :: _ ->
+             (match !pp_stack with
+              | _ :: rest -> pp_stack := rest
+              | [] -> ())
+         | _ -> ());
+        chunks !j
+      end
+      else if
+        (let e = ref i in
+         while !e < n && shadow126_is_ident text.[!e] do
+           incr e
+         done;
+         !e > i
+         && List.mem (String.sub text i (!e - i)) def_macros
+         && (let k = skip_ws !e in
+             k < n && text.[k] = '('))
+      then begin
+        (* definition-macro invocation: consume the
+           balanced invocation (and a trailing ';'),
+           emit nothing *)
+        let e = ref i in
+        while !e < n && shadow126_is_ident text.[!e] do
+          incr e
+        done;
+        let j = ref (skip_ws !e) in
+        let paren = ref 0 in
+        let done_ = ref false in
+        while !j < n && not !done_ do
+          let c = text.[!j] in
+          if c = '"' || c = '\'' then j := scan_lit !j
+          else begin
+            if c = '(' then incr paren
+            else if c = ')' then begin
+              decr paren;
+              if !paren = 0 then done_ := true
+            end;
+            incr j
+          end
+        done;
+        let k = skip_ws !j in
+        chunks (if k < n && text.[k] = ';' then k + 1 else !j)
+      end
+      else begin
+        (* one top-level chunk: to ';' at depth 0, or
+           a brace body (function/type/initializer) *)
+        let paren = ref 0 in
+        let j = ref i in
+        let head_end = ref (-1) in
+        let chunk_end = ref (-1) in
+        let has_brace = ref false in
+        while !j < n && !chunk_end < 0 do
+          let c = text.[!j] in
+          if c = '"' || c = '\'' then j := scan_lit !j
+          else if c = '(' then begin
+            incr paren;
+            incr j
+          end
+          else if c = ')' then begin
+            decr paren;
+            incr j
+          end
+          else if c = '{' && !paren = 0 then begin
+            if !head_end < 0 then head_end := !j;
+            has_brace := true;
+            let depth = ref 0 in
+            while !j < n && (!depth > 0 || text.[!j] = '{')
+            do
+              let d = text.[!j] in
+              if d = '"' || d = '\'' then
+                j := scan_lit !j
+              else begin
+                if d = '{' then incr depth
+                else if d = '}' then decr depth;
+                incr j
+              end
+            done;
+            (* after the brace body: ';' ends the chunk;
+               a declarator tail (struct var / typedef)
+               continues to ';'; otherwise the chunk is
+               a function definition and ends here *)
+            let k = skip_ws !j in
+            if k < n && text.[k] = ';' then
+              chunk_end := k + 1
+            else begin
+              let head =
+                String.sub text i (!head_end - i)
+              in
+              if shadow126_find_top '(' head >= 0
+                 && shadow126_find_top '=' head < 0
+              then chunk_end := !j
+              else begin
+                (* continue scanning to ';' *)
+                let depth2 = ref 0 in
+                let paren2 = ref 0 in
+                while !j < n && !chunk_end < 0 do
+                  let d = text.[!j] in
+                  if d = '"' || d = '\'' then
+                    j := scan_lit !j
+                  else begin
+                    (match d with
+                     | '(' -> incr paren2
+                     | ')' -> decr paren2
+                     | '{' -> incr depth2
+                     | '}' -> decr depth2
+                     | ';' when !depth2 = 0
+                                && !paren2 = 0 ->
+                         chunk_end := !j + 1
+                     | _ -> ());
+                    incr j
+                  end
+                done
+              end
+            end
+          end
+          else if c = ';' && !paren = 0 then begin
+            head_end := !j;
+            chunk_end := !j + 1
+          end
+          else incr j
+        done;
+        let chunk_end =
+          if !chunk_end < 0 then n else !chunk_end
+        in
+        let head_end =
+          if !head_end < 0 then chunk_end else !head_end
+        in
+        let head = String.sub text i (head_end - i) in
+        let full = String.sub text i (chunk_end - i) in
+        if shadow126_trim head <> "" then
+          classify ~head ~full ~has_brace:!has_brace;
+        chunks chunk_end
+      end
+  in
+  chunks 0;
+  (Buffer.contents out, List.sort_uniq compare !names)
+
+type shadow126_result = {
+  s126_header : string;
+  s126_header_body : string;
+  s126_runtime : string;
+  s126_shards : (string list * string) list;
+  s126_symbols : string list;
+  s126_user_funcs : int;
+  s126_dropped_funcs : int;
+}
+
+(* [source] is the text to partition (the block-list
+   shrunk text on the default path, pre-constpool);
+   [blocks] spans are full-text coordinates and [map]
+   is the shrink kept-chunk map (out_start,
+   full_start, length) remapping them into [source].
+   [map = None] partitions the full text itself
+   (shrink off / block-list escape): dead code is
+   then sharded too and may carry references the
+   shrink verdict would have dropped, registered in
+   the segment RESULT.  On the default path dead
+   user functions are dropped with the shrink
+   verdict, exactly as the single TU drops them. *)
+let shadow126_partition ~funcs_cap ~bytes_cap
+    ~(source : string) ~(blocks : block_entry list)
+    ~(map : (int * int * int) list option)
+    : shadow126_result =
+  let text = source in
+  let all_user_blocks =
+    List.sort
+      (fun a b -> compare a.bstart b.bstart)
+      (List.filter
+         (fun b -> b.bkind = Bk_user_func)
+         blocks)
+  in
+  let remap (b : block_entry) : (int * int) option =
+    match map with
+    | None -> Some (b.bstart, b.bstop)
+    | Some segments ->
+        let lo = ref max_int in
+        let hi = ref min_int in
+        List.iter
+          (fun (out_start, full_start, len) ->
+             let seg_lo = full_start in
+             let seg_hi = full_start + len in
+             if seg_lo < b.bstop && seg_hi > b.bstart
+             then begin
+               let o_lo =
+                 out_start + max 0 (b.bstart - full_start)
+               in
+               let o_hi =
+                 out_start
+                 + min len (b.bstop - full_start)
+               in
+               if o_lo < !lo then lo := o_lo;
+               if o_hi > !hi then hi := o_hi
+             end)
+          segments;
+        if !hi > !lo then Some (!lo, !hi) else None
+  in
+  let user_spans =
+    List.filter_map
+      (fun b ->
+         match remap b with
+         | Some (lo, hi) -> Some (b, lo, hi)
+         | None -> None)
+      all_user_blocks
+  in
+  let user_blocks = List.map (fun (b, _, _) -> b) user_spans in
+  let runtime_buf = Buffer.create (String.length text) in
+  let pos = ref 0 in
+  List.iter
+    (fun (_, lo, hi) ->
+       if lo > !pos then
+         Buffer.add_substring runtime_buf text !pos
+           (lo - !pos);
+       pos := max !pos hi)
+    user_spans;
+  if !pos < String.length text then
+    Buffer.add_substring runtime_buf text !pos
+      (String.length text - !pos);
+  let runtime =
+    shadow126_externalize (Buffer.contents runtime_buf)
+  in
+  let (header_body, decl_names) =
+    shadow126_extract_header runtime
+  in
+  let header =
+    "/* generated by ocaml-sci emit_c TU-A shadow\n"
+    ^ "   (segment126, relay 102980): shared\n"
+    ^ "   declaration surface, deduplicated. */\n"
+    ^ "#ifndef SA_TU_COMMON_H\n"
+    ^ "#define SA_TU_COMMON_H\n"
+    ^ header_body
+    ^ "#endif /* SA_TU_COMMON_H */\n"
+  in
+  let funcs =
+    List.map
+      (fun (b, lo, hi) ->
+         ( b.bnames,
+           shadow126_externalize
+             (String.sub text lo (hi - lo)) ))
+      user_spans
+  in
+  let shards = ref [] in
+  let cur_names = ref [] in
+  let cur = Buffer.create 8192 in
+  let cur_count = ref 0 in
+  let flush () =
+    if !cur_count > 0 then begin
+      shards :=
+        ( List.rev !cur_names,
+          "#include \"sa_tu_common.h\"\n"
+          ^ Buffer.contents cur )
+        :: !shards;
+      cur_names := [];
+      Buffer.clear cur;
+      cur_count := 0
+    end
+  in
+  List.iter
+    (fun (names, body) ->
+       if !cur_count > 0
+          && (!cur_count >= funcs_cap
+              || Buffer.length cur + String.length body
+                 > bytes_cap)
+       then flush ();
+       cur_names := names @ !cur_names;
+       Buffer.add_string cur body;
+       incr cur_count)
+    funcs;
+  flush ();
+  let user_names =
+    List.concat_map (fun b -> b.bnames) user_blocks
+  in
+  { s126_header = header;
+    s126_header_body = header_body;
+    s126_runtime = runtime;
+    s126_shards = List.rev !shards;
+    s126_symbols =
+      List.sort_uniq compare (user_names @ decl_names);
+    s126_user_funcs = List.length user_blocks;
+    s126_dropped_funcs =
+      List.length all_user_blocks - List.length user_blocks }
+
+let shadow126_write ~dir ~funcs_cap ~bytes_cap
+    ~(source : string) ~(blocks : block_entry list)
+    ~(map : (int * int * int) list option) : unit =
+  let r =
+    shadow126_partition ~funcs_cap ~bytes_cap ~source
+      ~blocks ~map
+  in
+  (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+  let write name content =
+    let oc = open_out (Filename.concat dir name) in
+    output_string oc content;
+    close_out oc
+  in
+  write "sa_tu_common.h" r.s126_header;
+  write "sa_tu_runtime.c" r.s126_runtime;
+  List.iteri
+    (fun i (_, body) ->
+       write (Printf.sprintf "sa_tu_%04d.c" i) body)
+    r.s126_shards;
+  let shard_json =
+    String.concat ","
+      (List.mapi
+         (fun i (names, body) ->
+            Printf.sprintf
+              "{\"file\":\"sa_tu_%04d.c\",\"funcs\":%d,\"bytes\":%d}"
+              i (List.length names) (String.length body))
+         r.s126_shards)
+  in
+  let symbols_json =
+    String.concat ","
+      (List.map (fun s -> Printf.sprintf "\"%s\"" s)
+         r.s126_symbols)
+  in
+  write "sa_tu_manifest.json"
+    (Printf.sprintf
+       "{\"segment\":126,\"relay\":102980,\"user_funcs\":%d,\"dropped_funcs\":%d,\"funcs_cap\":%d,\"bytes_cap\":%d,\"runtime_bytes\":%d,\"header_bytes\":%d,\"shards\":[%s],\"symbols\":[%s]}\n"
+       r.s126_user_funcs r.s126_dropped_funcs funcs_cap
+       bytes_cap
+       (String.length r.s126_runtime)
+       (String.length r.s126_header) shard_json
+       symbols_json)
+
+
+(* Segment127 (relay 103176) header slimming shadow:
+   per-shard minimal declaration surface plus
+   reference-graph linkage minimization, env-gated
+   (SA_EMIT_C_TU127_DIR, default off), zero default
+   output change; segment126 behaviour unchanged.
+   Probe (.tmp/blocklist127/probe, DESIGN): the
+   segment126 shared header is ~99.5% user-function
+   forward declarations at scale (8000 functions:
+   280366 header bytes, 278914 of them prototypes),
+   yet minimal headers alone (10.45/8.26s serial/
+   parallel-j4 at 8000) and PCH (10.53/7.58s,
+   8.4MB .gch, flag/macro-bound, gcc/clang
+   incompatible, no reuse across per-shard headers)
+   still lose to the single TU (4.65s): the single
+   TU's static user functions get single-caller
+   inlining and dead elimination at -O1 (faster
+   than -O0 8.04s), which segment126's blanket
+   externalization destroys.  So the declaration
+   surface and the linkage surface are minimized
+   together, driven by the identifier reference
+   graph: a user function stays external only when
+   the runtime really references it (prototype lines
+   do not count), another shard references it, the
+   always-kept header lines (pp/typedef/struct)
+   reference it (macro-expansion references cannot
+   leak), or it is a root (exported, or every
+   definition when there is no main -- the
+   extra_roots scope, so the library symbol surface
+   never shrinks).  All other user functions regain
+   [static] in their defining shard and its header,
+   restoring intra-shard IPA elimination.  Each
+   shard header carries only declarations whose
+   name the shard references (pp lines in original
+   order, typedef/struct/macro-invocation and
+   unparseable declarations always kept, the safe
+   side); unreferenced user prototypes are dropped
+   from the runtime TU.  Helper/core/weak
+   definitions stay concentrated and external in
+   the runtime TU (weak override semantics
+   untouched).  Reference scanning strips comments
+   but scans string contents too: a false positive
+   only keeps a symbol external.  Default
+   granularity 256 functions / 1MiB (probe: 8000
+   functions 4.25/3.21s, 2000 functions 1.09/0.71s
+   against single-TU 4.65/1.04s). *)
+
+let shadow127_idents (text : string)
+    : (string, unit) Hashtbl.t =
+  let tbl = Hashtbl.create 1024 in
+  List.iter
+    (fun w -> Hashtbl.replace tbl w ())
+    (shadow126_words (shadow126_strip_comments text));
+  tbl
+
+let shadow127_keywords =
+  [ "extern"; "const"; "volatile"; "struct"; "union";
+    "enum"; "typedef"; "void"; "char"; "short"; "int";
+    "long"; "unsigned"; "signed"; "float"; "double";
+    "size_t"; "uint8_t"; "uint16_t"; "uint32_t";
+    "uint64_t"; "int8_t"; "int16_t"; "int32_t";
+    "int64_t"; "uintptr_t"; "intptr_t"; "_Thread_local";
+    "__thread"; "static"; "inline"; "SA_UNUSED";
+    "SA_WEAK"; "SA_CORE_LINK"; "SA_INLINE" ]
+
+(* Declared/defined name of a declaration head, or
+   None when the shape is not a plain declarator
+   (typedef/struct/enum definitions, macro
+   invocations, function pointers): callers treat
+   None as always-keep / never-static, the safe
+   side. *)
+let shadow127_head_name (head : string) : string option =
+  let head_t = shadow126_trim head in
+  let words = shadow126_words head_t in
+  match words with
+  | [] -> None
+  | first :: _
+    when List.mem first
+           [ "typedef"; "struct"; "union"; "enum" ] ->
+      None
+  | _ ->
+      let p = shadow126_find_top '(' head_t in
+      if p >= 0
+         && List.length
+              (shadow126_words (String.sub head_t 0 p))
+            = 1
+      then None (* macro invocation *)
+      else begin
+        let stop =
+          let cands =
+            List.filter
+              (fun i -> i >= 0)
+              [ p; shadow126_find_top '[' head_t;
+                shadow126_find_top ';' head_t ]
+          in
+          match cands with
+          | [] -> String.length head_t
+          | _ -> List.fold_left min max_int cands
+        in
+        let ws =
+          List.filter
+            (fun w ->
+               not (List.mem w shadow127_keywords))
+            (shadow126_words (String.sub head_t 0 stop))
+        in
+        match ws with
+        | [] -> None
+        | _ -> Some (List.nth ws (List.length ws - 1))
+      end
+
+(* Split [text] into top-level chunks whose exact
+   concatenation is [text]: pp directives, chunks
+   ending at a depth-0 ';', and function definitions
+   ending at their closing brace.  String/char/
+   comment aware. *)
+let shadow127_split_top (text : string) : string list =
+  let n = String.length text in
+  let chunks = ref [] in
+  let scan_lit i =
+    let c = text.[i] in
+    let j = ref (i + 1) in
+    while !j < n && text.[!j] <> c do
+      if text.[!j] = '\\' then incr j;
+      incr j
+    done;
+    min n (!j + 1)
+  in
+  let scan_comment i =
+    if i + 1 < n && text.[i + 1] = '*' then begin
+      let j = ref (i + 2) in
+      while !j + 1 < n
+            && not (text.[!j] = '*' && text.[!j + 1] = '/')
+      do
+        incr j
+      done;
+      min n (!j + 2)
+    end
+    else begin
+      let j = ref i in
+      while !j < n && text.[!j] <> '\n' do
+        incr j
+      done;
+      !j
+    end
+  in
+  let skip_ws_comments i =
+    let j = ref i in
+    let cont = ref true in
+    while !cont && !j < n do
+      let c = text.[!j] in
+      if c = ' ' || c = '\t' || c = '\n' || c = '\r'
+      then incr j
+      else if c = '/' && !j + 1 < n
+              && (text.[!j + 1] = '*'
+                  || text.[!j + 1] = '/')
+      then j := scan_comment !j
+      else cont := false
+    done;
+    !j
+  in
+  let rec go i =
+    if i < n then begin
+      if text.[i] = '#'
+         && (i = 0 || text.[i - 1] = '\n')
+      then begin
+        let j = ref i in
+        let cont = ref true in
+        while !cont && !j < n do
+          while !j < n && text.[!j] <> '\n' do
+            incr j
+          done;
+          if !j > i && text.[!j - 1] = '\\' && !j < n
+          then incr j
+          else cont := false
+        done;
+        let stop = if !j < n then !j + 1 else !j in
+        chunks := String.sub text i (stop - i) :: !chunks;
+        go stop
+      end
+      else begin
+        let paren = ref 0 in
+        let j = ref i in
+        let stop = ref (-1) in
+        while !j < n && !stop < 0 do
+          let c = text.[!j] in
+          if c = '"' || c = '\'' then j := scan_lit !j
+          else if c = '/' && !j + 1 < n
+                  && (text.[!j + 1] = '*'
+                      || text.[!j + 1] = '/')
+          then j := scan_comment !j
+          else if c = '(' then begin
+            incr paren;
+            incr j
+          end
+          else if c = ')' then begin
+            decr paren;
+            incr j
+          end
+          else if c = '{' && !paren = 0 then begin
+            let brace_start = !j in
+            let depth = ref 0 in
+            while !j < n && (!depth > 0 || text.[!j] = '{')
+            do
+              let d = text.[!j] in
+              if d = '"' || d = '\'' then j := scan_lit !j
+              else if d = '/' && !j + 1 < n
+                      && (text.[!j + 1] = '*'
+                          || text.[!j + 1] = '/')
+              then j := scan_comment !j
+              else begin
+                if d = '{' then incr depth
+                else if d = '}' then decr depth;
+                incr j
+              end
+            done;
+            let k = skip_ws_comments !j in
+            if k < n && text.[k] = ';' then stop := k + 1
+            else begin
+              let head =
+                String.sub text i (brace_start - i)
+              in
+              if shadow126_find_top '(' head >= 0
+                 && shadow126_find_top '=' head < 0
+              then stop := !j
+              (* else declarator tail: keep scanning
+                 to the depth-0 ';' *)
+            end
+          end
+          else if c = ';' && !paren = 0 then
+            stop := !j + 1
+          else incr j
+        done;
+        let stop = if !stop < 0 then n else !stop in
+        chunks := String.sub text i (stop - i) :: !chunks;
+        go stop
+      end
+    end
+  in
+  go 0;
+  List.rev !chunks
+
+(* Header body items: (text, declared name option).
+   pp lines and unparseable/always-kept declarations
+   carry None.  Multi-line declarations group until
+   the terminating ';' at paren/brace balance 0. *)
+let shadow127_header_items (body : string)
+    : (string * string option) list =
+  let lines = String.split_on_char '\n' body in
+  let items = ref [] in
+  let cur = Buffer.create 256 in
+  let flush () =
+    if Buffer.length cur > 0 then begin
+      let text = Buffer.contents cur in
+      let name =
+        let t = shadow126_trim text in
+        if t = "" || t.[0] = '#' then None
+        else if String.contains t '{' then None
+        else shadow127_head_name t
+      in
+      items := (text, name) :: !items;
+      Buffer.clear cur
+    end
+  in
+  let balance s =
+    let clean = shadow126_strip_comments s in
+    let paren = ref 0 in
+    let brace = ref 0 in
+    String.iter
+      (fun c ->
+         match c with
+         | '(' -> incr paren
+         | ')' -> decr paren
+         | '{' -> incr brace
+         | '}' -> decr brace
+         | _ -> ())
+      clean;
+    (!paren, !brace)
+  in
+  List.iter
+    (fun line ->
+       let t = shadow126_trim line in
+       if Buffer.length cur = 0
+          && (t = "" || (t <> "" && t.[0] = '#'))
+       then begin
+         Buffer.add_string cur line;
+         Buffer.add_char cur '\n';
+         (* pp continuation lines stay with the
+            directive *)
+         if not (String.ends_with ~suffix:"\\" t)
+         then flush ()
+       end
+       else begin
+         Buffer.add_string cur line;
+         Buffer.add_char cur '\n';
+         let (paren, brace) =
+           balance (Buffer.contents cur)
+         in
+         if paren <= 0 && brace <= 0
+            && String.contains (Buffer.contents cur) ';'
+         then flush ()
+       end)
+    lines;
+  flush ();
+  List.rev !items
+
+let shadow127_prefix_static (text : string) : string =
+  let n = String.length text in
+  let i = ref 0 in
+  while !i < n
+        && (text.[!i] = ' ' || text.[!i] = '\t'
+            || text.[!i] = '\n' || text.[!i] = '\r')
+  do
+    incr i
+  done;
+  if !i + 7 <= n && String.sub text !i 7 = "static "
+  then text
+  else
+    String.sub text 0 !i ^ "static "
+    ^ String.sub text !i (n - !i)
+
+type shadow127_result = {
+  s127_common_header : string;
+  s127_runtime : string;
+  (* (names, header file, header text, body) *)
+  s127_shards : (string list * string * string * string) list;
+  s127_symbols : string list;
+  s127_user_funcs : int;
+  s127_dropped_funcs : int;
+  s127_external_funcs : string list;
+  s127_static_funcs : string list;
+}
+
+let shadow127_partition_prefixed ~prefix
+    ~funcs_cap ~bytes_cap
+    ~(roots : string list) ~(source : string)
+    ~(blocks : block_entry list)
+    ~(map : (int * int * int) list option)
+    : shadow127_result =
+  let r =
+    shadow126_partition ~funcs_cap ~bytes_cap ~source
+      ~blocks ~map
+  in
+  let shard_bodies =
+    List.map
+      (fun (names, body) ->
+         let nl =
+           match String.index_opt body '\n' with
+           | Some k -> k + 1
+           | None -> 0
+         in
+         (names, String.sub body nl (String.length body - nl)))
+      r.s126_shards
+  in
+  let user_names =
+    List.concat_map fst shard_bodies
+  in
+  let user_set = Hashtbl.create 1024 in
+  List.iter
+    (fun nm -> Hashtbl.replace user_set nm ())
+    user_names;
+  let shard_idents =
+    List.map (fun (_, body) -> shadow127_idents body)
+      shard_bodies
+  in
+  let items = shadow127_header_items r.s126_header_body in
+  let always_idents = Hashtbl.create 256 in
+  List.iter
+    (fun (text, name) ->
+       if name = None then
+         Hashtbl.iter
+           (fun w () ->
+              Hashtbl.replace always_idents w ())
+           (shadow127_idents text))
+    items;
+  let runtime_chunks = shadow127_split_top r.s126_runtime in
+  let chunk_proto_name chunk =
+    let t = shadow126_trim chunk in
+    if t = "" || t.[0] = '#'
+       || String.contains t '{'
+       || not (String.ends_with ~suffix:";" t)
+    then None
+    else
+      match shadow127_head_name t with
+      | Some nm when Hashtbl.mem user_set nm -> Some nm
+      | _ -> None
+  in
+  let runtime_refs = Hashtbl.create 1024 in
+  List.iter
+    (fun chunk ->
+       if chunk_proto_name chunk = None then
+         Hashtbl.iter
+           (fun w () ->
+              Hashtbl.replace runtime_refs w ())
+           (shadow127_idents chunk))
+    runtime_chunks;
+  let external_set = Hashtbl.create 256 in
+  let mark_external nm =
+    if Hashtbl.mem user_set nm then
+      Hashtbl.replace external_set nm ()
+  in
+  List.iter mark_external roots;
+  Hashtbl.iter (fun nm () -> mark_external nm) runtime_refs;
+  Hashtbl.iter (fun nm () -> mark_external nm) always_idents;
+  (* an [extern] header declaration of a user name
+     pins it external: a static definition after an
+     extern declaration is a linkage conflict *)
+  List.iter
+    (fun (text, name) ->
+       match name with
+       | Some nm
+         when String.starts_with ~prefix:"extern"
+                (shadow126_trim text) ->
+           mark_external nm
+       | _ -> ())
+    items;
+  (* cross-shard references and duplicate definitions *)
+  let defined_in = Hashtbl.create 1024 in
+  List.iteri
+    (fun i (names, _) ->
+       List.iter
+         (fun nm ->
+            match Hashtbl.find_opt defined_in nm with
+            | Some j when j <> i -> mark_external nm
+            | _ -> Hashtbl.replace defined_in nm i)
+         names)
+    shard_bodies;
+  List.iteri
+    (fun i idents ->
+       Hashtbl.iter
+         (fun nm () ->
+            match Hashtbl.find_opt defined_in nm with
+            | Some j when j <> i -> mark_external nm
+            | _ -> ())
+         idents)
+    shard_idents;
+  let static_set = Hashtbl.create 256 in
+  List.iter
+    (fun nm ->
+       if not (Hashtbl.mem external_set nm) then
+         Hashtbl.replace static_set nm ())
+    user_names;
+  let runtime =
+    String.concat ""
+      (List.filter
+         (fun chunk ->
+            match chunk_proto_name chunk with
+            | Some nm -> Hashtbl.mem runtime_refs nm
+            | None -> true)
+         runtime_chunks)
+  in
+  let shards =
+    List.mapi
+      (fun i ((names, body), idents) ->
+         let header_file =
+           Printf.sprintf "%s_h%04d.h" prefix i
+         in
+         let guard =
+           Printf.sprintf "%s_H%04d_H"
+             (String.map
+                (fun c ->
+                   if (c >= 'a' && c <= 'z')
+                      || (c >= '0' && c <= '9')
+                   then Char.uppercase_ascii c
+                   else if c >= 'A' && c <= 'Z' then c
+                   else '_')
+                prefix)
+             i
+         in
+         let header_buf = Buffer.create 4096 in
+         Buffer.add_string header_buf
+           ((if prefix = "sa_tu" then
+               "/* generated by ocaml-sci emit_c TU-A\n"
+               ^ "   shadow (segment127, relay 103176):\n"
+               ^ "   per-shard minimal declaration\n"
+               ^ "   surface. */\n"
+             else
+               "/* generated by ocaml-sci emit_c multi-TU\n"
+               ^ "   (segment128, relay 103300): per-shard\n"
+               ^ "   minimal declaration surface. */\n")
+            ^ "#ifndef " ^ guard ^ "\n"
+            ^ "#define " ^ guard ^ "\n");
+         List.iter
+           (fun (text, name) ->
+              match name with
+              | None -> Buffer.add_string header_buf text
+              | Some nm ->
+                  if Hashtbl.mem idents nm
+                     || Hashtbl.mem always_idents nm
+                  then
+                    Buffer.add_string header_buf
+                      (if Hashtbl.mem static_set nm
+                       then shadow127_prefix_static text
+                       else text))
+           items;
+         Buffer.add_string header_buf
+           ("#endif /* " ^ guard ^ " */\n");
+         let body' =
+           String.concat ""
+             (List.map
+                (fun chunk ->
+                   let t = shadow126_trim chunk in
+                   if t = "" || t.[0] = '#'
+                      || not (String.contains t '{')
+                   then chunk
+                   else begin
+                     let head =
+                       String.sub t 0
+                         (String.index t '{')
+                     in
+                     match shadow127_head_name head with
+                     | Some nm
+                       when Hashtbl.mem static_set nm ->
+                         shadow127_prefix_static chunk
+                     | _ -> chunk
+                   end)
+                (shadow127_split_top body))
+         in
+         ( names, header_file, Buffer.contents header_buf,
+           "#include \"" ^ header_file ^ "\"\n" ^ body' ))
+      (List.combine shard_bodies shard_idents)
+  in
+  let sorted_set tbl =
+    List.sort_uniq compare
+      (Hashtbl.fold (fun nm () acc -> nm :: acc) tbl [])
+  in
+  { s127_common_header = r.s126_header;
+    s127_runtime = runtime;
+    s127_shards = shards;
+    s127_symbols = r.s126_symbols;
+    s127_user_funcs = r.s126_user_funcs;
+    s127_dropped_funcs = r.s126_dropped_funcs;
+    s127_external_funcs = sorted_set external_set;
+    s127_static_funcs = sorted_set static_set }
+
+(* segment128: shadow entry keeps the segment127
+   signature and sa_tu naming byte-for-byte *)
+let shadow127_partition ~funcs_cap ~bytes_cap ~roots
+    ~source ~blocks ~map =
+  shadow127_partition_prefixed ~prefix:"sa_tu"
+    ~funcs_cap ~bytes_cap ~roots ~source ~blocks ~map
+
+let shadow127_write ~dir ~funcs_cap ~bytes_cap
+    ~(roots : string list) ~(source : string)
+    ~(blocks : block_entry list)
+    ~(map : (int * int * int) list option) : unit =
+  let r =
+    shadow127_partition ~funcs_cap ~bytes_cap ~roots
+      ~source ~blocks ~map
+  in
+  (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+  let write name content =
+    let oc = open_out (Filename.concat dir name) in
+    output_string oc content;
+    close_out oc
+  in
+  write "sa_tu_common.h" r.s127_common_header;
+  write "sa_tu_runtime.c" r.s127_runtime;
+  List.iteri
+    (fun i (_, header_file, header_text, body) ->
+       write header_file header_text;
+       write (Printf.sprintf "sa_tu_%04d.c" i) body)
+    r.s127_shards;
+  let shard_json =
+    String.concat ","
+      (List.mapi
+         (fun i (names, header_file, header_text, body) ->
+            Printf.sprintf
+              "{\"file\":\"sa_tu_%04d.c\",\"header\":\"%s\",\"header_bytes\":%d,\"funcs\":%d,\"bytes\":%d}"
+              i header_file (String.length header_text)
+              (List.length names) (String.length body))
+         r.s127_shards)
+  in
+  let symbols_json =
+    String.concat ","
+      (List.map (fun s -> Printf.sprintf "\"%s\"" s)
+         r.s127_symbols)
+  in
+  let header_bytes =
+    List.fold_left
+      (fun acc (_, _, header_text, _) ->
+         acc + String.length header_text)
+      0 r.s127_shards
+  in
+  write "sa_tu_manifest.json"
+    (Printf.sprintf
+       "{\"segment\":127,\"relay\":103176,\"user_funcs\":%d,\"dropped_funcs\":%d,\"external_funcs\":%d,\"static_funcs\":%d,\"funcs_cap\":%d,\"bytes_cap\":%d,\"runtime_bytes\":%d,\"header_bytes\":%d,\"common_header_bytes\":%d,\"shards\":[%s],\"symbols\":[%s]}\n"
+       r.s127_user_funcs r.s127_dropped_funcs
+       (List.length r.s127_external_funcs)
+       (List.length r.s127_static_funcs)
+       funcs_cap bytes_cap
+       (String.length r.s127_runtime) header_bytes
+       (String.length r.s127_common_header)
+       shard_json symbols_json)
+
+
+(* Segment128 (relay 103300): multi-TU is the
+   build-c default (cap 256 functions/shard, the
+   segment126 partition + segment127 minimal
+   header/static-restore form).  [emit_c_prepare]
+   is the shared computation behind the unchanged
+   single-TU string API ([emit_c]/[emit_c_opt],
+   signatures and returned bytes frozen) and the
+   new file-set API ([emit_c_files_opt], the one
+   authorized interface change of the trial-merge
+   freeze).  Report/shadow env side effects keep
+   their segment126/127 order and semantics. *)
+type emit_c_prepared = {
+  ep_result : string;
+  ep_source : string;
+  ep_map : (int * int * int) list option;
+  ep_roots : string list;
+  ep_blocks : block_entry list;
+}
+
+let emit_c_prepare ~shrink ~constpool (m : module_)
+    : emit_c_prepared =
   let (text, blocks, families, piece_groups) =
     emit_c_full_blocks_pieces m
   in
@@ -60769,7 +68390,8 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
   let extra_roots =
     List.filter_map
       (fun s ->
-         if (not has_main) || s.fkind = Exported then
+         if (not has_main) || s.fkind = Exported
+            || stream130_is_provider s then
            Some (fn_name s)
          else None)
       defined
@@ -60819,6 +68441,7 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
      independently of SA_EMIT_C_CONSTPOOL=0 (pool off,
      list shrink stays) and SA_EMIT_C_SHRINK=0 (pool
      attribution over the full registered blocks) *)
+  let full_text = text in
   let blocklist_on =
     Sys.getenv_opt "SA_EMIT_C_BLOCKLIST" <> Some "0"
   in
@@ -60844,14 +68467,230 @@ let emit_c_opt ~shrink ~constpool (m : module_) : string =
       in
       (shrunk, Some (map, (fine, fam.fr_aligned_starts)))
   in
-  if not constpool then text
-  else
+  let result =
+    if not constpool then text
+    else
+      match map_fine with
+      | Some (map, (fine, aligned_starts)) ->
+          (constpool_c_blocklist_fine_families ~map ~fine
+             ~families ~aligned_starts blocks text)
+            .cpr_output
+      | None -> constpool_c text
+  in
+  (match Sys.getenv_opt "SA_EMIT_C_SHADOW125_REPORT" with
+   | Some path when path <> "" ->
+       let r =
+         shadow125_preanalyze m ~extra_roots full_text
+           blocks families ~piece_groups ()
+       in
+       let (bytes, fc, fe, lc, le) =
+         shadow125_stream_equiv result
+       in
+       let examples xs =
+         String.concat ","
+           (List.map
+              (fun x -> Printf.sprintf "\"%s\"" x)
+              (List.filteri (fun i _ -> i < 5) xs))
+       in
+       let json =
+         Printf.sprintf
+           "{\"roots\":%d,\"defined\":%d,\"edges\":%d,\"extern_edges\":%d,\"pre_retained\":%d,\"shrink_retained\":%d,\"both\":%d,\"pre_only\":%d,\"shrink_only\":%d,\"pre_only_ex\":[%s],\"shrink_only_ex\":[%s],\"const_pre\":%d,\"const_shrink\":%d,\"const_pre_only\":%d,\"const_shrink_only\":%d,\"stream_bytes\":%d,\"stream_fixed_segments\":%d,\"stream_fixed_md5_eq\":%b,\"stream_line_segments\":%d,\"stream_line_md5_eq\":%b,\"whole_resident\":true}"
+           r.s125_roots r.s125_defined r.s125_edges
+           r.s125_extern_edges
+           (List.length r.s125_pre_retained)
+           (List.length r.s125_shrink_retained)
+           (List.length r.s125_pre_retained
+            - List.length r.s125_pre_only)
+           (List.length r.s125_pre_only)
+           (List.length r.s125_shrink_only)
+           (examples r.s125_pre_only)
+           (examples r.s125_shrink_only)
+           r.s125_const_pre r.s125_const_shrink
+           r.s125_const_pre_only r.s125_const_shrink_only
+           bytes fc fe lc le
+       in
+       let oc =
+         open_out_gen [ Open_append; Open_creat; Open_text ]
+           0o644 path
+       in
+       output_string oc json;
+       output_char oc '\n';
+       close_out oc
+   | _ -> ());
+  let (tu_source, tu_map) =
     match map_fine with
-    | Some (map, (fine, aligned_starts)) ->
-        (constpool_c_blocklist_fine_families ~map ~fine
-           ~families ~aligned_starts blocks text)
-          .cpr_output
-    | None -> constpool_c text
+    | Some (map, _) when shrink -> (text, Some map)
+    | _ -> (full_text, None)
+  in
+  let cap name default =
+    match Sys.getenv_opt name with
+    | Some v ->
+        (match int_of_string_opt v with
+         | Some k when k > 0 -> k
+         | _ -> default)
+    | None -> default
+  in
+  (* segment126 (102980): TU-A function-level shadow,
+     env-gated, zero default output change *)
+  (match Sys.getenv_opt "SA_EMIT_C_TU126_DIR" with
+   | Some dir when dir <> "" ->
+       shadow126_write ~dir
+         ~funcs_cap:(cap "SA_EMIT_C_TU126_FUNCS" 64)
+         ~bytes_cap:(cap "SA_EMIT_C_TU126_BYTES" 262144)
+         ~source:tu_source ~blocks ~map:tu_map
+   | _ -> ());
+  (* segment127 (103176): header-slimming shadow,
+     env-gated, zero default output change *)
+  (match Sys.getenv_opt "SA_EMIT_C_TU127_DIR" with
+   | Some dir when dir <> "" ->
+       shadow127_write ~dir
+         ~funcs_cap:(cap "SA_EMIT_C_TU127_FUNCS" 256)
+         ~bytes_cap:(cap "SA_EMIT_C_TU127_BYTES" 1048576)
+         ~roots:extra_roots ~source:tu_source ~blocks
+         ~map:tu_map
+   | _ -> ());
+  { ep_result = result;
+    ep_source = tu_source;
+    ep_map = tu_map;
+    ep_roots = extra_roots;
+    ep_blocks = blocks }
+
+let emit_c_opt ~shrink ~constpool (m : module_) : string =
+  (emit_c_prepare ~shrink ~constpool m).ep_result
+
+(* Segment128 (relay 103300) file-set default:
+   partition at cap 256 functions / 1MiB per shard
+   (SA_EMIT_C_TU_FUNCS overrides the function cap
+   for probes; SA_EMIT_C_SINGLE_TU=1 escapes to
+   the single file).  One shard or fewer collapses
+   to the single-TU bytes under [out_name] exactly
+   (small programs keep the segment127 shape
+   byte-for-byte, constpool applied).  Two or more
+   shards: [out_name] itself carries the runtime
+   TU, plus [<stem>_tu_NNNN.c] shards,
+   [<stem>_tu_hNNNN.h] minimal headers and a
+   [<stem>_tu_manifest.json]; compile with
+   [cc -std=c99 -O1 <out> <stem>_tu_*.c -lm] or
+   per-file -c in parallel then link.  The shard
+   source is the pre-constpool text (segment126
+   registration: pooled text does not enter the
+   partition source), so multi-TU equivalence is
+   semantic, not byte. *)
+(* JSON string escaping for manifest values,
+   single source of truth (segment138 contract,
+   shared since segment141 with the segment130
+   manifest and the segment128 TU manifest
+   below): quote, backslash and control bytes
+   are escaped, every other byte verbatim
+   (UTF-8 stems stay readable).  Legal names
+   are byte-identical to the former unescaped
+   interpolation; only names that used to
+   corrupt the JSON (or parse back altered)
+   change. *)
+let stream_json_escape s =
+  let buf = Buffer.create (String.length s + 8) in
+  String.iter
+    (fun c ->
+       match c with
+       | '"' -> Buffer.add_string buf "\\\""
+       | '\\' -> Buffer.add_string buf "\\\\"
+       | '\b' -> Buffer.add_string buf "\\b"
+       | '\012' -> Buffer.add_string buf "\\f"
+       | '\n' -> Buffer.add_string buf "\\n"
+       | '\r' -> Buffer.add_string buf "\\r"
+       | '\t' -> Buffer.add_string buf "\\t"
+       | c when c < ' ' ->
+           Buffer.add_string buf
+             (Printf.sprintf "\\u%04x" (Char.code c))
+       | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
+let emit_c_files_opt ~shrink ~constpool ~out_name
+    (m : module_) : (string * string) list =
+  let p = emit_c_prepare ~shrink ~constpool m in
+  if Sys.getenv_opt "SA_EMIT_C_SINGLE_TU" = Some "1"
+  then [ (out_name, p.ep_result) ]
+  else begin
+    let funcs_cap =
+      match Sys.getenv_opt "SA_EMIT_C_TU_FUNCS" with
+      | Some v ->
+          (match int_of_string_opt v with
+           | Some k when k > 0 -> k
+           | _ -> 256)
+      | None -> 256
+    in
+    let stem =
+      if String.ends_with ~suffix:".c" out_name
+      then String.sub out_name 0 (String.length out_name - 2)
+      else out_name
+    in
+    let stem = if stem = "" then "sa" else stem in
+    let prefix = stem ^ "_tu" in
+    let r =
+      shadow127_partition_prefixed ~prefix ~funcs_cap
+        ~bytes_cap:1048576 ~roots:p.ep_roots
+        ~source:p.ep_source ~blocks:p.ep_blocks
+        ~map:p.ep_map
+    in
+    if List.length r.s127_shards <= 1
+    then [ (out_name, p.ep_result) ]
+    else begin
+      let shard_files =
+        List.concat
+          (List.mapi
+             (fun i (_, header_file, header_text, body) ->
+                [ (header_file, header_text);
+                  (Printf.sprintf "%s_%04d.c" prefix i, body) ])
+             r.s127_shards)
+      in
+      let compile_files =
+        out_name
+        :: List.mapi
+             (fun i _ -> Printf.sprintf "%s_%04d.c" prefix i)
+             r.s127_shards
+      in
+      let json_list xs =
+        String.concat ","
+          (List.map
+             (fun s ->
+                Printf.sprintf "\"%s\""
+                  (stream_json_escape s))
+             xs)
+      in
+      let shard_json =
+        String.concat ","
+          (List.mapi
+             (fun i (names, header_file, header_text, body) ->
+                Printf.sprintf
+                  "{\"file\":\"%s_%04d.c\",\"header\":\"%s\",\"header_bytes\":%d,\"funcs\":%d,\"bytes\":%d}"
+                  (stream_json_escape prefix) i
+                  (stream_json_escape header_file)
+                  (String.length header_text)
+                  (List.length names) (String.length body))
+             r.s127_shards)
+      in
+      let header_bytes =
+        List.fold_left
+          (fun acc (_, _, header_text, _) ->
+             acc + String.length header_text)
+          0 r.s127_shards
+      in
+      let manifest =
+        Printf.sprintf
+          "{\"segment\":128,\"relay\":103300,\"runtime\":\"%s\",\"user_funcs\":%d,\"dropped_funcs\":%d,\"external_funcs\":%d,\"static_funcs\":%d,\"funcs_cap\":%d,\"bytes_cap\":%d,\"runtime_bytes\":%d,\"header_bytes\":%d,\"shards\":[%s],\"compile_files\":[%s]}\n"
+          (stream_json_escape out_name)
+          r.s127_user_funcs r.s127_dropped_funcs
+          (List.length r.s127_external_funcs)
+          (List.length r.s127_static_funcs)
+          funcs_cap 1048576
+          (String.length r.s127_runtime) header_bytes
+          shard_json (json_list compile_files)
+      in
+      (out_name, r.s127_runtime) :: shard_files
+      @ [ (prefix ^ "_manifest.json", manifest) ]
+    end
+  end
 
 (* Segment77 (97813): shrink and the constant pool are
    the default.  Only the exact value "0" of
@@ -60868,3 +68707,2365 @@ let constpool_default_on () =
 let emit_c (m : module_) : string =
   emit_c_opt ~shrink:(shrink_default_on ())
     ~constpool:(constpool_default_on ()) m
+
+(* Segment132 (relay 103895): env gate contract for
+   the streaming shadows, single source of truth.
+   SA_EMIT_C_STREAM130 / SA_EMIT_C_STREAM131 each
+   accept exactly: unset or "0" = off, "1" = on.
+   Any other value (empty, "true", "01", " 1", ...)
+   is rejected loudly with [Emit_error] naming the
+   variable and the legal set, instead of the old
+   silent fall-through to the default path (a shadow
+   validation run must never silently measure the
+   default).  Both variables are validated before
+   dispatch, so an illegal value is rejected even
+   when the other gate is on; when both are on,
+   stream131 wins (the segment130/131 precedence,
+   now contractual).  Unset/"0"/"1" behaviour is
+   byte-identical to before; streaming stays
+   shadow, the default does not switch. *)
+type stream_env_mode =
+  | Stream_off
+  | Stream130
+  | Stream131
+
+let stream_env_mode_of ~stream130 ~stream131
+    : stream_env_mode =
+  let parse name = function
+    | None | Some "0" -> false
+    | Some "1" -> true
+    | Some v ->
+        let shown =
+          if String.length v > 64
+          then String.sub v 0 64 ^ "..."
+          else v
+        in
+        emit_error
+          (Printf.sprintf
+             "%s='%s' is not a legal value (unset, 0 or 1)"
+             name shown)
+  in
+  let on130 = parse "SA_EMIT_C_STREAM130" stream130 in
+  let on131 = parse "SA_EMIT_C_STREAM131" stream131 in
+  if on131 then Stream131
+  else if on130 then Stream130
+  else Stream_off
+
+let stream_env_mode () : stream_env_mode =
+  stream_env_mode_of
+    ~stream130:(Sys.getenv_opt "SA_EMIT_C_STREAM130")
+    ~stream131:(Sys.getenv_opt "SA_EMIT_C_STREAM131")
+
+(* Segment143 (relay 104940): streaming manifest
+   quiet contract.  The manifest file is kept
+   (written by the streaming drivers, return value
+   is its text), but the CLI no longer prints it
+   to stdout or the success line to stderr by
+   default.  SA_EMIT_C_STREAM_VERBOSE=1 is the
+   debug opt-in restoring both; unset or "0" is
+   quiet; anything else is rejected loudly naming
+   the variable and the legal set, in the
+   segment132 style.  Parsed only on the streaming
+   path, so the default path is byte-identical
+   whatever this variable holds. *)
+let stream_verbose_of ~verbose : bool =
+  match verbose with
+  | None | Some "0" -> false
+  | Some "1" -> true
+  | Some v ->
+      let shown =
+        if String.length v > 64
+        then String.sub v 0 64 ^ "..."
+        else v
+      in
+      emit_error
+        (Printf.sprintf
+           "SA_EMIT_C_STREAM_VERBOSE='%s' is not a \
+            legal value (unset, 0 or 1)"
+           shown)
+
+let stream_verbose () : bool =
+  stream_verbose_of
+    ~verbose:(Sys.getenv_opt "SA_EMIT_C_STREAM_VERBOSE")
+
+(* Segment130 (relay 103535): streaming read-in over a
+   separate-units chunk directory, shadow only.  The
+   64MiB source cap is NOT raised: it applies per chunk
+   (Util.read_channel_capped via Flattener.parse_file),
+   and a contract chunk sits far under it.  Each chunk
+   is parsed, verified and emitted on its own, its C
+   files are written immediately, then the module and
+   prepared text are dropped (Gc.full_major) before the
+   next chunk, so peak residency follows the largest
+   single chunk instead of the whole program.  Chunk
+   order: manifest.json .sa names in appearance order
+   when a manifest is present, else filename order with
+   runtime* first.  Returns the manifest JSON text
+   (also written as stream130_manifest.json in
+   [out_dir]).  Interface surface ruled since:
+   env gate SA_EMIT_C_STREAM130 (segment132
+   contract: [stream_env_mode] above) and the
+   manifest field set (segment141 single-chunk
+   fallback contract: [stream130_manifest_text]
+   below, this shape is also the stream131
+   single-chunk fallback product), and segment143
+   foreign stub equivalence (a single chunk keeps
+   default linkage, byte-identical C; the
+   cross-chunk foreign reference is multi-chunk
+   only).  Still
+   pending for a default cut: this entry point,
+   chunk ordering, and the per-chunk
+   runtime/helper static surface (repeated per
+   chunk in shadow; a default cut must rule
+   runtime-chunk-only emission first). *)
+let stream130_vm_hwm_kb () =
+  try
+    let ic = open_in "/proc/self/status" in
+    let rec go () =
+      match input_line ic with
+      | line ->
+          if Util.starts_with line "VmHWM:" then begin
+            close_in ic;
+            let nums =
+              List.filter_map int_of_string_opt
+                (Util.split_ws line)
+            in
+            (match nums with n :: _ -> n | [] -> 0)
+          end
+          else go ()
+      | exception End_of_file -> close_in ic; 0
+    in
+    go ()
+  with _ -> 0
+
+(* Chunk order comparator, single source of truth
+   (segment135, relay 104417): [runtime*] names
+   first, then filename order.  Both branches of
+   [stream130_chunk_names] use it -- manifest-listed
+   names keep appearance order, unlisted names sort
+   by this comparator whether or not a manifest is
+   present, so adding an unrelated [manifest.json]
+   cannot silently reorder chunks (and with it the
+   stream131 carrier, see [stream131_carrier_of_stems]). *)
+let stream130_chunk_name_compare a b =
+  let ra = Util.starts_with a "runtime" in
+  let rb = Util.starts_with b "runtime" in
+  if ra && not rb then -1
+  else if rb && not ra then 1
+  else compare a b
+
+let stream130_chunk_names dir =
+  let entries = Array.to_list (Sys.readdir dir) in
+  let sa =
+    List.filter
+      (fun n ->
+         Util.ends_with n ".sa"
+         && not (Sys.is_directory (Filename.concat dir n)))
+      entries
+  in
+  let manifest = Filename.concat dir "manifest.json" in
+  if Sys.file_exists manifest then begin
+    let ic = open_in_bin manifest in
+    let text = Util.read_channel_capped ic manifest in
+    close_in ic;
+    (* .sa names in appearance order, deduplicated,
+       only those present on disk *)
+    let seen = Hashtbl.create 64 in
+    let ordered = ref [] in
+    let n = String.length text in
+    let i = ref 0 in
+    while !i < n do
+      if text.[!i] = '"' then begin
+        let j = ref (!i + 1) in
+        while !j < n && text.[!j] <> '"' do incr j done;
+        if !j < n then begin
+          let tok = String.sub text (!i + 1) (!j - !i - 1) in
+          let base = Filename.basename tok in
+          if Util.ends_with base ".sa" && List.mem base sa
+             && not (Hashtbl.mem seen base)
+          then begin
+            Hashtbl.add seen base ();
+            ordered := base :: !ordered
+          end;
+          i := !j + 1
+        end
+        else i := n
+      end
+      else incr i
+    done;
+    let ordered = List.rev !ordered in
+    let rest =
+      List.sort stream130_chunk_name_compare
+        (List.filter (fun x -> not (List.mem x ordered)) sa)
+    in
+    ordered @ rest
+  end
+  else List.sort stream130_chunk_name_compare sa
+
+(* foreign declarations: colon-less @export lines in
+   a chunk (contract segment order); scan the chunk
+   text once, cap already applied by parse_file on
+   the same bytes *)
+let stream130_foreign_of path =
+  let ic = open_in_bin path in
+  let text = Util.read_channel_capped ic path in
+  close_in ic;
+  List.filter_map
+    (fun line ->
+       let t = String.trim line in
+       if Util.starts_with t "@export "
+          && not (Util.ends_with t ":")
+       then
+         match Util.split_ws t with
+         | _ :: name :: _ ->
+             let name =
+               match String.index_opt name '(' with
+               | Some i -> String.sub name 0 i
+               | None -> name
+             in
+             if name = "" then None else Some name
+         | _ -> None
+       else None)
+    (Util.split_on_char '\n' text)
+
+(* segment144: provider union over all chunks *)
+let stream130_providers_of dir names =
+  List.sort_uniq compare
+    (List.concat_map
+       (fun name ->
+          stream130_foreign_of (Filename.concat dir name))
+       names)
+
+(* Segment141 (relay 104752): stream130 manifest
+   field set, single source of truth.  Exactly
+   one [stream130_manifest_name] at the
+   [out_dir] root; the return value of
+   [emit_c_stream130_dir] is the same text.
+   The field set is fixed --
+   [stream130_manifest_fields] in this order,
+   one-line JSON, no spaces, trailing newline,
+   no optional fields; each [chunk_list] entry
+   carries [stream130_manifest_chunk_fields].
+   [c_bytes] (top level and per chunk) counts
+   every [emit_c_files_opt] product byte of the
+   chunk, TU manifest included, and never this
+   manifest; [c_files] is that file count;
+   [vm_hwm_kb] is the one volatile field.  The
+   chunk name is JSON-escaped
+   ([stream_json_escape]), so quote / backslash
+   / control-character stems stay parseable and
+   value-true (before segment141 they corrupted
+   the manifest or parsed back altered).  This
+   is the stream131 single-chunk fallback
+   manifest shape (see [stream131_single_chunk]
+   below); a multi-chunk stream131 emission
+   writes the segment138 shape instead. *)
+let stream130_manifest_name =
+  "stream130_manifest.json"
+
+let stream130_manifest_fields =
+  [ "segment"; "relay"; "chunks"; "src_bytes";
+    "insts"; "c_bytes"; "vm_hwm_kb"; "chunk_list" ]
+
+let stream130_manifest_chunk_fields =
+  [ "chunk"; "src_bytes"; "insts"; "c_files";
+    "c_bytes" ]
+
+let stream130_manifest_chunk_text ~chunk ~src_bytes
+    ~insts ~c_files ~c_bytes =
+  Printf.sprintf
+    "{\"chunk\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_files\":%d,\"c_bytes\":%d}"
+    (stream_json_escape chunk) src_bytes insts
+    c_files c_bytes
+
+let stream130_manifest_text ~chunks ~src_bytes
+    ~insts ~c_bytes ~vm_hwm_kb ~chunk_list =
+  Printf.sprintf
+    "{\"segment\":130,\"relay\":103535,\"chunks\":%d,\"src_bytes\":%d,\"insts\":%d,\"c_bytes\":%d,\"vm_hwm_kb\":%d,\"chunk_list\":[%s]}\n"
+    chunks src_bytes insts c_bytes vm_hwm_kb
+    (String.concat "," chunk_list)
+
+let emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
+    : string =
+  if not (Sys.file_exists dir && Sys.is_directory dir)
+  then emit_error
+      (Printf.sprintf
+         "stream130: '%s' is not a chunk directory" dir);
+  (try Unix.mkdir out_dir 0o755
+   with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  let names = stream130_chunk_names dir in
+  if names = [] then
+    emit_error
+      (Printf.sprintf "stream130: no .sa chunks in '%s'" dir);
+  let chunk_json = ref [] in
+  let total_src = ref 0 in
+  let total_c = ref 0 in
+  let total_insts = ref 0 in
+  (* segment144: provider union before any chunk *)
+  stream130_providers :=
+    (if List.length names = 1 then []
+     else stream130_providers_of dir names);
+  List.iter
+    (fun name ->
+       let path = Filename.concat dir name in
+       let src_bytes = (Unix.stat path).Unix.st_size in
+       (* one chunk resident at a time: parse (cap per
+          chunk, unchanged), verify, emit, write, drop *)
+       let m = Flattener.parse_file path in
+       ignore (Referee.verify m);
+       let insts = Array.length m.insts in
+       let stem =
+         String.sub name 0 (String.length name - 3)
+       in
+       (* segment143 (relay 104940): single chunk
+          keeps default linkage -- foreign
+          declarations emit the default weak stub
+          and @export definitions stay static, so
+          the C products are byte-identical to the
+          default path; the cross-chunk foreign
+          reference shape activates only with two
+          or more chunks *)
+       let single = List.length names = 1 in
+       let foreign =
+         if single then [] else stream130_foreign_of path
+       in
+       stream130_active := not single;
+       stream130_foreign := foreign;
+       let files =
+         try
+           emit_c_files_opt ~shrink ~constpool
+             ~out_name:(stem ^ ".c") m
+         with exn ->
+           stream130_active := false;
+           stream130_foreign := [];
+           raise exn
+       in
+       stream130_active := false;
+       stream130_foreign := [];
+       let c_bytes = ref 0 in
+       List.iter
+         (fun (fname, content) ->
+            c_bytes := !c_bytes + String.length content;
+            let oc =
+              open_out_bin (Filename.concat out_dir fname)
+            in
+            output_string oc content;
+            close_out oc)
+         files;
+       total_src := !total_src + src_bytes;
+       total_c := !total_c + !c_bytes;
+       total_insts := !total_insts + insts;
+       chunk_json :=
+         stream130_manifest_chunk_text ~chunk:name
+           ~src_bytes ~insts
+           ~c_files:(List.length files)
+           ~c_bytes:!c_bytes
+         :: !chunk_json;
+       Gc.full_major ())
+    names;
+  stream130_providers := [];
+  let manifest =
+    stream130_manifest_text
+      ~chunks:(List.length names)
+      ~src_bytes:!total_src ~insts:!total_insts
+      ~c_bytes:!total_c
+      ~vm_hwm_kb:(stream130_vm_hwm_kb ())
+      ~chunk_list:(List.rev !chunk_json)
+  in
+  let oc =
+    open_out_bin
+      (Filename.concat out_dir
+         stream130_manifest_name)
+  in
+  output_string oc manifest;
+  close_out oc;
+  manifest
+
+(* Segment131 (relay 103535): streaming runtime
+   unique emission + inits/segments link order,
+   shadow only, env gate SA_EMIT_C_STREAM131
+   (segment132 contract: [stream_env_mode] above).
+   Segment130 emitted the full runtime/helper static
+   surface in every chunk TU (static singleton split:
+   registry/glock/shadow/TLS state per TU).  Here each
+   chunk is partitioned (segment127 machinery,
+   pre-constpool source as segment128): user functions
+   go to <stem>_tu shards unchanged, pp/type/decl
+   pieces union into one common header, generic
+   runtime definitions union by name into the carrier
+   chunk file (stem "runtime" if present, else the
+   first chunk; written last, the union is bounded by
+   the helper surface, not program size), and only
+   chunk-specific surface stays in each chunk file
+   (sa_const_* definitions, sa_const_fill family,
+   main wrapper, and sa_reg_init renamed to the
+   external hook sa_reg_init__<stem>).  The carrier
+   also carries a generated sa_reg_init dispatcher
+   calling every hook in link order.  inits/segments
+   manifest lists: segments matching chunk stems set
+   the link order (carrier first, then segment order,
+   chunk file before its shards), inits matching
+   stems/hooks set dispatcher order; unmatched lists
+   are registered verbatim and chunk order stands.
+   A single-chunk directory falls back to the
+   segment130 path byte-for-byte.  Interface surface
+   ruled since: env name (segment132), this entry
+   point (segment133), common header name
+   (segment134), carrier rule (segment135:
+   [stream131_carrier_of_stems]), hook naming
+   (segment136: [stream131_hook_name_of_stem]),
+   dispatcher shape (segment137:
+   [stream131_dispatcher_hooks] /
+   [stream131_dispatcher_text]), manifest field
+   set (segment138: [stream131_manifest_text]),
+   link-order file (segment139:
+   [stream131_link_order_text]), inits/segments
+   matching rules (segment140:
+   [stream131_matching_lists] /
+   [stream131_segment_order] /
+   [stream131_inits_match]), single-chunk
+   fallback (segment141:
+   [stream131_single_chunk]).  The interface
+   list is empty; streaming still does not
+   switch to the default.  Default bytes
+   unchanged (stream130_active linkage semantics are
+   the segment130 ones). *)
+
+type stream131_piece = {
+  (* pp conditional stack, outermost first; each level
+     is its branch path ([if] or [if; elif] or
+     [if; else]) so a region can be reopened *)
+  s131_ctx : string list list;
+  s131_text : string;
+}
+
+(* Re-split one shadow127 piece at true top-level
+   boundaries.  shadow127_split_top keeps scanning
+   past a brace-initializer declarator to the next
+   depth-0 ';', which swallows following function
+   definitions into one piece when they intervene
+   (units probe: an 8474-byte piece headed by
+   sa_cx_overlap also carried sa_cx_guard_loud/
+   wild, so the name union later re-emitted them).
+   Here a piece ends at a depth-0 ';', or at the
+   '}' closing a function body (head before the
+   first '{' has no '=' and is not a type
+   definition); declarator tails (initializer,
+   struct/union/enum/typedef) run to their ';'. *)
+let stream131_split_piece (text : string) : string list =
+  let n = String.length text in
+  let pieces = ref [] in
+  let start = ref 0 in
+  let depth = ref 0 in
+  let paren = ref 0 in
+  let head_end = ref (-1) in
+  let emit stop =
+    let t =
+      shadow126_trim (String.sub text !start (stop - !start))
+    in
+    if t <> "" then pieces := t :: !pieces;
+    start := stop;
+    head_end := -1
+  in
+  let i = ref 0 in
+  while !i < n do
+    let c = text.[!i] in
+    if c = '"' || c = '\'' then begin
+      incr i;
+      while !i < n && text.[!i] <> c do
+        if text.[!i] = '\\' then incr i;
+        incr i
+      done;
+      incr i
+    end
+    else if c = '/' && !i + 1 < n && text.[!i + 1] = '*'
+    then begin
+      i := !i + 2;
+      while !i + 1 < n
+            && not (text.[!i] = '*' && text.[!i + 1] = '/')
+      do
+        incr i
+      done;
+      i := min n (!i + 2)
+    end
+    else if c = '/' && !i + 1 < n && text.[!i + 1] = '/'
+    then begin
+      while !i < n && text.[!i] <> '\n' do incr i done
+    end
+    else begin
+      (match c with
+       | '(' -> incr paren
+       | ')' -> decr paren
+       | '{' ->
+           if !depth = 0 && !head_end < 0 then
+             head_end := !i;
+           incr depth
+       | '}' ->
+           decr depth;
+           if !depth = 0 && !head_end >= 0 then begin
+             let head =
+               shadow126_strip_comments
+                 (String.sub text !start
+                    (!head_end - !start))
+             in
+             let words = shadow126_words head in
+             let declarator =
+               shadow126_find_top '=' head >= 0
+               || (match words with
+                   | ("typedef" | "struct" | "union"
+                     | "enum") :: _ -> true
+                   | _ -> false)
+             in
+             if not declarator then emit (!i + 1)
+           end
+       | ';' ->
+           if !depth = 0 && !paren = 0 then emit (!i + 1)
+       | _ -> ());
+      incr i
+    end
+  done;
+  if !start < n then emit n;
+  List.rev !pieces
+
+(* Split [text] into top-level pieces tagged with
+   their pp conditional stack (outermost first).
+   Conditional directives are not pieces: emission
+   regenerates them from the stack, so a piece first
+   seen inside a conditional region can be appended
+   later under a reopened region.  Other pp lines
+   (include/define/undef) are pieces. *)
+let stream131_pieces (text : string) : stream131_piece list =
+  let stack = ref [] in
+  let acc = ref [] in
+  (* pp lines are separated first: shadow127_split_top
+     only recognises a directive at a piece start, and
+     a piece beginning with whitespace would swallow
+     following directives into a declaration piece *)
+  let pending = Buffer.create 4096 in
+  (* brace depth of pending text, string/comment aware:
+     a pp line inside a function body or initializer
+     must not split the piece *)
+  let pending_depth () =
+    let text = Buffer.contents pending in
+    let n = String.length text in
+    let depth = ref 0 in
+    let i = ref 0 in
+    while !i < n do
+      let c = text.[!i] in
+      if c = '"' || c = '\'' then begin
+        incr i;
+        while !i < n && text.[!i] <> c do
+          if text.[!i] = '\\' then incr i;
+          incr i
+        done;
+        incr i
+      end
+      else if c = '/' && !i + 1 < n && text.[!i + 1] = '*'
+      then begin
+        i := !i + 2;
+        while !i + 1 < n
+              && not (text.[!i] = '*' && text.[!i + 1] = '/')
+        do
+          incr i
+        done;
+        i := min n (!i + 2)
+      end
+      else if c = '/' && !i + 1 < n && text.[!i + 1] = '/'
+      then begin
+        while !i < n && text.[!i] <> '\n' do incr i done
+      end
+      else begin
+        if c = '{' then incr depth
+        else if c = '}' then decr depth;
+        incr i
+      end
+    done;
+    !depth
+  in
+  let flush () =
+    if Buffer.length pending > 0 then begin
+      List.iter
+        (fun piece ->
+           let t = shadow126_trim piece in
+           if t <> "" then
+             acc :=
+               { s131_ctx = !stack; s131_text = t } :: !acc)
+        (List.concat_map stream131_split_piece
+           (shadow127_split_top (Buffer.contents pending)));
+      Buffer.clear pending
+    end
+  in
+  let rec go = function
+    | [] -> flush ()
+    | line :: rest ->
+        let t = shadow126_trim line in
+        if t <> "" && t.[0] = '#' && pending_depth () <= 0
+        then begin
+          (* join pp continuations *)
+          let rec join acc_lines = function
+            | next :: rest'
+              when String.ends_with ~suffix:"\\"
+                     (shadow126_trim
+                        (List.hd (List.rev acc_lines))) ->
+                join (acc_lines @ [ next ]) rest'
+            | rest' -> (acc_lines, rest')
+          in
+          let (pp_lines, rest') = join [ line ] rest in
+          flush ();
+          let directive =
+            shadow126_trim (String.concat "\n" pp_lines)
+          in
+          (match shadow126_words directive with
+           | ("if" | "ifdef" | "ifndef") :: _ ->
+               stack := !stack @ [ [ directive ] ]
+           | ("elif" | "else") :: _ ->
+               stack :=
+                 (match List.rev !stack with
+                  | top :: rest'' ->
+                      List.rev rest'' @ [ top @ [ directive ] ]
+                  | [] -> [ [ directive ] ])
+           | "endif" :: _ ->
+               stack :=
+                 (match List.rev !stack with
+                  | _ :: rest'' -> List.rev rest''
+                  | [] -> [])
+           | _ ->
+               acc :=
+                 { s131_ctx = !stack; s131_text = directive }
+                 :: !acc);
+          go rest'
+        end
+        else begin
+          Buffer.add_string pending line;
+          Buffer.add_char pending '\n';
+          go rest
+        end
+  in
+  go (String.split_on_char '\n' text);
+  List.rev !acc
+
+let stream131_ctx_key ctx =
+  String.concat "\x02"
+    (List.map (String.concat "\x01") ctx)
+
+(* Emit pieces into [buf], opening/closing pp
+   conditional regions so each piece lands under its
+   recorded stack.  Returns final stack (always []
+   after the closing pass). *)
+let stream131_emit_pieces buf (pieces : stream131_piece list) =
+  let cur = ref [] in
+  let transition target =
+    if !cur <> target then begin
+      List.iter
+        (fun _ -> Buffer.add_string buf "#endif\n")
+        !cur;
+      List.iter
+        (fun level ->
+           List.iter
+             (fun line ->
+                Buffer.add_string buf line;
+                Buffer.add_char buf '\n')
+             level)
+        target;
+      cur := target
+    end
+  in
+  List.iter
+    (fun p ->
+       transition p.s131_ctx;
+       Buffer.add_string buf p.s131_text;
+       Buffer.add_char buf '\n')
+    pieces;
+  transition []
+
+(* Classify a runtime piece: `Local name (chunk
+   surface), `Hook (sa_reg_init), `Union (name, is_macro)
+   generic definition, `Decl (header surface only). *)
+let stream131_classify (piece : stream131_piece) =
+  let clean =
+    shadow126_trim (shadow126_strip_comments piece.s131_text)
+  in
+  if clean = "" || clean.[0] = '#' then `Decl
+  else begin
+    let words = shadow126_words clean in
+    let starts kw =
+      match words with w :: _ -> w = kw | [] -> false
+    in
+    let brace = shadow126_find_top '{' clean in
+    let head =
+      if brace >= 0 then String.sub clean 0 brace else clean
+    in
+    let name = shadow127_head_name head in
+    let eq = shadow126_find_top '=' head in
+    let paren = shadow126_find_top '(' head in
+    let is_macro_inv =
+      brace < 0 && paren >= 0
+      && List.length
+           (shadow126_words (String.sub head 0 paren))
+         = 1
+      && not (starts "extern")
+    in
+    let is_def =
+      if starts "typedef" || starts "extern" then false
+      else if is_macro_inv then true
+      else if brace >= 0 then
+        (* function definition, or var/const with a
+           brace initializer; a bare type definition
+           (struct/union/enum + one name, no '=') is
+           declaration surface *)
+        if eq >= 0 then true
+        else if (starts "struct" || starts "union"
+                 || starts "enum")
+                && List.length words = 2
+        then false
+        else paren >= 0
+      else if paren >= 0 then false (* prototype *)
+      else if (starts "struct" || starts "union"
+               || starts "enum")
+              && List.length words = 2
+      then false (* forward declaration *)
+      else true (* variable definition, no initializer *)
+    in
+    if not is_def then `Decl
+    else
+      match name with
+      | Some "sa_reg_init" -> `Hook
+      | Some nm
+        when (Util.starts_with nm "sa_const_"
+              && not
+                   (List.mem nm
+                      [ "sa_const_add"; "sa_const_add_impl";
+                        "sa_const_cap"; "sa_const_ent";
+                        "sa_const_n"; "sa_const_size";
+                        "sa_const_tab" ]))
+             || nm = "sa_const_fill"
+             || nm = "sa_const_filled"
+             || nm = "sa_const_ctor"
+             || nm = "main" ->
+          `Local nm
+      | Some nm -> `Union (nm, is_macro_inv)
+      | None ->
+          if Util.contains clean "sa_const_ctor"
+          then `Local "sa_const_ctor"
+          else `Union ("", is_macro_inv)
+  end
+
+let stream131_sanitize_stem stem =
+  String.map
+    (fun c ->
+       if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9') || c = '_'
+       then c
+       else '_')
+    stem
+
+(* Segment136 (relay 104478): hook naming
+   contract, single source of truth.  In a
+   multi-chunk stream131 emission each chunk that
+   emits a registry surface renames its
+   [sa_reg_init] definition to the external hook
+   [stream131_hook_name_of_stem stem] =
+   [stream131_hook_prefix] ^
+   [stream131_sanitize_stem stem], where [stem]
+   is the chunk file name minus [.sa] (non-empty
+   by the segment133 entry contract).
+   Sanitisation is byte-wise: [[A-Za-z0-9_]]
+   verbatim (case preserved, so [Main] and [main]
+   are distinct hooks), every other byte becomes
+   [_] (a multi-byte UTF-8 stem folds byte by
+   byte).  The prefix keeps the hook a valid C
+   identifier for digit-leading and C-keyword
+   stems, and no hook can spell the dispatcher
+   name [sa_reg_init] itself.  The same name is
+   the definition in the chunk's own [.c] file,
+   the forward declaration and the call in the
+   carrier dispatcher, and the manifest ["hooks"]
+   entry (dispatcher call order); each hook is
+   defined, declared and called at most once.  A
+   chunk with no registry surface emits no hook
+   and is never called.  Sanitisation is
+   many-to-one ([a-b], [a.b] and [a_b] all fold
+   to [sa_reg_init__a_b]): twins where only one
+   chunk emits a hook are legal, but two chunks
+   emitting the same hook are rejected loudly
+   with [Emit_error] naming the hook and both
+   stems, before anything is committed
+   (segment133 staging).  [inits] may name a
+   chunk by stem or by exact hook name; the
+   sanitised stem alone ([a_b] for stem [a-b])
+   matches neither and the list falls back
+   unmatched (matching rules are a later
+   interface item).  A single chunk delegates to
+   segment130 and renames nothing (the fallback
+   shape is a later interface item).  Streaming
+   stays shadow behind the segment132 env gate;
+   the default path never enters here. *)
+let stream131_hook_prefix = "sa_reg_init__"
+
+let stream131_hook_name_of_stem stem =
+  stream131_hook_prefix ^ stream131_sanitize_stem stem
+
+(* Segment140 (relay 104703): inits/segments
+   matching contract, single source of truth.
+   The two lists come from the top-level
+   ["inits"] / ["segments"] fields of
+   [manifest.json] in the chunk directory, read
+   by [stream131_matching_lists] (multi-chunk
+   only; a single chunk, stream130 and the
+   default path never read them).  Each field,
+   when present at the top level, must be an
+   array of strings: JSON string escapes in
+   keys and entries are decoded (including
+   [\uXXXX] surrogate pairs, re-encoded UTF-8,
+   so a quote/backslash/non-ASCII stem can be
+   named), an optional UTF-8 BOM is skipped,
+   and the manifest registers the decoded lists
+   verbatim (duplicates and unknown names
+   included, segment138).  A top-level field
+   that is not a well-formed string array (not
+   an array, a non-string or nested element, a
+   trailing comma, an unterminated array or
+   string, an invalid escape or lone surrogate,
+   a comment) or that appears twice is rejected
+   loudly with [Emit_error] naming the field,
+   at the multi-chunk entry before anything is
+   created: the previous substring scan silently
+   borrowed the other field's array for a
+   non-array value, dropped non-string elements,
+   adopted nested fields and never decoded
+   escapes, shipping products that disagreed
+   with the input manifest.  Same-named fields
+   nested in other values or inside strings do
+   not count.  A manifest that is absent, empty,
+   not a top-level object, or structurally
+   malformed outside these fields is treated as
+   carrying neither list (segment133 shape);
+   whole-manifest validity is not this contract.
+
+   Matching itself is
+   [stream131_segment_order] /
+   [stream131_inits_match] below, after the
+   carrier rule.  Streaming stays shadow behind
+   the segment132 env gate; the default path
+   never enters here. *)
+let stream131_matching_lists dir =
+  let manifest = Filename.concat dir "manifest.json" in
+  if not (Sys.file_exists manifest) then ([], [])
+  else begin
+    let ic = open_in_bin manifest in
+    let text = Util.read_channel_capped ic manifest in
+    close_in ic;
+    let n = String.length text in
+    let pos = ref 0 in
+    let peek () =
+      if !pos < n then Some text.[!pos] else None
+    in
+    let skip_ws () =
+      while
+        !pos < n
+        && (match text.[!pos] with
+            | ' ' | '\t' | '\n' | '\r' -> true
+            | _ -> false)
+      do
+        incr pos
+      done
+    in
+    if
+      n >= 3 && text.[0] = '\xef' && text.[1] = '\xbb'
+      && text.[2] = '\xbf'
+    then pos := 3;
+    let add_utf8 buf cp =
+      if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+      else if cp < 0x800 then begin
+        Buffer.add_char buf
+          (Char.chr (0xc0 lor (cp lsr 6)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor (cp land 0x3f)))
+      end
+      else if cp < 0x10000 then begin
+        Buffer.add_char buf
+          (Char.chr (0xe0 lor (cp lsr 12)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor (cp land 0x3f)))
+      end
+      else begin
+        Buffer.add_char buf
+          (Char.chr (0xf0 lor (cp lsr 18)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor ((cp lsr 12) land 0x3f)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+        Buffer.add_char buf
+          (Char.chr (0x80 lor (cp land 0x3f)))
+      end
+    in
+    let hex4 () =
+      if !pos + 4 > n then None
+      else begin
+        let v = ref 0 in
+        let ok = ref true in
+        for i = 0 to 3 do
+          let c = text.[!pos + i] in
+          let d =
+            if c >= '0' && c <= '9' then Char.code c - 48
+            else if c >= 'a' && c <= 'f' then
+              Char.code c - 87
+            else if c >= 'A' && c <= 'F' then
+              Char.code c - 55
+            else -1
+          in
+          if d < 0 then ok := false
+          else v := (!v * 16) + d
+        done;
+        if !ok then begin
+          pos := !pos + 4;
+          Some !v
+        end
+        else None
+      end
+    in
+    (* JSON string at [!pos] (opening quote),
+       decoded; [None] when malformed *)
+    let parse_string () =
+      incr pos;
+      let buf = Buffer.create 16 in
+      let rec go () =
+        if !pos >= n then None
+        else
+          match text.[!pos] with
+          | '"' ->
+              incr pos;
+              Some (Buffer.contents buf)
+          | '\\' -> begin
+              incr pos;
+              if !pos >= n then None
+              else
+                match text.[!pos] with
+                | '"' ->
+                    Buffer.add_char buf '"';
+                    incr pos;
+                    go ()
+                | '\\' ->
+                    Buffer.add_char buf '\\';
+                    incr pos;
+                    go ()
+                | '/' ->
+                    Buffer.add_char buf '/';
+                    incr pos;
+                    go ()
+                | 'b' ->
+                    Buffer.add_char buf '\b';
+                    incr pos;
+                    go ()
+                | 'f' ->
+                    Buffer.add_char buf '\012';
+                    incr pos;
+                    go ()
+                | 'n' ->
+                    Buffer.add_char buf '\n';
+                    incr pos;
+                    go ()
+                | 'r' ->
+                    Buffer.add_char buf '\r';
+                    incr pos;
+                    go ()
+                | 't' ->
+                    Buffer.add_char buf '\t';
+                    incr pos;
+                    go ()
+                | 'u' -> begin
+                    incr pos;
+                    match hex4 () with
+                    | None -> None
+                    | Some cp
+                      when cp >= 0xd800 && cp <= 0xdbff ->
+                        if
+                          !pos + 1 < n
+                          && text.[!pos] = '\\'
+                          && text.[!pos + 1] = 'u'
+                        then begin
+                          pos := !pos + 2;
+                          match hex4 () with
+                          | Some lo
+                            when lo >= 0xdc00
+                                 && lo <= 0xdfff ->
+                              add_utf8 buf
+                                (0x10000
+                                 + ((cp - 0xd800) * 0x400)
+                                 + (lo - 0xdc00));
+                              go ()
+                          | _ -> None
+                        end
+                        else None
+                    | Some cp
+                      when cp >= 0xdc00 && cp <= 0xdfff ->
+                        None
+                    | Some cp ->
+                        add_utf8 buf cp;
+                        go ()
+                  end
+                | _ -> None
+            end
+          | c when c < ' ' -> None
+          | c ->
+              Buffer.add_char buf c;
+              incr pos;
+              go ()
+      in
+      go ()
+    in
+    let parse_string_array field =
+      let bad () =
+        emit_error
+          (Printf.sprintf
+             "stream131: manifest.json field '%s' is not a well-formed array of strings"
+             field)
+      in
+      skip_ws ();
+      (match peek () with
+       | Some '[' -> incr pos
+       | _ -> bad ());
+      skip_ws ();
+      match peek () with
+      | Some ']' ->
+          incr pos;
+          []
+      | _ ->
+          let rec elems acc =
+            skip_ws ();
+            (match peek () with
+             | Some '"' -> ()
+             | _ -> bad ());
+            let s =
+              match parse_string () with
+              | Some s -> s
+              | None -> bad ()
+            in
+            skip_ws ();
+            match peek () with
+            | Some ',' ->
+                incr pos;
+                elems (s :: acc)
+            | Some ']' ->
+                incr pos;
+                List.rev (s :: acc)
+            | _ -> bad ()
+          in
+          elems []
+    in
+    (* skip one non-matching field value; [false]
+       when structurally malformed (scanning stops,
+       unfound lists stay absent) *)
+    let rec skip_value depth =
+      if depth > 512 then false
+      else begin
+        skip_ws ();
+        match peek () with
+        | Some '"' -> (
+            match parse_string () with
+            | Some _ -> true
+            | None -> false)
+        | Some '{' -> begin
+            incr pos;
+            skip_ws ();
+            match peek () with
+            | Some '}' ->
+                incr pos;
+                true
+            | _ ->
+                let rec members () =
+                  skip_ws ();
+                  (match peek () with
+                   | Some '"' -> (
+                       match parse_string () with
+                       | Some _ -> ()
+                       | None -> raise Exit)
+                   | _ -> raise Exit);
+                  skip_ws ();
+                  (match peek () with
+                   | Some ':' -> incr pos
+                   | _ -> raise Exit);
+                  if not (skip_value (depth + 1)) then
+                    raise Exit;
+                  skip_ws ();
+                  match peek () with
+                  | Some ',' ->
+                      incr pos;
+                      members ()
+                  | Some '}' -> incr pos
+                  | _ -> raise Exit
+                in
+                (try
+                   members ();
+                   true
+                 with Exit -> false)
+          end
+        | Some '[' -> begin
+            incr pos;
+            skip_ws ();
+            match peek () with
+            | Some ']' ->
+                incr pos;
+                true
+            | _ ->
+                let rec elems () =
+                  if not (skip_value (depth + 1)) then
+                    raise Exit;
+                  skip_ws ();
+                  match peek () with
+                  | Some ',' ->
+                      incr pos;
+                      elems ()
+                  | Some ']' -> incr pos
+                  | _ -> raise Exit
+                in
+                (try
+                   elems ();
+                   true
+                 with Exit -> false)
+          end
+        | Some _ ->
+            let start = !pos in
+            while
+              !pos < n
+              && (match text.[!pos] with
+                  | ',' | '}' | ']' | ' ' | '\t' | '\n'
+                  | '\r' ->
+                      false
+                  | _ -> true)
+            do
+              incr pos
+            done;
+            !pos > start
+        | None -> false
+      end
+    in
+    skip_ws ();
+    match peek () with
+    | Some '{' -> begin
+        incr pos;
+        let inits = ref None in
+        let segments = ref None in
+        let store field slot =
+          match !slot with
+          | Some _ ->
+              emit_error
+                (Printf.sprintf
+                   "stream131: manifest.json field '%s' is duplicated"
+                   field)
+          | None -> slot := Some (parse_string_array field)
+        in
+        let rec members () =
+          skip_ws ();
+          match peek () with
+          | Some '}' -> incr pos
+          | Some '"' -> begin
+              match parse_string () with
+              | None -> ()
+              | Some key -> begin
+                  skip_ws ();
+                  match peek () with
+                  | Some ':' -> begin
+                      incr pos;
+                      let ok =
+                        if key = "inits" then begin
+                          store key inits;
+                          true
+                        end
+                        else if key = "segments" then begin
+                          store key segments;
+                          true
+                        end
+                        else skip_value 0
+                      in
+                      if ok then begin
+                        skip_ws ();
+                        match peek () with
+                        | Some ',' ->
+                            incr pos;
+                            members ()
+                        | Some '}' -> incr pos
+                        | _ -> ()
+                      end
+                    end
+                  | _ -> ()
+                end
+            end
+          | _ -> ()
+        in
+        members ();
+        ( (match !inits with Some xs -> xs | None -> []),
+          match !segments with
+          | Some xs -> xs
+          | None -> [] )
+      end
+    | _ -> ([], [])
+  end
+
+(* JSON string escaping for manifest values
+   (segment138 contract below): the shared
+   [stream_json_escape] above (segment141);
+   this name is kept as the segment138 API. *)
+let stream131_json_escape = stream_json_escape
+
+let stream131_json_list xs =
+  String.concat ","
+    (List.map
+       (fun s ->
+          Printf.sprintf "\"%s\""
+            (stream131_json_escape s))
+       xs)
+
+(* Segment134 (relay 104183): common header name
+   contract, single source of truth.  The common
+   header of a multi-chunk stream131 emission is
+   always [stream131_common_header_name], written
+   at the [out_dir] root beside the chunk [.c]
+   files, independent of chunk stems, [dir] and
+   [out_dir] names; it is produced even when every
+   chunk is empty.  Its include guard is always
+   [stream131_common_header_guard].  The carrier
+   chunk file and every non-carrier chunk file
+   include it exactly once, in quoted form
+   (same-directory resolution); shard files include
+   only their own shard header, shard headers and
+   the common header itself do not include it.  It
+   is not a translation unit, so it never appears
+   in [stream131_link_order.txt]; the manifest
+   carries only its byte count, no name field
+   (segment138 field set -- this constant is
+   the discoverable name).  A
+   single chunk delegates to segment130 and
+   produces no common header (the fallback shape
+   is a later interface item).  No chunk stem can
+   collide with the name: product suffixes are
+   [.c], [_tu_NNNN.c] and [_tu_hNNNN.h], none of
+   which can spell it, and shard guards
+   [<STEM>_TU_HNNNN_H] cannot spell the guard;
+   stems [sa_stream131_common] and
+   [sa_stream131_common.h] are legal and distinct.
+   A pre-existing symlink at the name is replaced
+   itself on commit, its target untouched; a
+   pre-existing directory at any product name is
+   rejected loudly before commit (see
+   [emit_c_stream131_dir]). *)
+let stream131_common_header_name =
+  "sa_stream131_common.h"
+
+let stream131_common_header_guard =
+  "SA_STREAM131_COMMON_H"
+
+let stream131_common_header_include =
+  "#include \"" ^ stream131_common_header_name
+  ^ "\"\n"
+
+(* Segment135 (relay 104417): carrier rule
+   contract, single source of truth.  In a
+   multi-chunk stream131 emission exactly one chunk
+   is the carrier: the chunk whose stem is exactly
+   [stream131_carrier_runtime_stem] (case-sensitive;
+   [Runtime] is an ordinary chunk) when present,
+   otherwise the first chunk in chunk order
+   ([stream130_chunk_names]: manifest-listed [.sa]
+   names in appearance order, then unlisted names
+   [runtime*]-first filename order; with no manifest
+   the whole set sorts that way, so a [runtime2] /
+   [runtime-bar] chunk heads the order and carries
+   when no exact [runtime] exists -- but a manifest
+   that lists another chunk first names that chunk
+   the head, and an exact [runtime] outranks even
+   manifest order).  The [segments]/[inits] lists
+   never move the carrier; they only order the link
+   tail and the dispatcher calls.
+   The carrier chunk file [<carrier>.c] is written
+   last and is the one complete runtime surface:
+   carrier banner, common-header include, the
+   carrier chunk's own local pieces, the whole
+   runtime-definition union (generic definitions
+   appear in no other chunk file), hook forward
+   declarations and the single generated
+   [sa_reg_init] dispatcher.  Every non-carrier
+   chunk file carries only its local surface (its
+   renamed hook included).  [stream131_link_order.txt]
+   starts with [<carrier>.c] then its shards, the
+   manifest ["carrier"] field is the carrier stem,
+   and the carrier appears exactly once in the link
+   order; duplicate [segments]/[inits] registrations
+   are deduplicated first-occurrence
+   ([stream131_dedup_first]) so no hook is called
+   twice and no TU is linked twice, while the
+   manifest registers both lists verbatim.  An
+   empty carrier chunk is legal: union and
+   dispatcher land in its file regardless.  A
+   single chunk selects no carrier and delegates to
+   segment130 (the fallback shape is a later
+   interface item).  A [runtime.sa] directory is
+   ignored upstream (segment133 chunk rule) so the
+   head chunk carries; a broken-symlink [runtime.sa]
+   fails loudly naming the path before anything is
+   created.  Streaming stays shadow behind the
+   segment132 env gate; the default path never
+   enters here. *)
+let stream131_carrier_runtime_stem = "runtime"
+
+let stream131_carrier_of_stems stems =
+  match stems with
+  | [] ->
+      emit_error "stream131: carrier of no chunks"
+  | first :: _ ->
+      if List.mem stream131_carrier_runtime_stem stems
+      then stream131_carrier_runtime_stem
+      else first
+
+(* First-occurrence deduplication (segment135):
+   duplicate [segments]/[inits] names register
+   verbatim in the manifest but must not duplicate
+   link-order TUs or dispatcher hook calls. *)
+let stream131_dedup_first xs =
+  let seen = Hashtbl.create 64 in
+  List.filter
+    (fun x ->
+       if Hashtbl.mem seen x then false
+       else begin
+         Hashtbl.replace seen x ();
+         true
+       end)
+    xs
+
+(* Segment140 matching rules (extraction above):
+   [segments] entries name chunk stems only,
+   [inits] entries name a chunk stem or an
+   emitted hook ([stream131_hook_name_of_stem],
+   segment136); matching is exact byte equality
+   -- case-sensitive, no [.sa] suffix stripping,
+   no trimming, the empty entry names nothing.
+   An [inits] entry that is both a stem and
+   another chunk's emitted hook resolves as the
+   hook ([stream131_init_hook_of_entry] checks
+   hook names first); that chunk's own hook is
+   named unambiguously by its full hook name.
+   A list matches when it is non-empty and every
+   entry is known ([stream131_segments_match] /
+   [stream131_inits_match]); an absent, empty or
+   partly unknown list does not match and its
+   whole ordering is void -- base order stands,
+   the manifest registers the list verbatim with
+   the match flag false (segment137/138), so an
+   unknown name is never silently dropped or
+   linked in.  A matched [segments] orders
+   [stream131_segment_order]: listed stems first
+   (duplicates deduplicated first-occurrence,
+   segment135), unlisted stems after in chunk
+   order, always a permutation of the stems; the
+   carrier still heads the link order wherever
+   [segments] places it (segment135/139), while
+   the dispatcher base order follows
+   [segment_order].  A matched [inits] orders the
+   dispatcher (segment137): named hooks first in
+   list order (stem and hook forms of one chunk
+   deduplicate), unnamed hooks after in base
+   order.  No chunk must have an init: a chunk
+   with no registry surface (empty, no-const, an
+   empty runtime carrier) emits no hook, naming
+   its stem matches but contributes no call, and
+   naming its would-be hook name is unknown and
+   voids the list; a hookless sanitisation twin
+   stem pulls its twin's hook (segment137).
+   Whatever the lists say, every emitted hook is
+   called exactly once and every stem links
+   exactly once.  The two lists are independent:
+   one matching never rescues the other, [inits]
+   never moves the link order and [segments]
+   never moves [inits] matching. *)
+let stream131_segments_match ~stems ~segments =
+  segments <> []
+  && List.for_all (fun s -> List.mem s stems) segments
+
+let stream131_segment_order ~stems ~segments =
+  let matched = stream131_segments_match ~stems ~segments in
+  let order =
+    stream131_dedup_first
+      (if matched then
+         segments
+         @ List.filter
+             (fun s -> not (List.mem s segments))
+             stems
+       else stems)
+  in
+  (order, matched)
+
+let stream131_inits_match ~stems ~hook_names ~inits =
+  inits <> []
+  && List.for_all
+       (fun s ->
+          List.mem s stems || List.mem s hook_names)
+       inits
+
+let stream131_init_hook_of_entry ~hook_names entry =
+  let h =
+    if List.mem entry hook_names then entry
+    else stream131_hook_name_of_stem entry
+  in
+  if List.mem h hook_names then Some h else None
+
+(* Segment137 (relay 104535): dispatcher shape
+   contract, single source of truth.  In a
+   multi-chunk stream131 emission the carrier file
+   (segment135) ends with exactly one dispatcher,
+   after the carrier-local pieces and the runtime
+   union, rendered by [stream131_dispatcher_text]:
+   one forward declaration [void <hook>(void);]
+   per hook, then the external definition
+   [void sa_reg_init(void) {], one call
+   [  <hook>();] per hook, and [}].  Declaration
+   order, call order and the manifest ["hooks"]
+   list are the same list, each hook (segment136
+   naming) declared and called at most once; the
+   carrier's own hook takes no special position
+   and is declared like the rest.  With no hooks
+   the dispatcher is still emitted, as the empty
+   body [void sa_reg_init(void) {\n}\n] with no
+   declarations (the common header then carries
+   no [sa_reg_init] declaration and nothing calls
+   it).  The common header declares
+   [void sa_reg_init(void);] when a registry
+   surface exists; the only call site is the
+   union lookup guard
+   [if (!sa_reg_ready) { sa_reg_ready = 1;
+   sa_reg_init(); }], so idempotence lives at
+   the call site, not in the dispatcher body.
+
+   Call order is [stream131_dispatcher_hooks]:
+   the base order maps [segment_order] stems to
+   their hooks, keeping only chunks that emitted
+   one (a sanitisation twin with no hook still
+   maps to its twin's hook, so the hook sits at
+   the earliest twin stem and deduplication
+   keeps it once).  When [inits] is non-empty
+   and every entry names a stem or an exact hook
+   ([inits_match]), the named hooks come first
+   in [inits] order (a stem resolves through
+   [stream131_hook_name_of_stem], so naming the
+   hookless twin stem pulls the twin hook
+   forward; naming a stem with no hook at all is
+   skipped) and every unnamed hook follows in
+   base order: a partial [inits] never drops a
+   hook, and duplicates (including the stem and
+   hook forms of one chunk) keep first
+   occurrence only.  An [inits] list with any
+   unknown entry, or an empty one, does not
+   match and the base order stands (segment140
+   matching contract:
+   [stream131_inits_match]).
+   [segment_order] itself is set by [segments]
+   the same partial way (matched list first,
+   unlisted stems in chunk order, else chunk
+   order: [stream131_segment_order]).  A single
+   chunk delegates to segment130 and has no
+   dispatcher (segment141 fallback contract:
+   [stream131_single_chunk]).
+   Streaming stays shadow behind the segment132
+   env gate; the default path never enters
+   here. *)
+let stream131_dispatcher_name = "sa_reg_init"
+
+let stream131_dispatcher_hooks ~stems ~segment_order
+    ~hook_names ~inits =
+  let hooks_in_order =
+    List.filter_map
+      (fun stem ->
+         let h = stream131_hook_name_of_stem stem in
+         if List.mem h hook_names then Some h else None)
+      segment_order
+  in
+  let inits_match =
+    stream131_inits_match ~stems ~hook_names ~inits
+  in
+  let hooks =
+    stream131_dedup_first
+      (if inits_match then begin
+         let named =
+           List.filter_map
+             (stream131_init_hook_of_entry ~hook_names)
+             inits
+         in
+         named
+         @ List.filter
+             (fun h -> not (List.mem h named))
+             hooks_in_order
+       end
+       else hooks_in_order)
+  in
+  (hooks, inits_match)
+
+let stream131_dispatcher_text hooks =
+  let buf = Buffer.create 256 in
+  List.iter
+    (fun h ->
+       Buffer.add_string buf
+         (Printf.sprintf "void %s(void);\n" h))
+    hooks;
+  Buffer.add_string buf
+    ("void " ^ stream131_dispatcher_name
+     ^ "(void) {\n");
+  List.iter
+    (fun h ->
+       Buffer.add_string buf
+         (Printf.sprintf "  %s();\n" h))
+    hooks;
+  Buffer.add_string buf "}\n";
+  Buffer.contents buf
+
+(* Segment138 (relay 104601): manifest131
+   field-set contract, single source of truth.
+   A multi-chunk stream131 emission writes
+   exactly one [stream131_manifest_name] at the
+   [out_dir] root, committed last as the commit
+   marker (segment133 staging: a failed emission
+   leaves any previous manifest untouched), and
+   the return value of [emit_c_stream131_dir] is
+   the manifest text itself, byte-identical to
+   the file.  The text is one line of JSON with
+   no spaces and a trailing newline, rendered by
+   [stream131_manifest_text]; the field set is
+   fixed -- [stream131_manifest_fields] in this
+   order, no optional fields, empty lists and
+   false booleans are emitted, never omitted:
+
+     segment=131, relay=103535 (integers, the
+       originating segment, not the current one);
+     chunks (integer, chunk count);
+     carrier (string, carrier stem, segment135);
+     src_bytes, insts (integers, sums over
+       [chunk_list]);
+     c_bytes (integer, bytes of every product
+       except the manifest itself and
+       [stream131_link_order.txt]);
+     header_bytes (integer, common header file
+       bytes, segment134);
+     union_defs (integer, union piece count,
+       the sum of [union_new_defs] below);
+     union_bytes (integer, union segment bytes
+       inside the carrier file);
+     deduped_pieces (integer, header/union
+       pieces deduplicated plus conflict skips);
+     conflicts (string list, same-name
+       different-text union names in first-seen
+       order, normally empty);
+     inits, segments (string lists, the input
+       [manifest.json] lists decoded verbatim,
+       duplicates and unknown names included,
+       segment140);
+     inits_match, segments_match (booleans,
+       whether each list matched, segment140);
+     hooks (string list, dispatcher call order,
+       segment137);
+     link_order (string list, the
+       [stream131_link_order.txt] lines,
+       segment139 contract; field and file
+       lines are the same list);
+     vm_hwm_kb (integer, process VmHWM from
+       [/proc/self/status], 0 when unreadable;
+       the one jitter field -- reruns of the
+       same emission may differ here only);
+     chunk_list (object list in chunk order,
+       not segment or link order), each object
+       rendered by [stream131_manifest_chunk_text]
+       with [stream131_manifest_chunk_fields]:
+       chunk (string, [.sa] file name),
+       src_bytes (source file bytes), insts,
+       c_files (1 + shard count), c_bytes
+       (shard header/body bytes, plus the chunk
+       file bytes for a non-carrier; the
+       carrier entry excludes the carrier file
+       itself, so chunk [c_bytes] sum +
+       [header_bytes] + carrier file bytes =
+       top-level [c_bytes]), local_bytes
+       (chunk-local piece bytes, banner and
+       include excluded), union_new_defs (union
+       pieces first contributed by this chunk).
+
+   String values are JSON-escaped
+   ([stream131_json_escape]): quote, backslash
+   and control bytes escaped, every other byte
+   verbatim, so a quote/tab/newline stem still
+   yields parseable JSON carrying the true
+   stem.  A single chunk delegates to
+   segment130 and writes its different
+   [stream130_manifest.json] shape instead (the
+   fallback shape is a later interface item).
+   Streaming stays shadow behind the segment132
+   env gate; the default path never enters
+   here and produces no manifest. *)
+let stream131_manifest_name =
+  "stream131_manifest.json"
+
+let stream131_manifest_fields =
+  [ "segment"; "relay"; "chunks"; "carrier";
+    "src_bytes"; "insts"; "c_bytes";
+    "header_bytes"; "union_defs"; "union_bytes";
+    "deduped_pieces"; "conflicts"; "inits";
+    "inits_match"; "segments"; "segments_match";
+    "hooks"; "link_order"; "vm_hwm_kb";
+    "chunk_list" ]
+
+let stream131_manifest_chunk_fields =
+  [ "chunk"; "src_bytes"; "insts"; "c_files";
+    "c_bytes"; "local_bytes"; "union_new_defs" ]
+
+let stream131_manifest_chunk_text ~chunk ~src_bytes
+    ~insts ~c_files ~c_bytes ~local_bytes
+    ~union_new_defs =
+  Printf.sprintf
+    "{\"chunk\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_files\":%d,\"c_bytes\":%d,\"local_bytes\":%d,\"union_new_defs\":%d}"
+    (stream131_json_escape chunk) src_bytes insts
+    c_files c_bytes local_bytes union_new_defs
+
+let stream131_manifest_text ~chunks ~carrier
+    ~src_bytes ~insts ~c_bytes ~header_bytes
+    ~union_defs ~union_bytes ~deduped_pieces
+    ~conflicts ~inits ~inits_match ~segments
+    ~segments_match ~hooks ~link_order ~vm_hwm_kb
+    ~chunk_list =
+  Printf.sprintf
+    "{\"segment\":131,\"relay\":103535,\"chunks\":%d,\"carrier\":\"%s\",\"src_bytes\":%d,\"insts\":%d,\"c_bytes\":%d,\"header_bytes\":%d,\"union_defs\":%d,\"union_bytes\":%d,\"deduped_pieces\":%d,\"conflicts\":[%s],\"inits\":[%s],\"inits_match\":%b,\"segments\":[%s],\"segments_match\":%b,\"hooks\":[%s],\"link_order\":[%s],\"vm_hwm_kb\":%d,\"chunk_list\":[%s]}\n"
+    chunks (stream131_json_escape carrier)
+    src_bytes insts c_bytes header_bytes
+    union_defs union_bytes deduped_pieces
+    (stream131_json_list conflicts)
+    (stream131_json_list inits) inits_match
+    (stream131_json_list segments) segments_match
+    (stream131_json_list hooks)
+    (stream131_json_list link_order) vm_hwm_kb
+    (String.concat "," chunk_list)
+
+(* Segment139 (relay 104655): link-order file
+   contract, single source of truth.  A
+   multi-chunk stream131 emission writes exactly
+   one [stream131_link_order_name] at the
+   [out_dir] root, beside the chunk [.c] files,
+   committed through the segment133 staging and
+   segment134 commit precheck before the
+   manifest (the commit marker, written last):
+   a failed emission or a pre-existing directory
+   at this name leaves any previous link-order
+   file and manifest untouched, no half product
+   lands.  The text, rendered by
+   [stream131_link_order_text], is one relative
+   file name per line, no header, every line
+   newline-terminated including the last; names
+   are bare file names, never paths.  Line
+   order: the carrier chunk file first, then
+   its shards, then the remaining chunks in
+   [segment_order] (the [segments] list when it
+   matched, unlisted stems in chunk order after
+   it, else chunk order; segment135/137), each
+   chunk's main file [<stem>.c] followed by its
+   shards [<stem>_tu_NNNN.c] in shard index
+   order.  The [inits] list never moves this
+   order; it only orders dispatcher calls.
+   Every name appears at most once (duplicate
+   [segments] registrations are deduplicated
+   first-occurrence, segment135, and a stem
+   spelling another chunk's shard is rejected
+   at entry, segment133).  The common header
+   [stream131_common_header_name], the manifest
+   [stream131_manifest_name] and this file
+   itself never appear: only translation units
+   a linker consumes.  The manifest
+   ["link_order"] field (segment138) is this
+   same list, item for item.  Consumers read
+   line by line: a stem may contain spaces or
+   tabs and its line still names one file, so
+   whitespace-splitting the file is not the
+   contract.  A stem containing a newline or
+   carriage return cannot be represented one
+   name per line (the line would split, the
+   file would disagree with the manifest field
+   and name files that do not exist), so a
+   multi-chunk emission rejects such a stem
+   loudly with [Emit_error] naming it (escaped)
+   before anything is created, like the
+   segment133 empty-stem rule.  A single chunk
+   delegates to segment130 and writes no
+   link-order file (the fallback shape is a
+   later interface item; a single newline stem
+   keeps that shape).  Streaming stays shadow
+   behind the segment132 env gate; the default
+   path never enters here and produces no
+   link-order file. *)
+let stream131_link_order_name =
+  "stream131_link_order.txt"
+
+let stream131_link_order_text link_order =
+  String.concat "\n" link_order ^ "\n"
+
+let stream131_check_link_order_stems stems =
+  match
+    List.find_opt
+      (fun stem ->
+         String.contains stem '\n'
+         || String.contains stem '\r')
+      stems
+  with
+  | Some stem ->
+      emit_error
+        (Printf.sprintf
+           "stream131: chunk stem '%s' contains a newline or carriage return, which %s cannot represent as one line"
+           (stream131_json_escape stem)
+           stream131_link_order_name)
+  | None -> ()
+
+(* Segment141 (relay 104752): single-chunk
+   fallback contract, single source of truth.
+   [stream131_single_chunk names] holds exactly
+   when the chunk directory carries one top-level
+   non-directory [.sa] chunk ([stream130_chunk_
+   names]; subdirectories, [.SA] and other files
+   are ignored, segment133).  The fallback is
+   the segment130 shape byte-for-byte: the
+   staged body delegates to
+   [emit_c_stream130_dir], producing [<stem>.c]
+   from [emit_c_files_opt] under the segment130
+   linkage semantics (foreign colon-less
+   [@export] declarations reference the defining
+   chunk externally with no weak stub, unlike
+   the default path) plus its TU shards /
+   [<stem>_tu_manifest.json] when the file set
+   partitions, and exactly one
+   [stream130_manifest_name] (segment141 field
+   set above) whose text is the return value.
+   There is no carrier, no hook rename (an
+   emitted registry hook keeps the plain
+   [sa_reg_init] name), no dispatcher, no common
+   header, no link-order file and no segment131
+   manifest; stems that would be special in the
+   multi-chunk shape ([runtime], the product
+   names, shard-shaped stems) are ordinary here
+   and collide with nothing.  The inits/segments
+   lists are never read and the link-order stem
+   check never runs on this path (segments139/
+   140): there is no ordering product a
+   malformed list or a newline/CR stem could
+   corrupt, so both fall back unchanged; the
+   manifest chunk name is still JSON-escaped.
+   [shrink]/[constpool] pass through, and the
+   [emit_c_files_opt] environment surface
+   ([SA_EMIT_C_SINGLE_TU], [SA_EMIT_C_TU_FUNCS])
+   applies here as on the default path, where
+   the multi-chunk staged body partitions at
+   the fixed cap.  Entry validation (segment133)
+   still runs first -- missing directory, zero
+   chunks and an empty stem are loud before
+   anything is created -- and the segment133
+   staging atomicity covers the fallback, so a
+   failure or a directory at a product name
+   leaves [out_dir] exactly as before.  Two or
+   more chunks take the multi-chunk shape;
+   streaming stays shadow behind the segment132
+   env gate and does not switch to the default. *)
+let stream131_single_chunk names =
+  List.length names = 1
+
+(* Staged body of [emit_c_stream131_dir] below:
+   assumes the entry contract validation passed and
+   [out_dir] is the staging directory. *)
+let stream131_emit_dir_staged ~shrink ~constpool ~dir
+    ~out_dir ~inits ~segments : string =
+  if not (Sys.file_exists dir && Sys.is_directory dir)
+  then emit_error
+      (Printf.sprintf
+         "stream131: '%s' is not a chunk directory" dir);
+  let names = stream130_chunk_names dir in
+  if names = [] then
+    emit_error
+      (Printf.sprintf "stream131: no .sa chunks in '%s'" dir);
+  if stream131_single_chunk names then
+    (* single chunk: segment130 bytes exactly
+       (segment141 fallback contract) *)
+    emit_c_stream130_dir ~shrink ~constpool ~dir ~out_dir
+  else begin
+    (try Unix.mkdir out_dir 0o755
+     with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+    let stems =
+      List.map
+        (fun name -> String.sub name 0 (String.length name - 3))
+        names
+    in
+    let carrier = stream131_carrier_of_stems stems in
+    let (segment_order, segments_match) =
+      stream131_segment_order ~stems ~segments
+    in
+    (* union state: bounded by the runtime surface *)
+    let header_seen = Hashtbl.create 1024 in
+    let header_pieces = ref [] in
+    let union_seen = Hashtbl.create 1024 in
+    let union_by_name = Hashtbl.create 1024 in
+    let union_pieces = ref [] in
+    let conflicts = ref [] in
+    let deduped = ref 0 in
+    let carrier_local = ref [] in
+    let hooks = ref [] in
+    let chunk_json = ref [] in
+    let chunk_files = Hashtbl.create 64 in
+    let total_src = ref 0 in
+    let total_insts = ref 0 in
+    let total_c = ref 0 in
+    let write_file fname content =
+      total_c := !total_c + String.length content;
+      let oc = open_out_bin (Filename.concat out_dir fname) in
+      output_string oc content;
+      close_out oc
+    in
+    stream130_providers :=
+      stream130_providers_of dir names;
+    List.iter2
+      (fun name stem ->
+         let path = Filename.concat dir name in
+         let src_bytes = (Unix.stat path).Unix.st_size in
+         let m = Flattener.parse_file path in
+         ignore (Referee.verify m);
+         let insts = Array.length m.insts in
+         let foreign = stream130_foreign_of path in
+         stream130_active := true;
+         stream130_foreign := foreign;
+         stream145_provider_active := true;
+         let r =
+           try
+             let p = emit_c_prepare ~shrink ~constpool m in
+             shadow127_partition_prefixed
+               ~prefix:(stem ^ "_tu") ~funcs_cap:256
+               ~bytes_cap:1048576 ~roots:p.ep_roots
+               ~source:p.ep_source ~blocks:p.ep_blocks
+               ~map:p.ep_map
+           with exn ->
+             stream130_active := false;
+             stream130_foreign := [];
+             stream145_provider_active := false;
+             raise exn
+         in
+         stream130_active := false;
+         stream130_foreign := [];
+         stream145_provider_active := false;
+         (* header union from the extracted declaration
+            surface of this chunk's runtime text *)
+         let (header_body, _decl_names) =
+           shadow126_extract_header r.s127_runtime
+         in
+         List.iter
+           (fun piece ->
+              (* chunk-local const extern declarations stay
+                 out of the common header: the defining
+                 chunk file carries the definition and its
+                 shard headers carry the declarations they
+                 reference (units probe: 81542 such decls,
+                 5.26MB of an 8.84MB header) *)
+              let clean =
+                shadow126_trim
+                  (shadow126_strip_comments piece.s131_text)
+              in
+              let is_const_extern =
+                Util.starts_with clean "extern"
+                &&
+                match shadow127_head_name clean with
+                | Some nm ->
+                    Util.starts_with nm "sa_const_"
+                    && not
+                         (List.mem nm
+                            [ "sa_const_add";
+                              "sa_const_add_impl";
+                              "sa_const_cap"; "sa_const_ent";
+                              "sa_const_n"; "sa_const_size";
+                              "sa_const_tab" ])
+                | None -> false
+              in
+              if not is_const_extern then begin
+                let key =
+                  stream131_ctx_key piece.s131_ctx
+                  ^ "\x01" ^ piece.s131_text
+                in
+                if Hashtbl.mem header_seen key then incr deduped
+                else begin
+                  Hashtbl.replace header_seen key ();
+                  header_pieces := piece :: !header_pieces
+                end
+              end)
+           (stream131_pieces header_body);
+         (* runtime definition union + chunk-local *)
+         let local_pieces = ref [] in
+         let union_new = ref 0 in
+         List.iter
+           (fun piece ->
+              match stream131_classify piece with
+              | `Decl -> ()
+              | `Local _ ->
+                  local_pieces := piece :: !local_pieces
+              | `Hook ->
+                  let hook =
+                    stream131_hook_name_of_stem stem
+                  in
+                  (match
+                     List.find_opt
+                       (fun (h, _) -> h = hook)
+                       !hooks
+                   with
+                   | Some (_, other) ->
+                       emit_error
+                         (Printf.sprintf
+                            "stream131: hook name collision %s (chunks '%s' and '%s')"
+                            hook other stem)
+                   | None -> ());
+                  hooks := (hook, stem) :: !hooks;
+                  let text =
+                    let t = piece.s131_text in
+                    match
+                      let n = String.length t in
+                      let rec find i =
+                        if i + 11 > n then -1
+                        else if String.sub t i 11 = "sa_reg_init"
+                        then i
+                        else find (i + 1)
+                      in
+                      find 0
+                    with
+                    | -1 -> t
+                    | i ->
+                        String.sub t 0 i ^ hook
+                        ^ String.sub t (i + 11)
+                            (String.length t - i - 11)
+                  in
+                  local_pieces :=
+                    { piece with s131_text = text }
+                    :: !local_pieces
+              | `Union (nm, is_macro) ->
+                  let ctx_key = stream131_ctx_key piece.s131_ctx in
+                  let key =
+                    ctx_key ^ "\x01" ^ piece.s131_text
+                  in
+                  if Hashtbl.mem union_seen key then
+                    incr deduped
+                  else begin
+                    let name_key = ctx_key ^ "\x01" ^ nm in
+                    if nm <> "" && not is_macro
+                       && Hashtbl.mem union_by_name name_key
+                    then begin
+                      (* same name+context, different text:
+                         keep the first definition, register *)
+                      if not (List.mem nm !conflicts) then
+                        conflicts := nm :: !conflicts;
+                      incr deduped
+                    end
+                    else begin
+                      Hashtbl.replace union_seen key ();
+                      if nm <> "" && not is_macro then
+                        Hashtbl.replace union_by_name name_key ();
+                      union_pieces := piece :: !union_pieces;
+                      incr union_new
+                    end
+                  end)
+           (stream131_pieces r.s127_runtime);
+         let local_pieces = List.rev !local_pieces in
+         (* shard files unchanged from segment127/128 *)
+         let shard_c_files = ref [] in
+         let chunk_c_bytes = ref 0 in
+         List.iteri
+           (fun i (_, header_file, header_text, body) ->
+              let c_file =
+                Printf.sprintf "%s_tu_%04d.c" stem i
+              in
+              write_file header_file header_text;
+              write_file c_file body;
+              chunk_c_bytes :=
+                !chunk_c_bytes + String.length header_text
+                + String.length body;
+              shard_c_files := c_file :: !shard_c_files)
+           r.s127_shards;
+         let shard_c_files = List.rev !shard_c_files in
+         Hashtbl.replace chunk_files stem
+           ((stem ^ ".c") :: shard_c_files);
+         let local_buf = Buffer.create 4096 in
+         stream131_emit_pieces local_buf local_pieces;
+         let local_text = Buffer.contents local_buf in
+         if stem = carrier then
+           carrier_local := local_pieces
+         else begin
+           let content =
+             "/* generated by ocaml-sci emit_c stream131\n"
+             ^ "   (relay 103535): chunk-local surface;\n"
+             ^ "   runtime definitions are unique in the\n"
+             ^ "   carrier chunk. */\n"
+             ^ stream131_common_header_include
+             ^ local_text
+           in
+           write_file (stem ^ ".c") content;
+           chunk_c_bytes :=
+             !chunk_c_bytes + String.length content
+         end;
+         total_src := !total_src + src_bytes;
+         total_insts := !total_insts + insts;
+         chunk_json :=
+           stream131_manifest_chunk_text ~chunk:name
+             ~src_bytes ~insts
+             ~c_files:(1 + List.length shard_c_files)
+             ~c_bytes:!chunk_c_bytes
+             ~local_bytes:(String.length local_text)
+             ~union_new_defs:!union_new
+           :: !chunk_json;
+         Gc.full_major ())
+      names stems;
+    stream130_providers := [];
+    let header_pieces = List.rev !header_pieces in
+    let union_pieces = List.rev !union_pieces in
+    (* dispatcher order: segment137 contract,
+       [stream131_dispatcher_hooks] *)
+    let hook_names = List.map fst !hooks in
+    let (dispatcher_hooks, inits_match) =
+      stream131_dispatcher_hooks ~stems ~segment_order
+        ~hook_names ~inits
+    in
+    (* common header *)
+    let header_buf = Buffer.create 65536 in
+    Buffer.add_string header_buf
+      ("/* generated by ocaml-sci emit_c stream131\n"
+       ^ "   (relay 103535): unique runtime declaration\n"
+       ^ "   surface, union over chunks. */\n"
+       ^ "#ifndef " ^ stream131_common_header_guard
+       ^ "\n#define " ^ stream131_common_header_guard
+       ^ "\n");
+    stream131_emit_pieces header_buf header_pieces;
+    Buffer.add_string header_buf
+      ("#endif /* " ^ stream131_common_header_guard
+       ^ " */\n");
+    let header_text = Buffer.contents header_buf in
+    write_file stream131_common_header_name header_text;
+    (* carrier chunk file: local + union + dispatcher *)
+    let carrier_buf = Buffer.create 65536 in
+    Buffer.add_string carrier_buf
+      ("/* generated by ocaml-sci emit_c stream131\n"
+       ^ "   (relay 103535): carrier chunk, the one\n"
+       ^ "   complete runtime static surface. */\n"
+       ^ stream131_common_header_include);
+    stream131_emit_pieces carrier_buf !carrier_local;
+    let union_start = Buffer.length carrier_buf in
+    stream131_emit_pieces carrier_buf union_pieces;
+    let union_bytes = Buffer.length carrier_buf - union_start in
+    Buffer.add_string carrier_buf
+      (stream131_dispatcher_text dispatcher_hooks);
+    let carrier_text = Buffer.contents carrier_buf in
+    write_file (carrier ^ ".c") carrier_text;
+    (* link order: carrier first, then segment order;
+       chunk file before its shards *)
+    let link_order =
+      let ordered_stems =
+        carrier
+        :: List.filter (fun s -> s <> carrier) segment_order
+      in
+      List.concat_map
+        (fun stem ->
+           match Hashtbl.find_opt chunk_files stem with
+           | Some files -> files
+           | None -> [])
+        ordered_stems
+    in
+    let link_text =
+      stream131_link_order_text link_order
+    in
+    let oc =
+      open_out_bin
+        (Filename.concat out_dir
+           stream131_link_order_name)
+    in
+    output_string oc link_text;
+    close_out oc;
+    let manifest =
+      stream131_manifest_text
+        ~chunks:(List.length names) ~carrier
+        ~src_bytes:!total_src ~insts:!total_insts
+        ~c_bytes:!total_c
+        ~header_bytes:(String.length header_text)
+        ~union_defs:(List.length union_pieces)
+        ~union_bytes ~deduped_pieces:!deduped
+        ~conflicts:(List.rev !conflicts) ~inits
+        ~inits_match ~segments ~segments_match
+        ~hooks:dispatcher_hooks ~link_order
+        ~vm_hwm_kb:(stream130_vm_hwm_kb ())
+        ~chunk_list:(List.rev !chunk_json)
+    in
+    let oc =
+      open_out_bin
+        (Filename.concat out_dir
+           stream131_manifest_name)
+    in
+    output_string oc manifest;
+    close_out oc;
+    manifest
+  end
+
+(* Segment133 (relay 104019): lib entry contract
+   for [emit_c_stream131_dir], single source of
+   truth.  Signature (unchanged since segment131):
+
+     val emit_c_stream131_dir :
+       shrink:bool -> constpool:bool ->
+       dir:string -> out_dir:string -> string
+
+   [dir] is a chunk directory: its top-level
+   non-directory [.sa] files are the chunks
+   (subdirectories, [.SA] and other files are
+   ignored; an empty chunk file is legal), with
+   an optional [manifest.json] (chunk order and
+   inits/segments, segment140 matching contract:
+   [stream131_matching_lists]; a manifest
+   unparseable outside those fields is treated
+   as carrying neither list).  [shrink] and
+   [constpool] pass through to the per-chunk
+   emit.  [out_dir] is created with a single-level
+   mkdir when absent (its parent must already
+   exist) and reused when present; pre-existing
+   files there are left untouched except names
+   this call overwrites.  [dir] may equal
+   [out_dir].
+
+   Products (multi-chunk): per chunk [<stem>.c]
+   plus [<stem>_tu_NNNN.c] / [<stem>_tu_hNNNN.h]
+   shards, [sa_stream131_common.h],
+   [stream131_link_order.txt] and
+   [stream131_manifest.json]; a single chunk
+   delegates to the segment130 path (segment141
+   fallback contract: [stream131_single_chunk])
+   producing [<stem>.c] (+ shards) and
+   [stream130_manifest.json].  The return value
+   is the manifest JSON text, identical to the
+   manifest file written.  The carrier rule is the
+   segment135 contract ([stream131_carrier_of_stems])
+   the hook naming is the segment136 contract
+   ([stream131_hook_name_of_stem]) and the
+   dispatcher shape is the segment137 contract
+   ([stream131_dispatcher_hooks] /
+   [stream131_dispatcher_text]) and the manifest
+   field set (segment138:
+   [stream131_manifest_text]) and the link-order
+   file (segment139:
+   [stream131_link_order_text]), the
+   inits/segments matching rules (segment140:
+   [stream131_matching_lists]) and the
+   single-chunk fallback (segment141:
+   [stream131_single_chunk]).
+
+   Illegal shapes are rejected loudly with
+   [Emit_error] before anything is created, in
+   this order: [dir] missing or not a directory;
+   no [.sa] chunks; an empty chunk stem ([.sa]);
+   a shard-name collision (one stem equals
+   another stem ^ "_tu_" ^ at least 4 digits, so
+   its [<stem>.c] would silently overwrite that
+   chunk's shard); a multi-chunk stem containing
+   a newline or carriage return (segment139: the
+   link-order file cannot represent it as one
+   line); a malformed or duplicated top-level
+   inits/segments field (segment140); [out_dir]
+   empty, present but
+   not a directory, or absent with a missing /
+   non-directory parent.  Sanitised-stem twins
+   (e.g. [a-b] and [a_b]) are legal unless both
+   chunks actually emit a hook, which stays the
+   segment131 hook-collision [Emit_error].
+
+   Failure atomicity: emission writes into a
+   staging subdirectory of [out_dir] and renames
+   products into place only on success, the
+   manifest last as the commit marker.  Any
+   exception (chunk parse/verify [Trap.Trap_exn],
+   [Emit_error], [Sys_error], ...) propagates
+   unchanged after the staging directory is
+   removed, leaving [out_dir] exactly as before
+   the call (a just-created empty [out_dir] is
+   removed too): no half products.  Before the
+   commit renames, a pre-existing directory at
+   any product name is likewise rejected with
+   [Emit_error] naming it (segment134), so the
+   commit itself cannot half-land.  Streaming
+   stays shadow behind the segment132 env gate;
+   the default path never enters here. *)
+let stream131_shard_collision stems =
+  let is_shard_stem_of stem other =
+    let prefix = other ^ "_tu_" in
+    Util.starts_with stem prefix
+    &&
+    let rest =
+      String.sub stem (String.length prefix)
+        (String.length stem - String.length prefix)
+    in
+    String.length rest >= 4
+    &&
+    let rec digits i =
+      i = String.length rest
+      || (rest.[i] >= '0' && rest.[i] <= '9'
+          && digits (i + 1))
+    in
+    digits 0
+  in
+  List.find_map
+    (fun stem ->
+       List.find_map
+         (fun other ->
+            if other <> stem && is_shard_stem_of stem other
+            then Some (stem, other)
+            else None)
+         stems)
+    stems
+
+let emit_c_stream131_dir ~shrink ~constpool ~dir ~out_dir
+    : string =
+  if not (Sys.file_exists dir && Sys.is_directory dir)
+  then emit_error
+      (Printf.sprintf
+         "stream131: '%s' is not a chunk directory" dir);
+  let names = stream130_chunk_names dir in
+  if names = [] then
+    emit_error
+      (Printf.sprintf "stream131: no .sa chunks in '%s'" dir);
+  let stems =
+    List.map
+      (fun name -> String.sub name 0 (String.length name - 3))
+      names
+  in
+  (match List.find_opt (fun s -> s = "") stems with
+   | Some _ ->
+       emit_error
+         (Printf.sprintf
+            "stream131: chunk '.sa' in '%s' has an empty stem"
+            dir)
+   | None -> ());
+  (match stream131_shard_collision stems with
+   | Some (stem, other) ->
+       emit_error
+         (Printf.sprintf
+            "stream131: chunk stem '%s' collides with a shard file of chunk '%s'"
+            stem other)
+   | None -> ());
+  if not (stream131_single_chunk names) then
+    stream131_check_link_order_stems stems;
+  (* segment140: inits/segments extraction and
+     field validation, multi-chunk only, before
+     anything is created; a single chunk never
+     reads the lists (segment141 fallback) *)
+  let (inits, segments) =
+    if not (stream131_single_chunk names) then
+      stream131_matching_lists dir
+    else ([], [])
+  in
+  let out_exists = Sys.file_exists out_dir in
+  if out_dir = "" then
+    emit_error "stream131: out_dir is empty";
+  if out_exists && not (Sys.is_directory out_dir) then
+    emit_error
+      (Printf.sprintf
+         "stream131: out_dir '%s' exists and is not a directory"
+         out_dir);
+  if not out_exists then begin
+    let parent = Filename.dirname out_dir in
+    if not (Sys.file_exists parent && Sys.is_directory parent)
+    then
+      emit_error
+        (Printf.sprintf
+           "stream131: out_dir '%s' parent '%s' is not an existing directory"
+           out_dir parent)
+  end;
+  let created_out = ref false in
+  if not out_exists then begin
+    (try Unix.mkdir out_dir 0o755; created_out := true
+     with Unix.Unix_error (err, _, _) ->
+       emit_error
+         (Printf.sprintf
+            "stream131: cannot create out_dir '%s': %s"
+            out_dir (Unix.error_message err)))
+  end;
+  let staging =
+    Filename.concat out_dir
+      (Printf.sprintf ".stream131-staging-%d" (Unix.getpid ()))
+  in
+  if Sys.file_exists staging then
+    emit_error
+      (Printf.sprintf
+         "stream131: staging path '%s' already exists" staging);
+  let remove_staging () =
+    (try
+       Array.iter
+         (fun n ->
+            let p = Filename.concat staging n in
+            try
+              if Sys.is_directory p then Unix.rmdir p
+              else Sys.remove p
+            with _ -> ())
+         (Sys.readdir staging)
+     with _ -> ());
+    (try Unix.rmdir staging with _ -> ())
+  in
+  let cleanup_failed () =
+    remove_staging ();
+    if !created_out then
+      (try Unix.rmdir out_dir with _ -> ())
+  in
+  (try Unix.mkdir staging 0o755
+   with Unix.Unix_error (err, _, _) ->
+     cleanup_failed ();
+     emit_error
+       (Printf.sprintf
+          "stream131: cannot create staging directory '%s': %s"
+          staging (Unix.error_message err)));
+  let manifest =
+    try
+      stream131_emit_dir_staged ~shrink ~constpool ~dir
+        ~out_dir:staging ~inits ~segments
+    with exn ->
+      cleanup_failed ();
+      raise exn
+  in
+  (* commit: products into place, manifest last *)
+  let staged = Array.to_list (Sys.readdir staging) in
+  let is_manifest n = Util.ends_with n "_manifest.json" in
+  let ordered =
+    List.filter (fun n -> not (is_manifest n)) staged
+    @ List.filter is_manifest staged
+  in
+  (* Segment134 (relay 104183): commit precheck.
+     A pre-existing directory at a product name
+     (e.g. [sa_stream131_common.h]) would make its
+     rename fail after earlier products already
+     landed, leaving a mixed set under the old
+     manifest.  Reject loudly, naming the first
+     such product in name order, before any rename:
+     [out_dir] stays exactly as before the call.
+     [lstat] so a symlink to a directory is not a
+     collision -- rename replaces the link itself. *)
+  (match
+     List.find_opt
+       (fun n ->
+          let dest = Filename.concat out_dir n in
+          try
+            (Unix.lstat dest).Unix.st_kind
+            = Unix.S_DIR
+          with Unix.Unix_error _ -> false)
+       (List.sort compare staged)
+   with
+   | Some n ->
+       cleanup_failed ();
+       emit_error
+         (Printf.sprintf
+            "stream131: product '%s' in out_dir '%s' exists as a directory"
+            n out_dir)
+   | None -> ());
+  (try
+     List.iter
+       (fun n ->
+          Sys.rename (Filename.concat staging n)
+            (Filename.concat out_dir n))
+       ordered
+   with exn ->
+     remove_staging ();
+     raise exn);
+  remove_staging ();
+  manifest

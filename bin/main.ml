@@ -2720,6 +2720,63 @@ let do_build_wasm opts pos =
 
 let do_build_c opts flags pos =
   let path = file_arg pos "build-c" in
+  (* ruili segment130-143: env-gated streaming shadow over a
+     separate-units chunk directory; default unchanged.
+     Ported selectively from ruili 770e4ce (segment147)
+     2026-12-29 trial. *)
+  let stream_mode =
+    try Emit_c.stream_env_mode ()
+    with Emit_c.Emit_error msg ->
+      Printf.eprintf "error: build-c: %s\n%!" msg;
+      exit 2
+  in
+  let stream131 = stream_mode = Emit_c.Stream131 in
+  if stream_mode <> Emit_c.Stream_off
+  then begin
+    let label = if stream131 then "stream131" else "stream130" in
+    let out =
+      match opt_value opts "o" with
+      | Some o -> o
+      | None -> path ^ "." ^ label
+    in
+    let opt_on on_flag off_flag env =
+      let rec last = function
+        | [] -> Sys.getenv_opt env <> Some "0"
+        | f :: _ when f = on_flag -> true
+        | f :: _ when f = off_flag -> false
+        | _ :: r -> last r
+      in
+      last flags
+    in
+    let shrink = opt_on "shrink" "no-shrink" "SA_EMIT_C_SHRINK" in
+    let constpool =
+      opt_on "constpool" "no-constpool" "SA_EMIT_C_CONSTPOOL"
+    in
+    let verbose =
+      try Emit_c.stream_verbose ()
+      with Emit_c.Emit_error msg ->
+        Printf.eprintf "error: build-c: %s\n%!" msg;
+        exit 2
+    in
+    (try
+       let manifest =
+         if stream131 then
+           Emit_c.emit_c_stream131_dir ~shrink ~constpool
+             ~dir:path ~out_dir:out
+         else
+           Emit_c.emit_c_stream130_dir ~shrink ~constpool
+             ~dir:path ~out_dir:out
+       in
+       if verbose then begin
+         Printf.eprintf "build-c %s: %s -> %s\n%!" label path out;
+         print_string manifest
+       end
+     with Emit_c.Emit_error msg ->
+       Printf.eprintf "error: build-c %s: %s\n%!" label msg;
+       exit 1);
+    0
+  end
+  else
   let (m, _gas) = load_and_verify path in
   let out =
     match opt_value opts "o" with
@@ -2744,7 +2801,22 @@ let do_build_c opts flags pos =
     opt_on "constpool" "no-constpool" "SA_EMIT_C_CONSTPOOL"
   in
   (try
-     write_file out (Emit_c.emit_c_opt ~shrink ~constpool m)
+     (* ruili segment128: multi-TU default, cap 256
+        functions/shard; one shard or SA_EMIT_C_SINGLE_TU=1
+        writes the single file exactly as before *)
+     let files =
+       Emit_c.emit_c_files_opt ~shrink ~constpool
+         ~out_name:(Filename.basename out) m
+     in
+     let dir = Filename.dirname out in
+     List.iter
+       (fun (name, content) ->
+          write_file (Filename.concat dir name) content)
+       files;
+     if List.length files > 1 then
+       Printf.eprintf
+         "build-c: multi-TU: %d files beside %s (see manifest)\n%!"
+         (List.length files) out
    with Emit_c.Emit_error msg ->
      Printf.eprintf "error: build-c: %s\n%!" msg;
      exit 1);
