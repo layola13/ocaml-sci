@@ -6709,7 +6709,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsCp"; "fsGlob"; "fsDu"; "fsGrep"; "fsDiff"; "fsPatch";
         "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree"; "fsCompare";
         "fsMirror"; "fsManifest"; "fsVerifyManifest";
-        "fsSnapshot"; "fsRestoreSnapshot";
+        "fsSnapshot"; "fsRestoreSnapshot"; "fsFind";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6803,6 +6803,7 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsVerifyManifest" line
                 || starts "    fsSnapshot" line
                 || starts "    fsRestoreSnapshot" line
+                || starts "    fsFind" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -11687,6 +11688,226 @@ function saDefaultHost(ctx) {
       throw e;
     }
     return plan;
+  };
+  // fsFind(path, {name, pattern, regex, ignoreCase,
+  // type, extension, minSize, maxSize,
+  // modifiedAfter, modifiedBefore, maxDepth,
+  // maxEntries, maxMatches, sort, descending}):
+  // criteria find face (cluster 76), pairs
+  // fsGlob/fsGrep.  Criteria ANDed; symlinks are
+  // leaves; implicit dirs included; caps refuse
+  // loud with no partial result.  Read-only.
+  ctx.fsFind = (path = "", options = {}) => {
+    const ferr = (msg) => fsDirErr("EINVAL", 1,
+      "fsFind " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw ferr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    if (typeof path !== "string")
+      throw ferr("path must be a string, got "
+        + typeof path);
+    const maxDepth = capN("maxDepth",
+      options.maxDepth, Infinity);
+    const maxEntries = capN("maxEntries",
+      options.maxEntries, 10000);
+    const maxMatches = capN("maxMatches",
+      options.maxMatches, 1000);
+    const minSize = capN("minSize",
+      options.minSize, 0);
+    const maxSize = capN("maxSize",
+      options.maxSize, Infinity);
+    if (minSize > maxSize)
+      throw ferr("minSize " + minSize
+        + " over maxSize " + maxSize);
+    const timeN = (name, v) => {
+      if (v === undefined || v === null) return null;
+      if (!(typeof v === "number"
+          && Number.isFinite(v) && v >= 0))
+        throw ferr(name
+          + " must be a finite number >= 0 (ms), got "
+          + v);
+      return v;
+    };
+    const after = timeN("modifiedAfter",
+      options.modifiedAfter);
+    const before = timeN("modifiedBefore",
+      options.modifiedBefore);
+    if (after !== null && before !== null
+        && after > before)
+      throw ferr("modifiedAfter " + after
+        + " over modifiedBefore " + before);
+    const type = options.type ?? null;
+    if (type !== null
+        && !["file", "dir", "symlink"].includes(type))
+      throw ferr("type must be file|dir|symlink, got "
+        + type);
+    const sort = options.sort ?? "path";
+    if (!["path", "name", "size", "mtime"]
+        .includes(sort))
+      throw ferr("sort must be path|name|size|mtime,"
+        + " got " + sort);
+    const icase = options.ignoreCase === true;
+    let nameRe = null;
+    if (options.name !== undefined
+        && options.name !== null) {
+      if (typeof options.name !== "string"
+          || !options.name
+          || options.name.includes("/"))
+        throw ferr("name must be a non-empty segment"
+          + " glob without /, got " + options.name);
+      let re = "^";
+      for (const c of options.name) {
+        if (c === "*") re += "[^/]*";
+        else if (c === "?") re += "[^/]";
+        else re += c.replace(/[.+^${}()|\\[\]]/g,
+          "\\$&");
+      }
+      nameRe = new RegExp(re + "$",
+        icase ? "i" : "");
+    }
+    let patRe = null, patLit = null;
+    if (options.pattern !== undefined
+        && options.pattern !== null) {
+      if (options.pattern instanceof RegExp) {
+        patRe = new RegExp(options.pattern.source,
+          icase && !options.pattern.flags.includes("i")
+            ? options.pattern.flags + "i"
+            : options.pattern.flags.replace("g", ""));
+      } else if (typeof options.pattern === "string"
+          && options.pattern) {
+        if (options.regex === true) {
+          try {
+            patRe = new RegExp(options.pattern,
+              icase ? "i" : "");
+          } catch (e) {
+            throw ferr("invalid regex pattern: "
+              + options.pattern);
+          }
+        } else patLit = icase
+          ? options.pattern.toLowerCase()
+          : options.pattern;
+      } else throw ferr("pattern must be a non-empty"
+        + " string or RegExp, got "
+        + options.pattern);
+    }
+    let ext = null;
+    if (options.extension !== undefined
+        && options.extension !== null) {
+      if (typeof options.extension !== "string"
+          || !options.extension.replace(/^\./, ""))
+        throw ferr("extension must be a non-empty"
+          + " string, got " + options.extension);
+      ext = "." + options.extension.replace(/^\./, "");
+      if (icase) ext = ext.toLowerCase();
+    }
+    let norm = fsNormArg("fsFind", path, true);
+    let raw = norm ? vfsGetRaw(norm) : null;
+    if (raw && raw.symlink) {
+      const r = vfsResolve(norm);
+      if (r.loop)
+        throw fsDirErr("ELOOP", 40,
+          "fsFind symlink loop: " + norm);
+      if (!r.got)
+        throw fsDirErr("ENOENT", 3,
+          "fsFind no such path: " + norm);
+      if (!r.got.dir)
+        throw fsDirErr("ENOTDIR", 6,
+          "fsFind not a directory: " + norm);
+      norm = r.path; raw = r.got;
+    }
+    if (raw && !raw.dir)
+      throw fsDirErr("ENOTDIR", 6,
+        "fsFind not a directory: " + norm);
+    const all = maxDepth === 0 ? []
+      : ctx.fsReaddir(norm,
+          { recursive: true, maxEntries: Infinity });
+    if (!raw && norm && maxDepth !== 0
+        && all.length === 0)
+      throw fsDirErr("ENOENT", 3,
+        "fsFind no such path: " + norm);
+    if (!raw && norm && maxDepth === 0
+        && !vfsList().some((e) =>
+            e.path.startsWith(norm + "/")))
+      throw fsDirErr("ENOENT", 3,
+        "fsFind no such path: " + norm);
+    const prefix = norm ? norm + "/" : "";
+    const entries = [];
+    let scanned = 0;
+    for (const e of all) {
+      const rel = e.path.slice(prefix.length);
+      const depth = rel.split("/").length;
+      if (depth > maxDepth) continue;
+      scanned++;
+      if (scanned > maxEntries)
+        throw ferr(scanned + " entries scanned over"
+          + " maxEntries " + maxEntries
+          + "; raise the cap or narrow the path");
+      const kind = e.symlink ? "symlink"
+        : e.dir ? "dir" : "file";
+      if (type !== null && kind !== type) continue;
+      const size = e.size ?? 0;
+      if (size < minSize || size > maxSize) continue;
+      const mtime = e.lastModified ?? null;
+      if ((after !== null || before !== null)
+          && (mtime === null
+            || (after !== null && mtime < after)
+            || (before !== null && mtime > before)))
+        continue;
+      if (nameRe && !nameRe.test(e.name)) continue;
+      if (ext !== null
+          && !(icase ? e.name.toLowerCase() : e.name)
+            .endsWith(ext)) continue;
+      if (patRe && !patRe.test(e.path)) continue;
+      if (patLit !== null
+          && !(icase ? e.path.toLowerCase() : e.path)
+            .includes(patLit)) continue;
+      entries.push({ path: e.path, name: e.name,
+        kind, size, depth, mtime,
+        mode: e.mode ?? null, uid: e.uid ?? null,
+        gid: e.gid ?? null,
+        target: e.target ?? null,
+        implicit: !!e.implicit });
+      if (entries.length > maxMatches)
+        throw ferr(entries.length
+          + " matches over maxMatches " + maxMatches
+          + "; raise the cap or narrow the criteria");
+    }
+    const dirMul = options.descending === true
+      ? -1 : 1;
+    const byPath = (a, b) => a.path < b.path ? -1
+      : a.path > b.path ? 1 : 0;
+    entries.sort((a, b) => {
+      let c = 0;
+      if (sort === "name")
+        c = (a.name < b.name ? -1
+          : a.name > b.name ? 1 : 0) * dirMul;
+      else if (sort === "size")
+        c = (b.size - a.size) * dirMul;
+      else if (sort === "mtime") {
+        if (a.mtime === null && b.mtime === null)
+          c = 0;
+        else if (a.mtime === null) return 1;
+        else if (b.mtime === null) return -1;
+        else c = (b.mtime - a.mtime) * dirMul;
+      } else c = byPath(a, b) * dirMul;
+      return c || byPath(a, b);
+    });
+    return { root: norm, entries,
+      matches: entries.length, scanned,
+      files: entries.filter((e) =>
+        e.kind === "file").length,
+      dirs: entries.filter((e) =>
+        e.kind === "dir").length,
+      symlinks: entries.filter((e) =>
+        e.kind === "symlink").length,
+      totalBytes: entries.reduce((n, e) =>
+        n + (e.kind === "file" ? e.size : 0), 0) };
   };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
@@ -17414,6 +17635,7 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsVerifyManifest(path, manifest, options) { if (!ctx.fsVerifyManifest) throw new Error("sa-wasm: fsVerifyManifest needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsVerifyManifest(path, manifest, options); },
     fsSnapshot(path, options) { if (!ctx.fsSnapshot) throw new Error("sa-wasm: fsSnapshot needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsSnapshot(path, options); },
     fsRestoreSnapshot(dst, snapshot, options) { if (!ctx.fsRestoreSnapshot) throw new Error("sa-wasm: fsRestoreSnapshot needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRestoreSnapshot(dst, snapshot, options); },
+    fsFind(path, options) { if (!ctx.fsFind) throw new Error("sa-wasm: fsFind needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsFind(path, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

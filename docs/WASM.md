@@ -1345,6 +1345,36 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   e.restored 明示部分），硬链接身份不保。
   glue 上限 e2e<175000（169433）、
   fs-only<165000（159256）。
+- **JS 条件查找面（cluster 76，本地分支待集成）**：
+  `api.fsFind(path?,{name?,pattern?,regex?,
+  ignoreCase?,type?,extension?,minSize?,maxSize?,
+  modifiedAfter?,modifiedBefore?,maxDepth?,
+  maxEntries?,maxMatches?,sort?,descending?})`
+  （配 fsGlob/fsGrep：glob 按名、grep 按内容，
+  find 按元数据条件一扫。回 `{root,entries,
+  matches,scanned,files,dirs,symlinks,totalBytes}`，
+  entries 带 path/name/kind(file|dir|symlink)/
+  size/depth(直子=1)/mtime/mode/uid/gid/target/
+  implicit，根自身不入表，隐式目录在内，
+  symlink 作叶不下钻，硬链接各路径分别计。
+  条件全 AND：name 段 glob（`*`/`?` 整名）、
+  pattern 路径字面子串或 `{regex:true}`/RegExp、
+  type、extension（`txt`/`.txt` 名后缀）、
+  minSize/maxSize 含界（目录 size 0）、
+  modifiedAfter/Before 含界 ms（mtime null 不中
+  时间条件）、maxDepth（0 不扫）。ignoreCase
+  作用于 name/pattern/extension。sort 缺省 path
+  升序，name 升序、size/mtime 降序（mtime null
+  恒末），并列 path 升序，descending 只反主
+  键。maxEntries 缺省 10000（扫描数）、
+  maxMatches 缺省 1000，超限 EINVAL:1 响亮拒
+  无部分；坏条件（未知 type/sort、空 name/
+  pattern/extension、非法正则、min>max、
+  after>before）EINVAL:1。显式 symlink 根跟随，
+  文件 ENOTDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。只读，授权/OPFS 走 overlay。
+  glue 上限 e2e<180000（177240）、
+  fs-only<170000（167063）。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 175000
+     && String.length e2e_glue < 180000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8336,6 +8336,85 @@ L_ENTRY:
      ^ "+','+api.fsExists('t'))")
     ("EINVAL,EINVAL,ENOTDIR,ENOENT,ENOENT,ELOOP,"
      ^ "EINVAL,EINVAL,EINVAL,EINVAL,false");
+  (* Cluster 76: fsFind criteria face. *)
+  check_glue "find76 criteria and sort"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'find76a',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/b.log':'12345',"
+     ^ "'s/sub/c.txt':'x'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/sub/big.bin',"
+     ^ "new Uint8Array(10));"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "const paths=(r)=>r.entries.map(e=>e.path)"
+     ^ ".join('|');"
+     ^ "console.log(paths(api.fsFind('s',"
+     ^ "{type:'file',extension:'txt'}))+','"
+     ^ "+paths(api.fsFind('s',{minSize:4}))+','"
+     ^ "+paths(api.fsFind('s',{name:'*.log'}))+','"
+     ^ "+paths(api.fsFind('s',{pattern:'sub/'}))+','"
+     ^ "+paths(api.fsFind('s',{type:'file',"
+     ^ "sort:'size'}))+','"
+     ^ "+api.fsFind('s').scanned+','"
+     ^ "+api.fsFind('s').totalBytes)")
+    ("s/a.txt|s/sub/c.txt,s/b.log|s/link|s/sub/big.bin,"
+     ^ "s/b.log,s/sub/big.bin|s/sub/c.txt,"
+     ^ "s/sub/big.bin|s/b.log|s/a.txt|s/sub/c.txt,6,19");
+  check_glue "find76 time type depth sort"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'find76b',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/b.log':'12345',"
+     ^ "'s/sub/c.txt':'x'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "api.fsUtimes('s/a.txt',1000);"
+     ^ "api.fsUtimes('s/b.log',3000);"
+     ^ "api.fsUtimes('s/sub/c.txt',2000);"
+     ^ "const paths=(r)=>r.entries.map(e=>e.path)"
+     ^ ".join('|');"
+     ^ "console.log(paths(api.fsFind('s',"
+     ^ "{modifiedAfter:1500,modifiedBefore:2500}))+','"
+     ^ "+paths(api.fsFind('s',{type:'dir'}))+','"
+     ^ "+paths(api.fsFind('s',{type:'symlink'}))+','"
+     ^ "+paths(api.fsFind('s',{maxDepth:1}))+','"
+     ^ "+paths(api.fsFind('s',{type:'file',"
+     ^ "sort:'mtime'}))+','"
+     ^ "+api.fsFind('s',{maxDepth:0}).scanned+','"
+     ^ "+api.fsFind('s',{name:'A.TXT',"
+     ^ "ignoreCase:true}).matches)")
+    ("s/sub/c.txt,s/sub,s/link,"
+     ^ "s/a.txt|s/b.log|s/link|s/sub,"
+     ^ "s/b.log|s/sub/c.txt|s/a.txt,0,1");
+  check_glue "find76 caps errors root"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'find76c',"
+     ^ "webFsFiles:{'s/a.txt':'abc','s/b.log':'12345'}});"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsFind('s',"
+     ^ "{maxMatches:1}))+','"
+     ^ "+err(()=>api.fsFind('s',{maxEntries:1}))+','"
+     ^ "+err(()=>api.fsFind('s',{type:'fifo'}))+','"
+     ^ "+err(()=>api.fsFind('s',{sort:'bogus'}))+','"
+     ^ "+err(()=>api.fsFind('s',{pattern:'(',"
+     ^ "regex:true}))+','"
+     ^ "+err(()=>api.fsFind('s',{minSize:5,"
+     ^ "maxSize:2}))+','"
+     ^ "+err(()=>api.fsFind('s/a.txt'))+','"
+     ^ "+err(()=>api.fsFind('nope'))+','"
+     ^ "+err(()=>api.fsFind('dangle'))+','"
+     ^ "+err(()=>api.fsFind('loop'))+','"
+     ^ "+api.fsFind('s',{extension:'.txt'}).matches)")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "ENOTDIR,ENOENT,ENOENT,ELOOP,1");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8395,7 +8474,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 165000)
+     && String.length g_fs < 170000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
