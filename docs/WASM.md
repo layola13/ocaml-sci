@@ -2958,7 +2958,7 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   链接写穿、硬链接共享 inode、
   mode/owner、watch），回写结果加
   text、submoduleCount 与 keyCount。
-  glue 上限 e2e<595000（586891）、
+  glue 上限 e2e<595000（587104）、
   fs-only<590000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
