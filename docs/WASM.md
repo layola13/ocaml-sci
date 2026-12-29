@@ -2641,6 +2641,45 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   text、patternCount、negatedCount、
   dirOnlyCount 与 anchoredCount。
   glue 上限 e2e<505000（499205）、fs-only<500000。
+- **JS dockerignore 面（cluster 107）**：
+  `api.fsReadDockerignore(path,{maxBytes?,
+  maxPatterns?})` 回 `{path,size,patterns,
+  patternCount,negatedCount,dirOnlyCount,
+  commentCount,blankCount}`，pattern 为
+  `{pattern,negated,dirOnly,line}`。仅解析/
+  写回、无匹配引擎（已披露，`**` 等 glob
+  原样保留不求值）；与 gitignore 不同，
+  pattern 恒为构建上下文根相对、无 anchored
+  字段（已披露）。BOM 剥，NUL EINVAL:1，
+  CRLF/LF/CR 行；行首尾空白剥（已披露，
+  尾空格 pattern 不支持）、`#` 起行注释、
+  空行计数不入 patterns（注释内容不保留
+  已披露）；`\#`/`\!` 字面首字符；`!` 前缀
+  negated、尾 `/` dirOnly、首 `/` 与 `./`
+  清理（pattern 存清理后核心，写回不补首
+  `/` 已披露）；空段/`.`/`..` 段、`!` 单独、
+  尾 lone 反斜杠、控制符 EINVAL:1 带
+  `e.line` 无部分。空文件零 pattern（已披露）。
+  caps maxBytes 1048576、maxPatterns 10000，
+  超 EINVAL:1 无部分；EISDIR:6、ENOENT:3、
+  ELOOP:40。
+  `api.fsWriteDockerignore(path,data,
+  {lineEnding?,newline?,maxBytes?,
+  maxPatterns?,createParents?})`：data 为
+  pattern 数组（字符串按读侧解析，空/注释
+  字符串 EINVAL 已披露；或 `{pattern,
+  negated?,dirOnly?}`，pattern 以 `#`/`!`
+  起为字面写回转义、尾 `/` EINVAL 用
+  dirOnly、首 `/`/`./` 清理、空段/`.`/`..`
+  段 EINVAL、未知键 EINVAL）/`{patterns}`/
+  读回结果。空 data 写空文件。lineEnding
+  缺省 LF 或 CRLF，newline 缺省尾换行；
+  先序列化后写目标不变。写走 fsWriteCommon
+  （createParents、符号链接写穿、硬链接共享
+  inode、mode/owner、watch），回写结果加
+  text、patternCount、negatedCount 与
+  dirOnlyCount。
+  glue 上限 e2e<515000（507856）、fs-only<510000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

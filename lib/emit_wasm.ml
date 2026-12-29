@@ -7847,6 +7847,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadSitemap"; "fsWriteSitemap";
         "fsReadRobots"; "fsWriteRobots";
         "fsReadGitignore"; "fsWriteGitignore";
+        "fsReadDockerignore"; "fsWriteDockerignore";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -8002,6 +8003,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteRobots" line
                 || starts "    fsReadGitignore" line
                 || starts "    fsWriteGitignore" line
+                || starts "    fsReadDockerignore" line
+                || starts "    fsWriteDockerignore" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -22013,6 +22016,246 @@ function saDefaultHost(ctx) {
       anchoredCount: patterns.filter(
         (p) => p.anchored).length };
   };
+  // fsReadDockerignore/fsWriteDockerignore (cluster 107):
+  // .dockerignore pattern face pairing fsReadGitignore.
+  // Parse/write only; no matching engine. Patterns are
+  // context-root relative (no anchored flag); leading and
+  // trailing whitespace stripped, leading / and ./ cleaned,
+  // . and .. segments refused (disclosed).
+  // Serialize fully before any write.
+  const fsDockerignoreCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxPatterns", 10000)];
+  };
+  const fsDockerignoreBS = String.fromCharCode(92);
+  const fsDockerignoreCheckCore = (bad, p) => {
+    if (typeof p !== "string" || p === "")
+      throw bad("pattern must be a non-empty string");
+    for (let i = 0; i < p.length; i++) {
+      const c = p.charCodeAt(i);
+      if (c < 32 || c === 127)
+        throw bad("pattern contains control chars: "
+          + p);
+    }
+    if (p.endsWith(fsDockerignoreBS))
+      throw bad("pattern ends with a lone backslash: "
+        + p);
+    if (p.endsWith(" ") || p.startsWith(" "))
+      throw bad("pattern has leading/trailing space: "
+        + p);
+  };
+  const fsDockerignoreParseLine = (bad, raw) => {
+    let line = raw;
+    while (line.endsWith(" ")
+        && !(line.length >= 2
+          && line[line.length - 2]
+            === fsDockerignoreBS))
+      line = line.slice(0, -1);
+    if (line.endsWith(fsDockerignoreBS + " "))
+      line = line.slice(0, -2) + " ";
+    let negated = false;
+    if (line.startsWith(fsDockerignoreBS + "#")
+        || line.startsWith(fsDockerignoreBS + "!"))
+      line = line.slice(1);
+    else if (line.startsWith("!")) {
+      negated = true;
+      line = line.slice(1);
+    }
+    if (line.startsWith(fsDockerignoreBS + "#")
+        || line.startsWith(fsDockerignoreBS + "!"))
+      line = line.slice(1);
+    if (line === "")
+      throw bad("pattern is empty after !");
+    let dirOnly = false;
+    if (line.endsWith("/")) {
+      dirOnly = true;
+      line = line.slice(0, -1);
+    }
+    if (line.endsWith(fsDockerignoreBS + " "))
+      line = line.slice(0, -2) + " ";
+    if (line === "")
+      throw bad("pattern is empty after /");
+    while (line.startsWith("/")) line = line.slice(1);
+    while (line.startsWith("./")) line = line.slice(2);
+    if (line.startsWith(fsDockerignoreBS + "#")
+        || line.startsWith(fsDockerignoreBS + "!"))
+      line = line.slice(1);
+    if (line === "" || line === ".")
+      throw bad("pattern is empty after cleaning");
+    for (const seg of line.split("/")) {
+      if (seg === "" || seg === "." || seg === "..")
+        throw bad("pattern has empty, . or .. segment: "
+          + line);
+    }
+    fsDockerignoreCheckCore(bad, line);
+    return { pattern: line, negated, dirOnly };
+  };
+  ctx.fsReadDockerignore = (path, options = {}) => {
+    const face = "fsReadDockerignore";
+    const [maxBytes, maxPatterns] =
+      fsDockerignoreCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    const patterns = [];
+    let commentCount = 0;
+    let blankCount = 0;
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i];
+      if (raw.trim() === "") {
+        if (i < lines.length - 1) blankCount++;
+        continue;
+      }
+      if (raw.trim().startsWith("#")) {
+        commentCount++;
+        continue;
+      }
+      const p = fsDockerignoreParseLine(
+        (m) => bad(m, i + 1), raw.trim());
+      patterns.push({ ...p, line: i + 1 });
+      if (patterns.length > maxPatterns)
+        throw bad("over maxPatterns " + maxPatterns,
+          i + 1);
+    }
+    return { path: norm, size: got.bytes.length,
+      patterns, patternCount: patterns.length,
+      negatedCount: patterns.filter(
+        (p) => p.negated).length,
+      dirOnlyCount: patterns.filter(
+        (p) => p.dirOnly).length,
+      commentCount, blankCount };
+  };
+  ctx.fsWriteDockerignore = (path, data,
+      options = {}) => {
+    const face = "fsWriteDockerignore";
+    const [maxBytes, maxPatterns] =
+      fsDockerignoreCap(face, options);
+    const bad = (msg) =>
+      fsDirErr("EINVAL", 1, face + ": " + msg);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw bad("lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    let obj = data;
+    if (Array.isArray(data)) obj = { patterns: data };
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be a pattern array or"
+        + " {patterns}");
+    for (const k of Object.keys(obj)) {
+      if (!["path", "size", "patterns",
+          "patternCount", "negatedCount",
+          "dirOnlyCount", "commentCount", "blankCount"].includes(k))
+        throw bad("unknown key " + k);
+    }
+    const raw = obj.patterns ?? [];
+    if (!Array.isArray(raw))
+      throw bad("patterns must be an array");
+    if (raw.length > maxPatterns)
+      throw bad("over maxPatterns " + maxPatterns);
+    const normPattern = (x) => {
+      if (typeof x === "string") {
+        if (x.trim() === "" || x.startsWith("#"))
+          throw bad("string pattern must not be"
+            + " blank or a comment: " + x);
+        return fsDockerignoreParseLine(bad, x);
+      }
+      if (!x || typeof x !== "object"
+          || Array.isArray(x))
+        throw bad("pattern must be a string or"
+          + " {pattern, negated?, dirOnly?}");
+      for (const k of Object.keys(x)) {
+        if (!["pattern", "negated", "dirOnly",
+            "line"].includes(k))
+          throw bad("unknown pattern key " + k);
+      }
+      let p = x.pattern;
+      fsDockerignoreCheckCore(bad, p);
+      if (p.endsWith("/"))
+        throw bad("pattern must not end with /;"
+          + " use dirOnly: " + p);
+      while (p.startsWith("/")) p = p.slice(1);
+      while (p.startsWith("./")) p = p.slice(2);
+      fsDockerignoreCheckCore(bad, p);
+      if (p === ".")
+        throw bad("pattern is empty after cleaning");
+      for (const seg of p.split("/")) {
+        if (seg === "" || seg === "." || seg === "..")
+          throw bad("pattern has empty, . or .."
+            + " segment: " + p);
+      }
+      for (const f of ["negated", "dirOnly"]) {
+        if (x[f] !== undefined
+            && typeof x[f] !== "boolean")
+          throw bad(f + " must be a boolean");
+      }
+      return { pattern: p,
+        negated: x.negated ?? false,
+        dirOnly: x.dirOnly ?? false };
+    };
+    const patterns = raw.map(normPattern);
+    const render = (p) => {
+      let s = p.pattern;
+      if (s.startsWith("#") || s.startsWith("!"))
+        s = fsDockerignoreBS + s;
+      if (s.endsWith(" "))
+        s = s.slice(0, -1) + fsDockerignoreBS + " ";
+      return (p.negated ? "!" : "") + s
+        + (p.dirOnly ? "/" : "");
+    };
+    let text = patterns.map(render).join("\n");
+    if (text !== "" && options.newline !== false)
+      text += "\n";
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      patternCount: patterns.length,
+      negatedCount: patterns.filter(
+        (p) => p.negated).length,
+      dirOnlyCount: patterns.filter(
+        (p) => p.dirOnly).length };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -29112,6 +29355,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteRobots(path, data, options) { if (!ctx.fsWriteRobots) throw new Error("sa-wasm: fsWriteRobots needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteRobots(path, data, options); },
     fsReadGitignore(path, options) { if (!ctx.fsReadGitignore) throw new Error("sa-wasm: fsReadGitignore needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadGitignore(path, options); },
     fsWriteGitignore(path, data, options) { if (!ctx.fsWriteGitignore) throw new Error("sa-wasm: fsWriteGitignore needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteGitignore(path, data, options); },
+    fsReadDockerignore(path, options) { if (!ctx.fsReadDockerignore) throw new Error("sa-wasm: fsReadDockerignore needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadDockerignore(path, options); },
+    fsWriteDockerignore(path, data, options) { if (!ctx.fsWriteDockerignore) throw new Error("sa-wasm: fsWriteDockerignore needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteDockerignore(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

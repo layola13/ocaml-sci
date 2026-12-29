@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 505000
+     && String.length e2e_glue < 515000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10156,6 +10156,43 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadGitignore('bang.txt'))+','+err(()=>api.fsReadGitignore('slash.txt'))+','+err(()=>api.fsReadGitignore('trailbs.txt'))+','+err(()=>api.fsWriteGitignore('ok.txt',['# comment']))+','+err(()=>api.fsWriteGitignore('ok.txt',['']))+','+err(()=>api.fsWriteGitignore('ok.txt',[{pattern:'x/'}]))+','+err(()=>api.fsWriteGitignore('ok.txt',[{pattern:'/x',anchored:false}]))+','+err(()=>api.fsWriteGitignore('ok.txt',[{pattern:'x',bogus:1}]))+','+err(()=>api.fsWriteGitignore('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadGitignore('ok.txt',{maxPatterns:1}))+','+err(()=>api.fsReadGitignore('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadGitignore('bin.dat'))+','+api.fsReadGitignore('ok.txt').patternCount+','+err(()=>api.fsReadGitignore('nope'))+','+err(()=>api.fsReadGitignore('dangle'))+','+err(()=>api.fsReadGitignore('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,ENOENT,ENOENT,ELOOP";
+  (* Cluster 107: fsReadDockerignore/fsWriteDockerignore face. *)
+  check_glue "dockerignore107 read patterns write"
+    lk55_src
+    (shim_js
+     ^ "const DI='# comment\\n*.log\\n!important.log\\nbuild/\\n/root.txt\\n./doc/frotz\\n  spaced.txt  \\n\\n**/temp\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'di107a',webFsFiles:{'.dockerignore':DI}});"
+     ^ "const r=api.fsReadDockerignore('.dockerignore');"
+     ^ "const w=api.fsWriteDockerignore('out.txt',r);"
+     ^ "const back=api.fsReadDockerignore('out.txt');"
+     ^ "const strip=(ps)=>ps.map((p)=>[p.pattern,p.negated,p.dirOnly].join(':')).join('|');"
+     ^ "const w2=api.fsWriteDockerignore('arr.txt',['*.tmp',{pattern:'dist',dirOnly:true},{pattern:'keep.log',negated:true}],{lineEnding:'CRLF'});"
+     ^ "console.log([r.patternCount,r.negatedCount,r.dirOnlyCount,r.commentCount,r.blankCount,r.patterns[1].pattern,r.patterns[2].dirOnly,r.patterns[3].pattern,r.patterns[5].pattern,r.patterns[0].line,w.created,strip(back.patterns)===strip(r.patterns),JSON.stringify(w2.text)].join('|'))")
+    "7|1|1|1|1|important.log|true|root.txt|spaced.txt|2|true|true|\"*.tmp\\r\\ndist/\\r\\n!keep.log\\r\\n\"";
+  check_glue "dockerignore107 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'di107b',webFsFiles:{'s/.dockerignore':'*.log\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('.dockerignore','s/link.txt');"
+     ^ "api.fsLink('s/.dockerignore','s/hard.txt');"
+     ^ "api.fsChmod('s/.dockerignore',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteDockerignore('s/link.txt',['*.tmp']);"
+     ^ "const w2=api.fsWriteDockerignore('new/deep/.dockerignore',['build/'],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadDockerignore('s/.dockerignore').patterns[0].pattern+','+api.fsReadDockerignore('s/hard.txt').patterns[0].pattern+','+api.fsStat('s/.dockerignore').mode.toString(8)+','+w2.created+','+api.fsReadDockerignore('new/deep/.dockerignore').patterns[0].pattern+','+seen.join('|'))")
+    "false,*.tmp,*.tmp,640,true,build,modify:s/.dockerignore|modify:s/hard.txt|create:new|create:new/deep|create:new/deep/.dockerignore";
+  check_glue "dockerignore107 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'di107c',webFsFiles:{'ok.txt':'*.log\\nbuild/\\n','bang.txt':'!\\n','dotdot.txt':'../x\\n','seg.txt':'a//b\\n','trailbs.txt':'abc\\\\\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadDockerignore('bang.txt'))+','+err(()=>api.fsReadDockerignore('dotdot.txt'))+','+err(()=>api.fsReadDockerignore('seg.txt'))+','+err(()=>api.fsReadDockerignore('trailbs.txt'))+','+err(()=>api.fsWriteDockerignore('ok.txt',['# comment']))+','+err(()=>api.fsWriteDockerignore('ok.txt',['']))+','+err(()=>api.fsWriteDockerignore('ok.txt',[{pattern:'x/'}]))+','+err(()=>api.fsWriteDockerignore('ok.txt',[{pattern:'x',anchored:true}]))+','+err(()=>api.fsWriteDockerignore('ok.txt',[{pattern:'x',bogus:1}]))+','+err(()=>api.fsWriteDockerignore('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadDockerignore('ok.txt',{maxPatterns:1}))+','+err(()=>api.fsReadDockerignore('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadDockerignore('bin.dat'))+','+api.fsReadDockerignore('ok.txt').patternCount+','+err(()=>api.fsReadDockerignore('nope'))+','+err(()=>api.fsReadDockerignore('dangle'))+','+err(()=>api.fsReadDockerignore('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10215,7 +10252,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 500000)
+     && String.length g_fs < 510000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
