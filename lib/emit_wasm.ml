@@ -6737,6 +6737,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadOpml"; "fsWriteOpml";
         "fsReadRss"; "fsWriteRss";
         "fsReadAtom"; "fsWriteAtom";
+        "fsReadJsonFeed"; "fsWriteJsonFeed";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6884,6 +6885,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteRss" line
                 || starts "    fsReadAtom" line
                 || starts "    fsWriteAtom" line
+                || starts "    fsReadJsonFeed" line
+                || starts "    fsWriteJsonFeed" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -19484,6 +19487,284 @@ function saDefaultHost(ctx) {
       options, false);
     return { ...r, entryCount: entries.length, text };
   };
+  // fsReadJsonFeed/fsWriteJsonFeed (cluster 102):
+  // JSON Feed face pairing fsReadAtom. Validate
+  // fully before any write, so a bad feed never
+  // clobbers the target.
+  const fsJsonFeedCaps = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxItems", 10000),
+      cap("maxDepth", 100)];
+  };
+  const fsJsonFeedPlain = (v) =>
+    v !== null && typeof v === "object"
+    && !Array.isArray(v)
+    && (Object.getPrototypeOf(v) === Object.prototype
+      || Object.getPrototypeOf(v) === null);
+  const fsJsonFeedCheck = (face, doc, maxItems,
+      maxDepth) => {
+    const bad = (msg) => {
+      throw fsDirErr("EINVAL", 1, face + " " + msg);
+    };
+    const depth = (v, d, seen) => {
+      if (d > maxDepth)
+        bad("nesting over maxDepth " + maxDepth);
+      if (v === null || typeof v === "string"
+          || typeof v === "boolean") return;
+      if (typeof v === "number") {
+        if (!Number.isFinite(v))
+          bad("non-finite number is not JSON");
+        return;
+      }
+      if (Array.isArray(v) || fsJsonFeedPlain(v)) {
+        if (seen.has(v)) bad("circular value");
+        seen.add(v);
+        const vals = Array.isArray(v) ? v
+          : Object.values(v);
+        for (const x of vals) depth(x, d + 1, seen);
+        seen.delete(v);
+        return;
+      }
+      bad("value is not JSON-serializable ("
+        + typeof v + ")");
+    };
+    depth(doc, 0, new Set());
+    if (!fsJsonFeedPlain(doc))
+      bad("top level must be an object");
+    if (typeof doc.version !== "string"
+        || !doc.version.startsWith(
+          "https://jsonfeed.org/version/"))
+      bad("version must be a string starting "
+        + "https://jsonfeed.org/version/");
+    if (typeof doc.title !== "string")
+      bad("title must be a string");
+    if (!Array.isArray(doc.items))
+      bad("items must be an array");
+    if (doc.items.length > maxItems)
+      bad(doc.items.length + " items over maxItems "
+        + maxItems + "; raise the cap");
+    const strFields = (obj, names, where) => {
+      for (const n of names)
+        if (obj[n] !== undefined
+            && typeof obj[n] !== "string")
+          bad(where + " " + n + " must be a string");
+    };
+    const author = (a, where) => {
+      if (!fsJsonFeedPlain(a))
+        bad(where + " must be an object");
+      strFields(a, ["name", "url", "avatar"], where);
+    };
+    const authors = (obj, where) => {
+      if (obj.author !== undefined)
+        author(obj.author, where + " author");
+      if (obj.authors !== undefined) {
+        if (!Array.isArray(obj.authors))
+          bad(where + " authors must be an array");
+        obj.authors.forEach((a, i) =>
+          author(a, where + " authors[" + i + "]"));
+      }
+    };
+    strFields(doc, ["home_page_url", "feed_url",
+      "description", "user_comment", "next_url",
+      "icon", "favicon", "language"], "feed");
+    if (doc.expired !== undefined
+        && typeof doc.expired !== "boolean")
+      bad("feed expired must be a boolean");
+    authors(doc, "feed");
+    if (doc.hubs !== undefined) {
+      if (!Array.isArray(doc.hubs))
+        bad("feed hubs must be an array");
+      doc.hubs.forEach((h, i) => {
+        if (!fsJsonFeedPlain(h)
+            || typeof h.type !== "string"
+            || typeof h.url !== "string")
+          bad("feed hubs[" + i
+            + "] must be an object with string "
+            + "type and url");
+      });
+    }
+    doc.items.forEach((it, i) => {
+      const where = "items[" + i + "]";
+      if (!fsJsonFeedPlain(it))
+        bad(where + " must be an object");
+      if (!(typeof it.id === "string"
+          || (typeof it.id === "number"
+            && Number.isFinite(it.id))))
+        bad(where + " id must be a string or number");
+      if (typeof it.content_html !== "string"
+          && typeof it.content_text !== "string")
+        bad(where + " needs content_html or "
+          + "content_text string");
+      strFields(it, ["url", "external_url", "title",
+        "summary", "image", "banner_image",
+        "language", "content_html", "content_text"],
+        where);
+      for (const n of ["date_published",
+          "date_modified"])
+        if (it[n] !== undefined
+            && (typeof it[n] !== "string"
+              || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(it[n])
+              || Number.isNaN(Date.parse(it[n]))))
+          bad(where + " " + n
+            + " must be an RFC3339 date string");
+      if (it.tags !== undefined
+          && (!Array.isArray(it.tags)
+            || it.tags.some((t) =>
+              typeof t !== "string")))
+        bad(where + " tags must be an array of "
+          + "strings");
+      authors(it, where);
+      if (it.attachments !== undefined) {
+        if (!Array.isArray(it.attachments))
+          bad(where + " attachments must be an array");
+        it.attachments.forEach((a, j) => {
+          const aw = where + " attachments[" + j + "]";
+          if (!fsJsonFeedPlain(a)
+              || typeof a.url !== "string"
+              || typeof a.mime_type !== "string")
+            bad(aw + " must be an object with string "
+              + "url and mime_type");
+          strFields(a, ["title"], aw);
+          for (const n of ["size_in_bytes",
+              "duration_in_seconds"])
+            if (a[n] !== undefined
+                && !(typeof a[n] === "number"
+                  && Number.isFinite(a[n])
+                  && a[n] >= 0))
+              bad(aw + " " + n
+                + " must be a non-negative number");
+        });
+      }
+    });
+  };
+  ctx.fsReadJsonFeed = (path, options = {}) => {
+    const face = "fsReadJsonFeed";
+    const [maxBytes, maxItems, maxDepth] =
+      fsJsonFeedCaps(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    if (!text.trim())
+      throw fsDirErr("EINVAL", 1, face
+        + " empty JSON Feed document at " + norm);
+    let doc;
+    try {
+      doc = JSON.parse(text);
+    } catch (e) {
+      const err = fsDirErr("EINVAL", 1, face
+        + " invalid JSON at " + norm + ": "
+        + (e && e.message || e));
+      const m = /position (\d+)/.exec(
+        String(e && e.message || ""));
+      if (m) err.position = Number(m[1]);
+      throw err;
+    }
+    fsJsonFeedCheck(face, doc, maxItems, maxDepth);
+    const { items, ...feed } = doc;
+    return { path: norm, size: got.bytes.length,
+      version: doc.version, title: doc.title,
+      feed, items, itemCount: items.length };
+  };
+  ctx.fsWriteJsonFeed = (path, data, options = {}) => {
+    const face = "fsWriteJsonFeed";
+    const [maxBytes, maxItems, maxDepth] =
+      fsJsonFeedCaps(face, options);
+    const indent = options.indent ?? 2;
+    if (!(Number.isInteger(indent)
+        && indent >= 0 && indent <= 10))
+      throw fsDirErr("EINVAL", 1, face
+        + " indent must be an integer 0..10, got "
+        + indent);
+    const bad = (msg) => {
+      throw fsDirErr("EINVAL", 1, face + " " + msg);
+    };
+    let fields;
+    let items;
+    if (Array.isArray(data)) {
+      fields = {};
+      items = data;
+    } else if (fsJsonFeedPlain(data)
+        && fsJsonFeedPlain(data.feed)) {
+      fields = { ...data.feed };
+      if (data.items !== undefined) {
+        if (fields.items !== undefined
+            && JSON.stringify(fields.items)
+              !== JSON.stringify(data.items))
+          bad("feed.items disagrees with items");
+        items = data.items;
+      } else {
+        items = fields.items;
+      }
+      for (const n of ["version", "title"])
+        if (data[n] !== undefined
+            && fields[n] !== undefined
+            && data[n] !== fields[n])
+          bad(n + " disagrees with feed." + n);
+        else if (data[n] !== undefined)
+          fields[n] = data[n];
+    } else if (fsJsonFeedPlain(data)) {
+      fields = { ...data };
+      items = fields.items;
+    } else {
+      bad("data must be an item array or feed object");
+    }
+    delete fields.items;
+    if (options.title !== undefined) {
+      if (fields.title !== undefined
+          && fields.title !== options.title)
+        bad("options.title disagrees with title");
+      fields.title = options.title;
+    }
+    const { version, title, ...rest } = fields;
+    const doc = {
+      version: version
+        ?? "https://jsonfeed.org/version/1.1",
+      title, ...rest, items };
+    fsJsonFeedCheck(face, doc, maxItems, maxDepth);
+    let text;
+    try {
+      text = JSON.stringify(doc, null, indent);
+    } catch (e) {
+      bad("value is not JSON-serializable: "
+        + (e && e.message || e));
+    }
+    if (options.newline !== false) text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      bad(size + " bytes over maxBytes " + maxBytes
+        + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text, itemCount: items.length };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -25264,6 +25545,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteRss(path, data, options) { if (!ctx.fsWriteRss) throw new Error("sa-wasm: fsWriteRss needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteRss(path, data, options); },
     fsReadAtom(path, options) { if (!ctx.fsReadAtom) throw new Error("sa-wasm: fsReadAtom needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadAtom(path, options); },
     fsWriteAtom(path, data, options) { if (!ctx.fsWriteAtom) throw new Error("sa-wasm: fsWriteAtom needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteAtom(path, data, options); },
+    fsReadJsonFeed(path, options) { if (!ctx.fsReadJsonFeed) throw new Error("sa-wasm: fsReadJsonFeed needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadJsonFeed(path, options); },
+    fsWriteJsonFeed(path, data, options) { if (!ctx.fsWriteJsonFeed) throw new Error("sa-wasm: fsWriteJsonFeed needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteJsonFeed(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

@@ -2412,6 +2412,55 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   symlink 跟随，目录 EISDIR:6、缺失/悬空
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走 overlay。
   glue 上限 e2e<450000（444105）、fs-only<440000。
+- **JS JSON Feed 面（cluster 102，本地分支待集成）**：
+  `api.fsReadJsonFeed(path,{maxBytes?,maxItems?,
+  maxDepth?})`
+  回 `{path,size,version,title,feed,items,
+  itemCount}`。BOM 剥，NUL EINVAL:1，空/非法
+  JSON EINVAL:1 带 `e.position`（解析器给时）
+  无部分；顶层须普通对象。version 必需字符串
+  且以 `https://jsonfeed.org/version/` 起
+  （已披露），title 必需字符串，items 必需数组；
+  feed 为整文档去 items，其余字段/扩展原样
+  保留（已披露）。已知 feed 字段类型校验：
+  home_page_url/feed_url/description/
+  user_comment/next_url/icon/favicon/language
+  字符串，expired 布尔，author 对象、authors
+  对象数组（name/url/avatar 字符串），hubs
+  `{type,url}` 字符串对象数组；未知/扩展字段
+  不校验保留（已披露）。item 须普通对象，id
+  必需字符串或有限数字，content_html/
+  content_text 至少一字符串（已披露）；已知
+  item 字段类型校验（url/external_url/title/
+  summary/image/banner_image/language 字符串，
+  date_published/date_modified RFC3339 形可
+  解析，tags 字符串数组，author/authors 同上，
+  attachments 对象数组须 url/mime_type 字符串、
+  title/size_in_bytes/duration_in_seconds
+  类型校验）；未知字段保留（已披露）。caps
+  maxBytes 1048576、maxItems 10000、maxDepth
+  100（JSON 嵌套），超 EINVAL:1 无部分；
+  EISDIR:6、ENOENT:3、ELOOP:40。
+  `api.fsWriteJsonFeed(path,data,{title?,indent?,
+  newline?,maxBytes?,maxItems?,maxDepth?,
+  createParents?})`：data 为 item 数组
+  （须 `{title}` 选项）/feed 对象
+  `{version?,title,items,...}`/读回结果
+  `{feed,items,...}`。version 缺省
+  `https://jsonfeed.org/version/1.1`，title
+  必需，options.title 与字段 title 两给须一致
+  否则 EINVAL（已披露）；读回形 feed.items 与
+  items、顶层 version/title 与 feed 内两给须
+  一致否则 EINVAL（已披露）。校验同读侧；
+  非 JSON 值（undefined/function/symbol/
+  bigint/循环/Date/非有限数字）EINVAL:1，
+  先序列化后写目标不变。indent 0..10 缺省 2，
+  newline 缺省尾换行；键序 version、title、
+  其余 feed 字段按给序、items 最后（已披露）。
+  写走 fsWriteCommon（createParents、符号链接
+  写穿、硬链接共享 inode、mode/owner、watch），
+  回写结果加 text 与 itemCount。
+  glue 上限 e2e<465000（454209）、fs-only<455000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

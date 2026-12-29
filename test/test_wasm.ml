@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 450000
+     && String.length e2e_glue < 465000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9858,6 +9858,45 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadAtom('s/doctype.atom'))+','+err(()=>api.fsReadAtom('s/root.atom'))+','+err(()=>api.fsReadAtom('s/feedtext.atom'))+','+err(()=>api.fsReadAtom('s/entrytext.atom'))+','+err(()=>api.fsWriteAtom('s/ok.atom',{attributes:{xmlns:'a'},feed:{attributes:{xmlns:'b'}},entries:[]}))+','+err(()=>api.fsWriteAtom('s/ok.atom',{feed:{elements:[{name:'title',text:'A'}],values:{title:'B'}},entries:[]}))+','+err(()=>api.fsWriteAtom('s/ok.atom',{feed:{elements:[{name:'link',attributes:{href:'u'}}],links:[{href:'v'}]},entries:[]}))+'/'+JSON.stringify(api.fsWriteAtom('s/flat.atom',[{title:'A'}],{indent:0,declaration:false}).text)+','+err(()=>api.fsWriteAtom('s/ok.atom',[{title:'A'}],{indent:9}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxEntries:1}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxDepth:1}))+','+err(()=>api.fsReadAtom('s/ok.atom',{maxBytes:2}))+','+err(()=>api.fsReadAtom('s/bin.dat'))+','+api.fsReadAtom('s/ok.atom').feed.values.title+','+err(()=>api.fsReadAtom('s'))+','+err(()=>api.fsReadAtom('nope'))+','+err(()=>api.fsReadAtom('dangle'))+','+err(()=>api.fsReadAtom('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"<feed xmlns=\\\"http://www.w3.org/2005/Atom\\\">\\n<entry>\\n<title>A</title>\\n</entry>\\n</feed>\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 102: fsReadJsonFeed/fsWriteJsonFeed JSON Feed face. *)
+  check_glue "jsonfeed102 read feed write"
+    lk55_src
+    (shim_js
+     ^ "const FEED=JSON.stringify({version:'https://jsonfeed.org/version/1.1',title:'News',home_page_url:'http://x.test/',authors:[{name:'Ann'}],_ext:{a:1},items:[{id:'1',title:'Post',content_text:'hi',tags:['Tech','World'],date_published:'2026-12-29T01:02:03+08:00'},{id:2,content_html:'<p>two</p>'}]});"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'jf102a',webFsFiles:{'s/a.json':FEED}});"
+     ^ "const r=api.fsReadJsonFeed('s/a.json');"
+     ^ "const w=api.fsWriteJsonFeed('s/out.json',r,{indent:0});"
+     ^ "const back=api.fsReadJsonFeed('s/out.json');"
+     ^ "const w2=api.fsWriteJsonFeed('s/arr.json',[{id:'x',content_text:'Solo'}],{title:'Arr',indent:0});"
+     ^ "console.log([r.version,r.title,r.items[0].tags.join('/'),r.feed._ext.a,r.itemCount,JSON.stringify(w.text),back.items[1].id,JSON.stringify(w2.text)].join('|'))")
+    "https://jsonfeed.org/version/1.1|News|Tech/World|1|2|\"{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"News\\\",\\\"home_page_url\\\":\\\"http://x.test/\\\",\\\"authors\\\":[{\\\"name\\\":\\\"Ann\\\"}],\\\"_ext\\\":{\\\"a\\\":1},\\\"items\\\":[{\\\"id\\\":\\\"1\\\",\\\"title\\\":\\\"Post\\\",\\\"content_text\\\":\\\"hi\\\",\\\"tags\\\":[\\\"Tech\\\",\\\"World\\\"],\\\"date_published\\\":\\\"2026-12-29T01:02:03+08:00\\\"},{\\\"id\\\":2,\\\"content_html\\\":\\\"<p>two</p>\\\"}]}\\n\"|2|\"{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"Arr\\\",\\\"items\\\":[{\\\"id\\\":\\\"x\\\",\\\"content_text\\\":\\\"Solo\\\"}]}\\n\"";
+  check_glue "jsonfeed102 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const FEED=JSON.stringify({version:'https://jsonfeed.org/version/1.1',title:'A',items:[{id:'1',content_text:'I'}]});"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'jf102b',webFsFiles:{'s/feed.json':FEED}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('feed.json','s/link.json');"
+     ^ "api.fsLink('s/feed.json','s/hard.json');"
+     ^ "api.fsChmod('s/feed.json',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteJsonFeed('s/link.json',[{id:'b',content_text:'B'}],{title:'B'});"
+     ^ "const w2=api.fsWriteJsonFeed('new/deep/cfg.json',[{id:'c',content_text:'C'}],{title:'C',createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadJsonFeed('s/feed.json').title+','+api.fsReadJsonFeed('s/hard.json').title+','+api.fsStat('s/feed.json').mode.toString(8)+','+w2.created+','+api.fsReadJsonFeed('new/deep/cfg.json').title+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/feed.json|modify:s/hard.json|create:new|create:new/deep|create:new/deep/cfg.json";
+  check_glue "jsonfeed102 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const FEED=JSON.stringify({version:'https://jsonfeed.org/version/1.1',title:'A',_ext:{a:{b:1}},items:[{id:'1',content_text:'I'},{id:'2',content_text:'J'}]});"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'jf102c',webFsFiles:{'s/ok.json':FEED,'s/badver.json':'{\\\"version\\\":\\\"1.1\\\",\\\"title\\\":\\\"T\\\",\\\"items\\\":[]}','s/noid.json':'{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"T\\\",\\\"items\\\":[{\\\"content_text\\\":\\\"x\\\"}]}','s/nocontent.json':'{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"T\\\",\\\"items\\\":[{\\\"id\\\":\\\"1\\\"}]}','s/baddate.json':'{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"T\\\",\\\"items\\\":[{\\\"id\\\":\\\"1\\\",\\\"content_text\\\":\\\"x\\\",\\\"date_published\\\":\\\"yesterday\\\"}]}','s/syntax.json':'{oops'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadJsonFeed('s/badver.json'))+','+err(()=>api.fsReadJsonFeed('s/noid.json'))+','+err(()=>api.fsReadJsonFeed('s/nocontent.json'))+','+err(()=>api.fsReadJsonFeed('s/baddate.json'))+','+err(()=>api.fsReadJsonFeed('s/syntax.json'))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'T',items:[{id:'1'}]}))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',[{id:'1',content_text:'x'}]))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'A',items:[]},{title:'B'}))+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{feed:{title:'T',items:[{id:'1',content_text:'a'}]},items:[{id:'2',content_text:'b'}]}))+'/'+JSON.stringify(api.fsWriteJsonFeed('s/arr.json',[{id:'x',content_text:'Solo'}],{title:'Arr',indent:0}).text)+','+err(()=>api.fsWriteJsonFeed('s/ok.json',{title:'T',items:[]},{indent:11}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxItems:1}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxDepth:2}))+','+err(()=>api.fsReadJsonFeed('s/ok.json',{maxBytes:2}))+','+err(()=>api.fsReadJsonFeed('s/bin.dat'))+','+api.fsReadJsonFeed('s/ok.json').title+','+err(()=>api.fsReadJsonFeed('s'))+','+err(()=>api.fsReadJsonFeed('nope'))+','+err(()=>api.fsReadJsonFeed('dangle'))+','+err(()=>api.fsReadJsonFeed('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL/\"{\\\"version\\\":\\\"https://jsonfeed.org/version/1.1\\\",\\\"title\\\":\\\"Arr\\\",\\\"items\\\":[{\\\"id\\\":\\\"x\\\",\\\"content_text\\\":\\\"Solo\\\"}]}\\n\",EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9917,7 +9956,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 440000)
+     && String.length g_fs < 455000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
