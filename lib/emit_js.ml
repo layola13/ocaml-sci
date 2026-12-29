@@ -59694,6 +59694,328 @@ let tailmerge_body orig =
     end
   end
 
+(* Thunk param drop (js138 audit, opt-in checkpoint;
+   SA_JS_THUNK_PDROP=1 enables, default off): assembled-
+   output pass after tailmerge.  A thunk template
+   [NAME=(a,b,c,µ0,...)=>{...}] whose body never reads
+   [a] or [b] (masked token scan; nested closures
+   capturing [a]/[b] count as reads, shadowing params
+   also count, so the scan is conservative) and which
+   has at least 100 wrappers [(a,b,c)=>NAME(a,b,c,vals)]
+   drops [a,b,] from the template parameters and from
+   every wrapper forwarding list, saving 4 bytes per
+   wrapper plus 4 at the definition.  The wrapper
+   keeps arity 3 ([.length] unchanged); the template
+   is referenced only by its definition and wrappers
+   (standalone-name census), so its arity change is
+   unobservable.  On the js137 connect only [_q]
+   (222 wrappers) and [_z] (104) qualify: text sim
+   raw -1,312 / gzip9 -188 / brotli11 -57.  Dropping
+   for every qualifying template regardless of wrapper
+   count measures brotli +82, and the >=100 threshold
+   is the measured profitability gate (empirical, like
+   the js113 if-brace threshold); [_A] (61 wrappers,
+   a/b unused) is excluded by it.  Guards: dynamic
+   surface ([eval(], [new Function], [globalThis[])
+   abort, template literal abort, strings/comments/
+   regex literals masked verbatim before scanning.
+   Please BEAR review the unused-param token scan and
+   the wrapper-count threshold. *)
+let thunk_pdrop =
+  match Sys.getenv_opt "SA_JS_THUNK_PDROP" with
+  | Some "1" -> true
+  | _ -> false
+
+let thunk_pdrop_body orig =
+  if not thunk_pdrop then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis["
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        (* Standalone token census over the masked text. *)
+        let token_count name =
+          let cnt = ref 0 in
+          let j = ref 0 in
+          while !j < n do
+            if is_ident m.[!j] && not (is_digit m.[!j])
+            then begin
+              let start = !j in
+              while !j < n && is_ident m.[!j] do incr j done;
+              if String.sub m start (!j - start) = name
+              then incr cnt
+            end
+            else incr j
+          done;
+          !cnt
+        in
+        let edits = ref [] in
+        let j = ref 0 in
+        while !j < n do
+          if
+            m.[!j] = '_'
+            && (!j = 0 || not (is_ident m.[!j - 1]))
+          then begin
+            let start = !j in
+            while !j < n && is_ident m.[!j] do incr j done;
+            let name = String.sub m start (!j - start) in
+            if starts_with_at m !j "=(a,b,c," then begin
+              (* Parameter list up to [)=>{]. *)
+              let p0 = !j + 2 in
+              let p = ref p0 in
+              while !p < n && m.[!p] <> ')' do incr p done;
+              if
+                !p < n
+                && starts_with_at m !p ")=>{"
+              then begin
+                let params =
+                  String.sub m p0 (!p - p0)
+                in
+                let plist =
+                  String.split_on_char ',' params
+                in
+                let mu_ok =
+                  match plist with
+                  | "a" :: "b" :: "c" :: rest ->
+                      rest <> []
+                      && List.for_all
+                           (fun q ->
+                             String.length q >= 3
+                             && q.[0] = '\xc2'
+                             && q.[1] = '\xb5')
+                           rest
+                  | _ -> false
+                in
+                if mu_ok then begin
+                  (* Brace-match the template body. *)
+                  let b0 = !p + 3 in
+                  let depth = ref 0 in
+                  let q = ref b0 in
+                  let closed = ref false in
+                  while (not !closed) && !q < n do
+                    (match m.[!q] with
+                     | '{' -> incr depth
+                     | '}' ->
+                         decr depth;
+                         if !depth = 0 then closed := true
+                     | _ -> ());
+                    incr q
+                  done;
+                  if !closed then begin
+                    let body =
+                      String.sub m b0 (!q - b0)
+                    in
+                    let reads_ab =
+                      let found = ref false in
+                      let k = ref 0 in
+                      let bn = String.length body in
+                      while !k < bn do
+                        if
+                          is_ident body.[!k]
+                          && not (is_digit body.[!k])
+                        then begin
+                          let st = !k in
+                          while
+                            !k < bn && is_ident body.[!k]
+                          do
+                            incr k
+                          done;
+                          let tok =
+                            String.sub body st (!k - st)
+                          in
+                          if tok = "a" || tok = "b" then
+                            found := true
+                        end
+                        else incr k
+                      done;
+                      !found
+                    in
+                    if not reads_ab then begin
+                      let wpat =
+                        "(a,b,c)=>" ^ name ^ "(a,b,c,"
+                      in
+                      let lw = String.length wpat in
+                      let sites = ref [] in
+                      let k = ref 0 in
+                      while !k + lw <= n do
+                        if starts_with_at m !k wpat then begin
+                          sites := !k :: !sites;
+                          k := !k + lw
+                        end
+                        else incr k
+                      done;
+                      let sites = List.rev !sites in
+                      if
+                        List.length sites >= 100
+                        && token_count name
+                           = List.length sites + 1
+                      then begin
+                        edits :=
+                          (start + String.length name + 2)
+                          :: !edits;
+                        List.iter
+                          (fun pos ->
+                            edits :=
+                              (pos + 9
+                               + String.length name + 1)
+                              :: !edits)
+                          sites
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+          else incr j
+        done;
+        match !edits with
+        | [] -> orig
+        | edits ->
+            let edits = List.sort compare edits in
+            let out = Buffer.create n in
+            let last = ref 0 in
+            List.iter
+              (fun pos ->
+                Buffer.add_substring out s !last
+                  (pos - !last);
+                last := pos + 4)
+              edits;
+            Buffer.add_substring out s !last (n - !last);
+            Buffer.contents out
+      end
+    end
+  end
+
 let emit_js ?(test_mode = false) m ~format =
   let ctx =
     {
@@ -60088,7 +60410,7 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  tailmerge_body
+  thunk_pdrop_body (tailmerge_body
     (fixedgen_body
     (asm_compact_body
     (semi_brace3_body
@@ -60099,4 +60421,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))))
+    ^ join_body body)))))
