@@ -32657,8 +32657,10 @@ let band0_body body =
     end
   end
 
-(* Thunk template (js129 audit, A/B default off;
-   SA_JS_THUNK=1 enables): groups of >=4 anonymous
+(* Thunk template (js129 audit, default on since
+   2026-12-29 per muse DM98039 three-negative rule
+   after harness 24/24 thunk; SA_JS_THUNK=0
+   disables): groups of >=4 anonymous
    table functions [function(a,b,c){...}] whose
    token skeletons are identical once number
    literals and [Cxxx]/[Fxxx] const/fn refs are
@@ -32701,8 +32703,8 @@ let band0_body body =
    argument and the extra-call perf. *)
 let thunk =
   match Sys.getenv_opt "SA_JS_THUNK" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let thunk_body body =
   if not thunk then body
