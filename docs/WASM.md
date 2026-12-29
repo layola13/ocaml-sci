@@ -1760,6 +1760,41 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   缺失/悬空 ENOENT:3、成环 ELOOP:40。授权/
   OPFS 走 overlay。glue 上限 e2e<290000
   （283804）、fs-only<280000。
+- **JS Java properties 配置面（cluster 88，本地分支待集成）**：
+  `api.fsReadProperties(path,{maxBytes?,maxKeys?,
+  duplicate?})` 回 `{path,size,values,keys,
+  keyCount}`，值恒字符串。java.util.Properties
+  load 语义：空行与 `#`/`!` 注释（前导空白后）
+  跳过；键由未转义 `=`/`:`/空白终止，其后空白
+  与至多一个分隔符跳过（`key=value`/`key:value`/
+  `key value`/裸键回 `""`）；奇数尾反斜杠续行
+  并剥下行前导空白；键值转义 `\t \n \r \f
+  \\ \' \"` 与 `\uXXXX`（多 u 容许），其余
+  转义字符即自身（`\ \= \: \# \!`）；值尾
+  空白保留；空键容许（`=value` Java 形）。
+  坏 `\u` 转义、裸控制字符、重复键（缺省
+  `duplicate:"error"`，`"last"` 保末）皆
+  EINVAL:1 带 `e.line` 无部分。BOM 剥、NUL
+  二进制 EINVAL:1。
+  `api.fsWriteProperties(path,values,{sort?,
+  ascii?,newline?,maxBytes?,maxKeys?,
+  createParents?,mode?,uid?,gid?,lastModified?})`
+  回 `{path,size,written,created,keyCount,text}`：
+  扁平对象，值 string/有限 number/boolean/null
+  （null 写空）；键转义空格 `=:#!` 反斜杠与
+  控制字符，值转义前导空格 `=:#!` 反斜杠与
+  控制字符；非 ASCII 缺省写 `\uXXXX`（Java
+  store 形），`{ascii:false}` 保 UTF-8。嵌套/
+  数组/bigint/Date/undefined/function/symbol
+  值、键值含 NUL 皆 EINVAL:1，先完整序列化后
+  写、目标不变。maxBytes 缺省 1048576、
+  maxKeys 10000，超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限 e2e<295000（290817）、
+  fs-only<285000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

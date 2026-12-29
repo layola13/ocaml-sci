@@ -6723,6 +6723,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadHex"; "fsWriteHex";
         "fsReadYaml"; "fsWriteYaml";
         "fsReadXml"; "fsWriteXml";
+        "fsReadProperties"; "fsWriteProperties";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6842,6 +6843,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteYaml" line
                 || starts "    fsReadXml" line
                 || starts "    fsWriteXml" line
+                || starts "    fsReadProperties" line
+                || starts "    fsWriteProperties" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -14998,6 +15001,207 @@ function saDefaultHost(ctx) {
       options, false);
     return { ...r, elementCount, text };
   };
+  // fsReadProperties/fsWriteProperties (cluster 88):
+  // Java properties config face pairing fsReadIni/
+  // fsReadEnv. java.util.Properties load semantics;
+  // serialize fully before any write.
+  const fsPropsCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000)];
+  };
+  ctx.fsReadProperties = (path, options = {}) => {
+    const face = "fsReadProperties";
+    const [maxBytes, maxKeys] =
+      fsPropsCap(face, options);
+    const duplicate = options.duplicate ?? "error";
+    if (duplicate !== "error" && duplicate !== "last")
+      throw fsDirErr("EINVAL", 1, face
+        + " duplicate must be \"error\" or \"last\"");
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (ln, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + ln + ": " + msg + " at " + norm);
+      err.line = ln;
+      return err;
+    };
+    const unescape = (s, ln) => {
+      let out = "";
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c !== "\\") { out += c; continue; }
+        const n = s[++i];
+        if (n === undefined)
+          throw bad(ln, "trailing backslash");
+        if (n === "t") out += "\t";
+        else if (n === "n") out += "\n";
+        else if (n === "r") out += "\r";
+        else if (n === "f") out += "\f";
+        else if (n === "u") {
+          while (s[i + 1] === "u") i++;
+          const hex = s.slice(i + 1, i + 5);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex))
+            throw bad(ln,
+              "bad unicode escape \\u" + hex);
+          out += String.fromCharCode(
+            parseInt(hex, 16));
+          i += 4;
+        } else out += n;
+      }
+      return out;
+    };
+    const phys = text.split(/\r\n|\r|\n/);
+    const values = {}, keys = [];
+    for (let i = 0; i < phys.length; i++) {
+      const ln = i + 1;
+      let line = phys[i];
+      for (;;) {
+        let bs = 0;
+        while (bs < line.length
+            && line[line.length - 1 - bs] === "\\")
+          bs++;
+        if (bs %% 2 === 0 || i + 1 >= phys.length)
+          break;
+        i++;
+        line = line.slice(0, -1)
+          + phys[i].replace(/^[ \t\f]+/, "");
+      }
+      if (/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(line))
+        throw bad(ln, "control character");
+      const body = line.replace(/^[ \t\f]+/, "");
+      if (body === "" || body[0] === "#"
+          || body[0] === "!")
+        continue;
+      let j = 0;
+      while (j < body.length) {
+        const c = body[j];
+        if (c === "\\") { j += 2; continue; }
+        if (c === "=" || c === ":" || c === " "
+            || c === "\t" || c === "\f")
+          break;
+        j++;
+      }
+      const key = unescape(body.slice(0, j), ln);
+      while (j < body.length
+          && " \t\f".includes(body[j])) j++;
+      if (body[j] === "=" || body[j] === ":") {
+        j++;
+        while (j < body.length
+            && " \t\f".includes(body[j])) j++;
+      }
+      const value = unescape(body.slice(j), ln);
+      if (key in values && duplicate === "error")
+        throw bad(ln, "duplicate key " + key);
+      if (!(key in values)) {
+        if (keys.length >= maxKeys)
+          throw bad(ln, "over maxKeys " + maxKeys
+            + "; raise the cap");
+        keys.push(key);
+      }
+      values[key] = value;
+    }
+    return { path: norm, size: got.bytes.length,
+      values, keys, keyCount: keys.length };
+  };
+  ctx.fsWriteProperties = (path, data,
+      options = {}) => {
+    const face = "fsWriteProperties";
+    const [maxBytes, maxKeys] =
+      fsPropsCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("values must be an object");
+    let entries = Object.entries(data);
+    if (entries.length > maxKeys)
+      throw bad(entries.length
+        + " keys over maxKeys " + maxKeys
+        + "; raise the cap");
+    if (options.sort)
+      entries = entries.slice()
+        .sort((a, b) => a[0] < b[0] ? -1
+          : a[0] > b[0] ? 1 : 0);
+    const ascii = options.ascii !== false;
+    const esc = (s, isKey) => {
+      let out = "";
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i], code = s.charCodeAt(i);
+        if (c === "\\") out += "\\\\";
+        else if (c === "\t") out += "\\t";
+        else if (c === "\n") out += "\\n";
+        else if (c === "\r") out += "\\r";
+        else if (c === "\f") out += "\\f";
+        else if (c === " " && (isKey || i === 0))
+          out += "\\ ";
+        else if ("=:#!".includes(c))
+          out += "\\" + c;
+        else if (code < 0x20 || code === 0x7f
+            || (ascii && code > 0x7e))
+          out += "\\u"
+            + code.toString(16).padStart(4, "0");
+        else out += c;
+      }
+      return out;
+    };
+    const out = [];
+    for (const [k, v] of entries) {
+      if (k.includes("\0"))
+        throw bad("key contains NUL");
+      let s;
+      if (v === null) s = "";
+      else if (typeof v === "boolean"
+          || (typeof v === "number"
+              && Number.isFinite(v)))
+        s = String(v);
+      else if (typeof v === "string") s = v;
+      else throw bad("values must be string, finite"
+        + " number, boolean or null");
+      if (s.includes("\0"))
+        throw bad("value contains NUL");
+      out.push(esc(k, true) + "=" + esc(s, false));
+    }
+    let text = out.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount: entries.length,
+      text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -20750,6 +20954,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteYaml(path, value, options) { if (!ctx.fsWriteYaml) throw new Error("sa-wasm: fsWriteYaml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteYaml(path, value, options); },
     fsReadXml(path, options) { if (!ctx.fsReadXml) throw new Error("sa-wasm: fsReadXml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadXml(path, options); },
     fsWriteXml(path, value, options) { if (!ctx.fsWriteXml) throw new Error("sa-wasm: fsWriteXml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteXml(path, value, options); },
+    fsReadProperties(path, options) { if (!ctx.fsReadProperties) throw new Error("sa-wasm: fsReadProperties needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadProperties(path, options); },
+    fsWriteProperties(path, values, options) { if (!ctx.fsWriteProperties) throw new Error("sa-wasm: fsWriteProperties needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteProperties(path, values, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 290000
+     && String.length e2e_glue < 295000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9301,6 +9301,44 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadXml('s/mismatch.xml'))+','+err(()=>api.fsReadXml('s/doctype.xml'))+','+err(()=>api.fsReadXml('s/dupattr.xml'))+','+err(()=>api.fsReadXml('s/entity.xml'))+','+err(()=>api.fsReadXml('s/tworoots.xml'))+','+err(()=>api.fsReadXml('s/unclosed.xml'))+','+err(()=>api.fsReadXml('s/badname.xml'))+','+err(()=>api.fsReadXml('s/outside.xml'))+','+err(()=>api.fsReadXml('s/bare.xml'))+','+err(()=>api.fsWriteXml('s/ok.xml',circ))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:1n}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:undefined}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:new Date(0)}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{a:1,b:2}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:[1,2]}))+','+err(()=>api.fsWriteXml('s/ok.xml',{'1bad':1}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{'@a':{}}}))+','+err(()=>api.fsWriteXml('s/ok.xml',{cfg:{a:1}},{indent:9}))+','+err(()=>api.fsReadXml('s/ok.xml',{maxElements:1}))+','+err(()=>api.fsReadXml('s/ok.xml',{maxBytes:2}))+','+err(()=>api.fsReadXml('s/bin.dat'))+','+api.fsReadXml('s/ok.xml').value.cfg.a+','+err(()=>api.fsReadXml('s'))+','+err(()=>api.fsReadXml('nope'))+','+err(()=>api.fsReadXml('dangle'))+','+err(()=>api.fsReadXml('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 88: fsReadProperties/fsWriteProperties
+     Java properties config face. *)
+  check_glue "props88 read separators continuation escapes write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'props88a',webFsFiles:{'s/app.properties':String.fromCharCode(0xfeff)+'# comment\\n! bang\\napp.name = demo\\napp\\\\ host: example.test\\nport 8080\\nempty=\\nbare\\nesc=tab\\\\there nl\\\\nhere uni\\\\u0041\\\\uu00e9\\ncont=one \\\\\\n   two three\\nspaced\\\\ key = v\\\\ with\\\\ spaces\\nlead=\\\\  padded\\ntrail=keep  \\n=emptykey\\n'}});"
+     ^ "const r=api.fsReadProperties('s/app.properties');const v=r.values;"
+     ^ "const w=api.fsWriteProperties('s/out.properties',{host:'h','a b':'x=y:z',lead:' padded',uni:'é',n:42,ok:true,empty:'',nothing:null});"
+     ^ "const back=api.fsReadProperties('s/out.properties').values;"
+     ^ "console.log(v['app.name']+','+v['app host']+','+v.port+','+JSON.stringify(v.empty)+','+JSON.stringify(v.bare)+','+JSON.stringify(v.esc)+','+v.cont+','+v['spaced key']+','+JSON.stringify(v.lead)+','+JSON.stringify(v.trail)+','+v['']+','+r.keyCount+','+w.created+'/'+w.keyCount+','+JSON.stringify(w.text)+','+back.host+'/'+back['a b']+'/'+JSON.stringify(back.lead)+'/'+back.uni+'/'+back.n+'/'+back.ok+'/'+JSON.stringify(back.nothing))")
+    "demo,example.test,8080,\"\",\"\",\"tab\\there nl\\nhere uniAé\",one two three,v with spaces,\"  padded\",\"keep  \",emptykey,11,true/8,\"host=h\\na\\\\ b=x\\\\=y\\\\:z\\nlead=\\\\ padded\\nuni=\\\\u00e9\\nn=42\\nok=true\\nempty=\\nnothing=\\n\",h/x=y:z/\" padded\"/é/42/true/\"\"";
+  check_glue "props88 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'props88b',webFsFiles:{'s/app.properties':'a=1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.properties','s/link.properties');"
+     ^ "api.fsLink('s/app.properties','s/hard.properties');"
+     ^ "api.fsChmod('s/app.properties',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteProperties('s/link.properties',{b:'y'});"
+     ^ "const w2=api.fsWriteProperties('new/deep/cfg.properties',{k:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadProperties('s/app.properties').values.b+','+api.fsReadProperties('s/hard.properties').values.b+','+api.fsStat('s/app.properties').mode.toString(8)+','+w2.created+','+api.fsReadProperties('new/deep/cfg.properties').values.k+','+seen.join('|'))")
+    "false,y,y,640,true,v,modify:s/app.properties|modify:s/hard.properties|create:new|create:new/deep|create:new/deep/cfg.properties";
+  check_glue "props88 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'props88c',webFsFiles:{'s/ok.properties':'a=1\\n','s/dup.properties':'a=1\\na=2\\n','s/baduni.properties':'a=\\\\u12xz\\n','s/shortuni.properties':'a=\\\\u12\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsWriteFile('s/ctrl.properties','a=x\\x01y\\n');"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadProperties('s/dup.properties'))+','+api.fsReadProperties('s/dup.properties',{duplicate:'last'}).values.a+','+err(()=>api.fsReadProperties('s/baduni.properties'))+','+err(()=>api.fsReadProperties('s/shortuni.properties'))+','+err(()=>api.fsReadProperties('s/ctrl.properties'))+','+err(()=>api.fsReadProperties('s/ok.properties',{duplicate:'x'}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:{}}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:[1]}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:1n}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:undefined}))+','+err(()=>api.fsWriteProperties('s/ok.properties',{a:new Date(0)}))+','+err(()=>api.fsWriteProperties('s/ok.properties',[1]))+','+api.fsWriteProperties('s/uni.properties',{a:'é'},{ascii:false}).text.trim()+','+err(()=>api.fsReadProperties('s/ok.properties',{maxKeys:0}))+','+err(()=>api.fsReadProperties('s/ok.properties',{maxBytes:2}))+','+err(()=>api.fsReadProperties('s/bin.dat'))+','+api.fsReadProperties('s/ok.properties').values.a+','+err(()=>api.fsReadProperties('s'))+','+err(()=>api.fsReadProperties('nope'))+','+err(()=>api.fsReadProperties('dangle'))+','+err(()=>api.fsReadProperties('loop')))")
+    "EINVAL:2,2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,a=é,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9360,7 +9398,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 280000)
+     && String.length g_fs < 285000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
