@@ -2113,7 +2113,7 @@ L_ENTRY:
        helpers (Module/streaming entry) add ~1.8k;
        glue free-list api.memAlloc/memFree adds ~0.9k,
        measured 9492 *)
-    (String.length g0 < 9800
+    (String.length g0 < 13000
      && not (glue_has g0 "saDefaultHost")
      && not (glue_has g0 "saSha256")
      && glue_has g0 "defaultHostExterns = []")
@@ -2131,7 +2131,7 @@ L_ENTRY:
      && not (glue_has g1 "fd_open:")
      && not (glue_has g1 "sa_http_client_req_send:")
      && not (glue_has g1 "saSha256")
-     && String.length g1 < 12000)
+     && String.length g1 < 13500)
     (Printf.sprintf "glue %d bytes" (String.length g1));
   let g2 = glue_of {|
 @const ALG = utf8:"sha256"
@@ -10037,6 +10037,52 @@ L_ENTRY:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadSitemap('s/root.xml'))+','+err(()=>api.fsReadSitemap('s/noloc.xml'))+','+err(()=>api.fsReadSitemap('s/rel.xml'))+','+err(()=>api.fsReadSitemap('s/freq.xml'))+','+err(()=>api.fsReadSitemap('s/prio.xml'))+','+err(()=>api.fsReadSitemap('s/idxfreq.xml'))+','+err(()=>api.fsReadSitemap('s/syntax.xml'))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[{loc:'/rel'}]))+','+err(()=>api.fsWriteSitemap('s/ok.xml',{kind:'sitemapindex',urls:[{loc:'http://x.test/'}]}))+','+err(()=>api.fsWriteSitemap('s/ok.xml',{entries:[{loc:'http://x.test/'}],urls:[{loc:'http://x.test/2'}]}))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[{loc:'http://x.test/',bogus:1}]))+','+err(()=>api.fsWriteSitemap('s/ok.xml',[],{indent:9}))+','+err(()=>api.fsReadSitemap('s/ok.xml',{maxUrls:1}))+','+err(()=>api.fsReadSitemap('s/ok.xml',{maxBytes:2}))+','+err(()=>api.fsReadSitemap('s/bin.dat'))+','+api.fsReadSitemap('s/ok.xml').entryCount+','+err(()=>api.fsReadSitemap('s'))+','+err(()=>api.fsReadSitemap('nope'))+','+err(()=>api.fsReadSitemap('dangle'))+','+err(()=>api.fsReadSitemap('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 104: runtime memory probe three points. *)
+  check_glue "mem104 three points byteLength rss code"
+    {|
+@const P = utf8:"notes/hello.txt"
+@const DATA = utf8:"hello-web"
+@extern sa_fs_write_file(&path: ptr, path_len: u64, &buf: ptr, len: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    st = call @sa_fs_write_file(&P, 15, &DATA, 9)
+    ok = eq st, 0
+    br ok -> L_YES, L_NO
+L_YES:
+    return 42
+L_NO:
+    return 0
+|}
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'mem104a'});"
+     ^ "const s0=api.memSnapshot('instantiate');"
+     ^ "const rc=api.instance.exports.main();"
+     ^ "const s1=api.memSnapshot('version');"
+     ^ "const hold=api.memAlloc(4194304);"
+     ^ "const s2=api.memSnapshot('turn');"
+     ^ "const rep=api.memReport();"
+     ^ "console.log([rc,s0.label,s1.label,s2.label,s1.byteLength>=s0.byteLength,s2.byteLength-s0.byteLength>=4194304,s2.pages*65536===s2.byteLength,s0.codeSectionBytes>0,s0.moduleBytes===bytes.length,s0.rss>0,rep.snapshots.length,rep.deltas.length,rep.deltas[1].byteLengthDelta>=4194304,rep.codeSectionBytes===s0.codeSectionBytes].join('|'))")
+    "42|instantiate|version|turn|true|true|true|true|true|true|3|2|true|true";
+  check_glue "mem104 sections reset errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'mem104b'});"
+     ^ "api.memSnapshot('a');"
+     ^ "const rep=api.memReport();"
+     ^ "const sum=rep.sections.reduce((x,y)=>x+y.bytes,0);"
+     ^ "const code=rep.sections.find((x)=>x.id===10);"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const bad=err(()=>api.memSnapshot(''))+','+err(()=>api.memSnapshot(7));"
+     ^ "api.memReset();"
+     ^ "console.log([code.name,code.bytes===rep.codeSectionBytes,sum<=rep.moduleBytes,rep.sections.some((x)=>x.name==='name'||x.id===0),bad,api.memReport().snapshots.length].join('|'))")
+    "code|true|true|true|EINVAL,EINVAL|0";
+  check_glue "mem104 module source null code rss"
+    lk55_src
+    ("const g=await import('./glue.mjs');const mod=await g.compileSaWasmModule(bytes);"
+     ^ "const api=await instantiateSaWasm(mod,{},['cap_fs'],{localStorage:{getItem:()=>null,setItem:()=>{},removeItem:()=>{},key:()=>null,length:0},fsRoot:'mem104c'});"
+     ^ "const s=api.memSnapshot('instantiate');"
+     ^ "console.log([s.codeSectionBytes,s.moduleBytes,api.memReport().sections,s.rss>0,s.byteLength>0].join('|'))")
+    "|||true|true";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10077,7 +10123,7 @@ L_ENTRY:
      && not (glue_has g_fetch "ssePost")
      && not (glue_has g_fetch "openEntry")
      && not (glue_has g_fetch "descriptorAlloc")
-     && String.length g_fetch < 20000)
+     && String.length g_fetch < 21500)
     (Printf.sprintf "fetch glue %d bytes" (String.length g_fetch));
   let g_fs = glue_of {|
 @const P = utf8:"notes/hello.txt"
@@ -10629,7 +10675,7 @@ L_NO:
      && not (glue_has g_md5 "komodoFs")
      && not (glue_has g_md5 "authOverlay")
      && not (glue_has g_md5 "saSha256")
-     && String.length g_md5 < 14000)
+     && String.length g_md5 < 15500)
     (Printf.sprintf "md5 glue %d bytes"
        (String.length g_md5));
   (* runtime-mem slim: sa_mem_free/realloc free-list reuse.

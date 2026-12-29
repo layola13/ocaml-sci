@@ -28282,6 +28282,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     };
   }
   const src = await saWasmResolveSource(source);
+  ctx.memBytes = saWasmIsBytes(src) ? src : null;
+  ctx.memSnaps = [];
   let module, instance;
   if (src instanceof WebAssembly.Module) {
     module = src;
@@ -28548,6 +28550,83 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     memoryPages() {
       return instance.exports.memory.buffer.byteLength / 65536;
     },
+    // Cluster 104: runtime memory probe.  Snapshot the
+    // three acceptance points (instantiate / --version /
+    // real turn) with linear byteLength, heap frontier,
+    // Node RSS (null in browser, disclosed) and the wasm
+    // code-section size parsed from the source bytes
+    // (null for Module/streaming sources, disclosed;
+    // bytes source reference is retained for parsing).
+    memSections() {
+      if (ctx.memSectionsCache) return ctx.memSectionsCache;
+      const b = ctx.memBytes;
+      if (!b) return null;
+      const u = ArrayBuffer.isView(b)
+        ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
+        : new Uint8Array(b);
+      const names = ["custom","type","import","function",
+        "table","memory","global","export","start",
+        "element","code","data","datacount","tag"];
+      const out = [];
+      let i = 8;
+      const leb = () => { let v = 0, sh = 0;
+        for (;;) { const c = u[i++]; v += (c & 127) * 2 ** sh;
+          if (!(c & 128)) return v; sh += 7; } };
+      while (i < u.length) {
+        const id = u[i++]; const size = leb();
+        out.push({ id, name: names[id] || ("section" + id),
+          bytes: size });
+        i += size;
+      }
+      ctx.memSectionsCache = out;
+      return out;
+    },
+    memSnapshot(label) {
+      if (typeof label !== "string" || !label) {
+        const e = new Error("sa-wasm: memSnapshot label");
+        e.code = "EINVAL"; e.errno = 1; throw e;
+      }
+      const secs = this.memSections();
+      const code = secs
+        ? (secs.find((x) => x.id === 10) || {}).bytes ?? null
+        : null;
+      const proc = globalThis.process;
+      const mu = proc && proc.memoryUsage
+        ? proc.memoryUsage() : null;
+      const snap = { label,
+        byteLength: instance.exports.memory.buffer.byteLength,
+        pages: instance.exports.memory.buffer.byteLength / 65536,
+        heapPtr: instance.exports.sa_heap_ptr
+          ? instance.exports.sa_heap_ptr.value : null,
+        rss: mu ? mu.rss : null,
+        heapUsed: mu ? mu.heapUsed : null,
+        codeSectionBytes: code,
+        moduleBytes: ctx.memBytes
+          ? (ctx.memBytes.byteLength ?? null) : null,
+        at: Date.now() };
+      ctx.memSnaps.push(snap);
+      return snap;
+    },
+    memReport() {
+      const snaps = ctx.memSnaps.slice();
+      const deltas = [];
+      for (let i = 1; i < snaps.length; i++)
+        deltas.push({ from: snaps[i - 1].label,
+          to: snaps[i].label,
+          byteLengthDelta:
+            snaps[i].byteLength - snaps[i - 1].byteLength,
+          rssDelta: snaps[i].rss !== null
+              && snaps[i - 1].rss !== null
+            ? snaps[i].rss - snaps[i - 1].rss : null });
+      const secs = this.memSections();
+      return { snapshots: snaps, deltas,
+        sections: secs,
+        codeSectionBytes: snaps.length
+          ? snaps[0].codeSectionBytes : null,
+        moduleBytes: snaps.length
+          ? snaps[0].moduleBytes : null };
+    },
+    memReset() { ctx.memSnaps = []; },
     gcReserveMiB() {
       return Math.min(960, Math.max(1,
         Number(options.gcReserveMiB) || 512));

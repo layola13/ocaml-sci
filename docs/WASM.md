@@ -2528,6 +2528,30 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   inode、mode/owner、watch），回写结果加
   kind、entryCount 与 text。
   glue 上限 e2e<480000（471234）、fs-only<470000。
+- **runtime 内存探针（cluster 104）**：
+  `api.memSnapshot(label)` 在三验收点
+  （实例化后 / `--version` 后 / 真实 turn 后）
+  记录 `{label,byteLength,pages,heapPtr,rss,
+  heapUsed,codeSectionBytes,moduleBytes,at}`：
+  byteLength 为 linear memory 当前字节数
+  （grow 只进不退，尾 reserve 未 commit 不计，
+  见 mmap lazy-commit），heapPtr 为 bump 前沿
+  （无 sa_heap_ptr 导出时 null），rss/heapUsed
+  为 Node `process.memoryUsage()`（浏览器
+  null，已披露），codeSectionBytes 为源字节
+  解析的 code section（id 10）字节数、
+  moduleBytes 为源字节总数；Module/流式源
+  无字节可解析，两者 null（已披露），字节源
+  引用被保留供解析（已披露）。label 须非空
+  字符串否则 EINVAL:1；同名 label 容许追加
+  （已披露）。`api.memReport()` 回
+  `{snapshots,deltas,sections,codeSectionBytes,
+  moduleBytes}`，deltas 为相邻点
+  byteLengthDelta/rssDelta（rss 任一 null 时
+  null），sections 为全部 section
+  `{id,name,bytes}` 表（Module/流式源 null）。
+  `api.memReset()` 清空快照。探针只读，不
+  grow、不分配 linear memory。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
