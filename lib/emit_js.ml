@@ -60343,9 +60343,11 @@ let vtload_body orig =
     end
   end
 
-(* Thunk vtable index (js143 audit, opt-in checkpoint;
-   SA_JS_THUNK_VTIDX=1 enables, default off at
-   checkpoint): assembled-output pass after vtload.
+(* Thunk vtable index (js143 audit, default on since
+   2026-12-29 per muse DM98039 three-negative rule
+   after harness 24/24 vtidx; SA_JS_THUNK_VTIDX=0
+   disables, restoring the js142 default verbatim):
+   assembled-output pass after vtload.
    A thunk template [NAME=(a,b,c,µ0,...)=>{...}] (or
    the js138 pdrop form [(c,µ0,...)]) whose body reads
    [µ0] exactly once, in the single form [ae(µ0)], and
@@ -60388,8 +60390,8 @@ let vtload_body orig =
    argument. *)
 let thunk_vtidx =
   match Sys.getenv_opt "SA_JS_THUNK_VTIDX" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let thunk_vtidx_body orig =
   if not thunk_vtidx then orig
