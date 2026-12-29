@@ -32706,6 +32706,33 @@ let thunk =
   | Some "0" -> false
   | _ -> true
 
+(* Thunk arrow form (js130 audit): emit the js129
+   templates/wrappers as arrows
+   [const _q=(a,b,c,µ0)=>{...}] /
+   [(a,b,c)=>_q(a,b,c,vals)] instead of [function]
+   forms (712 wrappers + 20 templates on connect,
+   text sim raw -10,800 / gzip9 -478 /
+   brotli11 -302 three-negative, run median down,
+   parse +0.5% neutral).  Semantics: same
+   params/arity ([.length] unchanged), distinct
+   wrapper identity, name inference identical
+   (array element [""] / assignment target name);
+   template bodies already exclude [this]/
+   [arguments] tokens (js129 guard), wrapper
+   bodies are a bare tail call; templates are
+   only called plainly from wrappers and table
+   wrappers only plainly from dispatch, never
+   [new]/[.prototype] (arrow has neither; body
+   containing [.prototype] aborts the arrow form
+   back to [function]).  SA_JS_THUNK_ARROW=0
+   restores the js129 [function] form verbatim.
+   Please BEAR review the no-[new]/prototype
+   argument. *)
+let thunk_arrow =
+  match Sys.getenv_opt "SA_JS_THUNK_ARROW" with
+  | Some "1" -> true
+  | _ -> false
+
 let thunk_body body =
   if not thunk then body
   else begin
@@ -32725,6 +32752,9 @@ let thunk_body body =
            [ "eval("; "new Function"; "globalThis[" ]
     then body
     else begin
+      let arrow =
+        thunk_arrow && not (contains ".prototype" body)
+      in
       let is_id c =
         (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
         || (c >= '0' && c <= '9') || c = '_' || c = '$'
@@ -32997,11 +33027,18 @@ let thunk_body body =
                           t)
                         varying
                     in
-                    "function(" ^ params ^ "){return "
-                    ^ name ^ "(" ^ params
-                    ^ (if vals = [] then ""
-                       else "," ^ String.concat "," vals)
-                    ^ ")}"
+                    if arrow then
+                      "(" ^ params ^ ")=>" ^ name ^ "("
+                      ^ params
+                      ^ (if vals = [] then ""
+                         else "," ^ String.concat "," vals)
+                      ^ ")"
+                    else
+                      "function(" ^ params ^ "){return "
+                      ^ name ^ "(" ^ params
+                      ^ (if vals = [] then ""
+                         else "," ^ String.concat "," vals)
+                      ^ ")}"
                   in
                   let tmpl_len =
                     String.length u0 + 10
@@ -33039,12 +33076,24 @@ let thunk_body body =
                       find 0
                     in
                     Buffer.add_string templates
-                      ("const " ^ name ^ "="
-                       ^ String.sub u0 0 head_end
-                       ^ (if pnames = [] then ""
-                          else
-                            "," ^ String.concat "," pnames));
-                    let last = ref head_end in
+                      (if arrow then
+                         "const " ^ name ^ "=(" ^ params
+                         ^ (if pnames = [] then ""
+                            else
+                              ","
+                              ^ String.concat "," pnames)
+                         ^ ")=>"
+                       else
+                         "const " ^ name ^ "="
+                         ^ String.sub u0 0 head_end
+                         ^ (if pnames = [] then ""
+                            else
+                              ","
+                              ^ String.concat "," pnames));
+                    let last =
+                      ref (if arrow then head_end + 1
+                           else head_end)
+                    in
                     List.iteri
                       (fun vi k ->
                         let _, a, b = toks0.(k) in
