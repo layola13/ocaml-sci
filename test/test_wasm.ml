@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 250000
+     && String.length e2e_glue < 275000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9224,6 +9224,45 @@ L_ENTRY:
      ^ "const errP=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.position}};"
      ^ "console.log(errP(()=>api.fsWriteBase64('s/ok.bin','AA*C'))+','+err(()=>api.fsWriteBase64('s/ok.bin','AAEC/f7/aGk'))+','+err(()=>api.fsWriteBase64('s/ok.bin','AB=='))+','+errP(()=>api.fsWriteBase64('s/ok.bin','AAEC_f7='))+','+err(()=>api.fsWriteBase64('s/ok.bin','AB+-',{urlSafe:true}))+','+err(()=>api.fsWriteBase64('s/ok.bin','A==='))+','+err(()=>api.fsWriteBase64('s/ok.bin',42))+','+err(()=>api.fsWriteHex('s/ok.bin','abc'))+','+errP(()=>api.fsWriteHex('s/ok.bin','0g'))+','+err(()=>api.fsReadBase64('s/ok.bin',{maxBytes:1}))+','+err(()=>api.fsWriteHex('s/ok.bin','aabbcc',{maxBytes:2}))+','+err(()=>api.fsReadBase64('s/ok.bin',{wrap:6}))+','+err(()=>api.fsReadHex('s/ok.bin',{wrap:3}))+','+api.fsReadFile('s/ok.bin',{encoding:'utf8'}).text+','+err(()=>api.fsReadHex('s'))+','+err(()=>api.fsReadBase64('nope'))+','+err(()=>api.fsReadHex('dangle'))+','+err(()=>api.fsReadBase64('loop')))")
     "EINVAL:2,EINVAL,EINVAL,EINVAL:4,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,hi,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 86: fsReadYaml/fsWriteYaml YAML
+     config face. *)
+  check_glue "yaml86 read anchors merge block flow write"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ym86a',webFsFiles:{'s/app.yaml':String.fromCharCode(0xfeff)+'---\\n# c\\ntitle: App #1\\ncount: 0x10\\nratio: 1.5e2\\nok: true\\nnothing: ~\\nwhen: 2026-12-28\\ntags: [a, \\'b\\', 3]\\npoint: {x: 1, y: 2}\\nbase: &base\\n  host: example.test\\n  port: 8080\\nserver:\\n  <<: *base\\n  port: 9090\\nitems:\\n  - name: one\\n  - name: two\\n    val: 2\\nnote: |\\n  line1\\n  line2\\nfold: >-\\n  a b\\n  c\\nquoted: \"x\\\\ny\"\\nsingle: \\'it\\'\\'s\\'\\nanchored: &n 42\\nagain: *n\\n'}});"
+     ^ "const r=api.fsReadYaml('s/app.yaml');"
+     ^ "const v=r.value;"
+     ^ "const w=api.fsWriteYaml('s/out.yaml',{name:'x\\ny',n:2,f:2.5,arr:[1,'a'],srv:{host:'h',opts:{tls:true}},empty:{},objs:[{a:1},{a:2}],nothing:null,plain:'yes'});"
+     ^ "const back=api.fsReadYaml('s/out.yaml').value;"
+     ^ "console.log(v.title+','+v.count+','+v.ratio+','+v.ok+','+v.nothing+','+v.when+','+v.tags.join('-')+','+v.point.x+'/'+v.point.y+','+v.server.host+'/'+v.server.port+','+v.items.length+'/'+v.items[0].name+'/'+v.items[1].name+'/'+v.items[1].val+','+JSON.stringify(v.note)+','+JSON.stringify(v.fold)+','+JSON.stringify(v.quoted)+','+v.single+','+v.again+','+r.keyCount+','+w.created+'/'+w.keyCount+','+JSON.stringify(w.text)+','+back.srv.opts.tls+','+back.objs[1].a+','+Object.keys(back.empty).length+','+JSON.stringify(back.name)+','+back.plain+','+back.nothing)")
+    "App,16,150,true,null,2026-12-28,a-b-3,1/2,example.test/9090,2/one/two/2,\"line1\\nline2\\n\",\"a b c\",\"x\\ny\",it's,42,26,true/14,\"name: \\\"x\\\\ny\\\"\\nn: 2\\nf: 2.5\\narr:\\n  - 1\\n  - a\\nsrv:\\n  host: h\\n  opts:\\n    tls: true\\nempty: {}\\nobjs:\\n  - a: 1\\n  - a: 2\\nnothing: null\\nplain: \\\"yes\\\"\\n\",true,2,0,\"x\\ny\",yes,null";
+  check_glue "yaml86 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ym86b',webFsFiles:{'s/app.yaml':'A: 1\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('app.yaml','s/link.yaml');"
+     ^ "api.fsLink('s/app.yaml','s/hard.yaml');"
+     ^ "api.fsChmod('s/app.yaml',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteYaml('s/link.yaml',{B:'y',cfg:{z:2}});"
+     ^ "const w2=api.fsWriteYaml('new/deep/cfg.yaml',{K:'v'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadYaml('s/app.yaml').value.B+','+api.fsReadYaml('s/hard.yaml').value.cfg.z+','+api.fsStat('s/app.yaml').mode.toString(8)+','+w2.created+','+api.fsReadYaml('new/deep/cfg.yaml').value.K+','+seen.join('|'))")
+    "false,y,2,640,true,v,modify:s/app.yaml|modify:s/hard.yaml|create:new|create:new/deep|create:new/deep/cfg.yaml";
+  check_glue "yaml86 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'ym86c',webFsFiles:{'s/ok.yaml':'a: 1\\n','s/dup.yaml':'a: 1\\na: 2\\n','s/tab.yaml':'a:\\n\\tb: 2\\n','s/alias.yaml':'a: *nope\\n','s/tag.yaml':'a: !!binary xyz\\n','s/multi.yaml':'a: 1\\n---\\nb: 2\\n','s/complex.yaml':'? [a, b]\\n: 1\\n','s/unterm.yaml':'a: \"x\\n','s/badindent.yaml':'a:\\n  b: 1\\n c: 2\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const circ={};circ.self=circ;"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadYaml('s/dup.yaml'))+','+err(()=>api.fsReadYaml('s/tab.yaml'))+','+err(()=>api.fsReadYaml('s/alias.yaml'))+','+err(()=>api.fsReadYaml('s/tag.yaml'))+','+err(()=>api.fsReadYaml('s/multi.yaml'))+','+err(()=>api.fsReadYaml('s/complex.yaml'))+','+err(()=>api.fsReadYaml('s/unterm.yaml'))+','+err(()=>api.fsReadYaml('s/badindent.yaml'))+','+err(()=>api.fsWriteYaml('s/ok.yaml',circ))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:1n}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:undefined}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:new Date(0)}))+','+err(()=>api.fsWriteYaml('s/ok.yaml',{a:1},{indent:0}))+','+err(()=>api.fsReadYaml('s/ok.yaml',{maxKeys:0}))+','+err(()=>api.fsReadYaml('s/ok.yaml',{maxBytes:2}))+','+err(()=>api.fsReadYaml('s/bin.dat'))+','+api.fsReadYaml('s/ok.yaml').value.a+','+err(()=>api.fsReadYaml('s'))+','+err(()=>api.fsReadYaml('nope'))+','+err(()=>api.fsReadYaml('dangle'))+','+err(()=>api.fsReadYaml('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9283,7 +9322,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 240000)
+     && String.length g_fs < 265000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

@@ -6721,6 +6721,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadToml"; "fsWriteToml";
         "fsReadBase64"; "fsWriteBase64";
         "fsReadHex"; "fsWriteHex";
+        "fsReadYaml"; "fsWriteYaml";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6836,6 +6837,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteBase64" line
                 || starts "    fsReadHex" line
                 || starts "    fsWriteHex" line
+                || starts "    fsReadYaml" line
+                || starts "    fsWriteYaml" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -13783,6 +13786,777 @@ function saDefaultHost(ctx) {
       options, false);
     return { ...r, text: canon };
   };
+  // fsReadYaml/fsWriteYaml (cluster 86): YAML config
+  // face pairing fsReadToml/fsReadIni/fsReadJson.
+  // Single document; anchors/alias/merge supported,
+  // unsupported shapes loud EINVAL, never silent.
+  // Serialize fully before any write.
+  const fsYamlCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000),
+      cap("maxDepth", 100)];
+  };
+  const fsYamlParse = (face, text, maxKeys,
+      maxDepth) => {
+    const lines = text.split(/\r\n|\r|\n/);
+    let idx = 0;
+    let keyCount = 0;
+    const anchors = new Map();
+    const bad = (msg, ln) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + ln + ": " + msg);
+      err.line = ln;
+      return err;
+    };
+    const indentOf = (raw, ln) => {
+      let n = 0;
+      while (raw[n] === " ") n++;
+      if (raw[n] === "\t")
+        throw bad("tab indentation", ln);
+      return n;
+    };
+    // next significant line index or -1; does not move idx
+    const peekSig = (from) => {
+      let i = from;
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (t === "" || t.startsWith("#")) { i++; continue; }
+        return i;
+      }
+      return -1;
+    };
+    const stripComment = (s) => {
+      let q = "";
+      let depth = 0;
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (q) {
+          if (q === '"' && c === "\\") i++;
+          else if (c === q) {
+            if (q === "'" && s[i + 1] === "'") i++;
+            else q = "";
+          }
+          continue;
+        }
+        if (c === '"' || c === "'") q = c;
+        else if (c === "[" || c === "{") depth++;
+        else if (c === "]" || c === "}") depth--;
+        else if (c === "#" && depth === 0
+            && (i === 0 || s[i - 1] === " "
+              || s[i - 1] === "\t"))
+          return s.slice(0, i).replace(/\s+$/, "");
+      }
+      return s.replace(/\s+$/, "");
+    };
+    const plainValue = (s, ln) => {
+      if (s === "" || s === "~" || s === "null"
+          || s === "Null" || s === "NULL") return null;
+      if (s === "true" || s === "True" || s === "TRUE")
+        return true;
+      if (s === "false" || s === "False"
+          || s === "FALSE") return false;
+      if (/^[-+]?0x[0-9a-fA-F_]+$/.test(s))
+        return parseInt(s.replace(/_/g, ""), 16);
+      if (/^[-+]?0o[0-7_]+$/.test(s)) {
+        const neg = s.startsWith("-");
+        const v = parseInt(
+          s.replace(/^[-+]?0o/, "").replace(/_/g, ""),
+          8);
+        return neg ? -v : v;
+      }
+      if (/^[-+]?[0-9][0-9_]*$/.test(s))
+        return Number(s.replace(/_/g, ""));
+      if (s === ".inf" || s === ".Inf" || s === ".INF"
+          || s === "+.inf") return Infinity;
+      if (s === "-.inf" || s === "-.Inf"
+          || s === "-.INF") return -Infinity;
+      if (s === ".nan" || s === ".NaN" || s === ".NAN")
+        return NaN;
+      if (/^[-+]?(\.[0-9]+|[0-9][0-9_]*(\.[0-9_]*)?)([eE][-+]?[0-9]+)?$/
+          .test(s) && /[.eE]/.test(s))
+        return Number(s.replace(/_/g, ""));
+      return s;
+    };
+    const parseQuoted = (s, ln) => {
+      if (s[0] === "'") {
+        let out = "";
+        let i = 1;
+        for (;;) {
+          if (i >= s.length)
+            throw bad("unterminated single-quoted", ln);
+          if (s[i] === "'") {
+            if (s[i + 1] === "'") { out += "'"; i += 2; }
+            else { i++; break; }
+          } else out += s[i++];
+        }
+        if (s.slice(i).trim() !== "")
+          throw bad("trailing characters after quote",
+            ln);
+        return out;
+      }
+      // double-quoted: JSON escapes plus \x \0 \a \v \e
+      let out = "";
+      let i = 1;
+      const esc = { "0": "\0", a: "\x07", b: "\b",
+        t: "\t", "\t": "\t", n: "\n", v: "\x0b",
+        f: "\f", r: "\r", e: "\x1b", '"': '"',
+        "/": "/", "\\": "\\", " ": " ", N: "\x85",
+        _: "\xa0" };
+      for (;;) {
+        if (i >= s.length)
+          throw bad("unterminated double-quoted", ln);
+        const c = s[i++];
+        if (c === '"') break;
+        if (c !== "\\") { out += c; continue; }
+        const e = s[i++];
+        if (e in esc) { out += esc[e]; continue; }
+        if (e === "x" || e === "u" || e === "U") {
+          const n = e === "x" ? 2 : e === "u" ? 4 : 8;
+          const hex = s.slice(i, i + n);
+          if (!new RegExp("^[0-9a-fA-F]{" + n + "}$")
+              .test(hex))
+            throw bad("bad hex escape", ln);
+          out += String.fromCodePoint(
+            parseInt(hex, 16));
+          i += n;
+          continue;
+        }
+        throw bad("unknown escape \\" + e, ln);
+      }
+      if (s.slice(i).trim() !== "")
+        throw bad("trailing characters after quote", ln);
+      return out;
+    };
+    const parseFlow = (s, ln, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth,
+          ln);
+      let pos = 0;
+      const ws = () => {
+        while (s[pos] === " " || s[pos] === "\t") pos++;
+      };
+      const flowVal = (d) => {
+        if (d > maxDepth)
+          throw bad("nesting over maxDepth " + maxDepth,
+            ln);
+        ws();
+        const c = s[pos];
+        if (c === "[") {
+          pos++;
+          const arr = [];
+          ws();
+          if (s[pos] === "]") { pos++; return arr; }
+          for (;;) {
+            arr.push(flowVal(d + 1));
+            ws();
+            if (s[pos] === ",") { pos++; continue; }
+            if (s[pos] === "]") { pos++; return arr; }
+            throw bad("expected , or ] in flow", ln);
+          }
+        }
+        if (c === "{") {
+          pos++;
+          const obj = {};
+          ws();
+          if (s[pos] === "}") { pos++; return obj; }
+          for (;;) {
+            ws();
+            let k;
+            if (s[pos] === '"' || s[pos] === "'") {
+              const start = pos;
+              // find quoted end
+              const q = s[pos];
+              pos++;
+              for (;;) {
+                if (pos >= s.length)
+                  throw bad("unterminated quote", ln);
+                if (q === '"' && s[pos] === "\\") pos++;
+                else if (s[pos] === q) {
+                  if (q === "'" && s[pos + 1] === "'")
+                    pos++;
+                  else break;
+                }
+                pos++;
+              }
+              pos++;
+              k = parseQuoted(s.slice(start, pos), ln);
+            } else {
+              const start = pos;
+              while (pos < s.length
+                  && !":,{}[]".includes(s[pos])) pos++;
+              k = s.slice(start, pos).trim();
+              if (!k) throw bad("empty flow key", ln);
+            }
+            ws();
+            if (s[pos] !== ":")
+              throw bad("expected : in flow map", ln);
+            pos++;
+            keyCount++;
+            if (keyCount > maxKeys)
+              throw bad("keys over maxKeys " + maxKeys,
+                ln);
+            if (Object.hasOwn(obj, k))
+              throw bad("duplicate key " + k, ln);
+            obj[k] = flowVal(d + 1);
+            ws();
+            if (s[pos] === ",") { pos++; continue; }
+            if (s[pos] === "}") { pos++; return obj; }
+            throw bad("expected , or } in flow", ln);
+          }
+        }
+        if (c === '"' || c === "'") {
+          const start = pos;
+          const q = c;
+          pos++;
+          for (;;) {
+            if (pos >= s.length)
+              throw bad("unterminated quote", ln);
+            if (q === '"' && s[pos] === "\\") pos++;
+            else if (s[pos] === q) {
+              if (q === "'" && s[pos + 1] === "'") pos++;
+              else break;
+            }
+            pos++;
+          }
+          pos++;
+          return parseQuoted(s.slice(start, pos), ln);
+        }
+        if (c === "*") {
+          const m = /^\*([A-Za-z0-9_-]+)/.exec(
+            s.slice(pos));
+          if (!m) throw bad("bad alias", ln);
+          pos += m[0].length;
+          if (!anchors.has(m[1]))
+            throw bad("unknown alias *" + m[1], ln);
+          return anchors.get(m[1]);
+        }
+        if (c === "&" || c === "!") {
+          const m = /^([&!][^\s,\]}]+)\s*/.exec(
+            s.slice(pos));
+          if (!m) throw bad("bad anchor/tag", ln);
+          pos += m[0].length;
+          const v = flowVal(d);
+          if (m[1][0] === "&") anchors.set(m[1].slice(1),
+            v);
+          else return applyTag(m[1], v, ln);
+          return v;
+        }
+        const start = pos;
+        while (pos < s.length
+            && !",]}".includes(s[pos])) pos++;
+        const raw = s.slice(start, pos).trim();
+        if (!raw) throw bad("empty flow value", ln);
+        return plainValue(raw, ln);
+      };
+      const v = flowVal(depth);
+      ws();
+      if (pos < s.length)
+        throw bad("trailing characters after flow", ln);
+      return v;
+    };
+    const applyTag = (tag, v, ln) => {
+      if (tag === "!!str") return String(v);
+      if (tag === "!!int" || tag === "!!float") {
+        const n = typeof v === "number" ? v
+          : Number(v);
+        if (Number.isNaN(n))
+          throw bad("tag " + tag + " on non-number", ln);
+        return n;
+      }
+      if (tag === "!!bool") {
+        if (typeof v === "boolean") return v;
+        throw bad("tag !!bool on non-bool", ln);
+      }
+      if (tag === "!!null") return null;
+      throw bad("unsupported tag " + tag, ln);
+    };
+    // inline value; returns {value} or {needBlock,
+    // anchor, tag} when only anchor/tag given
+    const parseInline = (rawS, ln, depth) => {
+      let s = stripComment(rawS.trim());
+      let anchor = null;
+      let tag = null;
+      for (;;) {
+        const m = /^([&!][^\s]+)(?:\s+|$)/.exec(s);
+        if (!m) break;
+        if (m[1][0] === "&") anchor = m[1].slice(1);
+        else tag = m[1];
+        s = s.slice(m[0].length).trim();
+      }
+      if (s === "") return { needBlock: true, anchor,
+        tag };
+      let v;
+      if (s[0] === "[" || s[0] === "{")
+        v = parseFlow(s, ln, depth);
+      else if (s[0] === '"' || s[0] === "'")
+        v = parseQuoted(s, ln);
+      else if (s[0] === "*") {
+        if (!/^\*[A-Za-z0-9_-]+$/.test(s))
+          throw bad("bad alias " + s, ln);
+        if (!anchors.has(s.slice(1)))
+          throw bad("unknown alias " + s, ln);
+        v = anchors.get(s.slice(1));
+      } else if (s[0] === "|" || s[0] === ">")
+        throw bad("block scalar not in block position",
+          ln);
+      else {
+        if (/:(\s|$)/.test(s))
+          throw bad("mapping value in plain scalar", ln);
+        v = plainValue(s, ln);
+      }
+      if (tag) v = applyTag(tag, v, ln);
+      if (anchor) anchors.set(anchor, v);
+      return { value: v };
+    };
+    const blockScalar = (header, parentIndent, ln) => {
+      const m = /^([|>])([+-]?)([0-9]?)$/.exec(header);
+      if (!m) throw bad("bad block scalar header", ln);
+      const collected = [];
+      let blockIndent = m[3]
+        ? parentIndent + Number(m[3]) : -1;
+      while (idx < lines.length) {
+        const raw = lines[idx];
+        if (raw.trim() === "") {
+          collected.push("");
+          idx++;
+          continue;
+        }
+        const ind = indentOf(raw, idx + 1);
+        if (blockIndent < 0) {
+          if (ind <= parentIndent) break;
+          blockIndent = ind;
+        }
+        if (ind < blockIndent) break;
+        collected.push(raw.slice(blockIndent));
+        idx++;
+      }
+      // trailing blank lines belong to chomping
+      let trailing = 0;
+      while (collected.length
+          && collected[collected.length - 1] === "") {
+        collected.pop();
+        trailing++;
+      }
+      let body;
+      if (m[1] === "|") body = collected.join("\n");
+      else {
+        body = "";
+        for (let i = 0; i < collected.length; i++) {
+          if (i === 0) body = collected[0];
+          else if (collected[i] === ""
+              || collected[i - 1] === "")
+            body += "\n" + collected[i];
+          else body += " " + collected[i];
+        }
+      }
+      if (collected.length === 0) return "";
+      if (m[2] === "-") return body;
+      if (m[2] === "+")
+        return body + "\n" + "\n".repeat(trailing);
+      return body + "\n";
+    };
+    // key colon scan: returns {key, rest} or null
+    const splitKey = (content, ln) => {
+      if (content.startsWith("? ")
+          || content === "?")
+        throw bad("complex ? keys unsupported", ln);
+      if (content[0] === '"' || content[0] === "'") {
+        const q = content[0];
+        let i = 1;
+        for (;;) {
+          if (i >= content.length)
+            throw bad("unterminated quoted key", ln);
+          if (q === '"' && content[i] === "\\") i++;
+          else if (content[i] === q) {
+            if (q === "'" && content[i + 1] === "'") i++;
+            else break;
+          }
+          i++;
+        }
+        const key = parseQuoted(content.slice(0, i + 1),
+          ln);
+        const rest = content.slice(i + 1);
+        if (!/^:(\s|$)/.test(rest))
+          return null;
+        return { key, rest: rest.slice(1).trim() };
+      }
+      let depth = 0;
+      for (let i = 0; i < content.length; i++) {
+        const c = content[i];
+        if (c === "[" || c === "{") depth++;
+        else if (c === "]" || c === "}") depth--;
+        else if (c === ":" && depth === 0
+            && (i + 1 >= content.length
+              || content[i + 1] === " "
+              || content[i + 1] === "\t")) {
+          const key = content.slice(0, i).trim();
+          if (!key) throw bad("empty key", ln);
+          if (/[\[\]{},]/.test(key))
+            throw bad("complex key unsupported", ln);
+          return { key,
+            rest: content.slice(i + 1).trim() };
+        }
+      }
+      return null;
+    };
+    const parseBlock = (minIndent, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth,
+          idx + 1);
+      const sig = peekSig(idx);
+      if (sig < 0) { idx = lines.length; return null; }
+      idx = sig;
+      const ln = idx + 1;
+      const ind = indentOf(lines[idx], ln);
+      if (ind < minIndent) return null;
+      const content = lines[idx].slice(ind);
+      if (content === "-" || content.startsWith("- "))
+        return parseSeq(ind, depth);
+      const kv = splitKey(stripComment(content), ln);
+      if (kv) return parseMap(ind, depth);
+      // single scalar document / nested scalar
+      idx++;
+      const r = parseInline(content, ln, depth);
+      if (r.needBlock) {
+        const v = parseBlock(ind + 1, depth + 1);
+        if (r.tag) applyTag(r.tag, v, ln);
+        if (r.anchor) anchors.set(r.anchor, v);
+        return v;
+      }
+      return r.value;
+    };
+    const parseSeq = (seqIndent, depth) => {
+      const arr = [];
+      for (;;) {
+        const sig = peekSig(idx);
+        if (sig < 0) { idx = lines.length; break; }
+        const ln = sig + 1;
+        const ind = indentOf(lines[sig], ln);
+        if (ind !== seqIndent) break;
+        const content = lines[sig].slice(ind);
+        if (!(content === "-"
+            || content.startsWith("- "))) break;
+        idx = sig;
+        const rest = content === "-"
+          ? "" : content.slice(2).trim();
+        if (rest === "") {
+          idx++;
+          arr.push(parseBlock(seqIndent + 1,
+            depth + 1));
+          continue;
+        }
+        if (/^[|>][+-]?[0-9]?$/.test(
+            stripComment(rest))) {
+          idx++;
+          arr.push(blockScalar(stripComment(rest),
+            seqIndent, ln));
+          continue;
+        }
+        const kv = splitKey(stripComment(rest), ln);
+        if (kv) {
+          // sequence-of-maps: rewrite as map line at
+          // seqIndent+2, following keys align there
+          lines[idx] = " ".repeat(seqIndent + 2)
+            + content.slice(2);
+          arr.push(parseMap(seqIndent + 2, depth + 1));
+          continue;
+        }
+        idx++;
+        const r = parseInline(rest, ln, depth + 1);
+        if (r.needBlock) {
+          const v = parseBlock(seqIndent + 1,
+            depth + 1);
+          if (r.anchor) anchors.set(r.anchor, v);
+          arr.push(v);
+        } else arr.push(r.value);
+      }
+      return arr;
+    };
+    const parseMap = (mapIndent, depth) => {
+      const obj = {};
+      const explicit = new Set();
+      for (;;) {
+        const sig = peekSig(idx);
+        if (sig < 0) { idx = lines.length; break; }
+        const ln = sig + 1;
+        const ind = indentOf(lines[sig], ln);
+        if (ind < mapIndent) break;
+        if (ind > mapIndent)
+          throw bad("bad indentation (expected "
+            + mapIndent + " spaces)", ln);
+        const content = lines[sig].slice(ind);
+        if (content === "-" || content.startsWith("- "))
+          break;
+        const kv = splitKey(stripComment(content), ln);
+        if (!kv)
+          throw bad("expected key: value", ln);
+        idx = sig + 1;
+        keyCount++;
+        if (keyCount > maxKeys)
+          throw bad("keys over maxKeys " + maxKeys, ln);
+        let value;
+        const rest = kv.rest;
+        if (rest !== "" && /^[|>][+-]?[0-9]?$/.test(
+            stripComment(rest))) {
+          value = blockScalar(stripComment(rest),
+            mapIndent, ln);
+        } else if (rest !== "") {
+          const r = parseInline(rest, ln, depth + 1);
+          if (r.needBlock) {
+            value = nestedValue(mapIndent, depth, ln);
+            if (r.tag) value = applyTag(r.tag, value,
+              ln);
+            if (r.anchor) anchors.set(r.anchor, value);
+          } else value = r.value;
+        } else {
+          value = nestedValue(mapIndent, depth, ln);
+        }
+        if (kv.key === "<<") {
+          const sources = Array.isArray(value)
+            ? value : [value];
+          for (const src of sources) {
+            if (src === null || typeof src !== "object"
+                || Array.isArray(src))
+              throw bad("merge << needs a mapping", ln);
+            for (const [k, v] of Object.entries(src))
+              if (!explicit.has(k)
+                  && !Object.hasOwn(obj, k))
+                obj[k] = v;
+          }
+          continue;
+        }
+        if (explicit.has(kv.key))
+          throw bad("duplicate key " + kv.key, ln);
+        explicit.add(kv.key);
+        obj[kv.key] = value;
+      }
+      return obj;
+    };
+    const nestedValue = (mapIndent, depth, ln) => {
+      const sig = peekSig(idx);
+      if (sig < 0) { idx = lines.length; return null; }
+      const ind = indentOf(lines[sig], sig + 1);
+      const content = lines[sig].slice(ind);
+      if (ind > mapIndent)
+        return parseBlock(ind, depth + 1);
+      if (ind === mapIndent
+          && (content === "-"
+            || content.startsWith("- ")))
+        return parseSeq(ind, depth + 1);
+      return null;
+    };
+    // document framing
+    let sig = peekSig(0);
+    if (sig < 0) return { value: null, keyCount: 0 };
+    idx = sig;
+    if (/^---($|\s)/.test(lines[idx].trim())) {
+      const after = lines[idx].trim().slice(3).trim();
+      idx++;
+      if (after !== "") {
+        // --- value on same line: rewrite as content
+        lines.splice(idx, 0, after);
+      }
+    }
+    sig = peekSig(idx);
+    if (sig < 0) return { value: null, keyCount: 0 };
+    const firstIndent = indentOf(lines[sig], sig + 1);
+    const value = parseBlock(firstIndent, 0);
+    sig = peekSig(idx);
+    if (sig >= 0) {
+      const t = lines[sig].trim();
+      if (t === "..." || t.startsWith("... ")) {
+        idx = sig + 1;
+        sig = peekSig(idx);
+        if (sig < 0) return { value, keyCount };
+        throw bad("multiple documents unsupported",
+          sig + 1);
+      }
+      if (/^---($|\s)/.test(t))
+        throw bad("multiple documents unsupported",
+          sig + 1);
+      throw bad("trailing content / bad indentation",
+        sig + 1);
+    }
+    return { value, keyCount };
+  };
+  ctx.fsReadYaml = (path, options = {}) => {
+    const face = "fsReadYaml";
+    const [maxBytes, maxKeys, maxDepth] =
+      fsYamlCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const parsed = fsYamlParse(face, text, maxKeys,
+      maxDepth);
+    return { path: norm, size: got.bytes.length,
+      value: parsed.value,
+      keyCount: parsed.keyCount };
+  };
+  ctx.fsWriteYaml = (path, value, options = {}) => {
+    const face = "fsWriteYaml";
+    const [maxBytes, maxKeys, maxDepth] =
+      fsYamlCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const indentOpt = options.indent ?? 2;
+    if (!(Number.isInteger(indentOpt)
+        && indentOpt >= 1 && indentOpt <= 8))
+      throw bad("indent must be an integer 1..8, got "
+        + indentOpt);
+    const isPlain = (v) => {
+      if (v === null || typeof v !== "object"
+          || Array.isArray(v)) return false;
+      const proto = Object.getPrototypeOf(v);
+      return proto === Object.prototype
+        || proto === null;
+    };
+    let keyCount = 0;
+    const seen = new Set();
+    const plainSafe = (s) => {
+      if (s === "" || s !== s.trim()) return false;
+      if (/^(null|Null|NULL|~|true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)$/
+          .test(s)) return false;
+      if (/^[-+]?(0x[0-9a-fA-F]+|0o[0-7]+|[0-9][0-9_]*(\.[0-9]*)?([eE][-+]?[0-9]+)?|\.[0-9]+|\.inf|\.Inf|\.INF|\.nan|\.NaN|\.NAN)$/
+          .test(s)) return false;
+      if (/[\n\r\t\x00-\x1f\x7f]/.test(s)) return false;
+      if (/^[-?:,\[\]{}#&*!|>'"%@`]/.test(s))
+        return false;
+      if (/:(\s|$)/.test(s) || /\s#/.test(s))
+        return false;
+      if (/[\[\]{},]/.test(s)) return false;
+      return true;
+    };
+    const scalarText = (v) => {
+      if (v === null) return "null";
+      if (typeof v === "boolean")
+        return v ? "true" : "false";
+      if (typeof v === "number") {
+        if (Number.isNaN(v)) return ".nan";
+        if (v === Infinity) return ".inf";
+        if (v === -Infinity) return "-.inf";
+        return String(v);
+      }
+      if (typeof v === "string")
+        return plainSafe(v) ? v : JSON.stringify(v);
+      throw bad("unsupported value type "
+        + (v === null ? "null" : typeof v));
+    };
+    const keyText = (k) =>
+      plainSafe(k) && !k.includes(":") ? k
+        : JSON.stringify(k);
+    const isScalar = (v) => v === null
+      || ["boolean", "number", "string"]
+        .includes(typeof v);
+    const emit = (v, level, depth) => {
+      if (depth > maxDepth)
+        throw bad("nesting over maxDepth " + maxDepth
+          + "; raise the cap");
+      const pad = " ".repeat(indentOpt * level);
+      if (isScalar(v)) return [pad + scalarText(v)];
+      if (Array.isArray(v)) {
+        if (v.length === 0) return [pad + "[]"];
+        if (seen.has(v))
+          throw bad("circular array value");
+        seen.add(v);
+        const out = [];
+        for (const item of v) {
+          if (isScalar(item)
+              || (Array.isArray(item)
+                && item.length === 0)
+              || (isPlain(item)
+                && Object.keys(item).length === 0)) {
+            out.push(pad + "- " + (isScalar(item)
+              ? scalarText(item)
+              : Array.isArray(item) ? "[]" : "{}"));
+          } else {
+            const sub = emit(item, level + 1,
+              depth + 1);
+            sub[0] = pad + "- "
+              + sub[0].slice(pad.length + indentOpt);
+            out.push(...sub);
+          }
+        }
+        seen.delete(v);
+        return out;
+      }
+      if (isPlain(v)) {
+        const entries = Object.entries(v);
+        if (entries.length === 0) return [pad + "{}"];
+        if (seen.has(v))
+          throw bad("circular object value");
+        seen.add(v);
+        const out = [];
+        for (const [k, item] of entries) {
+          keyCount++;
+          if (isScalar(item)) {
+            out.push(pad + keyText(k) + ": "
+              + scalarText(item));
+          } else if (Array.isArray(item)
+              && item.length === 0) {
+            out.push(pad + keyText(k) + ": []");
+          } else if (isPlain(item)
+              && Object.keys(item).length === 0) {
+            out.push(pad + keyText(k) + ": {}");
+          } else if (Array.isArray(item)
+              || isPlain(item)) {
+            out.push(pad + keyText(k) + ":");
+            out.push(...emit(item, level + 1,
+              depth + 1));
+          } else {
+            throw bad("unsupported value type "
+              + (item === null ? "null"
+                : typeof item));
+          }
+        }
+        seen.delete(v);
+        return out;
+      }
+      throw bad("unsupported value type "
+        + (v === null ? "null" : typeof v));
+    };
+    const lines = emit(value, 0, 0);
+    if (keyCount > maxKeys)
+      throw bad(keyCount + " keys over maxKeys "
+        + maxKeys + "; raise the cap");
+    let text = lines.join("\n");
+    if (text && options.newline !== false)
+      text += "\n";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, keyCount, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -19531,6 +20305,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteBase64(path, text, options) { if (!ctx.fsWriteBase64) throw new Error("sa-wasm: fsWriteBase64 needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteBase64(path, text, options); },
     fsReadHex(path, options) { if (!ctx.fsReadHex) throw new Error("sa-wasm: fsReadHex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadHex(path, options); },
     fsWriteHex(path, text, options) { if (!ctx.fsWriteHex) throw new Error("sa-wasm: fsWriteHex needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteHex(path, text, options); },
+    fsReadYaml(path, options) { if (!ctx.fsReadYaml) throw new Error("sa-wasm: fsReadYaml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadYaml(path, options); },
+    fsWriteYaml(path, value, options) { if (!ctx.fsWriteYaml) throw new Error("sa-wasm: fsWriteYaml needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteYaml(path, value, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

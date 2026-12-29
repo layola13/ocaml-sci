@@ -1684,6 +1684,39 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ENOENT:3、成环 ELOOP:40。授权/OPFS 走
   overlay。glue 上限 e2e<250000（243014）、
   fs-only<240000。
+- **JS YAML 配置面（cluster 86，本地分支待集成）**：
+  `api.fsReadYaml(path,{maxBytes?,maxKeys?,
+  maxDepth?})` 回 `{path,size,value,keyCount}`：
+  单文档（`---`/`...` 标记可，多文档 EINVAL:1）；
+  空格缩进块映射（tab 缩进 EINVAL:1）、块序列
+  含序列之映射、flow `[..]`/`{..}` 嵌套；plain
+  标量定型（null/`~`/true/false、整数十进制/
+  `0x`/`0o`、浮点/`.inf`/`.nan`，时间戳留字符串
+  已披露）；单/双引号、literal `|`/folded `>`
+  块标量含 `-`/`+` chomping；锚点 `&a` + 别名
+  `*a`（同一对象）、合并键 `<<: *a`/`<<: [*a,*b]`
+  （显式键胜、先到合并源胜）；标签仅
+  `!!str/!!int/!!float/!!bool/!!null`，余标签
+  EINVAL:1。重复键、复杂 `?` 键、未知别名、坏
+  缩进、未闭合引号/flow 皆 EINVAL:1 带 `e.line`
+  无部分；空/纯注释文件 value=null。
+  `api.fsWriteYaml(path,value,{indent?,newline?,
+  maxBytes?,maxKeys?,maxDepth?,createParents?,
+  mode?,uid?,gid?,lastModified?})` 回
+  `{path,size,written,created,keyCount,text}`：
+  任意 JSON 形值，块风格，plain 安全才裸写
+  （`yes`/数字形/含 `: `/` #` 等双引号），空
+  `{}`/`[]` flow；indent 须整数 1..8；循环/
+  undefined/function/symbol/bigint/Date/非 plain
+  EINVAL:1，先完整序列化后写、目标不变。
+  maxBytes 缺省 1048576、maxKeys 10000、
+  maxDepth 100，超限 EINVAL:1 无部分。BOM 剥、
+  NUL 二进制 EINVAL:1。写走 fsWriteCommon：
+  createParents、symlink 写穿透、硬链接共享
+  inode、mode/owner 保真、watch。symlink
+  跟随，目录 EISDIR:6、缺失/悬空 ENOENT:3、
+  成环 ELOOP:40。授权/OPFS 走 overlay。glue
+  上限 e2e<275000（268654）、fs-only<265000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
