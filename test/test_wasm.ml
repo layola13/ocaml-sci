@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 345000
+     && String.length e2e_glue < 355000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -9532,6 +9532,47 @@ L_ENTRY:
      ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
      ^ "console.log(errL(()=>api.fsReadVcard('s/foldfirst.vcf'))+','+err(()=>api.fsReadVcard('s/outside.vcf'))+','+err(()=>api.fsReadVcard('s/nested.vcf'))+','+err(()=>api.fsReadVcard('s/unclosed.vcf'))+','+err(()=>api.fsReadVcard('s/badesc.vcf'))+','+err(()=>api.fsReadVcard('s/badname.vcf'))+','+err(()=>api.fsReadVcard('s/wrong.vcf'))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{BEGIN:'x'}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{'A B':'1'}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{A:1n}}))+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{A:undefined}}))+','+JSON.stringify(api.fsWriteVcard('s/lf.vcf',{properties:{VERSION:'4.0',FN:'A'}},{lineEnding:'\\n'}).text)+','+err(()=>api.fsWriteVcard('s/ok.vcf',{properties:{FN:'A'}},{lineEnding:'x'}))+','+err(()=>api.fsReadVcard('s/ok.vcf',{maxCards:0}))+','+err(()=>api.fsReadVcard('s/ok.vcf',{maxBytes:2}))+','+err(()=>api.fsReadVcard('s/bin.dat'))+','+api.fsReadVcard('s/ok.vcf').cards[0].values.fn+','+err(()=>api.fsReadVcard('s'))+','+err(()=>api.fsReadVcard('nope'))+','+err(()=>api.fsReadVcard('dangle'))+','+err(()=>api.fsReadVcard('loop')))")
     "EINVAL:1,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"BEGIN:VCARD\\nVERSION:4.0\\nFN:A\\nEND:VCARD\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
+  (* Cluster 94: fsReadM3u/fsWriteM3u
+     M3U playlist face. *)
+  check_glue "m3u94 read extinf attrs directives write"
+    lk55_src
+    (shim_js
+     ^ "const M3U='#EXTM3U x-tvg-url=\"http://epg.test/x.xml\" url-tvg=alt\\n#EXTGRP:News\\n#EXTINF:-1 tvg-id=\"ch1\" group-title=\"News, World\",Chan One\\nhttp://x.test/a.m3u8\\n# a comment\\n#EXTINF:183.5,Movie, Part 2\\nmovies/b.mp4\\nplain/c.mp3\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'m3u94a',webFsFiles:{'s/list.m3u':M3U,'s/empty.m3u':''}});"
+     ^ "const r=api.fsReadM3u('s/list.m3u');const e=r.entries;"
+     ^ "const w=api.fsWriteM3u('s/out.m3u',r);"
+     ^ "const back=api.fsReadM3u('s/out.m3u');"
+     ^ "const w2=api.fsWriteM3u('s/plain.m3u',['a.mp3',{location:'b.mp3'}],{extended:false});"
+     ^ "console.log([r.extended,r.headerAttributes['x-tvg-url'],r.headerAttributes['url-tvg'],r.entryCount,e[0].duration,e[0].title,e[0].attributes['tvg-id'],e[0].attributes['group-title'],e[0].directives[0],e[0].relative,e[1].duration,e[1].title,e[1].relative,e[2].duration,e[2].title,api.fsReadM3u('s/empty.m3u').entryCount,api.fsReadM3u('s/empty.m3u').extended,w.created+'/'+w.entryCount,JSON.stringify(w.text),back.entries[0].title,back.entries[1].duration,JSON.stringify(w2.text),api.fsReadM3u('s/plain.m3u').extended].join('|'))")
+    "true|http://epg.test/x.xml|alt|3|-1|Chan One|ch1|News, World|#EXTGRP:News|false|183.5|Movie, Part 2|true|||0|false|true/3|\"#EXTM3U x-tvg-url=\\\"http://epg.test/x.xml\\\" url-tvg=\\\"alt\\\"\\n#EXTGRP:News\\n#EXTINF:-1 tvg-id=\\\"ch1\\\" group-title=\\\"News, World\\\",Chan One\\nhttp://x.test/a.m3u8\\n#EXTINF:183.5,Movie, Part 2\\nmovies/b.mp4\\nplain/c.mp3\\n\"|Chan One|183.5|\"a.mp3\\nb.mp3\\n\"|false";
+  check_glue "m3u94 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const M3U='#EXTM3U\\n#EXTINF:-1,A\\na.mp3\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'m3u94b',webFsFiles:{'s/list.m3u':M3U}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('list.m3u','s/link.m3u');"
+     ^ "api.fsLink('s/list.m3u','s/hard.m3u');"
+     ^ "api.fsChmod('s/list.m3u',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteM3u('s/link.m3u',[{location:'b.mp3',title:'B'}]);"
+     ^ "const w2=api.fsWriteM3u('new/deep/cfg.m3u',[{location:'c.mp3',title:'C'}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadM3u('s/list.m3u').entries[0].title+','+api.fsReadM3u('s/hard.m3u').entries[0].title+','+api.fsStat('s/list.m3u').mode.toString(8)+','+w2.created+','+api.fsReadM3u('new/deep/cfg.m3u').entries[0].title+','+seen.join('|'))")
+    "false,B,B,640,true,C,modify:s/list.m3u|modify:s/hard.m3u|create:new|create:new/deep|create:new/deep/cfg.m3u";
+  check_glue "m3u94 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const M3U='#EXTM3U\\n#EXTINF:-1,A\\na.mp3\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'m3u94c',webFsFiles:{'s/ok.m3u':M3U,'s/dangle.m3u':'#EXTM3U\\n#EXTINF:-1,X\\n','s/late.m3u':'a.mp3\\n#EXTM3U\\n','s/baddur.m3u':'#EXTINF:-2,X\\na.mp3\\n','s/dupattr.m3u':'#EXTINF:-1 a=\"1\" a=\"2\",X\\na.mp3\\n','s/nocomma.m3u':'#EXTINF:-1\\na.mp3\\n','s/dangdir.m3u':'#EXTGRP:News\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "const errL=(fn)=>{try{fn();return 'none'}catch(e){return e.code+':'+e.line}};"
+     ^ "console.log(errL(()=>api.fsReadM3u('s/dangle.m3u'))+','+err(()=>api.fsReadM3u('s/late.m3u'))+','+err(()=>api.fsReadM3u('s/baddur.m3u'))+','+err(()=>api.fsReadM3u('s/dupattr.m3u'))+','+err(()=>api.fsReadM3u('s/nocomma.m3u'))+','+err(()=>api.fsReadM3u('s/dangdir.m3u'))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'#x'}]))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',title:'t'}],{extended:false}))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',duration:-2}]))+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a',attributes:{x:'a\"b'}}]))+','+JSON.stringify(api.fsWriteM3u('s/crlf.m3u',[{location:'a.mp3',title:'A'}],{lineEnding:'\\r\\n'}).text)+','+err(()=>api.fsWriteM3u('s/ok.m3u',[{location:'a'}],{lineEnding:'x'}))+','+err(()=>api.fsReadM3u('s/ok.m3u',{maxEntries:0}))+','+err(()=>api.fsReadM3u('s/ok.m3u',{maxBytes:2}))+','+err(()=>api.fsReadM3u('s/bin.dat'))+','+api.fsReadM3u('s/ok.m3u').entries[0].title+','+err(()=>api.fsReadM3u('s'))+','+err(()=>api.fsReadM3u('nope'))+','+err(()=>api.fsReadM3u('dangle'))+','+err(()=>api.fsReadM3u('loop')))")
+    "EINVAL:2,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,\"#EXTM3U\\r\\n#EXTINF:-1,A\\r\\na.mp3\\r\\n\",EINVAL,EINVAL,EINVAL,EINVAL,A,EISDIR,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -9591,7 +9632,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 335000)
+     && String.length g_fs < 345000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

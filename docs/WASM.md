@@ -2009,6 +2009,56 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   目录 EISDIR:6、缺失/悬空 ENOENT:3、成环
   ELOOP:40。授权/OPFS 走 overlay。glue 上限
   e2e<345000（339213）、fs-only<335000（329036）。
+- **JS M3U 播放列表面（cluster 94，本地分支待集成）**：
+  `api.fsReadM3u(path,{maxBytes?,maxEntries?})`
+  回 `{path,size,extended,headerAttributes,entries,
+  entryCount}`，entry 为 `{location,duration,title,
+  attributes,directives,relative}`。文件形：可选
+  `#EXTM3U` 头须为首个非空行，其后属性
+  `key="value"`/`key=value`（如 x-tvg-url）入
+  headerAttributes，重复属性 EINVAL。
+  `#EXTINF:<duration> [attrs],<title>`：duration
+  为 -1（直播/未知）或 >=0 数（小数可），attrs 同
+  形，title 为引号外首个逗号后原文（可空）；
+  EXTINF 后须跟 location 行。其余 `#EXT...`
+  指令原样挂下一 entry 的 directives（不解释，
+  已披露），文件尾悬空指令/EXTINF EINVAL（不静默
+  丢）。普通 `#` 注释行跳过（已披露）。location
+  行 trim 后原文保留，相对路径不按播放列表目录
+  解析（已披露），`relative` 为无 scheme 且不以
+  `/` 起。无 EXTINF 的普通条目 duration/title
+  为 null。空行跳过、BOM 剥、CRLF/LF/CR 分行；
+  空文件 extended=false 零条目（已披露）。控制
+  字符、坏 EXTINF/duration/属性、头不在首行或
+  重复，EINVAL:1 带 `e.line` 无部分。NUL
+  EINVAL:1。
+  `api.fsWriteM3u(path,data,{extended?,lineEnding?,
+  maxBytes?,maxEntries?,createParents?,mode?,uid?,
+  gid?,lastModified?})`
+  回 `{path,size,written,created,entryCount,text}`：
+  data 为 entry 数组、`{entries,extended?,
+  headerAttributes?}` 或读回结果；entry 为
+  location 字符串或 `{location,duration?,title?,
+  attributes?,directives?}`。extended 缺省 true
+  （写 `#EXTM3U`+头属性）；`extended:false` 只写
+  location，带 duration/title/attributes/
+  directives/headerAttributes 则 EINVAL。有
+  title/attributes 无 duration 写 -1；duration
+  须 -1 或有限 >=0。location 非空、无换行/控制
+  字符、不以 `#` 起；title 无换行/控制字符；
+  属性键 `[A-Za-z0-9_-]+`、值 scalar 恒引号，
+  值含 `"`/换行/控制字符 EINVAL（无转义标准，
+  已披露）；directives 为原样 `#EXT...` 行
+  （非 EXTM3U/EXTINF）。lineEnding 缺省 LF 或
+  CRLF（其余 EINVAL）。先完整序列化后写、目标
+  不变。maxBytes 缺省 1048576、maxEntries
+  10000，超限 EINVAL:1 无部分。写走
+  fsWriteCommon：createParents、symlink 写穿透、
+  硬链接共享 inode、mode/owner 保真、watch。
+  symlink 跟随，目录 EISDIR:6、缺失/悬空
+  ENOENT:3、成环 ELOOP:40。授权/OPFS 走
+  overlay。glue 上限
+  e2e<355000（350891）、fs-only<345000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

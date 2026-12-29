@@ -6729,6 +6729,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadHeaders"; "fsWriteHeaders";
         "fsReadIcs"; "fsWriteIcs";
         "fsReadVcard"; "fsWriteVcard";
+        "fsReadM3u"; "fsWriteM3u";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6860,6 +6861,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteIcs" line
                 || starts "    fsReadVcard" line
                 || starts "    fsWriteVcard" line
+                || starts "    fsReadM3u" line
+                || starts "    fsWriteM3u" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -16550,6 +16553,329 @@ function saDefaultHost(ctx) {
     return { ...r, cardCount: cardList.length,
       propertyCount: propCount, text };
   };
+  // fsReadM3u/fsWriteM3u (cluster 94): M3U/M3U8
+  // playlist face. Serialize fully before any write.
+  const fsM3uCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxEntries", 10000)];
+  };
+  const fsM3uKey = /^[A-Za-z0-9_-]+$/;
+  const fsM3uAttrs = (s, bad) => {
+    const out = Object.create(null);
+    let i = 0;
+    while (i < s.length) {
+      while (i < s.length && (s[i] === " "
+          || s[i] === "\t")) i++;
+      if (i >= s.length) break;
+      const ks = i;
+      while (i < s.length && s[i] !== "="
+          && s[i] !== " " && s[i] !== "\t") i++;
+      const key = s.slice(ks, i);
+      if (!fsM3uKey.test(key) || s[i] !== "=")
+        throw bad("bad attribute " + key);
+      i++;
+      let val;
+      if (s[i] === '"') {
+        const vs = ++i;
+        while (i < s.length && s[i] !== '"') i++;
+        if (i >= s.length)
+          throw bad("unterminated attribute value");
+        val = s.slice(vs, i);
+        i++;
+        if (i < s.length && s[i] !== " "
+            && s[i] !== "\t")
+          throw bad("junk after attribute value");
+      } else {
+        const vs = i;
+        while (i < s.length && s[i] !== " "
+            && s[i] !== "\t") i++;
+        val = s.slice(vs, i);
+        if (val === "" || val.includes('"'))
+          throw bad("bad attribute value");
+      }
+      if (key in out)
+        throw bad("duplicate attribute " + key);
+      out[key] = val;
+    }
+    return out;
+  };
+  ctx.fsReadM3u = (path, options = {}) => {
+    const face = "fsReadM3u";
+    const [maxBytes, maxEntries] =
+      fsM3uCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (line, msg) => {
+      const err = fsDirErr("EINVAL", 1, face
+        + " line " + line + ": " + msg
+        + " at " + norm);
+      err.line = line;
+      return err;
+    };
+    let extended = false, seenAny = false;
+    let headerAttributes = Object.create(null);
+    const entries = [];
+    let pending = null;
+    const raw = text.split(/\r\n|\r|\n/);
+    for (let ln = 0; ln < raw.length; ln++) {
+      const line = raw[ln].trim();
+      if (line === "") continue;
+      if (fsIcsCtrl.test(line))
+        throw bad(ln + 1, "control character");
+      const isHeader = line === "#EXTM3U"
+        || line.startsWith("#EXTM3U ")
+        || line.startsWith("#EXTM3U\t");
+      if (isHeader) {
+        if (seenAny)
+          throw bad(ln + 1,
+            "#EXTM3U must be the first line");
+        seenAny = true;
+        extended = true;
+        headerAttributes = fsM3uAttrs(
+          line.slice(7), (m) => bad(ln + 1, m));
+        continue;
+      }
+      seenAny = true;
+      if (line.startsWith("#EXTINF:")) {
+        if (pending && pending.extinf)
+          throw bad(ln + 1,
+            "#EXTINF without a location");
+        const rest = line.slice(8);
+        let comma = -1, q = false;
+        for (let i = 0; i < rest.length; i++) {
+          if (rest[i] === '"') q = !q;
+          else if (rest[i] === "," && !q) {
+            comma = i; break;
+          }
+        }
+        if (comma < 0 || q)
+          throw bad(ln + 1,
+            "#EXTINF needs duration,title");
+        const head = rest.slice(0, comma).trim();
+        const sp = head.search(/[ \t]/);
+        const durText = sp < 0 ? head
+          : head.slice(0, sp);
+        if (!/^-?[0-9]+(\.[0-9]+)?$/.test(durText))
+          throw bad(ln + 1,
+            "bad #EXTINF duration " + durText);
+        const duration = Number(durText);
+        if (!(duration === -1 || duration >= 0))
+          throw bad(ln + 1,
+            "#EXTINF duration must be -1 or >= 0");
+        const attributes = sp < 0
+          ? Object.create(null)
+          : fsM3uAttrs(head.slice(sp),
+              (m) => bad(ln + 1, m));
+        pending = { extinf: true, duration,
+          title: rest.slice(comma + 1), attributes,
+          directives: pending
+            ? pending.directives : [],
+          line: ln + 1 };
+        continue;
+      }
+      if (line.startsWith("#EXT")) {
+        if (!/^#EXT[A-Z0-9-]/.test(line))
+          throw bad(ln + 1, "bad directive");
+        if (!pending)
+          pending = { extinf: false,
+            directives: [], line: ln + 1 };
+        pending.directives.push(line);
+        continue;
+      }
+      if (line.startsWith("#")) continue;
+      if (entries.length >= maxEntries)
+        throw bad(ln + 1, "over maxEntries "
+          + maxEntries + "; raise the cap");
+      const relative = !line.startsWith("/")
+        && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(line);
+      entries.push({
+        location: line,
+        duration: pending && pending.extinf
+          ? pending.duration : null,
+        title: pending && pending.extinf
+          ? pending.title : null,
+        attributes: pending && pending.extinf
+          ? pending.attributes
+          : Object.create(null),
+        directives: pending
+          ? pending.directives : [],
+        relative,
+      });
+      pending = null;
+    }
+    if (pending)
+      throw bad(pending.line, pending.extinf
+        ? "#EXTINF without a location"
+        : "directive without a location");
+    return { path: norm, size: got.bytes.length,
+      extended, headerAttributes, entries,
+      entryCount: entries.length };
+  };
+  ctx.fsWriteM3u = (path, data, options = {}) => {
+    const face = "fsWriteM3u";
+    const [maxBytes, maxEntries] =
+      fsM3uCap(face, options);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const eol = options.lineEnding ?? "\n";
+    if (eol !== "\n" && eol !== "\r\n")
+      throw bad("lineEnding must be LF or CRLF");
+    let list, headerAttributes = {};
+    let extended = options.extended;
+    if (Array.isArray(data)) list = data;
+    else if (data && typeof data === "object"
+        && Array.isArray(data.entries)) {
+      list = data.entries;
+      headerAttributes = data.headerAttributes ?? {};
+      if (extended === undefined)
+        extended = data.extended;
+    } else throw bad("data must be an entry array"
+      + " or {entries,extended?,headerAttributes?}");
+    if (extended === undefined) extended = true;
+    if (typeof extended !== "boolean")
+      throw bad("extended must be a boolean");
+    if (list.length > maxEntries)
+      throw bad("over maxEntries " + maxEntries
+        + "; raise the cap");
+    const clean = (v, what) => {
+      if (typeof v !== "string" || v === ""
+          || fsIcsCtrl.test(v)
+          || v.includes("\n") || v.includes("\r"))
+        throw bad(what + " must be a non-empty"
+          + " string without control characters");
+      return v;
+    };
+    const attrText = (attrs) => {
+      if (attrs === undefined) return "";
+      if (!attrs || typeof attrs !== "object"
+          || Array.isArray(attrs))
+        throw bad("attributes must be an object");
+      let out = "";
+      for (const [k, v] of Object.entries(attrs)) {
+        if (!fsM3uKey.test(k))
+          throw bad("bad attribute name " + k);
+        let s;
+        if (v === null) s = "";
+        else if (typeof v === "string") s = v;
+        else if (typeof v === "boolean"
+            || (typeof v === "number"
+                && Number.isFinite(v)))
+          s = String(v);
+        else throw bad("attribute values must be"
+          + " string, finite number, boolean, null");
+        if (fsIcsCtrl.test(s) || s.includes('"')
+            || s.includes("\n") || s.includes("\r"))
+          throw bad("bad attribute value for " + k);
+        out += " " + k + '="' + s + '"';
+      }
+      return out;
+    };
+    const headAttrs = attrText(headerAttributes);
+    if (!extended && headAttrs !== "")
+      throw bad("headerAttributes need extended");
+    const lines = extended
+      ? ["#EXTM3U" + headAttrs] : [];
+    for (const item of list) {
+      const e = typeof item === "string"
+        ? { location: item } : item;
+      if (!e || typeof e !== "object"
+          || Array.isArray(e))
+        throw bad("entries must be strings or"
+          + " {location,duration?,title?,"
+          + "attributes?,directives?}");
+      const location = clean(e.location, "location");
+      if (location.startsWith("#"))
+        throw bad("location must not start with #");
+      const attrs = attrText(e.attributes);
+      const directives = e.directives ?? [];
+      if (!Array.isArray(directives))
+        throw bad("directives must be an array");
+      for (const d of directives) {
+        clean(d, "directive");
+        if (!/^#EXT[A-Z0-9-]/.test(d)
+            || d.startsWith("#EXTM3U")
+            || d.startsWith("#EXTINF"))
+          throw bad("directive must be a raw"
+            + " #EXT... line, got " + d);
+      }
+      let duration = e.duration;
+      const title = e.title;
+      if (title !== undefined && title !== null
+          && (typeof title !== "string"
+            || fsIcsCtrl.test(title)
+            || title.includes("\n")
+            || title.includes("\r")))
+        throw bad("title must be a string without"
+          + " control characters");
+      if (duration !== undefined
+          && duration !== null
+          && !(typeof duration === "number"
+            && Number.isFinite(duration)
+            && (duration === -1 || duration >= 0)))
+        throw bad("duration must be -1 or a"
+          + " finite number >= 0");
+      const hasMeta = attrs !== ""
+        || directives.length > 0
+        || (title !== undefined && title !== null)
+        || (duration !== undefined
+            && duration !== null);
+      if (hasMeta && !extended)
+        throw bad("entry metadata needs extended");
+      if (extended && (hasMeta
+          || directives.length > 0)) {
+        for (const d of directives) lines.push(d);
+        if (attrs !== ""
+            || (title !== undefined
+                && title !== null)
+            || (duration !== undefined
+                && duration !== null)) {
+          if (duration === undefined
+              || duration === null) duration = -1;
+          lines.push("#EXTINF:" + duration + attrs
+            + "," + (title ?? ""));
+        }
+      }
+      lines.push(location);
+    }
+    const text = lines.length
+      ? lines.join(eol) + eol : "";
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, entryCount: list.length, text };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -22314,6 +22640,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsWriteIcs(path, data, options) { if (!ctx.fsWriteIcs) throw new Error("sa-wasm: fsWriteIcs needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteIcs(path, data, options); },
     fsReadVcard(path, options) { if (!ctx.fsReadVcard) throw new Error("sa-wasm: fsReadVcard needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadVcard(path, options); },
     fsWriteVcard(path, data, options) { if (!ctx.fsWriteVcard) throw new Error("sa-wasm: fsWriteVcard needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteVcard(path, data, options); },
+    fsReadM3u(path, options) { if (!ctx.fsReadM3u) throw new Error("sa-wasm: fsReadM3u needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadM3u(path, options); },
+    fsWriteM3u(path, data, options) { if (!ctx.fsWriteM3u) throw new Error("sa-wasm: fsWriteM3u needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteM3u(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },
