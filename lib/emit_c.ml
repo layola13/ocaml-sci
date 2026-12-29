@@ -9171,6 +9171,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-148 batches stay
      cut during shadow *)
   let extern_core_ws_cut = true in
+  (* segment150 (105690/105937): extern core-link
+     fourteenth batch (pthread arms, the largest
+     remaining uncovered family: 7 entries/3
+     cases/3 names of the 35) cut flag; shadow
+     first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-149 batches stay
+     cut during shadow *)
+  let extern_core_pthread_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13367,6 +13376,13 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      single-helper value, no prelude, no status
      arm; the largest remaining uncovered family
      of the 44 (9 entries/2 cases).
+     segment150 (105690/105937): fourteenth
+     batch -- the pthread corpus group (3:
+     pthread_spawn, sa_pthread_join,
+     pthread_drop), all single-helper value, no
+     prelude, no status arm; the largest
+     remaining uncovered family of the 35
+     (7 entries/3 cases).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14263,6 +14279,22 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
       | "sa_std_ws_client_close" when n >= 1 ->
           Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
+      (* segment150 (105690/105937): pthread corpus
+         group, all single-helper value, no
+         prelude, no status arm (spawn/join/drop
+         via the tk pthread helpers) *)
+      | "pthread_spawn" when n >= 2 ->
+          Some
+            ([ "sa_cx_tk_pthread_spawn" ], false,
+             extern_core_pthread_cut)
+      | "sa_pthread_join" when n >= 1 ->
+          Some
+            ([ "sa_cx_tk_pthread_join" ], false,
+             extern_core_pthread_cut)
+      | "pthread_drop" when n >= 1 ->
+          Some
+            ([ "sa_cx_tk_pthread_drop" ], false,
+             extern_core_pthread_cut)
       | _ -> None
     in
     match arm with
