@@ -2552,6 +2552,56 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   `{id,name,bytes}` 表（Module/流式源 null）。
   `api.memReset()` 清空快照。探针只读，不
   grow、不分配 linear memory。
+- **JS robots 面（cluster 105）**：
+  `api.fsReadRobots(path,{maxBytes?,maxGroups?,
+  maxRules?})` 回 `{path,size,groups,sitemaps,
+  extensions,groupCount,ruleCount}`，group 为
+  `{userAgents,rules,crawlDelay,extensions}`，
+  rule 为 `{type:"allow"|"disallow",path}`。
+  BOM 剥，NUL EINVAL:1，CRLF/LF/CR 行；
+  `#` 起注释剥（含行内，已披露，路径内 `#`
+  不可表）；空行忽略、不作组分界（已披露）：
+  连续 `User-agent` 行成一组，组内任一非
+  UA 字段后下一 UA 行起新组。字段名大小写
+  不敏；无冒号行、坏字段名 EINVAL:1 带
+  `e.line` 无部分。user-agent 须 `*` 或产品
+  token `[A-Za-z0-9_-]`（已披露）；allow/
+  disallow 在任何 UA 前 EINVAL，path 须空
+  （无限制，保留空串）或以 `/`/`*` 起且无
+  空白/`#`/控制符（已披露，百分编码原样
+  保留不解码）；crawl-delay 非负数回 number、
+  每组至多一次、UA 前 EINVAL（非 RFC9309
+  字段，已披露）；sitemap 须绝对 http/https
+  URL、任意位置收集入 sitemaps 保序。未知
+  字段不丢弃：组内入 group.extensions、首组
+  前入顶层 extensions `{name,value}`（name
+  原样、value trim；组后未知字段归末组已
+  披露）。空文件零组零 sitemap（已披露）。
+  caps maxBytes 1048576、maxGroups 1000、
+  maxRules 10000，超 EINVAL:1 无部分；
+  EISDIR:6、ENOENT:3、ELOOP:40。
+  `api.fsWriteRobots(path,data,{lineEnding?,
+  newline?,maxBytes?,maxGroups?,maxRules?,
+  createParents?})`：data 为 group 数组/
+  `{groups?,sitemaps?,extensions?}`/读回
+  结果。group `{userAgents|userAgent,rules|
+  allow+disallow,crawlDelay?,extensions?}`：
+  userAgent 与 userAgents 两给须一致、rules
+  与 allow/disallow 两给 EINVAL（已披露），
+  allow/disallow 数组写序 allow 后 disallow
+  （已披露）；校验同读侧，crawlDelay 亦收
+  数字字符串（已披露），未知 group/rule/顶层
+  键 EINVAL，extension name 为已知字段
+  EINVAL。写序顶层 extensions、groups（组间
+  空行，组内 UA、rules、Crawl-delay、
+  extensions）、sitemaps（已披露）；空 data
+  写空文件。lineEnding 缺省 LF 或 CRLF，
+  newline 缺省尾换行；先序列化后写目标
+  不变。写走 fsWriteCommon（createParents、
+  符号链接写穿、硬链接共享 inode、mode/
+  owner、watch），回写结果加 text、
+  groupCount 与 ruleCount。
+  glue 上限 e2e<495000（490693）、fs-only<485000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

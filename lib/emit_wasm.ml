@@ -7845,6 +7845,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadAtom"; "fsWriteAtom";
         "fsReadJsonFeed"; "fsWriteJsonFeed";
         "fsReadSitemap"; "fsWriteSitemap";
+        "fsReadRobots"; "fsWriteRobots";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -7996,6 +7997,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteJsonFeed" line
                 || starts "    fsReadSitemap" line
                 || starts "    fsWriteSitemap" line
+                || starts "    fsReadRobots" line
+                || starts "    fsWriteRobots" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -21443,6 +21446,328 @@ function saDefaultHost(ctx) {
     return { ...r, kind,
       entryCount: entries.length, text };
   };
+  // fsReadRobots/fsWriteRobots (cluster 105):
+  // robots.txt face pairing fsReadSitemap.
+  // Serialize fully before any write.
+  const fsRobotsCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxGroups", 1000),
+      cap("maxRules", 10000)];
+  };
+  const fsRobotsKnown = ["user-agent", "allow",
+    "disallow", "crawl-delay", "sitemap"];
+  const fsRobotsCheckAgent = (bad, v) => {
+    if (typeof v !== "string"
+        || !/^(\*|[A-Za-z0-9][A-Za-z0-9_-]*)$/.test(v))
+      throw bad("user-agent must be * or a product"
+        + " token [A-Za-z0-9_-], got " + v);
+  };
+  const fsRobotsCheckPath = (bad, v) => {
+    if (typeof v !== "string"
+        || (v !== "" && v[0] !== "/" && v[0] !== "*")
+        || /[\s#\u0000-\u001f\u007f]/.test(v))
+      throw bad("rule path must be empty or start"
+        + " with / or * and contain no whitespace,"
+        + " # or control chars, got " + v);
+  };
+  const fsRobotsCheckSitemap = (bad, v) => {
+    let u = null;
+    if (typeof v === "string" && !/\s/.test(v)) {
+      try { u = new URL(v); } catch (err) {}
+    }
+    if (!u || (u.protocol !== "http:"
+        && u.protocol !== "https:"))
+      throw bad("sitemap must be an absolute"
+        + " http/https URL, got " + v);
+  };
+  const fsRobotsCheckExt = (bad, x) => {
+    if (!x || typeof x !== "object"
+        || Array.isArray(x)
+        || typeof x.name !== "string"
+        || !/^[A-Za-z][A-Za-z0-9-]*$/.test(x.name)
+        || typeof x.value !== "string"
+        || /[#\u0000-\u001f\u007f]/.test(x.value)
+        || x.value !== x.value.trim())
+      throw bad("extensions must be {name, value}"
+        + " with a field-name token and a trimmed"
+        + " value without # or control chars");
+    if (fsRobotsKnown.includes(x.name.toLowerCase()))
+      throw bad("extension name " + x.name
+        + " is a known field");
+    return { name: x.name, value: x.value };
+  };
+  ctx.fsReadRobots = (path, options = {}) => {
+    const face = "fsReadRobots";
+    const [maxBytes, maxGroups, maxRules] =
+      fsRobotsCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    const groups = [];
+    const sitemaps = [];
+    const extensions = [];
+    let cur = null;
+    let ruleCount = 0;
+    const lines = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i];
+      const hash = raw.indexOf("#");
+      const line = (hash >= 0
+        ? raw.slice(0, hash) : raw).trim();
+      if (line === "") continue;
+      const colon = line.indexOf(":");
+      if (colon < 0)
+        throw bad("line without field colon: "
+          + line, i + 1);
+      const name = line.slice(0, colon).trim()
+        .toLowerCase();
+      const value = line.slice(colon + 1).trim();
+      if (!/^[a-z][a-z0-9-]*$/.test(name))
+        throw bad("bad field name: "
+          + line.slice(0, colon), i + 1);
+      if (name === "user-agent") {
+        fsRobotsCheckAgent(
+          (m) => bad(m, i + 1), value);
+        if (!cur || cur.started) {
+          cur = { userAgents: [], rules: [],
+            crawlDelay: null, extensions: [],
+            started: false };
+          groups.push(cur);
+          if (groups.length > maxGroups)
+            throw bad("over maxGroups " + maxGroups,
+              i + 1);
+        }
+        cur.userAgents.push(value);
+      } else if (name === "sitemap") {
+        fsRobotsCheckSitemap(
+          (m) => bad(m, i + 1), value);
+        sitemaps.push(value);
+      } else if (name === "allow"
+          || name === "disallow") {
+        if (!cur)
+          throw bad(name + " before any user-agent",
+            i + 1);
+        fsRobotsCheckPath(
+          (m) => bad(m, i + 1), value);
+        cur.started = true;
+        cur.rules.push({ type: name, path: value });
+        ruleCount++;
+        if (ruleCount > maxRules)
+          throw bad("over maxRules " + maxRules,
+            i + 1);
+      } else if (name === "crawl-delay") {
+        if (!cur)
+          throw bad("crawl-delay before any"
+            + " user-agent", i + 1);
+        if (cur.crawlDelay !== null)
+          throw bad("duplicate crawl-delay in group",
+            i + 1);
+        if (!/^\d+(\.\d+)?$/.test(value))
+          throw bad("crawl-delay must be a"
+            + " non-negative number, got " + value,
+            i + 1);
+        cur.started = true;
+        cur.crawlDelay = Number(value);
+      } else {
+        const ext = fsRobotsCheckExt(
+          (m) => bad(m, i + 1),
+          { name: line.slice(0, colon).trim(),
+            value });
+        if (cur) {
+          cur.started = true;
+          cur.extensions.push(ext);
+        } else extensions.push(ext);
+      }
+    }
+    for (const g of groups) delete g.started;
+    return { path: norm, size: got.bytes.length,
+      groups, sitemaps, extensions,
+      groupCount: groups.length, ruleCount };
+  };
+  ctx.fsWriteRobots = (path, data, options = {}) => {
+    const face = "fsWriteRobots";
+    const [maxBytes, maxGroups, maxRules] =
+      fsRobotsCap(face, options);
+    const bad = (msg) =>
+      fsDirErr("EINVAL", 1, face + ": " + msg);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw bad("lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    let obj = data;
+    if (Array.isArray(data)) obj = { groups: data };
+    if (!obj || typeof obj !== "object")
+      throw bad("data must be a group array or"
+        + " {groups?, sitemaps?, extensions?}");
+    for (const k of Object.keys(obj)) {
+      if (!["path", "size", "groups", "sitemaps",
+          "extensions", "groupCount", "ruleCount"]
+          .includes(k))
+        throw bad("unknown key " + k);
+    }
+    const rawGroups = obj.groups ?? [];
+    const sitemaps = obj.sitemaps ?? [];
+    const extensions = obj.extensions ?? [];
+    if (!Array.isArray(rawGroups)
+        || !Array.isArray(sitemaps)
+        || !Array.isArray(extensions))
+      throw bad("groups, sitemaps and extensions"
+        + " must be arrays");
+    if (rawGroups.length > maxGroups)
+      throw bad("over maxGroups " + maxGroups);
+    const normGroup = (g) => {
+      if (!g || typeof g !== "object"
+          || Array.isArray(g))
+        throw bad("group must be an object");
+      for (const k of Object.keys(g)) {
+        if (!["userAgents", "userAgent", "rules",
+            "allow", "disallow", "crawlDelay",
+            "extensions"].includes(k))
+          throw bad("unknown group key " + k);
+      }
+      let agents = g.userAgents;
+      if (g.userAgent !== undefined) {
+        if (agents !== undefined
+            && JSON.stringify(agents)
+              !== JSON.stringify([g.userAgent]))
+          throw bad("userAgent and userAgents"
+            + " disagree");
+        agents = [g.userAgent];
+      }
+      if (typeof agents === "string")
+        agents = [agents];
+      if (!Array.isArray(agents)
+          || agents.length === 0)
+        throw bad("group userAgents must be a"
+          + " non-empty array");
+      for (const a of agents)
+        fsRobotsCheckAgent(bad, a);
+      if (g.rules !== undefined
+          && (g.allow !== undefined
+            || g.disallow !== undefined))
+        throw bad("give rules or allow/disallow,"
+          + " not both");
+      let rules = g.rules ?? [];
+      if (g.allow !== undefined
+          || g.disallow !== undefined) {
+        rules = [];
+        for (const p of g.allow ?? [])
+          rules.push({ type: "allow", path: p });
+        for (const p of g.disallow ?? [])
+          rules.push({ type: "disallow", path: p });
+      }
+      if (!Array.isArray(rules))
+        throw bad("group rules must be an array");
+      const outRules = rules.map((r) => {
+        if (!r || typeof r !== "object"
+            || (r.type !== "allow"
+              && r.type !== "disallow"))
+          throw bad("rule type must be allow or"
+            + " disallow");
+        for (const k of Object.keys(r)) {
+          if (k !== "type" && k !== "path")
+            throw bad("unknown rule key " + k);
+        }
+        fsRobotsCheckPath(bad, r.path);
+        return { type: r.type, path: r.path };
+      });
+      let delay = g.crawlDelay ?? null;
+      if (typeof delay === "string"
+          && /^\d+(\.\d+)?$/.test(delay))
+        delay = Number(delay);
+      if (delay !== null
+          && !(typeof delay === "number"
+            && Number.isFinite(delay) && delay >= 0))
+        throw bad("crawlDelay must be a"
+          + " non-negative number, got "
+          + g.crawlDelay);
+      const exts = g.extensions ?? [];
+      if (!Array.isArray(exts))
+        throw bad("group extensions must be an array");
+      return { userAgents: agents.slice(),
+        rules: outRules, crawlDelay: delay,
+        extensions: exts.map(
+          (x) => fsRobotsCheckExt(bad, x)) };
+    };
+    const groups = rawGroups.map(normGroup);
+    let ruleCount = 0;
+    for (const g of groups) ruleCount += g.rules.length;
+    if (ruleCount > maxRules)
+      throw bad("over maxRules " + maxRules);
+    for (const s of sitemaps)
+      fsRobotsCheckSitemap(bad, s);
+    const topExts = extensions.map(
+      (x) => fsRobotsCheckExt(bad, x));
+    const blocks = [];
+    if (topExts.length)
+      blocks.push(topExts.map(
+        (x) => x.name + ": " + x.value));
+    for (const g of groups) {
+      const ls = g.userAgents.map(
+        (a) => "User-agent: " + a);
+      for (const r of g.rules)
+        ls.push((r.type === "allow"
+          ? "Allow" : "Disallow")
+          + (r.path === "" ? ":" : ": " + r.path));
+      if (g.crawlDelay !== null)
+        ls.push("Crawl-delay: " + g.crawlDelay);
+      for (const x of g.extensions)
+        ls.push(x.name + ": " + x.value);
+      blocks.push(ls);
+    }
+    if (sitemaps.length)
+      blocks.push(sitemaps.map(
+        (s) => "Sitemap: " + s));
+    let text = blocks.map((b) => b.join("\n"))
+      .join("\n\n");
+    if (text !== "" && options.newline !== false)
+      text += "\n";
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      groupCount: groups.length, ruleCount };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -28538,6 +28863,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteJsonFeed(path, data, options) { if (!ctx.fsWriteJsonFeed) throw new Error("sa-wasm: fsWriteJsonFeed needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteJsonFeed(path, data, options); },
     fsReadSitemap(path, options) { if (!ctx.fsReadSitemap) throw new Error("sa-wasm: fsReadSitemap needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadSitemap(path, options); },
     fsWriteSitemap(path, data, options) { if (!ctx.fsWriteSitemap) throw new Error("sa-wasm: fsWriteSitemap needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteSitemap(path, data, options); },
+    fsReadRobots(path, options) { if (!ctx.fsReadRobots) throw new Error("sa-wasm: fsReadRobots needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadRobots(path, options); },
+    fsWriteRobots(path, data, options) { if (!ctx.fsWriteRobots) throw new Error("sa-wasm: fsWriteRobots needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteRobots(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

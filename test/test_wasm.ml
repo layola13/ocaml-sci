@@ -3740,7 +3740,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 480000
+     && String.length e2e_glue < 495000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -10083,6 +10083,42 @@ L_NO:
      ^ "const s=api.memSnapshot('instantiate');"
      ^ "console.log([s.codeSectionBytes,s.moduleBytes,api.memReport().sections,s.rss>0,s.byteLength>0].join('|'))")
     "|||true|true";
+  (* Cluster 105: fsReadRobots/fsWriteRobots robots.txt face. *)
+  check_glue "robots105 read groups write"
+    lk55_src
+    (shim_js
+     ^ "const RB='Host: example.test\\nUser-agent: *\\nUser-agent: Googlebot # inline\\nDisallow: /private/\\nAllow: /private/public.html\\nDisallow:\\nCrawl-delay: 2.5\\nX-Custom: abc\\n\\nuser-agent: BadBot\\ndisallow: /\\nSitemap: https://x.test/sitemap.xml\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rb105a',webFsFiles:{'robots.txt':RB}});"
+     ^ "const r=api.fsReadRobots('robots.txt');"
+     ^ "const w=api.fsWriteRobots('out.txt',r);"
+     ^ "const back=api.fsReadRobots('out.txt');"
+     ^ "const w2=api.fsWriteRobots('arr.txt',[{userAgent:'*',disallow:['/tmp/'],allow:['/tmp/ok']}],{lineEnding:'CRLF'});"
+     ^ "console.log([r.groupCount,r.ruleCount,r.groups[0].userAgents.join('/'),r.groups[0].rules[0].type+':'+r.groups[0].rules[0].path,r.groups[0].rules[2].path,r.groups[0].crawlDelay,r.groups[0].extensions[0].name+':'+r.groups[0].extensions[0].value,r.groups[1].userAgents[0],r.sitemaps[0],r.extensions[0].name,w.created,JSON.stringify(back.groups)===JSON.stringify(r.groups),JSON.stringify(w2.text)].join('|'))")
+    "2|4|*/Googlebot|disallow:/private/||2.5|X-Custom:abc|BadBot|https://x.test/sitemap.xml|Host|true|true|\"User-agent: *\\r\\nAllow: /tmp/ok\\r\\nDisallow: /tmp/\\r\\n\"";
+  check_glue "robots105 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rb105b',webFsFiles:{'s/robots.txt':'User-agent: *\\nDisallow: /a/\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('robots.txt','s/link.txt');"
+     ^ "api.fsLink('s/robots.txt','s/hard.txt');"
+     ^ "api.fsChmod('s/robots.txt',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteRobots('s/link.txt',[{userAgent:'*',disallow:['/b/']}]);"
+     ^ "const w2=api.fsWriteRobots('new/deep/robots.txt',[{userAgent:'Bot',allow:['/']}],{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadRobots('s/robots.txt').groups[0].rules[0].path+','+api.fsReadRobots('s/hard.txt').groups[0].rules[0].path+','+api.fsStat('s/robots.txt').mode.toString(8)+','+w2.created+','+api.fsReadRobots('new/deep/robots.txt').groups[0].userAgents[0]+','+seen.join('|'))")
+    "false,/b/,/b/,640,true,Bot,modify:s/robots.txt|modify:s/hard.txt|create:new|create:new/deep|create:new/deep/robots.txt";
+  check_glue "robots105 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'rb105c',webFsFiles:{'ok.txt':'User-agent: *\\nDisallow: /a/\\n\\nUser-agent: B\\nDisallow: /\\n','nocolon.txt':'User-agent *\\n','rulefirst.txt':'Disallow: /\\n','badagent.txt':'User-agent: Bad Bot\\n','relpath.txt':'User-agent: *\\nDisallow: private/\\n','dupdelay.txt':'User-agent: *\\nCrawl-delay: 1\\nCrawl-delay: 2\\n','badsitemap.txt':'Sitemap: /s.xml\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadRobots('nocolon.txt'))+','+err(()=>api.fsReadRobots('rulefirst.txt'))+','+err(()=>api.fsReadRobots('badagent.txt'))+','+err(()=>api.fsReadRobots('relpath.txt'))+','+err(()=>api.fsReadRobots('dupdelay.txt'))+','+err(()=>api.fsReadRobots('badsitemap.txt'))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgents:['*'],rules:[{type:'block',path:'/'}]}]))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgents:[]}]))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgent:'A',userAgents:['B']}]))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgents:['*'],crawlDelay:-1}]))+','+err(()=>api.fsWriteRobots('ok.txt',{sitemaps:['/rel']}))+','+err(()=>api.fsWriteRobots('ok.txt',[{userAgents:['*'],extensions:[{name:'Allow',value:'/x'}]}]))+','+err(()=>api.fsWriteRobots('ok.txt',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadRobots('ok.txt',{maxGroups:1}))+','+err(()=>api.fsReadRobots('ok.txt',{maxRules:1}))+','+err(()=>api.fsReadRobots('ok.txt',{maxBytes:2}))+','+err(()=>api.fsReadRobots('bin.dat'))+','+api.fsReadRobots('ok.txt').groupCount+','+err(()=>api.fsReadRobots('nope'))+','+err(()=>api.fsReadRobots('dangle'))+','+err(()=>api.fsReadRobots('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,2,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -10142,7 +10178,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 470000)
+     && String.length g_fs < 485000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr
