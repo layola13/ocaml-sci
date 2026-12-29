@@ -14166,13 +14166,14 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
   let provider_arity = function
     | "sa_access" | "sa_chmod" | "sa_dup2"
     | "sa_fcntl" | "sa_fd_read" | "sa_ioctl"
-    | "sa_lstat" | "sa_stat" | "sa_unix_kill"
-    | "sa_unix_lockf" | "sa_unix_setpgid"
+    | "sa_lstat" | "sa_stat"
+    | "sa_unix_lockf"
     | "sa_unix_waitpid" -> 3
-    | "sa_fchmod" | "sa_pipe"
-    | "sa_pty_master_fd"
+    | "sa_fchmod" | "sa_pipe" | "sa_fstat"
+    | "sa_pty_master_fd" | "sa_unix_kill"
+    | "sa_unix_setpgid"
     | "sa_term_restore_install" -> 2
-    | "sa_alarm" | "sa_fd_close" | "sa_fstat"
+    | "sa_alarm" | "sa_fd_close"
     | "sa_signal_default" | "sa_signal_ignore"
     | "sa_signal_watch"
     | "sa_term_restore_set_active"

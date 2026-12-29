@@ -236912,7 +236912,11 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
      @extern sa_pipe(&out: ptr, flags: i32) \
      -> i32\n\
      @extern sa_signal_watch(signum: i64) \
-     -> i64\n"
+     -> i64\n\
+     @extern sa_unix_kill(pid: i32, sig: i32) \
+     -> i32\n\
+     @extern sa_fstat(fd: i32, &out: ptr) \
+     -> i32\n"
   in
   let stream145_prov_main =
     stream145_prov_decl
@@ -236975,6 +236979,10 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
      && not
           (Util.contains runtime_c
              "unimplemented extern sa_stat")
+     && Util.contains runtime_c
+          "int32_t sa_unix_kill(int32_t sa_p0"
+     && Util.contains runtime_c
+          "int32_t sa_fstat(int32_t sa_p0"
      && not !Emit_c.stream145_provider_active);
   check "stream145 provider_unknown_loud"
     (let (_manifest, out) =
