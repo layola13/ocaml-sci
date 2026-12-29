@@ -6710,6 +6710,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReplace"; "fsHash"; "fsDuplicates"; "fsTree"; "fsCompare";
         "fsMirror"; "fsManifest"; "fsVerifyManifest";
         "fsSnapshot"; "fsRestoreSnapshot"; "fsFind";
+        "fsHead"; "fsTail";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -6804,6 +6805,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsSnapshot" line
                 || starts "    fsRestoreSnapshot" line
                 || starts "    fsFind" line
+                || starts "    fsHead" line
+                || starts "    fsTail" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -11909,6 +11912,99 @@ function saDefaultHost(ctx) {
       totalBytes: entries.reduce((n, e) =>
         n + (e.kind === "file" ? e.size : 0), 0) };
   };
+  // fsHead/fsTail(path, {lines, bytes, maxLines,
+  // maxBytes}): text head/tail face (cluster 77),
+  // pairs fsGrep/fsDiff.  Line mode refuses NUL
+  // binary; byte mode copies raw.  Caps refuse loud
+  // with no partial result.  Read-only.
+  const fsHeadTail = (face, tail, path, options) => {
+    const ferr = (msg) => fsDirErr("EINVAL", 1,
+      face + " " + msg);
+    const capN = (name, v, dflt) => {
+      const n = v ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw ferr(name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    if (typeof path !== "string" || !path)
+      throw ferr("path must be a non-empty string");
+    const maxLines = capN("maxLines",
+      options.maxLines, 10000);
+    const maxBytes = capN("maxBytes",
+      options.maxBytes, 1048576);
+    const byteMode = options.bytes !== undefined
+      && options.bytes !== null;
+    if (byteMode && options.lines !== undefined
+        && options.lines !== null)
+      throw ferr("give lines or bytes, not both");
+    const wantBytes = byteMode
+      ? capN("bytes", options.bytes, 0) : null;
+    const wantLines = byteMode ? null
+      : capN("lines", options.lines, 10);
+    if (wantLines !== null && wantLines > maxLines)
+      throw ferr(wantLines + " lines requested over"
+        + " maxLines " + maxLines
+        + "; raise the cap or ask for fewer");
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    const bytes = got.bytes;
+    if (bytes.length > maxBytes)
+      throw ferr(bytes.length + " bytes over"
+        + " maxBytes " + maxBytes
+        + "; raise the cap or narrow the file");
+    if (byteMode) {
+      const n = Math.min(wantBytes, bytes.length);
+      const offset = tail ? bytes.length - n : 0;
+      const out = bytes.slice(offset, offset + n);
+      return { path: norm, size: bytes.length,
+        bytes: out, offset,
+        text: new TextDecoder().decode(out),
+        truncated: bytes.length > n };
+    }
+    if (bytes.includes(0))
+      throw ferr("binary file (NUL byte) at " + norm
+        + "; use {bytes} mode or fsReadFile");
+    const whole = new TextDecoder().decode(bytes);
+    const endsNl = whole.endsWith("\n");
+    const all = whole === "" ? []
+      : (endsNl ? whole.slice(0, -1) : whole)
+          .split("\n");
+    const total = all.length;
+    const start = tail
+      ? Math.max(0, total - wantLines) : 0;
+    const picked = tail ? all.slice(start)
+      : all.slice(0, wantLines);
+    const segEndsNl = picked.length > 0
+      && (start + picked.length < total || endsNl);
+    return { path: norm, size: bytes.length,
+      totalLines: total,
+      fromLine: picked.length ? start + 1 : null,
+      toLine: picked.length
+        ? start + picked.length : null,
+      lines: picked.map((text, i) =>
+        ({ number: start + i + 1, text })),
+      text: picked.length
+        ? picked.join("\n") + (segEndsNl ? "\n" : "")
+        : "",
+      truncated: tail ? start > 0
+        : total > picked.length };
+  };
+  ctx.fsHead = (path, options = {}) =>
+    fsHeadTail("fsHead", false, path, options);
+  ctx.fsTail = (path, options = {}) =>
+    fsHeadTail("fsTail", true, path, options);
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -17636,6 +17732,8 @@ export async function instantiateSaWasm(bytes, host = {}, grants = [],
     fsSnapshot(path, options) { if (!ctx.fsSnapshot) throw new Error("sa-wasm: fsSnapshot needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsSnapshot(path, options); },
     fsRestoreSnapshot(dst, snapshot, options) { if (!ctx.fsRestoreSnapshot) throw new Error("sa-wasm: fsRestoreSnapshot needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsRestoreSnapshot(dst, snapshot, options); },
     fsFind(path, options) { if (!ctx.fsFind) throw new Error("sa-wasm: fsFind needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsFind(path, options); },
+    fsHead(path, options) { if (!ctx.fsHead) throw new Error("sa-wasm: fsHead needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsHead(path, options); },
+    fsTail(path, options) { if (!ctx.fsTail) throw new Error("sa-wasm: fsTail needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsTail(path, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

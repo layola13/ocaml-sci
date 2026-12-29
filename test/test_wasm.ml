@@ -3666,7 +3666,7 @@ L_NO:
        coalesce/fold + symlink core in main glue
        (cluster56 sync watch/chown/hardlink faces, bound 66000) *)
     (String.length e2e_glue > 15000
-     && String.length e2e_glue < 180000
+     && String.length e2e_glue < 185000
      && glue_has e2e_glue "authOverlay"
      && glue_has e2e_glue "loadAuthFs"
      && glue_has e2e_glue "sa-authfs.mjs"
@@ -8415,6 +8415,82 @@ L_ENTRY:
      ^ "+api.fsFind('s',{extension:'.txt'}).matches)")
     ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
      ^ "ENOTDIR,ENOENT,ENOENT,ELOOP,1");
+  (* Cluster 77: fsHead/fsTail text face. *)
+  check_glue "head77 lines numbers text"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'head77a',"
+     ^ "webFsFiles:{'s/log.txt':'one\\ntwo\\nthree\\nfour\\n',"
+     ^ "'s/noeol.txt':'a\\nb','s/empty.txt':''}});"
+     ^ "const h=api.fsHead('s/log.txt',{lines:2});"
+     ^ "const t=api.fsTail('s/log.txt',{lines:2});"
+     ^ "const all=api.fsTail('s/log.txt');"
+     ^ "const noeol=api.fsTail('s/noeol.txt',{lines:1});"
+     ^ "const empty=api.fsHead('s/empty.txt');"
+     ^ "const zero=api.fsTail('s/log.txt',{lines:0});"
+     ^ "console.log(h.fromLine+','+h.toLine+','"
+     ^ "+h.totalLines+','+h.truncated+','"
+     ^ "+JSON.stringify(h.text)+','"
+     ^ "+t.fromLine+','+t.toLine+','+t.truncated+','"
+     ^ "+JSON.stringify(t.text)+','"
+     ^ "+t.lines.map(l=>l.number+':'+l.text).join('|')+','"
+     ^ "+all.lines.length+','+all.truncated+','"
+     ^ "+JSON.stringify(noeol.text)+','+noeol.totalLines+','"
+     ^ "+empty.totalLines+','+empty.fromLine+','"
+     ^ "+JSON.stringify(empty.text)+','"
+     ^ "+zero.lines.length+','+zero.truncated+','"
+     ^ "+zero.fromLine)")
+    ("1,2,4,true,\"one\\ntwo\\n\",3,4,true,"
+     ^ "\"three\\nfour\\n\",3:three|4:four,4,false,"
+     ^ "\"b\",2,0,null,\"\",0,true,null");
+  check_glue "head77 byte mode binary"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'head77b',"
+     ^ "webFsFiles:{'s/a.txt':'abcdef'}});"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([0,1,2,3,255]));"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('a.txt','s/link');"
+     ^ "const h=api.fsHead('s/a.txt',{bytes:2});"
+     ^ "const t=api.fsTail('s/link',{bytes:2});"
+     ^ "const bin=api.fsTail('s/bin.dat',{bytes:2});"
+     ^ "const whole=api.fsHead('s/a.txt',{bytes:99});"
+     ^ "console.log(h.offset+','+h.text+','"
+     ^ "+h.truncated+','+t.offset+','+t.text+','"
+     ^ "+t.truncated+','+bin.offset+','"
+     ^ "+Array.from(bin.bytes).join('-')+','"
+     ^ "+whole.bytes.length+','+whole.truncated)")
+    "0,ab,true,4,ef,true,3,3-255,6,false";
+  check_glue "head77 caps errors root"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},"
+     ^ "['cap_fs'],{localStorage:shim,fsRoot:'head77c',"
+     ^ "webFsFiles:{'s/a.txt':'one\\ntwo\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsWriteFile('s/bin.dat',"
+     ^ "new Uint8Array([65,0,66]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}"
+     ^ "catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsHead('s/a.txt',"
+     ^ "{lines:5,maxLines:2}))+','"
+     ^ "+err(()=>api.fsHead('s/a.txt',{maxBytes:2}))+','"
+     ^ "+err(()=>api.fsHead('s/a.txt',"
+     ^ "{lines:1,bytes:1}))+','"
+     ^ "+err(()=>api.fsHead('s/a.txt',{lines:-1}))+','"
+     ^ "+err(()=>api.fsTail('s/bin.dat'))+','"
+     ^ "+err(()=>api.fsHead('s'))+','"
+     ^ "+err(()=>api.fsHead('nope'))+','"
+     ^ "+err(()=>api.fsTail('dangle'))+','"
+     ^ "+err(()=>api.fsTail('loop'))+','"
+     ^ "+api.fsTail('s/a.txt',{lines:1}).text.trim())")
+    ("EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,"
+     ^ "EISDIR,ENOENT,ENOENT,ELOOP,two");
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";
@@ -8474,7 +8550,7 @@ L_ENTRY:
      && not (glue_has g_fs "function httpSend")
      && not (glue_has g_fs "descriptorAlloc")
      && not (glue_has g_fs "openEntry")
-     && String.length g_fs < 170000)
+     && String.length g_fs < 175000)
     (Printf.sprintf "fs glue %d bytes" (String.length g_fs));
   let g_mmap = glue_of {|
 @extern mmap(addr: ptr, len: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> ptr

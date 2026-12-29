@@ -1375,6 +1375,29 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   ELOOP:40。只读，授权/OPFS 走 overlay。
   glue 上限 e2e<180000（177240）、
   fs-only<170000（167063）。
+- **JS 文本头尾面（cluster 77，本地分支待集成）**：
+  `api.fsHead(path,{lines?,bytes?,maxLines?,
+  maxBytes?})` / `api.fsTail(...)`（配
+  fsGrep/fsDiff：日志/预览取首尾行不必整文件
+  读入调用方。行模式缺省 lines=10，回
+  `{path,size,totalLines,fromLine,toLine,
+  lines:[{number,text}],text,truncated}`，
+  行号 1 起、from/to 无行时 null；尾随换行
+  不造幻影行，空文件 totalLines 0；text 为
+  所取行 `\n` 连接、该段以换行结尾则带尾
+  随 `\n`；lines=0 回空、非空文件
+  truncated true。NUL 二进制行模式
+  EINVAL:1。字节模式 `{bytes:N}` 回
+  `{path,size,bytes,offset,text,truncated}`，
+  首/尾 N 字节副本、二进制可；lines 与
+  bytes 同给 EINVAL:1。maxLines 缺省
+  10000（请求行数超限拒）、maxBytes 缺省
+  1048576（文件超限拒），皆 EINVAL:1
+  响亮无部分。symlink 跟随，目录
+  EISDIR:6、缺失/悬空 ENOENT:3、成环
+  ELOOP:40。只读，授权/OPFS 走 overlay。
+  glue 上限 e2e<185000（180826）、
+  fs-only<175000（170649）。）
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
