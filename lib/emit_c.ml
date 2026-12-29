@@ -9225,6 +9225,15 @@ let emit_c_full_blocks_pieces (m : module_)
      earlier batch flags so the segment116-154
      batches stay cut during shadow *)
   let extern_core_aes_cut = true in
+  (* segment156 (106723/106906): extern core-link
+     twentieth batch (sa_bcrypt_hash/verify arms,
+     a largest remaining uncovered family:
+     2 entries/1 case/2 names of the 10) cut
+     flag; shadow first, cut after the dual
+     comes back all-zero.  Separate from the
+     earlier batch flags so the segment116-155
+     batches stay cut during shadow *)
+  let extern_core_bcrypt_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13461,6 +13470,12 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      single-helper value, no prelude, no status
      arm; a largest remaining uncovered family
      of the 12 (2 entries/1 case).
+     segment156 (106723/106906): twentieth
+     batch -- the sa_bcrypt_hash/verify corpus
+     entries (2 names), both single-helper
+     value, no prelude, no status arm; a
+     largest remaining uncovered family of
+     the 10 (2 entries/1 case).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14457,6 +14472,19 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_aes_gcm" ], false,
              extern_core_aes_cut)
+      (* segment156 (106723/106906):
+         sa_bcrypt_hash/verify corpus entries,
+         both single-helper value, no prelude,
+         no status arm (bcrypt via the bcrypt
+         helpers) *)
+      | "sa_bcrypt_hash" when n >= 6 ->
+          Some
+            ([ "sa_cx_bcrypt_hash" ], false,
+             extern_core_bcrypt_cut)
+      | "sa_bcrypt_verify" when n >= 5 ->
+          Some
+            ([ "sa_cx_bcrypt_verify" ], false,
+             extern_core_bcrypt_cut)
       | _ -> None
     in
     match arm with
