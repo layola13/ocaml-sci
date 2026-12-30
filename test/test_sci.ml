@@ -228271,7 +228271,6 @@ L_ENTRY:
                 conservative root, full text kept *));
   check "blocklist80 escape_env_text_bytes"
     (let m = shrink76_load shrink76_hello in
-     let (text, blocks) = Emit_c.emit_c_full_blocks m in
      Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
      let by_list =
        Emit_c.emit_c_opt ~shrink:true ~constpool:false m
@@ -228282,7 +228281,7 @@ L_ENTRY:
      in
      Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
      by_list
-     = Emit_c.shrink_c_blocklist ~extra_roots:[] text blocks
+     = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      && by_list = by_text
      (* segment163: BLOCKLIST escape retired, no-op *));
   check "blocklist80 ws_attachment_byte_eq_pure"
@@ -228515,16 +228514,24 @@ L_ENTRY:
      classifier-derived disclosed, collision retention
      measured counterfactually (report-only) *)
   check "blocklist82 fine_registration_covers_coarse"
+    (* segment163 knife5: fine registration is the
+       family piece table; without families the coarse
+       span is one conservative residual entry *)
     (let m = shrink76_load shrink76_hello in
-     let (text, blocks) = Emit_c.emit_c_full_blocks m in
-     let a = Emit_c.blocklist_analyze ~extra_roots:[] text blocks in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
      let fine = a.Emit_c.bla_fine_entries in
      List.length fine = a.Emit_c.bla_coarse_chunks
-     && a.Emit_c.bla_coarse_chunks > 0
+     && a.Emit_c.bla_coarse_chunks = 202
      && a.Emit_c.bla_fine_anchored + a.Emit_c.bla_fine_derived
         = List.length fine
-     && a.Emit_c.bla_fine_anchored > 0
-     && a.Emit_c.bla_fine_derived > 0
+     && a.Emit_c.bla_fine_anchored = 202
+     && a.Emit_c.bla_fine_derived = 0
      && List.for_all (fun b -> not b.Emit_c.bcoarse) fine
      && List.exists (fun b -> b.Emit_c.bdroppable) fine
      && List.exists (fun b -> b.Emit_c.broot) fine
@@ -228964,13 +228971,18 @@ L_ENTRY:
      in
      let stale = analyze [ "SA_UNUSED"; "sa_foo" ] in
      let fresh = analyze [ "SA_UNUSED"; "sa_foo"; "sa_bar" ] in
-     stale.Emit_c.bla_ref_covered = 1
-     && stale.Emit_c.bla_ref_fallback = 1
+     (* segment163 knife5: ref guard retired; no piece
+        registration means conservative residual in
+        both shapes, declared table is authoritative
+        where pieces register *)
+     stale.Emit_c.bla_ref_covered = 0
+     && stale.Emit_c.bla_ref_fallback = 0
      && stale.Emit_c.bla_ref_from_family = 0
-     && stale.Emit_c.bla_ref_group_missing = 1
-     && fresh.Emit_c.bla_ref_covered = 1
+     && stale.Emit_c.bla_ref_group_missing = 0
+     && stale.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && fresh.Emit_c.bla_ref_covered = 0
      && fresh.Emit_c.bla_ref_fallback = 0
-     && fresh.Emit_c.bla_ref_from_family = 1
+     && fresh.Emit_c.bla_ref_from_family = 0
      && fresh.Emit_c.bla_ref_group_missing = 0
      && fresh.Emit_c.bla_ref_group_extra = 0);
   check "blocklist84 ref_verdict_eq_text_hello"
@@ -229166,15 +229178,19 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: span guard retired; piece
+        span is the registration, missing piece is a
+        conservative residual *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_from_family = 0
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
      && exact.Emit_c.bla_span_exact = 1
      && exact.Emit_c.bla_span_from_family = 1
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
-     && ws_diff.Emit_c.bla_span_from_family = 0);
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
+     && ws_diff.Emit_c.bla_span_from_family = 1);
   check "blocklist85 span_verdict_eq_text_hello"
     (let m = shrink76_load shrink76_hello in
      let (text, blocks, families) =
@@ -229403,18 +229419,23 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: piece groups and the span
+        guard retired; unregistered span is a
+        conservative residual root in all three shapes *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_piece_covered = 0
      && missing.Emit_c.bla_span_from_source = 0
-     && exact.Emit_c.bla_span_exact = 1
-     && exact.Emit_c.bla_span_piece_covered = 1
-     && exact.Emit_c.bla_span_piece_from_source = 1
-     && exact.Emit_c.bla_span_from_source = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && exact.Emit_c.bla_span_exact = 0
+     && exact.Emit_c.bla_span_piece_covered = 0
+     && exact.Emit_c.bla_span_piece_from_source = 0
+     && exact.Emit_c.bla_span_from_source = 0
      && exact.Emit_c.bla_span_from_family = 0
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
+     && exact.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
      && ws_diff.Emit_c.bla_span_piece_from_source = 0);
   check "blocklist86 piece_span_verdict_eq_text"
     (let m = shrink76_load blocklist86_src in
@@ -229640,18 +229661,23 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: piece groups and the span
+        guard retired; unregistered span is a
+        conservative residual root in all three shapes *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_piece_covered = 0
      && missing.Emit_c.bla_span_from_source = 0
-     && exact.Emit_c.bla_span_exact = 1
-     && exact.Emit_c.bla_span_piece_covered = 1
-     && exact.Emit_c.bla_span_piece_from_source = 1
-     && exact.Emit_c.bla_span_from_source = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && exact.Emit_c.bla_span_exact = 0
+     && exact.Emit_c.bla_span_piece_covered = 0
+     && exact.Emit_c.bla_span_piece_from_source = 0
+     && exact.Emit_c.bla_span_from_source = 0
      && exact.Emit_c.bla_span_from_family = 0
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
+     && exact.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
      && ws_diff.Emit_c.bla_span_piece_from_source = 0);
   check "blocklist87 piece_span_verdict_eq_text"
     (let m = shrink76_load blocklist87_src in
@@ -230033,7 +230059,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -230148,7 +230174,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"ref_closure_extra_entry\":3"
+          "\"ref_closure_extra_entry\":0"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_fallback\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -230364,18 +230390,23 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: piece groups and the span
+        guard retired; unregistered span is a
+        conservative residual root in all three shapes *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_piece_covered = 0
      && missing.Emit_c.bla_span_from_source = 0
-     && exact.Emit_c.bla_span_exact = 1
-     && exact.Emit_c.bla_span_piece_covered = 1
-     && exact.Emit_c.bla_span_piece_from_source = 1
-     && exact.Emit_c.bla_span_from_source = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && exact.Emit_c.bla_span_exact = 0
+     && exact.Emit_c.bla_span_piece_covered = 0
+     && exact.Emit_c.bla_span_piece_from_source = 0
+     && exact.Emit_c.bla_span_from_source = 0
      && exact.Emit_c.bla_span_from_family = 0
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
+     && exact.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
      && ws_diff.Emit_c.bla_span_piece_from_source = 0);
   check "blocklist90 piece_span_verdict_eq_text"
     (let m = shrink76_load blocklist90_src in
@@ -230521,7 +230552,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 8
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -230654,7 +230685,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"ref_closure_extra_entry\":8"
+          "\"ref_closure_extra_entry\":0"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_fallback\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -230873,18 +230904,23 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: piece groups and the span
+        guard retired; unregistered span is a
+        conservative residual root in all three shapes *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_piece_covered = 0
      && missing.Emit_c.bla_span_from_source = 0
-     && exact.Emit_c.bla_span_exact = 1
-     && exact.Emit_c.bla_span_piece_covered = 1
-     && exact.Emit_c.bla_span_piece_from_source = 1
-     && exact.Emit_c.bla_span_from_source = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && exact.Emit_c.bla_span_exact = 0
+     && exact.Emit_c.bla_span_piece_covered = 0
+     && exact.Emit_c.bla_span_piece_from_source = 0
+     && exact.Emit_c.bla_span_from_source = 0
      && exact.Emit_c.bla_span_from_family = 0
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
+     && exact.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
      && ws_diff.Emit_c.bla_span_piece_from_source = 0);
   check "blocklist92 piece_span_verdict_eq_text"
     (let m = shrink76_load blocklist92_src in
@@ -231032,7 +231068,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 263
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -231175,7 +231211,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"ref_closure_extra_entry\":263"
+          "\"ref_closure_extra_entry\":0"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_fallback\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -231526,18 +231562,23 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: piece groups and the span
+        guard retired; unregistered span is a
+        conservative residual root in all three shapes *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_piece_covered = 0
      && missing.Emit_c.bla_span_from_source = 0
-     && exact.Emit_c.bla_span_exact = 1
-     && exact.Emit_c.bla_span_piece_covered = 1
-     && exact.Emit_c.bla_span_piece_from_source = 1
-     && exact.Emit_c.bla_span_from_source = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && exact.Emit_c.bla_span_exact = 0
+     && exact.Emit_c.bla_span_piece_covered = 0
+     && exact.Emit_c.bla_span_piece_from_source = 0
+     && exact.Emit_c.bla_span_from_source = 0
      && exact.Emit_c.bla_span_from_family = 0
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
+     && exact.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
      && ws_diff.Emit_c.bla_span_piece_from_source = 0);
   check "blocklist98 piece_span_verdict_eq_text"
     (let m = shrink76_load blocklist98_src in
@@ -231765,18 +231806,23 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: piece groups and the span
+        guard retired; unregistered span is a
+        conservative residual root in all three shapes *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_piece_covered = 0
      && missing.Emit_c.bla_span_from_source = 0
-     && exact.Emit_c.bla_span_exact = 1
-     && exact.Emit_c.bla_span_piece_covered = 1
-     && exact.Emit_c.bla_span_piece_from_source = 1
-     && exact.Emit_c.bla_span_from_source = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && exact.Emit_c.bla_span_exact = 0
+     && exact.Emit_c.bla_span_piece_covered = 0
+     && exact.Emit_c.bla_span_piece_from_source = 0
+     && exact.Emit_c.bla_span_from_source = 0
      && exact.Emit_c.bla_span_from_family = 0
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
+     && exact.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
      && ws_diff.Emit_c.bla_span_piece_from_source = 0);
   check "blocklist97 piece_span_verdict_eq_text"
     (let m = shrink76_load blocklist97_src in
@@ -232273,18 +232319,23 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: piece groups and the span
+        guard retired; unregistered span is a
+        conservative residual root in all three shapes *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_piece_covered = 0
      && missing.Emit_c.bla_span_from_source = 0
-     && exact.Emit_c.bla_span_exact = 1
-     && exact.Emit_c.bla_span_piece_covered = 1
-     && exact.Emit_c.bla_span_piece_from_source = 1
-     && exact.Emit_c.bla_span_from_source = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && exact.Emit_c.bla_span_exact = 0
+     && exact.Emit_c.bla_span_piece_covered = 0
+     && exact.Emit_c.bla_span_piece_from_source = 0
+     && exact.Emit_c.bla_span_from_source = 0
      && exact.Emit_c.bla_span_from_family = 0
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
+     && exact.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
      && ws_diff.Emit_c.bla_span_piece_from_source = 0);
   check "blocklist101 piece_span_verdict_eq_text"
     (let m = shrink76_load blocklist101_src in
@@ -233716,7 +233767,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 5
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 417
@@ -233835,7 +233886,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 5
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 434
          && a.Emit_c.bla_span_exact = 434
@@ -234134,7 +234185,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 5
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 417
@@ -234253,7 +234304,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 5
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 435
          && a.Emit_c.bla_span_exact = 435
@@ -234544,7 +234595,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 5
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 519
@@ -234654,7 +234705,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 5
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 528
          && a.Emit_c.bla_span_exact = 528
@@ -234936,7 +234987,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 966
@@ -235032,7 +235083,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 966
          && a.Emit_c.bla_span_exact = 966
@@ -235336,7 +235387,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 5
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 479
@@ -235440,7 +235491,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 5
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 479
          && a.Emit_c.bla_span_exact = 479
@@ -235710,7 +235761,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 260
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 532
@@ -235801,7 +235852,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 260
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 532
          && a.Emit_c.bla_span_exact = 532
@@ -236082,7 +236133,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 5
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 414
@@ -236177,7 +236228,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 5
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 414
          && a.Emit_c.bla_span_exact = 414
@@ -236459,7 +236510,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 900
@@ -236554,7 +236605,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 900
          && a.Emit_c.bla_span_exact = 900
@@ -239434,7 +239485,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 888
@@ -239529,7 +239580,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 888
          && a.Emit_c.bla_span_exact = 888
@@ -239802,7 +239853,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 888
@@ -239897,7 +239948,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 888
          && a.Emit_c.bla_span_exact = 888
@@ -244152,7 +244203,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 934
@@ -244262,7 +244313,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 943
          && a.Emit_c.bla_span_exact = 943
@@ -244566,7 +244617,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 8
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 924
@@ -244683,7 +244734,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 8
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 1045
          && a.Emit_c.bla_span_exact = 1045
@@ -244994,7 +245045,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 842
@@ -245155,7 +245206,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 964
          && a.Emit_c.bla_span_exact = 964
@@ -245463,7 +245514,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 909
@@ -245611,7 +245662,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 956
          && a.Emit_c.bla_span_exact = 956
@@ -245918,7 +245969,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 8
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 979
@@ -246065,7 +246116,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 8
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 1025
          && a.Emit_c.bla_span_exact = 1025
@@ -246357,7 +246408,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 899
@@ -246530,7 +246581,7 @@ L_ENTRY:
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
-         && a.Emit_c.bla_ref_closure_extra_entry = 3
+         && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
          && a.Emit_c.bla_ref_fallback = 0
          && a.Emit_c.bla_span_covered = 976
          && a.Emit_c.bla_span_exact = 976
@@ -248202,7 +248253,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 3
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_covered = 825
@@ -250115,18 +250166,23 @@ L_ENTRY:
          [ { Emit_c.fp_start = 0; fp_stop = len;
              fp_core_stop = len } ]
      in
-     missing.Emit_c.bla_span_missing = 1
-     && missing.Emit_c.bla_span_fallback = 1
+     (* segment163 knife5: piece groups and the span
+        guard retired; unregistered span is a
+        conservative residual root in all three shapes *)
+     missing.Emit_c.bla_span_missing = 0
+     && missing.Emit_c.bla_span_fallback = 0
      && missing.Emit_c.bla_span_piece_covered = 0
      && missing.Emit_c.bla_span_from_source = 0
-     && exact.Emit_c.bla_span_exact = 1
-     && exact.Emit_c.bla_span_piece_covered = 1
-     && exact.Emit_c.bla_span_piece_from_source = 1
-     && exact.Emit_c.bla_span_from_source = 1
+     && missing.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && exact.Emit_c.bla_span_exact = 0
+     && exact.Emit_c.bla_span_piece_covered = 0
+     && exact.Emit_c.bla_span_piece_from_source = 0
+     && exact.Emit_c.bla_span_from_source = 0
      && exact.Emit_c.bla_span_from_family = 0
      && exact.Emit_c.bla_span_fallback = 0
-     && ws_diff.Emit_c.bla_span_ws_diff = 1
-     && ws_diff.Emit_c.bla_span_fallback = 1
+     && exact.Emit_c.bla_family.Emit_c.fr_uncovered = 1
+     && ws_diff.Emit_c.bla_span_ws_diff = 0
+     && ws_diff.Emit_c.bla_span_fallback = 0
      && ws_diff.Emit_c.bla_span_piece_from_source = 0);
   check "blocklist105 piece_span_verdict_eq_text"
     (let m = shrink76_load blocklist105_src in
@@ -250619,7 +250675,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 115
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -250756,7 +250812,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"ref_closure_extra_entry\":115"
+          "\"ref_closure_extra_entry\":0"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_fallback\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -251148,7 +251204,7 @@ L_ENTRY:
      && a.Emit_c.bla_ref_group_missing = 0
      && a.Emit_c.bla_ref_group_extra = 0
      && a.Emit_c.bla_ref_closure_missing = 0
-     && a.Emit_c.bla_ref_closure_extra_entry = 5
+     && a.Emit_c.bla_ref_closure_extra_entry = 0 (* segment163 retired *)
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -251287,7 +251343,7 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"ref_closure_extra_entry\":5"
+          "\"ref_closure_extra_entry\":0"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_fallback\":0"
      && Util.contains dr.Emit_c.dr_json
