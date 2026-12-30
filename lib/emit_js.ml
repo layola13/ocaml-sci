@@ -7796,12 +7796,14 @@ function __rx_build_split(prog, text, limit) {
   return pieces;
 }
 function __rx_text(ptr, len) {
+  if ($t(len) < 0) return null;
   if ($t(len) > 0 && $t(ptr) === 0) return null;
   const text = __bytes(ptr, len);
   return text.includes(0) ? null : text;
 }
 function __regex_compile(ptr, len, flags) {
   try {
+    if ($t(len) < 0) return 0;
     if ($t(len) > 0 && $t(ptr) === 0) return 0;
     let pat = __bytes(ptr, len);
     const zi = pat.indexOf(0);
@@ -7870,6 +7872,7 @@ function __regex_replace(re, ptr, len, rptr, rlen, global) {
   const prog = __regexes.get($t(re));
   if (prog === undefined) return 0;
   try {
+    if ($t(len) < 0 || $t(rlen) < 0) return 0;
     if (($t(len) > 0 && $t(ptr) === 0) ||
         ($t(rlen) > 0 && $t(rptr) === 0)) return 0;
     const text = __bytes(ptr, len);
