@@ -69667,15 +69667,15 @@ let fallnext2_body orig =
     end
   end
 
-(* Outer rerun (js163 audit, opt-in checkpoint;
-   SA_JS_RERUN=1 enables): rerun the early
+(* Outer rerun (js163 audit, default on;
+   SA_JS_RERUN=0 disables): rerun the early
    assembled-output pass stack after fallnext2
    to collect sites later clusters created.
    Each pass keeps its own guards/switch. *)
 let rerun =
   match Sys.getenv_opt "SA_JS_RERUN" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let rerun_body orig =
   if not rerun then orig
