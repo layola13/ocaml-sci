@@ -12246,7 +12246,7 @@ function __crypto_write(ptr, bytes) {
 }
 function __digest(algo, ptr, len, out) {
   len = $t(len);
-  if ($t(out) === 0) return 1;
+  if (len < 0 || $t(out) === 0) return 1;
   if (len > 0 && $t(ptr) === 0) return 1;
   const crypto = __node_crypto();
   if (!crypto) throw new Error("sa-js: sa_" + algo + " needs node crypto");
@@ -12258,7 +12258,7 @@ function __digest(algo, ptr, len, out) {
 }
 function __hmac(algo, kptr, klen, mptr, mlen, out) {
   klen = $t(klen); mlen = $t(mlen);
-  if ($t(out) === 0) return 1;
+  if (klen < 0 || mlen < 0 || $t(out) === 0) return 1;
   if ((klen > 0 && $t(kptr) === 0)
       || (mlen > 0 && $t(mptr) === 0)) return 1;
   const crypto = __node_crypto();
@@ -12272,8 +12272,8 @@ function __hmac(algo, kptr, klen, mptr, mlen, out) {
 }
 function __hmac_hex(algo, need, kptr, klen, mptr, mlen, out, cap, outlen) {
   klen = $t(klen); mlen = $t(mlen); cap = $t(cap);
-  if ($t(outlen) === 0) return 1;
-  $w($t(outlen), "u64", need);
+  if (klen < 0 || mlen < 0 || $t(outlen) === 0) return 1;
+  try { $w($t(outlen), "u64", need); } catch (e) { return 1; }
   if (cap < need) return 9;
   if ((klen > 0 && $t(kptr) === 0)
       || (mlen > 0 && $t(mptr) === 0)
@@ -12291,7 +12291,8 @@ function __hmac_hex(algo, need, kptr, klen, mptr, mlen, out, cap, outlen) {
 function __pbkdf2(pptr, plen, sptr, slen, iterations, out, outlen) {
   plen = $t(plen); slen = $t(slen);
   iterations = $t(iterations); outlen = $t(outlen);
-  if (iterations < 1 || outlen < 0) return 1;
+  if (iterations < 1 || outlen < 0 || plen < 0 || slen < 0)
+    return 1;
   if (outlen > 0 && $t(out) === 0) return 1;
   if ((plen > 0 && $t(pptr) === 0)
       || (slen > 0 && $t(sptr) === 0)) return 1;
@@ -12309,7 +12310,8 @@ function __pbkdf2(pptr, plen, sptr, slen, iterations, out, outlen) {
 function __hkdf(sptr, slen, iptr, ilen, fptr, flen, out, outlen) {
   slen = $t(slen); ilen = $t(ilen);
   flen = $t(flen); outlen = $t(outlen);
-  if (outlen < 0 || outlen > 255 * 32) return 1;
+  if (outlen < 0 || outlen > 255 * 32 || slen < 0 || ilen < 0
+      || flen < 0) return 1;
   if (outlen > 0 && $t(out) === 0) return 1;
   if ((slen > 0 && $t(sptr) === 0)
       || (ilen > 0 && $t(iptr) === 0)
@@ -12351,8 +12353,9 @@ function __crypto_random(ptr, len) {
 }
 function __timing_safe_equal(aptr, alen, bptr, blen, out) {
   if ($t(out) === 0) return 1;
-  $w($t(out), "u32", 0);
+  try { $w($t(out), "u32", 0); } catch (e) { return 1; }
   alen = $t(alen); blen = $t(blen);
+  if (alen < 0 || blen < 0) return 1;
   try {
     const a = __crypto_bytes(aptr, alen);
     const b = __crypto_bytes(bptr, blen);
@@ -12453,7 +12456,7 @@ function __aes_gcm(encrypt, kptr, klen, nonce, aptr, alen, dptr, dlen, out, cap,
       || $t(outlen) === 0) return 1;
   if (!encrypt && dlen < 16) return 1;
   const olen = encrypt ? dlen + 16 : dlen - 16;
-  $w($t(outlen), "u64", olen);
+  try { $w($t(outlen), "u64", olen); } catch (e) { return 1; }
   if (olen > cap) return 9;
   if ($t(out) === 0) return 1;
   if (klen !== 16 && klen !== 32) return 1;
@@ -12633,7 +12636,7 @@ function __bcrypt_format(minor, cost, salt, ciphertext) {
 function __bcrypt_hash(pptr, plen, cost, out, cap, outlen) {
   plen = $t(plen); cap = $t(cap);
   if ($t(outlen) === 0) return 1;
-  $w($t(outlen), "u64", 0);
+  try { $w($t(outlen), "u64", 0); } catch (e) { return 1; }
   const c = $t(cost) >>> 0;
   if ($t(pptr) === 0 || plen <= 0) return 1;
   if (c < 4 || c > 31) return 1;
@@ -12658,7 +12661,7 @@ function __bcrypt_hash(pptr, plen, cost, out, cap, outlen) {
 function __bcrypt_verify(pptr, plen, hptr, hlen, out) {
   plen = $t(plen); hlen = $t(hlen);
   if ($t(out) === 0) return 1;
-  $w($t(out), "u32", 0);
+  try { $w($t(out), "u32", 0); } catch (e) { return 1; }
   if ($t(pptr) === 0 || $t(hptr) === 0) return 1;
   const pw = __crypto_bytes(pptr, plen);
   const hashBytes = __crypto_bytes(hptr, hlen);
