@@ -12225,13 +12225,24 @@ function __hkdf(sptr, slen, iptr, ilen, fptr, flen, out, outlen) {
 function __crypto_random(ptr, len) {
   len = $t(len);
   if (len === 0) return 0;
+  if (len < 0) return 6;
   if ($t(ptr) === 0) return 1;
   const crypto = __node_crypto();
-  if (!crypto)
-    throw new Error("sa-js: sa_crypto_random_bytes needs node crypto");
   try {
-    __crypto_write(ptr, crypto.randomBytes(len));
-    return 0;
+    if (crypto) {
+      __crypto_write(ptr, crypto.randomBytes(len));
+      return 0;
+    }
+    const wc = globalThis.crypto;
+    if (wc && wc.getRandomValues) {
+      const base = $t(ptr);
+      for (let off = 0; off < len; off += 65536) {
+        const n = Math.min(65536, len - off);
+        wc.getRandomValues(__mem.subarray(base + off, base + off + n));
+      }
+      return 0;
+    }
+    return 6;
   } catch (e) { return 6; }
 }
 function __timing_safe_equal(aptr, alen, bptr, blen, out) {
@@ -25366,6 +25377,12 @@ function __http_ws_random(n) {
   if (crypto && crypto.randomBytes)
     return new Uint8Array(crypto.randomBytes(n));
   const out = new Uint8Array(n);
+  const wc = globalThis.crypto;
+  if (wc && wc.getRandomValues) {
+    for (let off = 0; off < n; off += 65536)
+      wc.getRandomValues(out.subarray(off, Math.min(n, off + 65536)));
+    return out;
+  }
   for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
   return out;
 }
