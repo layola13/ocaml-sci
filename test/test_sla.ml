@@ -12929,11 +12929,112 @@ let test_z3_std () =
     42
 
 
+let test_owner_container_borrow ?(execute = false) () =
+  let positive name src code =
+    if execute then expect_run name src code
+    else
+      try ignore (Sla_frontend.compile_to_sa src); report name true ""
+      with Sla_error.Error (_, msg) -> report name false msg
+  in
+  List.iter (fun (mode, prefix) ->
+    List.iter (fun owner ->
+      let reject name body =
+        expect_sla_error ("owner container " ^ mode ^ " " ^ owner ^ " " ^ name)
+          (prefix ^ "fn leak(r: " ^ owner ^ "<String>) -> Vec<&String> { "
+           ^ "let v: Vec<&String> = Vec::new(); v.push(&*r); " ^ body
+           ^ " } fn main() -> i32 { 42 }") "error.BorrowEscape"
+      in
+      reject "return" "return v;";
+      reject "tail" "v";
+      reject "alias" "let w = v; return w;";
+      reject "assign" "let mut w: Vec<&String> = Vec::new(); w = v; return w;";
+      positive ("owner container " ^ mode ^ " " ^ owner ^ " borrowed")
+        (prefix ^ "fn view(r: &" ^ owner ^ "<String>) -> Vec<&String> { "
+         ^ "let v: Vec<&String> = Vec::new(); v.push(&*r); return v; } "
+         ^ "fn main() -> i32 { let r = " ^ owner ^ "::new(format(\"{}\", \"alive\")); "
+         ^ "let v = view(&r); return v.len() as i32 + 41; }") 42;
+      positive ("owner container " ^ mode ^ " " ^ owner ^ " local use")
+        (prefix ^ "fn main() -> i32 { let r = " ^ owner ^ "::new(format(\"{}\", \"alive\")); "
+         ^ "let v: Vec<&String> = Vec::new(); v.push(&*r); return v.len() as i32 + 41; }") 42
+    ) ["Rc"; "Box"]
+  ) [("native", ""); ("compat", "@rattle_compat; ")]
+
+let test_packed_borrow () =
+  let str = "struct Str { ptr: u64, len: u64 } " in
+  List.iter
+    (fun (mode, prefix, elem) ->
+       let vec =
+         "let v: Vec<" ^ elem ^ "> = Vec::new(); v.push(42); "
+       in
+       let reject name decl body =
+         expect_sla_error ("packed " ^ mode ^ " " ^ name)
+           (prefix ^ str ^ decl ^ " fn main() -> i32 { " ^ vec ^ body ^ " }")
+           "packed slice temporary may escape"
+       in
+       reject "direct slice"
+         "fn view(s: &[u8]) -> &[u8][s] { return s; }"
+         "return view(&v)[0] as i32;";
+       reject "retained Str"
+         "fn view(s: &[u8]) -> Str { let x: Str = s; return x; }"
+         "let x = view(&v); return x.len as i32;";
+       reject "forward"
+         "fn view(s: &[u8]) -> Str { let x: Str = s; return x; } fn forward(s: &[u8]) -> Str { return view(s); }"
+         "return forward(&v).len as i32;";
+       reject "container"
+         "struct Holder { value: Str } fn view(s: &[u8]) -> Holder { let x: Str = s; return Holder { value: x }; }"
+         "let x = view(&v); return x.value.len as i32;";
+       reject "borrow output"
+         "fn save(s: &[u8], out: &Str) -> i32 { let x: Str = s; *out = x; return 0; }"
+         "let x = Str { ptr: 0, len: 0 }; save(&v, &x); return x.len as i32;";
+       reject "Vec container"
+         "fn view(s: &[u8]) -> Vec<Str> { let x: Str = s; let xs: Vec<Str> = Vec::new(); xs.push(x); return xs; }"
+         "let xs = view(&v); return xs.len() as i32;";
+       reject "enum container"
+         "enum View { Value(Str) } fn view(s: &[u8]) -> View { let x: Str = s; return View::Value(x); }"
+         "let x = view(&v); return 0;";
+       expect_sla_error ("packed " ^ mode ^ " unknown prototype")
+         (prefix ^ "extern fn hold(s: &[u8]) -> i32; fn main() -> i32 { " ^ vec ^ "return hold(&v); }")
+         "extern fn slice parameters";
+       reject "independent view unproved"
+         "fn view(s: &[u8]) -> Str { return Str { ptr: 0, len: 0 }; }"
+         "return view(&v).len as i32;";
+       expect_run ("packed " ^ mode ^ " scalar consumer")
+         (prefix ^ "fn read(s: &[u8]) -> i32 { return s[0] as i32; } fn main() -> i32 { " ^ vec ^ "return read(&v); }")
+         42;
+       expect_run ("packed " ^ mode ^ " scalar forward")
+         (prefix ^ "fn read(s: &[u8]) -> i32 { return s[0] as i32; } fn forward(s: &[u8]) -> i32 { return read(s); } fn main() -> i32 { " ^ vec ^ "return forward(&v); }")
+         42;
+       expect_run ("packed " ^ mode ^ " copied container")
+         (prefix ^ "struct Holder { value: i32 } fn copy(s: &[u8]) -> Holder { return Holder { value: s[0] as i32 }; } fn main() -> i32 { " ^ vec ^ "return copy(&v).value; }")
+         42;
+       expect_run ("packed " ^ mode ^ " stable retained view")
+         (prefix ^ str ^ "fn view(s: &[u8]) -> Str { let x: Str = s; return x; } fn main() -> i32 { let a: [u8; 1] = [42]; let x = view(&a); return x.len as i32 + 41; }")
+         42;
+       expect_run ("packed " ^ mode ^ " repeated cleanup")
+         (prefix ^ "fn read(s: &[u8]) -> i32 { return s[0] as i32; } fn main() -> i32 { " ^ vec ^ "let mut i = 0; let mut n = 0; while i < 100 { n = read(&v); i = i + 1; } return n; }")
+         42)
+    [ ("native", "", "u8");
+      ("compat", "@rattle_compat; ", "u8");
+      ("repack", "@rattle_compat; ", "i32") ]
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
   | _ :: "--lex-file" :: path :: _ -> lex_file path
   | _ :: "--dump-sa" :: path :: _ -> dump_sa path
+  | _ :: "--only-owner-container-borrow-runtime" :: _ ->
+      (* Diagnostic group: known execution defects are not safety passes. *)
+      test_owner_container_borrow ~execute:true ();
+      Printf.printf "\n%d passed; %d failed\n%!" !passed !failed;
+      if !failed > 0 then exit 1
+  | _ :: "--only-owner-container-borrow" :: _ ->
+      test_owner_container_borrow ();
+      Printf.printf "\n%d passed; %d failed\n%!" !passed !failed;
+      if !failed > 0 then exit 1
+  | _ :: "--only-packed-borrow" :: _ ->
+      test_packed_borrow ();
+      Printf.printf "\n%d passed; %d failed\n%!" !passed !failed;
+      if !failed > 0 then exit 1
   | _ :: "--only-bq" :: _ ->
       (* subset run for the bq iterator group; full suite is GHA *)
       test_bq_demos ();
@@ -12989,6 +13090,8 @@ let () =
         !passed !failed 0;
       if !failed > 0 then exit 1
   | _ ->
+      test_owner_container_borrow ();
+      test_packed_borrow ();
       test_lexer ();
       test_frontend ();
       test_unit4 ();

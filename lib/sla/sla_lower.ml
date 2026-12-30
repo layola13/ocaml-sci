@@ -1284,7 +1284,15 @@ let check_borrow_escape (f : func_decl) =
   let store_methods = [ "push"; "insert"; "extend"; "send" ] in
   (* binding: name -> (kind, depth); kind: 0 borrow origin,
      1 owned, 2 tainted (depth = owner depth), 3 unknown *)
-  let lookup env n = List.assoc_opt n env in
+  (* A store mutates a container without creating a new let. Preserve
+     its shortest-lived payload origin through subsequent reads/returns.
+     Name-based shadow collisions conservatively reject, never erase it. *)
+  let stored_origins = Hashtbl.create 8 in
+  let lookup env n =
+    match Hashtbl.find_opt stored_origins n with
+    | Some d -> Some (2, d)
+    | None -> List.assoc_opt n env
+  in
   let rec root_ident (e : expr) =
     match e.edesc with
     | Ident n -> Some n
@@ -1404,6 +1412,12 @@ let check_borrow_escape (f : func_decl) =
         true
     | _ -> false
   in
+  let ret_can_carry_borrow =
+    ret_is_view || (match f.ret_ty with
+      | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _
+      | Box_ty _ | Refcell_ty _ | Rc_ty _ | Future_ty _ | Task_ty _ -> true
+      | _ -> false)
+  in
   let ret_is_borrow_ty =
     match f.ret_ty with
     | Ref_ty _ | Slice_ty _ | Struct_ty "Str" -> true
@@ -1445,7 +1459,7 @@ let check_borrow_escape (f : func_decl) =
           let target_depth =
             match root_ident recv with
             | Some n -> (
-                match lookup env n with
+                match List.assoc_opt n env with
                 | Some (_, d) -> d
                 | None -> depth)
             | None -> depth
@@ -1455,7 +1469,13 @@ let check_borrow_escape (f : func_decl) =
                match taint env a with
                | Some d when d > target_depth ->
                    escape_err a.espan "the stored value"
-               | _ -> ())
+               | Some d ->
+                   (match root_ident recv with
+                    | Some n ->
+                        let d = max d (Option.value (Hashtbl.find_opt stored_origins n) ~default:d) in
+                        Hashtbl.replace stored_origins n d
+                    | None -> escape_err a.espan "the unproved stored value")
+               | None -> ())
             args
         end;
         walk_expr env depth recv;
@@ -1541,7 +1561,7 @@ let check_borrow_escape (f : func_decl) =
                let target_depth =
                  match root_ident target with
                  | Some n -> (
-                     match lookup env n with
+                     match List.assoc_opt n env with
                      | Some (_, d) -> d
                      | None -> depth)
                  | None -> depth
@@ -1549,10 +1569,21 @@ let check_borrow_escape (f : func_decl) =
                (match taint env v with
                 | Some d when d > target_depth ->
                     escape_err v.espan "the assigned value"
-                | _ -> ());
+                | Some d ->
+                    (match root_ident target with
+                     | Some n ->
+                         let d = max d (Option.value (Hashtbl.find_opt stored_origins n) ~default:d) in
+                         Hashtbl.replace stored_origins n d
+                     | None -> escape_err v.espan "the unproved assigned value")
+                | None -> ());
                env
            | Return (Some e) ->
                walk_expr env depth e;
+               (* Aggregate returns carry stored borrows too. *)
+               if ret_can_carry_borrow then
+                 (match taint env e with
+                  | Some _ -> escape_err e.espan "the returned value"
+                  | None -> ());
                if ret_is_view then begin
                  match taint env e with
                  | Some _ -> escape_err e.espan "the returned value"
@@ -1604,15 +1635,19 @@ let check_borrow_escape (f : func_decl) =
         env b.stmts
     in
     match b.tail with
-    | Some t -> walk_expr env depth t
+    | Some t ->
+        walk_expr env depth t;
+        if depth = 1 && ret_can_carry_borrow then
+          (match taint env t with
+           | Some _ -> escape_err t.espan "the returned value"
+           | None -> ())
     | None -> ()
   in
   let env0 =
     List.map
       (fun (p : param) ->
          let kind =
-           if p.pmut then 1
-           else if p.pref || p.pborrow || p.pstr then 0
+           if p.pref || p.pmut || p.pborrow || p.pstr then 0
            else if p.pty = Prim Sa_types.Ptr then
              (* [String] parameter bytes are durable in this
                 frontend's caliber ([str_durable]): the caller
@@ -21701,7 +21736,7 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
 (* Lower one call argument against its parameter type.  A
    string argument travels as a (ptr, len) pair of SA
    arguments; everything else is a single argument. *)
-and lower_arg ctx env (p : param) arg : string list * (string * ty) list =
+and lower_arg ?(packed = ref false) ctx env (p : param) arg : string list * (string * ty) list =
   (* Heap temp batch: a fresh temporary aggregate/Vec/Map/
      array argument home (call/literal/branch result, or a
      field/element of one) owns its interiors; the callee
@@ -22196,6 +22231,7 @@ and lower_arg ctx env (p : param) arg : string list * (string * ty) list =
          lets [release_at] free the buffer. *)
       let added = List.length ctx.packed_slice_copies - copies_c0 in
       if added > 0 then begin
+        packed := true;
         let rec take n acc = function
           | [] -> (List.rev acc, [])
           | rest when n = 0 -> (List.rev acc, rest)
@@ -22473,11 +22509,29 @@ and lower_arg ctx env (p : param) arg : string list * (string * ty) list =
      | None -> ());
   (texts, !temp_release)
 
-(* Shared call lowering for plain functions, methods and
-   associated functions.  [f.params] excludes the receiver;
-   [receiver] carries the receiver home for methods.
-   Aggregate returns travel through a caller-allocated
-   out-parameter home passed first. *)
+(* Check only copies claimed for this call's cleanup. Do not rely on the
+   source owner annotation or the general view-origin summary here. *)
+and check_packed_call ctx span f params packed_params =
+  let struct_fields name =
+    Option.map
+      (fun sl -> List.map (fun (_, ty, _) -> ty) sl.sl_fields)
+      (Hashtbl.find_opt ctx.structs name)
+  in
+  let enum_fields name =
+    Option.map
+      (fun el ->
+         List.concat_map
+           (fun (_, _, fields, _) -> List.map (fun (_, ty, _) -> ty) fields)
+           el.el_variants)
+      (Hashtbl.find_opt ctx.enums name)
+  in
+  Sla_packed_borrow.check
+    ~may_hold_borrow:
+      (Sla_packed_borrow.may_hold_borrow ~struct_fields ~enum_fields)
+    ~span ~callee:f ~params ~packed_params
+
+(* Shared call lowering for plain functions, methods and associated
+   functions. Aggregate results use a caller-allocated out-home. *)
 and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
     : operand * ty =
   ctx.pending_writeback_floors <-
@@ -22723,7 +22777,17 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
                name);
         seen := name :: !seen)
      rc_moved_args);
-  let arg_results = List.map2 (lower_arg ctx env) call_params fixed_args in
+  let packed_params = ref [] in
+  let arg_results =
+    List.map2
+      (fun p arg ->
+         let packed = ref false in
+         let result = lower_arg ~packed ctx env p arg in
+         if !packed then packed_params := p.pname :: !packed_params;
+         result)
+      call_params fixed_args
+  in
+  check_packed_call ctx e.espan f f.params !packed_params;
   let arg_texts = List.concat (List.map fst arg_results) in
   let arg_temp_releases = List.concat (List.map snd arg_results) in
   List.iter
@@ -32798,7 +32862,18 @@ and lower_call ctx env ~expected (e : expr) name args =
       | _ -> None
     in
     let arg_results =
-      List.map2 (lower_arg ctx env) sig_params sig_args
+      let packed_params = ref [] in
+      let results =
+        List.map2
+          (fun p arg ->
+             let packed = ref false in
+             let result = lower_arg ~packed ctx env p arg in
+             if !packed then packed_params := p.pname :: !packed_params;
+             result)
+          sig_params sig_args
+      in
+      check_packed_call ctx e.espan wrapper wrapper.params !packed_params;
+      results
     in
     let arg_texts = List.concat (List.map fst arg_results) in
     let arg_temp_releases =
