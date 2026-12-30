@@ -90,7 +90,10 @@ let output_untouched ~projection_safe ~call_safe name (body : block) =
           else expr a) args |> List.for_all Fun.id
     | Method_call (recv, n, args) ->
         (if mentions recv then projection_safe recv || call_safe (Some recv) n (-1) recv
-         else expr recv) && List.for_all expr args
+         else expr recv)
+        && (List.mapi (fun i a -> if mentions a then
+              projection_safe a || call_safe (Some recv) n i a
+              else expr a) args |> List.for_all Fun.id)
     | Field (b, _) | Deref b | Ref b | Ref_mut b | Borrow b | Cast (b, _)
     | Unary (_, b) | Some_ctor b | Ok_ctor b | Err_ctor b | Try b -> expr b
     | Binary (_, a, b) | Index (a, b) -> expr a && expr b
@@ -114,6 +117,7 @@ let output_untouched ~projection_safe ~call_safe name (body : block) =
       | Block_stmt b -> block b
       | While (c, b) -> expr c && block b
       | For (n, lo, hi, b) -> n <> name && expr lo && expr hi && block b
+      | For_keys (n, recv, b) -> n <> name && expr recv && block b
       | Break | Continue -> true
       | _ -> false) b.stmts && Option.fold ~none:true ~some:expr b.tail
   in

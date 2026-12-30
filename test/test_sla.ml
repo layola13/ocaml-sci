@@ -13010,6 +13010,13 @@ let test_packed_borrow () =
          (prefix ^ "fn copy(s: &[u8]) -> String { let mut out = \"\"; let mut i: u64 = 0; while i < s.len() as u64 { out = out + __sla_char_str(s[i as usize] as u32); i = i + 1; } return out; } fn main() -> i32 { " ^ vec ^ "return len(copy(&v)) + 41; }") 42;
        expect_run ("packed " ^ mode ^ " scalar field output")
          (prefix ^ "struct Image { name: String, pixels: Vec<i32> } impl Image { fn add(&mut self, n: i32) { self.pixels.push(n); } } fn decode(s: &[u8], im: &mut Image) -> i32 { im.add(s[0] as i32); return 0; } fn main() -> i32 { " ^ vec ^ "let mut im = Image { name: \"safe\", pixels: Vec::new() }; decode(&v, &mut im); return im.pixels[0]; }") 42;
+       expect_run ("packed " ^ mode ^ " boxed scalar projection")
+         (prefix ^ "struct Material { name: String, color: i32 } struct Mesh { mat: Box<Material> } fn decode(s: &[u8], m: &mut Mesh) -> i32 { let mut i = 0; while i < s.len() { (*m.mat).color = s[i] as i32; i += 1; } return 0; } fn main() -> i32 { " ^ vec ^ "let mut m = Mesh { mat: Box::new(Material { name: \"safe\", color: 0 }) }; decode(&v, &mut m); return (*m.mat).color; }") 42;
+       expect_run ("packed " ^ mode ^ " method output argument")
+         (prefix ^ "struct Output { name: String, value: i32 } struct Reader { value: i32 } impl Reader { fn fill(&self, out: &mut Output) { out.value = self.value; } } fn decode(s: &[u8], out: &mut Output) -> i32 { let r = Reader { value: s[0] as i32 }; r.fill(out); return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { name: \"safe\", value: 0 }; decode(&v, &mut out); return out.value; }") 42;
+       reject "boxed borrow projection"
+         "struct Material { view: Str } struct Mesh { mat: Box<Material> } fn save(s: &[u8], m: &mut Mesh) -> i32 { let x: Str = s; (*m.mat).view = x; return 0; }"
+         "let mut m = Mesh { mat: Box::new(Material { view: Str { ptr: 0, len: 0 } }) }; save(&v, &mut m); return 42;";
        reject "hidden store in copy"
          "fn copy(s: &[u8], out: &Str) -> String { let x: Str = s; *out = x; return \"ok\"; }"
          "let x = Str { ptr: 0, len: 0 }; copy(&v, &x); return 42;";
