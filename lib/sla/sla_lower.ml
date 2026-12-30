@@ -22749,12 +22749,16 @@ and check_packed_call ctx span f params packed_params =
   let may_hold = Sla_packed_borrow.may_hold_borrow ~struct_fields ~enum_fields in
   let rec output_safe depth (callee : func_decl) (p : param) =
     if depth > 8 || callee.is_proto then false else
+    let rec unwrap = function
+      | Ref_ty t | Mut_ref_ty t | Box_ty t | Refcell_ty t | Rc_ty (_, t) -> unwrap t
+      | t -> t
+    in
     let rec place_ty (e : expr) = match e.edesc with
       | Ident n when n = p.pname -> Some p.pty
       | Ref b | Ref_mut b | Borrow b | Deref b -> place_ty b
       | Field (b, field) ->
-          (match place_ty b with
-           | Some (Struct_ty n) | Some (Ref_ty (Struct_ty n)) | Some (Mut_ref_ty (Struct_ty n)) ->
+          (match Option.map unwrap (place_ty b) with
+           | Some (Struct_ty n) ->
                (match Hashtbl.find_opt ctx.structs n with
                 | Some sl -> Option.map (fun (_, t, _) -> t)
                     (List.find_opt (fun (n, _, _) -> n = field) sl.sl_fields)
@@ -22778,8 +22782,13 @@ and check_packed_call ctx span f params packed_params =
             (match place_ty recv with
              | Some (Struct_ty n) | Some (Ref_ty (Struct_ty n)) | Some (Mut_ref_ty (Struct_ty n)) ->
                  (match Hashtbl.find_opt ctx.methods (n, name) with
-                  | Some (f, _) -> [(f, 0)] | None -> [])
-             | _ -> [])
+                  | Some (f, _) -> [(f, if index < 0 then 0 else index + 1)] | None -> [])
+             | _ ->
+                 if index < 0 then [] else
+                 Hashtbl.fold (fun (_, m) (f, has_self) acc ->
+                   if m = name then
+                     (f, index + (if has_self = No_self then 0 else 1)) :: acc
+                   else acc) ctx.methods [])
       in
       candidates <> [] && List.for_all (fun (f, i) ->
         match List.nth_opt f.params i with
