@@ -59172,14 +59172,40 @@ let fixedgen_body orig =
               let name =
                 String.sub s name_start (!j - name_start)
               in
+              (* The DataView name is whatever the dunder
+                 rename assigned (js115 frequency order; a
+                 runtime edit that shifts frequencies can
+                 move it off [__], js173), so capture the
+                 identifier instead of hard-coding [__];
+                 uniformity across defs is checked below. *)
               let mid =
-                if is_load then
-                  "(_e){return __.getBigInt64("
-                else "(_e,v){__.setBigInt64("
+                if is_load then "(_e){return "
+                else "(_e,v){"
               in
               if not (starts_with_at !j mid) then None
               else begin
-                let k = ref (!j + String.length mid) in
+                let dv_start = !j + String.length mid in
+                let dv_end = ref dv_start in
+                while
+                  !dv_end < n && is_ident s.[!dv_end]
+                do
+                  incr dv_end
+                done;
+                let meth =
+                  if is_load then ".getBigInt64("
+                  else ".setBigInt64("
+                in
+                if
+                  !dv_end = dv_start
+                  || not (starts_with_at !dv_end meth)
+                then None
+                else begin
+                let dv =
+                  String.sub s dv_start (!dv_end - dv_start)
+                in
+                let k =
+                  ref (!dv_end + String.length meth)
+                in
                 let tail =
                   if is_load then ",!0)}" else ",$I(v),!0)}"
                 in
@@ -59202,7 +59228,7 @@ let fixedgen_body orig =
                         int_of_string
                           (String.sub s dstart
                              (!k - dstart)),
-                        is_load )
+                        is_load, dv )
                 end
                 else if
                   starts_with_at !k "$B(_e)?$N(_e):_e"
@@ -59213,8 +59239,9 @@ let fixedgen_body orig =
                   Some
                     ( !k + String.length "$B(_e)?$N(_e):_e"
                       + String.length tail,
-                      name, 0, is_load )
+                      name, 0, is_load, dv )
                 else None
+                end
               end
             end
       in
@@ -59305,7 +59332,7 @@ let fixedgen_body orig =
           let word = String.sub s start (!i - start) in
           if word = "function" then begin
             match parse_def start with
-            | Some (end_pos, name, offset, is_load) ->
+            | Some (end_pos, name, offset, is_load, dv) ->
                 if
                   not
                     (List.mem !prev_sig
@@ -59313,7 +59340,7 @@ let fixedgen_body orig =
                 then abort := true
                 else begin
                   defs :=
-                    (start, end_pos, name, offset, is_load)
+                    (start, end_pos, name, offset, is_load, dv)
                     :: !defs;
                   i := end_pos;
                   prev_sig := '}';
@@ -59356,7 +59383,7 @@ let fixedgen_body orig =
       else begin
         let defs = List.rev !defs in
         let names =
-          List.map (fun (_, _, name, _, _) -> name) defs
+          List.map (fun (_, _, name, _, _, _) -> name) defs
         in
         let distinct =
           let rec go seen = function
@@ -59370,7 +59397,7 @@ let fixedgen_body orig =
         else begin
           let first_start =
             match defs with
-            | (start, _, _, _, _) :: _ -> start
+            | (start, _, _, _, _, _) :: _ -> start
             | [] -> n
           in
           let bad_ref (name, pos, tok_end, pword, psig) =
@@ -59412,12 +59439,22 @@ let fixedgen_body orig =
           else begin
             let loads =
               List.filter
-                (fun (_, _, _, _, is_load) -> is_load)
+                (fun (_, _, _, _, is_load, _) -> is_load)
                 defs
             in
             let stores =
               List.filter
-                (fun (_, _, _, _, is_load) -> not is_load)
+                (fun (_, _, _, _, is_load, _) -> not is_load)
+                defs
+            in
+            let dv_name =
+              match defs with
+              | (_, _, _, _, _, dv) :: _ -> dv
+              | [] -> "__"
+            in
+            let dv_uniform =
+              List.for_all
+                (fun (_, _, _, _, _, dv) -> dv = dv_name)
                 defs
             in
             let gen items is_load =
@@ -59427,35 +59464,37 @@ let fixedgen_body orig =
                   "let["
                   ^ String.concat ","
                       (List.map
-                         (fun (_, _, name, _, _) -> name)
+                         (fun (_, _, name, _, _, _) -> name)
                          items)
                   ^ "]=["
                   ^ String.concat ","
                       (List.map
-                         (fun (_, _, _, offset, _) ->
+                         (fun (_, _, _, offset, _, _) ->
                            string_of_int offset)
                          items)
                   ^ "].map("
                   ^ (if is_load then
-                       "o=>_e=>__.getBigInt64(($B(_e)?$N(_e):_e)+o,!0)"
+                       "o=>_e=>" ^ dv_name
+                       ^ ".getBigInt64(($B(_e)?$N(_e):_e)+o,!0)"
                      else
-                       "o=>(_e,v)=>__.setBigInt64(($B(_e)?$N(_e):_e)+o,$I(v),!0)")
+                       "o=>(_e,v)=>" ^ dv_name
+                       ^ ".setBigInt64(($B(_e)?$N(_e):_e)+o,$I(v),!0)")
                   ^ ");"
             in
             let generated = gen loads true ^ gen stores false in
             let def_bytes =
               List.fold_left
-                (fun acc (start, end_pos, _, _, _) ->
+                (fun acc (start, end_pos, _, _, _, _) ->
                   acc + (end_pos - start))
                 0 defs
             in
-            if def_bytes <= String.length generated then orig
+            if not dv_uniform || def_bytes <= String.length generated then orig
             else begin
               let out = Buffer.create n in
               let last = ref 0 in
               let inserted = ref false in
               List.iter
-                (fun (start, end_pos, _, _, _) ->
+                (fun (start, end_pos, _, _, _, _) ->
                   Buffer.add_substring out s !last
                     (start - !last);
                   if not !inserted then begin
