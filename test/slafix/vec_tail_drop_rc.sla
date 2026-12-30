@@ -1,0 +1,18 @@
+fn local(probe: &Rc<i32>) -> Vec<Rc<i32>> {
+    let out: Vec<Rc<i32>> = Vec::new();
+    out.push(probe.clone());
+    out
+}
+fn fresh(probe: &Rc<i32>) -> Vec<Rc<i32>> {
+    local(probe)
+}
+fn main() -> i32 {
+    let probe = Rc::new(40);
+    {
+        let out = fresh(&probe);
+        if probe.strong_count() != 2 { return 1; }
+        if *out[0] != 40 { return 2; }
+    }
+    if probe.strong_count() != 1 { return probe.strong_count(); }
+    42
+}

@@ -1,0 +1,26 @@
+@rattle_compat;
+struct Sheet { d: Vec<f32>, id: Vec<f32> }
+fn room(n: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n { out.push(0.0f32); }
+    out
+}
+fn one(v: Vec<f32>) -> Vec<Vec<f32>> {
+    let mut out = Vec::new();
+    out.push(v);
+    out
+}
+fn rows(n: usize) -> Vec<Vec<f32>> {
+    let s = Sheet { d: room(n), id: Vec::new() };
+    let mut out = one(s.d);
+    out.push(s.id);
+    out
+}
+fn main() -> i32 {
+    for i in 0..40 {
+        let out = rows(1 << 20);
+        if out[0].len() != 1 << 20 { return 1; }
+        if out[1].len() != 0 { return 2; }
+    }
+    42
+}

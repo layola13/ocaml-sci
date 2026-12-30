@@ -1,0 +1,25 @@
+@rattle_compat;
+struct Sheet { d: Vec<Rc<i32>>, id: Vec<Rc<i32>> }
+fn one(v: Vec<Rc<i32>>) -> Vec<Vec<Rc<i32>>> {
+    let mut out = Vec::new();
+    out.push(v);
+    out
+}
+fn rows(probe: &Rc<i32>) -> Vec<Vec<Rc<i32>>> {
+    let mut d = Vec::new();
+    d.push(probe.clone());
+    let s = Sheet { d, id: Vec::new() };
+    let mut out = one(s.d);
+    out.push(s.id);
+    out
+}
+fn main() -> i32 {
+    let probe = Rc::new(40);
+    for i in 0..100 {
+        let out = rows(&probe);
+        if probe.strong_count() != 2 { return 1; }
+        if *out[0][0] != 40 { return 2; }
+    }
+    if probe.strong_count() != 1 { return probe.strong_count(); }
+    42
+}

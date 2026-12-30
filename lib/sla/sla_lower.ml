@@ -16809,7 +16809,9 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
           copy_aggregate ctx arg.espan tmp src elem;
           if move_on then
             (fun addr -> move_aggregate ctx arg.espan "push" addr tmp elem)
-          else (fun addr -> copy_aggregate ctx arg.espan addr tmp elem)
+          else (fun addr ->
+            copy_aggregate ctx arg.espan addr tmp elem;
+            release_at ctx tmp elem)
         end
     | Vec_ty inner ->
         let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:inner arg in
@@ -16823,7 +16825,9 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
           let tmp = vec_home_alloc ctx in
           vec_copy_into ctx arg.espan tmp src inner;
           if move_on then (fun addr -> move_home ctx "push_vec" addr tmp 32)
-          else (fun addr -> vec_copy_into ctx arg.espan addr tmp inner)
+          else (fun addr ->
+            vec_copy_into ctx arg.espan addr tmp inner;
+            release_at ctx tmp (Vec_ty inner))
         end
     | Slice_ty inner ->
         (* Slice element: materialise the pair first; a
@@ -19865,6 +19869,21 @@ and owned_local_home ctx env (e : expr) =
             Some reg
         | _ -> None)
     | _ -> None
+
+(* Returning a Vec consumes its frame-owned source even with optional
+   moves disabled: the fallback deep-copy must release that source.
+   [owned_local_home] is deliberately move-gated for other optimizations. *)
+and owned_vec_return_home ctx env (e : expr) =
+  match e.edesc with
+  | Ident name -> (
+      match List.assoc_opt name env with
+      | Some (reg, Vec_ty _, _)
+        when Hashtbl.mem owned_homes reg
+             && not (Hashtbl.mem ctx.ref_params name)
+             && not (Hashtbl.mem ctx.ref_slots reg)
+             && not (place_or_field_moved ctx name) -> Some reg
+      | _ -> None)
+  | _ -> None
 
 (* Byte move of an aggregate/Vec home: the destination takes
    the source's buffers.  Large moves call a helper shared by
@@ -43028,7 +43047,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                    "internal: Vec return without an \
                     out-parameter home"
            in
-           let local = owned_local_home ctx env e <> None in
+           let local = owned_vec_return_home ctx env e <> None in
            let roots_since = List.length ctx.pending_temp_roots in
            let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:elem e in
            if Vec_ty selem <> Vec_ty elem then
@@ -44944,11 +44963,22 @@ let lower_func_body ctx (f : func_decl) =
                   "internal: Vec return without an \
                    out-parameter home"
           in
-          let (src, selem) = lower_vec_value ctx env' ~expected:elem t in
+          (* Match explicit return: a local/fresh Vec transfers its
+             home, or releases the source after copying with moves off.
+             Copying while exempting the tail binding from exit cleanup
+             leaked its entire buffer (including nested Vec interiors). *)
+          let local = owned_vec_return_home ctx env' t <> None in
+          let roots_since = List.length ctx.pending_temp_roots in
+          let (src, selem, fresh) =
+            lower_vec_value_mv ctx env' ~expected:elem t
+          in
           if Vec_ty selem <> Vec_ty elem then
             err t.espan
               ("function tail has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name (Vec_ty elem))));
-          vec_copy_into ctx t.espan out src elem;
+          copy_or_move_vec ctx t.espan
+            (if local then "ret_local_vec" else "ret_vec") out src elem
+            (fresh || local);
+          if temp_drain_safe t then drain_temp_roots ctx roots_since;
           release_for_return ctx env' (Some t);
           emit_terminator ctx "return"
       | Some t, (Map_ty _ | Set_ty _ as ret) ->
