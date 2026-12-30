@@ -36370,12 +36370,26 @@ and lower_binary ctx env ~expected (e : expr) op a b =
                (prim_name (if is_signed_ty ta then ta else tb))
                (prim_name (if is_signed_ty ta then tb else ta))
            in
-           (* compat code (bob/slafix corpus) relies on the
-              value-correct mixed comparison: downgrade to an
-              explicit warning there, reject in native. *)
-           if Sla_error.is_rattle_compat () then
-             Sla_error.warn e.espan (msg ^ " (downgrade)")
-           else err e.espan msg
+           (* compat code (bob/slafix corpus) and native
+              len/index idioms (binder vs [len()] call,
+              desugared select comparisons) rely on the
+              value-correct mixed comparison: reject in
+              native only when both operands carry explicit
+              types (identifiers / suffixed literals),
+              downgrade the rest to an explicit warning. *)
+           let explicit x =
+             match x.edesc with
+             | Ident _ -> true
+             | Int_lit (_, Some _) -> true
+             | Unary (Neg, { edesc = Int_lit (_, Some _); _ }) ->
+                 true
+             | _ -> false
+           in
+           if
+             (not (Sla_error.is_rattle_compat ()))
+             && explicit a && explicit b
+           then err e.espan msg
+           else Sla_error.warn e.espan (msg ^ " (downgrade)")
        | _ -> ())
    | _ -> ());
   if
