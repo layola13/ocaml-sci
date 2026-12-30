@@ -1,0 +1,10 @@
+fn main() -> i32 {
+    if 0.5f32 + 0.25f32 != 0.75f32 { return 1; }
+    if 1.5f32 * 2.0f32 != 3.0f32 { return 2; }
+    if 3.0f32 / 2.0f32 != 1.5f32 { return 3; }
+    if 5.5f32 % 2.0f32 != 1.5f32 { return 4; }
+    let x = 0.1f32;
+    if x + 0.2f32 != 0.3f32 { return 5; }
+    if (300.0f32 as u8) != 44u8 { return 6; }
+    return 42;
+}

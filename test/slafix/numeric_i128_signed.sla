@@ -1,0 +1,10 @@
+@rattle_compat;
+fn main() -> i32 {
+    if -5i128 >= 0i128 { return 1; }
+    if -16i128 >> 2 != -4i128 { return 2; }
+    let m = -170141183460469231731687303715884105727i128 - 1i128;
+    if m >= 0i128 { return 3; }
+    if m >> 127 != -1i128 { return 4; }
+    if 5i128 <= -5i128 { return 5; }
+    return 42;
+}

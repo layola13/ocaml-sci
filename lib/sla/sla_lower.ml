@@ -2905,9 +2905,11 @@ let int_operand span lexeme suffix_ty ty ~neg =
    arithmetic rejects loudly, mirroring expression typing. *)
 
 let const_bits_of_lexeme span lexeme suffix_ty =
-  (* Range-check through [int_operand] at [i64] (magnitude
-     bound), then take the modulo-2^64 bits. *)
-  ignore (int_operand span lexeme suffix_ty Sa_types.I64 ~neg:false);
+  (* Range-check through [int_operand] at [u64] (magnitude
+     bound; a [u64]/[usize] literal past [i64::MAX] is a
+     legal bit pattern, e.g. compared against a [u64]
+     variable), then take the modulo-2^64 bits. *)
+  ignore (int_operand span lexeme suffix_ty Sa_types.U64 ~neg:false);
   fst (int_lit_bits lexeme suffix_ty)
 
 let wrap_bits bits ty =
@@ -3920,7 +3922,11 @@ let convert ctx span (opnd : operand) from_ty to_ty =
        fptosi masks to the target width without sign
        extension, while [trunc] sign-extends signed targets
        in both backends, so narrow signed results keep their
-       sign. *)
+       sign.  Out-of-range values wrap (Rattle oracle
+       differential 2026-12-30: [300.0f32 as u8] = 44,
+       [1e30f64 as i32] low bits 0, [-1.5f64 as u32] =
+       4294967295; Rust saturates instead, SLA/Rattle do
+       not). *)
     let r = fresh_reg ctx in
     emit ctx
       ((r) ^ " = fptosi " ^ ((operand_text opnd)) ^ " as i64");
@@ -10501,7 +10507,8 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
               expectation check. *)
            let inner_expected =
              match static_ty ctx env inner with
-             | Some (Prim t) when is_float_ty t -> None
+             | Some (Prim t) when is_float_ty t || t = Sa_types.F32 ->
+                 None
              | Some (Rc_ty _ | Box_ty _ | Refcell_ty _) -> None
              | _ when (match inner.edesc with
                        | Assoc_call (("Rc" | "Arc" | "Weak" | "Box"), "new", _) ->
@@ -32235,6 +32242,12 @@ and lower_fmt_arg ctx env (a : expr) =
        | Prim t when is_float_ty t ->
            ctx.need_fmt_f64 <- true;
            `F64 opnd
+       | Prim Sa_types.F32 ->
+           (* [f32] prints through the [f64] shortest-form
+              formatter after widening (numeric consistency
+              audit 2026-12-30) *)
+           ctx.need_fmt_f64 <- true;
+           `F64 (convert ctx a.espan opnd Sa_types.F32 Sa_types.F64)
        | Prim Sa_types.Ptr when Sla_error.is_rattle_compat () ->
            let (t, l) = string_operand ctx env a in
            `Str (t, l)
@@ -34638,7 +34651,8 @@ and make_u128 ctx name lo hi : operand * ty =
   emit ctx ("store " ^ home ^ "+8, " ^ hi ^ " as u64");
   (Reg home, Struct_ty name)
 
-and u128_op_parts ctx span op (alo, ahi) (blo, bhi) : string * string =
+and u128_op_parts ?(signed = false) ctx span op (alo, ahi) (blo, bhi)
+    : string * string =
   let emit_op = u128_emit_op ctx in
   match op with
   | Bit_and -> (emit_op "and" alo blo, emit_op "and" ahi bhi)
@@ -34707,7 +34721,19 @@ and u128_op_parts ctx span op (alo, ahi) (blo, bhi) : string * string =
       let n63 = emit_op "and" n "63" in
       let lt64 = emit_op "ult" n "64" in
       let mask_hi = emit_op "sub" "0" lt64 in
-      let hi = emit_op "and" (emit_op "lshr" ahi n63) mask_hi in
+      (* [i128] shifts arithmetically: the hi word sign-fills
+         (numeric consistency audit 2026-12-30) *)
+      let hi =
+        if signed then begin
+          let sign = emit_op "ashr" ahi "63" in
+          let ge64 = emit_op "eq" lt64 "0" in
+          let mask_ge = emit_op "sub" "0" ge64 in
+          emit_op "or"
+            (emit_op "and" (emit_op "ashr" ahi n63) mask_hi)
+            (emit_op "and" sign mask_ge)
+        end
+        else emit_op "and" (emit_op "lshr" ahi n63) mask_hi
+      in
       let cross_n = emit_op "sub" "64" n63 in
       let cross_n63 = emit_op "and" cross_n "63" in
       let nz = emit_op "ne" n63 "0" in
@@ -34721,7 +34747,11 @@ and u128_op_parts ctx span op (alo, ahi) (blo, bhi) : string * string =
       let lo_small = emit_op "and" lo_small mask_hi in
       let ge64 = emit_op "eq" lt64 "0" in
       let mask_lo = emit_op "sub" "0" ge64 in
-      let lo_big = emit_op "and" (emit_op "lshr" ahi n63) mask_lo in
+      let lo_big =
+        emit_op "and"
+          (emit_op (if signed then "ashr" else "lshr") ahi n63)
+          mask_lo
+      in
       (emit_op "or" lo_small lo_big, hi)
   | Div | Rem ->
       err span "internal: u128 div/rem goes through u128_divmod"
@@ -34893,8 +34923,10 @@ and lower_u128_binary ctx env (e : expr) op a b : operand * ty =
             emit_op "eq" both "0"
         | Lt | Le | Gt | Ge ->
             let hi_op =
-              match op with
-              | Lt | Le -> "ult"
+              match (op, name) with
+              | ((Lt | Le), "i128") -> "slt"
+              | ((Gt | Ge), "i128") -> "sgt"
+              | ((Lt | Le), _) -> "ult"
               | _ -> "ugt"
             in
             let lo_op =
@@ -34917,7 +34949,10 @@ and lower_u128_binary ctx env (e : expr) op a b : operand * ty =
             operand_text (convert ctx b.espan opnd t Sa_types.U64)
         | _ -> err b.espan "u128 shift amount must be an integer"
       in
-      let (lo, hi) = u128_op_parts ctx e.espan op parts (count, "0") in
+      let (lo, hi) =
+        u128_op_parts ~signed:(name = "i128") ctx e.espan op parts
+          (count, "0")
+      in
       make_u128 ctx name lo hi
   | Add | Sub | Mul | Bit_and | Bit_or | Bit_xor ->
       let pa = lower_u128_parts ctx env a in
@@ -35065,7 +35100,8 @@ and lower_u128_method ctx env (e : expr) recv mname args
           in
           let count = emit_op "and" count "127" in
           let (lo, hi) =
-            u128_op_parts ctx e.espan op parts (count, "0")
+            u128_op_parts ~signed:(name = "i128") ctx e.espan op
+              parts (count, "0")
           in
           make_u128 ctx name lo hi |> Option.some
       | ( "checked_add" | "checked_sub" | "checked_mul"
@@ -36939,19 +36975,48 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
       end
   | Add | Sub | Mul | Div | Rem | Bit_and | Bit_or | Bit_xor | Shl | Shr ->
       let prim_of = function Some (Prim t) -> Some t | _ -> None in
+      let is_any_float = function
+        | Sa_types.F32 | Sa_types.F64 -> true
+        | _ -> false
+      in
       let float_op =
         match (prim_of (static_ty ctx env a), prim_of (static_ty ctx env b)) with
-        | Some t, _ when is_float_ty t -> true
-        | _, Some t when is_float_ty t -> true
+        | Some t, _ when is_any_float t -> true
+        | _, Some t when is_any_float t -> true
         | _ -> false
       in
       if float_op then begin
-        (* Float arithmetic: [+ - * /] only, both operands f64.
-           Remainder, bit operations, and shifts have no float
-           form; mixed int/float operands are rejected (the
-           referee's typesEqual keeps them apart, so an explicit
-           cast is required).  Division by zero follows IEEE
-           through [fdiv], as in the referee. *)
+        (* Float arithmetic: [+ - * / %].  [f64] computes
+           natively; [f32] operands widen to [f64], compute,
+           and round back to [f32] (double rounding is
+           innocuous for + - * / at 53 vs 24 bits, and the
+           remainder form rounds once at the end; numeric
+           consistency audit 2026-12-30).  A float literal
+           adopts the other operand's type; a genuine
+           [f32]/[f64] mix and mixed int/float operands are
+           rejected (explicit cast required).  Division by
+           zero follows IEEE through [fdiv]. *)
+        let is_float_lit (x : expr) =
+          match x.edesc with Float_lit _ -> true | _ -> false
+        in
+        let result_ty =
+          match
+            (prim_of (static_ty ctx env a), prim_of (static_ty ctx env b))
+          with
+          | Some Sa_types.F32, Some Sa_types.F64
+            when not (is_float_lit b) ->
+              err e.espan
+                "arithmetic operand type mismatch (f32 with f64; \
+                 cast explicitly)"
+          | Some Sa_types.F64, Some Sa_types.F32
+            when not (is_float_lit a) ->
+              err e.espan
+                "arithmetic operand type mismatch (f64 with f32; \
+                 cast explicitly)"
+          | Some Sa_types.F32, _ | _, Some Sa_types.F32 ->
+              Sa_types.F32
+          | _ -> Sa_types.F64
+        in
         let sa_op =
           match op with
           | Add -> "fadd" | Sub -> "fsub" | Mul -> "fmul" | Div -> "fdiv"
@@ -36961,17 +37026,28 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
           | _ -> err e.espan "shifts need integer operands"
         in
         let (oa, ta) =
-          lower_expr ctx env ~expected:(Some (Prim Sa_types.F64)) a
+          lower_expr ctx env ~expected:(Some (Prim result_ty)) a
         in
         let (ob, tb) =
-          lower_expr ctx env ~expected:(Some (Prim Sa_types.F64)) b
+          lower_expr ctx env ~expected:(Some (Prim result_ty)) b
         in
-        (match (ta, tb) with
-         | Prim pa, Prim pb when is_float_ty pa && is_float_ty pb -> ()
-         | _ ->
-             err e.espan
-               "arithmetic operand type mismatch (float arithmetic \
-                needs two f64 operands; cast explicitly)");
+        let (oa, ob) =
+          match (ta, tb) with
+          | Prim pa, Prim pb when is_any_float pa && is_any_float pb ->
+              ( convert ctx a.espan oa pa Sa_types.F64,
+                convert ctx b.espan ob pb Sa_types.F64 )
+          | _ ->
+              err e.espan
+                "arithmetic operand type mismatch (float arithmetic \
+                 needs two float operands of one type; cast \
+                 explicitly)"
+        in
+        let finish (r : string) =
+          if result_ty = Sa_types.F32 then
+            (convert ctx e.espan (Reg r) Sa_types.F64 Sa_types.F32,
+             Prim Sa_types.F32)
+          else (Reg r, Prim Sa_types.F64)
+        in
         if sa_op = "frem" then begin
           (* slabob P0-E float remainder: [x - trunc(x/y)*y],
              sign of the dividend, like Rust [%] on floats *)
@@ -36984,12 +37060,12 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
           emit ctx (p ^ " = fmul " ^ t ^ ", " ^ operand_text ob);
           let r = fresh_reg ctx in
           emit ctx (r ^ " = fsub " ^ operand_text oa ^ ", " ^ p);
-          (Reg r, Prim Sa_types.F64)
+          finish r
         end else begin
           let r = fresh_reg ctx in
           emit ctx
             ((r) ^ " = " ^ (sa_op) ^ " " ^ ((operand_text oa)) ^ ", " ^ ((operand_text ob)));
-          (Reg r, Prim Sa_types.F64)
+          finish r
         end
       end else begin
       let ty =

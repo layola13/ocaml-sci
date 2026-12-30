@@ -101,6 +101,9 @@ CASES = {
     "vec_u8_slice_gather": (42, None),
     "vec_slice_spec": (42, None),
     "borrow_escape_self_view": (42, None),
+    "numeric_f32_arith": (42, None),
+    "numeric_i128_signed": (42, None),
+    "numeric_u64max_cmp": (42, None),
 }
 
 
