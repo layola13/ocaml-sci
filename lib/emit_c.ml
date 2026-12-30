@@ -15807,6 +15807,32 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_tm_epoll_wait" ], false)
       | "sa_term_epoll_close" when n >= 1 ->
           Some ([ "sa_cx_tm_epoll_close" ], false)
+      (* segment172 (relay 108753): the sa_chan_*
+         whole family (8 names), the
+         segment164-171 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (sa_chan via the matching
+         sa_cx_tk_chan_make/send/recv/len/cap/
+         destroy/close/select helper, arity
+         guards mirror emit_core) *)
+      | "sa_chan_make" when n >= 2 ->
+          Some ([ "sa_cx_tk_chan_make" ], false)
+      | "sa_chan_send" when n >= 2 ->
+          Some ([ "sa_cx_tk_chan_send" ], false)
+      | "sa_chan_recv" when n >= 3 ->
+          Some ([ "sa_cx_tk_chan_recv" ], false)
+      | "sa_chan_len" when n >= 2 ->
+          Some ([ "sa_cx_tk_chan_len" ], false)
+      | "sa_chan_cap" when n >= 2 ->
+          Some ([ "sa_cx_tk_chan_cap" ], false)
+      | "sa_chan_destroy" when n >= 1 ->
+          Some ([ "sa_cx_tk_chan_destroy" ], false)
+      | "sa_chan_close" when n >= 1 ->
+          Some ([ "sa_cx_tk_chan_close" ], false)
+      | "sa_chan_select" when n >= 8 ->
+          Some ([ "sa_cx_tk_chan_select" ], false)
       | _ -> None
     in
     match arm with
