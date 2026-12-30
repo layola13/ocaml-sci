@@ -1,0 +1,16 @@
+@rattle_compat;
+struct State { text: String, tail: usize }
+fn cut(s: &mut State, n: usize) { s.text.truncate(n); }
+fn main() -> i32 {
+    let mut s = State { text: String::from("abcdef"), tail: 99 };
+    cut(&mut s, 3);
+    if !str_eq(&s.text, "abc") { return 1; }
+    cut(&mut s, 8);
+    if !str_eq(&s.text, "abc") { return 2; }
+    cut(&mut s, 3);
+    if !str_eq(&s.text, "abc") { return 3; }
+    cut(&mut s, 0);
+    if !s.text.is_empty() { return 4; }
+    if s.tail != 99 { return 5; }
+    42
+}

@@ -30708,10 +30708,23 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
            emit ctx (cur ^ " = load " ^ home ^ "+8 as u64");
            let lt = fresh_reg ctx in
            emit ctx (lt ^ " = ult " ^ nreg ^ ", " ^ cur);
+           (* Keep the length explicitly numeric. Untyped select
+              operands can be flattened as string constants, writing
+              a rodata address into the pair's length slot. *)
+           let len_home = fresh_reg ctx in
+           emit ctx (len_home ^ " = stack_alloc 8");
+           emit ctx ("store " ^ len_home ^ "+0, " ^ cur ^ " as u64");
+           let l_shorten = fresh_label ctx "STR_TRUNCATE" in
+           let l_done = fresh_label ctx "STR_TRUNCATE_END" in
+           emit_terminator ctx
+             ("br " ^ lt ^ " -> " ^ l_shorten ^ ", " ^ l_done);
+           emit_label ctx l_shorten;
+           emit ctx ("store " ^ len_home ^ "+0, " ^ nreg ^ " as u64");
+           emit_terminator ctx ("jmp " ^ l_done);
+           emit_label ctx l_done;
            let newlen = fresh_reg ctx in
            emit ctx
-             (newlen ^ " = select " ^ lt ^ ", " ^ nreg ^ ", "
-              ^ cur);
+             (newlen ^ " = load " ^ len_home ^ "+0 as u64");
            emit ctx
              ("store " ^ home ^ "+8, " ^ newlen ^ " as u64");
            (* slabob bob-feed: [self.lists[0].clear()] (bob
