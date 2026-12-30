@@ -9282,6 +9282,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-160 batches stay
      cut during shadow *)
   let extern_core_close_cut = true in
+  (* segment162 (107679/108293): extern core-link
+     twenty-sixth batch (sa_sha256 arm, the last
+     remaining uncovered family, 1 entry/1 case/
+     1 name of the 1) cut flag; shadow first,
+     cut after the dual comes back all-zero.
+     Separate from the earlier batch flags so
+     the segment116-161 batches stay cut during
+     shadow *)
+  let extern_core_sha256_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13557,6 +13566,12 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      remaining uncovered family of the 2
      (1 entry/1 case, tied, first in
      classification order).
+     segment162 (107679/108293): twenty-sixth
+     batch -- the sa_sha256 corpus entry
+     (1 name), single-helper value, no
+     prelude, no status arm; the last
+     remaining uncovered family of the 1
+     (1 entry/1 case).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14609,6 +14624,14 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_fs_std_close" ], false,
              extern_core_close_cut)
+      (* segment162 (107679/108293):
+         sa_sha256 corpus entry, single-helper
+         value, no prelude, no status arm
+         (sha256 via the crypto hash helper) *)
+      | "sa_sha256" when n >= 3 ->
+          Some
+            ([ "sa_cx_cr_hash" ], false,
+             extern_core_sha256_cut)
       | _ -> None
     in
     match arm with
