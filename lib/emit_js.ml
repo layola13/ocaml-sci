@@ -45019,8 +45019,8 @@ let semi_brace_body body =
 let semi_brace3_body body =
   semi_brace_body_gen ~code_backtick:true semi_brace3 body
 
-(* Semi-brace round 4 (js164 audit, opt-in
-   SA_JS_SEMI_BRACE4=1, default off): rerun
+(* Semi-brace round 4 (js164 audit, default
+   on; SA_JS_SEMI_BRACE4=0 disables): rerun
    the semi-brace pass outermost, after
    exnmerge.  The round-3 pass runs early in
    the assembled-output stack; later clusters
@@ -45031,8 +45031,8 @@ let semi_brace3_body body =
    round 3.  Please BEAR review. *)
 let semi_brace4 =
   match Sys.getenv_opt "SA_JS_SEMI_BRACE4" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let semi_brace4_body body =
   semi_brace_body_gen ~code_backtick:true semi_brace4 body
