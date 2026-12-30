@@ -67295,9 +67295,9 @@ let retseg_body orig =
     end
   end
 
-(* Conditional-ad helper (js157 audit, opt-in
-   checkpoint; SA_JS_CONDAD=1 enables, default
-   off): every statement [if($9(X))ad(X);]
+(* Conditional-ad helper (js157 audit, default
+   on; SA_JS_CONDAD=0 disables, restoring the
+   js156 default verbatim): every statement [if($9(X))ad(X);]
    (X a plain identifier, preceded by [;], [{]
    or [}]) becomes [_w(X);] with one helper
    [const _w=c=>{if($9(c))ad(c)};] inserted
@@ -67321,8 +67321,8 @@ let retseg_body orig =
    review the helper-placement argument. *)
 let condad =
   match Sys.getenv_opt "SA_JS_CONDAD" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let condad_body orig =
   if not condad then orig
