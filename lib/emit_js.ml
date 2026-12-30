@@ -66764,8 +66764,8 @@ let purejump_body orig =
   end
 
 (* Pure-return segment redirect (js156 audit,
-   opt-in checkpoint; SA_JS_RETSEG=1 enables,
-   default off): a dispatch segment that is
+   default on; SA_JS_RETSEG=0 disables,
+   restoring the js155 default verbatim): a dispatch segment that is
    exactly [case+N:return R;] (N > 1, R a word
    or digits, R <> _) has its label deleted --
    keeping [return R;] as the previous
@@ -66797,8 +66797,8 @@ let purejump_body orig =
    jump-site read and entry-pc arguments. *)
 let retseg =
   match Sys.getenv_opt "SA_JS_RETSEG" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let retseg_body orig =
   if not retseg then orig
