@@ -15782,6 +15782,31 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_npm_totalmem" ], false)
       | "npm_parallelism" when n >= 0 ->
           Some ([ "sa_cx_npm_parallelism" ], false)
+      (* segment171 (relay 108753): the sa_term_*
+         whole family (7 names), the
+         segment164-170 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (sa_term via the matching
+         sa_cx_tm_raw_enter/raw_leave/winsize/
+         epoll_create/epoll_ctl/epoll_wait/
+         epoll_close helper, arity guards mirror
+         emit_core) *)
+      | "sa_term_raw_enter" when n >= 2 ->
+          Some ([ "sa_cx_tm_raw_enter" ], false)
+      | "sa_term_raw_leave" when n >= 1 ->
+          Some ([ "sa_cx_tm_raw_leave" ], false)
+      | "sa_term_winsize" when n >= 2 ->
+          Some ([ "sa_cx_tm_winsize" ], false)
+      | "sa_term_epoll_create" when n >= 2 ->
+          Some ([ "sa_cx_tm_epoll_create" ], false)
+      | "sa_term_epoll_ctl" when n >= 5 ->
+          Some ([ "sa_cx_tm_epoll_ctl" ], false)
+      | "sa_term_epoll_wait" when n >= 5 ->
+          Some ([ "sa_cx_tm_epoll_wait" ], false)
+      | "sa_term_epoll_close" when n >= 1 ->
+          Some ([ "sa_cx_tm_epoll_close" ], false)
       | _ -> None
     in
     match arm with
