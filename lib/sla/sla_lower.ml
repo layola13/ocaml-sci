@@ -27313,7 +27313,10 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
         in
         let (home, _) = aggregate_home ctx env recv in
         let n = List.length sl.sl_fields in
-        let result = aggregate_alloc ctx (max 16 sl.sl_size) in
+        (* The mapped element can be wider than the input. Allocate
+           from its type, while keeping immediate stores so later
+           closure calls cannot alias an earlier result. *)
+        let result = ref None in
         let rty = ref elem in
         List.iteri
           (fun i (_, _fty, off) ->
@@ -27340,25 +27343,42 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                   | _ -> assert false)
                  env [ elem_expr ]
              in
-             rty := ty;
-             (match ty with
+             let result =
+               match !result with
+               | Some result -> result
+               | None ->
+                   rty := ty;
+                   let home = array_home ctx e.espan ty n in
+                   result := Some home;
+                   home
+             in
+             let opnd = coerce ctx e.espan opnd ty !rty in
+             (match !rty with
               | Prim t ->
                   emit ctx
                     (Printf.sprintf "store %s+%d, %s as %s"
                        result
-                       (i * array_elem_stride ctx e.espan ty)
+                       (i * array_elem_stride ctx e.espan !rty)
                        (operand_text opnd) (prim_name t))
               | Struct_ty _ | Enum_ty _ ->
                   copy_bytes ctx
                     (addr_of ctx result
-                       (i * aggregate_size ctx e.espan ty))
+                       (i * aggregate_size ctx e.espan !rty))
                     (operand_text opnd)
-                    (aggregate_size ctx e.espan ty)
+                    (aggregate_size ctx e.espan !rty)
               | _ ->
                   emit ctx
                     (Printf.sprintf "store %s+%d, %s as ptr"
                        result (i * 8) (operand_text opnd))))
           sl.sl_fields;
+        let result =
+          match !result with
+          | Some result -> result
+          | None ->
+              rty := Option.value (opt_closure_result_ty ctx env elem c)
+                       ~default:elem;
+              array_home ctx e.espan !rty n
+        in
         (Reg result, Array_ty (!rty, n))
     | _, ("iter" | "iter_mut"), []
       when (match static_ty ctx env recv with

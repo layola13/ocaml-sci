@@ -20,6 +20,8 @@ CASES = {
     "rc_box_payload_transfer": (42, None),
     "rc_refcell_payload_transfer": (42, None),
     "rc_box_payload_moved": (None, "UseAfterMove"),
+    "array_map_growing_result": (42, None),
+    "array_map_widening_primitive": (42, None),
     "mutex_vec_take_drop": (42, None),
     "mutex_rows_take_churn": (42, None),
     "vec_tail_drop_rc": (42, None),

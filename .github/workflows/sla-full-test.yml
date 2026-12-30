@@ -79,6 +79,7 @@ jobs:
           drop_only_rc drop_only_use_after_move drop_only_copy_boundary drop_only_heap_pressure
           to_vec_large_packed to_vec_packed_snapshot
           rc_box_payload_transfer rc_refcell_payload_transfer rc_box_payload_moved
+          array_map_growing_result array_map_widening_primitive
           dyn_borrow_counter_shared dyn_borrow_mutex_shared
           dyn_borrow_nested_shared dyn_borrow_local_scalar
           dyn_borrow_owned_local_escape
