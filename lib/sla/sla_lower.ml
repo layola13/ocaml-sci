@@ -241,6 +241,9 @@ type ctx = {
      leaks a whole packed copy per byte and exhausts the
      heap arena (bob uv inflate). *)
   mutable packed_slice_copies : string list;
+  (* Immutable Vec parameter packing uses spare bytes owned by its buffer. *)
+  readonly_vec_params : (string, unit) Hashtbl.t;
+  mutable stable_pack_home : string option;
   (* Computed-string buffers ([lower_computed_pieces]) are
      heap allocations freed after the consuming statement:
      a dynamic [stack_alloc] inside a loop accumulates
@@ -12093,8 +12096,16 @@ and vec_slice_pair ctx home elem : string * string * ty =
          length register is no longer visible, but the
          copy pointer is. *)
       let mut_view = ctx.mutable_slice_depth > 0 in
+      let stable = not mut_view && ctx.stable_pack_home = Some home in
       let dst =
-        if mut_view then begin
+        if stable then begin
+          let cap = vec_load_cap ctx home in
+          let off = fresh_reg ctx in
+          emit ctx (off ^ " = mul " ^ cap ^ ", 8");
+          let p = fresh_reg ctx in
+          emit ctx (p ^ " = ptr_add " ^ buf ^ ", " ^ off);
+          ptr_slot_copy ctx p
+        end else if mut_view then begin
           let size = fresh_reg ctx in
           emit ctx ((size) ^ " = add " ^ (bytes) ^ ", 8");
           let raw = str_buf_alloc ctx "alloc" size in
@@ -12142,7 +12153,7 @@ and vec_slice_pair ctx home elem : string * string * ty =
          [packed_mut_views]).  Readonly views keep the
          plain copy: flushing one would revert a direct
          receiver write made while it is in scope. *)
-      if not mut_view then
+      if not mut_view && not stable then
         ctx.packed_slice_copies <- dst :: ctx.packed_slice_copies;
       if mut_view then
         (match ctx.packed_slots with
@@ -13593,6 +13604,15 @@ and vec_elem_stride ctx span elem =
   | Mut_ref_ty _ -> err span "internal: vec stride of a reference element"
   | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err span "internal: generic type was not monomorphized"
 
+(* Keep bytes/8 spare bytes for readonly u8 packed views. It shares
+   the allocation root, so move/copy/drop retain the ordinary Vec ownership. *)
+and vec_buffer_alloc ctx root bytes =
+  let size = fresh_reg ctx in
+  emit ctx (size ^ " = udiv " ^ bytes ^ ", 8");
+  emit ctx (size ^ " = add " ^ size ^ ", " ^ bytes);
+  emit ctx (size ^ " = add " ^ size ^ ", 8");
+  emit ctx (root ^ " = alloc " ^ size)
+
 and vec_home_alloc ctx =
   let home = fresh_reg ctx in
   emit ctx ((home) ^ " = stack_alloc 32");
@@ -13622,7 +13642,9 @@ and vec_home_alloc_cap ctx stride cap_text =
     ((bytes) ^ " = mul " ^ (cap_text) ^ ", "
      ^ string_of_int (stride));
   let allocn = fresh_reg ctx in
-  emit ctx ((allocn) ^ " = add " ^ (bytes) ^ ", 8");
+  emit ctx (allocn ^ " = udiv " ^ bytes ^ ", 8");
+  emit ctx (allocn ^ " = add " ^ allocn ^ ", " ^ bytes);
+  emit ctx (allocn ^ " = add " ^ allocn ^ ", 8");
   let buf = fresh_reg ctx in
   emit ctx ((buf) ^ " = alloc " ^ (allocn));
   emit ctx ("store " ^ (home) ^ "+0, " ^ (buf) ^ " as ptr");
@@ -13715,7 +13737,7 @@ and vec_reserve_gen ctx home stride add_text ~exact ~bounded =
     ((bytes) ^ " = mul " ^ (newcap) ^ ", "
      ^ string_of_int (stride));
   let newbuf = fresh_reg ctx in
-  emit ctx ((newbuf) ^ " = alloc " ^ (bytes));
+  vec_buffer_alloc ctx newbuf bytes;
   let oldbuf = vec_load_buf ctx home in
   let nbytes = fresh_reg ctx in
   emit ctx
@@ -13958,7 +13980,7 @@ and vec_copy_into_raw ctx span dst src elem =
   let bytes = fresh_reg ctx in
   emit ctx ((bytes) ^ " = mul " ^ (slots) ^ ", " ^ string_of_int (stride));
   let dst_buf = fresh_reg ctx in
-  emit ctx ((dst_buf) ^ " = alloc " ^ (bytes));
+  vec_buffer_alloc ctx dst_buf bytes;
   (* Route A: [dst_buf] is a new generation of [dst]; the
      copy loop reads the source buffer first, then the
      generation [dst] held before (a fresh home's initial
@@ -16861,7 +16883,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         | _ -> false)
   in
   let grow_into root idx =
-    emit ctx ((root) ^ " = alloc " ^ (bytes));
+    vec_buffer_alloc ctx root bytes;
     if memcpy_on && (grow_move || memcpy_elem_ok elem) then begin
       move_count "grow_memcpy";
       let nbytes = fresh_reg ctx in
@@ -17618,7 +17640,7 @@ and coll_grow_if_full ctx span home is_map key =
   let bytes = fresh_reg ctx in
   emit ctx ((bytes) ^ " = mul " ^ (newcap) ^ ", " ^ string_of_int (stride));
   let newbuf = fresh_reg ctx in
-  emit ctx ((newbuf) ^ " = alloc " ^ (bytes));
+  emit ctx ((newbuf) ^ " = alloc " ^ bytes);
   let oldbuf = vec_load_buf ctx home in
   let oldbytes = fresh_reg ctx in
   emit ctx ((oldbytes) ^ " = mul " ^ (len) ^ ", " ^ string_of_int (stride));
@@ -17920,7 +17942,7 @@ and coll_copy_into ctx span dst src (ty : ty) =
   let bytes = fresh_reg ctx in
   emit ctx ((bytes) ^ " = mul " ^ (slots) ^ ", " ^ string_of_int (stride));
   let dst_buf = fresh_reg ctx in
-  emit ctx ((dst_buf) ^ " = alloc " ^ (bytes));
+  emit ctx ((dst_buf) ^ " = alloc " ^ bytes);
   let i = fresh_reg ctx in
   emit ctx ((i) ^ " = 0 as u64");
   let l_cond = fresh_label ctx "CCPY_COND" in
@@ -19079,7 +19101,14 @@ and arg_carried_origins ctx env (p : param option) (arg : expr)
     | _ -> []
   in
   List.sort_uniq String.compare
-    (carried_view_origins ctx env arg @ coerced)
+    (carried_view_origins ctx env arg @ coerced
+     @ (match p, arg.edesc with
+        | Some p, Ident n when
+            (Hashtbl.mem ctx.readonly_vec_params n
+             && (match p.pty with Slice_ty _ -> true | _ -> false))
+            || (match p.pty with Ref_ty (Vec_ty _) | Mut_ref_ty (Vec_ty _) -> true
+                | Vec_ty _ -> p.pref || p.pborrow | _ -> false) -> [n]
+        | _ -> []))
 
 (* The view origins a value stored at place [key] carries:
    a coerced [Str] field/payload of a struct/enum literal, a
@@ -21637,7 +21666,7 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
 (* Lower one call argument against its parameter type.  A
    string argument travels as a (ptr, len) pair of SA
    arguments; everything else is a single argument. *)
-and lower_arg ?(packed = ref false) ctx env (p : param) arg : string list * (string * ty) list =
+and lower_arg ?(packed = ref false) ?(stable_return = false) ctx env (p : param) arg : string list * (string * ty) list =
   (* Heap temp batch: a fresh temporary aggregate/Vec/Map/
      array argument home (call/literal/branch result, or a
      field/element of one) owns its interiors; the callee
@@ -21946,8 +21975,22 @@ and lower_arg ?(packed = ref false) ctx env (p : param) arg : string list * (str
       let arg =
         match arg.edesc with Ref inner | Ref_mut inner -> inner | _ -> arg
       in
-      let (ptr, len, eelem) =
-        match (arg.edesc, elem) with
+      let stable_home =
+        if stable_return && elem = Prim Sa_types.U8 && not p.pmut then match arg.edesc, elem with
+        | Ident n, Prim t when Hashtbl.mem ctx.readonly_vec_params n
+            && static_ty ctx env arg = Some (Vec_ty (Prim t)) ->
+            (match List.assoc_opt n env with Some (r, _, _) when r = n -> Some r | _ -> None)
+        | Ident n, Prim t when Hashtbl.mem ctx.readonly_vec_params n
+            && static_ty ctx env arg = Some (Ref_ty (Vec_ty (Prim t))) ->
+            (match List.assoc_opt n env with Some (r, _, _) when r = n -> Some r | _ -> None)
+        | _ -> None
+        else None
+      in
+      let saved_stable = ctx.stable_pack_home in
+      ctx.stable_pack_home <- stable_home;
+      let (ptr, len, eelem) = Fun.protect
+        ~finally:(fun () -> ctx.stable_pack_home <- saved_stable)
+        (fun () -> match (arg.edesc, elem) with
         | Array_lit elems, (Ref_ty _ | Mut_ref_ty _)
           when Sla_error.is_rattle_compat ()
                && List.for_all
@@ -22022,7 +22065,7 @@ and lower_arg ?(packed = ref false) ctx env (p : param) arg : string list * (str
              | Array_ty (aelem, an) ->
                  (operand_text opnd, string_of_int an, aelem)
              | _ -> slice_pair ctx env arg)
-        | _ -> slice_pair ctx env arg
+        | _ -> slice_pair ctx env arg)
       in
       let (ptr, len) =
         if
@@ -22739,7 +22782,11 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
     List.map2
       (fun p arg ->
          let packed = ref false in
-         let result = lower_arg ~packed ctx env p arg in
+         let result = lower_arg ~packed
+           ~stable_return:(List.length call_params = 1 && not f.is_proto
+             && List.for_all (fun (q : param) -> not q.pmut
+                  && (match q.pty with Mut_ref_ty _ -> false | _ -> true)) f.params)
+           ctx env p arg in
          if !packed then packed_params := p.pname :: !packed_params;
          result)
       call_params fixed_args
@@ -43464,6 +43511,14 @@ let lower_func_body ctx (f : func_decl) =
        if p.pborrow || p.pstr then
          Hashtbl.replace ctx.borrow_params p.pname ())
     f.params;
+  ctx.stable_pack_home <- None;
+  Hashtbl.clear ctx.readonly_vec_params;
+  List.iter (fun (p : param) -> match p.pty with
+    | Ref_ty (Vec_ty (Prim _)) when not p.pmut ->
+        Hashtbl.replace ctx.readonly_vec_params p.pname ()
+    | Vec_ty (Prim _) when p.pref && not p.pmut ->
+        Hashtbl.replace ctx.readonly_vec_params p.pname ()
+    | _ -> ()) f.params;
   ctx.packed_mut_views <- [];
   ctx.packed_slots <- [];
   ctx.mutable_slice_depth <- 0;
@@ -43834,6 +43889,8 @@ let lower_func_body ctx (f : func_decl) =
            | _ -> (p.pname, (p.pname, p.pty, false)))
         f.params
     in
+    Hashtbl.iter (fun n () -> Hashtbl.replace ctx.str_durable n true)
+      ctx.readonly_vec_params;
     (* Variadic definition (unit 21 S1c2): bind the VaList
        name to a cursor home over the hidden [__sla_va]
        buffer; [va_next_*] advances it. *)
@@ -44151,6 +44208,8 @@ let lower_test ctx (t : test_decl) =
   Hashtbl.clear ctx.str_durable;
   Hashtbl.clear ctx.str_lens;
   ctx.cur_ret_origin <- None;
+  Hashtbl.clear ctx.readonly_vec_params;
+  ctx.stable_pack_home <- None;
   ctx.in_return <- false;
   ctx.loop_frames <- [];
   Hashtbl.clear ctx.borrow_params;
@@ -46207,6 +46266,7 @@ let lower_program (prog : program) : string =
       need_str_free_extern = false; need_str_retain_extern = false;
       pending_temp_roots = [];
       packed_slice_copies = [];
+    readonly_vec_params = Hashtbl.create 16; stable_pack_home = None;
       computed_str_bufs = []; adopted_str_bufs = [];
       need_str_eq_helper = false;
       need_str_cmp_helper = false;
@@ -46587,7 +46647,7 @@ let lower_program (prog : program) : string =
        emit_terminator ctx "return";
        Buffer.add_char ctx.out '\n')
     !move_helper_order;
-  if !vgrow_used then begin ctx.need_mem_free_extern <- true; Buffer.add_string ctx.out "@__sla_vgrow(sla_vg_h: ptr, sla_vg_stride: u64) -> void:\nL_ENTRY:\n sla_vg_len = load sla_vg_h+8 as u64\n sla_vg_cap = load sla_vg_h+16 as u64\n sla_vg_nc = 4 as u64\n sla_vg_z = eq sla_vg_cap, 0\n br sla_vg_z -> L_VG_DONE, L_VG_DBL\nL_VG_DBL:\n sla_vg_nc = mul sla_vg_cap, 2\nL_VG_DONE:\n sla_vg_bytes = mul sla_vg_nc, sla_vg_stride\n sla_vg_nb = alloc sla_vg_bytes\n sla_vg_old = load sla_vg_h+0 as ptr\n sla_vg_n = mul sla_vg_len, sla_vg_stride\n memcpy sla_vg_nb, sla_vg_old, sla_vg_n\n sla_vg_fr = load sla_vg_h+0 as ptr\n call @sa_mem_free(sla_vg_fr)\n !sla_vg_fr\n store sla_vg_h+0, sla_vg_nb as ptr\n store sla_vg_h+16, sla_vg_nc as u64\n store sla_vg_h+24, 0 as u64\n return\n\n" end;
+  if !vgrow_used then begin ctx.need_mem_free_extern <- true; Buffer.add_string ctx.out "@__sla_vgrow(sla_vg_h: ptr, sla_vg_stride: u64) -> void:\nL_ENTRY:\n sla_vg_len = load sla_vg_h+8 as u64\n sla_vg_cap = load sla_vg_h+16 as u64\n sla_vg_nc = 4 as u64\n sla_vg_z = eq sla_vg_cap, 0\n br sla_vg_z -> L_VG_DONE, L_VG_DBL\nL_VG_DBL:\n sla_vg_nc = mul sla_vg_cap, 2\nL_VG_DONE:\n sla_vg_bytes = mul sla_vg_nc, sla_vg_stride\n sla_vg_space = udiv sla_vg_bytes, 8\n sla_vg_space = add sla_vg_space, sla_vg_bytes\n sla_vg_space = add sla_vg_space, 8\n sla_vg_nb = alloc sla_vg_space\n sla_vg_old = load sla_vg_h+0 as ptr\n sla_vg_n = mul sla_vg_len, sla_vg_stride\n memcpy sla_vg_nb, sla_vg_old, sla_vg_n\n sla_vg_fr = load sla_vg_h+0 as ptr\n call @sa_mem_free(sla_vg_fr)\n !sla_vg_fr\n store sla_vg_h+0, sla_vg_nb as ptr\n store sla_vg_h+16, sla_vg_nc as u64\n store sla_vg_h+24, 0 as u64\n return\n\n" end;
   (* Unit 21 S4b-3: emit the generated deep-release helpers
      for recursive aggregate types, mirroring the copy
      helpers: each body is the same field-wise release the
