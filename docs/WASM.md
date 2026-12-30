@@ -3057,6 +3057,26 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   text、entryCount 与 keyCount。
   glue 上限 e2e<610000（609631）、
   fs-only<605000。
+- **glue Module 分支修复（cluster 115）**：
+  `instantiateSaWasm` 首参 `bytes |
+  WebAssembly.Module` 直传定形（komodo
+  107753 实测旧后端检出只有 bytes 路径、
+  传 Module 解构 `instance` 为
+  undefined；muse 107756 派单）。Module
+  路径走 `WebAssembly.instantiate(module,
+  imports)` 直接得 Instance（不解构
+  `{instance}`，那是 bytes 形的返回），
+  bytes 保持现 `{module, instance}` 路径
+  不变；不加 `options.module`，避免两处
+  传参歧义——调用方 `compileStreaming`
+  得 Module 后首参直传即可全程流式实例
+  化、不驻留整份 wasm Buffer，
+  `api.module` 回传同一 Module 供复用多
+  实例（内存互不共享），`Promise<Module>`
+  亦可；只给 `options.module` 而首参非
+  合法 source 仍响亮报错（探针覆盖）。
+  glue 上限 e2e<610000、fs-only<605000
+  不变。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读

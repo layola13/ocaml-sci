@@ -11725,6 +11725,62 @@ L_ENTRY:
      ^ "const c=api.memAlloc(131072);const d=api.memAlloc(131072);"
      ^ "console.log((u2===-1&&c===m+8n&&d!==c)?42:0)")
     "42";
+  (* Cluster115 glue Module branch (komodo 107753 /
+     muse 107756): first argument bytes |
+     WebAssembly.Module direct.  A Module (e.g. from
+     compileStreaming, so no whole wasm Buffer is held)
+     goes through WebAssembly.instantiate(module,
+     imports), which resolves to the Instance itself --
+     destructuring {instance} there yields undefined.
+     Bytes keep the {module, instance} path.  There is
+     no options.module. *)
+  check_glue "glue115 module direct instantiate form"
+    {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|}
+    ("const glueText=fs.readFileSync("
+     ^ "new URL('./glue.mjs',import.meta.url),'utf8');"
+     ^ "const resp=new Response(bytes,{headers:"
+     ^ "{'Content-Type':'application/wasm'}});"
+     ^ "const mod=await WebAssembly.compileStreaming(resp);"
+     ^ "const api=await instantiateSaWasm(mod,{},[],{});"
+     ^ "console.log(api.instance.exports.main()+','"
+     ^ "+(api.module===mod)+','"
+     ^ "+(api.instance instanceof WebAssembly.Instance)+','"
+     ^ "+glueText.includes("
+     ^ "'instance = await WebAssembly.instantiate(module, imports)')+','"
+     ^ "+!glueText.includes('new WebAssembly.Instance'))")
+    "42,true,true,true,true";
+  check_glue "glue115 bytes path and promise module"
+    {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|}
+    ("const a=await instantiateSaWasm(bytes,{},[],{});"
+     ^ "const mod=await WebAssembly.compile(bytes);"
+     ^ "const b=await instantiateSaWasm(Promise.resolve(mod),{},[],{});"
+     ^ "new Uint8Array(a.instance.exports.memory.buffer)[2048]=7;"
+     ^ "console.log(a.instance.exports.main()+','"
+     ^ "+b.instance.exports.main()+','"
+     ^ "+(new Uint8Array(b.instance.exports.memory.buffer)[2048]===0)+','"
+     ^ "+(a.instance!==b.instance))")
+    "42,42,true,true";
+  check_glue "glue115 no options.module loud"
+    {|
+@main() -> i32:
+L_ENTRY:
+    return 42
+|}
+    ("const mod=await WebAssembly.compile(bytes);"
+     ^ "let bad='none';"
+     ^ "try{await instantiateSaWasm(undefined,{},[],{module:mod})}"
+     ^ "catch(err){bad=err.message.includes('source')?'loud':err.message}"
+     ^ "const api=await instantiateSaWasm(mod,{},[],{});"
+     ^ "console.log(bad+','+api.instance.exports.main())")
+    "loud,42";
   (* komodo stage1 shape: SA_WASM_NO_STRUCTURED=1 dispatch
      form -- depth 1 there targets a 0-operand construct,
      so instantiation itself CompileErrors in

@@ -31970,8 +31970,15 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
   ctx.memSnaps = [];
   let module, instance;
   if (src instanceof WebAssembly.Module) {
+    // Module direct entry (cluster115, komodo peak path):
+    // WebAssembly.instantiate(module, imports) resolves
+    // to the Instance itself -- do NOT destructure
+    // {instance} here (that is the bytes form only, and
+    // yields undefined for a Module).  No options.module:
+    // the Module is the first argument, e.g. from
+    // compileStreaming, so no whole wasm Buffer is held.
     module = src;
-    instance = new WebAssembly.Instance(module, imports);
+    instance = await WebAssembly.instantiate(module, imports);
   } else {
     const resp = saWasmStreamingResponse(src);
     if (resp) {
