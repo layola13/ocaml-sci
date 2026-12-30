@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=204
+counts: entries=23 candidates=0 tombstones=18 change_log=205
 layers: A=24 B=12 C=5
-registry_sha256: 2eb11e2569f453de6b746745ba3541347a2cb8b392f833d0d9628373a96fa746
+registry_sha256: 6de1e3ebe26d0546127c8f05bcd546c3a09751e33db807bf1e8ac4e68cd91eda
 
 ## entries
 
@@ -4500,6 +4500,16 @@ registry_sha256: 2eb11e2569f453de6b746745ba3541347a2cb8b392f833d0d9628373a96fa74
   "note": "其余5个sa_std_compress_*登记臂段(muse relay108687派单下一段自取残余面,watch relay108688认领段165,承段164 RESULT残留面第4条;流式仍shadow不切默认,held/SAB/47类型差不碰):DESIGN-ruili-c-stream165-compress-arms-20261230.md 9960163(消费者盘点5名全可登记+红探针+字节不变证明);基线876acf6 tracked干净;红探针:逐名单源minim基线aligned246 uncovered1 untagged逐名列表families12 declared162 named178 ref_edges864,C md5 encode be352b1f 41670B/decode 63cb8b25 40934B/buffer_data bed55313 20725B/buffer_len ceb9e73e 10404B/buffer_free 770f6756 10431B;5名合源aligned246 uncovered1(仅encode一条untagged,连续body细块记账不如实按5冒称)families12 declared162 named178 ref_edges864 C52779B md5 068038d51ad3005f5f28cdc9c7068c2b;实施a519f15:core_batch_refs supported臂后加5臂(encode/decode n>=4,buffer_data/buffer_len/buffer_free n>=1,单helper sa_cx_comp_*对应名无prelude无status,guard镜像emit_core),lib/emit_c.ml +19行,bin/main.ml与lib/compile.ml diff0;绿:逐名aligned247 uncovered0 families13 declared163 named179 ref_edges871/871/868/868/868 C md5逐名同基线;合源aligned251 uncovered0 families17 declared167 named183 unnamed68 ref_edges890 C md5同基线068038d5 52779B;hello md5 c522e7de0392ba0f47aab8e55550d8fc 35049B不变;6个compress名至此全登记;pin 81ca854 blocklist165 7名(compress5_family_covers/compress5_decl_conditional/synthetic_shadow_uncut/verdict_registration_only/accounting_identities/escapes_independent/report_fields_byte_eq,A4含7名全ok),红验先行:新pin对基线emit_c A4跑1068过4红(family_covers/decl_conditional/verdict_registration_only/report_fields_byte_eq FAIL,3个不变式检ok)实现后绿1072/0/0;suite分段2861非full基线2854加7全过2861/0/0(A450+450+450+1072,B426/0,尾13/0;日志md5 a1 9d453a81 a2 1ffaca1d a3 234c347d a4 bb7db337 b c6cf2b7d tail e8e34230,a1/a2/a3/b/tail同段164);语料478四模式1452份md5对段164 corpus-after diffs0 dual差0四模式总量全同(默认17616826逃生32390255 shrink_only17620004 pool_only32385693),fam_aligned94606 uncovered0 families5922 declared55099 ref_edges457150 cp_candidates10456 cp_coarse0 cp_pooled53 straddle363全同;478全扫match345/mismatch0/emit_reject115/match_stub5/stub_surface3/timeout10,silent0,单跑30s三例解决(acfa451075/ad9bab9cfa/e4bc24474d interp C rc0 stdout同)有效口径match348/timeout7同段164,b035b476ae thr_sig interp30s仍timeout C rc8;结论:5名登记臂闭合compress全族登记,流式仍shadow未切默认;登记表entries/candidates/tombstones23/0/18不变,change_log203->204末条stream165-compress5-arms ruling108687 type改 entry_id-,layers不变;证据known-fork-registry-stream165-evidence-20261230.jsonl 9行;残差:fs_cut字段保留shadow机制,细块refs仍span词法派生,dyn族piece名声明标识符匹配,report退役字段恒0,47类型差待BEAR;held与SAB未动,不合并ruili-c,不推送不发relay不改水位/memory待watch核推",
   "ruling_relay": 108687,
   "segment": "stream165-compress5-arms",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "-",
+  "note": "sa_bytes_buffer_*全族7名登记臂段(muse relay108753派单下一段自取未覆盖面,watch relay108755认领段166;流式仍shadow不切默认,held/SAB/47类型差不碰):DESIGN-ruili-c-stream166-bytes-buffer-arms-20261230.md a9a5ad6(盘点core_externs1217名core_batch_refs登记臂443名无臂774名其中emit_core字面臂759名process_ext通用臂15名,选sa_bytes_buffer全族7名+红探针+字节不变证明);基线a0c241d tracked干净;红探针:逐名单源minim基线aligned334 uncovered1 untagged逐名列表families13 declared245 named261 unnamed73 ref_edges1345,C md5 new 3da30135 11246B/append 875dec7b 30701B/append_byte b4033b24 30782B/data af4d2c74 21488B/len e0abc51d 11150B/clear 0bf4d26b 11201B/free 847d5f71 11166B;7名合源aligned334 uncovered1(仅new一条untagged,连续body细块记账不按7冒称)families13 declared245 named261 ref_edges1345 C40894B md5 89e118f34637cd1eb385c68bd24f2080;实施6c6a031:core_batch_refs compress臂后加7臂(new n>=0,append n>=3,append_byte n>=2,data/len/clear/free n>=1,单helper sa_cx_st_bbuf_*对应名无prelude无status,guard镜像emit_core),lib/emit_c.ml +23行,bin/main.ml与lib/compile.ml diff0;绿:逐名aligned335 uncovered0 families14 declared246 named262 ref_edges1348/1351/1350/1349/1349/1349/1349 C md5逐名同基线;合源aligned341 uncovered0 families20 declared252 named268 unnamed73 ref_edges1375 C md5同基线89e118f3 40894B;hello md5 c522e7de0392ba0f47aab8e55550d8fc 35049B不变;bytes_buffer全族7名至此全登记,无臂残余767名;pin 90a07b8 blocklist166 7名(bbuf7_family_covers/bbuf7_decl_conditional/synthetic_shadow_uncut/verdict_registration_only/accounting_identities/escapes_independent/report_fields_byte_eq,A4含7名全ok),红验先行:新pin对基线emit_c A4跑1074过5红(4个pin检FAIL,3个不变式检ok,另ssh server openssh pubkey interop FAIL ssh_rc=255绿跑复核清)实现后绿1079/0/0;suite分段2868非full基线2861加7全过2868/0/0(A450+450+450+1079,B426/0,尾13/0;日志md5 a1 9d453a81 a2 1ffaca1d a3 234c347d a4 4b045fe5 b c6cf2b7d tail e8e34230,a1/a2/a3/b/tail同段165);语料478四模式1452份md5对段165 corpus-after diffs0 dual差0四模式总量全同(默认17616826逃生32390255 shrink_only17620004 pool_only32385693),fam_aligned94606 uncovered0 families5922 declared55099 ref_edges457150 cp_candidates10456 cp_coarse0 cp_pooled53 straddle363全同;478全扫match344/mismatch0/emit_reject115/match_stub5/stub_surface3/timeout11,silent0,单跑30s四例解决(29755ec96b/acfa451075/ad9bab9cfa/e4bc24474d interp C rc0 stdout同)有效口径match348/timeout7同段165,b035b476ae thr_sig interp30s仍timeout C rc8;结论:7名登记臂闭合bytes_buffer全族登记,流式仍shadow未切默认;登记表entries/candidates/tombstones23/0/18不变,change_log204->205末条stream166-bbuf7-arms ruling108753 type改 entry_id-,layers不变;证据known-fork-registry-stream166-evidence-20261230.jsonl 9行;残差:core无臂767名语料外uncovered形仍在,fs_cut字段保留shadow机制,细块refs仍span词法派生,dyn族piece名声明标识符匹配,report退役字段恒0,47类型差待BEAR;held与SAB未动,不合并ruili-c,不推送不发relay不改水位/memory待watch核推",
+  "ruling_relay": 108753,
+  "segment": "stream166-bbuf7-arms",
   "type": "改"
 }
 ```
