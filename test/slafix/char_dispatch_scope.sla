@@ -1,0 +1,16 @@
+trait Tag { fn tag(self) -> i32; }
+impl Tag for char { fn tag(self) -> i32 { 1 } }
+impl Tag for u32 { fn tag(self) -> i32 { 2 } }
+fn tagged(c: char) -> i32 { c.to_ascii_lowercase().tag() }
+fn main() -> i32 {
+    let c = 'A';
+    if true { let c = 65u32; if c.tag() != 2 { return 1; } }
+    if c.tag() != 1 { return 2; }
+    let n = 65u32;
+    if true { let n = 'A'; if n.tag() != 1 { return 3; } }
+    if n.tag() != 2 { return 4; }
+    if (c as u32).tag() != 2 { return 5; }
+    if tagged('A') != 1 { return 6; }
+    if (if true { let q = 'A'; q } else { 'B' }).tag() != 1 { return 7; }
+    return 42;
+}

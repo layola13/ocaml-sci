@@ -3215,6 +3215,11 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                   | VOther (Struct_ty tname)
                   | VOther (Enum_ty tname) -> Some tname
                   | VScalar (Prim _) when char_receiver -> Some "char"
+                  | VScalar (Prim Sa_types.U32) ->
+                      (* u32 also represents char. Alias / iterator / branch
+                         identity is resolved by lowering, so do not commit
+                         an unresolved receiver to the numeric trait here. *)
+                      None
                   | VScalar (Prim t) ->
                       Some (Sa_types.prim_type_name t)
                   | _ -> None

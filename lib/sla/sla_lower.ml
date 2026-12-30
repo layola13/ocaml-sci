@@ -32258,12 +32258,17 @@ and parse_format span (fmt : string) =
    ([format(...)] as a value, templates, concatenation).
    Aggregates are loud errors. *)
 and is_char_expr ctx env (a : expr) =
-  match a.edesc with
+  let rec classify names (a : expr) = match a.edesc with
   | Int_lit (txt, _) ->
       String.length txt > 4
       && String.sub txt (String.length txt - 4) 4 = "char"
-  | Ident name -> Hashtbl.mem ctx.char_vars name
+  | Ident name -> List.mem name names
   | Cast (_, Prim Sa_types.U32) -> is_char_cast a.espan
+  | Method_call (recv, ("to_ascii_lowercase" | "to_ascii_uppercase"), []) ->
+      classify names recv
+  | Ref recv | Ref_mut recv | Deref recv -> classify names recv
+  | If_expr (_, yes, Some no) -> block_char names yes && block_char names no
+  | Unsafe_expr b -> block_char names b
   | Field (recv, field) ->
       (* numeric residual: a [char] struct field (written
          type recorded by the parser; [char] is [Prim U32]
@@ -32278,6 +32283,19 @@ and is_char_expr ctx env (a : expr) =
        | Some n -> is_char_field n field
        | None -> false)
   | _ -> false
+  and block_char names (b : block) =
+    let names = List.fold_left
+      (fun names (s : stmt) -> match s.sdesc with
+         | Let (n, _, v) | Let_const (n, _, v) ->
+             let char = classify names v in
+             let names = List.filter ((<>) n) names in
+             if char then n :: names else names
+         | _ -> names)
+      names b.stmts
+    in
+    match b.tail with Some t -> classify names t | None -> false
+  in
+  classify (Hashtbl.fold (fun n () names -> n :: names) ctx.char_vars []) a
 
 and lower_fmt_arg ctx env (a : expr) =
   if is_char_expr ctx env a then begin
@@ -37930,6 +37948,7 @@ and lower_block_into ctx env (b : block) result =
      [span_mut] value itself -- escapes to the enclosing
      scope where its binder lives. *)
   let saved_packed = ctx.packed_mut_views in
+  let saved_chars = Hashtbl.copy ctx.char_vars in
   let saved_views = ctx.view_origins in
   let saved_moved = Hashtbl.copy ctx.place_moved in
   let (env', _ret) = lower_stmts_gen ctx env b.stmts true in
@@ -38319,6 +38338,7 @@ and lower_block_into ctx env (b : block) result =
               packed_after_stmts))
       ctx.packed_mut_views
     @ saved_packed;
+  restore_table ctx.char_vars saved_chars;
   ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack
 
 (* A block diverges when control never falls through to whatever
@@ -40507,6 +40527,7 @@ and lower_stmts_gen ctx env stmts keep_views =
   let saved_views = ctx.view_origins in
   let saved_immutable = ctx.immutable_locals in
   let saved_mut_slice = ctx.mutable_slice_locals in
+  let saved_chars = Hashtbl.copy ctx.char_vars in
   ctx.borrow_write_stack <-
     compute_borrow_writes ctx stmts None :: ctx.borrow_write_stack;
   let finish result =
@@ -40534,7 +40555,10 @@ and lower_stmts_gen ctx env stmts keep_views =
     ctx.active_borrows <- saved_borrows;
     ctx.immutable_locals <- saved_immutable;
     ctx.mutable_slice_locals <- saved_mut_slice;
-    if not keep_views then ctx.view_origins <- saved_views;
+    if not keep_views then begin
+      ctx.view_origins <- saved_views;
+      restore_table ctx.char_vars saved_chars
+    end;
     result
   in
   finish

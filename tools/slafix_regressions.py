@@ -7,6 +7,9 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "char_trait_dispatch": (42, None),
+    "char_dispatch_scope": (42, None),
+    "string_chars_lower_piece": (42, None),
     "string_tuple_append": (42, None),
     "string_result_map_capture": (42, None),
     "char_cast_trait_dispatch": (42, None),

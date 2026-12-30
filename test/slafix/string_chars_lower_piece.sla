@@ -1,0 +1,12 @@
+@rattle_compat;
+trait Piece { fn put_to(self, out: &mut String); }
+impl Piece for char { fn put_to(self, out: &mut String) { out.push(self); } }
+impl Piece for u32 { fn put_to(self, out: &mut String) { out.push('#'); } }
+fn lower(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() { c.to_ascii_lowercase().put_to(&mut out); }
+    out
+}
+fn main() -> i32 {
+    if str_eq(lower("StL"), "stl") { 42 } else { 1 }
+}
