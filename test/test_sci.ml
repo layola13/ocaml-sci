@@ -39526,7 +39526,34 @@ let test_rattle_float () =
   check "rattle-float compact no-hole unchanged"
     (Rattle_float.compact_elf "not an elf" = "not an elf")
 
+(* --c-float (2026-12-30): platform gate + kernel shape.  The
+   end-to-end cc/ld link is probed outside the suite; these pin
+   the pure parts, incl. the rattle alias and FP flags. *)
+let test_c_float () =
+  check "c-float linux x86_64 supported"
+    (C_float.supported_platform "Linux-x86_64");
+  check "c-float darwin arm64 rejected"
+    (not (C_float.supported_platform "Darwin-arm64"));
+  check "c-float windows x86_64 rejected"
+    (not (C_float.supported_platform "Win32-x86_64"));
+  let has needle hay =
+    let rec go i =
+      i + String.length needle <= String.length hay
+      && (String.sub hay i (String.length needle) = needle || go (i + 1))
+    in
+    go 0
+  in
+  check "c-float kernel exports sa_c_f64_dot"
+    (has "sa_c_f64_dot" C_float.kernel_source);
+  check "c-float kernel exports rattle alias"
+    (has "sa_rattle_f64_dot" C_float.kernel_source);
+  check "c-float cc flags -O3 no-fast-math no-contract"
+    (List.mem "-O3" C_float.cc_flags
+     && List.mem "-fno-fast-math" C_float.cc_flags
+     && List.mem "-ffp-contract=off" C_float.cc_flags)
+
 let () =
+  test_c_float ();
   test_rattle_float ();
   test_hark_density ();
   test_tui_pty ();

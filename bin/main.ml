@@ -67,6 +67,10 @@ let usage =
   \                   output; on links an executable via rattle,\n\
   \                   SA_RATTLE_BIN + SA_RATTLE_STD_DIR required;\n\
   \                   docs/RATTLE_FLOAT.md)\n\
+  \        [--c-float=off|on]  float-kernel offload to a C kernel\n\
+  \                   (Linux x86_64 only, default off = unchanged\n\
+  \                   output; on links an executable via cc -O3 + ld,\n\
+  \                   link stays ours; docs/C_FLOAT.md)\n\
   \                                           x86-64 GNU assembler output\n\
   \  build-sla <file.sla>... [--object] [--emit-obj] [--cold|--defcache]\n\
   \        [--crate NAME]  single unit: override the crate namespace\n\
@@ -253,6 +257,11 @@ let split_options args =
         flags := String.sub x 2 (String.length x - 2) :: !flags; go rest
     | "--rattle-float" :: v :: rest ->
         flags := ("rattle-float=" ^ v) :: !flags; go rest
+    | "--c-float" :: v :: rest ->
+        flags := ("c-float=" ^ v) :: !flags; go rest
+    | x :: rest
+      when String.length x > 10 && String.sub x 0 10 = "--c-float=" ->
+        flags := String.sub x 2 (String.length x - 2) :: !flags; go rest
     | x :: rest
       when String.length x > 15 && String.sub x 0 15 = "--rattle-float=" ->
         flags := String.sub x 2 (String.length x - 2) :: !flags; go rest
@@ -1003,7 +1012,86 @@ let do_build_asm_rattle_float opts flags path =
     Printf.eprintf "error: --rattle-float=on: %s\n%!" msg;
     2
 
+(* --c-float=off|on (user order 2026-12-30): same shape as
+   --rattle-float, but the C kernel object links into our own
+   ld link (lib/c_float.ml, docs/C_FLOAT.md).  Default off,
+   changes no output byte; anything else is a loud error. *)
+let c_float_mode flags =
+  match
+    List.find_opt
+      (fun f -> String.length f > 8 && String.sub f 0 8 = "c-float=")
+      flags
+  with
+  | None -> `Off
+  | Some f ->
+      (match String.sub f 8 (String.length f - 8) with
+       | "off" -> `Off
+       | "on" -> `On
+       | v ->
+           Printf.eprintf "error: --c-float expects off|on (got '%s')\n%!" v;
+           exit 2)
+
+let do_build_asm_c_float opts flags path =
+  let p = C_float.platform () in
+  if not (C_float.supported_platform p) then begin
+    Printf.eprintf
+      "error: --c-float=on is Linux x86_64 only (this platform: %s)\n%!" p;
+    exit 2
+  end;
+  List.iter
+    (fun (flag, why) ->
+      if List.mem flag flags then begin
+        Printf.eprintf "error: --c-float=on conflicts with %s\n%!" why;
+        exit 2
+      end)
+    [ ("object", "--object"); ("runtime", "--runtime");
+      ("emit-obj", "--emit-obj") ];
+  (match opt_value opts "link" with
+   | None | Some "static" -> ()
+   | Some other ->
+       Printf.eprintf
+         "error: --c-float=on is static-only (--link=%s unsupported)\n%!"
+         other;
+       exit 2);
+  let m = Compile.load_path path in
+  ignore (Compile.verify m);
+  let sa_obj_asm =
+    Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Object m
+  in
+  let sa_runtime_asm =
+    Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Runtime m
+  in
+  let out =
+    match opt_value opts "o" with
+    | Some o -> o
+    | None -> replace_extension path ""
+  in
+  try
+    C_float.build ~sa_obj_asm ~sa_runtime_asm ~out;
+    0
+  with C_float.Error msg ->
+    Printf.eprintf "error: --c-float=on: %s\n%!" msg;
+    2
+
 let do_build_asm opts flags pos =
+  (match (rattle_float_mode flags, c_float_mode flags) with
+   | `On, `On ->
+       Printf.eprintf
+         "error: --rattle-float=on and --c-float=on are mutually exclusive\n%!";
+       exit 2
+   | _ -> ());
+  (match c_float_mode flags with
+   | `Off -> ()
+   | `On ->
+       (match pos with
+        | [ single ]
+          when opt_value opts "jobs" = None
+               && opt_value opts "cache-dir" = None ->
+            exit (do_build_asm_c_float opts flags single)
+        | _ ->
+            Printf.eprintf
+              "error: --c-float=on is single-file only (no batch/cache/jobs)\n%!";
+            exit 2));
   (match rattle_float_mode flags with
    | `Off -> ()
    | `On ->
