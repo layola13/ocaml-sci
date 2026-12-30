@@ -45019,6 +45019,24 @@ let semi_brace_body body =
 let semi_brace3_body body =
   semi_brace_body_gen ~code_backtick:true semi_brace3 body
 
+(* Semi-brace round 4 (js164 audit, opt-in
+   SA_JS_SEMI_BRACE4=1, default off): rerun
+   the semi-brace pass outermost, after
+   exnmerge.  The round-3 pass runs early in
+   the assembled-output stack; later clusters
+   (strip/fallnext2/exnmerge) create fresh
+   [;}] sites (616 on the js163 connect, text
+   sim raw -616 / gzip9 -428 / brotli11 -224
+   three-negative).  Same guards/semantics as
+   round 3.  Please BEAR review. *)
+let semi_brace4 =
+  match Sys.getenv_opt "SA_JS_SEMI_BRACE4" with
+  | Some "1" -> true
+  | _ -> false
+
+let semi_brace4_body body =
+  semi_brace_body_gen ~code_backtick:true semi_brace4 body
+
 (* store-run helpers (js76 audit, default on since
    2026-12-27 per muse DM98039 three口径-negative rule
    after harness 24/24 default/pair;
@@ -70499,7 +70517,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  exnmerge_body
+  semi_brace4_body
+    (exnmerge_body
     (rerun_body
     (fallnext2_body
     (ogex_body
@@ -70531,4 +70550,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body)))))))))))))))))))))))))))))
+    ^ join_body body))))))))))))))))))))))))))))))
