@@ -1,0 +1,18 @@
+fn main() -> i32 {
+    let c = f32x4::from_array([0.1f32, 0.2f32, 0.3f32, 0.0f32]);
+    let zero = f32x4::splat(0.0);
+    let selected = (c - c).simd_ge(zero).select(c * f32x4::splat(0.625), zero);
+    let a = selected.to_array();
+    if a[0] != 0.0625 || a[1] != 0.125 || a[2] != 0.1875 || a[3] != 0.0 {
+        return 1;
+    }
+    let mask = f32x4::from_array([1.0f32, -1.0f32, 2.0f32, -2.0f32]).simd_gt(zero);
+    let b = mask.select(f32x4::from_array([11.0f32, 12.0f32, 13.0f32, 14.0f32]),
+                        f32x4::from_array([21.0f32, 22.0f32, 23.0f32, 24.0f32])).to_array();
+    if b[0] != 11.0 || b[1] != 22.0 || b[2] != 13.0 || b[3] != 24.0 { return 2; }
+    let mask64 = f64x4::from_array([0.0, 2.0, -3.0, 0.0]).simd_eq(f64x4::splat(0.0));
+    let d = mask64.select(f64x4::from_array([1.25, 2.5, 3.75, 4.125]),
+                          f64x4::from_array([5.25, 6.5, 7.75, 8.125])).to_array();
+    if d[0] != 1.25 || d[1] != 6.5 || d[2] != 7.75 || d[3] != 4.125 { return 3; }
+    42
+}

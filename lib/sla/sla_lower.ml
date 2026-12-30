@@ -36214,20 +36214,21 @@ and lower_simd_method ctx env (e : expr) recv mname args
             if is_float then begin
               (* branch select: bit select would corrupt NaN
                  payloads / -0.0 through integer ops *)
-              let result = fresh_reg ctx in
-              emit ctx (result ^ " = 0.0 as f64");
+              let slot = aggregate_alloc ctx 8 in
               let l_t = fresh_label ctx "SIMD_SEL_T" in
               let l_e = fresh_label ctx "SIMD_SEL_E" in
               let l_end = fresh_label ctx "SIMD_SEL_END" in
               emit_terminator ctx
                 ("br " ^ m ^ " -> " ^ l_t ^ ", " ^ l_e);
               emit_label ctx l_t;
-              emit ctx (result ^ " = " ^ x);
+              emit ctx ("store " ^ slot ^ "+0, " ^ x ^ " as f64");
               emit_terminator ctx ("jmp " ^ l_end);
               emit_label ctx l_e;
-              emit ctx (result ^ " = " ^ y);
+              emit ctx ("store " ^ slot ^ "+0, " ^ y ^ " as f64");
               emit_terminator ctx ("jmp " ^ l_end);
               emit_label ctx l_end;
+              let result = fresh_reg ctx in
+              emit ctx (result ^ " = load " ^ slot ^ "+0 as f64");
               result
             end else u128_select ctx m x y
           in
