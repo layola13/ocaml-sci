@@ -22703,7 +22703,49 @@ and check_packed_call ctx span f params packed_params =
          | None -> false)
     | _ -> false
   in
-  Sla_packed_borrow.check ~independent_string
+  let may_hold = Sla_packed_borrow.may_hold_borrow ~struct_fields ~enum_fields in
+  let rec output_safe depth (callee : func_decl) (p : param) =
+    if depth > 8 || callee.is_proto then false else
+    let rec place_ty (e : expr) = match e.edesc with
+      | Ident n when n = p.pname -> Some p.pty
+      | Ref b | Ref_mut b | Borrow b | Deref b -> place_ty b
+      | Field (b, field) ->
+          (match place_ty b with
+           | Some (Struct_ty n) | Some (Ref_ty (Struct_ty n)) | Some (Mut_ref_ty (Struct_ty n)) ->
+               (match Hashtbl.find_opt ctx.structs n with
+                | Some sl -> Option.map (fun (_, t, _) -> t)
+                    (List.find_opt (fun (n, _, _) -> n = field) sl.sl_fields)
+                | None -> None)
+           | _ -> None)
+      | Index (b, _) -> (match place_ty b with Some (Vec_ty t | Array_ty (t, _)) -> Some t | _ -> None)
+      | _ -> None
+    in
+    let projection_safe e = match e.edesc, place_ty e with
+      | (Field _ | Index _), Some t -> not (may_hold t)
+      | (Ref b | Ref_mut b | Borrow b | Deref b), _ ->
+          (match b.edesc, place_ty b with
+           | (Field _ | Index _), Some t -> not (may_hold t)
+           | _ -> false)
+      | _ -> false
+    in
+    let call_safe receiver name index _arg =
+      let candidates = match receiver with
+        | None -> (match Hashtbl.find_opt ctx.sigs name with Some f -> [(f, index)] | None -> [])
+        | Some recv ->
+            (match place_ty recv with
+             | Some (Struct_ty n) | Some (Ref_ty (Struct_ty n)) | Some (Mut_ref_ty (Struct_ty n)) ->
+                 (match Hashtbl.find_opt ctx.methods (n, name) with
+                  | Some (f, _) -> [(f, 0)] | None -> [])
+             | _ -> [])
+      in
+      candidates <> [] && List.for_all (fun (f, i) ->
+        match List.nth_opt f.params i with
+        | Some q -> output_safe (depth + 1) f q
+        | None -> false) candidates
+    in
+    Sla_packed_borrow.output_untouched ~projection_safe ~call_safe p.pname callee.body
+  in
+  Sla_packed_borrow.check ~output_safe:(output_safe 0 f) ~independent_string
     ~may_hold_borrow:
       (Sla_packed_borrow.may_hold_borrow ~struct_fields ~enum_fields)
     ~span ~callee:f ~params ~packed_params
