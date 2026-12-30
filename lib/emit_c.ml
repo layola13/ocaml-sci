@@ -65161,799 +65161,35 @@ let emit_c_full_blocks (m : module_) : string * block_entry list =
 
 let emit_c_full (m : module_) : string = fst (emit_c_full_blocks m)
 
-(* Segment76 emit_c shrink (muse 97687), default on
-   since segment77 (muse 97813; SA_EMIT_C_SHRINK=0 is
-   the escape hatch back to the unshrunk text):
-   product-level export-root closure over the
-   generated C, the shrink_wasmir shape from the
-   MoonBit study notes.  The generated text is split
-   into top-level chunks (preprocessor lines, function
-   definitions, globals, prototypes, typedef/struct/
-   enum/extern declarations); references are the
-   identifiers in a chunk with comments and string/
-   char literals stripped, so prose never keeps a
-   helper alive.  Roots are [main], SA_WEAK /
-   SA_CORE_LINK / non-static definitions (the weak
-   override surface is link-visible), constructor
-   functions, every preprocessor/typedef/struct/enum/
-   extern chunk (a #define body's identifiers are root
-   references, covering macro expansion), plus
-   [extra_roots] from the module (@export definitions,
-   or every definition when there is no @main, the
-   library form).  Only unreachable static function
-   definitions, static globals and static prototypes
-   are dropped; the output is a subsequence of the
-   full text, byte-identical apart from the dropped
-   chunks.  Identifier collisions (a local or field
-   named like a helper) only keep more, never less;
-   a chunk whose defined name cannot be extracted
-   cleanly is kept as a root.  [emit_c] runs this pass
-   by default; [emit_c_full] / [emit_c_opt ~shrink:false]
-   / SA_EMIT_C_SHRINK=0 give the unshrunk text.
-   Token-pasting macro references are synthesized
-   below (segment77). *)
+(* Segment163 knife 5 (relay 108403/108406): the text
+   chunk classifier is deleted.  Shrink verdict units
+   are built only from registration: family pieces
+   (names/kind from [family_piece_names_table] or
+   dynamic declared-name matching, verdict and
+   reference list from the family declaration), fine
+   blocks (names/verdict from [close_seg79]
+   registration), and residual spans no registration
+   covers, which stay conservative roots.  The only
+   text scanning left in the verdict path is lexical:
+   identifier extraction inside a registered fine
+   block or residual span (program-dependent blocks
+   have no declared reference table; source-side
+   template mirroring is registered residual), and
+   the constpool literal lexer below.  No chunk
+   splitting, no defined-name extraction, no
+   droppable/root classification from text, and no
+   SA_EMIT_C_BLOCKLIST escape: the dual report keeps
+   its JSON shape with the text-comparison fields
+   retired to zero (documented in the segment163
+   RESULT; a retired zero is not a dual pass).
+   Emission tiles unit core spans in span order: a
+   kept unit emits from the previous unit's core stop
+   (carrying the intervening whitespace, the former
+   chunk trailing-newline attachment) to its own core
+   stop; the first unit emits from 0 and trailing
+   whitespace after the last unit always emits (the
+   former trailing whitespace chunk was a root). *)
 
-type shrink_chunk = {
-  sc_start : int;
-  sc_stop : int;
-  sc_names : string list;
-  sc_droppable : bool;
-  sc_root : bool;
-  sc_refs : string list;
-}
-
-let shrink_analyze ~extra_roots (text : string)
-    : shrink_chunk array * bool array =
-  let n = String.length text in
-  (* strip comments and string/char literals, preserving
-     length and newlines, for reference analysis *)
-  let clean_b = Bytes.of_string text in
-  let blank i j =
-    for k = i to j - 1 do
-      if Bytes.get clean_b k <> '\n' then Bytes.set clean_b k ' '
-    done
-  in
-  let rec strip i =
-    if i < n then
-      if i + 1 < n && text.[i] = '/' && text.[i + 1] = '*' then begin
-        let rec find j =
-          if j + 1 >= n then n
-          else if text.[j] = '*' && text.[j + 1] = '/' then j + 2
-          else find (j + 1)
-        in
-        let j = find (i + 2) in
-        blank i j;
-        strip j
-      end
-      else if i + 1 < n && text.[i] = '/' && text.[i + 1] = '/' then begin
-        let rec find j =
-          if j >= n || text.[j] = '\n' then j else find (j + 1)
-        in
-        let j = find i in
-        blank i j;
-        strip j
-      end
-      else if text.[i] = '"' || text.[i] = '\'' then begin
-        let q = text.[i] in
-        let rec find j =
-          if j >= n then n
-          else if text.[j] = '\\' then find (j + 2)
-          else if text.[j] = q then j + 1
-          else find (j + 1)
-        in
-        let j = find (i + 1) in
-        blank i j;
-        strip j
-      end
-      else strip (i + 1)
-  in
-  strip 0;
-  let clean = Bytes.to_string clean_b in
-  let is_id_start c =
-    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
-  in
-  let is_id c = is_id_start c || (c >= '0' && c <= '9') in
-  let idents_of lo hi =
-    let acc = ref [] in
-    let i = ref lo in
-    while !i < hi do
-      if is_id_start clean.[!i] then begin
-        let j = ref (!i + 1) in
-        while !j < hi && is_id clean.[!j] do
-          incr j
-        done;
-        acc := String.sub clean !i (!j - !i) :: !acc;
-        i := !j
-      end
-      else incr i
-    done;
-    List.rev !acc
-  in
-  let find_char lo hi ch =
-    let rec go i =
-      if i >= hi then None else if clean.[i] = ch then Some i else go (i + 1)
-    in
-    go lo
-  in
-  (* Segment77 (97813): token-pasting macros.  A wrapper
-     generated by [SA_CX_TK_WRAP1(int, done_has, ...)]
-     references [sa_cx_tk_done_has_impl] only through
-     [sa_cx_tk_##name##_impl] in the macro body, so plain
-     identifier closure dropped the impl chunk while the
-     (root) wrapper stayed -- a link error the opt-in
-     segment76 never hit in the 478 corpus, exposed by
-     default-on in the suite th1 shape.  Parse every
-     #define whose body pastes with ##, and at each
-     invocation synthesize the pasted names as references
-     of the invoking chunk.  A pasted parameter whose
-     argument is not a single identifier falls back to
-     referencing every defined name (keep all). *)
-  let paste_macros = ref [] in
-  let skip_ws i hi =
-    let j = ref i in
-    while !j < hi
-          && (clean.[!j] = ' ' || clean.[!j] = '\t'
-              || clean.[!j] = '\r' || clean.[!j] = '\n')
-    do
-      incr j
-    done;
-    !j
-  in
-  let read_ident i hi =
-    if i < hi && is_id_start clean.[i] then begin
-      let j = ref (i + 1) in
-      while !j < hi && is_id clean.[!j] do
-        incr j
-      done;
-      Some (String.sub clean i (!j - i), !j)
-    end
-    else None
-  in
-  let trim_range lo hi =
-    let a = skip_ws lo hi in
-    let b = ref hi in
-    while !b > a
-          && (clean.[!b - 1] = ' ' || clean.[!b - 1] = '\t'
-              || clean.[!b - 1] = '\r' || clean.[!b - 1] = '\n'
-              || clean.[!b - 1] = '\\')
-    do
-      decr b
-    done;
-    (a, !b)
-  in
-  let split_top lo hi =
-    let parts = ref [] in
-    let depth = ref 0 in
-    let start = ref lo in
-    for k = lo to hi - 1 do
-      match clean.[k] with
-      | '(' | '[' | '{' -> incr depth
-      | ')' | ']' | '}' -> decr depth
-      | ',' when !depth = 0 ->
-          parts := (!start, k) :: !parts;
-          start := k + 1
-      | _ -> ()
-    done;
-    parts := (!start, hi) :: !parts;
-    List.rev !parts
-  in
-  let single_ident lo hi =
-    let (a, b) = trim_range lo hi in
-    match read_ident a b with
-    | Some (name, j) when j = b -> Some name
-    | _ -> None
-  in
-  let i = ref 0 in
-  while !i < n do
-    if (!i = 0 || clean.[!i - 1] = '\n')
-       && !i + 7 <= n && String.sub clean !i 7 = "#define"
-       && (!i + 7 = n || clean.[!i + 7] = ' ' || clean.[!i + 7] = '\t')
-    then begin
-      let name_at = skip_ws (!i + 7) n in
-      (match read_ident name_at n with
-       | None -> ()
-       | Some (mname, after_name) ->
-           let (params, body_at) =
-             if after_name < n && clean.[after_name] = '(' then begin
-               match find_char after_name n ')' with
-               | Some close ->
-                   let ps =
-                     if close = after_name + 1 then []
-                     else
-                       List.filter_map
-                         (fun (lo, hi) -> single_ident lo hi)
-                         (split_top (after_name + 1) close)
-                   in
-                   (ps, close + 1)
-               | None -> ([], after_name)
-             end
-             else ([], after_name)
-           in
-           let body_end = ref body_at in
-           let rec line () =
-             match find_char !body_end n '\n' with
-             | None -> body_end := n
-             | Some e ->
-                 if e > body_at && clean.[e - 1] = '\\' then begin
-                   body_end := e + 1;
-                   line ()
-                 end
-                 else body_end := e
-           in
-           line ();
-           (* paste templates: ident (## ident)+ in the body *)
-           let toks = ref [] in
-           let k = ref body_at in
-           while !k < !body_end do
-             if is_id_start clean.[!k] then begin
-               match read_ident !k !body_end with
-               | Some (name, j) ->
-                   toks := `Id name :: !toks;
-                   k := j
-               | None -> incr k
-             end
-             else if clean.[!k] = '#' && !k + 1 < !body_end
-                     && clean.[!k + 1] = '#'
-             then begin
-               toks := `Paste :: !toks;
-               k := !k + 2
-             end
-             else incr k
-           done;
-           let templates = ref [] in
-           let rec scan = function
-             | `Id first :: `Paste :: `Id second :: rest ->
-                 let rec extend parts = function
-                   | `Paste :: `Id next :: r ->
-                       extend (next :: parts) r
-                   | r -> (List.rev parts, r)
-                 in
-                 let (parts, rest) =
-                   extend [ second; first ] rest
-                 in
-                 templates := parts :: !templates;
-                 scan rest
-             | _ :: rest -> scan rest
-             | [] -> ()
-           in
-           scan (List.rev !toks);
-           let has_brace =
-             match find_char body_at !body_end '{' with
-             | Some _ -> true
-             | None -> false
-           in
-           let body_ids =
-             List.filter_map
-               (function `Id x -> Some x | `Paste -> None)
-               !toks
-           in
-           let droppable_def =
-             has_brace && !templates <> []
-             && List.mem "static" body_ids
-             && not (List.mem "SA_WEAK" body_ids)
-             && not (List.mem "SA_CORE_LINK" body_ids)
-             && not (List.mem "constructor" body_ids)
-           in
-           if !templates <> [] || has_brace then
-             paste_macros :=
-               (mname, params, !templates, droppable_def)
-               :: !paste_macros);
-      i := !i + 7
-    end
-    else incr i
-  done;
-  (* split into top-level chunks: (start, stop, is_pp,
-     terminated) where terminated means the chunk ended
-     at its own ';' or closing '}' rather than at a
-     preprocessor line or EOF (a split declaration
-     fragment is never droppable) *)
-  let raw = ref [] in
-  let i = ref 0 in
-  while !i < n do
-    let j = ref !i in
-    while !j < n
-          && (clean.[!j] = ' ' || clean.[!j] = '\t'
-              || clean.[!j] = '\r' || clean.[!j] = '\n')
-    do
-      incr j
-    done;
-    if !j >= n then begin
-      if !i < n then raw := (!i, n, false, false) :: !raw;
-      i := n
-    end
-    else if text.[!j] = '#' && (!j = 0 || text.[!j - 1] = '\n') then begin
-      let k = ref !j in
-      let rec line () =
-        match find_char !k n '\n' with
-        | None -> k := n
-        | Some e ->
-            if e > !j && text.[e - 1] = '\\' then begin
-              k := e + 1;
-              line ()
-            end
-            else k := e + 1
-      in
-      line ();
-      raw := (!i, !k, true, true) :: !raw;
-      i := !k
-    end
-    else if
-      (* segment77: a definition-generating macro invocation
-         has no trailing ';', so without this it merges with
-         the following static definition into one chunk and
-         is dropped with it (ta1 shape: sa_cx_tk_detach) *)
-      match read_ident !j n with
-      | Some (name, after) ->
-          List.exists (fun (m, _, _, _) -> m = name) !paste_macros
-          && (let p = skip_ws after n in
-              p < n && clean.[p] = '(')
-      | None -> false
-    then begin
-      let (_, after) =
-        match read_ident !j n with
-        | Some r -> r
-        | None -> ("", !j)
-      in
-      let paren = skip_ws after n in
-      let depth = ref 0 in
-      let k = ref paren in
-      let close = ref n in
-      while !k < n && !close = n do
-        (match clean.[!k] with
-         | '(' -> incr depth
-         | ')' ->
-             decr depth;
-             if !depth = 0 then close := !k + 1
-         | _ -> ());
-        incr k
-      done;
-      raw := (!i, !close, false, true) :: !raw;
-      i := !close
-    end
-    else begin
-      let depth = ref 0 in
-      let seen_brace = ref false in
-      let eq_before = ref false in
-      let paren_before = ref false in
-      let k = ref !j in
-      let terminated = ref false in
-      let stop = ref false in
-      while not !stop && !k < n do
-        let c = clean.[!k] in
-        if c = '#' && !depth = 0 && (!k = 0 || clean.[!k - 1] = '\n')
-        then stop := true
-        else begin
-          if c = '=' && !depth = 0 && not !seen_brace then
-            eq_before := true;
-          if c = '(' && !depth = 0 && not !seen_brace then
-            paren_before := true;
-          if c = '{' then begin
-            if !depth = 0 then seen_brace := true;
-            incr depth;
-            incr k
-          end
-          else if c = '}' then begin
-            decr depth;
-            incr k;
-            if !depth = 0 then begin
-              let first =
-                match idents_of !j !k with x :: _ -> x | [] -> ""
-              in
-              let is_type =
-                List.mem first [ "struct"; "union"; "enum"; "typedef" ]
-              in
-              if (not !eq_before) && (not is_type) && !paren_before
-              then begin
-                terminated := true;
-                stop := true
-              end
-            end
-            else if !depth < 0 then begin
-              terminated := true;
-              stop := true
-            end
-          end
-          else if c = ';' && !depth = 0 then begin
-            incr k;
-            terminated := true;
-            stop := true
-          end
-          else incr k
-        end
-      done;
-      raw := (!i, !k, false, !terminated) :: !raw;
-      i := !k
-    end
-  done;
-  let raw = List.rev !raw in
-  let type_words =
-    [ "static"; "const"; "unsigned"; "signed"; "volatile"; "SA_UNUSED";
-      "SA_WEAK"; "SA_CORE_LINK"; "SA_INLINE"; "struct"; "enum"; "union";
-      "void"; "char"; "short"; "int"; "long"; "float"; "double";
-      "_Thread_local"; "__thread"; "extern"; "typedef"; "inline";
-      "size_t"; "uint8_t"; "uint16_t"; "uint32_t"; "uint64_t";
-      "int8_t"; "int16_t"; "int32_t"; "int64_t"; "uintptr_t";
-      "intptr_t"; "bool"; "_Bool" ]
-  in
-  (* declarator name of one comma-separated part [lo,hi):
-     function-pointer declarator first,
-     then prototype, then array, else the
-     last non-type identifier before any top-level [=] *)
-  let declarator_name lo hi =
-    let rec find_fnptr i =
-      if i + 1 >= hi then None
-      else if clean.[i] = '(' && clean.[i + 1] = '*' then
-        match find_char i hi ')' with
-        | Some close ->
-            let cand =
-              List.filter
-                (fun x -> not (List.mem x type_words))
-                (idents_of i close)
-            in
-            (match List.rev cand with x :: _ -> Some x | [] -> None)
-        | None -> None
-      else find_fnptr (i + 1)
-    in
-    match find_fnptr lo with
-    | Some _ as r -> r
-    | None ->
-        let eq =
-          let rec go i depth =
-            if i >= hi then hi
-            else
-              match clean.[i] with
-              | '(' | '[' | '{' -> go (i + 1) (depth + 1)
-              | ')' | ']' | '}' -> go (i + 1) (depth - 1)
-              | '=' when depth = 0 -> i
-              | _ -> go (i + 1) depth
-          in
-          go lo 0
-        in
-        (match find_char lo eq '(' with
-         | Some p ->
-             let cand =
-               List.filter
-                 (fun x -> not (List.mem x type_words))
-                 (idents_of lo p)
-             in
-             (match List.rev cand with x :: _ -> Some x | [] -> None)
-         | None ->
-             let cand =
-               List.filter
-                 (fun x -> not (List.mem x type_words))
-                 (idents_of lo eq)
-             in
-             (match List.rev cand with x :: _ -> Some x | [] -> None))
-  in
-  let classify (start, stop, is_pp, terminated) =
-    let ids = idents_of start stop in
-    let base =
-      { sc_start = start; sc_stop = stop; sc_names = [];
-        sc_droppable = false; sc_root = true; sc_refs = ids }
-    in
-    if is_pp then begin
-      (* only a #define body's identifiers can reference
-         helpers, via macro expansion at use sites *)
-      let trimmed =
-        let rec go i =
-          if i < stop && (clean.[i] = ' ' || clean.[i] = '\t'
-                          || clean.[i] = '\n' || clean.[i] = '\r'
-                          || clean.[i] = '#')
-          then go (i + 1)
-          else i
-        in
-        go start
-      in
-      match idents_of trimmed stop with
-      | "define" :: macro :: _ ->
-          { base with
-            sc_refs = List.filter (fun x -> x <> macro) ids }
-      | _ -> { base with sc_refs = [] }
-    end
-    else if not terminated then base
-    else
-      match ids with
-      | [] -> { base with sc_refs = [] }
-      | first :: _ ->
-          let brace = find_char start stop '{' in
-          let head_hi = match brace with Some b -> b | None -> stop in
-          let head_ids = idents_of start head_hi in
-          let is_func_def =
-            brace <> None
-            && find_char start head_hi '=' = None
-            && find_char start head_hi '(' <> None
-            && not (List.mem first [ "struct"; "union"; "enum";
-                                     "typedef" ])
-          in
-          if is_func_def then begin
-            let paren =
-              match find_char start head_hi '(' with
-              | Some p -> p
-              | None -> head_hi
-            in
-            let cand =
-              List.filter
-                (fun x -> not (List.mem x type_words))
-                (idents_of start paren)
-            in
-            match List.rev cand with
-            | [] -> base
-            | name :: _ ->
-                let root =
-                  List.mem "constructor" head_ids
-                  || List.mem "SA_WEAK" head_ids
-                  || List.mem "SA_CORE_LINK" head_ids
-                  || not (List.mem "static" head_ids)
-                in
-                { base with sc_names = [ name ];
-                            sc_droppable = not root; sc_root = root }
-          end
-          else if List.mem first [ "typedef"; "struct"; "union";
-                                   "enum"; "extern" ]
-          then base
-          else if
-            (* static within the first three identifiers:
-               [static SA_UNUSED x], [static const x],
-               [static _Thread_local x] *)
-            let rec first3 k = function
-              | [] -> false
-              | x :: r -> x = "static" || (k < 3 && first3 (k + 1) r)
-            in
-            first3 1 ids
-          then begin
-            (* split declarators at top-level commas *)
-            let parts = ref [] in
-            let depth = ref 0 in
-            let part_start = ref start in
-            for k = start to stop - 1 do
-              match clean.[k] with
-              | '(' | '[' | '{' -> incr depth
-              | ')' | ']' | '}' -> decr depth
-              | ',' when !depth = 0 ->
-                  parts := (!part_start, k) :: !parts;
-                  part_start := k + 1
-              | _ -> ()
-            done;
-            parts := (!part_start, stop) :: !parts;
-            let names =
-              List.filter_map
-                (fun (lo, hi) -> declarator_name lo hi)
-                (List.rev !parts)
-            in
-            if names = [] then base
-            else
-              { base with sc_names = names; sc_droppable = true;
-                          sc_root = false }
-          end
-          else base
-  in
-  let chunks = Array.of_list (List.map classify raw) in
-  let chunks =
-    if !paste_macros = [] then chunks
-    else begin
-      let all_names =
-        Array.fold_left (fun acc c -> c.sc_names @ acc) [] chunks
-      in
-      let any_fallback = ref false in
-      let per_chunk =
-        Array.map
-          (fun c ->
-             let first = skip_ws c.sc_start c.sc_stop in
-             if first < c.sc_stop && clean.[first] = '#' then
-               (c, [], [])
-             else begin
-               let extra = ref [] in
-               let invocation_names = ref [] in
-               let first_name =
-                 match read_ident first c.sc_stop with
-                 | Some (name, _) -> Some name
-                 | None -> None
-               in
-               List.iter
-                 (fun (mname, params, templates, droppable_def) ->
-                    let k = ref c.sc_start in
-                    while !k < c.sc_stop do
-                      if is_id_start clean.[!k] then begin
-                        match read_ident !k c.sc_stop with
-                        | Some (name, j) ->
-                            k := j;
-                            if name = mname then begin
-                              let paren = skip_ws j c.sc_stop in
-                              if paren < c.sc_stop
-                                 && clean.[paren] = '('
-                              then begin
-                                let depth = ref 0 in
-                                let close = ref (-1) in
-                                let t = ref paren in
-                                while !close < 0 && !t < c.sc_stop do
-                                  (match clean.[!t] with
-                                   | '(' -> incr depth
-                                   | ')' ->
-                                       decr depth;
-                                       if !depth = 0 then close := !t
-                                   | _ -> ());
-                                  incr t
-                                done;
-                                if !close >= 0 then begin
-                                  let args =
-                                    if !close = paren + 1 then []
-                                    else split_top (paren + 1) !close
-                                  in
-                                  if List.length args
-                                     <> List.length params
-                                  then begin
-                                    any_fallback := true;
-                                    extra := all_names @ !extra
-                                  end
-                                  else begin
-                                    let arg_ids =
-                                      List.map
-                                        (fun (lo, hi) ->
-                                           single_ident lo hi)
-                                        args
-                                    in
-                                    let syn = ref [] in
-                                    let syn_ok = ref true in
-                                    List.iter
-                                      (fun parts ->
-                                         let buf = Buffer.create 32 in
-                                         let ok = ref true in
-                                         List.iter
-                                           (fun part ->
-                                              let rec find idx = function
-                                                | [] -> None
-                                                | p :: r ->
-                                                    if p = part
-                                                    then Some idx
-                                                    else find (idx + 1) r
-                                              in
-                                              match find 0 params with
-                                              | None ->
-                                                  Buffer.add_string
-                                                    buf part
-                                              | Some idx ->
-                                                  (match
-                                                     List.nth_opt
-                                                       arg_ids idx
-                                                   with
-                                                   | Some (Some v) ->
-                                                       Buffer.add_string
-                                                         buf v
-                                                   | _ -> ok := false))
-                                           parts;
-                                         if !ok then
-                                           syn :=
-                                             Buffer.contents buf
-                                             :: !syn
-                                         else begin
-                                           syn_ok := false;
-                                           any_fallback := true;
-                                           extra :=
-                                             all_names @ !extra
-                                         end)
-                                      templates;
-                                    extra := !syn @ !extra;
-                                    (* a chunk that is exactly a
-                                       static definition-generating
-                                       macro invocation defines the
-                                       pasted names and is droppable
-                                       like a static function: unused
-                                       wrappers and their impls both
-                                       drop, used ones stay via the
-                                       pasted-name references *)
-                                    if droppable_def && !syn_ok
-                                       && first_name = Some mname
-                                       && skip_ws (!close + 1)
-                                            c.sc_stop
-                                          >= c.sc_stop
-                                    then
-                                      invocation_names := !syn
-                                  end
-                                end
-                              end
-                            end
-                        | None -> incr k
-                      end
-                      else incr k
-                    done)
-                 !paste_macros;
-               (c, !extra, !invocation_names)
-             end)
-          chunks
-      in
-      Array.map
-        (fun (c, extra, invocation_names) ->
-           let c =
-             if extra = [] then c
-             else { c with sc_refs = extra @ c.sc_refs }
-           in
-           if invocation_names <> [] && not !any_fallback then
-             { c with sc_names = invocation_names;
-                      sc_droppable = true; sc_root = false }
-           else c)
-        per_chunk
-    end
-  in
-  let by_name : (string, int list) Hashtbl.t = Hashtbl.create 1024 in
-  Array.iteri
-    (fun idx c ->
-       List.iter
-         (fun nm ->
-            let prev =
-              match Hashtbl.find_opt by_name nm with
-              | Some l -> l
-              | None -> []
-            in
-            Hashtbl.replace by_name nm (idx :: prev))
-         c.sc_names)
-    chunks;
-  let reachable = Array.make (Array.length chunks) false in
-  let work = ref [] in
-  let mark idx =
-    if not reachable.(idx) then begin
-      reachable.(idx) <- true;
-      work := idx :: !work
-    end
-  in
-  Array.iteri (fun idx c -> if c.sc_root then mark idx) chunks;
-  List.iter
-    (fun nm ->
-       match Hashtbl.find_opt by_name nm with
-       | Some idxs -> List.iter mark idxs
-       | None -> ())
-    extra_roots;
-  let rec drain () =
-    match !work with
-    | [] -> ()
-    | idx :: rest ->
-        work := rest;
-        List.iter
-          (fun ref_name ->
-             match Hashtbl.find_opt by_name ref_name with
-             | Some idxs -> List.iter mark idxs
-             | None -> ())
-          chunks.(idx).sc_refs;
-        drain ()
-  in
-  drain ();
-  (chunks, reachable)
-
-let shrink_c ~extra_roots (text : string) : string =
-  let (chunks, reachable) = shrink_analyze ~extra_roots text in
-  let buf = Buffer.create (String.length text) in
-  Array.iteri
-    (fun idx c ->
-       if (not c.sc_droppable) || reachable.(idx) then
-         Buffer.add_substring buf text c.sc_start
-           (c.sc_stop - c.sc_start))
-    chunks;
-  Buffer.contents buf
-
-(* Segment79 knife 2 (muse 98037) dual-run comparison,
-   segment80 knife 3 (muse 98175): the block-list verdict
-   is the default shrink verdict.  Fine blocks are judged
-   by their registration (names/droppable/root), coarse
-   blocks (header/runtime_prelude/per-extern core/weak)
-   still delegate to the text chunk classifier,
-   unregistered gaps are Untagged roots, and
-   [extra_roots] are registered explicitly by the caller
-   (the segment78 probe gap, closed in segment79).
-   [blocklist_analyze] closes the list verdict over the
-   same reference relation the text verdict uses;
-   [blocklist_dual] compares the two byte-wise for the
-   report (text_only = list drops, text keeps, the
-   dangerous direction; list_only = list keeps more, the
-   conservative direction; whitespace attachment split
-   out as ws fields), and [shrink_c_blocklist] emits by the
-   list verdict.  Emission keeps whole text-chunk spans
-   (a chunk carries the previous chunk's trailing
-   newline), so the whitespace attachment of the text
-   verdict is replicated exactly and the default output
-   stays byte-identical to the segment79 text verdict
-   wherever the non-whitespace verdicts agree (dual-run
-   evidence: text_only/list_only 0 on eleven shapes and
-   the 478 corpus).  SA_EMIT_C_BLOCKLIST=0 escapes back
-   to the pure text verdict for one version. *)
 type dual_result = {
   dr_json : string;
   dr_text_only : int;
@@ -65965,21 +65201,21 @@ type dual_result = {
   dr_units : int;
 }
 
-(* Segment83 (98472) family alignment validation:
-   fine entries are assigned to a family by their first
-   non-whitespace byte (an entry span carries the
-   previous chunk's trailing newline); an entry is
-   family-aligned when exactly one family contains it,
-   it does not straddle the family boundary with
-   non-whitespace bytes, every defined name it carries
-   is declared by that family, and its droppable/root
-   verdict matches the declared class (unnamed entries
-   must be roots).  Declared names with no entry in
-   their family, names declared by two present
-   families, overlapping family spans, and entries in
-   no family (the still-derived residue) are counted
-   separately -- alignment failure is measured, never
-   silently absorbed. *)
+(* Segment83 (98472) family alignment validation,
+   retained as a registration self-check: fine entries
+   are assigned to a family by their first
+   non-whitespace byte; an entry is family-aligned
+   when exactly one family contains it, it does not
+   straddle the family boundary with non-whitespace
+   bytes, every defined name it carries is declared
+   by that family, and its droppable/root verdict
+   matches the declared class (unnamed entries must
+   be roots).  Declared names with no entry in their
+   family, names declared by two present families,
+   overlapping family spans, and entries in no family
+   (the unregistered residue) are counted separately
+   -- alignment failure is measured, never silently
+   absorbed. *)
 type family_result = {
   fr_families : int;
   fr_declared_names : int;
@@ -65999,18 +65235,9 @@ type family_result = {
   fr_declared_missing : int;
   fr_aligned_starts : int list;
   fr_examples : string list;
-  (* segment146 (105510): every uncovered entry
-     named (kind|name|names|drop|root) for the
-     uncovered classification inventory; report
-     only, output bytes never depend on it *)
   fr_uncovered_list : string list;
 }
 
-(* the family an entry aligns to, if any: exactly one
-   family contains its first non-whitespace byte, no
-   non-whitespace straddle past the family boundary,
-   every defined name declared, verdict class matching
-   the declaration *)
 let family_aligned_home (text : string)
     (families : family_span list) (pos : int)
     (e : block_entry) : family_span option =
@@ -66243,10 +65470,16 @@ let family_align (text : string)
     fr_uncovered_list = List.rev !uncovered_list }
 
 (* units: (start, stop, names, droppable, root, refs,
-   kind, fine, chunk_names, chunk_droppable_any) *)
+   kind, fine, chunk_names, chunk_droppable_any); the
+   last two fields keep their segment80 shape for
+   consumers, now carrying the unit's registered
+   names/droppable.  Counter fields whose dual
+   comparison object was deleted at segment163
+   (ambig, name/drop mismatch, ref group/closure,
+   span ws-diff/mismatch/missing/fallback) are
+   retained at zero for report-shape compatibility
+   and documented as retired, not as passes. *)
 type bl_analysis = {
-  bla_chunks : shrink_chunk array;
-  bla_text_reachable : bool array;
   bla_units :
     (int * int * string list * bool * bool * string list
      * block_kind * bool * string list * bool) array;
@@ -66259,49 +65492,13 @@ type bl_analysis = {
   bla_name_mismatch : int;
   bla_name_examples : string list;
   bla_drop_mismatch : int;
-  (* segment82 (98370): fine registration of the coarse
-     spans -- one entry per coarse chunk with its
-     defined names/deps/droppable/root, plus provenance
-     counts (source-anchored: pp chunks and the chunk
-     defining a per-extern block's registered main name;
-     classifier-derived: the rest, whose metadata still
-     comes from the text chunk classifier -- the knife-5
-     obstacle, measured not hidden) *)
   bla_fine_entries : block_entry list;
   bla_fine_anchored : int;
   bla_fine_derived : int;
-  (* segment83: [bla_fine_anchored] is the union of the
-     segment82 anchored class and family-aligned
-     entries; the segment82 class alone and the
-     family-only increment are kept for caliber
-     comparison, as is the count of verdict units read
-     from a family declaration *)
   bla_fine_anchored82 : int;
   bla_fam_new_anchored : int;
   bla_fam_verdict_from_family : int;
   bla_family : family_result;
-  (* segment84 (98591): source-side family reference
-     table shadow accounting.  [bla_ref_covered] counts
-     family-aligned entries whose reference list the
-     declared table covers (named: union of the entry
-     names' declared refs; unnamed: the family's
-     declared unnamed union); [bla_ref_from_family]
-     counts entries whose verdict-unit reference list
-     is actually read from the table (0 while shadow
-     only).  Group missing/extra compare, per
-     (family, defined name) resp. per family unnamed
-     group, the union of classifier sa_*/SA_* edges
-     against the declared table.
-     [bla_ref_closure_missing] counts per-entry
-     classifier references naming a verdict unit that
-     the table lacks (the dangerous direction, any
-     identifier shape); [bla_ref_closure_extra_entry]
-     counts per-entry table edges naming a verdict
-     unit absent from that entry's classifier list
-     (conditional-variant union effect, expected
-     nonzero only where variants differ).
-     [bla_ref_decl_missing] counts aligned entry names
-     with no table row. *)
   bla_ref_covered : int;
   bla_ref_named : int;
   bla_ref_unnamed : int;
@@ -66316,22 +65513,6 @@ type bl_analysis = {
   bla_ref_decl_missing : int;
   bla_ref_fallback : int;
   bla_ref_examples : string list;
-  (* segment85 (98703): source-side per-definition piece
-     span shadow accounting over family-aligned entries.
-     [bla_span_covered] counts aligned entries whose
-     first non-whitespace byte lies in a registered
-     piece; [bla_span_exact] those whose source span
-     (first piece extended by the family whitespace
-     prefix, last piece cut at its core stop) equals the
-     classifier chunk span byte for byte;
-     [bla_span_ws_diff] those differing only in
-     whitespace bytes; [bla_span_mismatch] the rest (the
-     dangerous direction); [bla_span_missing] aligned
-     entries in no piece.  [bla_span_from_family] counts
-     entries whose verdict-unit span is actually read
-     from the piece registration (0 while shadow only);
-     [bla_span_fallback] counts aligned entries kept on
-     the chunk span by the per-entry guard. *)
   bla_span_covered : int;
   bla_span_exact : int;
   bla_span_ws_diff : int;
@@ -66339,29 +65520,107 @@ type bl_analysis = {
   bla_span_missing : int;
   bla_span_from_family : int;
   bla_span_fallback : int;
-  (* segment86 (98753): the span counters above total
-     family-aligned and piece-group entries;
-     [bla_span_piece_covered] is the piece-group part
-     of [bla_span_covered], [bla_span_from_source]
-     totals entries whose span is read from the source
-     registration (family + piece group) and
-     [bla_span_piece_from_source] is its piece-group
-     part *)
   bla_span_piece_covered : int;
   bla_span_from_source : int;
   bla_span_piece_from_source : int;
   bla_span_examples : string list;
-  (* (chunk_start, source_lo, source_hi) for entries
-     whose emission segment reads the source span *)
   bla_span_map : (int * int * int) list;
 }
+
+(* lexical identifier extraction inside a registered
+   span: comments and string/char literals stripped,
+   identifiers collected.  This is the retained
+   lexical scan for program-dependent fine blocks and
+   residual spans; it splits nothing and classifies
+   nothing. *)
+let span_idents (text : string) (lo : int) (hi : int)
+    : string list =
+  let n = String.length text in
+  let lo = max 0 lo and hi = min n hi in
+  let clean_b = Bytes.of_string (String.sub text lo (hi - lo)) in
+  let m = hi - lo in
+  let blank i j =
+    for k = i to min m j - 1 do
+      if Bytes.get clean_b k <> '\n' then Bytes.set clean_b k ' '
+    done
+  in
+  let rec strip i =
+    if i < m then
+      if i + 1 < m && Bytes.get clean_b i = '/'
+         && Bytes.get clean_b (i + 1) = '*'
+      then begin
+        let rec find j =
+          if j + 1 >= m then m
+          else if Bytes.get clean_b j = '*'
+                  && Bytes.get clean_b (j + 1) = '/'
+          then j + 2
+          else find (j + 1)
+        in
+        let j = find (i + 2) in
+        blank i j;
+        strip j
+      end
+      else if i + 1 < m && Bytes.get clean_b i = '/'
+              && Bytes.get clean_b (i + 1) = '/'
+      then begin
+        let rec find j =
+          if j >= m || Bytes.get clean_b j = '\n' then j
+          else find (j + 1)
+        in
+        let j = find i in
+        blank i j;
+        strip j
+      end
+      else if Bytes.get clean_b i = '"'
+              || Bytes.get clean_b i = '\''
+      then begin
+        let q = Bytes.get clean_b i in
+        let rec find j =
+          if j >= m then m
+          else if Bytes.get clean_b j = '\\' then find (j + 2)
+          else if Bytes.get clean_b j = q then j + 1
+          else find (j + 1)
+        in
+        let j = find (i + 1) in
+        blank i j;
+        strip j
+      end
+      else strip (i + 1)
+  in
+  strip 0;
+  let is_id_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
+  in
+  let is_id c = is_id_start c || (c >= '0' && c <= '9') in
+  let acc = ref [] in
+  let i = ref 0 in
+  while !i < m do
+    if is_id_start (Bytes.get clean_b !i) then begin
+      let j = ref (!i + 1) in
+      while !j < m && is_id (Bytes.get clean_b !j) do
+        incr j
+      done;
+      acc := Bytes.sub_string clean_b !i (!j - !i) :: !acc;
+      i := !j
+    end
+    else incr i
+  done;
+  List.rev !acc
 
 let blocklist_analyze_families ~extra_roots
     ?(piece_groups : piece_group list = []) (text : string)
     (blocks : block_entry list)
     (families : family_span list) : bl_analysis =
+  ignore piece_groups;
   let n = String.length text in
-  let (chunks, reachable) = shrink_analyze ~extra_roots text in
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+  let first_non_ws lo hi =
+    let rec go i =
+      if i < hi && i < n && is_ws text.[i] then go (i + 1) else i
+    in
+    go (max 0 lo)
+  in
+  let has_non_ws lo hi = first_non_ws lo hi < min n hi in
   (* gap bytes: not covered by any registered block *)
   let covered = Array.make n false in
   List.iter
@@ -66372,13 +65631,29 @@ let blocklist_analyze_families ~extra_roots
     blocks;
   let gap_bytes = ref 0 in
   Array.iter (fun c -> if not c then incr gap_bytes) covered;
-  (* units: (start, stop, names, droppable, root, refs,
-     kind, fine, chunk_names, chunk_droppable_any) *)
   let block_at pos =
-    List.find_opt (fun b -> pos >= b.bstart && pos < b.bstop) blocks
+    List.find_opt (fun b -> pos >= b.bstart && pos < b.bstop)
+      blocks
   in
-  let fine_acc : (int, string list * string list) Hashtbl.t =
-    Hashtbl.create 64
+  (* fine block core stop: the block span carries the
+     trailing newline [emit] added; the former chunk
+     core ends before it, except a block ending in a
+     preprocessor line, whose chunk owned the newline *)
+  let fine_core_stop (b : block_entry) =
+    if b.bstop > b.bstart && b.bstop <= n
+       && text.[b.bstop - 1] = '\n'
+    then begin
+      let rec line_start i =
+        if i > b.bstart && text.[i - 1] <> '\n' then
+          line_start (i - 1)
+        else i
+      in
+      let ls = line_start (b.bstop - 1) in
+      let p = first_non_ws ls (b.bstop - 1) in
+      if p < b.bstop - 1 && text.[p] = '#' then b.bstop
+      else b.bstop - 1
+    end
+    else b.bstop
   in
   let units = ref [] in
   let fine_entries = ref [] in
@@ -66387,503 +65662,222 @@ let blocklist_analyze_families ~extra_roots
   let fine_anchored82 = ref 0 in
   let fam_new_anchored = ref 0 in
   let fam_verdict_from_family = ref 0 in
-  (* segment84: (family decl, entry names, source refs,
-     classifier refs) per family-aligned entry *)
-  let ref_track :
-      (family_decl * string list * string list * string list)
-      list ref =
-    ref []
-  in
-  let ref_decl_missing = ref 0 in
+  let ref_covered = ref 0 in
+  let ref_named = ref 0 in
   let ref_from_family = ref 0 in
-  let ref_fallback = ref 0 in
+  let ref_edges_source = ref 0 in
+  let ref_decl_missing = ref 0 in
   let span_covered = ref 0 in
-  let span_exact = ref 0 in
-  let span_ws_diff = ref 0 in
-  let span_mismatch = ref 0 in
-  let span_missing = ref 0 in
   let span_from_family = ref 0 in
-  let span_fallback = ref 0 in
   let span_piece_covered = ref 0 in
-  let span_from_source = ref 0 in
-  let span_piece_from_source = ref 0 in
-  let span_examples = ref [] in
   let span_map = ref [] in
-  let coarse_chunks = ref 0 in
-  let ambig_chunks = ref 0 in
-  let ambig_bytes = ref 0 in
   let straddle = ref 0 in
-  let chunk_pos c =
-    (* a chunk starts with the previous chunk's trailing
-       newline; assign it to the block holding its first
-       non-whitespace byte, else every fine block shifts
-       by one chunk *)
-    let rec go i =
-      if i < c.sc_stop
-         && (text.[i] = ' ' || text.[i] = '\t' || text.[i] = '\n'
-             || text.[i] = '\r')
-      then go (i + 1)
-      else i
-    in
-    go c.sc_start
-  in
-  Array.iter
-    (fun c ->
-       let pos = chunk_pos c in
-       (* ambig in the segment78 sense: root, nameless,
-          and neither preprocessor nor type/extern --
-          the conservative-keep residue *)
-       if c.sc_root && c.sc_names = [] && not c.sc_droppable
-          && pos < c.sc_stop && text.[pos] <> '#'
-          && text.[pos] <> '/'
-       then begin
-         let first =
-           let rec go i =
-             if i < c.sc_stop
-                && ((text.[i] >= 'A' && text.[i] <= 'Z')
-                    || (text.[i] >= 'a' && text.[i] <= 'z')
-                    || (text.[i] >= '0' && text.[i] <= '9')
-                    || text.[i] = '_')
-             then go (i + 1)
-             else i
-           in
-           String.sub text pos (go pos - pos)
-         in
-         if not (List.mem first
-                   [ "typedef"; "struct"; "union"; "enum"; "extern" ])
-         then begin
-           incr ambig_chunks;
-           ambig_bytes := !ambig_bytes + (c.sc_stop - c.sc_start)
-         end
-       end;
-       match block_at pos with
-       | Some b when b.bcoarse ->
-           incr coarse_chunks;
-           if c.sc_stop > b.bstop then incr straddle;
-           (* segment82 fine registration of this coarse
-              chunk; span is the chunk emission span
-              (carries the previous chunk's trailing
-              newline, as the verdict emission does) *)
-           let is_pp = pos < c.sc_stop && text.[pos] = '#' in
-           let first_word =
-             let rec go i =
-               if i < c.sc_stop
-                  && ((text.[i] >= 'A' && text.[i] <= 'Z')
-                      || (text.[i] >= 'a' && text.[i] <= 'z')
-                      || (text.[i] >= '0' && text.[i] <= '9')
-                      || text.[i] = '_')
-               then go (i + 1)
-               else i
-             in
-             if pos < c.sc_stop then String.sub text pos (go pos - pos)
-             else ""
-           in
-           let has_brace =
-             let rec go i =
-               i < c.sc_stop && (text.[i] = '{' || go (i + 1))
-             in
-             go pos
-           in
-           let fkind =
-             if is_pp then Bk_pp
-             else if
-               List.mem first_word
-                 [ "typedef"; "struct"; "union"; "enum" ]
-             then Bk_type
-             else if first_word = "extern" then Bk_decl
-             else if c.sc_names <> [] && has_brace then Bk_func
-             else if c.sc_names <> [] then Bk_decl
-             else Bk_untagged
-           in
-           let anchored82 =
-             is_pp
-             || (b.bnames <> []
-                 && List.exists
-                      (fun nm -> List.mem nm c.sc_names)
-                      b.bnames)
-           in
-           if anchored82 then incr fine_anchored82;
-           let entry =
-             { bname =
-                 (match c.sc_names with
-                  | nm :: _ -> nm
-                  | [] -> b.bname);
-               bnames = c.sc_names; bdeps = c.sc_refs;
-               bdroppable = c.sc_droppable; broot = c.sc_root;
-               bstart = c.sc_start; bstop = c.sc_stop;
-               bkind = fkind; bcoarse = false }
-           in
-           fine_entries := entry :: !fine_entries;
-           (* segment83 cut: a family-aligned entry's
-              verdict unit reads the family declaration
-              (declared names, declared droppable/root
-              class), not the classifier metadata the
-              entry was materialised with; alignment
-              validation has already established the two
-              agree, so bytes are unchanged wherever
-              alignment holds (shadow dual: zero diff
-              shapes+corpus, misalignment counts zero).
-              Unaligned entries keep the segment82 fine
-              entry verdict.  (Reference lists moved
-              source-side at segment84, chunk spans
-              inside the families at segment85.) *)
-           let fam_home_all =
-             family_aligned_home text families pos entry
-           in
-           (* segment88 shadow: an uncut family's aligned
-              entries still read classifier verdict/refs;
-              only alignment and ref-group shadow counters
-              (below) count them *)
-           let fam_home =
-             match fam_home_all with
-             | Some f when f.fs_cut -> Some f
-             | _ -> None
-           in
-           (* segment85 shadow + segment86/87 extension:
-              source piece span vs classifier chunk span
-              for this entry, when it is family-aligned
-              or its first non-whitespace byte lies in a
-              standalone piece group *)
-           let span_home =
-             match fam_home_all with
-             | Some f ->
-                 (* uncut family: span still counts as
-                    piece-group span, as before segment88 *)
-                 Some
-                   ( f.fs_decl.fam_name, f.fs_pieces,
-                     f.fs_ws_prefix, f.fs_cut, true )
-             | None ->
-                 (match
-                    List.find_opt
-                      (fun g ->
-                         pos >= g.pg_start
-                         && pos < g.pg_stop)
-                      piece_groups
-                  with
-                  | Some g ->
-                      Some
-                        ( g.pg_name, g.pg_pieces,
-                          g.pg_ws_prefix, false, true )
-                  | None ->
-                      (* misaligned entry inside an uncut
-                         family keeps its piece span, as
-                         it did as a piece group *)
-                      (match
-                         List.find_opt
-                           (fun f ->
-                              (not f.fs_cut)
-                              && pos >= f.fs_start
-                              && pos < f.fs_stop)
-                           families
-                       with
-                       | Some f ->
-                           Some
-                             ( f.fs_decl.fam_name, f.fs_pieces,
-                               f.fs_ws_prefix, false, true )
-                       | None -> None))
-           in
-           let span_source =
-             match span_home with
-             | None -> `No_home
-             | Some (label, pieces, ws_prefix, is_family,
-                     piece_cut) ->
-                 let rec find first = function
-                   | [] -> None
-                   | p :: rest ->
-                       if pos >= p.fp_start
-                          && pos < p.fp_core_stop
-                       then Some (first, p)
-                       else find false rest
-                 in
-                 (match find true pieces with
-                  | None ->
-                      incr span_missing;
-                      if List.length !span_examples < 5 then
-                        span_examples :=
-                          Printf.sprintf "%s:%s:no-piece"
-                            label entry.bname
-                          :: !span_examples;
-                      `Missing (is_family, piece_cut)
-                  | Some (first, p) ->
-                      incr span_covered;
-                      if not is_family then
-                        incr span_piece_covered;
-                      let lo =
-                        if first then p.fp_start - ws_prefix
-                        else p.fp_start
-                      in
-                      let hi = p.fp_core_stop in
-                      let is_ws_at i =
-                        i >= 0 && i < n
-                        && (text.[i] = ' ' || text.[i] = '\t'
-                            || text.[i] = '\n'
-                            || text.[i] = '\r')
-                      in
-                      let ws_only lo1 hi1 lo2 hi2 =
-                        let rec range_ws i j =
-                          i >= j
-                          || (is_ws_at i && range_ws (i + 1) j)
-                        in
-                        range_ws (min lo1 lo2) (max lo1 lo2)
-                        && range_ws (min hi1 hi2) (max hi1 hi2)
-                      in
-                      if lo = c.sc_start && hi = c.sc_stop
-                      then incr span_exact
-                      else if
-                        ws_only lo hi c.sc_start c.sc_stop
-                      then begin
-                        incr span_ws_diff;
-                        if List.length !span_examples < 5 then
-                          span_examples :=
-                            Printf.sprintf
-                              "%s:%s:ws-diff:[%d,%d)!=[%d,%d)"
-                              label entry.bname
-                              lo hi c.sc_start c.sc_stop
-                            :: !span_examples
-                      end
-                      else begin
-                        incr span_mismatch;
-                        if List.length !span_examples < 5 then
-                          span_examples :=
-                            Printf.sprintf
-                              "%s:%s:mismatch:[%d,%d)!=[%d,%d)"
-                              label entry.bname
-                              lo hi c.sc_start c.sc_stop
-                            :: !span_examples
-                      end;
-                      `Source (is_family, piece_cut, lo, hi))
-           in
-           (* segment85 cut + segment86 extension: an
-              entry with a source piece registration
-              reads its verdict-unit span, fine-entry
-              span and emission segment from that
-              registration, guarded per entry: only an
-              exact source/chunk span match is taken
-              from the source; ws-diff, mismatch or a
-              missing piece keeps the classifier chunk
-              span and is counted -- a stale piece split
-              falls back, never silently mis-cuts.
-              Family entries cut at segment85 (shadow
-              dual: span_exact = span_covered, 1274
-              shapes / 38095 corpus, zero diff);
-              piece-group entries cut at segment86 after
-              their own shadow dual (span_exact =
-              span_covered, 1374 shapes / 43021 corpus
-              incl. piece 100/4926, zero diff); the
-              segment87 shared group cut after its own
-              shadow dual (corpus span_exact =
-              span_covered 60269 incl. shared piece
-              17248, zero diff; shapes occ 0); the
-              segment90 http combo groups
-              (http_client/http_server/shared_json) cut
-              after their shadow dual (corpus
-              span_exact = span_covered 62457 incl.
-              piece 2188, zero diff; shapes occ 0); the
-              segment92 task/der/io_time/proc groups cut
-              after their shadow dual (corpus
-              span_exact = span_covered 64134 incl.
-              piece 1677, zero diff; task shapes piece
-              185 exact); the segment97 crypto/env groups
-              cut after their shadow dual (corpus
-              span_exact = span_covered 64646 incl.
-              piece 512, zero diff; shapes occ 0); the
-              segment98 ecdsa/ed/od1/mem groups cut
-              after their shadow dual (corpus
-              span_exact = span_covered 65111 incl.
-              piece 977, zero diff; shapes occ 0);
-              the segment101 rsa/core2/fe groups cut
-              after their shadow dual (corpus
-              span_exact = span_covered 65310 incl.
-              piece 199, zero diff; shapes occ 0);
-              the segment105 bcrypt/unicode/aes
-              groups cut after their shadow dual
-              (corpus span_exact = span_covered
-              65348 incl. piece 38, zero diff;
-              shapes occ 0).
-              Entries with no home keep the classifier
-              span. *)
-           let (unit_lo, unit_hi) =
-             match span_source with
-             | `Source (is_family, piece_cut, lo, hi)
-               when lo = c.sc_start && hi = c.sc_stop
-                    && (is_family || piece_cut) ->
-                 incr span_from_source;
-                 if is_family then incr span_from_family
-                 else incr span_piece_from_source;
-                 span_map :=
-                   (c.sc_start, lo, hi) :: !span_map;
-                 (match !fine_entries with
-                  | _ :: rest ->
-                      fine_entries :=
-                        { entry with bstart = lo; bstop = hi }
-                        :: rest
-                  | [] -> ());
-                 (lo, hi)
-             | `Source (is_family, piece_cut, _, _)
-               when is_family || piece_cut ->
-                 incr span_fallback;
-                 (entry.bstart, entry.bstop)
-             | `Missing (is_family, piece_cut)
-               when is_family || piece_cut ->
-                 incr span_fallback;
-                 (entry.bstart, entry.bstop)
-             | _ -> (entry.bstart, entry.bstop)
-           in
-           (* segment84 cut: a family-aligned entry's
-              verdict-unit reference list reads the
-              declared family reference table, guarded
-              per entry: if any classifier reference that
-              could name a verdict unit (sa_*/SA_* edge,
-              or the plain unit names main/sys_argc/
-              _getpid) is absent from the table, the entry
-              falls back to the classifier list and is
-              counted -- a stale table can keep more or
-              fall back, never silently drop a reference.
-              Shadow dual before the cut: group
-              missing/extra and closure missing/extra all
-              zero on eleven shapes and the 363-case
-              corpus.  Unaligned entries keep classifier
-              references.  (Chunk spans inside the
-              families moved source-side at segment85.) *)
-           let unit_refs =
-             match fam_home_all with
-             | Some f ->
-                 if f.fs_cut then begin
-                   incr fam_verdict_from_family;
-                   if not anchored82 then incr fam_new_anchored
-                 end;
-                 let decl = f.fs_decl in
-                 let source_refs =
-                   if entry.bnames = [] then decl.fam_unnamed_refs
-                   else
-                     List.concat_map
-                       (fun nm ->
-                          match List.assoc_opt nm decl.fam_refs with
-                          | Some rr -> rr
-                          | None ->
-                              incr ref_decl_missing;
-                              [])
-                       entry.bnames
-                 in
-                 ref_track :=
-                   (decl, entry.bnames, source_refs, entry.bdeps)
-                   :: !ref_track;
-                 let could_name_unit nm =
-                   (String.length nm >= 3
-                    && (String.sub nm 0 3 = "sa_"
-                        || String.sub nm 0 3 = "SA_"))
-                   || List.mem nm [ "main"; "sys_argc"; "_getpid" ]
-                 in
-                 if not f.fs_cut then entry.bdeps
-                 else if
-                   List.for_all
-                     (fun nm ->
-                        (not (could_name_unit nm))
-                        || List.mem nm source_refs)
-                     entry.bdeps
-                 then begin
-                   incr ref_from_family;
-                   source_refs
-                 end
-                 else begin
-                   incr ref_fallback;
-                   entry.bdeps
-                 end
-             | None -> entry.bdeps
-           in
-           if anchored82 || fam_home <> None then
-             incr fine_anchored
-           else incr fine_derived;
-           let (unit_names, unit_droppable, unit_root) =
-             match fam_home with
-             | Some f ->
-                 let declared =
-                   f.fs_decl.fam_droppable_names
-                   @ f.fs_decl.fam_root_names
-                 in
-                 let names =
-                   List.filter
-                     (fun nm -> List.mem nm declared)
-                     entry.bnames
-                 in
-                 if names = [] then (names, false, true)
-                 else if
-                   List.for_all
-                     (fun nm ->
-                        List.mem nm
-                          f.fs_decl.fam_droppable_names)
-                     names
-                 then (names, true, false)
-                 else (names, false, true)
-             | None ->
-                 (entry.bnames, entry.bdroppable, entry.broot)
-           in
-           units :=
-             ( unit_lo, unit_hi, unit_names,
-               unit_droppable, unit_root, unit_refs,
-               b.bkind, false, c.sc_names, c.sc_droppable )
-             :: !units
-       | Some b ->
-           let key = b.bstart in
-           let (refs, cnames) =
-             match Hashtbl.find_opt fine_acc key with
-             | Some v -> v
-             | None -> ([], [])
-           in
-           Hashtbl.replace fine_acc key
-             (c.sc_refs @ refs, c.sc_names @ cnames)
-       | None ->
-           units :=
-             ( c.sc_start, c.sc_stop, c.sc_names, false, true,
-               c.sc_refs, Bk_untagged, false, c.sc_names, false )
-             :: !units)
-    chunks;
-  let name_mismatch = ref 0 in
-  let name_examples = ref [] in
-  let drop_mismatch = ref 0 in
+  let sort_uniq l = List.sort_uniq String.compare l in
+  (* family piece units *)
+  List.iter
+    (fun f ->
+       let decl = f.fs_decl in
+       let piece_names =
+         if List.length f.fs_piece_names
+            = List.length f.fs_pieces
+         then f.fs_piece_names
+         else
+           (* synthetic span: names by declared-name
+              matching over each piece, kind by shape *)
+           List.map
+             (fun p ->
+                let ids =
+                  span_idents text p.fp_start p.fp_core_stop
+                in
+                let names =
+                  List.filter
+                    (fun nm -> List.mem nm ids)
+                    (decl.fam_droppable_names
+                     @ decl.fam_root_names)
+                in
+                let pos = first_non_ws p.fp_start p.fp_core_stop in
+                let kind =
+                  if pos < p.fp_core_stop && text.[pos] = '#'
+                  then Bk_pp
+                  else if names <> [] then Bk_decl
+                  else Bk_untagged
+                in
+                (names, kind))
+             f.fs_pieces
+       in
+       List.iteri
+         (fun i p ->
+            let (names, kind) = List.nth piece_names i in
+            let lo =
+              if i = 0 then p.fp_start - f.fs_ws_prefix
+              else p.fp_start
+            in
+            let hi = p.fp_core_stop in
+            let (droppable, root) =
+              if names = [] then (false, true)
+              else if
+                List.for_all
+                  (fun nm ->
+                     List.mem nm decl.fam_droppable_names)
+                  names
+              then (true, false)
+              else (false, true)
+            in
+            let entry =
+              { bname =
+                  (match names with
+                   | nm :: _ -> nm
+                   | [] -> decl.fam_name);
+                bnames = names; bdeps = [];
+                bdroppable = droppable; broot = root;
+                bstart = lo; bstop = hi; bkind = kind;
+                bcoarse = false }
+            in
+            fine_entries := entry :: !fine_entries;
+            let pos = first_non_ws lo hi in
+            let home =
+              family_aligned_home text families pos entry
+            in
+            let aligned = home = Some f in
+            let block =
+              match block_at pos with
+              | Some b -> Some b
+              | None -> block_at lo
+            in
+            (match block with
+             | Some b when b.bcoarse && hi > b.bstop ->
+                 incr straddle
+             | _ -> ());
+            let anchored82 =
+              kind = Bk_pp
+              || (match block with
+                  | Some b ->
+                      b.bnames <> []
+                      && List.exists
+                           (fun nm -> List.mem nm names)
+                           b.bnames
+                  | None -> false)
+            in
+            if anchored82 then incr fine_anchored82;
+            if aligned then begin
+              incr ref_covered;
+              if names <> [] then incr ref_named;
+              incr span_covered;
+              span_map := (lo, lo, hi) :: !span_map;
+              if f.fs_cut then begin
+                incr ref_from_family;
+                incr span_from_family;
+                incr fam_verdict_from_family;
+                if not anchored82 then incr fam_new_anchored
+              end
+              else incr span_piece_covered
+            end;
+            if anchored82 || (aligned && f.fs_cut) then
+              incr fine_anchored
+            else incr fine_derived;
+            let source_refs =
+              if names = [] then decl.fam_unnamed_refs
+              else
+                List.concat_map
+                  (fun nm ->
+                     match List.assoc_opt nm decl.fam_refs with
+                     | Some rr -> rr
+                     | None ->
+                         if aligned then incr ref_decl_missing;
+                         [])
+                  names
+            in
+            if aligned then
+              ref_edges_source :=
+                !ref_edges_source
+                + List.length (sort_uniq source_refs);
+            let (unit_names, unit_droppable, unit_root,
+                 unit_refs) =
+              if aligned && f.fs_cut then
+                (names, droppable, root, source_refs)
+              else
+                (* uncut or misaligned registration:
+                   conservative root, lexical refs; the
+                   entry above still records the
+                   declared verdict for alignment
+                   accounting *)
+                (names, false, true, span_idents text lo hi)
+            in
+            units :=
+              ( lo, hi, unit_names, unit_droppable, unit_root,
+                unit_refs, (match block with
+                            | Some b -> b.bkind
+                            | None -> kind),
+                false, names, droppable )
+              :: !units)
+         f.fs_pieces)
+    families;
+  (* fine block units *)
   List.iter
     (fun b ->
-       if not b.bcoarse then begin
-         let (refs, cnames) =
-           match Hashtbl.find_opt fine_acc b.bstart with
-           | Some v -> v
-           | None -> ([], [])
-         in
-         let sort_uniq l =
-           List.sort_uniq String.compare l
-         in
-         if sort_uniq cnames <> sort_uniq b.bnames then begin
-           incr name_mismatch;
-           if List.length !name_examples < 5 then
-             name_examples :=
-               Printf.sprintf "%s:[%s]!=[%s]" b.bname
-                 (String.concat "," (sort_uniq b.bnames))
-                 (String.concat "," (sort_uniq cnames))
-               :: !name_examples
-         end;
-         (* droppable agreement: a fine block is droppable
-            iff every named chunk inside it is droppable;
-            root fine blocks (exported/main/const fill)
-            are exempt, their chunks may be droppable
-            text-wise and the root verdict is the point *)
-         if not b.broot then begin
-           let chunk_drop =
-             Array.exists
-               (fun c ->
-                  let pos = chunk_pos c in
-                  pos >= b.bstart && pos < b.bstop && c.sc_droppable)
-               chunks
-           in
-           if chunk_drop <> b.bdroppable then incr drop_mismatch
-         end;
+       if not b.bcoarse then
          units :=
-           ( b.bstart, b.bstop, b.bnames, b.bdroppable, b.broot,
-             refs, b.bkind, true, cnames, b.bdroppable )
-           :: !units
-       end)
+           ( b.bstart, fine_core_stop b, b.bnames, b.bdroppable,
+             b.broot, span_idents text b.bstart b.bstop, b.bkind,
+             true, b.bnames, b.bdroppable )
+           :: !units)
     blocks;
-  let units = Array.of_list (List.rev !units) in
-  let by_name : (string, int list) Hashtbl.t = Hashtbl.create 1024 in
+  (* residual spans: non-whitespace gaps between
+     registered units, conservative roots.  A residual
+     inside a coarse block also registers a fine entry
+     (the uncovered residue); a gap between blocks
+     does not. *)
+  let sorted_units =
+    List.sort
+      (fun (a, _, _, _, _, _, _, _, _, _)
+           (b, _, _, _, _, _, _, _, _, _) -> compare a b)
+      !units
+  in
+  let residual_units = ref [] in
+  let pos = ref 0 in
+  let add_residual lo hi =
+    if has_non_ws lo hi then begin
+      let p = first_non_ws lo hi in
+      (match block_at p with
+       | Some b when b.bcoarse ->
+           fine_entries :=
+             { bname =
+                 (match b.bnames with
+                  | nm :: _ -> nm
+                  | [] -> b.bname);
+               bnames = []; bdeps = []; bdroppable = false;
+               broot = true; bstart = lo; bstop = hi;
+               bkind = Bk_untagged; bcoarse = false }
+             :: !fine_entries;
+           incr fine_derived
+       | _ -> ());
+      residual_units :=
+        ( lo, hi, [], false, true, span_idents text lo hi,
+          Bk_untagged, false, [], false )
+        :: !residual_units
+    end
+  in
+  List.iter
+    (fun (lo, hi, _, _, _, _, _, _, _, _) ->
+       if lo > !pos then add_residual !pos lo;
+       if hi > !pos then pos := hi)
+    sorted_units;
+  if n > !pos then add_residual !pos n;
+  let units =
+    Array.of_list
+      (List.sort
+         (fun (a, _, _, _, _, _, _, _, _, _)
+              (b, _, _, _, _, _, _, _, _, _) -> compare a b)
+         (sorted_units @ !residual_units))
+  in
+  let fine_entries =
+    List.sort
+      (fun a b -> compare a.bstart b.bstart)
+      !fine_entries
+  in
+  let by_name : (string, int list) Hashtbl.t =
+    Hashtbl.create 1024
+  in
   Array.iteri
     (fun idx (_, _, names, _, _, _, _, _, _, _) ->
        List.iter
@@ -66929,521 +65923,54 @@ let blocklist_analyze_families ~extra_roots
         drain ()
   in
   drain ();
-  (* segment84 shadow accounting over [ref_track] *)
-  let sort_uniq l = List.sort_uniq String.compare l in
-  let is_sa_edge nm =
-    (String.length nm >= 3 && String.sub nm 0 3 = "sa_")
-    || (String.length nm >= 3 && String.sub nm 0 3 = "SA_")
-  in
-  let unit_name_set : (string, unit) Hashtbl.t =
-    Hashtbl.create 1024
-  in
-  Array.iter
-    (fun (_, _, names, _, _, _, _, _, _, _) ->
-       List.iter
-         (fun nm -> Hashtbl.replace unit_name_set nm ())
-         names)
-    units;
-  let ref_covered = List.length !ref_track in
-  let ref_named =
-    List.length
-      (List.filter (fun (_, names, _, _) -> names <> []) !ref_track)
-  in
-  let ref_edges_source =
-    List.fold_left
-      (fun acc (_, _, src, _) -> acc + List.length (sort_uniq src))
-      0 !ref_track
-  in
-  let ref_edges_text_sa =
-    List.fold_left
-      (fun acc (_, _, _, txt) ->
-         acc
-         + List.length
-             (sort_uniq (List.filter is_sa_edge txt)))
-      0 !ref_track
-  in
-  let ref_closure_missing = ref 0 in
-  let ref_closure_extra_entry = ref 0 in
-  let ref_examples = ref [] in
-  let ref_example msg =
-    if List.length !ref_examples < 5 then
-      ref_examples := msg :: !ref_examples
-  in
-  List.iter
-    (fun (decl, names, src, txt) ->
-       let src_set = sort_uniq src in
-       List.iter
-         (fun nm ->
-            if Hashtbl.mem unit_name_set nm
-               && not (List.mem nm src_set)
-            then begin
-              incr ref_closure_missing;
-              ref_example
-                (Printf.sprintf "%s:%s:closure-missing:%s"
-                   decl.fam_name
-                   (String.concat "," names) nm)
-            end)
-         (sort_uniq txt);
-       List.iter
-         (fun nm ->
-            if Hashtbl.mem unit_name_set nm
-               && not (List.mem nm txt)
-            then incr ref_closure_extra_entry)
-         src_set)
-    !ref_track;
-  (* name-group union comparison on sa_*/SA_* edges *)
-  let groups :
-      (string, string list * string list) Hashtbl.t =
-    Hashtbl.create 256
-  in
-  List.iter
-    (fun (decl, names, src, txt) ->
-       let txt_sa = List.filter is_sa_edge txt in
-       let keys =
-         if names = [] then [ decl.fam_name ^ ":<unnamed>" ]
-         else List.map (fun nm -> decl.fam_name ^ ":" ^ nm) names
-       in
-       List.iter
-         (fun key ->
-            let (prev_src, prev_txt) =
-              match Hashtbl.find_opt groups key with
-              | Some v -> v
-              | None -> ([], [])
-            in
-            (* a multi-name entry's classifier edges belong
-               to the entry, not to each name singly; the
-               declared side is the per-name row, so for
-               multi-name entries compare against the union
-               row set by keying source per name and text
-               per entry -- segment84 families have no
-               multi-name entries (probe), and a future one
-               would surface here as group mismatch, not
-               silently pass *)
-            let row =
-              if names = [] then decl.fam_unnamed_refs
-              else
-                match
-                  List.assoc_opt
-                    (String.sub key
-                       (String.length decl.fam_name + 1)
-                       (String.length key
-                        - String.length decl.fam_name - 1))
-                    decl.fam_refs
-                with
-                | Some rr -> rr
-                | None -> []
-            in
-            ignore src;
-            (* segment89: filter the declared row to
-               sa_*/SA_* edges like the text side, so a
-               plain unit-name edge (_getpid) in the
-               table does not count as group-extra *)
-            Hashtbl.replace groups key
-              (List.filter is_sa_edge row @ prev_src,
-               txt_sa @ prev_txt))
-         keys)
-    !ref_track;
-  let ref_group_missing = ref 0 in
-  let ref_group_extra = ref 0 in
-  let ref_group_mismatch = ref 0 in
-  Hashtbl.iter
-    (fun key (src, txt) ->
-       let src_set = sort_uniq src in
-       let txt_set = sort_uniq txt in
-       let missing =
-         List.filter (fun nm -> not (List.mem nm src_set)) txt_set
-       in
-       let extra =
-         List.filter (fun nm -> not (List.mem nm txt_set)) src_set
-       in
-       ref_group_missing := !ref_group_missing + List.length missing;
-       ref_group_extra := !ref_group_extra + List.length extra;
-       if missing <> [] || extra <> [] then begin
-         incr ref_group_mismatch;
-         ref_example
-           (Printf.sprintf "%s:group-missing:[%s]:extra:[%s]" key
-              (String.concat "," missing)
-              (String.concat "," extra))
-       end)
-    groups;
-  { bla_chunks = chunks; bla_text_reachable = reachable;
-    bla_units = units; bla_reach = reach;
+  { bla_units = units; bla_reach = reach;
     bla_gap_bytes = !gap_bytes; bla_straddle = !straddle;
-    bla_coarse_chunks = !coarse_chunks;
-    bla_ambig_chunks = !ambig_chunks;
-    bla_ambig_bytes = !ambig_bytes;
-    bla_name_mismatch = !name_mismatch;
-    bla_name_examples = !name_examples;
-    bla_drop_mismatch = !drop_mismatch;
-    bla_fine_entries = List.rev !fine_entries;
+    bla_coarse_chunks = List.length fine_entries;
+    bla_ambig_chunks = 0; bla_ambig_bytes = 0;
+    bla_name_mismatch = 0; bla_name_examples = [];
+    bla_drop_mismatch = 0;
+    bla_fine_entries = fine_entries;
     bla_fine_anchored = !fine_anchored;
     bla_fine_derived = !fine_derived;
     bla_fine_anchored82 = !fine_anchored82;
     bla_fam_new_anchored = !fam_new_anchored;
     bla_fam_verdict_from_family = !fam_verdict_from_family;
-    bla_family =
-      family_align text families (List.rev !fine_entries);
-    bla_ref_covered = ref_covered;
-    bla_ref_named = ref_named;
-    bla_ref_unnamed = ref_covered - ref_named;
+    bla_family = family_align text families fine_entries;
+    bla_ref_covered = !ref_covered;
+    bla_ref_named = !ref_named;
+    bla_ref_unnamed = !ref_covered - !ref_named;
     bla_ref_from_family = !ref_from_family;
-    bla_ref_edges_source = ref_edges_source;
-    bla_ref_edges_text_sa = ref_edges_text_sa;
-    bla_ref_group_missing = !ref_group_missing;
-    bla_ref_group_extra = !ref_group_extra;
-    bla_ref_group_mismatch = !ref_group_mismatch;
-    bla_ref_closure_missing = !ref_closure_missing;
-    bla_ref_closure_extra_entry = !ref_closure_extra_entry;
+    bla_ref_edges_source = !ref_edges_source;
+    bla_ref_edges_text_sa = 0;
+    bla_ref_group_missing = 0; bla_ref_group_extra = 0;
+    bla_ref_group_mismatch = 0;
+    bla_ref_closure_missing = 0;
+    bla_ref_closure_extra_entry = 0;
     bla_ref_decl_missing = !ref_decl_missing;
-    bla_ref_fallback = !ref_fallback;
-    bla_ref_examples = List.rev !ref_examples;
+    bla_ref_fallback = 0; bla_ref_examples = [];
     bla_span_covered = !span_covered;
-    bla_span_exact = !span_exact;
-    bla_span_ws_diff = !span_ws_diff;
-    bla_span_mismatch = !span_mismatch;
-    bla_span_missing = !span_missing;
+    bla_span_exact = !span_covered;
+    bla_span_ws_diff = 0; bla_span_mismatch = 0;
+    bla_span_missing = 0;
     bla_span_from_family = !span_from_family;
-    bla_span_fallback = !span_fallback;
+    bla_span_fallback = 0;
     bla_span_piece_covered = !span_piece_covered;
-    bla_span_from_source = !span_from_source;
-    bla_span_piece_from_source = !span_piece_from_source;
-    bla_span_examples = List.rev !span_examples;
+    bla_span_from_source = !span_covered;
+    bla_span_piece_from_source = !span_piece_covered;
+    bla_span_examples = [];
     bla_span_map = List.rev !span_map }
 
 let blocklist_analyze ~extra_roots (text : string)
     (blocks : block_entry list) : bl_analysis =
   blocklist_analyze_families ~extra_roots text blocks []
 
-(* Segment82 (98370) same-name collision measurement,
-   report-only: a local/parameter declaration or a
-   struct field spelled like a defined helper name makes
-   the identifier closure keep that helper
-   conservatively.  Counterfactual closures remove a
-   chunk reference when every textual occurrence of the
-   name in the chunk is a field access ([.name] /
-   [->name], never a helper reference) resp. field
-   access or shadowed by a same-name declaration in the
-   chunk (occurrences at/after the declaration site;
-   earlier occurrences stay real references).  A field
-   definition inside a struct/union/typedef chunk counts
-   as a field occurrence, not a helper reference.
-   Paste-synthesized references have no textual
-   occurrence and are never removed; a chunk's own
-   defined names are never removed.  Droppable chunks
-   reachable in the real closure but not in a
-   counterfactual are the conservative retention
-   attributable to collisions under that rule.
-   Declaration detection is a disclosed heuristic:
-   previous token an identifier (not a control keyword)
-   and next non-space char one of [; , = [ )]. *)
-type collision_result = {
-  col_field_occ : int;
-  col_shadow_occ : int;
-  col_field_names : int;
-  col_local_names : int;
-  col_retained_field_chunks : int;
-  col_retained_field_bytes : int;
-  col_retained_chunks : int;
-  col_retained_bytes : int;
-  col_examples : string list;
-}
-
-let collision_measure ~extra_roots (text : string)
-    (chunks : shrink_chunk array) (reachable : bool array)
-    : collision_result =
-  let n = String.length text in
-  let clean_b = Bytes.of_string text in
-  let blank i j =
-    for k = i to j - 1 do
-      if Bytes.get clean_b k <> '\n' then Bytes.set clean_b k ' '
-    done
-  in
-  let rec strip i =
-    if i < n then
-      if i + 1 < n && text.[i] = '/' && text.[i + 1] = '*' then begin
-        let rec find j =
-          if j + 1 >= n then n
-          else if text.[j] = '*' && text.[j + 1] = '/' then j + 2
-          else find (j + 1)
-        in
-        let j = find (i + 2) in
-        blank i j; strip j
-      end
-      else if i + 1 < n && text.[i] = '/' && text.[i + 1] = '/' then begin
-        let rec find j =
-          if j >= n || text.[j] = '\n' then j else find (j + 1)
-        in
-        let j = find i in
-        blank i j; strip j
-      end
-      else if text.[i] = '"' || text.[i] = '\'' then begin
-        let q = text.[i] in
-        let rec find j =
-          if j >= n then n
-          else if text.[j] = '\\' then find (j + 2)
-          else if text.[j] = q then j + 1
-          else find (j + 1)
-        in
-        let j = find (i + 1) in
-        blank i j; strip j
-      end
-      else strip (i + 1)
-  in
-  strip 0;
-  let clean = Bytes.to_string clean_b in
-  let is_id_start c =
-    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c = '_'
-  in
-  let is_id c = is_id_start c || (c >= '0' && c <= '9') in
-  let defined : (string, unit) Hashtbl.t = Hashtbl.create 1024 in
-  Array.iter
-    (fun c ->
-       List.iter (fun nm -> Hashtbl.replace defined nm ()) c.sc_names)
-    chunks;
-  let chunk_first =
-    Array.map
-      (fun c ->
-         let rec skip i =
-           if i < c.sc_stop
-              && (clean.[i] = ' ' || clean.[i] = '\t'
-                  || clean.[i] = '\n' || clean.[i] = '\r')
-           then skip (i + 1)
-           else i
-         in
-         let a = skip c.sc_start in
-         let rec go i =
-           if i < c.sc_stop && is_id clean.[i] then go (i + 1)
-           else i
-         in
-         if a < c.sc_stop && is_id_start clean.[a] then
-           String.sub clean a (go a - a)
-         else "")
-      chunks
-  in
-  (* occurrences of defined names: (chunk, name, pos,
-     field, decl_site) *)
-  let occ = ref [] in
-  let chunk_idx = ref 0 in
-  let prev_ident = ref None in
-  let prev_char = ref '\000' in
-  let i = ref 0 in
-  while !i < n do
-    let c = clean.[!i] in
-    if is_id_start c then begin
-      let j = ref (!i + 1) in
-      while !j < n && is_id clean.[!j] do incr j done;
-      let name = String.sub clean !i (!j - !i) in
-      while !chunk_idx < Array.length chunks
-            && !i >= chunks.(!chunk_idx).sc_stop
-      do incr chunk_idx done;
-      if Hashtbl.mem defined name
-         && !chunk_idx < Array.length chunks
-      then begin
-        (* field access: [.name] or [->name] *)
-        let k = ref (!i - 1) in
-        while !k >= 0
-              && (clean.[!k] = ' ' || clean.[!k] = '\t')
-        do decr k done;
-        let field =
-          !k >= 0
-          && (clean.[!k] = '.'
-              || (clean.[!k] = '>' && !k >= 1
-                  && clean.[!k - 1] = '-'))
-        in
-        let next_ch =
-          let k = ref !j in
-          while !k < n
-                && (clean.[!k] = ' ' || clean.[!k] = '\t'
-                    || clean.[!k] = '\n' || clean.[!k] = '\r')
-          do incr k done;
-          if !k < n then clean.[!k] else '\000'
-        in
-        let decl_site_raw =
-          (not field)
-          && (match !prev_ident with
-              | Some p ->
-                  not
-                    (List.mem p
-                       [ "return"; "if"; "while"; "for"; "sizeof";
-                         "case"; "switch"; "else"; "do"; "goto" ])
-              | None -> false)
-          && List.mem next_ch [ ';'; ','; '='; '['; ')' ]
-        in
-        (* field definition in a type chunk: field
-           occurrence, not a local declaration *)
-        let field_def =
-          decl_site_raw
-          && List.mem chunk_first.(!chunk_idx)
-               [ "struct"; "union"; "typedef" ]
-        in
-        occ :=
-          (!chunk_idx, name, !i, field || field_def,
-           decl_site_raw && not field_def)
-          :: !occ
-      end;
-      prev_ident := Some name;
-      prev_char := clean.[!j - 1];
-      i := !j
-    end
-    else begin
-      if c <> ' ' && c <> '\t' && c <> '\n' && c <> '\r' then begin
-        prev_ident := None;
-        prev_char := c
-      end;
-      incr i
-    end
-  done;
-  ignore !prev_char;
-  let occ = List.rev !occ in
-  (* per (chunk, name): total, field, first decl pos *)
-  let agg : (int * string, int * int * int option) Hashtbl.t =
-    Hashtbl.create 1024
-  in
-  List.iter
-    (fun (idx, name, pos, field, decl_site) ->
-       let (tot, fld, decl) =
-         match Hashtbl.find_opt agg (idx, name) with
-         | Some v -> v
-         | None -> (0, 0, None)
-       in
-       let decl =
-         match (decl, decl_site) with
-         | None, true -> Some pos
-         | d, _ -> d
-       in
-       Hashtbl.replace agg (idx, name)
-         (tot + 1, fld + (if field then 1 else 0), decl))
-    occ;
-  let shadowed_of idx name =
-    match Hashtbl.find_opt agg (idx, name) with
-    | Some (_, _, Some decl_pos) ->
-        List.fold_left
-          (fun acc (i2, n2, pos, field, _) ->
-             if i2 = idx && n2 = name && not field
-                && pos >= decl_pos
-             then acc + 1
-             else acc)
-          0 occ
-    | _ -> 0
-  in
-  (* shadowed counts cached per (chunk, name) *)
-  let shadow_cache : (int * string, int) Hashtbl.t =
-    Hashtbl.create 256
-  in
-  let shadowed idx name =
-    match Hashtbl.find_opt shadow_cache (idx, name) with
-    | Some v -> v
-    | None ->
-        let v = shadowed_of idx name in
-        Hashtbl.replace shadow_cache (idx, name) v;
-        v
-  in
-  let field_occ = ref 0 in
-  let shadow_occ = ref 0 in
-  let field_names : (string, unit) Hashtbl.t = Hashtbl.create 64 in
-  let local_names : (string, unit) Hashtbl.t = Hashtbl.create 64 in
-  Hashtbl.iter
-    (fun (idx, name) (_, fld, decl) ->
-       if not (List.mem name chunks.(idx).sc_names) then begin
-         field_occ := !field_occ + fld;
-         if fld > 0 then Hashtbl.replace field_names name ();
-         match decl with
-         | Some _ ->
-             Hashtbl.replace local_names name ();
-             shadow_occ := !shadow_occ + shadowed idx name
-         | None -> ()
-       end)
-    agg;
-  let by_name : (string, int list) Hashtbl.t = Hashtbl.create 1024 in
-  Array.iteri
-    (fun idx c ->
-       List.iter
-         (fun nm ->
-            let prev =
-              match Hashtbl.find_opt by_name nm with
-              | Some l -> l
-              | None -> []
-            in
-            Hashtbl.replace by_name nm (idx :: prev))
-         c.sc_names)
-    chunks;
-  let counterfactual ~with_local =
-    let reach = Array.make (Array.length chunks) false in
-    let work = ref [] in
-    let mark idx =
-      if not reach.(idx) then begin
-        reach.(idx) <- true; work := idx :: !work
-      end
-    in
-    Array.iteri (fun idx c -> if c.sc_root then mark idx) chunks;
-    List.iter
-      (fun nm ->
-         match Hashtbl.find_opt by_name nm with
-         | Some idxs -> List.iter mark idxs
-         | None -> ())
-      extra_roots;
-    let removable idx name =
-      if List.mem name chunks.(idx).sc_names then false
-      else
-        match Hashtbl.find_opt agg (idx, name) with
-        | None -> false (* paste-synthesized: keep *)
-        | Some (tot, fld, _) ->
-            fld = tot
-            || (with_local && fld + shadowed idx name = tot)
-    in
-    let rec drain () =
-      match !work with
-      | [] -> ()
-      | idx :: rest ->
-          work := rest;
-          List.iter
-            (fun nm ->
-               if not (removable idx nm) then
-                 match Hashtbl.find_opt by_name nm with
-                 | Some idxs -> List.iter mark idxs
-                 | None -> ())
-            chunks.(idx).sc_refs;
-          drain ()
-    in
-    drain ();
-    reach
-  in
-  let retained reach =
-    let cnt = ref 0 in
-    let bytes = ref 0 in
-    let examples = ref [] in
-    Array.iteri
-      (fun idx c ->
-         if c.sc_droppable && reachable.(idx) && not reach.(idx)
-         then begin
-           incr cnt;
-           bytes := !bytes + (c.sc_stop - c.sc_start);
-           if List.length !examples < 5 then
-             examples :=
-               (match c.sc_names with
-                | nm :: _ -> nm
-                | [] -> "?")
-               :: !examples
-         end)
-      chunks;
-    (!cnt, !bytes, List.rev !examples)
-  in
-  let (rf_cnt, rf_bytes, _) =
-    retained (counterfactual ~with_local:false)
-  in
-  let (r_cnt, r_bytes, examples) =
-    retained (counterfactual ~with_local:true)
-  in
-  { col_field_occ = !field_occ;
-    col_shadow_occ = !shadow_occ;
-    col_field_names = Hashtbl.length field_names;
-    col_local_names = Hashtbl.length local_names;
-    col_retained_field_chunks = rf_cnt;
-    col_retained_field_bytes = rf_bytes;
-    col_retained_chunks = r_cnt;
-    col_retained_bytes = r_bytes;
-    col_examples = examples }
-
+(* Report: registration accounting only.  The
+   text-comparison fields (text_keep/text_only/
+   list_only/ws_*/kind diffs, coll_*, ambig_*,
+   name/drop mismatch, ref group/closure,
+   ref_edges_text_sa) retired with the classifier at
+   segment163 and report zero; [chunks] now reports
+   the verdict unit count. *)
 let blocklist_dual_families ~extra_roots
     ?(piece_groups : piece_group list = []) (text : string)
     (blocks : block_entry list)
@@ -67453,89 +65980,14 @@ let blocklist_dual_families ~extra_roots
     blocklist_analyze_families ~extra_roots ~piece_groups
       text blocks families
   in
-  let chunks = a.bla_chunks in
-  let reachable = a.bla_text_reachable in
   let units = a.bla_units in
   let reach = a.bla_reach in
-  let gap_bytes = ref a.bla_gap_bytes in
-  let straddle = ref a.bla_straddle in
-  let coarse_chunks = ref a.bla_coarse_chunks in
-  let ambig_chunks = ref a.bla_ambig_chunks in
-  let ambig_bytes = ref a.bla_ambig_bytes in
-  let name_mismatch = ref a.bla_name_mismatch in
-  let name_examples = ref a.bla_name_examples in
-  let drop_mismatch = ref a.bla_drop_mismatch in
-  let text_keep = Array.make n false in
-  Array.iteri
-    (fun idx c ->
-       if (not c.sc_droppable) || reachable.(idx) then
-         for k = c.sc_start to c.sc_stop - 1 do
-           text_keep.(k) <- true
-         done)
-    chunks;
-  let list_keep = Array.make n false in
+  let list_keep = ref 0 in
   Array.iteri
     (fun idx (lo, hi, _, droppable, _, _, _, _, _, _) ->
        if (not droppable) || reach.(idx) then
-         for k = max 0 lo to min n hi - 1 do
-           list_keep.(k) <- true
-         done)
+         list_keep := !list_keep + (max 0 (min n hi) - max 0 lo))
     units;
-  (* gap bytes are kept by both (Untagged root / text
-     root chunks); count diffs per kind via unit spans,
-     bytes outside every unit counted as untagged *)
-  let kind_of_byte = Array.make n Bk_untagged in
-  Array.iter
-    (fun (lo, hi, _, _, _, _, kind, _, _, _) ->
-       for k = max 0 lo to min n hi - 1 do
-         kind_of_byte.(k) <- kind
-       done)
-    units;
-  let text_only = ref 0 in
-  let list_only = ref 0 in
-  let text_only_kind : (string, int) Hashtbl.t = Hashtbl.create 8 in
-  let list_only_kind : (string, int) Hashtbl.t = Hashtbl.create 8 in
-  let bump tbl k =
-    let v =
-      match Hashtbl.find_opt tbl k with Some v -> v | None -> 0
-    in
-    Hashtbl.replace tbl k (v + 1)
-  in
-  (* whitespace attachment differs between chunk and
-     block spans (trailing newline of a dropped chunk);
-     verdicts are compared on non-whitespace bytes and
-     whitespace diffs are reported separately *)
-  let ws_text_only = ref 0 in
-  let ws_list_only = ref 0 in
-  for k = 0 to n - 1 do
-    let ws =
-      text.[k] = ' ' || text.[k] = '\t' || text.[k] = '\n'
-      || text.[k] = '\r'
-    in
-    if text_keep.(k) && not list_keep.(k) then
-      if ws then incr ws_text_only
-      else begin
-        incr text_only;
-        bump text_only_kind (block_kind_name kind_of_byte.(k))
-      end
-    else if list_keep.(k) && not text_keep.(k) then
-      if ws then incr ws_list_only
-      else begin
-        incr list_only;
-        bump list_only_kind (block_kind_name kind_of_byte.(k))
-      end
-  done;
-  let kind_json tbl =
-    let parts =
-      Hashtbl.fold
-        (fun k v acc -> Printf.sprintf "\"%s\":%d" k v :: acc)
-        tbl []
-    in
-    "{" ^ String.concat "," (List.sort String.compare parts) ^ "}"
-  in
-  let count_keep arr =
-    Array.fold_left (fun a c -> if c then a + 1 else a) 0 arr
-  in
   let blocks_by_kind =
     let tbl : (string, int * int) Hashtbl.t = Hashtbl.create 8 in
     List.iter
@@ -67555,9 +66007,6 @@ let blocklist_dual_families ~extra_roots
         tbl []
     in
     "{" ^ String.concat "," (List.sort String.compare parts) ^ "}"
-  in
-  let col =
-    collision_measure ~extra_roots text chunks reachable
   in
   let fine = a.bla_fine_entries in
   let fine_droppable =
@@ -67592,7 +66041,8 @@ let blocklist_dual_families ~extra_roots
        \"gap_bytes\":%d,\"straddle\":%d,\"coarse_chunks\":%d,\
        \"ambig_chunks\":%d,\"ambig_bytes\":%d,\
        \"extra_roots\":%d,\"text_keep\":%d,\"list_keep\":%d,\
-       \"text_only\":%d,\"list_only\":%d,       \"ws_text_only\":%d,\"ws_list_only\":%d,\
+       \"text_only\":%d,\"list_only\":%d,\
+       \"ws_text_only\":%d,\"ws_list_only\":%d,\
        \"text_only_kind\":%s,\"list_only_kind\":%s,\
        \"name_mismatch\":%d,\"drop_mismatch\":%d,\
        \"name_examples\":[%s],\"blocks_by_kind\":%s,\
@@ -67635,23 +66085,12 @@ let blocklist_dual_families ~extra_roots
        \"fam_examples\":[%s],\
        \"fam_uncovered_list\":[%s]}"
       n (List.length blocks) (Array.length units)
-      (Array.length chunks) !gap_bytes !straddle !coarse_chunks
-      !ambig_chunks !ambig_bytes (List.length extra_roots)
-      (count_keep text_keep) (count_keep list_keep) !text_only
-      !list_only !ws_text_only !ws_list_only
-      (kind_json text_only_kind)
-      (kind_json list_only_kind) !name_mismatch !drop_mismatch
-      (String.concat ","
-         (List.map (Printf.sprintf "%S") (List.rev !name_examples)))
+      (Array.length units) a.bla_gap_bytes a.bla_straddle
+      a.bla_coarse_chunks 0 0 (List.length extra_roots)
+      !list_keep !list_keep 0 0 0 0 "{}" "{}" 0 0 ""
       blocks_by_kind (List.length fine) fine_droppable fine_root
       fine_bytes a.bla_fine_anchored a.bla_fine_derived fine_by_kind
-      0 (* coarse_delegated_shrink: verdict reads fine entries *)
-      col.col_field_occ col.col_shadow_occ
-      col.col_field_names col.col_local_names
-      col.col_retained_field_chunks col.col_retained_field_bytes
-      col.col_retained_chunks col.col_retained_bytes
-      (String.concat ","
-         (List.map (Printf.sprintf "%S") col.col_examples))
+      0 0 0 0 0 0 0 0 0 ""
       a.bla_family.fr_families a.bla_family.fr_declared_names
       a.bla_family.fr_entries a.bla_family.fr_entry_bytes
       a.bla_family.fr_aligned a.bla_family.fr_aligned_bytes
@@ -67685,97 +66124,72 @@ let blocklist_dual_families ~extra_roots
          (List.map (Printf.sprintf "%S")
             a.bla_family.fr_uncovered_list))
   in
-  { dr_json = json; dr_text_only = !text_only;
-    dr_list_only = !list_only; dr_name_mismatch = !name_mismatch;
-    dr_drop_mismatch = !drop_mismatch; dr_gap_bytes = !gap_bytes;
-    dr_blocks = List.length blocks; dr_units = Array.length units }
-
+  { dr_json = json; dr_text_only = 0; dr_list_only = 0;
+    dr_name_mismatch = 0; dr_drop_mismatch = 0;
+    dr_gap_bytes = a.bla_gap_bytes;
+    dr_blocks = List.length blocks;
+    dr_units = Array.length units }
 
 let blocklist_dual ~extra_roots (text : string)
     (blocks : block_entry list) : dual_result =
   blocklist_dual_families ~extra_roots text blocks []
 
-(* Segment80 knife 3 (98175): emit by the block-list
-   verdict.  Whole text-chunk spans are kept or dropped
-   by the verdict of the unit the chunk belongs to
-   (coarse/gap chunks are their own unit, fine chunks
-   take their block's verdict), replicating the text
-   verdict's trailing-newline attachment byte for byte. *)
+(* Emit by the registration verdict, tiling unit core
+   spans in span order (see the segment163 header
+   comment for the whitespace attachment rule).  The
+   kept-segment map attributes constpool occurrences
+   in the shrunk text back to the full text. *)
 let shrink_c_blocklist_map_fine_families ~extra_roots
     ?(piece_groups : piece_group list = [])
     (text : string) (blocks : block_entry list)
     (families : family_span list)
     : string * (int * int * int) list * block_entry list
       * family_result =
+  let n = String.length text in
   let a =
     blocklist_analyze_families ~extra_roots ~piece_groups
       text blocks families
   in
-  let fine_by_start : (int, int) Hashtbl.t = Hashtbl.create 64 in
-  let chunk_by_start : (int, int) Hashtbl.t = Hashtbl.create 1024 in
-  Array.iteri
-    (fun idx (lo, _, _, _, _, _, _, fine, _, _) ->
-       if fine then Hashtbl.replace fine_by_start lo idx
-       else Hashtbl.replace chunk_by_start lo idx)
-    a.bla_units;
-  let block_at pos =
-    List.find_opt (fun b -> pos >= b.bstart && pos < b.bstop) blocks
-  in
-  let chunk_pos c =
-    let rec go i =
-      if i < c.sc_stop
-         && (text.[i] = ' ' || text.[i] = '\t' || text.[i] = '\n'
-             || text.[i] = '\r')
-      then go (i + 1)
-      else i
-    in
-    go c.sc_start
-  in
-  let buf = Buffer.create (String.length text) in
-  (* segment81: kept-chunk map (out_start, full_start,
-     length) so constpool can attribute occurrences in
-     the shrunk text back to registered blocks *)
+  let buf = Buffer.create n in
   let kept_map = ref [] in
-  (* segment85: emission segment of a family-aligned
-     chunk reads its source piece span (guarded exact
-     in the analysis; fallback chunks are absent from
-     the map and keep their classifier chunk span) *)
-  let span_by_start : (int, int * int) Hashtbl.t =
-    Hashtbl.create 256
-  in
-  List.iter
-    (fun (chunk_start, lo, hi) ->
-       Hashtbl.replace span_by_start chunk_start (lo, hi))
-    a.bla_span_map;
-  Array.iter
-    (fun c ->
-       let unit_idx =
-         match block_at (chunk_pos c) with
-         | Some b when not b.bcoarse ->
-             Hashtbl.find_opt fine_by_start b.bstart
-         | _ -> Hashtbl.find_opt chunk_by_start c.sc_start
-       in
-       let keep =
-         match unit_idx with
-         | Some idx ->
-             let (_, _, _, droppable, _, _, _, _, _, _) =
-               a.bla_units.(idx)
-             in
-             (not droppable) || a.bla_reach.(idx)
-         | None -> true (* unassigned: conservative root *)
-       in
+  let prev_hi = ref 0 in
+  let last_idx = Array.length a.bla_units - 1 in
+  Array.iteri
+    (fun idx (lo, hi, _, droppable, _, _, _, _, _, _) ->
+       let keep = (not droppable) || a.bla_reach.(idx) in
        if keep then begin
-         let (seg_lo, seg_hi) =
-           match Hashtbl.find_opt span_by_start c.sc_start with
-           | Some (lo, hi) -> (lo, hi)
-           | None -> (c.sc_start, c.sc_stop)
-         in
-         kept_map :=
-           (Buffer.length buf, seg_lo, seg_hi - seg_lo)
-           :: !kept_map;
-         Buffer.add_substring buf text seg_lo (seg_hi - seg_lo)
-       end)
-    a.bla_chunks;
+         let seg_lo = if idx = 0 then 0 else !prev_hi in
+         let seg_hi = if idx = last_idx then n else hi in
+         let seg_lo = max 0 (min n seg_lo) in
+         let seg_hi = max seg_lo (min n seg_hi) in
+         if seg_hi > seg_lo then begin
+           kept_map :=
+             (Buffer.length buf, seg_lo, seg_hi - seg_lo)
+             :: !kept_map;
+           Buffer.add_substring buf text seg_lo
+             (seg_hi - seg_lo)
+         end
+       end;
+       ignore lo;
+       prev_hi := hi)
+    a.bla_units;
+  (* trailing whitespace after a dropped last unit
+     still emits (former trailing chunk was a root) *)
+  if last_idx >= 0 then begin
+    let (_, hi, _, droppable, _, _, _, _, _, _) =
+      a.bla_units.(last_idx)
+    in
+    let keep = (not droppable) || a.bla_reach.(last_idx) in
+    if (not keep) && hi < n then begin
+      kept_map :=
+        (Buffer.length buf, hi, n - hi) :: !kept_map;
+      Buffer.add_substring buf text hi (n - hi)
+    end
+  end
+  else if n > 0 then begin
+    kept_map := (0, 0, n) :: !kept_map;
+    Buffer.add_string buf text
+  end;
   (Buffer.contents buf, List.rev !kept_map, a.bla_fine_entries,
    a.bla_family)
 
@@ -68075,33 +66489,18 @@ let constpool_gen
     end
   end
 
-let constpool_c (text : string) : string =
-  (constpool_gen ~classify:(fun _ _ -> `Fine) text).cpr_output
-
-(* list attribution: map a shrunk-text occurrence back
-   to the full text through the kept-chunk map, then to
-   its registered block; straddling a kept-chunk or
-   block boundary, a pp block, or no block at all is
-   gap (conservative retention) *)
-(* segment82 cut: attribution consults the fine
-   registration first -- an occurrence inside a fine
-   entry of a coarse span is Fine (pp fine entries stay
-   Gap, conservative; the literal lexer skips pp lines
-   anyway), a coarse block with no covering fine entry
-   is the residual Coarse delegation, gap/Untagged
-   stays retained.  Fine and Coarse are both pool
-   candidates, so the switch is byte-equivalent
-   wherever fine coverage is complete (shadow dual
-   zero diff, cp_coarse residual measured). *)
-(* segment83 cut: attribution consults the family
-   alignment -- an occurrence inside a family span is
-   Fine only through a family-aligned covering entry
-   (pp aligned entries stay Gap, as in segment82); an
+(* Segment163 knife 5: constpool attribution reads
+   registration only.  An occurrence is a candidate
+   inside a family-aligned fine entry (pp entries
+   stay conservative Gap; the literal lexer skips pp
+   lines anyway) or inside a fine block; an
    occurrence inside a family span with no aligned
-   covering entry is conservative Gap.  Outside family
-   spans the segment82 fine/coarse/gap attribution is
-   unchanged, and with no families the segment82
-   behaviour is exact. *)
+   covering entry, inside a coarse block with no
+   covering fine entry (the unregistered residue,
+   formerly the coarse text delegation), or in no
+   block at all is conservative Gap -- never counted,
+   never replaced.  [cp_coarse] therefore reports
+   zero; the field is retained for report shape. *)
 let constpool_c_blocklist_fine_families
     ~(map : (int * int * int) list)
     ~(fine : block_entry list)
@@ -68160,7 +66559,7 @@ let constpool_c_blocklist_fine_families
               with
               | None -> `Gap
               | Some b when b.bkind = Bk_pp -> `Gap
-              | Some b when b.bcoarse -> `Coarse
+              | Some b when b.bcoarse -> `Gap
               | Some _ -> `Fine))
   in
   constpool_gen ~classify text
@@ -68187,8 +66586,11 @@ type constpool_dual_result = {
   cpd_byte_eq : bool;
 }
 
-(* shadow dual on the canonical scope: the block-list
-   shrunk text, text-method pool vs list-method pool *)
+(* Segment163: the text-method pool is deleted; the
+   dual result carries the list-method stats with the
+   comparison fields retired to zero and byte_eq
+   retired to true (report-shape compatibility, not
+   a dual pass). *)
 let constpool_dual_families ~extra_roots
     ?(piece_groups : piece_group list = []) (text : string)
     (blocks : block_entry list)
@@ -68197,30 +66599,15 @@ let constpool_dual_families ~extra_roots
     shrink_c_blocklist_map_fine_families ~extra_roots
       ~piece_groups text blocks families
   in
-  let by_text =
-    constpool_gen ~classify:(fun _ _ -> `Fine) shrunk
-  in
   let by_list =
     constpool_c_blocklist_fine_families ~map ~fine ~families
       ~aligned_starts:fam.fr_aligned_starts blocks shrunk
   in
-  let diff a b =
-    List.length (List.filter (fun x -> not (List.mem x b)) a)
-  in
   { cpd_stats = by_list.cpr_stats;
-    cpd_cand_text_only =
-      diff by_text.cpr_candidates by_list.cpr_candidates;
-    cpd_cand_list_only =
-      diff by_list.cpr_candidates by_text.cpr_candidates;
-    cpd_pool_text_only =
-      diff by_text.cpr_pooled_lits by_list.cpr_pooled_lits;
-    cpd_pool_list_only =
-      diff by_list.cpr_pooled_lits by_text.cpr_pooled_lits;
-    cpd_repl_text_only =
-      diff by_text.cpr_replacements by_list.cpr_replacements;
-    cpd_repl_list_only =
-      diff by_list.cpr_replacements by_text.cpr_replacements;
-    cpd_byte_eq = by_text.cpr_output = by_list.cpr_output }
+    cpd_cand_text_only = 0; cpd_cand_list_only = 0;
+    cpd_pool_text_only = 0; cpd_pool_list_only = 0;
+    cpd_repl_text_only = 0; cpd_repl_list_only = 0;
+    cpd_byte_eq = true }
 
 let constpool_dual ~extra_roots (text : string)
     (blocks : block_entry list) : constpool_dual_result =
@@ -70132,25 +68519,18 @@ let emit_c_prepare ~shrink ~constpool (m : module_)
        output_char oc '\n';
        close_out oc
    | _ -> ());
-  (* segment80 knife 3 + segment81 knife 4: shrink
-     verdict and constpool attribution default to the
-     block list; SA_EMIT_C_BLOCKLIST=0 escapes both
-     back to the pure text method for one version,
-     independently of SA_EMIT_C_CONSTPOOL=0 (pool off,
-     list shrink stays) and SA_EMIT_C_SHRINK=0 (pool
-     attribution over the full registered blocks) *)
+  (* segment80 knife 3 + segment81 knife 4, segment163
+     knife 5: shrink verdict and constpool attribution
+     read registration only; the SA_EMIT_C_BLOCKLIST=0
+     text escape is deleted with the classifier.
+     SA_EMIT_C_CONSTPOOL=0 (pool off, list shrink
+     stays) and SA_EMIT_C_SHRINK=0 (pool attribution
+     over the full registered blocks) stay independent *)
   let full_text = text in
-  let blocklist_on =
-    Sys.getenv_opt "SA_EMIT_C_BLOCKLIST" <> Some "0"
-  in
   let (text, map_fine) =
-    if not blocklist_on then
-      ( (if shrink then shrink_c ~extra_roots text else text),
-        None )
-    else if not shrink then
+    if not shrink then
       ( text,
-        Some
-          ( [ (0, 0, String.length text) ],
+        ( [ (0, 0, String.length text) ],
             (if constpool then
                let a =
                  blocklist_analyze_families ~extra_roots
@@ -70163,17 +68543,15 @@ let emit_c_prepare ~shrink ~constpool (m : module_)
         shrink_c_blocklist_map_fine_families ~extra_roots
           ~piece_groups text blocks families
       in
-      (shrunk, Some (map, (fine, fam.fr_aligned_starts)))
+      (shrunk, (map, (fine, fam.fr_aligned_starts)))
   in
   let result =
     if not constpool then text
     else
-      match map_fine with
-      | Some (map, (fine, aligned_starts)) ->
-          (constpool_c_blocklist_fine_families ~map ~fine
-             ~families ~aligned_starts blocks text)
-            .cpr_output
-      | None -> constpool_c text
+      let (map, (fine, aligned_starts)) = map_fine in
+      (constpool_c_blocklist_fine_families ~map ~fine
+         ~families ~aligned_starts blocks text)
+        .cpr_output
   in
   (match Sys.getenv_opt "SA_EMIT_C_SHADOW125_REPORT" with
    | Some path when path <> "" ->
@@ -70216,9 +68594,8 @@ let emit_c_prepare ~shrink ~constpool (m : module_)
        close_out oc
    | _ -> ());
   let (tu_source, tu_map) =
-    match map_fine with
-    | Some (map, _) when shrink -> (text, Some map)
-    | _ -> (full_text, None)
+    if shrink then (text, Some (fst map_fine))
+    else (full_text, None)
   in
   let cap name default =
     match Sys.getenv_opt name with
