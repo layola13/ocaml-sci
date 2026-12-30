@@ -587,11 +587,11 @@ let test_frontend () =
   expect_sla_error "reject andmut option return"
     "fn f(r: &mut i32) -> Option<&mut i32> { return Some(r); } \
      fn main() -> i32 { let x = 1; let o = f(&mut x); return 0; }"
-    "&mut fields are frozen";
+    "&mut return values are frozen";
   expect_sla_error "reject andmut result return"
     "fn f(r: &mut i32) -> Result<&mut i32, i32> { return Ok(r); } \
      fn main() -> i32 { let x = 1; let o = f(&mut x); return 0; }"
-    "&mut fields are frozen";
+    "&mut return values are frozen";
   expect_sla_error "reject andmut vec store"
     "fn main() -> i32 { let x = 1; let v: Vec<&mut i32> = Vec::new(); \
      v.push(&mut x); return *v[0]; }"
