@@ -338,6 +338,12 @@ type ctx = {
      [__sla_u64_len]/[__sla_i64_len],
      [__sla_write_u64]/[__sla_write_i64]/[__sla_write_bool]) *)
   mutable need_str_build : bool;
+  (* fn-size outlining: SIMD binary-op loop helpers,
+     name -> (elem, lanes, sa op, result elem) *)
+  simd_helpers :
+    (string, Sa_types.prim_type * int * string
+             * Sa_types.prim_type) Hashtbl.t;
+  mutable simd_helper_order : string list;
   (* float formatting through the sci runtime's
      [sa_fmt_f64_shortest_into] extern (unit 9) *)
   mutable need_fmt_f64 : bool;
@@ -1445,8 +1451,28 @@ let check_borrow_escape (f : func_decl) =
     | Method_call (recv, _, _) -> borrow_origin env recv
     | Call (_, args) | Assoc_call (_, _, args) ->
         List.exists (borrow_origin env) args
-    | Match_expr (scrut, _) -> borrow_origin env scrut
-    | If_expr (c, _, _) -> borrow_origin env c
+    | Match_expr (scrut, arms) ->
+        borrow_origin env scrut
+        || List.exists
+             (fun (arm : match_arm) ->
+                match arm.body.tail with
+                | Some t -> borrow_origin env t
+                | None -> false)
+             arms
+    | If_expr (_, t, el) ->
+        (match t.tail with Some x -> borrow_origin env x | None -> false)
+        || (match el with
+            | Some b -> (
+                match b.tail with
+                | Some x -> borrow_origin env x
+                | None -> false)
+            | None -> false)
+    | Struct_lit (_, fields, _) ->
+        List.exists (fun (_, v) -> borrow_origin env v) fields
+    | Enum_lit (_, _, fields) ->
+        List.exists (fun (_, v) -> borrow_origin env v) fields
+    | Array_lit elems -> List.exists (borrow_origin env) elems
+    | Some_ctor b | Ok_ctor b | Err_ctor b -> borrow_origin env b
     | _ -> false
   in
   let rec walk_expr env depth (e : expr) =
@@ -3564,6 +3590,43 @@ let build_consts ctx (prog : program) =
 
 (* Store a folded const value into [home]+[off] (slabob R6
    struct/tuple/u128 const materialisation). *)
+(* fn-size outlining: a large const byte array ([u8; 256] packed
+   text tables, the 19K packed-message table) materialised as
+   per-byte trunc+store pairs costs 2 SA instructions per byte
+   at every use site and blows the fn-size guard.  Register the
+   bytes once as an [@const utf8] blob (deduplicated by
+   [string_const]) and copy them into the fresh home with the
+   shared [__sla_copy_bytes] loop helper: value semantics are
+   unchanged (writes still go to the copy). *)
+let const_byte_blob ctx home off (bytes : string) =
+  ctx.need_str_build <- true;
+  let src = string_const ctx bytes in
+  let dst =
+    if off = 0 then home
+    else begin
+      let r = fresh_reg ctx in
+      emit ctx
+        (r ^ " = ptr_add " ^ home ^ ", " ^ string_of_int off);
+      r
+    end
+  in
+  emit ctx
+    ("call @__sla_copy_bytes(" ^ dst ^ ", " ^ src ^ ", "
+     ^ string_of_int (String.length bytes) ^ ")");
+  if off <> 0 then emit ctx ("!" ^ dst)
+
+let const_int_bytes (vals : int64 list) : string option =
+  if List.length vals < 16 then None
+  else begin
+    let b = Buffer.create (List.length vals) in
+    List.iter
+      (fun v ->
+         Buffer.add_char b
+           (Char.chr (Int64.to_int (Int64.logand v 0xffL))))
+      vals;
+    Some (Buffer.contents b)
+  end
+
 let rec store_const_at ctx span home off (cv : const_value) =
   let store_scalar text prim =
     emit ctx
@@ -3615,28 +3678,62 @@ let rec store_const_at ctx span home off (cv : const_value) =
          ^ string_of_int (String.length str) ^ " as u64")
   | `Arr elems -> (
       match cv.cv_ty with
-      | Array_ty (Prim elem, _) ->
-          List.iteri
-            (fun i (sc : const_scalar) ->
-               store_const_at ctx span home
-                 (off + (i * elem_stride elem))
-                 { cv_ty = Prim elem;
-                   cv_val =
-                     (match sc with
-                      | `Int v -> `Int v
-                      | `Bool b -> `Bool b
-                      | `Str str -> `Str str
-                      | `Float f -> `Float f) })
-            elems
+      | Array_ty (Prim elem, _) -> (
+          let blob =
+            if elem = Sa_types.U8 || elem = Sa_types.I8 then
+              const_int_bytes
+                (List.filter_map
+                   (function `Int v -> Some v | _ -> None)
+                   elems)
+              |> (function
+                   | Some b when String.length b = List.length elems ->
+                       Some b
+                   | _ -> None)
+            else None
+          in
+          match blob with
+          | Some bytes -> const_byte_blob ctx home off bytes
+          | None ->
+              List.iteri
+                (fun i (sc : const_scalar) ->
+                   store_const_at ctx span home
+                     (off + (i * elem_stride elem))
+                     { cv_ty = Prim elem;
+                       cv_val =
+                         (match sc with
+                          | `Int v -> `Int v
+                          | `Bool b -> `Bool b
+                          | `Str str -> `Str str
+                          | `Float f -> `Float f) })
+                elems)
       | _ -> err span "internal: array const without array type")
   | `ArrV elems -> (
       match cv.cv_ty with
-      | Array_ty (elem, _) ->
-          let stride = const_elem_stride ctx span elem in
-          List.iteri
-            (fun i ev ->
-               store_const_at ctx span home (off + (i * stride)) ev)
-            elems
+      | Array_ty (elem, _) -> (
+          let blob =
+            match elem with
+            | Prim (Sa_types.U8 | Sa_types.I8) ->
+                const_int_bytes
+                  (List.filter_map
+                     (fun ev ->
+                        match ev.cv_val with
+                        | `Int v -> Some v
+                        | _ -> None)
+                     elems)
+                |> (function
+                     | Some b when String.length b = List.length elems ->
+                         Some b
+                     | _ -> None)
+            | _ -> None
+          in
+          match blob with
+          | Some bytes -> const_byte_blob ctx home off bytes
+          | None ->
+              let stride = const_elem_stride ctx span elem in
+              List.iteri
+                (fun i ev ->
+                   store_const_at ctx span home (off + (i * stride)) ev)
+                elems)
       | _ -> err span "internal: array const without array type")
   | `Struct fields -> (
       match cv.cv_ty with
@@ -3702,7 +3799,7 @@ let const_operand ctx _span _name (cv : const_value) : operand * ty =
       emit ctx (home ^ " = stack_alloc " ^ string_of_int size);
       store_const_at ctx _span home 0 cv;
       (Reg home, cv.cv_ty)
-  | `Arr elems ->
+  | `Arr _ ->
       (* Array const (unit 17): materialise a fresh home at
          each use, like an array literal, so callers get
          value semantics and the const itself stays
@@ -3712,53 +3809,7 @@ let const_operand ctx _span _name (cv : const_value) : operand * ty =
            let home = fresh_reg ctx in
            emit ctx
              ((home) ^ " = stack_alloc " ^ string_of_int ((max 1 (n * elem_stride elem))));
-           List.iteri
-             (fun i (sc : const_scalar) ->
-                let off = i * elem_stride elem in
-                (match sc with
-                 | `Int v ->
-                     let text =
-                       if is_signed_ty elem || v >= 0L then
-                         Int64.to_string v
-                       else
-                         let buf = Buffer.create 20 in
-                         let rec go x =
-                           if x <> 0L then begin
-                             let d = Int64.unsigned_rem x 10L in
-                             go (Int64.unsigned_div x 10L);
-                             Buffer.add_char buf
-                               (Char.chr
-                                  (Char.code '0' + Int64.to_int d))
-                           end
-                         in
-                         go v;
-                         Buffer.contents buf
-                     in
-                     let text =
-                       match elem with
-                       | Sa_types.I8 | Sa_types.I16 | Sa_types.I32
-                       | Sa_types.U8 | Sa_types.U16 | Sa_types.U32 ->
-                           let r = fresh_reg ctx in
-                           emit ctx
-                             ((r) ^ " = trunc " ^ (text) ^ " as " ^ ((prim_name elem)));
-                           r
-                       | _ -> text
-                     in
-                     emit ctx
-                       ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ (text) ^ " as " ^ ((prim_name elem)))
-                 | `Bool b ->
-                     emit ctx
-                       ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ ((if b then "1" else "0")) ^ " as i1")
-                 | `Str s ->
-                     let text = string_const ctx s in
-                     emit ctx
-                       ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ (text) ^ " as ptr");
-                     emit ctx
-                       ("store " ^ (home) ^ "+" ^ string_of_int ((off + 8)) ^ ", " ^ string_of_int ((String.length s)) ^ " as u64")
-                 | `Float f ->
-                     emit ctx
-                       ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ ((float_text f)) ^ " as " ^ ((prim_name elem)))))
-             elems;
+           store_const_at ctx _span home 0 cv;
            (Reg home, cv.cv_ty)
        | _ -> err _span "internal: array const without array type")
 
@@ -4757,6 +4808,8 @@ and static_ty ctx env (e : expr) : ty option =
         (Enum_ty
            (String.sub name 18 (String.length name - 18)))
   | Call ("__sla_char_str", _) -> Some (Prim Sa_types.Ptr)
+  | Call ("__sla_str_from_bytes", _) -> Some (Prim Sa_types.Ptr)
+  | Call ("__sla_string_from", _) -> Some (Prim Sa_types.Ptr)
   | Call ("__sla_from_utf8", _) ->
       Some
         (Enum_ty
@@ -8981,6 +9034,46 @@ and has_dup_releasable_interior ctx ty =
    Scalar, string and slice elements own nothing releasable
    here, matching the pre-existing release policy for those
    types everywhere else. *)
+and enum_release_expand ctx addr name =
+  let el = enum_layout ctx Sla_error.dummy_span name in
+  let active =
+    List.filter
+      (fun (_, _, fields, _) ->
+         List.exists
+           (fun (_, fty, _) -> has_releasable_interior ctx fty)
+           fields)
+      el.el_variants
+  in
+  ctx.release_expanding <- name :: ctx.release_expanding;
+  (match active with
+   | [] -> ()
+   | _ ->
+       let tag = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag addr);
+       let l_end = fresh_label ctx "RC_ENUM_REL_END" in
+       List.iter
+         (fun (_, disc, fields, _) ->
+            let c = fresh_reg ctx in
+            emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag disc);
+            let l_rel = fresh_label ctx "RC_ENUM_REL" in
+            let l_next = fresh_label ctx "RC_ENUM_REL_NEXT" in
+            emit_terminator ctx
+              (Printf.sprintf "br %s -> %s, %s" c l_rel l_next);
+            emit_label ctx l_rel;
+            List.iter
+              (fun (_, fty, off) ->
+                 if has_releasable_interior ctx fty then
+                   release_at ctx (addr_of ctx addr off) fty)
+              fields;
+            emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+            emit_label ctx l_next)
+         active;
+       emit_label ctx l_end);
+  ctx.release_expanding <-
+    (match ctx.release_expanding with
+     | _ :: rest -> rest
+     | [] -> [])
+
 and release_at ctx addr ty =
   match ty with
   | Box_ty _ | Refcell_ty _ | Rc_ty _ | Struct_ty _ | Array_ty _
@@ -9036,35 +9129,29 @@ and release_at_raw ctx addr ty =
                fields)
           el.el_variants
       in
-      ctx.release_expanding <- name :: ctx.release_expanding;
-      (match active with
-       | [] -> ()
-       | _ ->
-           let tag = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag addr);
-           let l_end = fresh_label ctx "RC_ENUM_REL_END" in
-           List.iter
-             (fun (_, disc, fields, _) ->
-                let c = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag disc);
-                let l_rel = fresh_label ctx "RC_ENUM_REL" in
-                let l_next = fresh_label ctx "RC_ENUM_REL_NEXT" in
-                emit_terminator ctx
-                  (Printf.sprintf "br %s -> %s, %s" c l_rel l_next);
-                emit_label ctx l_rel;
-                List.iter
-                  (fun (_, fty, off) ->
-                     if has_releasable_interior ctx fty then
-                       release_at ctx (addr_of ctx addr off) fty)
-                  fields;
-                emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
-                emit_label ctx l_next)
-             active;
-           emit_label ctx l_end);
-      ctx.release_expanding <-
-        (match ctx.release_expanding with
-         | _ :: rest -> rest
-         | [] -> [])
+      let expand () = enum_release_expand ctx addr name
+      in
+      (* fn-size outlining: enum release expands the whole
+         variant dispatch at every site (a 47-line match on a
+         pair of [Value]s reached 78K instructions); delegate
+         large expansions to the shared [__sla_release_<T>]
+         helper, like structs.  Payload fields sit past the
+         tag, so the expansion already derives pointers from
+         [addr] inline (the struct [derives] condition). *)
+      if rel_outline_on && copy_outline_min > 0 && active <> []
+      then
+        outline_or_inline ctx
+          ~register:(fun () ->
+              if not (Hashtbl.mem ctx.release_helpers name) then begin
+                Hashtbl.add ctx.release_helpers name ty;
+                ctx.release_helper_order <-
+                  ctx.release_helper_order @ [ name ]
+              end)
+          ~call:("call @"
+                 ^ ((release_helper_name "__sla_release_" name))
+                 ^ "(" ^ (addr) ^ ")")
+          expand
+      else expand ()
   | Struct_ty "Str"
     when (match (struct_layout ctx Sla_error.dummy_span "Str").sl_fields with
           | [ ("ptr", _, 0); ("len", Prim Sa_types.U64, 8) ] -> true
@@ -10243,6 +10330,10 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
         ctx.mutable_slice_depth <- ctx.mutable_slice_depth + 1;
         let slot = fresh_reg ctx in
         emit ctx ((slot) ^ " = stack_alloc 8");
+        (* Zero-initialised so the copy-back flush can skip
+           a view whose creation branch never ran
+           (RattleDemos 103). *)
+        emit ctx ("store " ^ (slot) ^ "+0, 0 as ptr");
         ctx.packed_slots <- slot :: ctx.packed_slots
       end;
       Fun.protect
@@ -10926,7 +11017,7 @@ and store_elem ctx span home elem i (opnd : operand) =
            (operand_text opnd))
   | _ -> err span "internal: store_elem on an aggregate element"
 
-and load_elem ctx home elem i =
+and _load_elem ctx home elem i =
   let t =
     match elem with
     | Prim t -> t
@@ -10951,25 +11042,13 @@ and load_elem ctx home elem i =
 and array_copy ctx span dst src elem n =
   match elem with
   | Prim _ ->
-      for i = 0 to n - 1 do
-        let r = load_elem ctx src elem i in
-        store_elem ctx span dst elem i (Reg r)
-      done
+      (* fn-size outlining: plain-data elements copy as bytes
+         (large arrays delegate to [__sla_copy_bytes]). *)
+      copy_bytes ctx dst src (n * array_elem_stride ctx span elem)
   | Slice_ty _ ->
       (* Pair slots copy verbatim; stored views are durable by
          construction (heap-copied at store time). *)
-      for i = 0 to n - 1 do
-        let p = fresh_reg ctx in
-        emit ctx
-          ((p) ^ " = load " ^ (src) ^ "+" ^ string_of_int ((i * 16)) ^ " as ptr");
-        emit ctx
-          ("store " ^ (dst) ^ "+" ^ string_of_int ((i * 16)) ^ ", " ^ (p) ^ " as ptr");
-        let l = fresh_reg ctx in
-        emit ctx
-          ((l) ^ " = load " ^ (src) ^ "+" ^ string_of_int ((i * 16 + 8)) ^ " as u64");
-        emit ctx
-          ("store " ^ (dst) ^ "+" ^ string_of_int ((i * 16 + 8)) ^ ", " ^ (l) ^ " as u64")
-      done
+      copy_bytes ctx dst src (n * 16)
   | Rc_ty (kind, _) ->
       for i = 0 to n - 1 do
         let r = fresh_reg ctx in
@@ -10979,25 +11058,8 @@ and array_copy ctx span dst src elem n =
         else rc_bump ctx kind r;
         emit ctx (Printf.sprintf "^%s" r)
       done
-  | Ref_ty (Prim Sa_types.Ptr) ->
-      for i = 0 to n - 1 do
-        let p = fresh_reg ctx in
-        emit ctx
-          (Printf.sprintf "%s = load %s+%d as ptr" p src (i * 16));
-        emit ctx
-          (Printf.sprintf "store %s+%d, %s as ptr" dst (i * 16) p);
-        let l = fresh_reg ctx in
-        emit ctx
-          (Printf.sprintf "%s = load %s+%d as u64" l src (i * 16 + 8));
-        emit ctx
-          (Printf.sprintf "store %s+%d, %s as u64" dst (i * 16 + 8) l)
-      done
-  | Ref_ty _ ->
-      for i = 0 to n - 1 do
-        let r = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = load %s+%d as ptr" r src (i * 8));
-        emit ctx (Printf.sprintf "store %s+%d, %s as ptr" dst (i * 8) r)
-      done
+  | Ref_ty (Prim Sa_types.Ptr) -> copy_bytes ctx dst src (n * 16)
+  | Ref_ty _ -> copy_bytes ctx dst src (n * 8)
   | Struct_ty _ | Enum_ty _ | Array_ty _ ->
       let stride = array_elem_stride ctx span elem in
       for i = 0 to n - 1 do
@@ -11104,6 +11166,34 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
   let elem = array_lit_elem ctx env ~expected e elems in
   let n = List.length elems in
   let home = array_home ctx e.espan elem n in
+  (* fn-size outlining: a large all-literal byte array (the
+     const-evaluated [t!] packed-text tables) copies from a
+     shared [@const] blob instead of per-element trunc+store. *)
+  let blob =
+    match elem with
+    | Prim (Sa_types.U8 | Sa_types.I8) ->
+        const_int_bytes
+          (List.filter_map
+             (fun el ->
+                match el.edesc with
+                | Int_lit (lexeme, suf) ->
+                    Some (const_bits_of_lexeme el.espan lexeme suf)
+                | Unary (Neg, { edesc = Int_lit (lexeme, suf); _ }) ->
+                    Some
+                      (Int64.neg
+                         (const_bits_of_lexeme el.espan lexeme suf))
+                | _ -> None)
+             elems)
+        |> (function
+             | Some b when String.length b = n -> Some b
+             | _ -> None)
+    | _ -> None
+  in
+  match blob with
+  | Some bytes ->
+      const_byte_blob ctx home 0 bytes;
+      (Reg home, Array_ty (elem, n))
+  | None ->
   List.iteri
     (fun i el ->
        match elem with
@@ -11178,25 +11268,30 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
              match (sty, elem) with
              | Array_ty (Prim st, sn), Array_ty (Prim dt, dn)
                when sn = dn ->
-                 let sstride =
-                   array_elem_stride ctx el.espan (Prim st)
-                 in
-                 let dstride =
-                   array_elem_stride ctx el.espan (Prim dt)
-                 in
-                 for k = 0 to sn - 1 do
-                   let v = fresh_reg ctx in
-                   emit ctx
-                     (Printf.sprintf "%s = load %s+%d as %s" v
-                        src (k * sstride) (prim_name st));
-                   let v =
-                     operand_text
-                       (convert ctx el.espan (Reg v) st dt)
+                 if sn >= 16 then
+                   prim_convert_array_loop ctx el.espan d src
+                     (Prim st) (Prim dt) sn
+                 else begin
+                   let sstride =
+                     array_elem_stride ctx el.espan (Prim st)
                    in
-                   emit ctx
-                     (Printf.sprintf "store %s+%d, %s as %s" d
-                        (k * dstride) v (prim_name dt))
-                 done
+                   let dstride =
+                     array_elem_stride ctx el.espan (Prim dt)
+                   in
+                   for k = 0 to sn - 1 do
+                     let v = fresh_reg ctx in
+                     emit ctx
+                       (Printf.sprintf "%s = load %s+%d as %s" v
+                          src (k * sstride) (prim_name st));
+                     let v =
+                       operand_text
+                         (convert ctx el.espan (Reg v) st dt)
+                     in
+                     emit ctx
+                       (Printf.sprintf "store %s+%d, %s as %s" d
+                          (k * dstride) v (prim_name dt))
+                   done
+                 end
              | _ ->
                  err el.espan
                    ("array element has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name elem)))
@@ -11992,7 +12087,11 @@ and slice_elem_stride ctx span elem =
 (* Copy every registered packed mutable view back into its
    Vec's 8-byte slots (see [packed_mut_views]).  Emitted
    after each statement and each call drain while a view
-   is in scope; a no-op when none is registered. *)
+   is in scope; a no-op when none is registered.  A slot
+   still holding 0 is a view whose creation branch never
+   ran (the [None] edge of a value-position
+   [get_mut(lo..hi)], RattleDemos 103): skip it instead of
+   copying back through a null header. *)
 and flush_packed_mut_views ctx =
   List.iter
     (fun (slot, home, t) ->
@@ -12000,6 +12099,13 @@ and flush_packed_mut_views ctx =
        let buf = vec_load_buf ctx home in
        let dst = fresh_reg ctx in
        emit ctx ((dst) ^ " = load " ^ (slot) ^ "+0 as ptr");
+       let nz = fresh_reg ctx in
+       emit ctx ((nz) ^ " = ne " ^ (dst) ^ ", 0");
+       let l_flush = fresh_label ctx "VPACKWB_FLUSH" in
+       let l_skip = fresh_label ctx "VPACKWB_SKIP" in
+       emit_terminator ctx
+         ("br " ^ (nz) ^ " -> " ^ (l_flush) ^ ", " ^ (l_skip));
+       emit_label ctx l_flush;
        let zero = fresh_reg ctx in
        emit ctx ((zero) ^ " = 0 as i64");
        let neg8 = fresh_reg ctx in
@@ -12037,7 +12143,9 @@ and flush_packed_mut_views ctx =
        emit ctx ("!" ^ (daddr));
        emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
        emit_terminator ctx ("jmp " ^ (l_cond));
-       emit_label ctx l_end)
+       emit_label ctx l_end;
+       emit_terminator ctx ("jmp " ^ (l_skip));
+       emit_label ctx l_skip)
     ctx.packed_mut_views
 
 and slice_pair_load ctx home =
@@ -12117,6 +12225,56 @@ and vec_slice_pair ctx home elem : string * string * ty =
       in
       let i = fresh_reg ctx in
       emit ctx ((i) ^ " = 0 as u64");
+      (* bob --help speed: the packed-view gather over a
+         [Vec<u8>] (stride 1) runs per [byte(&out, ..)] /
+         [next(&quick, ..)] call inside inflate, so the
+         scalar loop is quadratic in the output length.
+         Pack 8 elements per iteration into one u64 store;
+         the scalar loop below handles the tail. *)
+      if stride = 1 then begin
+        let l_wcond = fresh_label ctx "VSLICE_WCOND" in
+        let l_wbody = fresh_label ctx "VSLICE_WBODY" in
+        let l_wend = fresh_label ctx "VSLICE_WEND" in
+        emit_label ctx l_wcond;
+        let i8 = fresh_reg ctx in
+        emit ctx ((i8) ^ " = add " ^ (i) ^ ", 8");
+        let wmore = fresh_reg ctx in
+        emit ctx ((wmore) ^ " = ule " ^ (i8) ^ ", " ^ (len));
+        emit_terminator ctx
+          ("br " ^ (wmore) ^ " -> " ^ (l_wbody) ^ ", " ^ (l_wend));
+        emit_label ctx l_wbody;
+        let wsoff = fresh_reg ctx in
+        emit ctx ((wsoff) ^ " = mul " ^ (i) ^ ", 8");
+        let wsaddr = fresh_reg ctx in
+        emit ctx ((wsaddr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (wsoff));
+        let pack = ref "" in
+        for k = 0 to 7 do
+          let v = fresh_reg ctx in
+          emit ctx
+            ((v) ^ " = load " ^ (wsaddr) ^ "+"
+             ^ string_of_int (k * 8) ^ " as " ^ ((prim_name t)));
+          let w = fresh_reg ctx in
+          emit ctx ((w) ^ " = zext " ^ (v) ^ " as u64");
+          if k = 0 then pack := w
+          else begin
+            let sh = fresh_reg ctx in
+            emit ctx
+              ((sh) ^ " = shl " ^ (w) ^ ", "
+               ^ string_of_int (k * 8));
+            let acc = fresh_reg ctx in
+            emit ctx ((acc) ^ " = or " ^ (!pack) ^ ", " ^ (sh));
+            pack := acc
+          end
+        done;
+        emit ctx ("!" ^ (wsaddr));
+        let wdaddr = fresh_reg ctx in
+        emit ctx ((wdaddr) ^ " = ptr_add " ^ (dst) ^ ", " ^ (i));
+        emit ctx ("store " ^ (wdaddr) ^ "+0, " ^ (!pack) ^ " as u64");
+        emit ctx ("!" ^ (wdaddr));
+        emit ctx ((i) ^ " = add " ^ (i) ^ ", 8");
+        emit_terminator ctx ("jmp " ^ (l_wcond));
+        emit_label ctx l_wend
+      end;
       let l_cond = fresh_label ctx "VSLICE_COND" in
       let l_body = fresh_label ctx "VSLICE_BODY" in
       let l_end = fresh_label ctx "VSLICE_END" in
@@ -12883,9 +13041,24 @@ and slice_content_eq ctx span (pa, la) (pb, lb) elem : string =
 
 (* Heap-copy the viewed bytes when they are frame-local, so a
    stored or returned view cannot dangle; durable views pass
-   by pointer.  Returns the (possibly fresh) pointer text. *)
+   by pointer.  Returns the (possibly fresh) pointer text.
+   A mutable view under construction ([mutable_slice_depth]
+   > 0: span_mut / chunks*_mut / get_mut(range), epoch93)
+   must keep aliasing its receiver: heap-copying the
+   frame-local bytes of an array / field-array / &mut-array
+   receiver here (block-tail pair home, Option payload)
+   silently redirected every write through the binder into
+   the copy (r9c2 copy_from_slice).  A packed [Vec<u8>]
+   copy is durable and flushes back, and slice receivers
+   are durable pair loads, so only the zero-copy receivers
+   were broken.  The view lifetime is already unmodelled
+   (compat warning at creation); a later escape site
+   outside the creation depth still heap-copies. *)
 and slice_heap_copy ctx span ptr_text len_text elem =
-  if str_durable_opt ctx ptr_text = Some true then ptr_text
+  if
+    ctx.mutable_slice_depth > 0
+    || str_durable_opt ctx ptr_text = Some true
+  then ptr_text
   else begin
     let stride = slice_elem_stride ctx span elem in
     let bytes_text =
@@ -19665,6 +19838,48 @@ and prim_coercible_aggregate ctx span a b =
   in
   Sla_error.is_rattle_compat () && a <> b && go a b
 
+and prim_convert_array_loop ctx span dst src se de n =
+  match (se, de) with
+  | Prim st, Prim dt ->
+      let ss = array_elem_stride ctx span se in
+      let ds = array_elem_stride ctx span de in
+      let i = fresh_reg ctx in
+      emit ctx (i ^ " = 0 as u64");
+      let l_cond = fresh_label ctx "PCONV_COND" in
+      let l_body = fresh_label ctx "PCONV_BODY" in
+      let l_end = fresh_label ctx "PCONV_END" in
+      emit_label ctx l_cond;
+      let more = fresh_reg ctx in
+      emit ctx (more ^ " = ult " ^ i ^ ", " ^ string_of_int n);
+      emit_terminator ctx ("br " ^ more ^ " -> " ^ l_body ^ ", " ^ l_end);
+      emit_label ctx l_body;
+      let soff = fresh_reg ctx in
+      emit ctx (soff ^ " = mul " ^ i ^ ", " ^ string_of_int ss);
+      let sa = fresh_reg ctx in
+      emit ctx (sa ^ " = ptr_add " ^ src ^ ", " ^ soff);
+      let v = fresh_reg ctx in
+      emit ctx
+        (Printf.sprintf "%s = load %s+0 as %s" v sa (prim_name st));
+      emit ctx ("!" ^ sa);
+      let v = operand_text (convert ctx span (Reg v) st dt) in
+      let doff = fresh_reg ctx in
+      emit ctx (doff ^ " = mul " ^ i ^ ", " ^ string_of_int ds);
+      let da = fresh_reg ctx in
+      emit ctx (da ^ " = ptr_add " ^ dst ^ ", " ^ doff);
+      emit ctx
+        (Printf.sprintf "store %s+0, %s as %s" da v (prim_name dt));
+      emit ctx ("!" ^ da);
+      emit ctx (i ^ " = add " ^ i ^ ", 1");
+      emit_terminator ctx ("jmp " ^ l_cond);
+      emit_label ctx l_end
+  | _ ->
+      let ss = array_elem_stride ctx span se in
+      let ds = array_elem_stride ctx span de in
+      for i = 0 to n - 1 do
+        prim_convert_copy ctx span (addr_of ctx dst (i * ds))
+          (addr_of ctx src (i * ss)) se de
+      done
+
 and prim_convert_copy ctx span dst src sty dty =
   match (sty, dty) with
   | Prim st, Prim dt ->
@@ -19679,10 +19894,16 @@ and prim_convert_copy ctx span dst src sty dty =
   | Array_ty (se, sn), Array_ty (de, dn) when sn = dn ->
       let ss = array_elem_stride ctx span se in
       let ds = array_elem_stride ctx span de in
-      for i = 0 to sn - 1 do
-        prim_convert_copy ctx span (addr_of ctx dst (i * ds))
-          (addr_of ctx src (i * ss)) se de
-      done
+      if se = de then copy_bytes ctx dst src (sn * ss)
+      else if sn >= 16 then
+        (* fn-size outlining: loop instead of unrolling the
+           per-element convert into the caller. *)
+        prim_convert_array_loop ctx span dst src se de sn
+      else
+        for i = 0 to sn - 1 do
+          prim_convert_copy ctx span (addr_of ctx dst (i * ds))
+            (addr_of ctx src (i * ss)) se de
+        done
   | Array_ty (se, sn), Struct_ty dname ->
       let dl = struct_layout ctx span dname in
       if List.length dl.sl_fields <> sn then
@@ -19748,6 +19969,20 @@ and addr_of ctx home off =
   end
 
 and copy_bytes ctx dst src size =
+  (* fn-size outlining: large byte copies call the shared
+     [__sla_copy_bytes] loop instead of unrolling load+store
+     pairs into the caller.  Callers pass distinct homes (the
+     aggregate-copy contract), so the forward byte loop is
+     equivalent to the word unroll. *)
+  if size >= 64 && dst <> src
+     && not (String.starts_with ~prefix:"&" dst)
+  then begin
+    ctx.need_str_build <- true;
+    emit ctx
+      ("call @__sla_copy_bytes(" ^ dst ^ ", " ^ borrow_text src
+       ^ ", " ^ string_of_int size ^ ")")
+  end
+  else
   let rec go off =
     if off + 8 <= size then begin
       let r = fresh_reg ctx in
@@ -20953,9 +21188,16 @@ and store_value_at ctx env span home off fty (value : expr) =
       (* A frame-local buffer stored into an aggregate would
          dangle if the aggregate escapes (returned, or stored
          into a longer-lived home): copy non-durable bytes to a
-         heap [alloc] first. *)
+         heap [alloc] first.  A mutable view under
+         construction (get_mut(range) on a String receiver,
+         [mutable_slice_depth] > 0) keeps aliasing the
+         receiver buffer, like [slice_heap_copy]: copying
+         here would lose writes through the payload. *)
       let text =
-        if str_durable_opt ctx text = Some true then text
+        if
+          ctx.mutable_slice_depth > 0
+          || str_durable_opt ctx text = Some true
+        then text
         else begin
           let hb = str_buf_alloc ctx "alloc" len_text in
           copy_string_into ctx hb (text, len_text);
@@ -22456,10 +22698,27 @@ and lower_arg ?(packed = ref false) ?(stable_return = false) ctx env (p : param)
 (* Check only copies claimed for this call's cleanup. Do not rely on the
    source owner annotation or the general view-origin summary here. *)
 and check_packed_call ctx span f params packed_params =
+  (* Type names may carry a module prefix (mesh__Img) while the layout
+     tables key the bare name, or vice versa; try both. *)
+  let lookup tbl name =
+    match Hashtbl.find_opt tbl name with
+    | Some _ as hit -> hit
+    | None ->
+        let bare =
+          let rec find i =
+            if i + 1 >= String.length name then name
+            else if name.[i] = '_' && name.[i + 1] = '_' then
+              String.sub name (i + 2) (String.length name - i - 2)
+            else find (i + 1)
+          in
+          find 0
+        in
+        if bare = name then None else Hashtbl.find_opt tbl bare
+  in
   let struct_fields name =
     Option.map
       (fun sl -> List.map (fun (_, ty, _) -> ty) sl.sl_fields)
-      (Hashtbl.find_opt ctx.structs name)
+      (lookup ctx.structs name)
   in
   let enum_fields name =
     Option.map
@@ -22467,7 +22726,7 @@ and check_packed_call ctx span f params packed_params =
          List.concat_map
            (fun (_, _, fields, _) -> List.map (fun (_, ty, _) -> ty) fields)
            el.el_variants)
-      (Hashtbl.find_opt ctx.enums name)
+      (lookup ctx.enums name)
   in
   let independent_string = function
     | Prim Sa_types.Ptr -> true
@@ -22819,7 +23078,8 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
   in
   check_packed_call ctx e.espan f f.params !packed_params;
   let arg_texts = List.concat (List.map fst arg_results) in
-  let arg_temp_releases = List.concat (List.map snd arg_results) in
+  let arg_temp_releases =
+    List.concat (List.map snd arg_results) in
   List.iter
     (fun (name, _, _, span, pname) ->
        (* BT: a direct handle argument was already marked
@@ -26574,9 +26834,49 @@ and lower_get_value ctx env (e : expr) recv mname args
                 None );
           espan = sp }
       in
-      Some
-        (lower_expr ctx env
-           ~expected:(Some (Enum_ty opt_name)) synth)
+      (* RattleDemos 103: a value-position [get_mut(lo..hi)]
+         payload is a mutable slice view, like the
+         match/if-let binder form (parser desugar): lower
+         the synthesised Option under a pre-allocated,
+         zero-initialised packed-view slot so a packed
+         [Vec<u8>] copy registers its copy-back and writes
+         through the payload land in the receiver.  The
+         slot is allocated before the bounds branch and
+         the flush skips a still-zero slot, so the [None]
+         edge copies nothing back.  The readonly [get]
+         form stays unmarked. *)
+      let mut_range =
+        mname = "get_mut"
+        && (match args with
+            | [ { edesc = Call ("__sla_range", _); _ } ] -> true
+            | _ -> false)
+      in
+      if mut_range && Sla_error.is_rattle_compat () then
+        Sla_error.warn sp
+          "get_mut(range) mutable slice view is inlined in \
+           the slabob subset (writes land in the receiver; \
+           view mutability and borrow lifetime are not \
+           modelled, proof omitted)";
+      if mut_range then begin
+        let slot = fresh_reg ctx in
+        emit ctx ((slot) ^ " = stack_alloc 8");
+        emit ctx ("store " ^ (slot) ^ "+0, 0 as ptr");
+        ctx.packed_slots <- slot :: ctx.packed_slots;
+        ctx.mutable_slice_depth <- ctx.mutable_slice_depth + 1;
+        let result =
+          lower_expr ctx env
+            ~expected:(Some (Enum_ty opt_name)) synth
+        in
+        ctx.mutable_slice_depth <- ctx.mutable_slice_depth - 1;
+        ctx.packed_slots <-
+          (match ctx.packed_slots with
+           | _ :: rest -> rest
+           | [] -> []);
+        Some result
+      end else
+        Some
+          (lower_expr ctx env
+             ~expected:(Some (Enum_ty opt_name)) synth)
   | Some _elem, ("first" | "last" | "first_mut" | "last_mut"), [] ->
       let sp = e.espan in
       let idx =
@@ -32197,11 +32497,21 @@ and lower_computed_pieces ctx span pieces maxlen =
        | `Text s ->
            let dst = fresh_reg ctx in
            emit ctx ((dst) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
-           String.iteri
-             (fun i c ->
-                emit ctx
-                  ("store " ^ (dst) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
-             s;
+           (* fn-size outlining: long literal text copies from
+              the [@const] blob via [__sla_copy_bytes] instead
+              of one store per byte (words!/cat! error strings
+              in bob lang__Interp_op). *)
+           if String.length s > 8 then
+             emit ctx
+               ("call @__sla_copy_bytes(" ^ (dst) ^ ", "
+                ^ (string_const ctx s) ^ ", "
+                ^ string_of_int (String.length s) ^ ")")
+           else
+             String.iteri
+               (fun i c ->
+                  emit ctx
+                    ("store " ^ (dst) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
+               s;
            emit ctx ("!" ^ (dst));
            advance (string_of_int (String.length s))
        | `Arg (`Str (t, l)) ->
@@ -33652,6 +33962,32 @@ and lower_call ctx env ~expected (e : expr) name args =
          lower_computed_pieces ctx e.espan
            [ `Arg (`Str (buf, lenr)) ] (Some 4)
      | _ -> err e.espan "__sla_char_str takes one argument")
+  end else if name = "__sla_str_from_bytes" then begin
+    (* bob --help speed: bulk String construction from a byte
+       slice (the prelude [__sla_from_utf8] validates first,
+       then copies once).  The per-char [out + char] build it
+       replaces was O(n^2) on the 40KB packed spec text. *)
+    (match args with
+     | [ a ] ->
+         let (ptr, len, _elem) = slice_pair ctx env a in
+         lower_computed_pieces ctx e.espan
+           [ `Arg (`Str (ptr, len)) ] None
+     | _ -> err e.espan "__sla_str_from_bytes takes one argument")
+  end else if name = "__sla_string_from" then begin
+    (* [String::from(x)]: an owned heap copy of the source
+       bytes (mono rewrites the assoc call here).  The
+       identity alias it replaces bound a literal's rodata
+       pointer as the String buffer, so in-place writes
+       through [get_mut(lo..hi)] segfaulted. *)
+    (match args with
+     | [ a ] ->
+         let (text, len_text) = string_operand ctx env a in
+         let hb = str_buf_alloc ctx "alloc" len_text in
+         copy_string_into ctx hb (text, len_text);
+         Hashtbl.replace ctx.str_lens hb len_text;
+         Hashtbl.replace ctx.str_durable hb true;
+         (Reg hb, Prim Sa_types.Ptr)
+     | _ -> err e.espan "__sla_string_from takes one argument")
   end else if name = "__sla_abort_at" then begin
     (match args with
      | msg :: _ ->
@@ -35031,6 +35367,47 @@ and simd_make ctx span name elem lanes lane_texts =
     lane_texts;
   (Reg home, Struct_ty name)
 
+(* fn-size outlining: one SIMD binary operation as a call to
+   a shared per-(type, op) lane-loop helper instead of
+   unrolling load/op/store per lane at every site (bob
+   render__touch f32x8: 5416 instructions).  Lane semantics
+   match [simd_load_lanes]/[simd_make]: f32 lanes compute in
+   f64 and round on store, integer lanes wrap on store. *)
+and simd_binary_outlined ctx env (e : expr) name elem lanes
+    sa_op result_name result_elem a b : operand * ty =
+  Sla_error.warn e.espan
+    (Printf.sprintf
+       "SIMD %s value is lowered as per-lane scalar \
+        operations (scalar fallback: no vector instruction; \
+        f32 lanes compute in f64 and round on store)"
+       name);
+  simd_ensure_layout ctx e.espan name elem lanes;
+  simd_ensure_layout ctx e.espan result_name result_elem lanes;
+  let helper =
+    "__sla_simd_" ^ name ^ "_" ^ sa_op
+  in
+  if not (Hashtbl.mem ctx.simd_helpers helper) then begin
+    Hashtbl.add ctx.simd_helpers helper
+      (elem, lanes, sa_op, result_elem);
+    ctx.simd_helper_order <- helper :: ctx.simd_helper_order
+  end;
+  let (oa, _) =
+    lower_expr ctx env ~expected:(Some (Struct_ty name)) a
+  in
+  let (ob, _) =
+    lower_expr ctx env ~expected:(Some (Struct_ty name)) b
+  in
+  let stride = elem_stride result_elem in
+  let home = fresh_reg ctx in
+  emit ctx
+    (home ^ " = stack_alloc "
+     ^ string_of_int (max 1 (lanes * stride)));
+  emit ctx
+    ("call @" ^ helper ^ "(" ^ home ^ ", "
+     ^ borrow_text (operand_text oa) ^ ", "
+     ^ borrow_text (operand_text ob) ^ ")");
+  (Reg home, Struct_ty result_name)
+
 and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
   let emit_op = u128_emit_op ctx in
   match
@@ -35041,16 +35418,20 @@ and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
     when mname = mname2 -> (
       match op with
       | Bit_and | Bit_or | Bit_xor ->
-          let la = simd_load_lanes ctx env a mname Sa_types.U8 lanes in
-          let lb = simd_load_lanes ctx env b mname Sa_types.U8 lanes in
           let sa_op =
             match op with
             | Bit_and -> "and"
             | Bit_or -> "or"
             | _ -> "xor"
           in
-          simd_make ctx e.espan mname Sa_types.U8 lanes
-            (List.map2 (fun x y -> emit_op sa_op x y) la lb)
+          if lanes >= 4 then
+            simd_binary_outlined ctx env e mname Sa_types.U8
+              lanes sa_op mname Sa_types.U8 a b
+          else
+            let la = simd_load_lanes ctx env a mname Sa_types.U8 lanes in
+            let lb = simd_load_lanes ctx env b mname Sa_types.U8 lanes in
+            simd_make ctx e.espan mname Sa_types.U8 lanes
+              (List.map2 (fun x y -> emit_op sa_op x y) la lb)
       | _ ->
           err e.espan
             "mask operator is not in the slabob SIMD subset \
@@ -35062,8 +35443,6 @@ and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
       with
       | Some (name, elem, lanes), Some (name2, _, _)
         when name = name2 ->
-          let la = simd_load_lanes ctx env a name elem lanes in
-          let lb = simd_load_lanes ctx env b name elem lanes in
           let is_float = elem = Sa_types.F32 || elem = Sa_types.F64 in
           (match op with
            | Eq | Ne | Lt | Le | Gt | Ge ->
@@ -35090,9 +35469,15 @@ and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
                    | Ge, false -> "uge"
                    | _ -> "eq"
                in
-               simd_make ctx e.espan (simd_mask_name name)
-                 Sa_types.U8 lanes
-                 (List.map2 (fun x y -> emit_op sa_op x y) la lb)
+               if lanes >= 4 then
+                 simd_binary_outlined ctx env e name elem lanes
+                   sa_op (simd_mask_name name) Sa_types.U8 a b
+               else
+                 let la = simd_load_lanes ctx env a name elem lanes in
+                 let lb = simd_load_lanes ctx env b name elem lanes in
+                 simd_make ctx e.espan (simd_mask_name name)
+                   Sa_types.U8 lanes
+                   (List.map2 (fun x y -> emit_op sa_op x y) la lb)
            | Add | Sub | Mul | Div | Rem | Bit_and | Bit_or
            | Bit_xor | Shl | Shr ->
                if is_float
@@ -35136,8 +35521,35 @@ and lower_simd_binary ctx env (e : expr) op a b : operand * ty =
                        x n
                  | _ -> x
                in
-               simd_make ctx e.espan name elem lanes
-                 (List.map2 lane_op la lb)
+               if lanes >= 4 then
+                 let sa_op =
+                   match op with
+                   | Add -> if is_float then "fadd" else "add"
+                   | Sub -> if is_float then "fsub" else "sub"
+                   | Mul -> if is_float then "fmul" else "mul"
+                   | Div ->
+                       if is_float then "fdiv"
+                       else if is_signed_ty elem then "sdiv"
+                       else "udiv"
+                   | Rem ->
+                       if is_float then "frem"
+                       else if is_signed_ty elem then "srem"
+                       else "urem"
+                   | Bit_and -> "and"
+                   | Bit_or -> "or"
+                   | Bit_xor -> "xor"
+                   | Shl -> "shl"
+                   | Shr ->
+                       if is_signed_ty elem then "ashr" else "lshr"
+                   | _ -> "add"
+                 in
+                 simd_binary_outlined ctx env e name elem lanes
+                   sa_op name elem a b
+               else
+                 let la = simd_load_lanes ctx env a name elem lanes in
+                 let lb = simd_load_lanes ctx env b name elem lanes in
+                 simd_make ctx e.espan name elem lanes
+                   (List.map2 lane_op la lb)
            | _ ->
                err e.espan
                  "SIMD operator is not in the slabob subset \
@@ -36749,11 +37161,18 @@ and emit_str_nul ctx buf len_text =
 and copy_string_into ctx buf (text, len_text) =
   match Hashtbl.find_opt ctx.str_info text with
   | Some (_len, content) ->
-      String.iteri
-        (fun i c ->
-           emit ctx
-             ("store " ^ (buf) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
-        content;
+      (* fn-size outlining: long literal content copies from
+         the [@const] blob via [__sla_copy_bytes]. *)
+      if String.length content > 8 then
+        emit ctx
+          ("call @__sla_copy_bytes(" ^ (buf) ^ ", " ^ (text)
+           ^ ", " ^ string_of_int (String.length content) ^ ")")
+      else
+        String.iteri
+          (fun i c ->
+             emit ctx
+               ("store " ^ (buf) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
+          content;
       emit_str_nul ctx buf (string_of_int (String.length content))
   | None ->
       (* slabob bob-feed: a plain [src = text] alias moves the
@@ -36762,37 +37181,10 @@ and copy_string_into ctx buf (text, len_text) =
          words! heap copy) traps UseAfterMove; copy through a
          stack slot instead. *)
       let src = ptr_slot_copy ctx text in
-      let len_r = ensure_reg ctx (Reg len_text) Sa_types.U64 in
-      let i_slot = fresh_reg ctx in
-      emit ctx ((i_slot) ^ " = 0 as u64");
-      let l_cond = fresh_label ctx "SCP_COND" in
-      let l_body = fresh_label ctx "SCP_BODY" in
-      let l_end = fresh_label ctx "SCP_END" in
-      emit_terminator ctx ("jmp " ^ (l_cond));
-      emit_label ctx l_cond;
-      let c = fresh_reg ctx in
+      ctx.need_str_build <- true;
       emit ctx
-        ((c) ^ " = ult " ^ (i_slot) ^ ", " ^ ((operand_text len_r)));
-      emit_terminator ctx ("br " ^ (c) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
-      emit_label ctx l_body;
-      let p1 = fresh_reg ctx in
-      emit ctx ((p1) ^ " = ptr_add " ^ (src) ^ ", " ^ (i_slot));
-      let b = fresh_reg ctx in
-      emit ctx ((b) ^ " = load " ^ (p1) ^ "+0 as u8");
-      (* Release the interior pointers before the back edge: a
-         [ptr_add] on a heap base is not ephemeral, so a still
-         live interior register would trap RegisterRedefinition
-         on the next iteration. *)
-      emit ctx ("!" ^ (p1));
-      let p2 = fresh_reg ctx in
-      emit ctx ((p2) ^ " = ptr_add " ^ (buf) ^ ", " ^ (i_slot));
-      emit ctx ("store " ^ (p2) ^ "+0, " ^ (b) ^ " as u8");
-      emit ctx ("!" ^ (p2));
-      let nxt = fresh_reg ctx in
-      emit ctx ((nxt) ^ " = add " ^ (i_slot) ^ ", 1");
-      emit ctx ((i_slot) ^ " = " ^ (nxt));
-      emit_terminator ctx ("jmp " ^ (l_cond));
-      emit_label ctx l_end;
+        ("call @__sla_copy_bytes(" ^ (buf) ^ ", "
+         ^ ((borrow_text src)) ^ ", " ^ (len_text) ^ ")");
       emit_str_nul ctx buf len_text;
       (* xiaomao adopt fix: release the source alias register;
          inside an outer loop its redefinition otherwise traps
@@ -46307,6 +46699,7 @@ let lower_program (prog : program) : string =
       canon_memo1 = None; canon_memo2 = None;
       need_print_i64 = false; need_print_u64 = false;
       need_print_bool = false; need_str_build = false;
+      simd_helpers = Hashtbl.create 16; simd_helper_order = [];
       need_fmt_f64 = false; need_math = []; loops = [];
       borrow_params = Hashtbl.create 8;
       ref_params = Hashtbl.create 8;
@@ -46695,9 +47088,9 @@ let lower_program (prog : program) : string =
              (fun (_, fty, off) ->
                 release_at ctx (addr_of ctx "sla_rel_addr" off) fty)
              sl.sl_fields
-       | Enum_ty _ ->
+       | Enum_ty ename ->
            ctx.release_expanding <- [];
-           release_at ctx "sla_rel_addr" ty
+           enum_release_expand ctx "sla_rel_addr" ename
        | _ -> release_at ctx "sla_rel_addr" ty);
       ctx.release_expanding <- [];
       if not ctx.diverged then emit_terminator ctx "return";
@@ -47025,26 +47418,66 @@ let lower_program (prog : program) : string =
          \ call @sa_print_bytes(%s, 5)\n\
          \ return\n\n"
          true_const false_const);
+  List.iter
+    (fun helper ->
+       let (elem, lanes, sa_op, result_elem) =
+         Hashtbl.find ctx.simd_helpers helper
+       in
+       let stride = elem_stride elem in
+       let rstride = elem_stride result_elem in
+       let bits = Sa_types.prim_type_bits elem in
+       Buffer.add_string head
+         (Printf.sprintf
+            "@%s(dst: ptr, &a: ptr, &b: ptr) -> void:\n\
+             L_ENTRY:\n\
+             \ i = 0 as u64\n\
+             \ L_SIMD_COND:\n\
+             \ done = eq i, %d\n\
+             \ br done -> L_SIMD_END, L_SIMD_BODY\n\
+             L_SIMD_BODY:\n\
+             \ off = mul i, %d\n\
+             \ pa = ptr_add a, off\n\
+             \ x0 = load pa+0 as %s\n\
+             \ !pa\n\
+             \ pb = ptr_add b, off\n\
+             \ y0 = load pb+0 as %s\n\
+             \ !pb\n\
+             %s%s%s\
+             \ roff = mul i, %d\n\
+             \ pd = ptr_add dst, roff\n\
+             \ store pd+0, %s as %s\n\
+             \ !pd\n\
+             \ i = add i, 1\n\
+             \ jmp L_SIMD_COND\n\
+             L_SIMD_END:\n\
+             \ return\n\n"
+            helper lanes stride (prim_name elem)
+            (prim_name elem)
+            (if elem = Sa_types.F32 then
+               " x = fpext x0 as f64\n y = fpext y0 as f64\n"
+             else "")
+            (let (xn, yn) =
+               if elem = Sa_types.F32 then ("x", "y")
+               else ("x0", "y0")
+             in
+             if sa_op = "shl" || sa_op = "ashr"
+                || sa_op = "lshr" then
+               Printf.sprintf " yn = and %s, %d\n r0 = %s %s, yn\n"
+                 yn (bits - 1) sa_op xn
+             else Printf.sprintf " r0 = %s %s, %s\n" sa_op xn yn)
+            (if result_elem = Sa_types.F32 then
+               " r = fptrunc r0 as f32\n"
+             else "")
+            rstride
+            (if result_elem = Sa_types.F32 then "r" else "r0")
+            (prim_name result_elem)))
+    (List.rev ctx.simd_helper_order);
   if ctx.need_str_build then
     Buffer.add_string head
       (Printf.sprintf
          "@__sla_copy_bytes(dst: ptr, &src: ptr, len: u64) -> void:\n\
           L_ENTRY:\n\
-         \ i = 0 as u64\n\
-         \
-          L_CB_COND:\n\
-         \ done = eq i, len\n\
-         \ br done -> L_CB_END, L_CB_BODY\n\
-          L_CB_BODY:\n\
-         \ ps = ptr_add src, i\n\
-         \ b = load ps+0 as u8\n\
-         \ !ps\n\
-         \ pd = ptr_add dst, i\n\
-         \ store pd+0, b as u8\n\
-         \ !pd\n\
-         \ i = add i, 1\n\
-         \ jmp L_CB_COND\n\
-          L_CB_END:\n\
+         \ memmove dst, src, len\n\
          \ return\n\n\
           @__sla_u64_len(v: u64) -> u64:\n\
           L_ENTRY:\n\

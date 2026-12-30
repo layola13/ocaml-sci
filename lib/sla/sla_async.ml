@@ -596,6 +596,22 @@ type ctx = {
   mutable bt_dyn_upcasts : (string * string) list;
   (* face4 go/Chan/select *)
   fn_sigs : (string, param list * ty * bool * bool) Hashtbl.t;
+  (* RattleDemos 100: (receiver type, method) -> (params,
+     is_async), so a method call coerces concrete arguments
+     against [&dyn Trait] / [impl Trait] parameters exactly
+     like a free-fn call ([fn_sigs] above). *)
+  method_sigs : (string * string, param list * bool) Hashtbl.t;
+  (* RattleDemos 101: the sync fn/method currently being
+     rewritten returns [impl Trait] / [dyn Trait] (by value,
+     [Some (trait, false)]) or [&dyn Trait] (compat-only
+     heap-copy downgrade, [Some (trait, true)]); its tail
+     and [return] values coerce to the fat pointer.
+     [ret_tail_armed] is consumed by the function body's
+     own block so a nested block tail (a let initializer, a
+     branch value) never coerces.  Cleared inside closures
+     and async bodies. *)
+  mutable cur_ret_dyn : (string * bool) option;
+  mutable ret_tail_armed : bool;
   mutable chan_payloads : ty list;
   mutable chan_hint : ty option;
   mutable go_chan_used : bool;
@@ -1839,6 +1855,167 @@ let dyn_coerce_payload ctx span trait payload payload_vty ~borrowed :
            trait)
   | _ -> None
 
+(* fix7-c / RattleDemos 100: coerce concrete arguments
+   against [&dyn Trait] / [impl Trait] (fat-pointer)
+   parameters of a known sync callee -- a free fn
+   ([fn_sigs]) or a method ([method_sigs] / a dyn dispatch
+   trait signature).  An [&dyn T] local forwarded bare
+   ([via(d)]) takes the address of its fat-pointer home,
+   no copy.  [Rc<dyn T>] parameters accept
+   [Rc::new(Concrete)] the way the let construction does.
+   Arity mismatches keep their existing loud paths in
+   lowering, so the caller checks lengths first. *)
+let coerce_dyn_args ctx span env (params : param list) pre args'
+    arg_vtys : stmt list * expr list =
+  let (pre, acc) =
+    List.fold_left
+      (fun (pre, acc) ((p : param), (arg', av)) ->
+         let (extra, arg'') =
+           if is_dyn_struct p.pty then
+             let trait = dyn_trait_of p.pty in
+             if p.pref then
+               match (av, arg'.edesc) with
+               | VDyn _, Ident _ -> ([], expr ~span (Ref arg'))
+               | VDyn _, _ -> ([], arg')
+               | _ ->
+                   let payload =
+                     match arg'.edesc with
+                     | Ref a | Ref_mut a | Borrow a -> a
+                     | _ -> arg'
+                   in
+                   (match
+                      dyn_coerce_payload ctx span trait payload av
+                        ~borrowed:true
+                    with
+                    | Some fat ->
+                        let tmp = fresh ctx "dyntmp" in
+                        ( [ stmt ~span
+                              (Let (tmp, Some p.pty, fat)) ],
+                          expr ~span (Ref (ident ~span tmp)) )
+                    | None -> ([], arg'))
+             else if p.pborrow then ([], arg')
+             else
+               match
+                 dyn_coerce_payload ctx span trait arg' av
+                   ~borrowed:false
+               with
+               | Some fat -> ([], fat)
+               | None -> ([], arg')
+           else
+             match p.pty with
+             | (Rc_ty (_, elem) | Box_ty elem)
+               when is_dyn_struct elem && not p.pref -> (
+                 let outer =
+                   match p.pty with
+                   | Rc_ty (Arc, _) -> "Arc"
+                   | _ -> "Rc"
+                 in
+                 match arg'.edesc with
+                 | Assoc_call
+                     (("Rc" | "Box" | "Arc"), "new", [ payload ]) ->
+                     let pvty =
+                       match payload.edesc with
+                       | Struct_lit (n, _, _) ->
+                           VOther (Struct_ty n)
+                       | Ident n -> (
+                           match lookup env n with
+                           | Some b -> b.bvty
+                           | None -> VOther i64_ty)
+                       | _ -> VOther i64_ty
+                     in
+                     (match
+                        dyn_coerce_payload ctx span
+                          (dyn_trait_of elem) payload pvty
+                          ~borrowed:false
+                      with
+                      | Some fat ->
+                          ( [],
+                            expr ~span
+                              (Assoc_call (outer, "new", [ fat ])) )
+                      | None -> ([], arg'))
+                 | _ -> ([], arg'))
+             | _ -> ([], arg')
+         in
+         (pre @ extra, arg'' :: acc))
+      (pre, [])
+      (List.combine params (List.combine args' arg_vtys))
+  in
+  (pre, List.rev acc)
+
+(* RattleDemos 101: coerce a rewritten return-position
+   value (function tail / [return]) to the [impl Trait] /
+   [dyn Trait] fat pointer.  [borrowed] is the [&dyn Trait]
+   return, compat-only at the arming site: the payload's
+   written [&] is stripped and the value heap-copies behind
+   the trait object ([dyn_coerce_payload] warns).  An
+   [if]/[match]/[unsafe] tail recurses into its branch
+   tails, classifying a branch payload syntactically
+   (struct literal, or a local of known type); anything
+   else keeps its existing loud lowering mismatch.  A
+   value that already is a fat pointer forwards unchanged. *)
+let rec coerce_dyn_ret ctx span env trait ~borrowed (e : expr)
+    (ev : vty) : expr =
+  let rec payload_vty_of (x : expr) =
+    match x.edesc with
+    | Struct_lit (n, _, _) -> VOther (Struct_ty n)
+    | Enum_lit (n, _, _) -> VOther (Enum_ty n)
+    | Ident n -> (
+        match lookup env n with
+        | Some b -> b.bvty
+        | None -> VOther i64_ty)
+    | Ref a | Borrow a -> payload_vty_of a
+    | _ -> VOther i64_ty
+  in
+  let coerce_block (b : block) =
+    match b.tail with
+    | Some t ->
+        { b with
+          tail =
+            Some
+              (coerce_dyn_ret ctx span env trait ~borrowed t
+                 (payload_vty_of t)) }
+    | None -> b
+  in
+  match e.edesc with
+  | If_expr (cond, then_b, else_b) ->
+      { e with
+        edesc =
+          If_expr
+            ( cond, coerce_block then_b,
+              Option.map coerce_block else_b ) }
+  | Match_expr (scrut, arms) ->
+      { e with
+        edesc =
+          Match_expr
+            ( scrut,
+              List.map
+                (fun (arm : match_arm) ->
+                   { arm with body = coerce_block arm.body })
+                arms ) }
+  | Unsafe_expr b -> { e with edesc = Unsafe_expr (coerce_block b) }
+  | _ ->
+      let (payload, pv) =
+        if borrowed then
+          match e.edesc with
+          | Ref a | Borrow a -> (a, payload_vty_of a)
+          | _ -> (
+              match ev with
+              | VOther (Ref_ty (Struct_ty n)) ->
+                  (e, VOther (Struct_ty n))
+              | _ -> (e, ev))
+        else (e, ev)
+      in
+      let pv =
+        match pv with
+        | VOther ty when ty = i64_ty -> payload_vty_of payload
+        | _ -> pv
+      in
+      (match
+         dyn_coerce_payload ctx span trait payload pv ~borrowed
+       with
+       | Some fat -> fat
+       | None -> e)
+
 let rec rw_expr ctx mode env ~allow_await (e : expr) :
     stmt list * expr * vty =
   let span = e.espan in
@@ -2272,102 +2449,16 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
           let (pre, args', arg_vtys) = rw_list args in
           (* fix7-c (RattleDemos 90/91): coerce concrete
              arguments against [&dyn Trait] / [impl Trait]
-             (fat-pointer) parameters of a known sync fn;
-             see [dyn_coerce_payload].  An [&dyn T] local
-             forwarded bare ([via(d)]) takes the address
-             of its fat-pointer home, no copy.  [Rc<dyn T>]
-             parameters accept [Rc::new(Concrete)] the way
-             the let construction does.  Extern/async
-             callees and arity mismatches keep their
-             existing loud paths. *)
+             parameters of a known sync fn; see
+             [coerce_dyn_args].  Extern/async callees and
+             arity mismatches keep their existing loud
+             paths. *)
           let (pre, args') =
             match Hashtbl.find_opt ctx.fn_sigs name with
             | Some (params, _, false, false)
               when List.length params = List.length args' ->
-                let (pre, acc) =
-                  List.fold_left
-                    (fun (pre, acc) ((p : param), (arg', av)) ->
-                       let (extra, arg'') =
-                         if is_dyn_struct p.pty then
-                           let trait = dyn_trait_of p.pty in
-                           if p.pref then
-                             match (av, arg'.edesc) with
-                             | VDyn _, Ident _ ->
-                                 ([], expr ~span (Ref arg'))
-                             | VDyn _, _ -> ([], arg')
-                             | _ ->
-                                 let payload =
-                                   match arg'.edesc with
-                                   | Ref a | Ref_mut a | Borrow a -> a
-                                   | _ -> arg'
-                                 in
-                                 (match
-                                    dyn_coerce_payload ctx span trait
-                                      payload av ~borrowed:true
-                                  with
-                                  | Some fat ->
-                                      let tmp =
-                                        fresh ctx "dyntmp"
-                                      in
-                                      ( [ stmt ~span
-                                            (Let
-                                               ( tmp, Some p.pty,
-                                                 fat )) ],
-                                        expr ~span
-                                          (Ref (ident ~span tmp)) )
-                                  | None -> ([], arg'))
-                           else if p.pborrow then ([], arg')
-                           else
-                             match
-                               dyn_coerce_payload ctx span trait
-                                 arg' av ~borrowed:false
-                             with
-                             | Some fat -> ([], fat)
-                             | None -> ([], arg')
-                         else
-                           match p.pty with
-                           | (Rc_ty (_, elem) | Box_ty elem)
-                             when is_dyn_struct elem && not p.pref -> (
-                               let outer =
-                                 match p.pty with
-                                 | Rc_ty (Arc, _) -> "Arc"
-                                 | _ -> "Rc"
-                               in
-                               match arg'.edesc with
-                               | Assoc_call
-                                   ( ("Rc" | "Box" | "Arc"), "new",
-                                     [ payload ] ) ->
-                                   let pvty =
-                                     match payload.edesc with
-                                     | Struct_lit (n, _, _) ->
-                                         VOther (Struct_ty n)
-                                     | Ident n -> (
-                                         match lookup env n with
-                                         | Some b -> b.bvty
-                                         | None -> VOther i64_ty)
-                                     | _ -> VOther i64_ty
-                                   in
-                                   (match
-                                      dyn_coerce_payload ctx span
-                                        (dyn_trait_of elem) payload
-                                        pvty ~borrowed:false
-                                    with
-                                    | Some fat ->
-                                        ( [],
-                                          expr ~span
-                                            (Assoc_call
-                                               (outer, "new", [ fat ]))
-                                        )
-                                    | None -> ([], arg'))
-                               | _ -> ([], arg'))
-                           | _ -> ([], arg')
-                       in
-                       (pre @ extra, arg'' :: acc))
-                    (pre, [])
-                    (List.combine params
-                       (List.combine args' arg_vtys))
-                in
-                (pre, List.rev acc)
+                coerce_dyn_args ctx span env params pre args'
+                  arg_vtys
             | _ -> (pre, args')
           in
           let v =
@@ -2679,7 +2770,7 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       | Some result -> result
       | None -> (
       let (pre, recv', rv) = rw recv in
-      let (pre2, args', _) = rw_list args in
+      let (pre2, args', arg_vtys) = rw_list args in
       (* BT dyn dispatch: [obj.m()] on a fat pointer, an
          [Rc<dyn T>] or a [Box<dyn T>] (same representation)
          calls the generated dispatch fn with (tag, data). *)
@@ -2704,6 +2795,22 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                 | Some (_, _, r, _) -> r
                 | None -> i64_ty)
             | None -> i64_ty
+          in
+          (* RattleDemos 100: a trait method's own
+             [&dyn Trait] / [impl Trait] arguments coerce
+             against the trait signature, like a free fn. *)
+          let (pre2, args') =
+            match Hashtbl.find_opt ctx.traits t with
+            | Some ms -> (
+                match
+                  List.find_opt (fun (n, _, _, _) -> n = mname) ms
+                with
+                | Some (_, params, _, _)
+                  when List.length params = List.length args' ->
+                    coerce_dyn_args ctx span env params pre2 args'
+                      arg_vtys
+                | _ -> (pre2, args'))
+            | None -> (pre2, args')
           in
           ( pre @ pre2,
             expr ~span
@@ -3067,6 +3174,7 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
               (* BT: a trait method called on a concrete
                  value (including [self] inside another trait
                  method) resolves to the renamed impl method. *)
+              let orig_mname = mname in
               let mname =
                 (* Slabob P0-D: primitive and enum concrete
                    receivers rename the same way ([x.f64()] on
@@ -3122,6 +3230,52 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                     in
                     pick tnames
                 | _ -> mname
+              in
+              (* RattleDemos 100: method-argument unsizing
+                 coercion.  The receiver's concrete type
+                 names the impl whose signature the
+                 arguments coerce against ([&dyn Trait] /
+                 [impl Trait] parameters, [coerce_dyn_args]);
+                 a receiver of unknown type, an async
+                 method, or an arity mismatch keeps the
+                 existing loud lowering path.  The renamed
+                 trait-impl name is tried first, then the
+                 written name. *)
+              let (pre2, args') =
+                let rec sig_tname = function
+                  | VOther (Struct_ty n) | VOther (Enum_ty n) ->
+                      Some n
+                  | VOther
+                      ( Ref_ty t | Mut_ref_ty t | Box_ty t
+                      | Rc_ty (_, t) ) ->
+                      sig_tname (VOther t)
+                  | VScalar (Prim t) ->
+                      Some (Sa_types.prim_type_name t)
+                  | _ -> None
+                in
+                match sig_tname rv with
+                | None -> (pre2, args')
+                | Some tname -> (
+                    let sig_of name =
+                      match
+                        Hashtbl.find_opt ctx.method_sigs
+                          (tname, name)
+                      with
+                      | Some (params, false)
+                        when List.length params
+                             = List.length args' ->
+                          Some params
+                      | _ -> None
+                    in
+                    match
+                      (match sig_of mname with
+                       | Some _ as hit -> hit
+                       | None -> sig_of orig_mname)
+                    with
+                    | Some params ->
+                        coerce_dyn_args ctx span env params pre2
+                          args' arg_vtys
+                    | None -> (pre2, args'))
               in
               ( pre @ pre2,
                 expr ~span (Method_call (recv', mname, args')),
@@ -3455,9 +3609,17 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
           params
         @ env
       in
+      (* RattleDemos 101: a closure body is not the
+         enclosing fn's return position. *)
+      let saved_ret_dyn = ctx.cur_ret_dyn in
+      let saved_armed = ctx.ret_tail_armed in
+      ctx.cur_ret_dyn <- None;
+      ctx.ret_tail_armed <- false;
       let (_, body', bv) =
         rw_expr ctx mode env' ~allow_await:false body
       in
+      ctx.cur_ret_dyn <- saved_ret_dyn;
+      ctx.ret_tail_armed <- saved_armed;
       ( [],
         expr ~span
           (Closure
@@ -4676,7 +4838,30 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             VJoin )
       | _ -> err span "thread::spawn takes one argument")
   | _ ->
-      let (pre, args', _) = rw_args () in
+      let (pre, args', arg_vtys) = rw_args () in
+      (* RattleDemos 100: a qualified method call
+         ([Holder::take_dyn(&h, &Sq { .. })]) coerces its
+         non-self arguments against the impl signature,
+         like the method-call form.  An arity that matches
+         neither [self :: params] nor [params] keeps the
+         existing loud lowering path. *)
+      let (pre, args') =
+        match Hashtbl.find_opt ctx.method_sigs (tname, member) with
+        | Some (params, false)
+          when List.length args' = List.length params + 1 -> (
+            match (args', arg_vtys) with
+            | self_arg :: rest, _ :: rest_vtys ->
+                let (pre, rest) =
+                  coerce_dyn_args ctx span env params pre rest
+                    rest_vtys
+                in
+                (pre, self_arg :: rest)
+            | _ -> (pre, args'))
+        | Some (params, false)
+          when List.length args' = List.length params ->
+            coerce_dyn_args ctx span env params pre args' arg_vtys
+        | _ -> (pre, args')
+      in
       (pre, expr ~span (Assoc_call (tname, member, args')), VOther i64_ty)
 
 and rw_go_spawn ctx mode env span supervised call =
@@ -5214,6 +5399,12 @@ and rw_block ctx mode env (b : block) : block =
        | Some (pre, t') -> { stmts = stmts @ pre; tail = Some t' }
        | None -> { stmts; tail = None })
   | Sync ->
+      (* RattleDemos 101: only the function body's own block
+         tail is a return position; consume the arming
+         before rewriting statements so a nested block
+         tail never coerces. *)
+      let ret_armed = ctx.ret_tail_armed in
+      ctx.ret_tail_armed <- false;
       let (stmts, env') = rw_stmts_plain ctx mode env b.stmts in
       (* BT: guards declared in this block unlock at block
          exit (after the tail value is materialised). *)
@@ -5243,6 +5434,13 @@ and rw_block ctx mode env (b : block) : block =
        | Some t ->
            let (pre, t', tv) =
              rw_expr ctx mode env' ~allow_await:true t
+           in
+           let t' =
+             match (ret_armed, ctx.cur_ret_dyn) with
+             | true, Some (trait, borrowed) ->
+                 coerce_dyn_ret ctx t.espan env' trait ~borrowed
+                   t' tv
+             | _ -> t'
            in
            if unlocks = [] then { stmts = stmts @ pre; tail = Some t' }
            else if
@@ -5865,8 +6063,18 @@ and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
              let (pre, value') =
                match value with
                | Some v ->
-                   let (p, v', _) =
+                   let (p, v', vv) =
                      rw_expr ctx mode env ~allow_await v
+                   in
+                   (* RattleDemos 101: [return Concrete] in an
+                      [impl Trait] / [dyn Trait] fn coerces
+                      like the tail. *)
+                   let v' =
+                     match (mode, ctx.cur_ret_dyn) with
+                     | Sync, Some (trait, borrowed) ->
+                         coerce_dyn_ret ctx span env trait
+                           ~borrowed v' vv
+                     | _ -> v'
                    in
                    (p, Some v')
                | None -> ([], None)
@@ -8699,7 +8907,6 @@ impl __SlaUtf8Error {
 }
 fn __sla_from_utf8(buf: &[u8])
     -> Result<String, __SlaUtf8Error> {
-    let out = "";
     let i: u64 = 0;
     let n = buf.len() as u64;
     while i < n {
@@ -8744,10 +8951,9 @@ fn __sla_from_utf8(buf: &[u8])
         } else {
             return Err(__SlaUtf8Error { valid_up_to: i });
         };
-        out = out + __sla_char_str(cp);
         i = i + adv;
     }
-    return Ok(out);
+    return Ok(__sla_str_from_bytes(buf));
 }
 |}
 
@@ -8993,7 +9199,10 @@ let transform_program (prog : program) : program =
         bt_mutex_elems = []; bt_mutex_hint = None;
         bt_mutex_field_hints = []; bt_dyn_used = [];
         trait_supers = Hashtbl.create 8; bt_dyn_upcasts = [];
-        fn_sigs = Hashtbl.create 16; chan_payloads = [];
+        fn_sigs = Hashtbl.create 16;
+        method_sigs = Hashtbl.create 16;
+        cur_ret_dyn = None; ret_tail_armed = false;
+        chan_payloads = [];
         chan_hint = None; go_chan_used = false;
         supervised_used = !supervised_seen }
     in
@@ -9191,7 +9400,9 @@ let transform_program (prog : program) : program =
                  Hashtbl.replace ctx.methods (im.itype, m.fname)
                    { async_ret =
                        (if m.is_async then Some m.ret_ty else None);
-                     sync_ret = vty_of_ty m.ret_ty; kind_id })
+                     sync_ret = vty_of_ty m.ret_ty; kind_id };
+                 Hashtbl.replace ctx.method_sigs
+                   (im.itype, m.fname) (m.params, m.is_async))
               im.imethods
         | _ -> ())
       prog.decls;
@@ -9212,6 +9423,32 @@ let transform_program (prog : program) : program =
     in
     let rewrite_params params =
       List.map (fun p -> { p with pty = rewrite_ty p.pty }) params
+    in
+    (* RattleDemos 101: rewrite a sync body, arming the
+       return-position dyn coercion ([cur_ret_dyn]) when the
+       declared return is [impl Trait] / [dyn Trait] by
+       value, or [&dyn Trait] in a rattle-compat program
+       (the borrowed return heap-copies behind the trait
+       object and warns; native [&dyn Trait] returns keep
+       their existing loud path, so no borrow escape is
+       widened).  An annotated borrow return
+       ([ret_borrow_origin]) never arms. *)
+    let rw_sync_body (f : func_decl) env =
+      let saved = ctx.cur_ret_dyn in
+      let saved_armed = ctx.ret_tail_armed in
+      ctx.cur_ret_dyn <-
+        (match (f.ret_ty, f.ret_borrow_origin) with
+         | ty, None when is_dyn_struct ty ->
+             Some (dyn_trait_of ty, false)
+         | Ref_ty ty, None
+           when is_dyn_struct ty && Sla_error.is_rattle_compat () ->
+             Some (dyn_trait_of ty, true)
+         | _ -> None);
+      ctx.ret_tail_armed <- ctx.cur_ret_dyn <> None;
+      let body = rw_block ctx Sync env f.body in
+      ctx.cur_ret_dyn <- saved;
+      ctx.ret_tail_armed <- saved_armed;
+      body
     in
     let transform_func (f : func_decl) =
       if f.is_extern then begin
@@ -9242,7 +9479,7 @@ let transform_program (prog : program) : program =
         { f with
           params = rewrite_params f.params;
           ret_ty = rewrite_ty f.ret_ty;
-          body = rw_block ctx Sync (sync_env_of_params f.params) f.body }
+          body = rw_sync_body f (sync_env_of_params f.params) }
     in
     let transform_method itype ((m : func_decl), has_self) =
       if m.is_async then begin
@@ -9303,7 +9540,7 @@ let transform_program (prog : program) : program =
         ( { m with
             params = rewrite_params m.params;
             ret_ty = rewrite_ty m.ret_ty;
-            body = rw_block ctx Sync env m.body },
+            body = rw_sync_body m env },
           has_self )
     in
     (* slabob r8a GHA fix: a type alias whose right-hand

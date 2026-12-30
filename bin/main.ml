@@ -69,7 +69,8 @@ let usage =
   \        [--jobs N] [--out-dir DIR] [-o out]  SLA -> SA -> asm/.o in-process\n\
   \        (cold by default: defcache off unless SLA_DEFCACHE is set\n\
   \         or --defcache; batch needs --out-dir, default jobs = cores<=4)\n\
-  \  build [file.sla|dir|config.toml]... [-o out] [--jobs N]\n\
+  \  build [file.sla|file.rt|dir|config.toml|rattle.toml]...\n\
+  \        [-o out] [--jobs N]\n\
   \        [--cold|--defcache] [--emit exe|obj|asm|sa] [--out-dir DIR]\n\
   \        [--dump-sa] [--keep-asm] [--strip|--debug] [--quiet]\n\
   \        --quiet: silence explicit downgrade/proof-omission\n\
@@ -82,8 +83,11 @@ let usage =
   \                        SLA_FRAMED_BACKEND; --emit obj or\n\
   \                        multi-unit exe only, not --debug\n\
   \        sla build: single .sla, multi-unit, or project\n\
-  \        (no arg / dir / config.toml: config.toml upward\n\
-  \         [sa.mod|sla.toml compat], entry src/main.sla,\n\
+  \        (no arg / dir / manifest: config.toml upward\n\
+  \         [rattle.toml/Rattle.toml Rattle project compat:\n\
+  \          [package]/[[bin]]/[lib]/[dependencies] path deps,\n\
+  \          entry src/main.rt; BUILD.bazel rattle_binary;\n\
+  \          sa.mod|sla.toml compat], entry src/main.sla,\n\
   \         out target/<name>); SA/asm stay in memory, .o via\n\
   \         in-process emit-obj core (fallback to as is marked)\n\
   \        --debug: no strip, symbols/DWARF, still in-memory;\n\
@@ -2275,11 +2279,21 @@ let build_stem path =
    (user 2026-12-25); sa.mod (package "name") and
    sla.toml / sla.mod stay as compat.  Recognised keys:
    name/package, entry/main/bin, units = ["a.sla", ...],
-   debug = true|false, sla_version = "x.y.z", sla_epoch = N. *)
+   debug = true|false, sla_version = "x.y.z", sla_epoch = N.
+   Rattle project compat (user 2026-12-29): rattle.toml /
+   Rattle.toml (same sectioned shape read from any manifest)
+   with [package] name, [[bin]]/[lib] name+path, root/srcs
+   arrays of .rt/.sla, and [dependencies] path deps
+   (name = { path = "../x" } or [dependencies.name] path). *)
+let build_manifest_names =
+  [ "config.toml"; "rattle.toml"; "Rattle.toml"; "sa.mod";
+    "sla.toml"; "sla.mod"; "BUILD.bazel" ]
+
 let build_parse_manifest path =
   let name = ref None and entry = ref None and units = ref [] in
   let debug = ref false and expect_version = ref None in
-  let expect_epoch = ref None in
+  let expect_epoch = ref None and deps = ref [] in
+  let section = ref "" and in_array = ref false in
   let quoted s =
     match String.index_opt s '"' with
     | None -> None
@@ -2304,6 +2318,46 @@ let build_parse_manifest path =
   List.iter
     (fun line ->
        let t = String.trim line in
+       (if Util.starts_with t "[" then
+          let inner =
+            String.trim
+              (String.map
+                 (fun c -> if c = '[' || c = ']' then ' ' else c) t)
+          in
+          section := inner);
+       let in_deps =
+         !section = "dependencies"
+         || Util.starts_with !section "dependencies."
+       in
+       (if in_deps then
+          (* path = "../x" under [dependencies.name], or
+             name = { path = "../x" } under [dependencies]. *)
+          let dep_name =
+            if Util.starts_with !section "dependencies." then
+              String.sub !section 13 (String.length !section - 13)
+            else
+              match String.index_opt t '=' with
+              | Some i -> String.trim (String.sub t 0 i)
+              | None -> ""
+          in
+          let rec find_path i =
+            match String.index_from_opt t i '"' with
+            | None -> None
+            | Some a ->
+                (match String.index_from_opt t (a + 1) '"' with
+                 | None -> None
+                 | Some b ->
+                     let v = String.sub t (a + 1) (b - a - 1) in
+                     let before = String.sub t 0 a in
+                     if Util.ends_with (String.trim before) "path ="
+                        || Util.ends_with (String.trim before) "path="
+                     then Some v
+                     else find_path (b + 1))
+          in
+          match find_path 0 with
+          | Some v when dep_name <> "" ->
+              deps := (dep_name, v) :: !deps
+          | _ -> ());
        let key_value key =
          if Util.starts_with t key then
            let rest =
@@ -2330,10 +2384,28 @@ let build_parse_manifest path =
             match key_value key with
             | Some v -> entry := Some v
             | None -> ())
-         [ "entry"; "main"; "bin" ];
-       if Util.starts_with t "units" then
-         units :=
-           List.filter (fun s -> Util.ends_with s ".sla") (all_quoted t);
+         [ "entry"; "main"; "bin"; "root" ];
+       (* [[bin]]/[lib] path = "src/main.rt" is the entry;
+          a dependencies path was already taken as a dep. *)
+       if (not in_deps) && (!section = "bin" || !section = "lib") then
+         (match key_value "path" with
+          | Some v -> entry := Some v
+          | None -> ());
+       let unit_key =
+         Util.starts_with t "units" || Util.starts_with t "srcs"
+       in
+       if unit_key || !in_array then begin
+         let found =
+           List.filter
+             (fun s ->
+                Util.ends_with s ".sla" || Util.ends_with s ".rt")
+             (all_quoted t)
+         in
+         units := !units @ found;
+         in_array :=
+           (unit_key || !in_array)
+           && not (String.contains t ']')
+       end;
        if Util.starts_with t "debug" then begin
          let rest = String.trim (String.sub t 5 (String.length t - 5)) in
          let rest =
@@ -2361,13 +2433,76 @@ let build_parse_manifest path =
           | None -> ())
        end)
     (String.split_on_char '\n' text);
-  (!name, !entry, !units, !debug, !expect_version, !expect_epoch)
+  (!name, !entry, !units, !debug, !expect_version, !expect_epoch,
+   List.rev !deps)
+
+(* bob's actual project shape: BUILD.bazel rattle_binary
+   (name/srcs/root/deps) + stripped_binary wrapper.  Map it
+   onto the same (name, entry, units) manifest triple; the
+   entry is root = "..." when present, else the src/main.rt
+   (or main.rt) among srcs, else src/main.rt on disk.
+   deps = [...] labels (@rattle//library/std, //kernel) are
+   not path deps: SLA models std in the frontend and bob's
+   kernel/heap crates are not linked into the feed build, so
+   they are reported by the caller, never silently fetched. *)
+let build_parse_bazel path =
+  let text = try read_file path with _ -> "" in
+  let quoted_after key from =
+    let rec search i =
+      if i + String.length key > String.length text then None
+      else if String.sub text i (String.length key) = key then
+        match String.index_from_opt text (i + String.length key) '"'
+        with
+        | None -> None
+        | Some a ->
+            (match String.index_from_opt text (a + 1) '"' with
+             | None -> None
+             | Some b ->
+                 Some (String.sub text (a + 1) (b - a - 1), b))
+      else search (i + 1)
+    in
+    search from
+  in
+  let block_start rule =
+    let rec search i =
+      if i + String.length rule > String.length text then None
+      else if String.sub text i (String.length rule) = rule then
+        Some i
+      else search (i + 1)
+    in
+    search 0
+  in
+  let name =
+    match block_start "rattle_binary" with
+    | None -> None
+    | Some i ->
+        (match quoted_after "name" i with
+         | Some (n, _) ->
+             (* stripped_binary(name = "bob", binary =
+                ":bob_with_symbols") is the release name. *)
+             (match block_start "stripped_binary" with
+              | Some j ->
+                  (match quoted_after "name" j with
+                   | Some (sn, _) -> Some sn
+                   | None -> Some n)
+              | None -> Some n)
+         | None -> None)
+  in
+  let entry =
+    match block_start "rattle_binary" with
+    | None -> None
+    | Some i ->
+        (match quoted_after "root" i with
+         | Some (r, _) when Util.ends_with r ".rt" -> Some r
+         | _ -> None)
+  in
+  (name, entry)
 
 let build_find_project start_dir =
   (* (root, manifest_path option) searching upward; a directory
-     with src/main.sla or main.sla but no manifest is its own
-     project root. *)
-  let manifest_names = [ "config.toml"; "sa.mod"; "sla.toml"; "sla.mod" ] in
+     with src/main.sla/.rt or main.sla/.rt but no manifest is
+     its own project root. *)
+  let manifest_names = build_manifest_names in
   let rec up dir =
     let manifest =
       List.find_map
@@ -2397,6 +2532,8 @@ let build_find_project start_dir =
   | None ->
       if Sys.file_exists (Filename.concat start "src/main.sla")
          || Sys.file_exists (Filename.concat start "main.sla")
+         || Sys.file_exists (Filename.concat start "src/main.rt")
+         || Sys.file_exists (Filename.concat start "main.rt")
       then Some (start, None)
       else None
 
@@ -2405,14 +2542,17 @@ let build_resolve_project start_dir =
   match build_find_project start_dir with
   | None ->
       Printf.eprintf
-        "error: build: no project found from %s (looked upward for config.toml [sa.mod/sla.toml compat], and for src/main.sla)\n%!"
+        "error: build: no project found from %s (looked upward for config.toml/rattle.toml [sa.mod/sla.toml/BUILD.bazel compat], and for src/main.sla|src/main.rt)\n%!"
         start_dir;
       exit 2
   | Some (root, manifest) ->
-      let (mname, mentry, munits, mdebug, mver, mepoch) =
+      let (mname, mentry, munits, mdebug, mver, mepoch, mdeps) =
         match manifest with
+        | Some p when Filename.basename p = "BUILD.bazel" ->
+            let (n, e) = build_parse_bazel p in
+            (n, e, [], false, None, None, [])
         | Some p -> build_parse_manifest p
-        | None -> (None, None, [], false, None, None)
+        | None -> (None, None, [], false, None, None, [])
       in
       let name =
         match mname with
@@ -2420,6 +2560,14 @@ let build_resolve_project start_dir =
         | _ ->
             let base = Filename.basename root in
             if base = "" || base = "/" then "app" else base
+      in
+      let default_entry dir =
+        List.find_map
+          (fun rel ->
+             let p = Filename.concat dir rel in
+             if Sys.file_exists p then Some p else None)
+          [ "src/main.sla"; "src/main.rt"; "src/lib.sla";
+            "src/lib.rt"; "main.sla"; "main.rt" ]
       in
       let units =
         if munits <> [] then
@@ -2429,11 +2577,57 @@ let build_resolve_project start_dir =
             match mentry with
             | Some e -> Filename.concat root e
             | None ->
-                let src_main = Filename.concat root "src/main.sla" in
-                if Sys.file_exists src_main then src_main
-                else Filename.concat root "main.sla"
+                (match default_entry root with
+                 | Some p -> p
+                 | None -> Filename.concat root "src/main.sla")
           in
           [ entry ]
+      in
+      (* [dependencies] path deps: the dep project's entry
+         joins as an extra unit (multi-unit object link).
+         A dep with no resolvable entry is loud, never
+         silently dropped. *)
+      let dep_units =
+        List.filter_map
+          (fun (dname, dpath) ->
+             let dir =
+               if Filename.is_relative dpath then
+                 Filename.concat root dpath
+               else dpath
+             in
+             let dep_entry =
+               match
+                 List.find_map
+                   (fun n ->
+                      let p = Filename.concat dir n in
+                      if Sys.file_exists p
+                         && Filename.basename p <> "BUILD.bazel"
+                      then Some p
+                      else None)
+                   build_manifest_names
+               with
+               | Some mp ->
+                   let (_, de, du, _, _, _, _) =
+                     build_parse_manifest mp
+                   in
+                   (match (du, de) with
+                    | u :: _, _ -> Some (Filename.concat dir u)
+                    | [], Some e -> Some (Filename.concat dir e)
+                    | [], None -> default_entry dir)
+               | None -> default_entry dir
+             in
+             match dep_entry with
+             | Some p when Sys.file_exists p -> Some p
+             | _ ->
+                 Printf.eprintf
+                   "error: build: dependency %s at %s has no entry (src/main.sla|src/main.rt|src/lib.*)\n%!"
+                   dname dir;
+                 exit 2)
+          mdeps
+      in
+      let units =
+        units
+        @ List.filter (fun u -> not (List.mem u units)) dep_units
       in
       List.iter
         (fun u ->
@@ -2541,8 +2735,7 @@ let do_build opts flags pos =
         (units, out)
     | [ p ]
       when Sys.file_exists p
-           && List.mem (Filename.basename p)
-                [ "config.toml"; "sa.mod"; "sla.toml"; "sla.mod" ] ->
+           && List.mem (Filename.basename p) build_manifest_names ->
         let dir = Filename.dirname p in
         let (units, out, _name, mdebug, mver, mepoch) =
           build_resolve_project (if dir = "" then "." else dir)
@@ -2565,9 +2758,13 @@ let do_build opts flags pos =
     | files ->
         List.iter
           (fun f ->
-             if not (Sys.file_exists f && Util.ends_with f ".sla") then begin
+             if not
+                  (Sys.file_exists f
+                   && (Util.ends_with f ".sla"
+                       || Util.ends_with f ".rt"))
+             then begin
                Printf.eprintf
-                 "error: build: multi-unit input must be .sla files: %s\n%!" f;
+                 "error: build: multi-unit input must be .sla/.rt files: %s\n%!" f;
                exit 2
              end)
           files;

@@ -3394,7 +3394,17 @@ and desugar_get_match sp scrut arms =
          binder is the zero-copy slice view of the receiver
          buffer (a true borrow for [Vec]/slice/array/string
          receivers; see the [__str_slice] lowering).  The
-         open end [lo..] reads [hi] as the receiver length. *)
+         open end [lo..] reads [hi] as the receiver length.
+         RattleDemos 103: the [get_mut] binder is a mutable
+         slice view, so it rides the [span_mut] inline
+         marker (the synthetic [__sla_span_mut_] lets): a
+         packed [Vec<u8>] copy made for the view registers
+         its copy-back, and element writes land in the
+         receiver instead of being lost in the copy.  View
+         mutability and the borrow lifetime are not
+         modelled, hence the compat warning; the readonly
+         [get] form stays unmarked (flushing a readonly
+         copy would revert a direct receiver write). *)
       let (pre_lets, borrow, cond) =
         match idx.edesc with
         | Call ("__sla_range", [ lo; hi ]) ->
@@ -3405,13 +3415,46 @@ and desugar_get_match sp scrut arms =
               | Call ("__sla_range_end", []) -> len_expr
               | _ -> hi
             in
-            ( [ { sdesc = Let (loname, None, lo); sspan = sp };
-                { sdesc = Let (hiname, None, hi_expr); sspan = sp } ],
+            let slice =
               { edesc =
                   Call
                     ( "__str_slice",
                       [ recv; ident loname; ident hiname ] );
-                espan = sp },
+                espan = sp }
+            in
+            let borrow =
+              if mname = "get_mut" then begin
+                if Sla_error.is_rattle_compat () then
+                  Sla_error.warn sp
+                    "get_mut(range) mutable slice view is \
+                     inlined in the slabob subset (writes \
+                     land in the receiver; view mutability \
+                     and borrow lifetime are not modelled, \
+                     proof omitted)";
+                { edesc =
+                    Unsafe_expr
+                      { stmts =
+                          [ { sdesc =
+                                Let
+                                  ( Printf.sprintf
+                                      "__sla_span_mut_getmut_lo%d"
+                                      sp.Sla_error.start,
+                                    None, ident loname );
+                              sspan = sp };
+                            { sdesc =
+                                Let
+                                  ( Printf.sprintf
+                                      "__sla_span_mut_getmut_hi%d"
+                                      sp.Sla_error.start,
+                                    None, ident hiname );
+                              sspan = sp } ];
+                        tail = Some slice };
+                  espan = sp }
+              end else slice
+            in
+            ( [ { sdesc = Let (loname, None, lo); sspan = sp };
+                { sdesc = Let (hiname, None, hi_expr); sspan = sp } ],
+              borrow,
               { edesc =
                   Binary
                     ( And,
@@ -4134,6 +4177,60 @@ and desugar_ext_match sp scrut arms fallback =
         in
         let binds = bind_stmts_of pat value in
         let rest_block = { stmts = []; tail = Some (chain rest) } in
+        (* fn-size outlining: a guard that does not reference
+           this arm's binders folds into the condition
+           ([cond && guard], short-circuit keeps guard
+           evaluation behind the pattern test), so the rest
+           chain is lowered once.  The nested-if form below
+           lowers [rest] on both the cond-false and the
+           guard-false edge, which duplicates the whole rest
+           chain per guarded arm (bob lang__binop: 7 guarded
+           arms, fallback arm copied 128 times, 35687
+           instructions).  Binder extraction then happens
+           only on the taken edge, matching Rust guard
+           semantics.  Guards referencing binders keep the
+           nested form. *)
+        let binder_names =
+          List.filter_map
+            (fun (st : stmt) ->
+               match st.sdesc with
+               | Let (name, _, _) | Let_const (name, _, _) ->
+                   Some name
+               | _ -> None)
+            binds
+        in
+        let guard_free_of_binders g =
+          let unknown = ref false in
+          let rec go (e : expr) =
+            match e.edesc with
+            | Ident n -> List.mem n binder_names
+            | Binary (_, a, b) -> go a || go b
+            | Unary (_, a) | Deref a | Ref a | Ref_mut a
+            | Borrow a | Cast (a, _) | Try a | Some_ctor a
+            | Ok_ctor a | Err_ctor a | Await a
+            | Array_repeat (a, _) -> go a
+            | Call (_, args) | Assoc_call (_, _, args)
+            | Array_lit args | Generic_call (_, _, args) ->
+                List.exists go args
+            | Method_call (r, _, args) ->
+                go r || List.exists go args
+            | Field (b, _) -> go b
+            | Index (b, i) -> go b || go i
+            | Int_lit _ | Float_lit _ | String_lit _
+            | Bool_lit _ | None_ctor -> false
+            | _ ->
+                unknown := true;
+                false
+          in
+          (not (go g)) && not !unknown
+        in
+        let (cond, guard) =
+          match guard with
+          | Some g when guard_free_of_binders g ->
+              ( { edesc = Binary (And, cond, g); espan = sp },
+                None )
+          | _ -> (cond, guard)
+        in
         let then_block =
           match guard with
           | None ->
@@ -6156,7 +6253,17 @@ and parse_for st =
          binds [(index, chunk)].  No [&mut] value is
          stored or returned: the chunk binder is the
          let-bound mutable slice view, exactly the
-         [span_mut] downgrade surface. *)
+         [span_mut] downgrade surface.
+         RattleDemos 102: [rchunks]/[rchunks_exact] (and
+         their [_mut] forms) ride the same loop from the
+         end -- chunk [i] is [len-(i+1)*n .. len-i*n],
+         clamped at 0 for the short first chunk of
+         [rchunks], the [rchunks_exact] remainder at the
+         start dropped by the [len/n] bound -- and
+         [windows(n)] is [i .. i+n] for [i] in
+         [0 .. len-n+1] (empty when [len < n]; [n = 0]
+         traps through the [0/n] term in the bound, like
+         Rust's panic). *)
       let (chunk_enumerate, chunk_head) =
         match lo.edesc with
         | Method_call (inner, "enumerate", []) -> (true, inner)
@@ -6167,7 +6274,9 @@ and parse_for st =
         | Method_call
             ( coll,
               (("chunks" | "chunks_exact" | "chunks_mut"
-               | "chunks_exact_mut") as mname),
+               | "chunks_exact_mut" | "rchunks"
+               | "rchunks_exact" | "rchunks_mut"
+               | "rchunks_exact_mut" | "windows") as mname),
               [ n ] ) ->
             Some (coll, n, mname)
         | _ -> None
@@ -6175,11 +6284,21 @@ and parse_for st =
       match chunks with
       | Some (coll, n, mname) ->
           let exact =
-            mname = "chunks_exact" || mname = "chunks_exact_mut"
+            List.mem mname
+              [ "chunks_exact"; "chunks_exact_mut";
+                "rchunks_exact"; "rchunks_exact_mut" ]
           in
           let mut_chunk =
-            mname = "chunks_mut" || mname = "chunks_exact_mut"
+            List.mem mname
+              [ "chunks_mut"; "chunks_exact_mut"; "rchunks_mut";
+                "rchunks_exact_mut" ]
           in
+          let rev_chunk =
+            List.mem mname
+              [ "rchunks"; "rchunks_exact"; "rchunks_mut";
+                "rchunks_exact_mut" ]
+          in
+          let windows = mname = "windows" in
           let idx = Printf.sprintf "__for_idx_%d" sp.start in
           let nname = Printf.sprintf "__for_chunk_n_%d" sp.start in
           let ident nm = { edesc = Ident nm; espan = sp } in
@@ -6201,19 +6320,42 @@ and parse_for st =
             { edesc = Method_call (coll_expr, "len", []);
               espan = sp }
           in
-          let lo_e = bin Mul (ident idx) (ident nname) in
-          let hi_raw =
-            bin Mul (bin Add (ident idx) (int 1)) (ident nname)
-          in
-          let hi_e =
-            if exact then hi_raw
+          let (lo_e, hi_e) =
+            if windows then
+              (ident idx, bin Add (ident idx) (ident nname))
+            else if rev_chunk then
+              let hi_e =
+                bin Sub len_e
+                  (bin Mul (ident idx) (ident nname))
+              in
+              let lo_raw = bin Sub hi_e (ident nname) in
+              let lo_e =
+                if exact then lo_raw
+                else
+                  { edesc =
+                      If_expr
+                        ( bin Ge hi_e (ident nname),
+                          { stmts = []; tail = Some lo_raw },
+                          Some { stmts = []; tail = Some (int 0) } );
+                    espan = sp }
+              in
+              (lo_e, hi_e)
             else
-              { edesc =
-                  If_expr
-                    ( bin Lt hi_raw len_e,
-                      { stmts = []; tail = Some hi_raw },
-                      Some { stmts = []; tail = Some len_e } );
-                espan = sp }
+              let lo_e = bin Mul (ident idx) (ident nname) in
+              let hi_raw =
+                bin Mul (bin Add (ident idx) (int 1)) (ident nname)
+              in
+              let hi_e =
+                if exact then hi_raw
+                else
+                  { edesc =
+                      If_expr
+                        ( bin Lt hi_raw len_e,
+                          { stmts = []; tail = Some hi_raw },
+                          Some { stmts = []; tail = Some len_e } );
+                    espan = sp }
+              in
+              (lo_e, hi_e)
           in
           let chunk_e =
             if mut_chunk then
@@ -6227,7 +6369,21 @@ and parse_for st =
                 espan = sp }
           in
           let bound =
-            if exact then bin Div len_e (ident nname)
+            if windows then
+              bin Add
+                { edesc =
+                    If_expr
+                      ( bin Ge len_e (ident nname),
+                        { stmts = [];
+                          tail =
+                            Some
+                              (bin Add
+                                 (bin Sub len_e (ident nname))
+                                 (int 1)) },
+                        Some { stmts = []; tail = Some (int 0) } );
+                  espan = sp }
+                (bin Div (int 0) (ident nname))
+            else if exact then bin Div len_e (ident nname)
             else
               bin Div
                 (bin Sub (bin Add len_e (ident nname)) (int 1))
