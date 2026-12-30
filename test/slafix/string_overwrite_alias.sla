@@ -1,0 +1,20 @@
+@rattle_compat;
+struct Holder { a: String, b: String }
+fn same(out: &mut String) { *out = *out; }
+fn main() -> i32 {
+    let mut out = String::from("abcd");
+    same(&mut out);
+    if !str_eq(out, "abcd") { return 1; }
+    let mut h = Holder { a: String::from("left"), b: String::from("right") };
+    h.b = h.a;
+    h.a = String::from("changed");
+    for i in 0..1000 { h.a = format!("{}x", h.a); }
+    if !str_eq(h.b, "left") { return 3; }
+    h.b = h.b;
+    if !str_eq(h.b, "left") { return 4; }
+    let mut a = [String::from("keep"), String::from("old")];
+    a[1] = a[0];
+    a[0] = String::from("new");
+    if !str_eq(a[1], "keep") { return 5; }
+    42
+}

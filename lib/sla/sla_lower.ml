@@ -21463,10 +21463,23 @@ and aggregate_home ?expected ctx env (e : expr) : string * ty =
             | Some t -> ty_name t
             | None -> "none"))
 
+(* Replace an initialized owned String through its pair home. *)
+and replace_string_at ?(release_old = true) ctx env home (value : expr) =
+  (* Evaluate and copy before releasing the old slot: the RHS may
+     read that same string, a substring of it, or mutate the home.
+     Durability is not ownership, so even a durable RHS must be
+     copied here rather than letting an alias survive a free. *)
+  let (text, len) = string_operand ctx env value in
+  let buf = str_buf_alloc ctx "alloc" len in
+  copy_string_into ctx buf (text, len);
+  if release_old then release_at ctx home (Prim Sa_types.Ptr);
+  emit ctx ("store " ^ home ^ "+0, " ^ buf ^ " as ptr");
+  emit ctx ("store " ^ home ^ "+8, " ^ len ^ " as u64")
+
 (* Store [value] into memory at [home + off] as field type
    [fty]: scalars coerce and store at their width, strings
    store their (pointer, length) pair, arrays and aggregates
-   copy in. *)
+   copy in. Unlike replacement, construction has no old value. *)
 and store_value_at ctx env span home off fty (value : expr) =
   (match fty with
   | Prim Sa_types.Ptr ->
@@ -42209,17 +42222,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                  | None ->
                      (match ty with
                       | Prim Sa_types.Ptr ->
-                          let (text, len_text) =
-                            string_operand ctx env value
-                          in
-                          let text =
-                            slice_heap_copy ctx s.sspan text len_text
-                              (Prim Sa_types.U8)
-                          in
-                          emit ctx
-                            ("store " ^ (old_reg) ^ "+0, " ^ (text) ^ " as ptr");
-                          emit ctx
-                            ("store " ^ (old_reg) ^ "+8, " ^ (len_text) ^ " as u64");
+                          replace_string_at ctx env old_reg value;
                           (env, false)
                       | Slice_ty elem ->
                           let (ptr, len, eelem) =
@@ -43068,13 +43071,21 @@ and lower_stmt ctx env (s : stmt) : env * bool =
             | None ->
                 (match (place_of_expr place, expr_root_name place) with
                  | Some target, [ root ]
-                   when place_of_expr value <> Some target
+                   when fty <> Prim Sa_types.Ptr
+                        && place_of_expr value <> Some target
                         && not (Hashtbl.mem ctx.place_moved target)
                         && not (Hashtbl.mem ctx.fn_params root)
                         && not (Hashtbl.mem ctx.ref_params root) ->
                      release_at ctx addr fty
                  | _ -> ());
                 (match (place.edesc, fty) with
+                 | _, Prim Sa_types.Ptr ->
+                     let release_old =
+                       match place_of_expr place with
+                       | Some target -> not (Hashtbl.mem ctx.place_moved target)
+                       | None -> true
+                     in
+                     replace_string_at ~release_old ctx env addr value
                  | (Index _ | Deref _), Rc_ty (kind, elem) ->
                      let old = fresh_reg ctx in
                      emit ctx

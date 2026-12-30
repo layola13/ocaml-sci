@@ -91,6 +91,9 @@ jobs:
           borrow_home_block_cleanup borrow_home_vec_cleanup borrow_home_tuple_loop
           borrow_home_loop_edges borrow_home_owned_shadow borrow_home_array_cleanup
           borrow_home_owned_pressure
+          string_ref_overwrite_pressure string_ref_overwrite_pressure_compat
+          string_ref_push_pressure string_field_overwrite_pressure string_index_overwrite_pressure
+          string_overwrite_alias string_overwrite_rhs_effect string_overwrite_view_reject
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared
