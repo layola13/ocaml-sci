@@ -22534,11 +22534,11 @@ and check_packed_call ctx span f params packed_params =
     in
     let string_projection e =
       let rec projected e = match e.edesc with
-        | Ident n -> n = p.pname && p.pty = Prim Sa_types.Ptr
+        | Ident n -> n = p.pname && unwrap p.pty = Prim Sa_types.Ptr
         | Field _ | Index _ -> true
         | Ref b | Ref_mut b | Borrow b | Deref b -> projected b
         | _ -> false
-      in projected e && place_ty e = Some (Prim Sa_types.Ptr)
+      in projected e && Option.map unwrap (place_ty e) = Some (Prim Sa_types.Ptr)
     in
     let alias_safe n body =
       output_safe (depth + 1) { callee with body }
