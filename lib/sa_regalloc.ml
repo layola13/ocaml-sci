@@ -2063,6 +2063,131 @@ let xchg_pass (a : line array) =
       a
   end
 
+(* mov r, s; add/sub r, imm; [mov t, r;] cmp/test -> lea
+   r, [s+-imm]: one instruction less, flags overwritten by
+   the cmp/test either way (lea itself sets none). *)
+let lea_pass (a : line array) =
+  if Sys.getenv_opt "SA_LEA_PEEP" = Some "0" then a else begin
+    let n = Array.length a in
+    let out = ref [] in
+    let i = ref 0 in
+    let is_dec k =
+      let len = String.length k in
+      let st = if len > 0 && k.[0] = '-' then 1 else 0 in
+      len > st && len - st <= 10
+      && (let ok = ref true in
+          for j = st to len - 1 do
+            if k.[j] < '0' || k.[j] > '9' then ok := false
+          done;
+          !ok)
+    in
+    while !i < n do
+      let fused =
+        if !i + 2 < n then
+          match a.(!i), a.(!i + 1) with
+          | Ins { op = "mov"; ops = [| r; s |]; _ },
+            Ins { op = ("add" | "sub") as mn; ops = [| r2; k |]; _ }
+            when r = r2 && r <> s && is_full64 r && is_full64 s
+                 && is_dec k ->
+              let imm = int_of_string k in
+              let d = if mn = "add" then imm else -imm in
+              let after =
+                if !i + 3 < n then
+                  match a.(!i + 2) with
+                  | Ins { op = "mov"; ops = [| _; s2 |]; _ }
+                    when s2 = r -> !i + 3
+                  | _ -> !i + 2
+                else !i + 2
+              in
+              (match if after < n then Some a.(after) else None with
+               | Some (Ins { op = ("cmp" | "test"); _ }) ->
+                   out :=
+                     mk "lea"
+                       [| r;
+                          "[" ^ s
+                          ^ (if d >= 0 then "+" else "")
+                          ^ string_of_int d ^ "]" |]
+                     :: !out;
+                   if after = !i + 3 then
+                     out := a.(!i + 2) :: !out;
+                   i := after;
+                   true
+               | _ -> false)
+          | _ -> false
+        else false
+      in
+      if not fused then begin
+        out := a.(!i) :: !out;
+        incr i
+      end
+    done;
+    Array.of_list (List.rev !out)
+  end
+
+(* Loop-bottom condition duplication: a back-edge jmp to a
+   small pure cond block (mov/lea/cmp/test + jcc, fallthrough
+   label F) becomes a copy of the block with the inverted jcc
+   to F, deleting the jmp per iteration.  The original block
+   stays for other predecessors; duplicated instructions are
+   side-effect free apart from registers/flags the original
+   cond would have written on this path anyway. *)
+let dup_cond_pass (a : line array) =
+  if Sys.getenv_opt "SA_DUP_COND" = Some "0" then a else begin
+    let labels = label_index a in
+    let n = Array.length a in
+    let invert = function
+      | "je" -> Some "jne" | "jne" -> Some "je"
+      | "jl" -> Some "jge" | "jge" -> Some "jl"
+      | "jg" -> Some "jle" | "jle" -> Some "jg"
+      | "jb" -> Some "jae" | "jae" -> Some "jb"
+      | "ja" -> Some "jbe" | "jbe" -> Some "ja"
+      | "js" -> Some "jns" | "jns" -> Some "js"
+      | "jo" -> Some "jno" | "jno" -> Some "jo"
+      | "jp" -> Some "jnp" | "jnp" -> Some "jp"
+      | _ -> None
+    in
+    let pure = function
+      | Ins { op = ("lea" | "cmp" | "test"); _ } -> true
+      | Ins { op = "mov"; ops = [| d; _ |]; _ } -> is_full64 d
+      | _ -> false
+    in
+    let out = ref [] in
+    for i = 0 to n - 1 do
+      let replaced =
+        match a.(i) with
+        | Ins { op = "jmp"; ops = [| target |]; _ } ->
+            (match Hashtbl.find_opt labels target with
+             | Some t when t < i ->
+                 let block = ref [] in
+                 let j = ref (t + 1) in
+                 while !j < n && List.length !block < 3
+                       && pure a.(!j) do
+                   block := a.(!j) :: !block;
+                   incr j
+                 done;
+                 (match
+                    (if !j + 1 < n then Some (a.(!j), a.(!j + 1))
+                     else None)
+                  with
+                  | Some (Ins { op = jcc; ops = [| _ |]; _ },
+                          Lab (fall, _)) ->
+                      (match invert jcc with
+                       | Some inv ->
+                           List.iter
+                             (fun l -> out := l :: !out)
+                             (List.rev !block);
+                           out := mk inv [| fall |] :: !out;
+                           true
+                       | None -> false)
+                  | _ -> false)
+             | _ -> false)
+        | _ -> false
+      in
+      if not replaced then out := a.(i) :: !out
+    done;
+    Array.of_list (List.rev !out)
+  end
+
 let pushimm_pass ?(entry = false) (a : line array) =
   let push_imm =
     Sys.getenv_opt "SA_PUSH_IMM" <> Some "0"
@@ -2312,6 +2437,8 @@ let optimize (text : string) : string =
     a := frame_sort_pass !a;
     a := noframe_pass !a;
     a := rsp_pass !a;
+    a := lea_pass !a;
+    a := dup_cond_pass !a;
     a := xchg_pass !a
   end;
   a := pushimm_pass ~entry:true !a;

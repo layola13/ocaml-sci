@@ -384,7 +384,8 @@ type finfo = {
 
 let check (m : module_) =
   (* first definition wins, matching Syntax.find_sig *)
-  let infos : (string, finfo) Hashtbl.t = Hashtbl.create 64 in
+  let infos : (string, finfo) Hashtbl.t =
+    Hashtbl.create (max 64 (List.length m.sigs)) in
   let order = ref [] in
   List.iter
     (fun s ->
@@ -467,7 +468,8 @@ let check (m : module_) =
     m.sigs;
   (* single scan per function: direct extern requirements, call
      edges, assume/assert, token linearity, indirect calls *)
-  let callers_of : (string, finfo list) Hashtbl.t = Hashtbl.create 64 in
+  let callers_of : (string, finfo list) Hashtbl.t =
+    Hashtbl.create (max 64 (List.length m.sigs)) in
   List.iter
     (fun info ->
        let s = info.sig_ in
@@ -704,7 +706,7 @@ let check (m : module_) =
     infos_list;
   (* fixpoint: propagate inferred requirements to legacy callers *)
   let queue = Queue.create () in
-  let in_queue = Hashtbl.create 64 in
+  let in_queue = Hashtbl.create (max 64 (List.length m.sigs)) in
   let enqueue info =
     if not (Hashtbl.mem in_queue info.sig_.fname) then begin
       Hashtbl.add in_queue info.sig_.fname ();

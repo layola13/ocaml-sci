@@ -243,8 +243,56 @@ type reg_info = {
   mutable loop_bonus : int;
 }
 
+(* Output sink (compile-speed structured emit): [Text] is the
+   historical .s Buffer, byte-identical.  [Structured] feeds each
+   completed line straight into the Obj_parse line sink (closed
+   ADT items to the .o encoder), so --emit-obj never materialises
+   the whole .s text nor pays expand_equ's whole-text pass.
+   Runtime mode (its .globl rewrite needs whole text) raises
+   [Unsupported_structured]; other unsupported shapes reject in
+   the sink/encoder per function and the caller re-emits text
+   for the as fallback, counted. *)
+exception Unsupported_structured of string
+
+(* Structured carries a reusable chunk Buffer: emission itself
+   stays on the fast Buffer path, and each completed chunk
+   (builtins, then one function at a time, then the rest) is
+   flushed through the line sink into ADT items.  Per-fragment
+   feeding measured slower than the text route (sink call
+   overhead per fragment ate the expand_equ saving); chunk
+   feeding keeps Buffer speed and still kills the whole-text
+   materialisation + expand_equ pass. *)
+type out_sink =
+  | Text of Buffer.t
+  | Structured of Buffer.t * Obj_parse.line_sink
+
+let out_add_string out s =
+  match out with
+  | Text b -> Buffer.add_string b s
+  | Structured (b, _) -> Buffer.add_string b s
+
+let out_add_char out c =
+  match out with
+  | Text b -> Buffer.add_char b c
+  | Structured (b, _) -> Buffer.add_char b c
+
+let out_add_subbytes out b off n =
+  match out with
+  | Text buf -> Buffer.add_subbytes buf b off n
+  | Structured (buf, _) -> Buffer.add_subbytes buf b off n
+
+let flush_out out context =
+  match out with
+  | Text _ -> ()
+  | Structured (b, sk) ->
+      if Buffer.length b > 0 then begin
+        Obj_parse.sink_set_context sk context;
+        Obj_parse.sink_add_chunk sk (Buffer.contents b);
+        Buffer.truncate b 0
+      end
+
 type fnctx = {
-  buf : Buffer.t;
+  buf : out_sink;
   fsig : func_sig;
   reg_info : (string, reg_info) Hashtbl.t;
   texts : (string, string) Hashtbl.t;
@@ -336,28 +384,28 @@ let fresh_id ctx =
   ctx.tmp_counter <- ctx.tmp_counter + 1;
   ctx.tmp_counter
 
-let emit ctx s = Buffer.add_string ctx.buf s; Buffer.add_char ctx.buf '\n'
+let emit ctx s = out_add_string ctx.buf s; out_add_char ctx.buf '\n'
 
 (* Piecewise emit helpers: write fragments straight into the output
    buffer instead of building an intermediate sprintf string per
    instruction (compile-time hot path). *)
 let emit2 ctx a b =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_char ctx.buf '\n'
 
 let emit3 ctx a b c =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_string ctx.buf c;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_string ctx.buf c;
+  out_add_char ctx.buf '\n'
 
 let emit4 ctx a b c d =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_string ctx.buf c;
-  Buffer.add_string ctx.buf d;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_string ctx.buf c;
+  out_add_string ctx.buf d;
+  out_add_char ctx.buf '\n'
 
 (* Write an int decimal straight into buf via the ctx scratch,
    avoiding a string_of_int allocation per immediate/offset.
@@ -378,53 +426,53 @@ let add_int ctx n =
       if n < 0 then begin Bytes.set b (pos - 1) '-'; pos - 1 end
       else pos
   in
-  Buffer.add_subbytes ctx.buf b pos (24 - pos)
+  out_add_subbytes ctx.buf b pos (24 - pos)
 
 let add_int64 ctx n =
   if n >= -4611686018427387904L && n <= 4611686018427387903L then
     add_int ctx (Int64.to_int n)
-  else Buffer.add_string ctx.buf (Int64.to_string n)
+  else out_add_string ctx.buf (Int64.to_string n)
 
 let emit_fresh ctx pre hint id post =
-  Buffer.add_string ctx.buf pre;
-  Buffer.add_string ctx.buf ctx.label_prefix;
-  Buffer.add_string ctx.buf hint;
-  Buffer.add_char ctx.buf '_';
+  out_add_string ctx.buf pre;
+  out_add_string ctx.buf ctx.label_prefix;
+  out_add_string ctx.buf hint;
+  out_add_char ctx.buf '_';
   add_int ctx id;
-  Buffer.add_string ctx.buf post;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf post;
+  out_add_char ctx.buf '\n'
 
 (* imm direct-write emit: prefix fragments + decimal straight
    into buf, no Int64.to_string / string_of_int allocation *)
 let emit_imm64 ctx prefix n =
-  Buffer.add_string ctx.buf prefix;
+  out_add_string ctx.buf prefix;
   add_int64 ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_imm ctx prefix n =
-  Buffer.add_string ctx.buf prefix;
+  out_add_string ctx.buf prefix;
   add_int ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_imm64_3 ctx a b c n =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_string ctx.buf c;
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_string ctx.buf c;
   add_int64 ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_imm_3 ctx a b c n =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_string ctx.buf c;
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_string ctx.buf c;
   add_int ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_imm_sfx ctx prefix n suffix =
-  Buffer.add_string ctx.buf prefix;
+  out_add_string ctx.buf prefix;
   add_int ctx n;
-  Buffer.add_string ctx.buf suffix;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf suffix;
+  out_add_char ctx.buf '\n'
 
 let slot_op ctx name =
   (* find+exception: the hit path (every operand) avoids the
@@ -460,11 +508,11 @@ let flush_pins ctx =
     (fun (name, pin) ->
        if Hashtbl.mem ctx.dirty_pins name
           && not (Hashtbl.mem ctx.stale_pins name) then begin
-         Buffer.add_string ctx.buf "    mov ";
-         Buffer.add_string ctx.buf (slot_op ctx name);
-         Buffer.add_string ctx.buf ", ";
-         Buffer.add_string ctx.buf pin;
-         Buffer.add_char ctx.buf '\n';
+         out_add_string ctx.buf "    mov ";
+         out_add_string ctx.buf (slot_op ctx name);
+         out_add_string ctx.buf ", ";
+         out_add_string ctx.buf pin;
+         out_add_char ctx.buf '\n';
          Hashtbl.remove ctx.dirty_pins name
        end)
     ctx.pins
@@ -481,11 +529,11 @@ let invalidate_pins ctx =
        Hashtbl.remove ctx.dirty_pins name;
        if Hashtbl.mem ctx.reload_hint name then begin
          Hashtbl.remove ctx.stale_pins name;
-         Buffer.add_string ctx.buf "    mov ";
-         Buffer.add_string ctx.buf pin;
-         Buffer.add_string ctx.buf ", ";
-         Buffer.add_string ctx.buf (slot_op ctx name);
-         Buffer.add_char ctx.buf '\n'
+         out_add_string ctx.buf "    mov ";
+         out_add_string ctx.buf pin;
+         out_add_string ctx.buf ", ";
+         out_add_string ctx.buf (slot_op ctx name);
+         out_add_char ctx.buf '\n'
        end
        else Hashtbl.replace ctx.stale_pins name ())
     ctx.pins;
@@ -496,11 +544,11 @@ let reload_stale_pins ctx =
     (fun (name, pin) ->
        if Hashtbl.mem ctx.stale_pins name then begin
          Hashtbl.remove ctx.stale_pins name;
-         Buffer.add_string ctx.buf "    mov ";
-         Buffer.add_string ctx.buf pin;
-         Buffer.add_string ctx.buf ", ";
-         Buffer.add_string ctx.buf (slot_op ctx name);
-         Buffer.add_char ctx.buf '\n'
+         out_add_string ctx.buf "    mov ";
+         out_add_string ctx.buf pin;
+         out_add_string ctx.buf ", ";
+         out_add_string ctx.buf (slot_op ctx name);
+         out_add_char ctx.buf '\n'
        end)
     ctx.pins;
   ctx.reload_hint <- Hashtbl.create 4
@@ -563,11 +611,11 @@ let pin_operand ctx name =
           (fun (n, p) ->
              if Hashtbl.mem ctx.stale_pins n then begin
                Hashtbl.remove ctx.stale_pins n;
-               Buffer.add_string ctx.buf "    mov ";
-               Buffer.add_string ctx.buf p;
-               Buffer.add_string ctx.buf ", ";
-               Buffer.add_string ctx.buf (slot_op ctx n);
-               Buffer.add_char ctx.buf '\n'
+               out_add_string ctx.buf "    mov ";
+               out_add_string ctx.buf p;
+               out_add_string ctx.buf ", ";
+               out_add_string ctx.buf (slot_op ctx n);
+               out_add_char ctx.buf '\n'
              end)
           ctx.pins;
       pin
@@ -608,15 +656,15 @@ let emit_mov_slot ctx reg name =
   if reg <> src then
     match mov_reg_prefix reg with
     | "" ->
-        Buffer.add_string ctx.buf "    mov ";
-        Buffer.add_string ctx.buf reg;
-        Buffer.add_string ctx.buf ", ";
-        Buffer.add_string ctx.buf src;
-        Buffer.add_char ctx.buf '\n'
+        out_add_string ctx.buf "    mov ";
+        out_add_string ctx.buf reg;
+        out_add_string ctx.buf ", ";
+        out_add_string ctx.buf src;
+        out_add_char ctx.buf '\n'
     | prefix ->
-        Buffer.add_string ctx.buf prefix;
-        Buffer.add_string ctx.buf src;
-        Buffer.add_char ctx.buf '\n'
+        out_add_string ctx.buf prefix;
+        out_add_string ctx.buf src;
+        out_add_char ctx.buf '\n'
 
 (* hark sla-size: SA_IMM32_MOV=1 loads a 64-bit register with an
    immediate in [0, 2^32) through its 32-bit name (mov ecx, n:
@@ -652,18 +700,18 @@ let emit_mov_imm ctx reg n =
     then (match reg32_of reg with Some r -> r | None -> reg)
     else reg
   in
-  Buffer.add_string ctx.buf "    mov ";
-  Buffer.add_string ctx.buf reg;
-  Buffer.add_string ctx.buf ", ";
+  out_add_string ctx.buf "    mov ";
+  out_add_string ctx.buf reg;
+  out_add_string ctx.buf ", ";
   add_int64 ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_lea ctx reg target =
-  Buffer.add_string ctx.buf "    lea ";
-  Buffer.add_string ctx.buf reg;
-  Buffer.add_string ctx.buf ", [rip + ";
-  Buffer.add_string ctx.buf target;
-  Buffer.add_string ctx.buf "]\n"
+  out_add_string ctx.buf "    lea ";
+  out_add_string ctx.buf reg;
+  out_add_string ctx.buf ", [rip + ";
+  out_add_string ctx.buf target;
+  out_add_string ctx.buf "]\n"
 
 let load_op ctx reg operand =
   if reg = "rax" then
@@ -702,11 +750,11 @@ let load_arg_op ctx reg operand =
   | Reg r
     when pin_of ctx r <> None && Hashtbl.mem ctx.stale_pins r ->
       if reg = "rax" then ctx.rax_cache <- Some r;
-      Buffer.add_string ctx.buf "    mov ";
-      Buffer.add_string ctx.buf reg;
-      Buffer.add_string ctx.buf ", ";
-      Buffer.add_string ctx.buf (slot_op ctx r);
-      Buffer.add_char ctx.buf '\n'
+      out_add_string ctx.buf "    mov ";
+      out_add_string ctx.buf reg;
+      out_add_string ctx.buf ", ";
+      out_add_string ctx.buf (slot_op ctx r);
+      out_add_char ctx.buf '\n'
   | _ -> load_op ctx reg operand
 
 let store_op ctx reg dst =
@@ -721,15 +769,15 @@ let store_op ctx reg dst =
       let slot = slot_op ctx dst in
       (match mov_reg_suffix reg with
        | "" ->
-           Buffer.add_string ctx.buf "    mov ";
-           Buffer.add_string ctx.buf slot;
-           Buffer.add_string ctx.buf ", ";
-           Buffer.add_string ctx.buf reg;
-           Buffer.add_char ctx.buf '\n'
+           out_add_string ctx.buf "    mov ";
+           out_add_string ctx.buf slot;
+           out_add_string ctx.buf ", ";
+           out_add_string ctx.buf reg;
+           out_add_char ctx.buf '\n'
        | suffix ->
-           Buffer.add_string ctx.buf "    mov ";
-           Buffer.add_string ctx.buf slot;
-           Buffer.add_string ctx.buf suffix)
+           out_add_string ctx.buf "    mov ";
+           out_add_string ctx.buf slot;
+           out_add_string ctx.buf suffix)
 
 (* peephole helpers: imm32 folding is only sound when sign-extending
    the imm32 reproduces the full 64-bit value *)
@@ -770,8 +818,8 @@ let local_label ctx name = ctx.label_prefix ^ sanitize name
 (* direct-write form: clean names sanitize to themselves, so a
    jump/label line needs no concatenated label string *)
 let add_local_label ctx name =
-  Buffer.add_string ctx.buf ctx.label_prefix;
-  Buffer.add_string ctx.buf (sanitize name)
+  out_add_string ctx.buf ctx.label_prefix;
+  out_add_string ctx.buf (sanitize name)
 
 let ret_label ctx = ctx.ret_label_str
 
@@ -812,23 +860,23 @@ let mem_ref addr_reg offset =
 (* write "[addr + off]" fragments straight into the buffer *)
 let add_mem_ref ctx addr_reg offset =
   let off = Int64.to_int offset in
-  Buffer.add_char ctx.buf '[';
-  Buffer.add_string ctx.buf addr_reg;
+  out_add_char ctx.buf '[';
+  out_add_string ctx.buf addr_reg;
   if off > 0 then begin
-    Buffer.add_string ctx.buf " + ";
+    out_add_string ctx.buf " + ";
     add_int ctx off
   end else if off < 0 then begin
-    Buffer.add_string ctx.buf " - ";
+    out_add_string ctx.buf " - ";
     add_int ctx (-off)
   end;
-  Buffer.add_char ctx.buf ']'
+  out_add_char ctx.buf ']'
 
 let emit_load_mem ctx mnemonic ty offset =
-  Buffer.add_string ctx.buf mnemonic;
-  Buffer.add_string ctx.buf (width_suffix ty);
-  Buffer.add_char ctx.buf ' ';
+  out_add_string ctx.buf mnemonic;
+  out_add_string ctx.buf (width_suffix ty);
+  out_add_char ctx.buf ' ';
   add_mem_ref ctx "rax" offset;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_load ctx dst ty base offset =
   if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
@@ -851,9 +899,9 @@ let emit_load ctx dst ty base offset =
        emit_load_mem ctx "    movsd xmm0, " ty offset;
        emit ctx "    movq rax, xmm0"
    | _ ->
-       Buffer.add_string ctx.buf "    mov rax, ";
+       out_add_string ctx.buf "    mov rax, ";
        add_mem_ref ctx "rax" offset;
-       Buffer.add_char ctx.buf '\n');
+       out_add_char ctx.buf '\n');
   store_op ctx "rax" dst
   end
 
@@ -862,10 +910,10 @@ let emit_store ctx base offset value ty =
   load_op ctx "rcx" value;
   load_op ctx "rax" (Reg base);
   let emit_store_mem mnemonic suffix =
-    Buffer.add_string ctx.buf mnemonic;
+    out_add_string ctx.buf mnemonic;
     add_mem_ref ctx "rax" offset;
-    Buffer.add_string ctx.buf suffix;
-    Buffer.add_char ctx.buf '\n'
+    out_add_string ctx.buf suffix;
+    out_add_char ctx.buf '\n'
   in
   (match sty with
    | F32 ->
@@ -944,7 +992,12 @@ let emit_op ctx dst op a b c target_ty =
                   rax form is required (interval-colored temps) *)
                r = dst
                || (match b with
-                   | Some (Reg br) -> pin_of ctx br <> Some pin
+                   | Some (Reg br) ->
+                       pin_of ctx br <> Some pin
+                       || (match op with
+                           | Op_add | Op_mul | Op_and | Op_or
+                           | Op_xor -> true
+                           | _ -> false)
                    | _ -> true)
            | _ -> false)
           && (match target_ty with
@@ -961,6 +1014,44 @@ let emit_op ctx dst op a b c target_ty =
          | Op_add -> "add" | Op_sub -> "sub" | Op_mul -> "imul"
          | Op_and -> "and" | Op_or -> "or" | _ -> "xor"
        in
+       let lea_done =
+         match op, a, imm32_opt (b_required ()) with
+         | (Op_add | Op_sub), Reg r, Some n
+           when r <> dst && not (op = Op_sub && n = -2147483648L) ->
+             (match pin_of ctx r with
+              | Some rpin ->
+                  ignore (pin_operand ctx r);
+                  let d = if op = Op_add then n else Int64.neg n in
+                  emit4 ctx "    lea " pin
+                    (", [" ^ rpin
+                     ^ (if d >= 0L then "+" else "")
+                     ^ Int64.to_string d ^ "]") "";
+                  true
+              | None -> false)
+         | _ -> false
+       in
+       let comm_done =
+         if lea_done then true
+         else
+           match op, a, b with
+           | (Op_add | Op_mul | Op_and | Op_or | Op_xor),
+             Reg r, Some (Reg br)
+             when r <> dst && pin_of ctx br = Some pin ->
+               (* dst pin already holds rhs; commutative op
+                  folds lhs in directly instead of the rax
+                  round-trip the mov pin, lhs would need *)
+               ignore (pin_operand ctx br);
+               let mnemonic =
+                 match op with
+                 | Op_add -> "add" | Op_mul -> "imul"
+                 | Op_and -> "and" | Op_or -> "or" | _ -> "xor"
+               in
+               emit4 ctx "    " mnemonic (" " ^ pin ^ ", ")
+                 (pin_operand ctx r);
+               true
+           | _ -> false
+       in
+       if not comm_done then begin
        (match a with
         | Reg r when r = dst ->
             ignore (pin_operand ctx r)
@@ -984,10 +1075,28 @@ let emit_op ctx dst op a b c target_ty =
              | v ->
                  load_op ctx "rcx" v;
                  emit4 ctx "    " mnemonic (" " ^ pin ^ ", rcx") ""));
+       end;
        Hashtbl.remove ctx.stale_pins dst;
        Hashtbl.replace ctx.dirty_pins dst ();
        if ctx.rax_cache = Some dst then ctx.rax_cache <- None
    | Op_add | Op_sub | Op_mul | Op_and | Op_or | Op_xor ->
+       let lea_done =
+         match op, a, imm32_opt (b_required ()) with
+         | (Op_add | Op_sub), Reg r, Some n
+           when not (op = Op_sub && n = -2147483648L) ->
+             (match pin_of ctx r with
+              | Some rpin ->
+                  ignore (pin_operand ctx r);
+                  let d = if op = Op_add then n else Int64.neg n in
+                  emit3 ctx "    lea rax, ["
+                    (rpin ^ (if d >= 0L then "+" else "")
+                     ^ Int64.to_string d ^ "]") "";
+                  ctx.rax_cache <- None;
+                  true
+              | None -> false)
+         | _ -> false
+       in
+       if not lea_done then begin
        load_op ctx "rax" a;
        let mnemonic =
          match op with
@@ -1014,6 +1123,7 @@ let emit_op ctx dst op a b c target_ty =
              | v ->
                  load_op ctx "rcx" v;
                  emit3 ctx "    " mnemonic " rax, rcx"));
+       end;
        trunc ();
        store_op ctx "rax" dst
    | Op_sdiv | Op_div | Op_udiv | Op_srem | Op_rem | Op_urem ->
@@ -2506,6 +2616,11 @@ let mem2reg (fsig : func_sig) (insts : instruction array) lo hi =
        to dst and drop the copy, when dst is not touched between
        definition and copy.  Turns s2 = add s, i; s#m2r = s2 into
        s#m2r = add s, i.
+   (1b) local form of (1) for reused temp names (i2 defined
+       in two loops): nearest src definition within 32 in a
+       straight segment, dst untouched between, src value-dead
+       after the copy on every path before redefinition
+       (bounded CFG reachability; Try/Panic/Return exits).
    (2) dst = src where dst is defined once and used once (Op
        operand / Br cond / Return value) with src not rewritten
        in between: substitute src at the use, drop the copy.
@@ -2573,25 +2688,125 @@ let coalesce (insts : instruction array) lo hi =
       | Borrow r -> Some (Borrow { r with dst })
       | _ -> None
     in
+    let coal_label_idx : (string, int) Hashtbl.t option ref =
+      ref None
+    in
+    let dead_after idx name =
+      let label_idx =
+        match !coal_label_idx with
+        | Some t -> t
+        | None ->
+            let t = Hashtbl.create 16 in
+            for k = lo to hi - 1 do
+              match out.(k - lo).body with
+              | Label l -> Hashtbl.replace t l k
+              | _ -> ()
+            done;
+            coal_label_idx := Some t;
+            t
+      in
+      let succs i =
+        let lab l =
+          match Hashtbl.find_opt label_idx l with
+          | Some j -> [ j ] | None -> []
+        in
+        match out.(i - lo).body with
+        | Jmp l -> lab l
+        | Br { then_label; else_label; _ } ->
+            lab then_label @ lab else_label
+        | Br_null { null_label; notnull_label; _ } ->
+            lab null_label @ lab notnull_label
+        | Return _ | Early_return | Panic _ | Panic_msg _ -> []
+        | _ -> if i + 1 < hi then [ i + 1 ] else []
+      in
+      let seen = Hashtbl.create 64 in
+      let stack = ref (succs idx) in
+      let visited = ref 0 in
+      let dead = ref true in
+      while !stack <> [] && !dead do
+        let i = List.hd !stack in
+        stack := List.tl !stack;
+        if not (Hashtbl.mem seen i) then begin
+          Hashtbl.replace seen i ();
+          incr visited;
+          if !visited > 2048 then dead := false
+          else
+            match out.(i - lo).body with
+            | Native _ -> dead := false
+            | Release _ | Move_inst _ ->
+                stack := succs i @ !stack
+            | _ ->
+                let (rs, ws) = inst_reads_writes out.(i - lo) in
+                if List.mem name rs then dead := false
+                else if not (List.mem name ws) then
+                  stack := succs i @ !stack
+        end
+      done;
+      !dead
+    in
     for i = lo to hi - 1 do
       match out.(i - lo).body with
       | Assign { dst; src = Reg src } when dst <> src ->
+          let try_rename d =
+            if d < i && i - d <= 32
+               && not (touched_between d i dst)
+            then
+              match rename_def out.(d - lo).body dst with
+              | Some nb ->
+                  out.(d - lo) <- { out.(d - lo) with body = nb };
+                  out.(i - lo) <-
+                    { out.(i - lo) with
+                      body = Assign { dst; src = Reg dst } };
+                  changed := true;
+                  true
+              | None -> false
+            else false
+          in
           let done1 =
             if cnt defs src = 1 && cnt uses src = 1 then
               match Hashtbl.find_opt defidx src with
-              | Some d when d < i && i - d <= 32
-                            && not (touched_between d i dst) ->
-                  (match rename_def out.(d - lo).body dst with
-                   | Some nb ->
-                       out.(d - lo) <- { out.(d - lo) with body = nb };
-                       out.(i - lo) <-
-                         { out.(i - lo) with
-                           body = Assign { dst; src = Reg dst } };
-                       changed := true;
-                       true
-                   | None -> false)
-              | _ -> false
-            else false
+              | Some d -> try_rename d
+              | None -> false
+            else begin
+              (* local form (1b): nearest src def in a straight
+                 segment, src value-dead after the copy *)
+              let d = ref (-1) in
+              let k = ref (i - 1) in
+              while !d < 0 && !k >= lo && i - !k <= 32 do
+                (match out.(!k - lo).body with
+                 | Label _ | Jmp _ | Br _ | Br_null _ | Call _
+                 | Call_indirect _ | Return _ | Early_return
+                 | Try_op _ | Try_bare _ | Panic _ | Panic_msg _
+                 | Native _ | Va_op _ -> k := lo - 1
+                 | _ ->
+                     let (_, ws) =
+                       inst_reads_writes out.(!k - lo)
+                     in
+                     if List.mem src ws then d := !k
+                     else decr k)
+              done;
+              if !d < 0 then false
+              else begin
+                let (drs, _) = inst_reads_writes out.(!d - lo) in
+                (* src reads between def and copy must be plain
+                   value forms (renaming the def to dst changes
+                   what those reads name, not the value) *)
+                let reads_ok = ref true in
+                for k = !d + 1 to i - 1 do
+                  let (rs, _) = inst_reads_writes out.(k - lo) in
+                  if List.mem src rs then
+                    (match out.(k - lo).body with
+                     | Op _ | Assign _ | Call _ | Br _
+                     | Return _ | Release _ | Move_inst _ -> ()
+                     | Store { move = false; _ } -> ()
+                     | _ -> reads_ok := false)
+                done;
+                !reads_ok
+                && not (List.mem src drs)
+                && dead_after i src
+                && try_rename !d
+              end
+            end
           in
           if not done1 then begin
             (* local form: dst may be redefined elsewhere (the
@@ -2667,7 +2882,8 @@ let coalesce (insts : instruction array) lo hi =
    semantics and prescan type inference still sees each
    definition before its uses.  SA_MEM2REG=0 disables. *)
 let tmp_color (insts : instruction array) lo hi =
-  if not mem2reg_on || hi - lo < 32 then None
+  if not mem2reg_on || Sys.getenv_opt "SA_TMP_COLOR" = Some "0"
+     || hi - lo < 32 then None
   else if hi - lo > 4096
           && not (let rec go i =
                     i < hi
@@ -2772,7 +2988,10 @@ let tmp_color (insts : instruction array) lo hi =
                      cname
                    end else pick rest
              in
-             let cname = pick !colors in
+             (* oldest color first: concentrate temps into the
+                earliest (hottest) synthetic name so it wins a
+                pin and later temps ride it pin-direct *)
+             let cname = pick (List.rev !colors) in
              if cname <> name then begin
                changed := true;
                (match out.(di - lo).body with
@@ -2800,6 +3019,540 @@ let tmp_color (insts : instruction array) lo hi =
         if !changed then Some (out, 0, n) else None
   end
 
+(* BEAR available-expression CSE (2026-12-30): pure integer
+   Op recomputed with identical Reg/Imm operands (qs len =
+   hi-lo at entry, span = hi-lo again in the go block) becomes
+   a copy of the first definition when the expression is
+   available on every path (meet = intersect; a write of an
+   operand or of the first dst kills it; Try/Panic/Return are
+   exits).  Coalesce/mirror then usually erase the copy.
+   Float/div/rem/load/call shapes excluded.  SA_MEM2REG=0
+   disables. *)
+let cse_copy (insts : instruction array) lo hi =
+  if not mem2reg_on || Sys.getenv_opt "SA_CSE" = Some "0"
+     || hi - lo < 8 then None
+  else begin
+    let n = hi - lo in
+    let pure_op = function
+      | Op_add | Op_sub | Op_mul | Op_and | Op_or | Op_xor
+      | Op_shl | Op_lshr | Op_shr | Op_eq | Op_ne | Op_slt
+      | Op_sle | Op_sgt | Op_sge | Op_ult | Op_ule | Op_ugt
+      | Op_uge | Op_lt | Op_gt -> true
+      | _ -> false
+    in
+    let operand_ok = function
+      | Reg _ | Imm _ | Imm_u _ -> true
+      | _ -> false
+    in
+    let bail = ref false in
+    (* expr key -> (first index, first dst, operand regs) *)
+    let exprs
+        : (op_kind * value * value option * value option,
+           int * string * string list) Hashtbl.t =
+      Hashtbl.create 32
+    in
+    let repeats = ref [] in
+    for i = lo to hi - 1 do
+      match insts.(i).body with
+      | Native _ | Va_op _ -> bail := true
+      | Op { dst; op; a; b; c; target_ty = None }
+        when pure_op op && operand_ok a
+             && (match b with Some v -> operand_ok v | None -> true)
+             && (match c with Some v -> operand_ok v | None -> true) ->
+          let key = (op, a, b, c) in
+          (match Hashtbl.find_opt exprs key with
+           | Some (fi, fdst, _) when fdst <> dst ->
+               repeats := (i, dst, fi, fdst) :: !repeats
+           | Some _ -> ()
+           | None ->
+               let regs =
+                 List.filter_map
+                   (function Reg r -> Some r | _ -> None)
+                   (a :: (match b with Some v -> [ v ] | None -> [])
+                    @ (match c with Some v -> [ v ] | None -> []))
+               in
+               Hashtbl.replace exprs key (i, dst, regs))
+      | _ -> ()
+    done;
+    let repeats = List.rev !repeats in
+    if !bail || repeats = [] || Hashtbl.length exprs > 62 then None
+    else begin
+      let keys =
+        Hashtbl.fold (fun k v acc -> (k, v) :: acc) exprs []
+      in
+      let nexpr = List.length keys in
+      let expr_bit : (int, int) Hashtbl.t = Hashtbl.create 16 in
+      let kill_names = Array.make nexpr [] in
+      List.iteri
+        (fun k (_, (fi, fdst, regs)) ->
+           Hashtbl.replace expr_bit fi k;
+           kill_names.(k) <- fdst :: regs)
+        keys;
+      let label_idx : (string, int) Hashtbl.t = Hashtbl.create 16 in
+      for i = lo to hi - 1 do
+        match insts.(i).body with
+        | Label l -> Hashtbl.replace label_idx l i
+        | _ -> ()
+      done;
+      let succs i =
+        let lab l =
+          match Hashtbl.find_opt label_idx l with
+          | Some j -> [ j ] | None -> []
+        in
+        match insts.(i).body with
+        | Jmp l -> lab l
+        | Br { then_label; else_label; _ } ->
+            lab then_label @ lab else_label
+        | Br_null { null_label; notnull_label; _ } ->
+            lab null_label @ lab notnull_label
+        | Return _ | Early_return | Panic _ | Panic_msg _ -> []
+        | _ -> if i + 1 < hi then [ i + 1 ] else []
+      in
+      let all_ones =
+        Int64.sub (Int64.shift_left 1L nexpr) 1L
+      in
+      let in_mask = Array.make n all_ones in
+      in_mask.(0) <- 0L;
+      let in_queue = Array.make n true in
+      let queue = ref (List.init n (fun k -> lo + k)) in
+      while !queue <> [] do
+        let i = List.hd !queue in
+        queue := List.tl !queue;
+        in_queue.(i - lo) <- false;
+        let (_, ws) = inst_reads_writes insts.(i) in
+        let out = ref in_mask.(i - lo) in
+        for k = 0 to nexpr - 1 do
+          if List.exists (fun w -> List.mem w kill_names.(k)) ws
+          then
+            out :=
+              Int64.logand !out
+                (Int64.lognot (Int64.shift_left 1L k))
+        done;
+        (match Hashtbl.find_opt expr_bit i with
+         | Some k ->
+             out := Int64.logor !out (Int64.shift_left 1L k)
+         | None -> ());
+        List.iter
+          (fun j ->
+             let merged = Int64.logand in_mask.(j - lo) !out in
+             if merged <> in_mask.(j - lo) then begin
+               in_mask.(j - lo) <- merged;
+               if not in_queue.(j - lo) then begin
+                 in_queue.(j - lo) <- true;
+                 queue := j :: !queue
+               end
+             end)
+          (succs i)
+      done;
+      let out = Array.sub insts lo n in
+      let changed = ref false in
+      List.iter
+        (fun (i, dst, fi, fdst) ->
+           match Hashtbl.find_opt expr_bit fi with
+           | Some k
+             when Int64.logand in_mask.(i - lo)
+                    (Int64.shift_left 1L k) <> 0L ->
+               changed := true;
+               out.(i - lo) <-
+                 { out.(i - lo) with
+                   body = Assign { dst; src = Reg fdst } }
+           | _ -> ())
+        repeats;
+      if !changed then Some (out, 0, n) else None
+    end
+  end
+
+(* BEAR mirror-slot liveness elimination (2026-12-30, sort
+   25%-slower ruling): mem2reg turns a scalar stack slot into
+   a variable x#m2r, but every frontend load of the slot is
+   still a copy dst = x#m2r whose value uses read dst's own
+   home (mirror) slot -- and dst often wins a pin of its own
+   (qs: j copy pinned r14 next to j#m2r r12, hi left in its
+   mirror slot compared from memory every iteration).
+   Provable subset of the expert Q8 unified-liveness design:
+   available-copies dataflow over the CFG (meet = intersect;
+   a write of dst or src kills the copy; Try/Panic/Return are
+   exit edges with no resume, Try fallthrough is the success
+   edge).  Only copies out of a mem2reg scalar or a parameter participate:
+   a mem2reg value is a proven non-pointer and a parameter
+   is already a safepoint root in its own home, so the root
+   set is unchanged either way, and Release of dst stays the
+   no-op it already was (alloc-root provenance is single-def
+   Alloc, which a copy dst never is; root tracing follows
+   Assign, so base substitution preserves provenance).  Value uses where the copy is
+   available on every path are rewritten to src; the copy
+   assign itself is deleted only when every value read of
+   dst reachable from the copy without an intervening dst
+   redefinition was rewritten (unrewritten forms -- Try src,
+   move-store values, borrow/cast -- keep the
+   assign, so their slot stays authoritative).  Native/Va_op
+   bail the whole function.  SA_MEM2REG=0 disables. *)
+let mirror_copy fsig (insts : instruction array) lo hi =
+  if not mem2reg_on || hi - lo < 8 then None
+  else begin
+    let n = hi - lo in
+    let is_m2r s =
+      let rec go i =
+        i + 4 <= String.length s
+        && (String.sub s i 4 = "#m2r" || go (i + 1))
+      in
+      go 0
+    in
+    let params =
+      List.fold_left (fun acc p -> p.pname :: acc) [] fsig.params
+    in
+    let bail = ref false in
+    let copies = ref [] in
+    for i = lo to hi - 1 do
+      match insts.(i).body with
+      | Native _ | Va_op _ -> bail := true
+      | Assign { dst; src = Reg src }
+        when dst <> src && (is_m2r src || List.mem src params)
+             && not (is_m2r dst)
+             && not (List.mem dst params)
+             && not (Util.ends_with dst "\000status") ->
+          copies := (i, dst, src, true) :: !copies
+      | Assign { dst; src = Reg src }
+        when dst <> src && is_m2r dst && not (is_m2r src)
+             && not (Util.ends_with src "\000status") ->
+          (* store copy x#m2r = src: later src reads may use
+             x#m2r (the assign itself is the loop-carried update
+             and is never deleted); this exposes the src
+             definition to coalesce renaming *)
+          copies := (i, src, dst, false) :: !copies
+      | _ -> ()
+    done;
+    let copies = List.rev !copies in
+    if !bail || copies = [] || List.length copies > 62 then None
+    else begin
+      let npairs = List.length copies in
+      let pair_dst =
+        Array.of_list (List.map (fun (_, d, _, _) -> d) copies) in
+      let pair_src =
+        Array.of_list (List.map (fun (_, _, s, _) -> s) copies) in
+      let copy_bit : (int, int) Hashtbl.t = Hashtbl.create 16 in
+      List.iteri
+        (fun k (i, _, _, _) -> Hashtbl.replace copy_bit i k) copies;
+      let label_idx : (string, int) Hashtbl.t = Hashtbl.create 16 in
+      for i = lo to hi - 1 do
+        match insts.(i).body with
+        | Label l -> Hashtbl.replace label_idx l i
+        | _ -> ()
+      done;
+      let succs i =
+        let fall = if i + 1 < hi then [ i + 1 ] else [] in
+        let lab l =
+          match Hashtbl.find_opt label_idx l with
+          | Some j -> [ j ]
+          | None -> []
+        in
+        match insts.(i).body with
+        | Jmp l -> lab l
+        | Br { then_label; else_label; _ } ->
+            lab then_label @ lab else_label
+        | Br_null { null_label; notnull_label; _ } ->
+            lab null_label @ lab notnull_label
+        | Return _ | Early_return | Panic _ | Panic_msg _ -> []
+        | _ -> fall
+      in
+      let succ_arr = Array.init n (fun k -> succs (lo + k)) in
+      let kill_mask i =
+        let (_, ws) = inst_reads_writes insts.(i) in
+        let m = ref 0L in
+        for k = 0 to npairs - 1 do
+          if List.mem pair_dst.(k) ws || List.mem pair_src.(k) ws
+          then m := Int64.logor !m (Int64.shift_left 1L k)
+        done;
+        !m
+      in
+      let all_ones =
+        if npairs = 64 then -1L
+        else Int64.sub (Int64.shift_left 1L npairs) 1L
+      in
+      let in_mask = Array.make n all_ones in
+      in_mask.(0) <- 0L;
+      let in_queue = Array.make n true in
+      let queue = ref (List.init n (fun k -> lo + k)) in
+      while !queue <> [] do
+        let i = List.hd !queue in
+        queue := List.tl !queue;
+        in_queue.(i - lo) <- false;
+        let out =
+          let m =
+            Int64.logand in_mask.(i - lo)
+              (Int64.lognot (kill_mask i))
+          in
+          match Hashtbl.find_opt copy_bit i with
+          | Some k -> Int64.logor m (Int64.shift_left 1L k)
+          | None -> m
+        in
+        List.iter
+          (fun j ->
+             let merged = Int64.logand in_mask.(j - lo) out in
+             if merged <> in_mask.(j - lo) then begin
+               in_mask.(j - lo) <- merged;
+               if not in_queue.(j - lo) then begin
+                 in_queue.(j - lo) <- true;
+                 queue := j :: !queue
+               end
+             end)
+          succ_arr.(i - lo)
+      done;
+      (* dst -> src available at instruction i, if any *)
+      let avail_src i dst =
+        let m = in_mask.(i - lo) in
+        let found = ref None in
+        for k = 0 to npairs - 1 do
+          if pair_dst.(k) = dst
+             && Int64.logand m (Int64.shift_left 1L k) <> 0L
+          then found := Some pair_src.(k)
+        done;
+        !found
+      in
+      let out = Array.sub insts lo n in
+      let changed = ref false in
+      let sub_val i = function
+        | Reg r ->
+            (match avail_src i r with
+             | Some s -> changed := true; Reg s
+             | None -> Reg r)
+        | v -> v
+      in
+      let sub_name i r =
+        match avail_src i r with
+        | Some s -> changed := true; s
+        | None -> r
+      in
+      for i = lo to hi - 1 do
+        let ins = out.(i - lo) in
+        let body =
+          match ins.body with
+          | Op r ->
+              Op { r with a = sub_val i r.a;
+                          b = Option.map (sub_val i) r.b;
+                          c = Option.map (sub_val i) r.c }
+          | Assign r when not (Hashtbl.mem copy_bit i) ->
+              Assign { r with src = sub_val i r.src }
+          | Br r -> Br { r with cond = sub_name i r.cond }
+          | Br_null r -> Br_null { r with reg = sub_name i r.reg }
+          | Call r ->
+              Call { r with args =
+                       List.map
+                         (fun a -> { a with aval = sub_val i a.aval })
+                         r.args }
+          | Call_indirect r ->
+              Call_indirect { r with args =
+                                List.map
+                                  (fun a ->
+                                     { a with aval = sub_val i a.aval })
+                                  r.args }
+          | Store r when not r.move ->
+              Store { r with base = sub_name i r.base;
+                             value = sub_val i r.value }
+          | Atomic_store r when not r.move ->
+              Atomic_store { r with base = sub_name i r.base;
+                                    value = sub_val i r.value }
+          | Cmpxchg r ->
+              Cmpxchg { r with base = sub_name i r.base;
+                               expected = sub_val i r.expected;
+                               new_value = sub_val i r.new_value }
+          | Atomic_rmw r ->
+              Atomic_rmw { r with base = sub_name i r.base;
+                                  value = sub_val i r.value }
+          | Ptr_add r ->
+              Ptr_add { r with base = sub_name i r.base;
+                               off = sub_val i r.off }
+          | Load r -> Load { r with base = sub_name i r.base }
+          | Store r when r.move ->
+              Store { r with base = sub_name i r.base }
+          | Atomic_load r ->
+              Atomic_load { r with base = sub_name i r.base }
+          | Atomic_store r when r.move ->
+              Atomic_store { r with base = sub_name i r.base }
+          | Alloc r -> Alloc { r with size = sub_val i r.size }
+          | Return (Some v) -> Return (Some (sub_val i v))
+          | Panic v -> Panic (sub_val i v)
+          | Panic_msg r ->
+              Panic_msg { code = sub_val i r.code;
+                                 msg = Option.map (sub_val i) r.msg;
+                                 len = Option.map (sub_val i) r.len }
+          | Memcpy r -> Memcpy { r with n = sub_val i r.n }
+          | Memmove r -> Memmove { r with n = sub_val i r.n }
+          | Memset r ->
+              Memset { r with val_byte = sub_val i r.val_byte;
+                              n = sub_val i r.n }
+          | Assert_pred r ->
+              Assert_pred { r with bound = sub_val i r.bound }
+          | b -> b
+        in
+        if body != ins.body then out.(i - lo) <- { ins with body }
+      done;
+      (* delete a copy assign only if no unrewritten value read
+         of dst is reachable from it before dst is redefined *)
+      let value_reads_dst i dst =
+        (* reads in the ORIGINAL body that still name dst after
+           rewriting, excluding Release/Move bookkeeping *)
+        let (rs, _) = inst_reads_writes out.(i - lo) in
+        List.mem dst rs
+        && (match out.(i - lo).body with
+            | Release _ | Move_inst _ -> false
+            | _ -> true)
+      in
+      List.iter
+        (fun (ci, dst, _src, deletable) ->
+           if deletable then begin
+           let seen = Array.make n false in
+           let stack = ref (succ_arr.(ci - lo)) in
+           let blocked = ref false in
+           while !stack <> [] && not !blocked do
+             let i = List.hd !stack in
+             stack := List.tl !stack;
+             if not seen.(i - lo) then begin
+               seen.(i - lo) <- true;
+               if value_reads_dst i dst then blocked := true
+               else begin
+                 let (_, ws) = inst_reads_writes insts.(i) in
+                 if not (List.mem dst ws) then
+                   stack := succ_arr.(i - lo) @ !stack
+               end
+             end
+           done;
+           if not !blocked then begin
+             changed := true;
+             out.(ci - lo) <-
+               { out.(ci - lo) with
+                 body = Assign { dst; src = Reg dst } }
+           end
+           end)
+        copies;
+      if !changed then Some (out, 0, n) else None
+    end
+  end
+
+(* BEAR index displacement folding (2026-12-30): the shape
+     idx = add/sub src, imm; off = mul/shl idx, scale;
+     p = ptr_add base, off; t = load p+disp / store p+disp
+   with idx value-dead after the access becomes
+     off = mul/shl src, scale; p = ptr_add base, off;
+     access at disp +- imm*scale
+   so index fusion emits [base+src*scale+disp'] and the idx
+   lea disappears (verify loop prev = a[i-1]).  Straight
+   four-instruction segment; idx liveness is bounded CFG
+   reachability (Try/Panic/Return exits, Native blocks). *)
+let index_disp (insts : instruction array) lo hi =
+  if not mem2reg_on || hi - lo < 8 then None
+  else begin
+    let n = hi - lo in
+    let label_idx : (string, int) Hashtbl.t = Hashtbl.create 16 in
+    for i = lo to hi - 1 do
+      match insts.(i).body with
+      | Label l -> Hashtbl.replace label_idx l i
+      | _ -> ()
+    done;
+    let succs i =
+      let lab l =
+        match Hashtbl.find_opt label_idx l with
+        | Some j -> [ j ] | None -> []
+      in
+      match insts.(i).body with
+      | Jmp l -> lab l
+      | Br { then_label; else_label; _ } ->
+          lab then_label @ lab else_label
+      | Br_null { null_label; notnull_label; _ } ->
+          lab null_label @ lab notnull_label
+      | Return _ | Early_return | Panic _ | Panic_msg _ -> []
+      | _ -> if i + 1 < hi then [ i + 1 ] else []
+    in
+    let dead_after idx name =
+      let seen = Hashtbl.create 64 in
+      let stack = ref (succs idx) in
+      let visited = ref 0 in
+      let dead = ref true in
+      while !stack <> [] && !dead do
+        let i = List.hd !stack in
+        stack := List.tl !stack;
+        if not (Hashtbl.mem seen i) then begin
+          Hashtbl.replace seen i ();
+          incr visited;
+          if !visited > 2048 then dead := false
+          else
+            match insts.(i).body with
+            | Native _ -> dead := false
+            | Release _ | Move_inst _ ->
+                stack := succs i @ !stack
+            | _ ->
+                let (rs, ws) = inst_reads_writes insts.(i) in
+                if List.mem name rs then dead := false
+                else if not (List.mem name ws) then
+                  stack := succs i @ !stack
+        end
+      done;
+      !dead
+    in
+    let out = Array.sub insts lo n in
+    let changed = ref false in
+    for i = lo to hi - 4 do
+      match insts.(i).body, insts.(i + 1).body,
+            insts.(i + 2).body, insts.(i + 3).body with
+      | Op { dst = idx; op = (Op_add | Op_sub) as aop;
+             a = Reg src; b = Some (Imm imm | Imm_u imm);
+             c = None; target_ty = None },
+        Op { dst = off; op = mop; a = Reg idx2;
+             b = Some bv; c = None; target_ty = None },
+        Ptr_add { dst = ptr; base; off = Reg off2 },
+        ((Load { base = ptr2; offset = disp; ty = I64;
+                 is_take = false; _ }
+          | Store { base = ptr2; offset = disp;
+                    ty = (None | Some I64); move = false; _ })
+         as access)
+        when idx = idx2 && off = off2 && ptr = ptr2
+             && idx <> src && idx <> off && idx <> ptr
+             && src <> off && src <> ptr && base <> off
+             && Int64.abs imm <= 268435456L ->
+          let scale =
+            match mop, bv with
+            | Op_mul, (Imm 1L | Imm_u 1L) -> Some 1L
+            | Op_mul, (Imm 2L | Imm_u 2L) -> Some 2L
+            | Op_mul, (Imm 4L | Imm_u 4L) -> Some 4L
+            | Op_mul, (Imm 8L | Imm_u 8L) -> Some 8L
+            | Op_shl, (Imm 0L | Imm_u 0L) -> Some 1L
+            | Op_shl, (Imm 1L | Imm_u 1L) -> Some 2L
+            | Op_shl, (Imm 2L | Imm_u 2L) -> Some 4L
+            | Op_shl, (Imm 3L | Imm_u 3L) -> Some 8L
+            | _ -> None
+          in
+          (match scale with
+           | Some scale when dead_after (i + 3) idx ->
+               let delta =
+                 Int64.mul imm scale
+                 |> if aop = Op_add then Fun.id else Int64.neg
+               in
+               let disp' = Int64.add disp delta in
+               if Int64.abs disp' < 1073741824L then begin
+                 changed := true;
+                 out.(i - lo) <-
+                   { out.(i - lo) with
+                     body = Assign { dst = idx; src = Reg idx } };
+                 out.(i + 1 - lo) <-
+                   { out.(i + 1 - lo) with
+                     body =
+                       Op { dst = off; op = mop; a = Reg src;
+                            b = Some bv; c = None;
+                            target_ty = None } };
+                 out.(i + 3 - lo) <-
+                   { out.(i + 3 - lo) with
+                     body =
+                       (match access with
+                        | Load r -> Load { r with offset = disp' }
+                        | Store r -> Store { r with offset = disp' }
+                        | _ -> assert false) }
+               end
+           | _ -> ())
+      | _ -> ()
+    done;
+    if !changed then Some (out, 0, n) else None
+  end
+
 let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~clear_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~bool_tag ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
@@ -2814,6 +3567,21 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
   in
   let (insts, lo, hi) =
     match mem2reg fsig insts lo hi with
+    | Some (a, lo', hi') -> (a, lo', hi')
+    | None -> (insts, lo, hi) in
+  (* mirror_copy before coalesce: substituted uses expose the
+     i2 = add i#m2r, 1 / i#m2r = i2 chains coalesce renames
+     into pin-direct increments *)
+  let (insts, lo, hi) =
+    match cse_copy insts lo hi with
+    | Some (a, lo', hi') -> (a, lo', hi')
+    | None -> (insts, lo, hi) in
+  let (insts, lo, hi) =
+    match mirror_copy fsig insts lo hi with
+    | Some (a, lo', hi') -> (a, lo', hi')
+    | None -> (insts, lo, hi) in
+  let (insts, lo, hi) =
+    match index_disp insts lo hi with
     | Some (a, lo', hi') -> (a, lo', hi')
     | None -> (insts, lo, hi) in
   let (insts, lo, hi) =
@@ -3366,16 +4134,75 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
   let pins =
     if Sys.getenv_opt "SA_NO_REGALLOC" = Some "1" then []
     else begin
-      (* fused cmp+br dst (uses=0, br_uses=1) never writes its
-         pin on the fused path; pinning it wastes a register and
-         would make the dirty-union analysis lie about validity *)
+      (* Regalloc tier only: pin variables live across a call
+         (text-order first occurrence < call < last value use;
+         Release/Move bookkeeping does not count).  Loop-local
+         vars (qs pivot/j) ride caller-saved registers via the
+         text regalloc instead of paying callee-saved push/pop
+         per invocation -- rattle keeps exactly those in
+         rcx/rdx.  Default tier has no text regalloc, so it
+         keeps every pin.  Opt-in SA_PIN_ACROSS=1: measured
+         sort strip 0.654 vs 0.662 median but lo demotion +
+         prologue-stub call regressed it to 0.706, so the
+         across approximation is not yet safe as a default. *)
+      let pin_across_only =
+        Sys.getenv_opt "SA_PIN_ACROSS" = Some "1"
+        && Sys.getenv_opt "SA_REGALLOC" = Some "1"
+      in
+      let across_call : (string, unit) Hashtbl.t =
+        Hashtbl.create 16
+      in
+      if pin_across_only then begin
+        let first_occ : (string, int) Hashtbl.t =
+          Hashtbl.create 64 in
+        let last_use : (string, int) Hashtbl.t =
+          Hashtbl.create 64 in
+        let calls = ref [] in
+        List.iter
+          (fun p -> Hashtbl.replace first_occ p.pname lo)
+          fsig.params;
+        for i = lo to hi - 1 do
+          (match insts.(i).body with
+           | Call _ | Call_indirect _ -> calls := i :: !calls
+           | _ -> ());
+          let (rs, ws) = inst_reads_writes insts.(i) in
+          (match insts.(i).body with
+           | Release _ | Move_inst _ -> ()
+           | _ ->
+               List.iter
+                 (fun r ->
+                    if not (Hashtbl.mem first_occ r) then
+                      Hashtbl.replace first_occ r i;
+                    Hashtbl.replace last_use r i)
+                 rs);
+          List.iter
+            (fun w ->
+               if not (Hashtbl.mem first_occ w) then
+                 Hashtbl.replace first_occ w i)
+            ws
+        done;
+        Hashtbl.iter
+          (fun name f ->
+             match Hashtbl.find_opt last_use name with
+             | Some l
+               when List.exists (fun c -> f < c && c < l) !calls ->
+                 Hashtbl.replace across_call name ()
+             | _ -> ())
+          first_occ
+      end;
+      (* br-only dst (uses=0: compare results consumed solely
+         by Br) never writes its pin on the fused cmp+br path;
+         pinning it wastes a register and would make the
+         dirty-union analysis lie about validity *)
       let cands = ref [] in
       Hashtbl.iter
         (fun name info ->
            let score = info.uses + info.br_uses + info.defs in
            if info.slot <> "" && info.defs >= 1
+              && (not pin_across_only
+                  || Hashtbl.mem across_call name)
               && (score >= 4 || (score >= 3 && info.loop_bonus >= 7))
-              && not (info.uses = 0 && info.br_uses = 1)
+              && info.uses > 0
               && not (String.contains name '\000')
               && (match !fallible_payload with
                   | Some t -> not (Hashtbl.mem t name)
@@ -3389,7 +4216,19 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
                      && String.length name > 4
                      && String.sub name (String.length name - 4) 4
                         = "#m2r"
-                  then 32 else 0) in
+                  then 32 else 0)
+              (* parameters live across the whole body (loops and
+                 calls included) and arrive in registers: pinning
+                 one deletes its mirror-slot store plus every
+                 reload, while an intra-iteration temp can ride
+                 caller-saved scratch.  Rank only -- the score
+                 gate and fifth-pin bar still keep cold params
+                 from buying push/pop.  (qs: hi was losing the
+                 fifth pin to a colored len/span/j1 temp and
+                 compared from its mirror slot every iteration;
+                 lo stays caller-saved in the regalloc tier.) *)
+              + (if List.exists (fun p -> p.pname = name) fsig.params
+                 then 16 else 0) in
              cands := (rank, score, name) :: !cands)
         reg_info;
       let sorted =
@@ -3777,20 +4616,20 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
   in
   let emit_cond_jump cc then_label else_label after =
     let jump cc label =
-      Buffer.add_string ctx.buf "    j";
-      Buffer.add_string ctx.buf cc;
-      Buffer.add_char ctx.buf ' ';
+      out_add_string ctx.buf "    j";
+      out_add_string ctx.buf cc;
+      out_add_char ctx.buf ' ';
       add_local_label ctx label;
-      Buffer.add_char ctx.buf '\n'
+      out_add_char ctx.buf '\n'
     in
     if next_label_mem after else_label then jump cc then_label
     else if next_label_mem after then_label then
       jump (invert_cc cc) else_label
     else begin
       jump cc then_label;
-      Buffer.add_string ctx.buf "    jmp ";
+      out_add_string ctx.buf "    jmp ";
       add_local_label ctx else_label;
-      Buffer.add_char ctx.buf '\n'
+      out_add_char ctx.buf '\n'
     end
   in
   let zlabels = lazy (try Some (cov_labels insts lo hi) with Cov_abort -> None) in
@@ -3821,6 +4660,136 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
     "    call " ^ (if ctx.object_mode then "sa" else ".Lsa")
     ^ "_clear_outline" ^ suffix
   in
+  (* cmp+br fusion liveness (2026-12-30): the fused compare
+     never materializes dst, so no value read of dst may be
+     reachable from the Br successors before dst is redefined
+     (Try/Panic/Return are exits; Native blocks).  This local
+     form replaces the global uses=0/br_uses=1 gate, which
+     missed every reused cond name (main loops: c defined by
+     four compares, each fused only under this proof).
+     Bounded reachability: bail past 2048 visited insns so
+     compile time stays linear-ish on huge functions. *)
+  let cmp_label_idx : (string, int) Hashtbl.t option ref = ref None in
+  let cmp_dead_after br_idx dst =
+    let label_idx =
+      match !cmp_label_idx with
+      | Some t -> t
+      | None ->
+          let t = Hashtbl.create 16 in
+          for k = lo to hi - 1 do
+            match insts.(k).body with
+            | Label l -> Hashtbl.replace t l k
+            | _ -> ()
+          done;
+          cmp_label_idx := Some t;
+          t
+    in
+    let succs i =
+      let lab l =
+        match Hashtbl.find_opt label_idx l with
+        | Some j -> [ j ] | None -> []
+      in
+      match insts.(i).body with
+      | Jmp l -> lab l
+      | Br { then_label; else_label; _ } ->
+          lab then_label @ lab else_label
+      | Br_null { null_label; notnull_label; _ } ->
+          lab null_label @ lab notnull_label
+      | Return _ | Early_return | Panic _ | Panic_msg _ -> []
+      | _ -> if i + 1 < hi then [ i + 1 ] else []
+    in
+    let seen = Hashtbl.create 64 in
+    let stack = ref (succs br_idx) in
+    let visited = ref 0 in
+    let dead = ref true in
+    while !stack <> [] && !dead do
+      let i = List.hd !stack in
+      stack := List.tl !stack;
+      if not (Hashtbl.mem seen i) then begin
+        Hashtbl.replace seen i ();
+        incr visited;
+        if !visited > 2048 then dead := false
+        else
+          match insts.(i).body with
+          | Native _ -> dead := false
+          | Release _ | Move_inst _ ->
+              stack := succs i @ !stack
+          | _ ->
+              let (rs, ws) = inst_reads_writes insts.(i) in
+              if List.mem dst rs then dead := false
+              else if not (List.mem dst ws) then
+                stack := succs i @ !stack
+      end
+    done;
+    !dead
+  in
+  (* Pending indexed pointer (2026-12-30): index fusion widened
+     to a ptr with exactly one later Load/Store use in the same
+     straight segment (swap shape: t = a[i]; u = a[j];
+     a[i] = u; a[j] = t).  The first access emits indexed and
+     records (base, idx) -- both must be pinned, so the address
+     recomputes identically at the later access; intervening
+     stores keep program order, so aliasing (i = j self-swap)
+     is preserved.  The ptr slot is never written, so any
+     invalidation materializes it first (lea + store) -- the
+     creation scan proves that path unreachable, this is the
+     safety net. *)
+  let pending_idx
+      : (string, string * string * string * int * string) Hashtbl.t =
+    Hashtbl.create 4
+  in
+  let resolve_pending_regs base idx base_reg idx_reg =
+    let base_reg =
+      if base_reg <> "" then begin
+        ignore (pin_operand ctx base); base_reg
+      end else begin
+        load_op ctx "rax" (Reg base); "rax"
+      end
+    in
+    let idx_reg =
+      if idx_reg <> "" then begin
+        ignore (pin_operand ctx idx); idx_reg
+      end else begin
+        load_op ctx "rcx" (Reg idx); "rcx"
+      end
+    in
+    (base_reg, idx_reg)
+  in
+  let materialize_pending ptr (base, idx, base_reg, scale, idx_reg) =
+    let (base_reg, idx_reg) =
+      resolve_pending_regs base idx base_reg idx_reg
+    in
+    emit4 ctx "    lea rax, [" base_reg
+      ("+" ^ idx_reg ^ "*" ^ string_of_int scale ^ "]") "";
+    store_op ctx "rax" ptr;
+    ctx.rax_cache <- None
+  in
+  let flush_pending_all () =
+    if Hashtbl.length pending_idx > 0 then begin
+      let entries =
+        Hashtbl.fold (fun p e acc -> (p, e) :: acc) pending_idx []
+      in
+      Hashtbl.clear pending_idx;
+      List.iter (fun (p, e) -> materialize_pending p e) entries
+    end
+  in
+  let invalidate_pending writes =
+    if Hashtbl.length pending_idx > 0 && writes <> [] then begin
+      let doomed =
+        Hashtbl.fold
+          (fun p ((base, idx, _, _, _) as e) acc ->
+             if List.mem p writes || List.mem base writes
+                || List.mem idx writes
+             then (p, e) :: acc else acc)
+          pending_idx []
+      in
+      List.iter
+        (fun (p, e) ->
+           Hashtbl.remove pending_idx p;
+           materialize_pending p e)
+        doomed
+    end
+  in
   let i = ref lo in
   while !i < hi do
     let inst = insts.(!i) in
@@ -3828,6 +4797,76 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
      | Call _ | Call_indirect _ ->
          scan_reload_hint ctx insts (!i + 1) hi
      | _ -> ());
+    (match inst.body with
+     | Label _ | Jmp _ | Br _ | Br_null _ | Call _
+     | Call_indirect _ | Return _ | Early_return | Try_op _
+     | Try_bare _ | Panic _ | Panic_msg _ | Native _ | Va_op _ ->
+         flush_pending_all ()
+     | _ -> ());
+    let pending_fused =
+      match inst.body with
+      | (Load { base = ptr; offset = disp; ty = I64;
+                is_take = false; _ }
+        | Store { base = ptr; offset = disp;
+                  ty = (None | Some I64); move = false; _ })
+        when Hashtbl.mem pending_idx ptr
+             && Int64.abs disp < 1073741824L ->
+          let (base, idx, base_reg, scale, idx_reg) =
+            Hashtbl.find pending_idx ptr
+          in
+          Hashtbl.remove pending_idx ptr;
+          let (_, ws) = inst_reads_writes inst in
+          invalidate_pending ws;
+          let (base_reg, idx_reg) =
+            resolve_pending_regs base idx base_reg idx_reg
+          in
+          let mem =
+            "[" ^ base_reg ^ "+" ^ idx_reg ^ "*"
+            ^ string_of_int scale
+            ^ (if disp = 0L then ""
+               else if disp > 0L then "+" ^ Int64.to_string disp
+               else Int64.to_string disp)
+            ^ "]"
+          in
+          (match inst.body with
+           | Load { dst; _ } ->
+               (match pin_of ctx dst with
+                | Some pin ->
+                    emit3 ctx "    mov " pin (", " ^ mem);
+                    Hashtbl.remove ctx.stale_pins dst;
+                    Hashtbl.replace ctx.dirty_pins dst ();
+                    if ctx.rax_cache = Some dst then
+                      ctx.rax_cache <- None
+                | None ->
+                    emit3 ctx "    mov rax, " mem "";
+                    store_op ctx "rax" dst;
+                    ctx.rax_cache <- None)
+           | Store { value; _ } ->
+               (match value with
+                | Reg r ->
+                    (match pin_of ctx r with
+                     | Some pin ->
+                         ignore (pin_operand ctx r);
+                         emit3 ctx "    mov " mem (", " ^ pin)
+                     | None ->
+                         load_op ctx "rdx" value;
+                         emit3 ctx "    mov " mem ", rdx")
+                | _ ->
+                    (match imm32_opt value with
+                     | Some n ->
+                         emit_imm64_3 ctx "    mov qword ptr "
+                           mem ", " n
+                     | None ->
+                         load_op ctx "rdx" value;
+                         emit3 ctx "    mov " mem ", rdx"))
+           | _ -> assert false);
+          i := !i + 1;
+          true
+      | _ ->
+          let (_, ws) = inst_reads_writes inst in
+          invalidate_pending ws;
+          false
+    in
     (* Tick dec-mem fusion: exact frontend tick shape only
        (load base+16568 / sub 1 / store / sle 0 / br to the tick
        label, which follows immediately; the call tail may be a
@@ -3851,7 +4890,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
        direction one word at a time, preserving overlap
        semantics exactly; it clobbers rax/rcx/rdx/r8 only. *)
     let word_copy_fused =
-      ctx.word_copy &&
+      ctx.word_copy && not pending_fused &&
       (match inst.body with
        | Load { dst = t0; base = src; offset = o0; ty = I64;
                 is_take = false } ->
@@ -3946,7 +4985,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
        accordingly.  Census on 2026-12-26 frontend units:
        3,466/3,476 exn sites are OK-next. *)
     let exn_fused =
-      ctx.exn_check && !i + 2 < hi &&
+      ctx.exn_check && not pending_fused && !i + 2 < hi &&
       (match (insts.(!i).body, insts.(!i + 1).body,
               insts.(!i + 2).body) with
        | (Load { dst = flag; base; offset = 24L; ty = I64;
@@ -3972,7 +5011,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
        | _ -> false)
     in
     let bool_tag_fused =
-      ctx.bool_tag && !i + 2 < hi &&
+      ctx.bool_tag && not pending_fused && !i + 2 < hi &&
       (match (insts.(!i).body, insts.(!i + 1).body,
               insts.(!i + 2).body) with
        | (Op { dst = a; op = Op_shl; a = Reg x;
@@ -4006,7 +5045,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
        | _ -> false)
     in
     let tick_fused =
-      ctx.tick_dec_mem && !i + 5 < hi &&
+      ctx.tick_dec_mem && not pending_fused && !i + 5 < hi &&
       (match (insts.(!i).body, insts.(!i + 1).body,
               insts.(!i + 2).body, insts.(!i + 3).body,
               insts.(!i + 4).body, insts.(!i + 5).body) with
@@ -4090,7 +5129,8 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
        outside the triple becomes one [base + idx*scale + disp]
        memory operand instead of mul/ptr_add/load slot chains. *)
     let index_fused =
-      mem2reg_on && Sys.getenv_opt "SA_INDEX_FUSION" <> Some "0" && !i + 2 < hi &&
+      not pending_fused
+      && mem2reg_on && Sys.getenv_opt "SA_INDEX_FUSION" <> Some "0" && !i + 2 < hi &&
       (match inst.body, insts.(!i + 1).body, insts.(!i + 2).body with
        | Op { dst = off; op; a = Reg idx; b = Some bv; _ },
          Ptr_add { dst = ptr; base; off = Reg off2 },
@@ -4117,7 +5157,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
            (* local dead: temp names are reused per block, so
               global def/use counts do not apply; the name must
               not be read after the triple before redefinition *)
-           let dead name =
+           let dead_from start name =
              let rec go k =
                if k >= hi || k - !i > 512 then k - !i <= 512
                else
@@ -4129,10 +5169,71 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
                     | _ -> false)
                  else go (k + 1)
              in
-             go (!i + 3)
+             go start
+           in
+           let dead name = dead_from (!i + 3) name in
+           (* one later indexed use of ptr in the same straight
+              segment, base/idx pinned so the address recomputes
+              identically; few intervening accesses so no
+              word-copy fusion can swallow the later use *)
+           let later_use =
+             if dead ptr then false
+             else if pin_of ctx base = None && pin_of ctx idx = None
+             then false
+             else if (match access with
+                      | Load { dst; _ } ->
+                          dst = base || dst = idx || dst = ptr
+                          || dst = off
+                      | _ -> false)
+             then false
+             else begin
+               let ok = ref false in
+               let accesses = ref 0 in
+               let k = ref (!i + 3) in
+               while not !ok && !k < hi && !k - !i <= 34 do
+                 let b = insts.(!k).body in
+                 let (rs, ws) = inst_reads_writes insts.(!k) in
+                 (match b with
+                  | Label _ | Jmp _ | Br _ | Br_null _ | Call _
+                  | Call_indirect _ | Return _ | Early_return
+                  | Try_op _ | Try_bare _ | Panic _ | Panic_msg _
+                  | Native _ | Va_op _ -> k := hi
+                  | Load _ | Store _ | Atomic_load _
+                  | Atomic_store _ | Cmpxchg _ | Atomic_rmw _ ->
+                      incr accesses;
+                      if !accesses > 4 then k := hi
+                      else if List.mem ptr rs then begin
+                        (match b with
+                         | Load { base = p2; offset = d2; ty = I64;
+                                  is_take = false; _ }
+                         | Store { base = p2; offset = d2;
+                                   ty = (None | Some I64);
+                                   move = false; _ }
+                           when p2 = ptr
+                                && Int64.abs d2 < 1073741824L ->
+                             if dead_from (!k + 1) ptr then ok := true
+                             else k := hi
+                         | _ -> k := hi)
+                      end
+                  | _ ->
+                      if List.mem ptr rs then k := hi);
+                 if not !ok && !k < hi then begin
+                   if List.mem base ws || List.mem idx ws
+                      || List.mem ptr ws || List.mem off ws
+                   then k := hi
+                   else incr k
+                 end
+               done;
+               !ok
+             end
            in
            (match scale with
-            | Some scale when dead off && dead ptr ->
+            | Some scale when dead off && (dead ptr || later_use) ->
+                invalidate_pending
+                  (off :: ptr
+                   :: (match access with
+                       | Load { dst; _ } -> [ dst ]
+                       | _ -> []));
                 let base_reg =
                   match pin_of ctx base with
                   | Some pin -> ignore (pin_operand ctx base); pin
@@ -4184,19 +5285,22 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
                  | _ -> assert false);
                 if base_reg = "rax" || idx_reg = "rcx" then
                   ctx.rax_cache <- None;
+                if later_use then
+                  Hashtbl.replace pending_idx ptr
+                    (base, idx,
+                     (if base_reg = "rax" then "" else base_reg),
+                     scale,
+                     (if idx_reg = "rcx" then "" else idx_reg));
                 i := !i + 3;
                 true
             | _ -> false)
        | _ -> false)
     in
     let fused =
-      index_fused || word_copy_fused || exn_fused || bool_tag_fused || tick_fused ||
+      pending_fused || index_fused || word_copy_fused || exn_fused || bool_tag_fused || tick_fused ||
       (match inst.body with
       | Op { dst; op; a; b = Some bv; _ }
-        when is_int_compare op
-             && (match Hashtbl.find_opt reg_info dst with
-                 | Some i -> i.uses = 0 && i.br_uses = 1
-                 | None -> false) ->
+        when is_int_compare op ->
           let rec scan j =
             if j < hi then
               match insts.(j).body with
@@ -4208,7 +5312,8 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
             else None
           in
           (match scan (!i + 1) with
-           | Some (j, then_label, else_label) ->
+           | Some (j, then_label, else_label)
+             when cmp_dead_after j dst ->
                let lhs_ty =
                  match a with
                  | Reg r -> ty_of_reg r
@@ -4232,7 +5337,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
                emit_cond_jump (compare_cc op unsigned) then_label else_label (j + 1);
                i := j + 1;
                true
-           | None -> false)
+           | _ -> false)
       | _ -> false)
     in
     if not fused then begin
@@ -4825,10 +5930,10 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
          (match imm32_opt off with
           | Some n ->
               begin
-                Buffer.add_string ctx.buf "    lea rax, [rax";
-                if n >= 0L then Buffer.add_char ctx.buf '+';
+                out_add_string ctx.buf "    lea rax, [rax";
+                if n >= 0L then out_add_char ctx.buf '+';
                 add_int64 ctx n;
-                Buffer.add_string ctx.buf "]\n"
+                out_add_string ctx.buf "]\n"
               end
           | None ->
               (match off with
@@ -4840,9 +5945,9 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
      | Jmp l ->
          branch_merge_pins ctx;
          if not (next_label_mem (!i + 1) l) then begin
-           Buffer.add_string ctx.buf "    jmp ";
+           out_add_string ctx.buf "    jmp ";
            add_local_label ctx l;
-           Buffer.add_char ctx.buf '\n'
+           out_add_char ctx.buf '\n'
          end
      | Br { cond; then_label; else_label } ->
          (match pin_of ctx cond with
@@ -5127,7 +6232,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
          ctx.rax_cache <- None;
          label_merge_pins ctx l;
          add_local_label ctx l;
-         Buffer.add_string ctx.buf ":\n"
+         out_add_string ctx.buf ":\n"
      | Native text ->
          (* LLVM-style inline asm escape: an empty template is a no-op;
             anything else cannot be translated to GNU as and must fail
@@ -5151,6 +6256,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
     i := !i + 1
     end
   done;
+  flush_pending_all ();
   emit2 ctx (ret_label ctx) ":";
   (* No epilogue pin flush (komodo startup): the frame dies at
      leave, the caller reads only rax/rdx/xmm0, and no safepoint
@@ -8699,7 +9805,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
      process startup on every invocation.  Merging is mechanical
      (contents joined with newlines, e appends the final one) and
      output is byte-identical; keep new static runs merged. *)
-  let e s = Buffer.add_string b s; Buffer.add_char b '\n' in
+  let e s = out_add_string b s; out_add_char b '\n' in
   (* SIGPIPE disposition (komodo relay 63080): the runtime does
      NOT touch SIGPIPE at startup (stock OCaml parity: default
      disposition kills on dead-pipe write, inherited ignore stays
@@ -144376,7 +145482,7 @@ sa_mysql_result_warnings:
   end;
   !tui_needed
 
-let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
+let emit_asm_to ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce out m =
   (* DCE (lib/dce.ml, sci --dce std|full): explicit ?dce wins,
      then SA_DCE, then the default -- full in whole-program mode
      (user ruling 2026-12-25: default dce full, --dce std/no to
@@ -144423,6 +145529,10 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
      whole constprop cost there) *)
   let constprop = Constprop_asm.enabled () in
   let regalloc = Sa_regalloc.enabled () in
+  (match out with
+   | Structured _ when mode = Runtime ->
+       raise (Unsupported_structured "runtime mode .globl rewrite")
+   | _ -> ());
   let alloc_inline =
     match Sys.getenv_opt "SA_NO_ALLOC_INLINE" with
     | None | Some "0" -> true
@@ -144564,18 +145674,9 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
               ns)
    | None -> ());
   let dynamic = link = Dynamic in
-  let buf =
-    (* presize from instruction count: the old 16KiB start paid
-       repeated doubling copies on multi-MB outputs *)
-    let est =
-      match mode with
-      | Runtime -> 1048576
-      | Object | Whole -> 16384 + Array.length m.insts * 48
-    in
-    Buffer.create (max 16384 (min 268435456 est))
-  in
+  let buf = out in
   let texts : (string, string) Hashtbl.t = Hashtbl.create 8 in
-  let e s = Buffer.add_string buf s; Buffer.add_char buf '\n' in
+  let e s = out_add_string buf s; out_add_char buf '\n' in
   e "# generated by ocaml-sci (sa build-asm) -- do not edit";
   e "    .intel_syntax noprefix";
 
@@ -145094,6 +146195,7 @@ sa_memmove_rcx:
     e (Printf.sprintf "# dce mode=%s dead_funcs=%d dead_consts=%d"
          (Dce.mode_name dce_mode) dce_result.Dce.dead_funcs
          dce_result.Dce.dead_const_count);
+  flush_out buf "<builtins>";
   if mode <> Runtime then
     List.iter
       (fun fsig ->
@@ -145146,7 +146248,11 @@ sa_memmove_rcx:
            end else if fsec then
              e (Printf.sprintf
                   "    .pushsection .text.%s,\"ax\",@progbits" (fn_label fsig));
-           let ra_start = Buffer.length buf in
+           let ra_start =
+             match buf with
+             | Text b -> Buffer.length b
+             | Structured (b, _) -> Buffer.length b
+           in
            Sa_regalloc.areas := [];
            Sa_regalloc.ret_void :=
              Sys.getenv_opt "SA_RET_VOID" <> Some "0"
@@ -145154,10 +146260,14 @@ sa_memmove_rcx:
              && not fsig.return_fallible && fsig.fname <> "main";
            emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~clear_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~bool_tag ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
-             (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
-             let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in
-             Buffer.truncate buf ra_start;
-             Buffer.add_string buf (Sa_regalloc.optimize txt)
+             (* hark sla-size: SA_REGALLOC=1 post-emission pass
+                over this function's chunk text (both routes) *)
+             let b =
+               match buf with Text b -> b | Structured (b, _) -> b
+             in
+             let txt = Buffer.sub b ra_start (Buffer.length b - ra_start) in
+             Buffer.truncate b ra_start;
+             Buffer.add_string b (Sa_regalloc.optimize txt)
            end;
            if mode = Object
               && (fsig.fkind = Exported || fsig.fkind = Ffi_wrapper)
@@ -145173,7 +146283,8 @@ sa_memmove_rcx:
              e (Printf.sprintf "    .set %s, %s" bare
                   (fn_label_in crate_namespace fsig))
            end;
-           if comdat || fsec then e "    .popsection"
+           if comdat || fsec then e "    .popsection";
+           flush_out buf fsig.fname
          end)
       m.sigs;
   if mode = Object then
@@ -145590,9 +146701,39 @@ sa_yaml_q_col: .skip 8
 sa_yaml_prev_ptr: .skip 8
 sa_yaml_prev_len: .skip 8|};
   end;
+  flush_out buf "<rest>";
+  if prof then begin
+    let out_bytes =
+      match buf with
+      | Text b -> Buffer.length b
+      | Structured (_, sk) -> (Obj_parse.sink_stats sk).Obj_parse.sk_bytes
+    in
+    Printf.eprintf
+      "[profile] emit_builtins %.3fs emit_functions %.3fs emit_rest %.3fs out_bytes=%d\n%!"
+      (!pt_builtins -. pt0) (!pt_funcs -. !pt_builtins)
+      (Unix.gettimeofday () -. !pt_funcs) out_bytes;
+    (match inline_plan with
+     | Some plan ->
+         let line = Inline_asm.profile_line plan in
+         if line <> "" then Printf.eprintf "%s%!" line
+     | None -> ())
+  end
+
+(* Historical text route: byte-identical .s output. *)
+let emit_asm ?link ?mode ?crate_namespace ?dce m =
+  let buf =
+    (* presize from instruction count: the old 16KiB start paid
+       repeated doubling copies on multi-MB outputs *)
+    let est =
+      match mode with
+      | Some Runtime -> 1048576
+      | _ -> 16384 + Array.length m.insts * 48
+    in
+    Buffer.create (max 16384 (min 268435456 est))
+  in
+  emit_asm_to ?link ?mode ?crate_namespace ?dce (Text buf) m;
   let src = Buffer.contents buf in
-  let result =
-  if mode <> Runtime then src
+  if mode <> Some Runtime then src
   else begin
     (* runtime mode: every sa_* definition (builtin entry points and
        runtime state) becomes a global symbol so unit objects can
@@ -145628,16 +146769,11 @@ sa_yaml_prev_len: .skip 8|};
       (String.split_on_char '\n' src);
     Buffer.contents out
   end
-  in
-  if prof then begin
-    Printf.eprintf
-      "[profile] emit_builtins %.3fs emit_functions %.3fs emit_rest %.3fs out_bytes=%d\n%!"
-      (!pt_builtins -. pt0) (!pt_funcs -. !pt_builtins)
-      (Unix.gettimeofday () -. !pt_funcs) (String.length result);
-    (match inline_plan with
-     | Some plan ->
-         let line = Inline_asm.profile_line plan in
-         if line <> "" then Printf.eprintf "%s%!" line
-     | None -> ())
-  end;
-  result
+
+(* Structured route for --emit-obj: feed lines into the Obj_parse
+   sink (closed ADT items to the encoder) with no .s text
+   materialised.  Raises Unsupported_structured for regalloc /
+   runtime mode; the caller falls back to the text route. *)
+let emit_asm_structured ?link ?mode ?crate_namespace ?dce m sink =
+  let chunk = Buffer.create 262144 in
+  emit_asm_to ?link ?mode ?crate_namespace ?dce (Structured (chunk, sink)) m

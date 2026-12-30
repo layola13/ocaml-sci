@@ -382,6 +382,76 @@ let () =
      && not (encodes (hdr ^ "    mov ah, spl\n    ret\n")));
   check "bad equ form falls back"
     (not (encodes (hdr ^ "    .equ X, label\n    ret\n")));
+  (* structured chunk sink (compile-speed): byte-identical .o to
+     the text route, .equ substitution incl. arithmetic and
+     ascii non-substitution, generic-line counting, and
+     per-function Unsupported attribution *)
+  let structured_eq name chunks =
+    let text = String.concat "" chunks in
+    let via_text = Obj_encode.encode_string text in
+    let via_sink =
+      Obj_encode.encode_feed (fun sink ->
+          List.iteri
+            (fun i chunk ->
+               Obj_parse.sink_set_context sink
+                 (Printf.sprintf "fn%d" i);
+               Obj_parse.sink_add_chunk sink chunk)
+            chunks)
+    in
+    check name
+      (match (via_text, via_sink) with
+       | Ok a, Ok (b, _) -> a = b
+       | Error _, Error _ -> true
+       | _ -> false)
+  in
+  structured_eq "structured chunk eq text (equ+ascii+bss)"
+    [ ".intel_syntax noprefix\n    .equ SA_HEAP_BYTES, 268435456\n.text\n";
+      ".globl _start\n_start:\n    cmp rax, SA_HEAP_BYTES\n"
+      ^ "    cmp rax, SA_HEAP_BYTES-16896\n    mov rax, 1 # generic\n"
+      ^ "    ret\n";
+      "    .section .rodata\nmsg:\n    .ascii \"SA_HEAP_BYTES\\n\"\n"
+      ^ "    .section .bss\nsa_heap: .skip SA_HEAP_BYTES\n"
+      ^ "sa_heap_meta: .skip SA_HEAP_BYTES/16\n"
+      ^ "    .section .note.GNU-stack,\"\",@progbits\n" ];
+  structured_eq "structured chunk eq text (plain fn)"
+    [ hdr ^ "    mov [rbp-8], rax\n    mov rax, [rbp-8]\n    ret\n" ];
+  check "structured unsupported attributed to function"
+    (match
+       Obj_encode.encode_feed (fun sink ->
+           Obj_parse.sink_set_context sink "<builtins>";
+           Obj_parse.sink_add_chunk sink hdr;
+           Obj_parse.sink_set_context sink "bad_fn";
+           Obj_parse.sink_add_chunk sink
+             "bad_fn:\n    vaddpd ymm0, ymm1, ymm2\n")
+     with
+     | Error rj ->
+         let why = rj.Obj_encode.rj_why in
+         String.length why > 9
+         && String.sub why (String.length why - 9) 9 = "(in bad_fn)"
+         || (let rec contains i =
+               i + 6 <= String.length why
+               && (String.sub why i 6 = "bad_fn" || contains (i + 1))
+             in
+             contains 0)
+     | Ok _ -> false);
+  check "structured bad equ falls back"
+    (match
+       Obj_encode.encode_feed (fun sink ->
+           Obj_parse.sink_add_chunk sink
+             (hdr ^ "    .equ X, label\n    ret\n"))
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "structured stats count fast and generic"
+    (match
+       Obj_encode.encode_feed (fun sink ->
+           Obj_parse.sink_add_chunk sink
+             (hdr ^ "    mov rax, [rbp-8]\n    mov rax, 1 # c\n    ret\n"))
+     with
+     | Ok (_, st) ->
+         st.Obj_parse.sk_lines = 7 && st.Obj_parse.sk_generic >= 1
+         && st.Obj_parse.sk_fast >= 1 && st.Obj_parse.sk_chunks = 1
+     | Error _ -> false);
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1

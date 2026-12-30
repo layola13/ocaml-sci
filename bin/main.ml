@@ -450,6 +450,35 @@ let assemble_fallback src out why =
   (try Sys.remove tmp with _ -> ());
   code
 
+(* Structured emit -> .o (compile-speed): per-function chunks
+   into the Obj_parse sink / Obj_encode, no .s text materialised
+   and no expand_equ whole-text pass.  On a classified reject the
+   caller re-emits text for the as fallback (emit is
+   deterministic; the reject is counted with its function
+   context).  SA_NO_STRUCTURED_OBJ=1 forces the text route. *)
+let structured_obj_enabled () =
+  match Sys.getenv_opt "SA_NO_STRUCTURED_OBJ" with
+  | Some ("1" | "true") -> false
+  | _ -> true
+
+let structured_obj ~link ~mode ?crate_namespace ?dce m =
+  Obj_encode.encode_feed
+    ~src_hint:(16384 + Array.length m.Syntax.insts * 48)
+    (fun sink ->
+       Emit_asm.emit_asm_structured ~link ~mode ?crate_namespace ?dce
+         m sink)
+
+let log_structured_stats path st =
+  if !timing_mode
+     || (match Sys.getenv_opt "SA_OBJ_STATS" with
+         | Some ("1" | "true") -> true | _ -> false)
+  then
+    Printf.eprintf
+      "[structured-obj] %s lines=%d fast=%d generic=%d equ=%d chunks=%d bytes=%d\n%!"
+      path st.Obj_parse.sk_lines st.Obj_parse.sk_fast
+      st.Obj_parse.sk_generic st.Obj_parse.sk_equ
+      st.Obj_parse.sk_chunks st.Obj_parse.sk_bytes
+
 let do_build_asm_one ?contents ?root_lines opts flags path =
   let tt0 = timing_now () in
   let m = Compile.load_path ?contents ?root_lines path in
@@ -512,71 +541,109 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
              Printf.eprintf "error: --dce expects full|std|no|off (got '%s')\n%!" v;
              exit 2)
   in
-  let src = Emit_asm.emit_asm ~link ~mode ?crate_namespace ?dce m in
-  (* Direct .o U1 (docs/OBJECT_MODE.md): SA_OBJ_STATS=1 parses the
-     object-mode .s into the Obj_parse ADT and reports shape
-     coverage / whole-unit fallback on stderr.  Observation only:
-     the .s is still written, no cache-key or output change. *)
-  (match Sys.getenv_opt "SA_OBJ_STATS" with
-   | Some ("1" | "true") when mode = Emit_asm.Object ->
-       (match Obj_parse.shape_stats src with
-        | Ok st ->
-            let shapes =
-              Hashtbl.fold (fun k v acc -> (k, v) :: acc) st.Obj_parse.st_shapes []
-              |> List.sort (fun (_, a) (_, b) -> compare b a)
-            in
-            Printf.eprintf
-              "[obj-stats] %s lines=%d insts=%d shapes=%d fallback=none\n%!"
-              path st.Obj_parse.st_lines st.Obj_parse.st_insts
-              (List.length shapes);
-            List.iter
-              (fun (k, v) -> Printf.eprintf "[obj-stats]   %d %s\n%!" v k)
-              shapes
-        | Error fb ->
-            Printf.eprintf
-              "[obj-stats] %s fallback line=%d why=%s text=%s\n%!"
-              path fb.Obj_parse.fb_line fb.Obj_parse.fb_why
-              fb.Obj_parse.fb_text)
-   | _ -> ());
-  let tt3 = timing_now () in
+  let use_structured =
+    emit_obj flags && mode <> Emit_asm.Runtime
+    && structured_obj_enabled ()
+    (* SA_OBJ_STATS object observation needs the text *)
+    && not
+         (mode = Emit_asm.Object
+          && (match Sys.getenv_opt "SA_OBJ_STATS" with
+              | Some ("1" | "true") -> true | _ -> false))
+  in
+  if emit_obj flags && mode = Emit_asm.Runtime then begin
+    (* runtime units permanently go through as (muse ruling
+       66463); whole and object units encode directly, with
+       as fallback on any uncovered shape *)
+    Printf.eprintf
+      "error: --emit-obj is whole/object-only (runtime units use as)\n%!";
+    exit 2
+  end;
+  let tt3 = ref tt2 in
   let enc_secs = ref 0.0 in
+  let src_bytes = ref 0 in
   let (code, cacheable, out_bytes, fallback, reject_bucket) =
-    if emit_obj flags then begin
-      (* runtime units permanently go through as (muse ruling
-         66463); whole and object units encode directly, with
-         as fallback on any uncovered shape.  Enforced here as
-         well as at the CLI entry so no caller can bypass it *)
-      if mode = Emit_asm.Runtime then begin
-        Printf.eprintf
-          "error: --emit-obj is whole/object-only (runtime units use as)\n%!";
-        exit 2
-      end;
+    if use_structured then begin
       let enc_t0 = timing_now () in
-      let enc_result = Obj_encode.encode_string_classified src in
+      let result = structured_obj ~link ~mode ?crate_namespace ?dce m in
       enc_secs := timing_now () -. enc_t0;
-      match enc_result with
-      | Ok bytes ->
+      match result with
+      | Ok (bytes, st) ->
+          log_structured_stats path st;
+          src_bytes := st.Obj_parse.sk_bytes;
           write_file out bytes;
           (0, true, String.length bytes, 0, None)
       | Error rj ->
+          (* Unsupported shape: counted with its function context
+             in rj_why; re-emit text (deterministic) for as *)
+          let src =
+            Emit_asm.emit_asm ~link ~mode ?crate_namespace ?dce m
+          in
+          src_bytes := String.length src;
           let code = assemble_fallback src out rj.Obj_encode.rj_why in
           let bytes =
             try (Unix.stat out).Unix.st_size with _ -> 0
           in
           (code, false, bytes, 1, Some rj.Obj_encode.rj_bucket)
     end else begin
-      write_file out src;
-      (0, true, String.length src, 0, None)
+      let src = Emit_asm.emit_asm ~link ~mode ?crate_namespace ?dce m in
+      tt3 := timing_now ();
+      src_bytes := String.length src;
+      (* Direct .o U1 (docs/OBJECT_MODE.md): SA_OBJ_STATS=1 parses
+         the object-mode .s into the Obj_parse ADT and reports
+         shape coverage / whole-unit fallback on stderr.
+         Observation only: no cache-key or output change. *)
+      (match Sys.getenv_opt "SA_OBJ_STATS" with
+       | Some ("1" | "true") when mode = Emit_asm.Object ->
+           (match Obj_parse.shape_stats src with
+            | Ok st ->
+                let shapes =
+                  Hashtbl.fold
+                    (fun k v acc -> (k, v) :: acc)
+                    st.Obj_parse.st_shapes []
+                  |> List.sort (fun (_, a) (_, b) -> compare b a)
+                in
+                Printf.eprintf
+                  "[obj-stats] %s lines=%d insts=%d shapes=%d fallback=none\n%!"
+                  path st.Obj_parse.st_lines st.Obj_parse.st_insts
+                  (List.length shapes);
+                List.iter
+                  (fun (k, v) ->
+                     Printf.eprintf "[obj-stats]   %d %s\n%!" v k)
+                  shapes
+            | Error fb ->
+                Printf.eprintf
+                  "[obj-stats] %s fallback line=%d why=%s text=%s\n%!"
+                  path fb.Obj_parse.fb_line fb.Obj_parse.fb_why
+                  fb.Obj_parse.fb_text)
+       | _ -> ());
+      if emit_obj flags then begin
+        let enc_t0 = timing_now () in
+        let enc_result = Obj_encode.encode_string_classified src in
+        enc_secs := timing_now () -. enc_t0;
+        match enc_result with
+        | Ok bytes ->
+            write_file out bytes;
+            (0, true, String.length bytes, 0, None)
+        | Error rj ->
+            let code = assemble_fallback src out rj.Obj_encode.rj_why in
+            let bytes =
+              try (Unix.stat out).Unix.st_size with _ -> 0
+            in
+            (code, false, bytes, 1, Some rj.Obj_encode.rj_bucket)
+      end else begin
+        write_file out src;
+        (0, true, String.length src, 0, None)
+      end
     end
   in
   let tt4 = timing_now () in
   if !timing_mode then
     Printf.eprintf
-      "[timing] build-asm load_parse=%.3fs verify=%.3fs emit_asm=%.3fs write=%.3fs total=%.3fs insts=%d funcs=%d out_bytes=%d fallback=%d encode=%.3fs\n%!"
-      (tt1 -. tt0) (tt2 -. tt1) (tt3 -. tt2) (tt4 -. tt3) (tt4 -. tt0)
+      "[timing] build-asm load_parse=%.3fs verify=%.3fs emit_asm=%.3fs write=%.3fs total=%.3fs insts=%d funcs=%d out_bytes=%d fallback=%d encode=%.3fs structured=%d\n%!"
+      (tt1 -. tt0) (tt2 -. tt1) (!tt3 -. tt2) (tt4 -. !tt3) (tt4 -. tt0)
       (Array.length m.Syntax.insts) (List.length m.Syntax.sigs)
-      out_bytes fallback !enc_secs;
-  (code, cacheable, reject_bucket, String.length src)
+      out_bytes fallback !enc_secs (if use_structured then 1 else 0);
+  (code, cacheable, reject_bucket, !src_bytes)
 
 (* Batch build-asm: multiple .sa units, fork pool (--jobs N,
    default 1 = serial in-process), optional content cache
@@ -1715,10 +1782,6 @@ let do_build_sla_one opts flags path =
           exit 2
       | (_, None) -> None
     in
-    let asm =
-      Emit_asm.emit_asm ~link:Emit_asm.Static ~mode ?crate_namespace m
-    in
-    let tt3 = Unix.gettimeofday () in
     let out =
       match (opt_value opts "o", opt_value opts "out-dir") with
       | Some o, _ -> o
@@ -1728,29 +1791,58 @@ let do_build_sla_one opts flags path =
                (replace_sla_extension path (out_extension flags)))
       | None, None -> replace_sla_extension path (out_extension flags)
     in
+    let asm_bytes = ref 0 in
+    let tt3 = ref tt2 in
     let (code, reject_bucket, out_bytes) =
-      if emit_obj flags then
-        match Obj_encode.encode_string_classified asm with
-        | Ok bytes ->
+      if emit_obj flags && structured_obj_enabled () then
+        match
+          structured_obj ~link:Emit_asm.Static ~mode ?crate_namespace m
+        with
+        | Ok (bytes, st) ->
+            log_structured_stats path st;
+            asm_bytes := st.Obj_parse.sk_bytes;
+            tt3 := Unix.gettimeofday ();
             write_file out bytes;
             (0, None, String.length bytes)
         | Error rj ->
+            let asm =
+              Emit_asm.emit_asm ~link:Emit_asm.Static ~mode
+                ?crate_namespace m
+            in
+            asm_bytes := String.length asm;
+            tt3 := Unix.gettimeofday ();
             let code = assemble_fallback asm out rj.Obj_encode.rj_why in
             let bytes = try (Unix.stat out).Unix.st_size with _ -> 0 in
             (code, Some rj.Obj_encode.rj_bucket, bytes)
       else begin
-        write_file out asm;
-        (0, None, String.length asm)
+        let asm =
+          Emit_asm.emit_asm ~link:Emit_asm.Static ~mode ?crate_namespace m
+        in
+        asm_bytes := String.length asm;
+        tt3 := Unix.gettimeofday ();
+        if emit_obj flags then
+          match Obj_encode.encode_string_classified asm with
+          | Ok bytes ->
+              write_file out bytes;
+              (0, None, String.length bytes)
+          | Error rj ->
+              let code = assemble_fallback asm out rj.Obj_encode.rj_why in
+              let bytes = try (Unix.stat out).Unix.st_size with _ -> 0 in
+              (code, Some rj.Obj_encode.rj_bucket, bytes)
+        else begin
+          write_file out asm;
+          (0, None, String.length asm)
+        end
       end
     in
     let tt4 = Unix.gettimeofday () in
     if !timing_mode then
       Printf.eprintf
         "[timing] build-sla %s frontend=%.3fs parse_verify=%.3fs emit_asm=%.3fs write=%.3fs total=%.3fs sa_bytes=%d asm_bytes=%d out_bytes=%d fallback=%d\n%!"
-        path (tt1 -. tt0) (tt2 -. tt1) (tt3 -. tt2) (tt4 -. tt3)
-        (tt4 -. tt0) (String.length sa) (String.length asm) out_bytes
+        path (tt1 -. tt0) (tt2 -. tt1) (!tt3 -. tt2) (tt4 -. !tt3)
+        (tt4 -. tt0) (String.length sa) !asm_bytes out_bytes
         (match reject_bucket with Some _ -> 1 | None -> 0);
-    (code, reject_bucket, String.length sa, String.length asm, out_bytes)
+    (code, reject_bucket, String.length sa, !asm_bytes, out_bytes)
   with
   | Sla_error.Error (span, msg) ->
       Printf.eprintf "%s\n%!" (Sla_error.format ~filename:path (span, msg));

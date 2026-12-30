@@ -23120,6 +23120,54 @@ let test_mem2reg () =
      Unix.putenv "SA_NO_INLINE" "0";
      report "mem2reg asm" false (Printexc.to_string e))
 
+let test_mirror_copy () =
+  (* Mirror-slot liveness elimination + CSE + index-disp
+     folding (2026-12-30 sort ruling): slot-load copies and
+     parameter copies are substituted where available on every
+     path, swap accesses become indexed, a[i-1] folds the -8
+     displacement.  Negative probes: a copy whose source is
+     rewritten on one branch must not substitute after the
+     merge, CSE must not reuse an expression across a slot
+     store, and an idx still used after the access must keep
+     its value.  qs/swap are the sort demo shape verbatim. *)
+  let src = prog "@swap(a: ptr, i: i64, j: i64) -> i64:\nL_ENTRY:\n    off_i = mul i, 8\n    p = ptr_add a, off_i\n    t = load p+0 as i64\n    off_j = mul j, 8\n    q = ptr_add a, off_j\n    u = load q+0 as i64\n    store p+0, u as i64\n    store q+0, t as i64\n    !off_i\n    !p\n    !t\n    !off_j\n    !q\n    !u\n    !i\n    !j\n    return 0\n\n@qs(a: ptr, lo: i64, hi: i64) -> i64:\nL_ENTRY:\n    len = sub hi, lo\n    small = slt len, 2\n    !len\n    br small -> L_RET, L_GO\nL_RET:\n    !small\n    !lo\n    !hi\n    return 0\nL_GO:\n    !small\n    i_slot = stack_alloc 8\n    j_slot = stack_alloc 8\n    pivot_slot = stack_alloc 8\n    span = sub hi, lo\n    half = sdiv span, 2\n    mid = add lo, half\n    !span\n    !half\n    him1 = sub hi, 1\n    r = call @swap(a, mid, him1)\n    !r\n    !mid\n    off = mul him1, 8\n    pp = ptr_add a, off\n    pivot = load pp+0 as i64\n    store pivot_slot+0, pivot as i64\n    !pivot\n    !off\n    !pp\n    !him1\n    store i_slot+0, lo as i64\n    store j_slot+0, lo as i64\n    jmp L_COND\nL_COND:\n    j = load j_slot+0 as i64\n    j1 = add j, 1\n    c = slt j1, hi\n    !j1\n    br c -> L_BODY, L_DONE\nL_BODY:\n    !c\n    off = mul j, 8\n    p = ptr_add a, off\n    v = load p+0 as i64\n    !off\n    !p\n    pivot = load pivot_slot+0 as i64\n    lt = slt v, pivot\n    !v\n    !pivot\n    br lt -> L_SWAP, L_NEXT\nL_SWAP:\n    i = load i_slot+0 as i64\n    r = call @swap(a, i, j)\n    !r\n    i2 = add i, 1\n    store i_slot+0, i2 as i64\n    !i\n    !i2\n    jmp L_NEXT\nL_NEXT:\n    !lt\n    j2 = add j, 1\n    store j_slot+0, j2 as i64\n    !j\n    !j2\n    jmp L_COND\nL_DONE:\n    !c\n    !j\n    i = load i_slot+0 as i64\n    him1 = sub hi, 1\n    r = call @swap(a, i, him1)\n    !r\n    !him1\n    r = call @qs(a, lo, i)\n    !r\n    ip1 = add i, 1\n    r = call @qs(a, ip1, hi)\n    !r\n    !ip1\n    !i\n    !lo\n    !hi\n    return 0\n\n@ffi_wrapper main() -> i32:\nL_ENTRY:\n    arr = alloc 504\n    s_slot = stack_alloc 8\n    i_slot = stack_alloc 8\n    store s_slot+0, 10 as i64\n    v = load s_slot+0 as i64\n    cond = slt 0, 1\n    br cond -> L_SET, L_USE\nL_SET:\n    store s_slot+0, 99 as i64\n    jmp L_USE\nL_USE:\n    ok1 = eq v, 10\n    !v\n    !cond\n    y = add 3, 0\n    store s_slot+0, 20 as i64\n    v1 = load s_slot+0 as i64\n    a1 = sub v1, y\n    !v1\n    store s_slot+0, 21 as i64\n    v2 = load s_slot+0 as i64\n    b1 = sub v2, y\n    !v2\n    !y\n    ok2 = eq a1, 17\n    ok3 = eq b1, 18\n    !a1\n    !b1\n    store i_slot+0, 0 as i64\n    jmp L_FCOND\nL_FCOND:\n    i = load i_slot+0 as i64\n    c = slt i, 63\n    br c -> L_FBODY, L_FSORT\nL_FBODY:\n    !c\n    val = sub 63, i\n    off = mul i, 8\n    p = ptr_add arr, off\n    store p+0, val as i64\n    !val\n    !off\n    !p\n    i2 = add i, 1\n    store i_slot+0, i2 as i64\n    !i\n    !i2\n    jmp L_FCOND\nL_FSORT:\n    !c\n    !i\n    five = add 5, 0\n    im1 = sub five, 1\n    off = mul im1, 8\n    p = ptr_add arr, off\n    prev = load p+0 as i64\n    ok4 = eq im1, 4\n    ok5 = eq prev, 59\n    !five\n    !im1\n    !off\n    !p\n    !prev\n    r = call @qs(arr, 0, 63)\n    !r\n    store i_slot+0, 1 as i64\n    jmp L_VCOND\nL_VCOND:\n    i = load i_slot+0 as i64\n    c = slt i, 63\n    br c -> L_VBODY, L_FIN\nL_VBODY:\n    !c\n    im1 = sub i, 1\n    off = mul im1, 8\n    p = ptr_add arr, off\n    prev = load p+0 as i64\n    !im1\n    !off\n    !p\n    off = mul i, 8\n    p = ptr_add arr, off\n    cur = load p+0 as i64\n    !off\n    !p\n    bad = sgt prev, cur\n    !prev\n    !cur\n    br bad -> L_ERR, L_VNEXT\nL_VNEXT:\n    !bad\n    i2 = add i, 1\n    store i_slot+0, i2 as i64\n    !i\n    !i2\n    jmp L_VCOND\nL_FIN:\n    !c\n    !i\n    ok6 = and ok1, ok2\n    ok7 = and ok6, ok3\n    ok8 = and ok7, ok4\n    ok9 = and ok8, ok5\n    br ok9 -> L_Y, L_N\nL_Y:\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\nL_ERR:\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n" in
+  expect_run "mirror-copy interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_INLINE_MAX_BODY" "32";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_INLINE_MAX_BODY" "0";
+     report "mirror-copy index-disp asm text"
+       (Util.contains asm "*8-8]")
+       "a[i-1] displacement not folded";
+     report "mirror-copy indexed swap asm text"
+       (Util.contains asm "*8]")
+       "indexed swap access not emitted";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_mirror_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "mirror.s" in
+     let opath = Filename.concat dir "mirror.o" in
+     let bpath = Filename.concat dir "mirror" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "mirror-copy asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_INLINE_MAX_BODY" "0";
+     report "mirror-copy asm" false (Printexc.to_string e))
+
 let test_exn_check () =
   let src =
     prog
@@ -39704,6 +39752,7 @@ let () =
   test_sdiv_wrap ();
   test_exn_check ();
   test_mem2reg ();
+  test_mirror_copy ();
   test_exn_tick_real_shape ();
   test_bool_tag ();
   test_alloc_free_slim ();

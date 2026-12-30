@@ -70,25 +70,58 @@ let is_root (s : func_sig) =
      undefined symbol in whole-mode output *)
   || s.fname = "ocaml_modify_slow"
 
-(* Identifier tokens of a text, for the conservative
-   name-reference scan. *)
-let tokens_of text =
-  let n = String.length text in
-  let is_id c =
-    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-    || (c >= '0' && c <= '9') || c = '_' || c = '.'
-  in
-  let acc = ref [] in
-  let i = ref 0 in
-  while !i < n do
-    if is_id text.[!i] then begin
-      let j = ref !i in
-      while !j < n && is_id text.[!j] do incr j done;
-      acc := String.sub text !i (!j - !i) :: !acc;
-      i := !j
-    end else incr i
-  done;
-  !acc
+(* Slice name set for the conservative name-reference scan
+   (compile-speed): mark_tokens runs over every live
+   instruction's raw_text, and the old tokens_of allocated a
+   substring + list cell per token plus two string-hash probes
+   per token (17.5MB / 27ms of emit on big2000).  This set
+   hashes/compares token slices in place; the canonical name
+   string is only touched on a hit.  Semantics identical:
+   same identifier alphabet, same sa_f_ label spelling. *)
+type name_set = { ns_buckets : string list array; ns_mask : int }
+
+(* top-level recursions: a local [let rec] closure per call
+   allocated more than the token substrings this replaced *)
+let rec hash_slice_go text hi i acc =
+  if i >= hi then acc
+  else hash_slice_go text hi (i + 1) ((acc * 33) lxor Char.code text.[i])
+
+let hash_slice text lo hi = hash_slice_go text hi lo 5381
+
+let name_set_of names =
+  let n = List.length names in
+  let size = ref 16 in
+  while !size < n * 2 do size := !size * 2 done;
+  let buckets = Array.make !size [] in
+  List.iter
+    (fun name ->
+       let h = hash_slice name 0 (String.length name) land (!size - 1) in
+       if not (List.mem name buckets.(h)) then
+         buckets.(h) <- name :: buckets.(h))
+    names;
+  { ns_buckets = buckets; ns_mask = !size - 1 }
+
+let rec slice_eq_go text lo name nl i =
+  i >= nl || (text.[lo + i] = name.[i] && slice_eq_go text lo name nl (i + 1))
+
+let slice_eq_name text lo hi name =
+  let nl = String.length name in
+  hi - lo = nl && slice_eq_go text lo name nl 0
+
+let rec find_in_bucket text lo hi = function
+  | [] -> None
+  | name :: rest ->
+      if slice_eq_name text lo hi name then Some name
+      else find_in_bucket text lo hi rest
+
+let name_set_find_slice set text lo hi =
+  let h = hash_slice text lo hi land set.ns_mask in
+  (* manual loop: List.find_opt's partial-application closure
+     allocated once per token lookup *)
+  find_in_bucket text lo hi set.ns_buckets.(h)
+
+let name_set_find set name =
+  name_set_find_slice set name 0 (String.length name)
 
 let analyze (m : module_) (mode : mode) : result =
   match mode with
@@ -106,7 +139,7 @@ let analyze (m : module_) (mode : mode) : result =
          dropped together (a reference by name cannot tell them
          apart, so marking is by name and liveness is per name) *)
       let defined : (string, func_sig list) Hashtbl.t =
-        Hashtbl.create 64
+        Hashtbl.create (max 64 (List.length m.sigs))
       in
       List.iter
         (fun s ->
@@ -119,30 +152,41 @@ let analyze (m : module_) (mode : mode) : result =
            end)
         m.sigs;
       let const_by_name : (string, const_decl) Hashtbl.t =
-        Hashtbl.create 64
+        Hashtbl.create (max 64 (List.length m.consts))
       in
       List.iter
         (fun c ->
            if not (Hashtbl.mem const_by_name c.cname) then
              Hashtbl.add const_by_name c.cname c)
         m.consts;
-      let live_fn : (string, unit) Hashtbl.t = Hashtbl.create 64 in
-      let live_const : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+      let live_fn : (string, unit) Hashtbl.t =
+        Hashtbl.create (max 64 (List.length m.sigs))
+      in
+      let live_const : (string, unit) Hashtbl.t =
+        Hashtbl.create (max 64 (List.length m.consts))
+      in
+      let defined_set =
+        name_set_of
+          (Hashtbl.fold (fun name _ acc -> name :: acc) defined [])
+      in
+      let const_set =
+        name_set_of
+          (Hashtbl.fold (fun name _ acc -> name :: acc) const_by_name [])
+      in
       let queue = ref [] in
       let mark_fn name =
-        if Hashtbl.mem defined name && not (Hashtbl.mem live_fn name)
-        then begin
-          Hashtbl.replace live_fn name ();
-          queue := `Fn name :: !queue
-        end
+        match name_set_find defined_set name with
+        | Some canonical when not (Hashtbl.mem live_fn canonical) ->
+            Hashtbl.replace live_fn canonical ();
+            queue := `Fn canonical :: !queue
+        | _ -> ()
       in
       let mark_const name =
-        if Hashtbl.mem const_by_name name
-           && not (Hashtbl.mem live_const name)
-        then begin
-          Hashtbl.replace live_const name ();
-          queue := `Const name :: !queue
-        end
+        match name_set_find const_set name with
+        | Some canonical when not (Hashtbl.mem live_const canonical) ->
+            Hashtbl.replace live_const canonical ();
+            queue := `Const canonical :: !queue
+        | _ -> ()
       in
       let mark_value = function
         | Reg r -> mark_fn r
@@ -151,14 +195,42 @@ let analyze (m : module_) (mode : mode) : result =
         | Imm _ | Imm_u _ | Float_lit _ -> ()
       in
       let mark_tokens text =
-        List.iter
-          (fun tok ->
-             mark_fn tok;
-             (* Native/raw text may spell the emitted label *)
-             if Util.starts_with tok "sa_f_" && String.length tok > 5
-             then mark_fn (String.sub tok 5 (String.length tok - 5));
-             mark_const tok)
-          (tokens_of text)
+        let n = String.length text in
+        let is_id c =
+          (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+          || (c >= '0' && c <= '9') || c = '_' || c = '.'
+        in
+        let i = ref 0 in
+        while !i < n do
+          if is_id text.[!i] then begin
+            let lo = !i in
+            let j = ref lo in
+            while !j < n && is_id text.[!j] do incr j done;
+            let hi = !j in
+            (match name_set_find_slice defined_set text lo hi with
+             | Some canonical when not (Hashtbl.mem live_fn canonical) ->
+                 Hashtbl.replace live_fn canonical ();
+                 queue := `Fn canonical :: !queue
+             | _ -> ());
+            (* Native/raw text may spell the emitted label *)
+            if hi - lo > 5
+               && text.[lo] = 's' && text.[lo + 1] = 'a'
+               && text.[lo + 2] = '_' && text.[lo + 3] = 'f'
+               && text.[lo + 4] = '_'
+            then
+              (match name_set_find_slice defined_set text (lo + 5) hi with
+               | Some canonical when not (Hashtbl.mem live_fn canonical) ->
+                   Hashtbl.replace live_fn canonical ();
+                   queue := `Fn canonical :: !queue
+               | _ -> ());
+            (match name_set_find_slice const_set text lo hi with
+             | Some canonical when not (Hashtbl.mem live_const canonical) ->
+                 Hashtbl.replace live_const canonical ();
+                 queue := `Const canonical :: !queue
+             | _ -> ());
+            i := hi
+          end else incr i
+        done
       in
       List.iter
         (fun s ->
