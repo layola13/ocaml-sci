@@ -71162,8 +71162,8 @@ let callparen_body orig =
     end
   end
 
-(* Rexstore-merge (js168 audit, opt-in checkpoint;
-   SA_JS_REXSTORE=1 enables): assembled-output
+(* Rexstore-merge (js168 audit, default on;
+   SA_JS_REXSTORE=0 disables): assembled-output
    pass, outermost after callparen.  The js160
    rex helper [aa=(a,b,c,d)=>{$R(a,b,c);$(d)}]
    is followed at 823 connect sites by the
@@ -71196,8 +71196,8 @@ let callparen_body orig =
    review. *)
 let rexstore =
   match Sys.getenv_opt "SA_JS_REXSTORE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let rexstore_body orig =
   if not rexstore then orig
