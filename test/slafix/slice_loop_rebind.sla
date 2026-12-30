@@ -1,0 +1,8 @@
+@rattle_compat;
+fn main() -> i32 {
+    let a = [1u8];
+    let b = [7u8, 8, 9];
+    let mut view: &[u8] = &a;
+    for i in 0..2 { if i == 0 { view = &b; } }
+    if view.len() == 3 && *view.at(0) == 7 { 42 } else { 1 }
+}

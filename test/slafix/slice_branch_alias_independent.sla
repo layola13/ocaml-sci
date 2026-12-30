@@ -1,0 +1,14 @@
+@rattle_compat;
+fn main() -> i32 {
+    let a = [1u8];
+    let b = [7u8, 8, 9];
+    let mut view: &[u8] = &a;
+    let copy = view;
+    if true { view = &b; }
+    let after = view;
+    if true { view = &a; }
+    if copy.len() != 1 || *copy.at(0) != 1 { return 1; }
+    if after.len() != 3 || *after.at(0) != 7 { return 2; }
+    if view.len() != 1 || *view.at(0) != 1 { return 3; }
+    return 42;
+}

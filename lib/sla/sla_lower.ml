@@ -159,6 +159,8 @@ type ctx = {
      register, which the referee rejects while live and
      whose borrow would read slot storage *)
   str_pair_homes : (string, string) Hashtbl.t;
+  (* Independent non-owning pair homes for carried slice bindings. *)
+  slice_binding_homes : (string, string) Hashtbl.t;
   (* string ptr operand text -> maximum byte length (buffer size
      for string-valued [if] expressions) *)
   str_maxlen : (string, int) Hashtbl.t;
@@ -8644,6 +8646,9 @@ and ref_value_addr ctx env (place : expr) : string * ty =
                   :: ctx.pending_writebacks;
                 (slot, ty)
             | Slice_ty _ ->
+                if Hashtbl.mem ctx.slice_binding_homes reg then
+                  (Hashtbl.find ctx.slice_binding_homes reg, ty)
+                else
                 let (ptr, len, _e) = slice_pair ctx env place in
                 let slot = fresh_reg ctx in
                 emit ctx ((slot) ^ " = stack_alloc 16");
@@ -10095,6 +10100,11 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
                 (Reg reg, Ref_ty elem)
             | _ -> (
            match Hashtbl.find_opt ctx.ref_slots reg with
+            | _ when is_slice_ty ty && Hashtbl.mem ctx.slice_binding_homes reg ->
+                let (p, l) = slice_pair_load ctx
+                  (Hashtbl.find ctx.slice_binding_homes reg) in
+                Hashtbl.replace ctx.str_lens p l;
+                (Reg p, ty)
             | Some (Prim t) when t <> Sa_types.Ptr ->
                 (* unit 21 slice S2: a scalar [&] parameter reads
                    through the caller's slot pointer. *)
@@ -12380,6 +12390,11 @@ and slice_pair ctx env (e : expr) : string * string * ty =
       (match ty with
        | Slice_ty elem ->
            check_slice_elem ctx e.espan elem;
+           if Hashtbl.mem ctx.slice_binding_homes reg then begin
+             let (p, l) = slice_pair_load ctx
+               (Hashtbl.find ctx.slice_binding_homes reg) in
+             (p, l, elem)
+           end else
            (match Hashtbl.find_opt ctx.pair_writeback reg with
             | Some (p, l) -> (p, l, elem)
             | None ->
@@ -13360,6 +13375,9 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
            (match ty with
             | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _ -> reg
             | Slice_ty elem ->
+                if Hashtbl.mem ctx.slice_binding_homes reg then
+                  Hashtbl.find ctx.slice_binding_homes reg
+                else
                 let (ptr, len, _e) = slice_pair ctx env inner in
                 let slot = fresh_reg ctx in
                 emit ctx ((slot) ^ " = stack_alloc 16");
@@ -39775,6 +39793,19 @@ and pin_carried_strings ctx env carried =
            | None -> ())
        | _ -> ())
     carried;
+  List.iter
+    (fun name -> match List.assoc_opt name env with
+       | Some (reg, Slice_ty _, _)
+         when not (Hashtbl.mem ctx.slice_binding_homes reg) ->
+           let e = { edesc = Ident name; espan = Sla_error.dummy_span } in
+           let (ptr, len, _) = slice_pair ctx env e in
+           let home = fresh_reg ctx in
+           emit ctx (home ^ " = stack_alloc 16");
+           emit ctx ("store " ^ home ^ "+0, " ^ ptr ^ " as ptr");
+           emit ctx ("store " ^ home ^ "+8, " ^ len ^ " as u64");
+           Hashtbl.replace ctx.slice_binding_homes reg home
+       | _ -> ())
+    carried;
   env
 
 (* Whether [b] contains a [continue] targeting the loop whose body
@@ -41613,7 +41644,15 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                ptr
              end
            in
-           ((name, (text, ty, false)) :: env, false)
+           (* A slice let copies the pair, not the source binding's
+              mutable pair home. Give it an independent binding key. *)
+           let copy = ptr_slot_copy ctx text in
+           (match str_len_opt ctx text with
+            | Some len -> Hashtbl.replace ctx.str_lens copy len
+            | None -> ());
+           Hashtbl.replace ctx.str_durable copy
+             (Option.value (Hashtbl.find_opt ctx.str_durable text) ~default:false);
+           ((name, (copy, ty, false)) :: env, false)
        | Ref_ty elem | Mut_ref_ty elem ->
            (* Reference binding (unit 21 S3a L5): the binding
               aliases the pointee storage exactly like a [&]
@@ -42602,23 +42641,19 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                      iter_desc_copy_into ctx old_reg src;
                      (env, false)
                  | Slice_ty elem ->
-                     (* Whole-slice assignment rebinds the view
-                        pair, like a string assignment; the
-                        same loop restriction applies (the env
-                        pair text cannot change across a back
-                        edge). *)
-                     if ctx.loops <> [] then
-                       err s.sspan
-                         "assignment to a slice variable inside a \
-                          loop is not in the sla unit 21 subset";
-                     let (ptr, _len, eelem) = slice_pair ctx env value in
+                     let (ptr, len, eelem) = slice_pair ctx env value in
                      if eelem <> elem then
                        err s.sspan
                          (Printf.sprintf
                             "assignment to '%s' has type %s, \
                              expected %s"
                             name (ty_name (Slice_ty eelem)) (ty_name ty));
-                     ((name, (ptr, ty, false)) :: env, false)
+                     (match Hashtbl.find_opt ctx.slice_binding_homes old_reg with
+                      | Some home ->
+                          emit ctx ("store " ^ home ^ "+0, " ^ ptr ^ " as ptr");
+                          emit ctx ("store " ^ home ^ "+8, " ^ len ^ " as u64");
+                          (env, false)
+                      | None -> ((name, (ptr, ty, false)) :: env, false))
                  | Ref_ty _ | Mut_ref_ty _ ->
                      err s.sspan
                        (Printf.sprintf
@@ -44368,6 +44403,7 @@ let lower_func_body ctx (f : func_decl) =
   Hashtbl.clear ctx.ref_slots;
   Hashtbl.clear ctx.borrow_regs;
   Hashtbl.clear ctx.pair_writeback;
+  Hashtbl.clear ctx.slice_binding_homes;
   ctx.pending_writebacks <- [];
   ctx.pending_miss <- [];
   List.iter
@@ -45026,6 +45062,7 @@ let lower_test ctx (t : test_decl) =
   Hashtbl.clear ctx.str_durable;
   Hashtbl.clear ctx.str_lens;
   ctx.cur_ret_origin <- None;
+  Hashtbl.clear ctx.slice_binding_homes;
   Hashtbl.clear ctx.readonly_vec_params;
   ctx.stable_pack_home <- None;
   ctx.in_return <- false;
@@ -47073,6 +47110,7 @@ let lower_program (prog : program) : string =
     str_slots = Hashtbl.create 16;
     str_heap_slots = Hashtbl.create 16;
     str_pair_homes = Hashtbl.create 16;
+    slice_binding_homes = Hashtbl.create 16;
     str_maxlen = Hashtbl.create 16;
     str_durable = Hashtbl.create 16;
     str_moved = Hashtbl.create 16;
