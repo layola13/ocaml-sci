@@ -587,11 +587,11 @@ let test_frontend () =
   expect_sla_error "reject andmut option return"
     "fn f(r: &mut i32) -> Option<&mut i32> { return Some(r); } \
      fn main() -> i32 { let x = 1; let o = f(&mut x); return 0; }"
-    "&mut fields are frozen";
+    "&mut return values are frozen";
   expect_sla_error "reject andmut result return"
     "fn f(r: &mut i32) -> Result<&mut i32, i32> { return Ok(r); } \
      fn main() -> i32 { let x = 1; let o = f(&mut x); return 0; }"
-    "&mut fields are frozen";
+    "&mut return values are frozen";
   expect_sla_error "reject andmut vec store"
     "fn main() -> i32 { let x = 1; let v: Vec<&mut i32> = Vec::new(); \
      v.push(&mut x); return *v[0]; }"
@@ -13003,6 +13003,11 @@ let test_packed_borrow () =
        reject "independent view unproved"
          "fn view(s: &[u8]) -> Str { return Str { ptr: 0, len: 0 }; }"
          "return view(&v).len as i32;";
+       expect_run ("packed " ^ mode ^ " copied string")
+         (prefix ^ "fn copy(s: &[u8]) -> String { let mut out = \"\"; let mut i: u64 = 0; while i < s.len() as u64 { out = out + __sla_char_str(s[i as usize] as u32); i = i + 1; } return out; } fn main() -> i32 { " ^ vec ^ "return len(copy(&v)) + 41; }") 42;
+       reject "hidden store in copy"
+         "fn copy(s: &[u8], out: &Str) -> String { let x: Str = s; *out = x; return \"ok\"; }"
+         "let x = Str { ptr: 0, len: 0 }; copy(&v, &x); return 42;";
        expect_run ("packed " ^ mode ^ " scalar consumer")
          (prefix ^ "fn read(s: &[u8]) -> i32 { return s[0] as i32; } fn main() -> i32 { " ^ vec ^ "return read(&v); }")
          42;

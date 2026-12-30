@@ -21,7 +21,57 @@ let may_hold_borrow ~struct_fields ~enum_fields ty =
   in
   go [] ty
 
-let check ~may_hold_borrow ~span ~(callee : func_decl) ~params
+(* Restricted constructive proof: String results built from literals,
+   concatenation and the numeric-to-string intrinsic own independent bytes.
+   Never treat a general call, view, dereference or pointer cast as a copy.
+   Mutations join monotonically across branches/loops; unknown syntax fails. *)
+let copies_string_return (callee : func_decl) =
+  let origins = Hashtbl.create 16 in
+  List.iter (fun (p : param) -> Hashtbl.replace origins p.pname true) callee.params;
+  let returns = ref [] in
+  let unsupported = ref false in
+  let rec depends (e : expr) = match e.edesc with
+    | String_lit _ | Int_lit _ | Bool_lit _ | Float_lit _ -> false
+    | Ident n -> Option.value (Hashtbl.find_opt origins n) ~default:true
+    | Binary (Add, a, b) -> depends a || depends b
+    | Call ("__sla_char_str", [_]) -> false
+    | Method_call (_, "len", []) -> false
+    | Some_ctor v | Ok_ctor v | Err_ctor v -> depends v
+    | Struct_lit (_, fields, None) | Enum_lit (_, _, fields) ->
+        List.exists (fun (_, v) -> depends v) fields
+    | _ -> true
+  and expr (e : expr) = match e.edesc with
+    | If_expr (cond, yes, no) -> expr cond; block yes; Option.iter block no
+    | Match_expr (scrut, arms) -> expr scrut; List.iter (fun (a : match_arm) -> Option.iter expr a.guard; block a.body) arms
+    | Binary (_, a, b) | Index (a, b) -> expr a; expr b
+    | Cast (v, _) | Unary (_, v) | Some_ctor v | Ok_ctor v | Err_ctor v
+    | Ref v | Ref_mut v | Deref v | Field (v, _) -> expr v
+    | Call ("__sla_char_str", args) -> List.iter expr args
+    | Method_call (r, "len", []) -> expr r
+    | Call _ | Assoc_call _ | Method_call _ -> unsupported := true
+    | Struct_lit (_, fields, None) | Enum_lit (_, _, fields) -> List.iter (fun (_, v) -> expr v) fields
+    | String_lit _ | Int_lit _ | Bool_lit _ | Float_lit _ | Ident _ -> ()
+    | _ -> unsupported := true
+  and block (b : block) =
+    List.iter (fun (s : stmt) -> match s.sdesc with
+      | Let (n, _, v) | Let_const (n, _, v) ->
+          expr v;
+          Hashtbl.replace origins n (depends v || Option.value (Hashtbl.find_opt origins n) ~default:false)
+      | Place_assign ({ edesc = Ident n; _ }, None, v) ->
+          expr v;
+          Hashtbl.replace origins n (depends v || Option.value (Hashtbl.find_opt origins n) ~default:true)
+      | Return (Some v) -> returns := v :: !returns; expr v
+      | Expr_stmt v -> expr v
+      | While (_, body) | For (_, _, _, body) | Block_stmt body -> block body
+      | Break | Continue | Return None -> ()
+      | _ -> unsupported := true) b.stmts;
+    Option.iter (fun v -> expr v) b.tail
+  in
+  block callee.body;
+  Option.iter (fun v -> returns := v :: !returns) callee.body.tail;
+  not !unsupported && !returns <> [] && not (List.exists depends !returns)
+
+let check ~independent_string ~may_hold_borrow ~span ~(callee : func_decl) ~params
     ~packed_params =
   if packed_params <> [] then begin
     let borrowed_payload (p : param) =
@@ -33,7 +83,8 @@ let check ~may_hold_borrow ~span ~(callee : func_decl) ~params
            (p.pref || p.pmut || p.pborrow) && may_hold_borrow (borrowed_payload p))
         params
     in
-    if callee.is_proto || may_hold_borrow callee.ret_ty || output_can_escape then
+    let copied_return = independent_string callee.ret_ty && copies_string_return callee in
+    if callee.is_proto || (may_hold_borrow callee.ret_ty && not copied_return) || output_can_escape then
       Sla_error.error span
         (Printf.sprintf
            "packed slice temporary may escape call '%s' through its return or borrow output (error.BorrowEscape: parameters %s use call-scoped packed copies; their lifetime cannot be proved beyond caller cleanup; use a stable packed array/slice or consume/copy the elements inside the callee)"

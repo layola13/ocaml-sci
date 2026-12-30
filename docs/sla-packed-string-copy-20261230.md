@@ -1,0 +1,7 @@
+# Packed calls returning independently copied String (epoch 90)
+
+GHA 52681140994 exposed multiple std/io failures because the packed gate rejected `__sla_from_utf8`. Its generated body builds a new String by decoding scalar bytes and concatenating numeric-to-string results; it does not return the input slice.
+
+Add a restricted constructive proof in `sla_packed_borrow.ml`, not a function-name whitelist and not a general provenance-summary exemption. Allowed results are String or String/scalar-only enum payloads. Track local dependency monotonically through lets/assignments/loops and inspect every explicit return/function tail. Only literals, independent locals, concatenation, numeric-to-string intrinsic, and scalar-only construction prove independence. General calls, mutations through fields/output places, unknown syntax, prototype calls, and borrowed outputs still fail closed. The separate output check remains mandatory. This is intentionally incomplete and may reject independent general helper calls.
+
+Validation: packed subset expanded from 42 to 48 checks (native/compat/repack copied String positives and borrowed-output negatives), 48/48. `trait_ref_io` native build/run exit42, 1/1. Existing slabob subset now 281/281, including std/io/from_utf8 cases and the three earlier execution failures. Existing mutable Option/Result return tests updated to expect the earlier, stronger return-wrapper frozen diagnostic, still negative tests. No SA/backend or bob changes. Full suite remains GHA-only.
