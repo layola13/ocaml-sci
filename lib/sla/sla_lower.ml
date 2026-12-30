@@ -19229,13 +19229,72 @@ and ensure_ret_view ctx : unit =
              | None -> joined)
         | Unsafe_expr b -> scan_scoped_block env b
         | Method_call (recv, _, args) -> (
+            let env =
+              List.fold_left mutate_receiver (mutate_receiver env recv) args
+            in
             match root_of recv with
             | Some n ->
                 bind env n
                   (union (lookup env n)
                      (List.concat_map (expr_origins env) args))
             | None -> env)
-        | _ -> env
+        | Match_expr (scrut, arms) ->
+            let env = mutate_receiver env scrut in
+            let origins = expr_origins env scrut in
+            List.fold_left
+              (fun joined (arm : match_arm) ->
+                 let names = pattern_binder_names arm.pat in
+                 let inner =
+                   List.fold_left
+                     (fun inner name -> (name, origins) :: inner) env names
+                 in
+                 let inner =
+                   match arm.guard with
+                   | Some guard -> mutate_receiver inner guard
+                   | None -> inner
+                 in
+                 let inner = scan_scoped_block inner arm.body in
+                 let inner =
+                   List.fold_left (fun inner name -> List.remove_assoc name inner)
+                     inner names
+                 in
+                 merge_env joined inner)
+              env arms
+        | Switch_expr (scrut, cases) ->
+            let env = mutate_receiver env scrut in
+            List.fold_left
+              (fun joined (case : switch_case) ->
+                 merge_env joined (scan_scoped_block env case.sbody)) env cases
+        | Call (_, args) | Generic_call (_, _, args)
+        | Assoc_call (_, _, args) | Array_lit args ->
+            List.fold_left mutate_receiver env args
+        | Apply (callee, args) ->
+            List.fold_left mutate_receiver (mutate_receiver env callee) args
+        | Struct_lit (_, fields, update)
+        | Generic_struct_lit (_, _, fields, update) ->
+            let env =
+              List.fold_left
+                (fun env (_, value) -> mutate_receiver env value) env fields
+            in
+            (match update with Some base -> mutate_receiver env base | None -> env)
+        | Enum_lit (_, _, fields) | Generic_enum_lit (_, _, _, fields) ->
+            List.fold_left
+              (fun env (_, value) -> mutate_receiver env value) env fields
+        | Binary (_, a, b) | Index (a, b) | Nullish (a, b) ->
+            (* Short-circuit paths may skip b; retain both possibilities. *)
+            let env = mutate_receiver env a in
+            merge_env env (mutate_receiver env b)
+        | Opt_chain (recv, _, template) ->
+            let env = mutate_receiver env recv in
+            merge_env env (mutate_receiver env template)
+        | Unary (_, inner) | Cast (inner, _) | Array_repeat (inner, _)
+        | Some_ctor inner | Ok_ctor inner | Err_ctor inner | Field (inner, _)
+        | Try inner | Deref inner | Ref inner | Ref_mut inner | Borrow inner
+        | Await inner | Go_spawn (_, inner) -> mutate_receiver env inner
+        (* Closure bodies are not executed at construction; generated dyn
+           environment fields are traversed through struct literals above. *)
+        | Closure _ | Ident _ | Int_lit _ | Float_lit _ | Bool_lit _
+        | String_lit _ | None_ctor -> env
       in
       let env0 =
         List.mapi (fun i (p : param) -> (p.pname, [ i ])) f.params

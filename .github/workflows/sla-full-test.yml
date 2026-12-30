@@ -53,6 +53,10 @@ jobs:
           dyn_summary_while_chain dyn_summary_local_shadow
           dyn_summary_owned_block dyn_summary_owned_if
           dyn_summary_owned_for dyn_summary_owned_shadow
+          dyn_summary_nested_call dyn_summary_nested_struct
+          dyn_summary_nested_array dyn_summary_nested_method
+          dyn_summary_owned_nested_call dyn_summary_owned_nested_struct
+          dyn_summary_owned_nested_array dyn_summary_owned_nested_method
           vec_clear_rc vec_clear_nested vec_truncate_rc vec_truncate_nested
           bob_strict_u128 u128_expression_home u128_typed_argument
           bob_str_borrow str_borrow_owned_reject
