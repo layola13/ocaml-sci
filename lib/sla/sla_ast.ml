@@ -48,6 +48,16 @@ let char_param_names : (string * string, unit) Hashtbl.t =
 let char_field_names : (string * string, unit) Hashtbl.t =
   Hashtbl.create 16
 
+(* Physical spans distinguish equal offsets in different modules. *)
+module Char_cast_spans = Hashtbl.Make (struct
+  type t = Sla_error.span
+  let equal a b = a == b
+  let hash = Hashtbl.hash
+end)
+let char_cast_spans = Char_cast_spans.create 32
+let register_char_cast span = Char_cast_spans.replace char_cast_spans span ()
+let is_char_cast span = Char_cast_spans.mem char_cast_spans span
+
 let char_name_matches written actual =
   written = actual
   || (String.length actual > String.length written + 1

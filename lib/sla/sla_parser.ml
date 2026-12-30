@@ -2111,6 +2111,9 @@ and parse_unary st =
         | Sla_lexer.Keyword "as" ->
             let csp = span st in
             advance st;
+            (match kind st with
+             | Sla_lexer.Ident "char" -> register_char_cast csp
+             | _ -> ());
             let ty = parse_ty st in
             cast_loop { edesc = Cast (e, ty); espan = csp }
         | _ -> e
@@ -2448,6 +2451,9 @@ and parse_postfix st =
     | Sla_lexer.Keyword "as" when not st.no_cast_expr ->
         let sp = span st in
         advance st;
+        (match kind st with
+         | Sla_lexer.Ident "char" -> register_char_cast sp
+         | _ -> ());
         let ty = parse_ty st in
         loop { edesc = Cast (e, ty); espan = sp } None
     | Sla_lexer.Symbol Sla_lexer.Question_mark ->

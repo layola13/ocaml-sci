@@ -30704,17 +30704,9 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
          are ambiguous and loud (qualified
          [<u8 as Trait>::m(x)] calls are not modelled yet). *)
       (match
-         (match recv.edesc with
-          | Int_lit (lexeme, _)
-            when String.length lexeme > 4
-                 && String.sub lexeme
-                      (String.length lexeme - 4) 4 = "char" ->
-              (* A char literal receiver dispatches to
-                 [impl ... for char], not [for u32] (both
-                 are U32 here; bob Piece for char vs u32
-                 printed newline as decimal 10). *)
-              slabob_user_methods ctx "char" mname
-          | _ -> slabob_prim_user_methods ctx t mname)
+         (if is_char_expr ctx env recv then
+            slabob_user_methods ctx "char" mname
+          else slabob_prim_user_methods ctx t mname)
        with
        | [ (_, (f, (Self_copy | Self_ref | Self_mut))) ] ->
            let (opnd, rty) =
@@ -32267,6 +32259,7 @@ and is_char_expr ctx env (a : expr) =
       String.length txt > 4
       && String.sub txt (String.length txt - 4) 4 = "char"
   | Ident name -> Hashtbl.mem ctx.char_vars name
+  | Cast (_, Prim Sa_types.U32) -> is_char_cast a.espan
   | Field (recv, field) ->
       (* numeric residual: a [char] struct field (written
          type recorded by the parser; [char] is [Prim U32]
@@ -40873,15 +40866,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
           tracked by name for [{}] formatting (prints the
           character, not the codepoint).  Shadowing with a
           non-char initializer clears it. *)
-       let is_char_init =
-         match value.edesc with
-         | Int_lit (txt, _) ->
-             String.length txt > 4
-             && String.sub txt (String.length txt - 4) 4 = "char"
-         | Ident src -> Hashtbl.mem ctx.char_vars src
-         | Field _ -> is_char_expr ctx env value
-         | _ -> false
-       in
+       let is_char_init = is_char_expr ctx env value in
        if is_char_init then Hashtbl.replace ctx.char_vars name ()
        else Hashtbl.remove ctx.char_vars name
    | _ -> ());

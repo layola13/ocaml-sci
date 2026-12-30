@@ -3199,6 +3199,12 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
               (* BT: a trait method called on a concrete
                  value (including [self] inside another trait
                  method) resolves to the renamed impl method. *)
+              let char_receiver =
+                match recv.edesc with
+                | Cast (_, Prim Sa_types.U32) -> is_char_cast recv.espan
+                | Int_lit (txt, _) -> String.ends_with ~suffix:"char" txt
+                | _ -> false
+              in
               let orig_mname = mname in
               let mname =
                 (* Slabob P0-D: primitive and enum concrete
@@ -3208,6 +3214,7 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                   match rv with
                   | VOther (Struct_ty tname)
                   | VOther (Enum_ty tname) -> Some tname
+                  | VScalar (Prim _) when char_receiver -> Some "char"
                   | VScalar (Prim t) ->
                       Some (Sa_types.prim_type_name t)
                   | _ -> None

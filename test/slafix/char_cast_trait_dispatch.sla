@@ -1,0 +1,12 @@
+@rattle_compat;
+trait Piece { fn put_to(self, out: &mut String); }
+impl Piece for char { fn put_to(self, out: &mut String) { out.push(self); } }
+impl Piece for u32 { fn put_to(self, out: &mut String) { out.push('#'); } }
+fn letter(b: u8, out: &mut String) { (b as char).put_to(out); }
+fn main() -> i32 {
+    let mut out = String::new();
+    letter(b'a', &mut out);
+    '!'.put_to(&mut out);
+    97u32.put_to(&mut out);
+    if str_eq(out, "a!#") { 42 } else { 1 }
+}
