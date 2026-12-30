@@ -1,0 +1,16 @@
+@rattle_compat;
+use std::sync::Mutex;
+fn rows() -> Vec<Vec<f32>> {
+    let mut v: Vec<f32> = Vec::with_capacity(1 << 20);
+    for i in 0..(1 << 20) { v.push(0.0f32); }
+    let out: Mutex<Vec<Vec<f32>>> = Mutex::new(Vec::new());
+    { let mut guard = out.lock(); guard.push(v); }
+    out.into_inner()
+}
+fn main() -> i32 {
+    for i in 0..40 {
+        let out = rows();
+        if out.len() != 1 || out[0].len() != 1 << 20 { return 1; }
+    }
+    42
+}

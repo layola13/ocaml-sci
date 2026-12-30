@@ -74,6 +74,7 @@ jobs:
           deep_drop_array_enum deep_drop_fresh_loop deep_drop_field_arg
           deep_drop_param_overwrite deep_drop_box_assign deep_drop_refcell_return
           vec_tail_drop_rc vec_tail_nested_drop vec_tail_heap_churn
+          mutex_vec_take_drop mutex_rows_take_churn
           dyn_borrow_counter_shared dyn_borrow_mutex_shared
           dyn_borrow_nested_shared dyn_borrow_local_scalar
           dyn_borrow_owned_local_escape
