@@ -99,6 +99,7 @@ CASES = {
     "borrow_escape_local_use": (42, None),
     "from_utf8_bulk": (42, None),
     "vec_u8_slice_gather": (42, None),
+    "vec_slice_spec": (42, None),
     "borrow_escape_self_view": (42, None),
 }
 

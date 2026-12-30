@@ -1,0 +1,27 @@
+@rattle_compat;
+fn pick(x: &[u32], i: usize) -> usize {
+    match x.get(i) { Some(v) => *v as usize, None => 999 }
+}
+fn byte(b: &[u8], i: usize) -> usize {
+    match b.get(i) { Some(c) => *c as usize, None => 0 }
+}
+fn next(quick: &[u32], c: &[u32], b: &[u8], i: usize) -> usize {
+    pick(quick, i) + pick(c, i + 1) + byte(b, i)
+}
+fn total(lens: &[u8]) -> usize {
+    let mut acc = 0usize;
+    for x in lens.iter() { acc = acc + *x as usize; }
+    acc + lens.len()
+}
+fn main() -> i64 {
+    let mut quick: Vec<u32> = Vec::new();
+    let mut c: Vec<u32> = Vec::new();
+    let mut out: Vec<u8> = Vec::new();
+    let mut k = 0usize;
+    while k < 100 { quick.push((k * 3) as u32); c.push((k + 7) as u32); out.push((k % 251) as u8); k = k + 1; }
+    if next(&quick, &c, &out, 10) != 30 + 18 + 10 { return 1; }
+    if next(&quick, &c, &out, 200) != 999 + 999 + 0 { return 2; }
+    if byte(&out, 99) != 99 { return 3; }
+    if total(&out) != 4950 + 100 { return 4; }
+    42
+}

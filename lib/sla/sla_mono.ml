@@ -181,6 +181,11 @@ type ctx = {
   gmethod_started : (string * string, unit) Hashtbl.t;
   dyn_queue :
     (func_decl * (string * (ty list * ty)) list) Queue.t;
+  vec_spec_queue : (string * func_decl * func_decl) Queue.t;
+      (* bob --help speed: [&Vec<Prim>] argument against a
+         [&[Prim]] parameter clones awaiting body rewrite
+         (clone name, original decl, retyped clone decl);
+         see [vec_spec_clone]. *)
       (* slabob R8-C [dyn Fn] (fn, env) pair helpers and
          per-signature invoke wrappers awaiting body
          rewrite, with the captured [dyn Fn] signatures
@@ -6057,6 +6062,147 @@ let try_into_result_expected ctx subst env (recv : expr) payload =
       Some (Enum_ty (register_res ctx payload err_ty))
   | _ -> None
 
+(* bob --help speed: a [&Vec<Prim>] argument against a
+   [&[Prim]] parameter materialises a packed copy of the
+   whole Vec at every call ([vec_slice_pair] in lowering:
+   Vec primitive slots are 8-byte words, slice elements are
+   packed at their own width).  Inside bob's inflate that
+   copy runs per symbol ([next(&quick, ..)] /
+   [symbol(&c, ..)]) and per matched byte
+   ([byte(&out, ..)]), quadratic in the output length.
+   Clone the callee with those parameters retyped
+   [&Vec<Prim>] instead: the body reads elements through
+   the Vec slot loads directly, no copy.  Semantics are
+   the snapshot-free borrow the source wrote; the packed
+   copy was only a representation artifact.  Conservative
+   gates: plain non-variadic non-proto functions, readonly
+   borrow parameters of narrow primitive slices, no
+   slice/str return (a returned view would need the copy),
+   and no slice-only method anywhere in the body (the
+   drain rewrite falls back to the original declaration
+   renamed if the clone body still fails to rewrite, so a
+   missed shape costs the copy, never correctness). *)
+let vec_spec_clone ctx subst env (f : func_decl) args
+    : (string * param list) option =
+  let narrow = function
+    | Sa_types.I1 | Sa_types.I8 | Sa_types.U8 | Sa_types.I16
+    | Sa_types.U16 | Sa_types.I32 | Sa_types.U32 | Sa_types.F32 ->
+        true
+    | _ -> false
+  in
+  let slice_only =
+    [ "first_chunk"; "last_chunk"; "chunks"; "chunks_exact";
+      "chunks_mut"; "chunks_exact_mut"; "windows"; "split_at";
+      "split_at_mut"; "split_first"; "split_last"; "split";
+      "rsplit"; "binary_search"; "partition_point";
+      "as_chunks"; "array_chunks" ]
+  in
+  let bad = ref false in
+  let rec scan_expr e =
+    match e.edesc with
+    | Method_call (recv, m, margs) ->
+        if List.mem m slice_only then bad := true;
+        scan_expr recv;
+        List.iter scan_expr margs
+    | If_expr (c, t, el) ->
+        scan_expr c; scan_block t; Option.iter scan_block el
+    | Match_expr (e, arms) ->
+        scan_expr e;
+        List.iter
+          (fun a -> Option.iter scan_expr a.guard; scan_block a.body)
+          arms
+    | Switch_expr (e, cases) ->
+        scan_expr e;
+        List.iter (fun c -> scan_block c.sbody) cases
+    | Unsafe_expr b -> scan_block b
+    | Binary (_, a, b) | Index (a, b) | Nullish (a, b) ->
+        scan_expr a; scan_expr b
+    | Unary (_, e) | Ref e | Ref_mut e | Borrow e | Deref e
+    | Cast (e, _) | Try e | Await e | Some_ctor e | Ok_ctor e
+    | Err_ctor e | Field (e, _) | Array_repeat (e, _)
+    | Go_spawn (_, e) -> scan_expr e
+    | Call (_, cargs) | Assoc_call (_, _, cargs)
+    | Generic_call (_, _, cargs) | Array_lit cargs ->
+        List.iter scan_expr cargs
+    | Apply (e, cargs) -> scan_expr e; List.iter scan_expr cargs
+    | Struct_lit (_, fs, base) | Generic_struct_lit (_, _, fs, base) ->
+        List.iter (fun (_, e) -> scan_expr e) fs;
+        Option.iter scan_expr base
+    | Enum_lit (_, _, fs) | Generic_enum_lit (_, _, _, fs) ->
+        List.iter (fun (_, e) -> scan_expr e) fs
+    | Opt_chain (e, _, step) -> scan_expr e; scan_expr step
+    | Closure _ | Int_lit _ | Float_lit _ | String_lit _
+    | Bool_lit _ | Ident _ | None_ctor -> ()
+  and scan_block b =
+    List.iter
+      (fun s ->
+         match s.sdesc with
+         | Place_assign (p, _, v) | Nullish_assign (p, v) ->
+             scan_expr p; scan_expr v
+         | Let (_, _, e) | Let_const (_, _, e) | Expr_stmt e
+         | Defer e -> scan_expr e
+         | Return e -> Option.iter scan_expr e
+         | Block_stmt b | Arena_block b -> scan_block b
+         | While (e, b) -> scan_expr e; scan_block b
+         | For (_, a, z, b) -> scan_expr a; scan_expr z; scan_block b
+         | For_keys (_, e, b) -> scan_expr e; scan_block b
+         | Select_stmt arms ->
+             List.iter (fun a -> scan_block a.selbody) arms
+         | Break | Continue | Handle_fails _ | Using_stmt _ -> ())
+      b.stmts;
+    Option.iter scan_expr b.tail
+  in
+  if
+    f.is_proto || f.is_extern || f.is_variadic || f.ftparams <> []
+    || List.length f.params <> List.length args
+    || (match f.ret_ty with
+        | Slice_ty _ | Ref_ty _ | Mut_ref_ty _ -> true
+        | _ -> false)
+  then None
+  else begin
+    scan_block f.body;
+    if !bad then None
+    else
+      let mask = ref [] in
+      let params =
+        List.mapi
+          (fun i ((p : param), a) ->
+             match p.pty with
+             | Slice_ty (Prim t)
+               when not p.pmut && narrow t -> (
+                 match infer_ty ctx subst env a with
+                 | Some
+                     (Ref_ty (Vec_ty (Prim t'))
+                     | Mut_ref_ty (Vec_ty (Prim t'))
+                     | Vec_ty (Prim t'))
+                   when t' = t ->
+                     mask := i :: !mask;
+                     { p with pty = Vec_ty (Prim t); pref = true }
+                 | _ -> p)
+             | _ -> p)
+          (List.combine f.params args)
+      in
+      match !mask with
+      | [] -> None
+      | _ ->
+          let suffix =
+            "__vec"
+            ^ String.concat "_"
+                (List.map string_of_int (List.rev !mask))
+          in
+          let clone_name = f.fname ^ suffix in
+          (match Hashtbl.find_opt ctx.fn_sigs clone_name with
+           | Some existing ->
+               if existing.params = params then
+                 Some (clone_name, params)
+               else None
+           | None ->
+               let clone = { f with fname = clone_name; params } in
+               Hashtbl.replace ctx.fn_sigs clone_name clone;
+               Queue.add (clone_name, f, clone) ctx.vec_spec_queue;
+               Some (clone_name, params))
+  end
+
 let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
   let mk edesc = { edesc; espan = e.espan } in
   (* slabob r9r: value conversion between a standalone fixed
@@ -6532,22 +6678,29 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
                       && List.length args >= List.length f.params)
                      || List.length f.params = List.length args ->
                   let nfixed = List.length f.params in
+                  let (call_name, call_params) =
+                    match vec_spec_clone ctx subst env f args with
+                    | Some (clone_name, params) -> (clone_name, params)
+                    | None -> (name, f.params)
+                  in
                   let args' =
                     List.mapi
                       (fun i a ->
                          let expected =
                            if i < nfixed then
-                             Some (param_expected_ty (List.nth f.params i))
+                             Some
+                               (param_expected_ty
+                                  (List.nth call_params i))
                            else None
                          in
                          rewrite_expr ctx subst env ~expected
                            (if i < nfixed then
                               coerce_deref_param ctx subst env
-                                (List.nth f.params i) a
+                                (List.nth call_params i) a
                             else a))
                       args
                   in
-                  mk (Call (name, args'))
+                  mk (Call (call_name, args'))
               | _ ->
                   mk
                     (Call
@@ -12566,6 +12719,7 @@ let make_ctx (prog : program) ~validate =
       gmethod_queue = Queue.create ();
       gmethod_started = Hashtbl.create 8;
       dyn_queue = Queue.create ();
+      vec_spec_queue = Queue.create ();
       dyn_counter = ref 0;
       dyn_subst = ref [];
       dyn_invoke_cache = Hashtbl.create 8;
@@ -13307,6 +13461,21 @@ let monomorphize (prog : program) : program =
           imethods = [ (decl, kind) ]; ispan = template.fspan }
         :: !(ctx.inst_impls)
     done;
+    while not (Queue.is_empty ctx.vec_spec_queue) do
+      let (clone_name, orig, clone) = Queue.pop ctx.vec_spec_queue in
+      let decl' =
+        try rewrite_func ctx [] clone
+        with _ ->
+          (* Clone body used a slice-only shape the scan
+             missed: fall back to the original declaration
+             under the clone name; call sites keep the
+             packed-copy coercion, semantics unchanged. *)
+          let d = rewrite_func ctx [] orig in
+          { d with fname = clone_name }
+      in
+      Hashtbl.replace ctx.inst_fns decl'.fname decl';
+      Hashtbl.replace ctx.fn_sigs decl'.fname decl'
+    done;
     while not (Queue.is_empty ctx.dyn_queue) do
       let (decl, subst_map) = Queue.pop ctx.dyn_queue in
       let saved = !(ctx.dyn_subst) in
@@ -13321,6 +13490,7 @@ let monomorphize (prog : program) : program =
       || not (Queue.is_empty ctx.fn_queue)
       || not (Queue.is_empty ctx.gmethod_queue)
       || not (Queue.is_empty ctx.dyn_queue)
+      || not (Queue.is_empty ctx.vec_spec_queue)
     then drain_all ()
   in
   drain_all ();
