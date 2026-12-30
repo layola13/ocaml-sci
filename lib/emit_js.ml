@@ -3941,10 +3941,22 @@ function __fmt_f64_shortest(v) {
   return (neg ? "-" : "") + body;
 }
 function __fmt_into(bytes, out, cap, lenPtr) {
+  cap = $t(cap);
+  if (cap < 0 || !__io_dest_ok(lenPtr, 8)) return 1;
+  const n = Math.min(cap, bytes.length);
+  if (n > 0 && !__io_dest_ok(out, n)) return 1;
   $w(lenPtr, "u64", bytes.length);
-  const n = Math.min($t(cap), bytes.length);
   if (n > 0) __mem.set(bytes.subarray(0, n), out);
   return 0;
+}
+function __fmt_bytes(ptr, len) {
+  if ($t(len) < 0) return 0;
+  try { return __fmt_new(__bytes(ptr, len)); } catch (e) { return 0; }
+}
+function __fmt_bytes_into(ptr, len, out, cap, lenPtr) {
+  if ($t(len) < 0) return 1;
+  try { return __fmt_into(__bytes(ptr, len), out, cap, lenPtr); }
+  catch (e) { return 1; }
 }
 function __bytes(ptr, len) {
   len = $t(__num(len));
@@ -52743,8 +52755,7 @@ let call_js ctx dst func args =
                 (arg 0))
        | "sa_fmt_bytes" ->
            assign
-             (Printf.sprintf "__fmt_new(__mem.slice(%s, %s + %s))" (arg 0)
-                (arg 0) (arg 1))
+             (Printf.sprintf "__fmt_bytes(%s, %s)" (arg 0) (arg 1))
        | "sa_fmt_buffer_data" ->
            assign (Printf.sprintf "__fmt_data(%s)" (arg 0))
        | "sa_fmt_buffer_len" ->
@@ -52778,8 +52789,7 @@ let call_js ctx dst func args =
                 (arg 0) (arg 1) (arg 2) (arg 3))
        | "sa_fmt_bytes_into" ->
            assign
-             (Printf.sprintf
-                "__fmt_into(__mem.slice(%s, %s + %s), %s, %s, %s)" (arg 0)
+             (Printf.sprintf "__fmt_bytes_into(%s, %s, %s, %s, %s)"
                 (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))
        | "sa_str_is_ascii" ->
            assign (Printf.sprintf "__str_is_ascii(%s, %s)" (arg 0) (arg 1))
