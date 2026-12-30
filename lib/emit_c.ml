@@ -9243,6 +9243,15 @@ let emit_c_full_blocks_pieces (m : module_)
      flags so the segment116-156 batches stay
      cut during shadow *)
   let extern_core_io_cut = true in
+  (* segment158 (107007/107644): extern core-link
+     twenty-second batch (sa_last_errno arm, the
+     largest remaining uncovered family: 2
+     entries/2 cases/1 name of the 6) cut flag;
+     shadow first, cut after the dual comes back
+     all-zero.  Separate from the earlier batch
+     flags so the segment116-157 batches stay
+     cut during shadow *)
+  let extern_core_last_cut = false in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -13491,6 +13500,12 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      prelude, no status arm; a largest
      remaining uncovered family of the 8
      (2 entries/2 cases).
+     segment158 (107007/107644): twenty-second
+     batch -- the sa_last_errno corpus entries
+     (1 name), single-helper value, no
+     prelude, no status arm; the largest
+     remaining uncovered family of the 6
+     (2 entries/2 cases).
      Returns the row
      with the batch's
      cut flag.  Later batches extend this table
@@ -14508,6 +14523,15 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some
             ([ "sa_cx_io_read" ], false,
              extern_core_io_cut)
+      (* segment158 (107007/107644):
+         sa_last_errno corpus entries,
+         single-helper value, no prelude, no
+         status arm (errno read via the thr
+         helper) *)
+      | "sa_last_errno" when n >= 0 ->
+          Some
+            ([ "sa_cx_last_errno" ], false,
+             extern_core_last_cut)
       | _ -> None
     in
     match arm with
