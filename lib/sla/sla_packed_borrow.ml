@@ -71,7 +71,55 @@ let copies_string_return (callee : func_decl) =
   Option.iter (fun v -> returns := v :: !returns) callee.body.tail;
   not !unsupported && !returns <> [] && not (List.exists depends !returns)
 
-let check ~independent_string ~may_hold_borrow ~span ~(callee : func_decl) ~params
+(* A borrowed aggregate output is safe if all uses are confined to fields
+   that cannot carry addresses, or delegated to a similarly checked callee.
+   Aliases/unknown syntax reject; no name-based builtin exemptions. *)
+let output_untouched ~projection_safe ~call_safe name (body : block) =
+  let rec mentions (e : expr) = match e.edesc with
+    | Ident n -> n = name
+    | Field (b, _) | Index (b, _) | Deref b | Ref b | Ref_mut b | Borrow b -> mentions b
+    | _ -> false
+  in
+  let rec expr (e : expr) =
+    if mentions e && projection_safe e then true
+    else match e.edesc with
+    | Ident n -> n <> name
+    | Call (n, args) | Assoc_call (n, _, args) ->
+        List.mapi (fun i a -> if mentions a then
+          projection_safe a || call_safe None n i a
+          else expr a) args |> List.for_all Fun.id
+    | Method_call (recv, n, args) ->
+        (if mentions recv then projection_safe recv || call_safe (Some recv) n (-1) recv
+         else expr recv) && List.for_all expr args
+    | Field (b, _) | Deref b | Ref b | Ref_mut b | Borrow b | Cast (b, _)
+    | Unary (_, b) | Some_ctor b | Ok_ctor b | Err_ctor b | Try b -> expr b
+    | Binary (_, a, b) | Index (a, b) -> expr a && expr b
+    | If_expr (c, yes, no) -> expr c && block yes && Option.fold ~none:true ~some:block no
+    | Match_expr (scrut, arms) -> expr scrut && List.for_all (fun (a : match_arm) ->
+        Option.fold ~none:true ~some:expr a.guard && block a.body) arms
+    | Struct_lit (_, fields, update) -> List.for_all (fun (_, v) -> expr v) fields
+        && Option.fold ~none:true ~some:expr update
+    | Enum_lit (_, _, fields) -> List.for_all (fun (_, v) -> expr v) fields
+    | Array_lit vs -> List.for_all expr vs
+    | Array_repeat (v, _) -> expr v
+    | Closure (_, b) -> expr b
+    | Int_lit _ | Float_lit _ | Bool_lit _ | String_lit _ | None_ctor -> true
+    | _ -> false
+  and block (b : block) =
+    List.for_all (fun (s : stmt) -> match s.sdesc with
+      | Let (n, _, v) | Let_const (n, _, v) -> n <> name && expr v
+      | Place_assign (a, _, b) -> expr a && expr b
+      | Return v -> Option.fold ~none:true ~some:expr v
+      | Expr_stmt e -> expr e
+      | Block_stmt b -> block b
+      | While (c, b) -> expr c && block b
+      | For (n, lo, hi, b) -> n <> name && expr lo && expr hi && block b
+      | Break | Continue -> true
+      | _ -> false) b.stmts && Option.fold ~none:true ~some:expr b.tail
+  in
+  block body
+
+let check ~output_safe ~independent_string ~may_hold_borrow ~span ~(callee : func_decl) ~params
     ~packed_params =
   if packed_params <> [] then begin
     let borrowed_payload (p : param) =
@@ -80,7 +128,8 @@ let check ~independent_string ~may_hold_borrow ~span ~(callee : func_decl) ~para
     let output_can_escape =
       List.exists
         (fun (p : param) ->
-           (p.pref || p.pmut || p.pborrow) && may_hold_borrow (borrowed_payload p))
+           (p.pref || p.pmut || p.pborrow) && may_hold_borrow (borrowed_payload p)
+            && not (output_safe p))
         params
     in
     let copied_return = independent_string callee.ret_ty && copies_string_return callee in

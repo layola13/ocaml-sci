@@ -13008,6 +13008,8 @@ let test_packed_borrow () =
          "return view(&v).len as i32;";
        expect_run ("packed " ^ mode ^ " copied string")
          (prefix ^ "fn copy(s: &[u8]) -> String { let mut out = \"\"; let mut i: u64 = 0; while i < s.len() as u64 { out = out + __sla_char_str(s[i as usize] as u32); i = i + 1; } return out; } fn main() -> i32 { " ^ vec ^ "return len(copy(&v)) + 41; }") 42;
+       expect_run ("packed " ^ mode ^ " scalar field output")
+         (prefix ^ "struct Image { name: String, pixels: Vec<i32> } impl Image { fn add(&mut self, n: i32) { self.pixels.push(n); } } fn decode(s: &[u8], im: &mut Image) -> i32 { im.add(s[0] as i32); return 0; } fn main() -> i32 { " ^ vec ^ "let mut im = Image { name: \"safe\", pixels: Vec::new() }; decode(&v, &mut im); return im.pixels[0]; }") 42;
        reject "hidden store in copy"
          "fn copy(s: &[u8], out: &Str) -> String { let x: Str = s; *out = x; return \"ok\"; }"
          "let x = Str { ptr: 0, len: 0 }; copy(&v, &x); return 42;";
