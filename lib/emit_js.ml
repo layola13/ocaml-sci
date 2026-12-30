@@ -4961,32 +4961,55 @@ function __io_write(h, ptr, len, outPtr, all) {
   if (!all && outPtr >= 0) $w(outPtr, "u64", data.length);
   return 0;
 }
+/* Destination range [ptr, ptr+len) inside linear memory.
+   Checked before consuming stdin: validating after the read
+   would lose the bytes when __mem.set/$w throws. */
+function __io_dest_ok(ptr, len) {
+  ptr = $t(ptr);
+  return ptr >= 0 && ptr + len <= __mem.length;
+}
+/* Up to [cap] stdin bytes; empty at EOF, null on a read error
+   (EAGAIN on a nonblocking stdin, EISDIR, no node fs in a
+   browser host) -- an error is not EOF, so callers answer 6
+   instead of reporting a clean zero-byte read.  EINTR retries. */
 function __io_read_some(cap) {
   const fs = __node_fs();
-  if (!fs) throw new Error("sa-js: sa_io_read needs node fs (stdin)");
-  const buf = Buffer.alloc(cap);
-  let n = 0;
-  try { n = fs.readSync(__stdio_fd(0), buf, 0, cap, null); }
-  catch (e) { n = 0; }
-  return buf.subarray(0, n);
+  if (!fs) return null;
+  for (;;) {
+    try {
+      const buf = Buffer.alloc(cap);
+      const n = fs.readSync(__stdio_fd(0), buf, 0, cap, null);
+      return buf.subarray(0, n);
+    } catch (e) {
+      if (!e || e.code !== "EINTR") return null;
+    }
+  }
 }
 function __io_read(h, ptr, cap, outPtr) {
   if ($t(h) !== 1) return 2;
   cap = $t(cap);
-  if (cap < 0) throw new Error("sa-js: sa_io_read negative capacity");
+  /* Negative capacity answers 6, the shape __io_write and the
+     fs/proc read_exact forms already use, not a throw. */
+  if (cap < 0) return 6;
+  if (cap > 0 && !__io_dest_ok(ptr, cap)) return 6;
+  const out = $t(outPtr);
+  if (out >= 0 && !__io_dest_ok(out, 8)) return 6;
   const data = cap === 0 ? new Uint8Array(0) : __io_read_some(cap);
+  if (data === null) return 6;
   if (data.length > 0) __mem.set(data, $t(ptr));
-  if (outPtr >= 0) $w(outPtr, "u64", data.length);
+  if (out >= 0) $w(out, "u64", data.length);
   return 0;
 }
 function __io_read_exact(h, ptr, len) {
   if ($t(h) !== 1) return 2;
   len = $t(len);
+  if (len < 0) return 6;
+  if (len > 0 && !__io_dest_ok(ptr, len)) return 6;
   const parts = [];
   let got = 0;
   while (got < len) {
     const data = __io_read_some(len - got);
-    if (data.length <= 0) return 6;
+    if (data === null || data.length <= 0) return 6;
     parts.push(data);
     got += data.length;
   }
@@ -4997,10 +5020,13 @@ function __io_read_exact(h, ptr, len) {
 function __io_read_line(h, maxb, outPtr) {
   if ($t(h) !== 1) return 2;
   maxb = $t(maxb);
+  if (maxb < 0) return 6;
+  if (!__io_dest_ok(outPtr, 8)) return 6;
   const parts = [];
   let total = 0;
   while (total < maxb) {
     const data = __io_read_some(1);
+    if (data === null) return 6;
     if (data.length <= 0) break;
     parts.push(data[0]);
     total++;
@@ -5015,11 +5041,12 @@ function __io_close(h) {
 }
 function __io_writev_all(h, base, count, stride) {
   h = $t(h); count = $t(count); stride = $t(stride);
-  if (h < 2 || h > 3 || stride < 16) return 2;
+  if (h < 2 || h > 3 || stride < 16 || count < 0) return 2;
   for (let i = 0; i < count; i++) {
     const off = $t(base) + i * stride;
     const pv = __load(off, "ptr");
     const len = __num(__load(off + 8, "u64"));
+    if (len < 0) return 6;
     const rc = __io_write_chunk(h, __bytes(pv, len));
     if (rc !== 0) return rc;
   }
@@ -5027,7 +5054,7 @@ function __io_writev_all(h, base, count, stride) {
 }
 function __io_writev_pairs(h, base, baseLen, pairs, count) {
   h = $t(h); baseLen = $t(baseLen); count = $t(count);
-  if (h < 2 || h > 3) return 6;
+  if (h < 2 || h > 3 || baseLen < 0 || count < 0) return 6;
   try {
     const data = __bytes(base, baseLen);
     for (let i = 0; i < count; i++) {
