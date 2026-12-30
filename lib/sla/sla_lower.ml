@@ -22597,7 +22597,21 @@ and check_packed_call ctx span f params packed_params =
            el.el_variants)
       (lookup ctx.enums name)
   in
-  Sla_packed_borrow.check
+  let independent_string = function
+    | Prim Sa_types.Ptr -> true
+    | Enum_ty name ->
+        (match enum_fields name with
+         | Some fields -> List.exists ((=) (Prim Sa_types.Ptr)) fields
+             && List.for_all (function
+                  | Prim _ -> true
+                  | Struct_ty s -> (match struct_fields s with
+                      | Some fs -> List.for_all (function Prim Sa_types.Ptr -> false | Prim _ -> true | _ -> false) fs
+                      | None -> false)
+                  | _ -> false) fields
+         | None -> false)
+    | _ -> false
+  in
+  Sla_packed_borrow.check ~independent_string
     ~may_hold_borrow:
       (Sla_packed_borrow.may_hold_borrow ~struct_fields ~enum_fields)
     ~span ~callee:f ~params ~packed_params
