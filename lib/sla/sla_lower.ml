@@ -10653,7 +10653,12 @@ and string_operand ctx env (e : expr) : string * string =
       (p, l)
   | _
     when Sla_error.is_rattle_compat ()
-         && (match e.edesc with Ident _ -> false | _ -> true)
+         && (match e.edesc with
+             | Ident _ -> false
+             | Ref { edesc = Deref { edesc = Ident name; _ }; _ }
+               when Hashtbl.mem ctx.ref_params name -> false
+             | Deref inner when static_ty ctx env inner = Some (Ref_ty (Prim Sa_types.Ptr)) -> false
+             | _ -> true)
          && (match static_ty ctx env e with
              | Some (Ref_ty (Prim Sa_types.Ptr))
              | Some (Mut_ref_ty (Prim Sa_types.Ptr)) -> true
@@ -10742,6 +10747,24 @@ and string_operand ctx env (e : expr) : string * string =
             | _ ->
                 err e.espan
                   ("undefined variable '" ^ (name) ^ "'")))
+  | Deref ({ edesc = Ident name; _ } as inner)
+    when (match List.assoc_opt name env with
+          | Some (reg, (Box_ty (Prim Sa_types.Ptr) | Refcell_ty (Prim Sa_types.Ptr)
+                       | Rc_ty (_, Prim Sa_types.Ptr)), _) ->
+              Hashtbl.mem ctx.ref_slots reg || Hashtbl.mem ctx.ref_params name
+          | _ -> false) ->
+      (* Borrowed owner parameters hold a handle slot, not the payload. *)
+      let (reg, ty, _) = lookup_env inner.espan env name in
+      let base = fresh_reg ctx in
+      emit ctx (base ^ " = load " ^ reg ^ "+0 as ptr");
+      let addr = match ty with Rc_ty _ -> addr_of ctx base 16 | _ -> base in
+      let p = fresh_reg ctx in
+      let l = fresh_reg ctx in
+      emit ctx (p ^ " = load " ^ addr ^ "+0 as ptr");
+      emit ctx (l ^ " = load " ^ addr ^ "+8 as u64");
+      Hashtbl.replace ctx.str_lens p l;
+      Hashtbl.replace ctx.str_durable p true;
+      (p, l)
   | Deref inner
     when (match static_ty ctx env inner with
           | Some (Box_ty (Prim Sa_types.Ptr))
@@ -10758,6 +10781,14 @@ and string_operand ctx env (e : expr) : string * string =
       Hashtbl.replace ctx.str_lens p l;
       Hashtbl.replace ctx.str_durable p true;
       (p, l)
+  | Deref inner
+    when static_ty ctx env inner = Some (Ref_ty (Prim Sa_types.Ptr)) ->
+      (* Vec<&String> stores a borrowed pair, not a pair-home address. *)
+      let (opnd, _) = lower_expr ctx env ~expected:None inner in
+      let text = operand_text opnd in
+      (match str_len_opt ctx text with
+       | Some len -> (text, len)
+       | None -> err e.espan "borrowed string element lost its length")
   | Deref inner -> string_operand ctx env inner
   | Ref inner | Ref_mut inner | Borrow inner
     when (match static_ty ctx env inner with
@@ -40004,8 +40035,10 @@ and lower_stmts_body ctx env stmts =
                   | None -> [])
                  @ (match ctx.computed_str_bufs with
                     | buf :: _
-                      when List.length ctx.computed_str_bufs
-                           > bufs_since ->
+                      when List.length ctx.computed_str_bufs > bufs_since
+                           && (match List.assoc_opt name env' with
+                               | Some (_, Prim Sa_types.Ptr, _) -> true
+                               | _ -> false) ->
                         [ buf ]
                     | _ -> [])
                in

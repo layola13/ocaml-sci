@@ -1238,7 +1238,15 @@ let rec resolve_ty ctx subst span ty =
               unit 21 S4d (write %s<T>)"
              name name)
       else ty)
-  | Vec_ty t -> Vec_ty (container_elem_ty ctx (resolve_ty ctx subst span t))
+  | Vec_ty t ->
+      (* A String borrow stored in a Vec remains non-owning. The
+         top-level string ABI normalization must not turn it into an
+         owned String element (which deep cleanup would free). *)
+      let elem = match t with
+        | Ref_ty inner -> Ref_ty (resolve_ty ctx subst span inner)
+        | _ -> resolve_ty ctx subst span t
+      in
+      Vec_ty (container_elem_ty ctx elem)
   | Future_ty t -> Future_ty (container_elem_ty ctx (resolve_ty ctx subst span t))
   | Task_ty t -> Task_ty (container_elem_ty ctx (resolve_ty ctx subst span t))
   | Box_ty t -> Box_ty (container_elem_ty ctx (resolve_ty ctx subst span t))

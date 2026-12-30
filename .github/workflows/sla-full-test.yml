@@ -73,6 +73,11 @@ jobs:
           ./_build/default/test/test_sla.exe --only-owner-container-borrow
           ./_build/default/test/test_sla.exe --only-packed-borrow
 
+      - name: SLA owner-container runtime and content regressions
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: ./_build/default/test/test_sla.exe --only-owner-container-borrow-runtime
+
       - name: SLA mutable receiver return provenance gates
         if: ${{ !cancelled() }}
         timeout-minutes: 2

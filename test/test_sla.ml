@@ -12929,7 +12929,7 @@ let test_z3_std () =
     42
 
 
-let test_owner_container_borrow ?(execute = false) () =
+let test_owner_container_borrow ?(execute = true) () =
   let positive name src code =
     if execute then expect_run name src code
     else
@@ -12955,7 +12955,12 @@ let test_owner_container_borrow ?(execute = false) () =
          ^ "let v = view(&r); return v.len() as i32 + 41; }") 42;
       positive ("owner container " ^ mode ^ " " ^ owner ^ " local use")
         (prefix ^ "fn main() -> i32 { let r = " ^ owner ^ "::new(format(\"{}\", \"alive\")); "
-         ^ "let v: Vec<&String> = Vec::new(); v.push(&*r); return v.len() as i32 + 41; }") 42
+         ^ "let v: Vec<&String> = Vec::new(); v.push(&*r); return v.len() as i32 + 41; }") 42;
+      expect_run_stdout ("owner container " ^ mode ^ " " ^ owner ^ " content")
+        (prefix ^ "fn view(r: &" ^ owner ^ "<String>) -> Vec<&String> { "
+         ^ "let v: Vec<&String> = Vec::new(); v.push(&*r); return v; } "
+         ^ "fn main() -> i32 { let r = " ^ owner ^ "::new(format(\"{}\", \"alive\")); "
+         ^ "let v = view(&r); println(\"{}\", *v[0]); return 42; }") 42 "alive\n"
     ) ["Rc"; "Box"]
   ) [("native", ""); ("compat", "@rattle_compat; ")]
 
