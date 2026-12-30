@@ -583,6 +583,60 @@ type func_decl = {
    there exactly as before.  Callers combine this with the
    compat gate and a [Self_mut] receiver check. *)
 let mut_return_sourced_from_self (body : block) : bool =
+  (* A written alias is not a stable origin. Conservatively invalidate
+     every name assigned anywhere in this body, including conditional
+     writes and loop-carried writes, before analysing return paths. *)
+  let written = ref [] in
+  let rec writes_expr e =
+    match e.edesc with
+    | If_expr (c, t, el) -> writes_expr c; writes_block t;
+        Option.iter writes_block el
+    | Match_expr (e, arms) -> writes_expr e;
+        List.iter (fun a -> Option.iter writes_expr a.guard; writes_block a.body) arms
+    | Switch_expr (e, cases) -> writes_expr e;
+        List.iter (fun c -> writes_block c.sbody) cases
+    | Unsafe_expr b -> writes_block b
+    | Binary (_, a, b) | Index (a, b) | Nullish (a, b) -> writes_expr a; writes_expr b
+    | Unary (_, e) | Ref e | Ref_mut e | Borrow e | Deref e | Cast (e, _)
+    | Try e | Await e | Some_ctor e | Ok_ctor e | Err_ctor e | Field (e, _)
+    | Array_repeat (e, _) | Go_spawn (_, e) -> writes_expr e
+    | Call (_, args) | Assoc_call (_, _, args) | Generic_call (_, _, args)
+    | Array_lit args -> List.iter writes_expr args
+    | Method_call (e, _, args) | Apply (e, args) -> writes_expr e; List.iter writes_expr args
+    | Struct_lit (_, fs, base) | Generic_struct_lit (_, _, fs, base) ->
+        List.iter (fun (_, e) -> writes_expr e) fs; Option.iter writes_expr base
+    | Enum_lit (_, _, fs) | Generic_enum_lit (_, _, _, fs) ->
+        List.iter (fun (_, e) -> writes_expr e) fs
+    | Opt_chain (e, _, step) -> writes_expr e; writes_expr step
+    | Closure _ | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+    | Ident _ | None_ctor -> ()
+  and writes_block b =
+    List.iter (fun s -> match s.sdesc with
+      | Place_assign (p, _, v) | Nullish_assign (p, v) ->
+          (match p.edesc with Ident n -> written := n :: !written | _ -> ());
+          writes_expr p; writes_expr v
+      | Let (_, _, e) | Let_const (_, _, e) | Expr_stmt e | Defer e -> writes_expr e
+      | Return e -> Option.iter writes_expr e
+      | Block_stmt b | Arena_block b -> writes_block b
+      | While (e, b) -> writes_expr e; writes_block b
+      | For (_, a, z, b) -> writes_expr a; writes_expr z; writes_block b
+      | For_keys (_, e, b) -> writes_expr e; writes_block b
+      | Select_stmt arms -> List.iter (fun a -> writes_block a.selbody) arms
+      | Break | Continue | Handle_fails _ | Using_stmt _ -> ()) b.stmts;
+    Option.iter writes_expr b.tail
+  in
+  writes_block body;
+  let stable names = List.filter (fun n -> not (List.mem n !written)) names in
+  let pattern_names p = match p.pdesc with
+    | PEnum (_, _, ns) | PSome ns | POk ns | PErr ns
+    | PGenericEnum (_, _, _, ns) ->
+        List.map (fun n -> match String.index_opt n '\000' with
+          | None -> n | Some i -> String.sub n (i + 1) (String.length n - i - 1)) ns
+    | PWildcard | PNone -> []
+  in
+  let arm_names names arm =
+    List.filter (fun n -> not (List.mem n (pattern_names arm.pat))) names
+  in
   let rec place_rooted names (e : expr) =
     match e.edesc with
     | Ident n -> List.mem n names
@@ -608,7 +662,7 @@ let mut_return_sourced_from_self (body : block) : bool =
         arms <> []
         && List.for_all
              (fun (arm : match_arm) ->
-                block_value_sourced names arm.body)
+                block_value_sourced (arm_names names arm) arm.body)
              arms
     | _ -> false
   and block_value_sourced names (b : block) =
@@ -623,9 +677,9 @@ let mut_return_sourced_from_self (body : block) : bool =
          match s.sdesc with
          | Let (n, _, v) | Let_const (n, _, v) ->
              let ok = ok && expr_returns_ok names v in
-             if sourced names v || place_rooted names v then
-               (n :: names, ok)
-             else (names, ok)
+             let rooted = sourced names v || place_rooted names v in
+             let names = List.filter (fun name -> name <> n) names in
+             if rooted then (stable (n :: names), ok) else (names, ok)
          | Return (Some e) -> (names, ok && sourced names e)
          | Return None -> (names, false)
          | Block_stmt b | Arena_block b ->
@@ -636,9 +690,20 @@ let mut_return_sourced_from_self (body : block) : bool =
                | None -> true
              in
              (names, ok && inner_ok && tail_ok)
-         | While (_, b) | For (_, _, _, b) | For_keys (_, _, b) ->
+         | While (c, b) ->
              let (_, inner_ok) = scan_stmts names b.stmts in
-             (names, ok && inner_ok)
+             let tail_ok = match b.tail with Some e -> expr_returns_ok names e | None -> true in
+             (names, ok && expr_returns_ok names c && inner_ok && tail_ok)
+         | For (n, a, z, b) ->
+             let inner_names = List.filter (fun name -> name <> n) names in
+             let (_, inner_ok) = scan_stmts inner_names b.stmts in
+             let tail_ok = match b.tail with Some e -> expr_returns_ok inner_names e | None -> true in
+             (names, ok && expr_returns_ok names a && expr_returns_ok names z && inner_ok && tail_ok)
+         | For_keys (n, e, b) ->
+             let inner_names = List.filter (fun name -> name <> n) names in
+             let (_, inner_ok) = scan_stmts inner_names b.stmts in
+             let tail_ok = match b.tail with Some e -> expr_returns_ok inner_names e | None -> true in
+             (names, ok && expr_returns_ok names e && inner_ok && tail_ok)
          | Expr_stmt e -> (names, ok && expr_returns_ok names e)
          | Place_assign (_, _, v) | Nullish_assign (_, v) ->
              (names, ok && expr_returns_ok names v)
@@ -649,25 +714,40 @@ let mut_return_sourced_from_self (body : block) : bool =
        expression still returns from the method; a closure
        body returns from the closure, so it is not scanned. *)
     match e.edesc with
-    | If_expr (_, t, el) ->
-        let (_, ok_t) = scan_stmts names t.stmts in
-        let ok_el =
-          match el with
-          | Some b ->
-              let (_, ok) = scan_stmts names b.stmts in
-              ok
-          | None -> true
-        in
-        ok_t && ok_el
-    | Match_expr (_, arms) ->
-        List.for_all
-          (fun (arm : match_arm) ->
-             let (_, ok) = scan_stmts names arm.body.stmts in
-             ok)
-          arms
-    | _ -> true
+    | If_expr (c, t, el) ->
+        expr_returns_ok names c && block_returns_ok names t
+        && (match el with Some b -> block_returns_ok names b | None -> true)
+    | Match_expr (e, arms) ->
+        expr_returns_ok names e && List.for_all (fun arm ->
+          let names = arm_names names arm in
+          (match arm.guard with Some g -> expr_returns_ok names g | None -> true)
+          && block_returns_ok names arm.body) arms
+    | Switch_expr (e, cases) -> expr_returns_ok names e
+        && List.for_all (fun c -> block_returns_ok names c.sbody) cases
+    | Unsafe_expr b -> block_returns_ok names b
+    | Binary (_, a, b) | Index (a, b) | Nullish (a, b) ->
+        expr_returns_ok names a && expr_returns_ok names b
+    | Unary (_, e) | Ref e | Ref_mut e | Borrow e | Deref e | Cast (e, _)
+    | Await e | Some_ctor e | Ok_ctor e | Err_ctor e | Field (e, _)
+    | Array_repeat (e, _) | Go_spawn (_, e) -> expr_returns_ok names e
+    | Try _ -> false (* An implicit error return is not a self borrow. *)
+    | Call (_, args) | Assoc_call (_, _, args) | Generic_call (_, _, args)
+    | Array_lit args -> List.for_all (expr_returns_ok names) args
+    | Method_call (e, _, args) | Apply (e, args) ->
+        expr_returns_ok names e && List.for_all (expr_returns_ok names) args
+    | Struct_lit (_, fs, base) | Generic_struct_lit (_, _, fs, base) ->
+        List.for_all (fun (_, e) -> expr_returns_ok names e) fs
+        && (match base with Some e -> expr_returns_ok names e | None -> true)
+    | Enum_lit (_, _, fs) | Generic_enum_lit (_, _, _, fs) ->
+        List.for_all (fun (_, e) -> expr_returns_ok names e) fs
+    | Opt_chain (e, _, step) -> expr_returns_ok names e && expr_returns_ok names step
+    | Closure _ | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+    | Ident _ | None_ctor -> true
+  and block_returns_ok names b =
+    let (names, ok) = scan_stmts names b.stmts in
+    ok && (match b.tail with Some e -> expr_returns_ok names e | None -> true)
   in
-  block_value_sourced [ "self" ] body
+  block_value_sourced (stable [ "self" ]) body
 
 type test_decl = {
   tname : string;
