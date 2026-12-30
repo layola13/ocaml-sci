@@ -1,0 +1,13 @@
+@rattle_compat;
+struct Holder { probe: Rc<i32> }
+fn shared(x: RefCell<Holder>) -> Rc<RefCell<Holder>> { Rc::new(x) }
+fn main() -> i32 {
+    let probe = Rc::new(42);
+    {
+        let h = shared(RefCell::new(Holder { probe: probe.clone() }));
+        if probe.strong_count() != 2 { return 1; }
+        if h.strong_count() != 1 { return 2; }
+    }
+    if probe.strong_count() != 1 { return 3; }
+    42
+}

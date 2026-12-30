@@ -1,0 +1,17 @@
+@rattle_compat;
+struct Mesh { probe: Rc<i32>, rows: Vec<Vec<u32>> }
+fn shared(m: Box<Mesh>) -> Arc<Box<Mesh>> { Arc::new(m) }
+fn main() -> i32 {
+    let probe = Rc::new(42);
+    {
+        let mut f = Vec::new(); f.push(42u32);
+        let mut rows = Vec::new(); rows.push(f);
+        let s = shared(Box::new(Mesh { probe: probe.clone(), rows }));
+        let mut churn = Vec::new();
+        for i in 0..1000 { churn.push(99u32); }
+        if probe.strong_count() != 2 { return 1; }
+        if s.rows[0][0] != 42 { return 2; }
+    }
+    if probe.strong_count() != 1 { return 3; }
+    42
+}

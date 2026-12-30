@@ -32129,6 +32129,15 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
              consume_place_expr ctx env v
                (Printf.sprintf "by the %s::new argument" tname)
                ~record_loop_ident:false;
+             (* Box/RefCell payload stores its owning base, not a clone.
+                Do not free that same block again at function exit. *)
+             (match elem, v.edesc with
+              | (Box_ty _ | Refcell_ty _), Ident name
+                when not (Hashtbl.mem ctx.ref_params name)
+                     && not (Hashtbl.mem ctx.borrow_params name) ->
+                  mark_place_moved ctx env v.espan name
+                    (Printf.sprintf "by the %s::new owning payload" tname)
+              | _ -> ());
              (Reg b, Rc_ty (kind, elem))
          | _ ->
              err e.espan
