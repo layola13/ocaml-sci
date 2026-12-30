@@ -4907,18 +4907,58 @@ function __io_stream_write(h, bytes) {
     (h === 3 ? process.stderr : process.stdout).write(bytes);
   } else console.log(__decoder.decode(bytes));
 }
+/* Write all of [bytes] to a dup2 stdio alias fd, looping over
+   partial writeSync results; false on error or no progress. */
+function __io_alias_write_all(alias, bytes) {
+  const fs = __node_fs();
+  if (!fs) return false;
+  const buf = Buffer.from(bytes);
+  let sent = 0;
+  try {
+    while (sent < buf.length) {
+      const n = fs.writeSync(alias.real, buf, sent, buf.length - sent);
+      if (n <= 0) return false;
+      sent += n;
+    }
+  } catch (e) { return false; }
+  return true;
+}
+/* One chunk to stdout/stderr handle [h] (2 or 3), honoring a
+   dup2 alias; 0 on success, 6 on io error. */
+function __io_write_chunk(h, bytes) {
+  const alias = __rawfd.get(h - 1);
+  if (alias) return __io_alias_write_all(alias, bytes) ? 0 : 6;
+  __io_stream_write(h, bytes);
+  return 0;
+}
 function __io_write(h, ptr, len, outPtr, all) {
-  h = $t(h);
+  h = $t(h); len = $t(len);
+  /* Handles: 1 stdin, 2 stdout, 3 stderr.  Writing the stdin
+     handle is the same bad-handle shape as reading stdout or
+     stderr (2), not a write to stdout. */
+  if (h < 2 || h > 3) return 2;
+  if (len < 0) return 6;
   const data = __bytes(ptr, len);
-  if (h < 1 || h > 3) return 2;
-  const alias = h >= 2 ? __rawfd.get(h - 1) : null;
+  const alias = __rawfd.get(h - 1);
   if (alias) {
     const fs = __node_fs();
     if (!fs) return 6;
-    try { fs.writeSync(alias.real, Buffer.from(data)); }
-    catch (e) { return 6; }
-  } else __io_stream_write(h, data);
-  if (!all && outPtr >= 0) $w(outPtr, "u64", $t(len));
+    const buf = Buffer.from(data);
+    let sent = 0;
+    try {
+      while (sent < buf.length) {
+        const n = fs.writeSync(alias.real, buf, sent,
+                               buf.length - sent);
+        if (n <= 0) return 6;
+        sent += n;
+        if (!all) break;
+      }
+    } catch (e) { return 6; }
+    if (!all && outPtr >= 0) $w(outPtr, "u64", sent);
+    return 0;
+  }
+  __io_stream_write(h, data);
+  if (!all && outPtr >= 0) $w(outPtr, "u64", data.length);
   return 0;
 }
 function __io_read_some(cap) {
@@ -4975,18 +5015,19 @@ function __io_close(h) {
 }
 function __io_writev_all(h, base, count, stride) {
   h = $t(h); count = $t(count); stride = $t(stride);
-  if (h < 1 || h > 3 || stride < 16) return 2;
+  if (h < 2 || h > 3 || stride < 16) return 2;
   for (let i = 0; i < count; i++) {
     const off = $t(base) + i * stride;
     const pv = __load(off, "ptr");
     const len = __num(__load(off + 8, "u64"));
-    if (h === 2 || h === 3) __io_stream_write(h, __bytes(pv, len));
+    const rc = __io_write_chunk(h, __bytes(pv, len));
+    if (rc !== 0) return rc;
   }
   return 0;
 }
 function __io_writev_pairs(h, base, baseLen, pairs, count) {
   h = $t(h); baseLen = $t(baseLen); count = $t(count);
-  if (h < 1 || h > 3) return 6;
+  if (h < 2 || h > 3) return 6;
   try {
     const data = __bytes(base, baseLen);
     for (let i = 0; i < count; i++) {
@@ -4994,8 +5035,10 @@ function __io_writev_pairs(h, base, baseLen, pairs, count) {
       let hi = __num(__load($t(pairs) + i * 16 + 8, "i64"));
       lo = Math.max(0, lo);
       hi = Math.min(baseLen, hi);
-      if (lo < hi && (h === 2 || h === 3))
-        __io_stream_write(h, data.subarray(lo, hi));
+      if (lo < hi) {
+        const rc = __io_write_chunk(h, data.subarray(lo, hi));
+        if (rc !== 0) return rc;
+      }
     }
     return 0;
   } catch (e) { return 6; }
