@@ -240522,7 +240522,7 @@ L_ENTRY:
      && a.Emit_c.bla_fine_derived = 0
      && a.Emit_c.bla_ref_from_family = 202
      && a.Emit_c.bla_span_from_family = 202);
-  check "blocklist163 residual_conservative_root"
+  check "blocklist163 residual_registered_stream164"
     (let src =
        "@extern sa_std_compress_supported(a: u64) -> i32\n"
        ^ "@main() -> i32:\nL_ENTRY:\n"
@@ -240540,9 +240540,12 @@ L_ENTRY:
      let out =
        Emit_c.emit_c_opt ~shrink:true ~constpool:false m
      in
-     a.Emit_c.bla_family.Emit_c.fr_uncovered = 1
-     && a.Emit_c.bla_family.Emit_c.fr_uncovered_list
-        = [ "untagged|sa_std_compress_supported||false|true" ]
+     (* stream164: the residual shape gained its
+        core_batch_refs arm; uncovered 1 -> 0,
+        registered extern_core root, bytes unchanged *)
+     a.Emit_c.bla_family.Emit_c.fr_aligned = 247
+     && a.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && a.Emit_c.bla_family.Emit_c.fr_uncovered_list = []
      && Util.contains out "sa_cx_comp_supported");
   check "blocklist163 constpool_no_coarse_delegation"
     (let m = shrink76_load shrink77_pool_src in
@@ -240593,6 +240596,300 @@ L_ENTRY:
      && a.Emit_c.bla_span_from_family
         + a.Emit_c.bla_span_piece_from_source
         = a.Emit_c.bla_span_from_source);
+  (* stream164 (relay 108548): cut markers clear +
+     compress arm.  The 34 constant-true per-batch
+     *_cut flags are deleted and the cut plumbing
+     inlined (production family spans are always
+     fs_cut=true; the fs_cut field itself stays as
+     the shadow/cut mechanism for future batches,
+     synthetic uncut pin below).  The segment163
+     residual shape sa_std_compress_supported gains
+     its core_batch_refs arm (single-helper value
+     via sa_cx_comp_supported, no prelude, no
+     status arm, guard n>=1 mirrors emit_core):
+     uncovered 1 -> 0 on the minim shape, generated
+     C bytes unchanged (md5 pinned in RESULT). *)
+  let blocklist164_src =
+    {|@extern sa_std_compress_supported(a: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_std_compress_supported(0)
+    !a
+    return 0
+|}
+  in
+  check "blocklist164 compress_family_covers"
+    (let m = shrink76_load blocklist164_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.for_all (fun f -> f.Emit_c.fs_cut) families
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           Util.contains n
+                             "sa_std_compress_supported")
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [ ( [ "sa_std_compress_supported" ], [], false,
+              [ ( "sa_std_compress_supported",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_comp_supported";
+                    "sa_p0";
+                    "sa_std_compress_supported" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 247
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_uncovered_list = []
+     && fam.Emit_c.fr_named_aligned = 179
+     && fam.Emit_c.fr_unnamed_aligned = 68
+     && fam.Emit_c.fr_families = 13
+     && fam.Emit_c.fr_declared_names = 163
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 247
+     && a.Emit_c.bla_span_exact = 247
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 247
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist164 compress_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n ->
+                          Util.contains n
+                            "sa_std_compress_supported")
+                       d.Emit_c.fam_root_names
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_std_compress_supported() -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots
+          ("@extern sa_std_compress_supported(a: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = [ "sa_std_compress_supported" ]
+     && roots
+          ("@extern sa_std_compress_supported(a: u64, extra: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = [ "sa_std_compress_supported" ]
+     && roots blocklist164_src
+        = [ "sa_std_compress_supported" ]);
+  check "blocklist164 synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_std_compress_supported(uint64_t sa_p0) {\n"
+       ^ "  return (uint64_t)(sa_cx_comp_supported((void *)(uintptr_t)sa_p0));\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_std_compress_supported";
+         bnames = [ "sa_std_compress_supported" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_std_compress_supported" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_std_compress_supported",
+                     [ "SA_CORE_LINK";
+                       "sa_std_compress_supported";
+                       "sa_cx_comp_supported";
+                       "sa_p0" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist164 verdict_registration_only"
+    (let m = shrink76_load blocklist164_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist164 accounting_identities"
+    (let m = shrink76_load blocklist164_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist164 escapes_independent"
+    (let m = shrink76_load blocklist164_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_escape =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_default = by_escape
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist164 report_fields_byte_eq"
+    (let m = shrink76_load blocklist164_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist164_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":247"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":247"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* stream130 (103535): streaming read-in over a
      separate-units chunk directory, cap not raised.
      Foreign colon-less @export declarations reference
