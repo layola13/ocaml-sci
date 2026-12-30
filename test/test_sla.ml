@@ -12074,16 +12074,18 @@ let test_slabob_rattle () =
   (* slabob r9j: builtin container turbofish assoc call
      ([Vec::<u8>::new()], bob render.rt:5394) names its
      element type in the encoded qualifier, and
-     [try_reserve_exact] on the temporary really reserves
-     (bounded to a 32MiB buffer: at the 8-byte slot
-     stride bob's [1 << 26] [u8] reservation would exceed
-     the SA heap arena) and yields [Ok(())].  The exact
-     forms grow to exactly len+additional below the
-     bound, [capacity()] reports the honest buffer, and
-     pushes grow on demand past a capped reservation. *)
+     [try_reserve_exact] really reserves or returns Err without
+     changing the old home on overflow (pick7: expert fallible
+     contract; the Vec<u8> bounded downgrade for bob's 1<<26
+     reservation stays, overflow still Errs before the clamp).
+     Use overflow here because this suite runs the interpreter;
+     native arena-pressure/OOM checks live in slafix regressions.
+     Exact success reports len+additional, and failure still
+     allows subsequent pushes. *)
   expect_run "slabob r9j turbofish try_reserve_exact exit42"
     "@rattle_compat; fn main() -> i32 { \
-       let _ = Vec::<u8>::new().try_reserve_exact(1 << 26); \
+       let r0 = Vec::<u8>::new().try_reserve_exact(!0u64); \
+       if !r0.is_err() { return 8; } \
        let mut v = Vec::<i32>::new(); \
        v.push(40); v.push(2); \
        let mut w: Vec<u8> = Vec::new(); \
@@ -12096,9 +12098,9 @@ let test_slabob_rattle () =
        if w[0] != 7 { return 4; } \
        let b = Box::<i32>::new(41); \
        let mut big: Vec<u8> = Vec::new(); \
-       let r2 = big.try_reserve_exact(1 << 26); \
-       if r2.is_err() { return 5; } \
-       if big.capacity() != 4194304 { return 6; } \
+       let r2 = big.try_reserve_exact(!0u64); \
+       if !r2.is_err() { return 5; } \
+       if big.capacity() != 0 { return 6; } \
        big.push(9); \
        if big[0] != 9 { return 7; } \
        return v[0] + v[1] + *b - 41; }"
@@ -12108,7 +12110,7 @@ let test_slabob_rattle () =
        "@rattle_compat; fn main() -> i32 { \
           let _ = Vec::<u8>::new().try_reserve_exact(4); \
           return 0; }"
-       "bounded to a 32MiB buffer");
+       "TryReserveError payload is modelled as a u64 word");
   (* A turbofish element type disagreeing with the
      annotated binding stays loud, an unknown turbofish
      member stays loud, and plain SLA keeps

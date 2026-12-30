@@ -1,0 +1,13 @@
+@rattle_compat;
+struct Payload { probe: Rc<i32>, rows: Vec<Vec<f32>> }
+fn dispose<T>(x: T) { let _ = x; }
+fn main() -> i32 {
+    let probe = Rc::new(42);
+    let p = Payload { probe: probe.clone(), rows: Vec::new() };
+    if probe.strong_count() != 2 { return 1; }
+    dispose(p);
+    if probe.strong_count() != 1 { return 2; }
+    dispose(Payload { probe: probe.clone(), rows: Vec::new() });
+    if probe.strong_count() != 1 { return 3; }
+    42
+}
