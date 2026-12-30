@@ -1,0 +1,14 @@
+@rattle_compat;
+trait Piece { fn put_to(self, out: &mut String); }
+impl<'a> Piece for &'a str {
+    fn put_to(self, out: &mut String) { out.push_str(self); }
+}
+fn part() -> (String, String) { (String::from("part"), String::from("text")) }
+fn main() -> i32 {
+    let mut pj = String::new();
+    for i in 0..1 {
+        let out: &mut String = &mut pj;
+        part().0.put_to(out);
+    }
+    if str_eq(pj, "part") { 42 } else { 1 }
+}

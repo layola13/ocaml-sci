@@ -7,6 +7,16 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "char_trait_dispatch": (42, None),
+    "char_dispatch_scope": (42, None),
+    "string_chars_lower_piece": (42, None),
+    "string_tuple_append": (42, None),
+    "string_result_map_capture": (42, None),
+    "char_cast_trait_dispatch": (42, None),
+    "box_string_mut_alias": (42, None),
+    "impl_trait_block_local_return": (42, None),
+    "impl_trait_block_scope": (42, None),
+    "impl_trait_block_missing_impl": (None, "no impl Value for Item"),
     "extend_slice": (42, None),
     "update_box": (42, None),
     "dyn_borrow_escape": (None, "borrowed capture"),
@@ -88,6 +98,7 @@ CASES = {
     "trait_ref_ambiguous_reject": (None, "is ambiguous between trait impls"),
     "trait_ref_mut_return_reject": (None, "&mut return values are frozen"),
     "bob_box_str_borrow": (42, None),
+    "box_string_mut_alias": (42, None),
     "box_str_borrow_nested": (42, None),
     "box_str_owned_reject": (None, "ref argument passed to plain parameter"),
     "box_str_mut_borrow_reject": (None, "ref argument passed to plain parameter"),

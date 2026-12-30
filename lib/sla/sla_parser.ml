@@ -2111,6 +2111,9 @@ and parse_unary st =
         | Sla_lexer.Keyword "as" ->
             let csp = span st in
             advance st;
+            (match kind st with
+             | Sla_lexer.Ident "char" -> register_char_cast csp
+             | _ -> ());
             let ty = parse_ty st in
             cast_loop { edesc = Cast (e, ty); espan = csp }
         | _ -> e
@@ -2448,6 +2451,9 @@ and parse_postfix st =
     | Sla_lexer.Keyword "as" when not st.no_cast_expr ->
         let sp = span st in
         advance st;
+        (match kind st with
+         | Sla_lexer.Ident "char" -> register_char_cast sp
+         | _ -> ());
         let ty = parse_ty st in
         loop { edesc = Cast (e, ty); espan = sp } None
     | Sla_lexer.Symbol Sla_lexer.Question_mark ->
@@ -6567,6 +6573,23 @@ and parse_for st =
         { edesc = Index (coll_expr, index); espan = sp }
       in
       let elem_value =
+        let rec yields_chars (e : expr) =
+          match e.edesc with
+          | Method_call (_, "chars", []) -> true
+          | Method_call (recv, ("skip" | "take" | "step_by" | "rev"), _) ->
+              yields_chars recv
+          | _ -> false
+        in
+        let elem_expr =
+          if yields_chars coll then begin
+            (* char is represented as u32, but this iterator element
+               must retain its written identity for trait dispatch. *)
+            let char_span = { sp with start = sp.start } in
+            register_char_cast char_span;
+            { edesc = Cast (elem_expr, Prim Sa_types.U32);
+              espan = char_span }
+          end else elem_expr
+        in
         if mut_elem then { edesc = Ref_mut elem_expr; espan = sp }
         else if rev_iter || borrowed_elem then
           { edesc = Ref elem_expr; espan = sp }

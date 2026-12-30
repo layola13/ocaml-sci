@@ -1,0 +1,27 @@
+@rattle_compat;
+trait Piece { fn put_to(self, out: &mut String); }
+impl Piece for char {
+    fn put_to(self, out: &mut String) { out.push(self); }
+}
+impl Piece for u32 {
+    fn put_to(self, out: &mut String) { out.push('#'); }
+}
+fn pieces(s: &str, b: u8, out: &mut String) {
+    (b as char).put_to(out);
+    let letter = b as char;
+    let copy = letter;
+    copy.to_ascii_uppercase().put_to(out);
+    (if b < 128 { b as char } else { '?' }).put_to(out);
+    for c in s.chars() {
+        c.to_ascii_lowercase().put_to(out);
+        c.put_to(out);
+    }
+    (letter as u32).put_to(out);
+    97u32.put_to(out);
+    '!'.put_to(out);
+}
+fn main() -> i32 {
+    let mut out = String::new();
+    pieces("ST", b'a', &mut out);
+    if str_eq(out, "aAasStT##!") { 42 } else { 1 }
+}

@@ -1,0 +1,10 @@
+@rattle_compat;
+trait Value { fn value(&self) -> i32; }
+struct Item { n: i32 }
+fn make(flag: bool) -> impl Value {
+    if flag {
+        let item = Item { n: 42 };
+        item
+    } else { Item { n: 41 } }
+}
+fn main() -> i32 { make(true).value() }

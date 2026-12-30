@@ -1,0 +1,8 @@
+@rattle_compat;
+fn read(s: &str) -> i32 { if str_eq(s, "part") { 42 } else { 1 } }
+fn main() -> i32 {
+    let mut pj = String::new();
+    for i in 0..1 { pj.push_str("part"); }
+    let r: Result<String, i32> = Ok(String::new());
+    r.map(|stats| read(&pj)).unwrap()
+}

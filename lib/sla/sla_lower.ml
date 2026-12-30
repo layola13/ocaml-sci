@@ -8648,6 +8648,8 @@ and ref_value_addr ctx env (place : expr) : string * ty =
                      Hashtbl.replace ctx.pair_writeback reg (p2, l2))
                   :: ctx.pending_writebacks;
                 (slot, ty)
+            | Prim Sa_types.Ptr when Hashtbl.mem ctx.str_pair_homes reg ->
+                (Hashtbl.find ctx.str_pair_homes reg, ty)
             | Prim Sa_types.Ptr ->
                 let (ptr, len) = string_operand ctx env place in
                 let slot = fresh_reg ctx in
@@ -13363,6 +13365,8 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                   :: ctx.pending_writebacks;
                 ignore elem;
                 slot
+            | Prim Sa_types.Ptr when Hashtbl.mem ctx.str_pair_homes reg ->
+                Hashtbl.find ctx.str_pair_homes reg
             | Prim Sa_types.Ptr ->
                 let (ptr, len) = string_operand ctx env inner in
                 let slot = fresh_reg ctx in
@@ -30696,17 +30700,9 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
          are ambiguous and loud (qualified
          [<u8 as Trait>::m(x)] calls are not modelled yet). *)
       (match
-         (match recv.edesc with
-          | Int_lit (lexeme, _)
-            when String.length lexeme > 4
-                 && String.sub lexeme
-                      (String.length lexeme - 4) 4 = "char" ->
-              (* A char literal receiver dispatches to
-                 [impl ... for char], not [for u32] (both
-                 are U32 here; bob Piece for char vs u32
-                 printed newline as decimal 10). *)
-              slabob_user_methods ctx "char" mname
-          | _ -> slabob_prim_user_methods ctx t mname)
+         (if is_char_expr ctx env recv then
+            slabob_user_methods ctx "char" mname
+          else slabob_prim_user_methods ctx t mname)
        with
        | [ (_, (f, (Self_copy | Self_ref | Self_mut))) ] ->
            let (opnd, rty) =
@@ -32254,11 +32250,17 @@ and parse_format span (fmt : string) =
    ([format(...)] as a value, templates, concatenation).
    Aggregates are loud errors. *)
 and is_char_expr ctx env (a : expr) =
-  match a.edesc with
+  let rec classify names (a : expr) = match a.edesc with
   | Int_lit (txt, _) ->
       String.length txt > 4
       && String.sub txt (String.length txt - 4) 4 = "char"
-  | Ident name -> Hashtbl.mem ctx.char_vars name
+  | Ident name -> List.mem name names
+  | Cast (_, Prim Sa_types.U32) -> is_char_cast a.espan
+  | Method_call (recv, ("to_ascii_lowercase" | "to_ascii_uppercase"), []) ->
+      classify names recv
+  | Ref recv | Ref_mut recv | Deref recv -> classify names recv
+  | If_expr (_, yes, Some no) -> block_char names yes && block_char names no
+  | Unsafe_expr b -> block_char names b
   | Field (recv, field) ->
       (* numeric residual: a [char] struct field (written
          type recorded by the parser; [char] is [Prim U32]
@@ -32273,6 +32275,19 @@ and is_char_expr ctx env (a : expr) =
        | Some n -> is_char_field n field
        | None -> false)
   | _ -> false
+  and block_char names (b : block) =
+    let names = List.fold_left
+      (fun names (s : stmt) -> match s.sdesc with
+         | Let (n, _, v) | Let_const (n, _, v) ->
+             let char = classify names v in
+             let names = List.filter ((<>) n) names in
+             if char then n :: names else names
+         | _ -> names)
+      names b.stmts
+    in
+    match b.tail with Some t -> classify names t | None -> false
+  in
+  classify (Hashtbl.fold (fun n () names -> n :: names) ctx.char_vars []) a
 
 and lower_fmt_arg ctx env (a : expr) =
   if is_char_expr ctx env a then begin
@@ -37926,6 +37941,7 @@ and lower_block_into ctx env (b : block) result =
      [span_mut] value itself -- escapes to the enclosing
      scope where its binder lives. *)
   let saved_packed = ctx.packed_mut_views in
+  let saved_chars = Hashtbl.copy ctx.char_vars in
   let saved_views = ctx.view_origins in
   let saved_moved = Hashtbl.copy ctx.place_moved in
   let (env', _ret) = lower_stmts_gen ctx env b.stmts true in
@@ -38315,6 +38331,7 @@ and lower_block_into ctx env (b : block) result =
               packed_after_stmts))
       ctx.packed_mut_views
     @ saved_packed;
+  restore_table ctx.char_vars saved_chars;
   ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack
 
 (* A block diverges when control never falls through to whatever
@@ -39647,6 +39664,12 @@ and collect_carried env (b : block) : string list =
         walk_block (n :: locals) b; locals
   and walk_expr locals (e : expr) =
     match e.edesc with
+    | Ref_mut ({ edesc = Ident n; _ } as place) ->
+        if not (List.mem n locals) && List.mem_assoc n env
+           && not (List.mem n !acc) then acc := n :: !acc;
+        walk_expr locals place
+    | Ref a | Ref_mut a | Borrow a | Cast (a, _) | Deref a ->
+        walk_expr locals a
     | If_expr (c, t, el) ->
         walk_expr locals c;
         walk_block locals t;
@@ -39687,8 +39710,6 @@ and collect_carried env (b : block) : string list =
           body
     | Apply (callee, args) ->
         walk_expr locals callee; List.iter (walk_expr locals) args
-    | Borrow inner -> walk_expr locals inner
-    | Cast (e', _) -> walk_expr locals e'
     | _ -> ()
   in
   walk_block [] b;
@@ -40499,6 +40520,7 @@ and lower_stmts_gen ctx env stmts keep_views =
   let saved_views = ctx.view_origins in
   let saved_immutable = ctx.immutable_locals in
   let saved_mut_slice = ctx.mutable_slice_locals in
+  let saved_chars = Hashtbl.copy ctx.char_vars in
   ctx.borrow_write_stack <-
     compute_borrow_writes ctx stmts None :: ctx.borrow_write_stack;
   let finish result =
@@ -40526,7 +40548,10 @@ and lower_stmts_gen ctx env stmts keep_views =
     ctx.active_borrows <- saved_borrows;
     ctx.immutable_locals <- saved_immutable;
     ctx.mutable_slice_locals <- saved_mut_slice;
-    if not keep_views then ctx.view_origins <- saved_views;
+    if not keep_views then begin
+      ctx.view_origins <- saved_views;
+      restore_table ctx.char_vars saved_chars
+    end;
     result
   in
   finish
@@ -40866,15 +40891,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
           tracked by name for [{}] formatting (prints the
           character, not the codepoint).  Shadowing with a
           non-char initializer clears it. *)
-       let is_char_init =
-         match value.edesc with
-         | Int_lit (txt, _) ->
-             String.length txt > 4
-             && String.sub txt (String.length txt - 4) 4 = "char"
-         | Ident src -> Hashtbl.mem ctx.char_vars src
-         | Field _ -> is_char_expr ctx env value
-         | _ -> false
-       in
+       let is_char_init = is_char_expr ctx env value in
        if is_char_init then Hashtbl.replace ctx.char_vars name ()
        else Hashtbl.remove ctx.char_vars name
    | _ -> ());
@@ -41209,29 +41226,15 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                   ("let '" ^ (name) ^ "' annotated "
                    ^ ty_name (Slice_ty elem)
                    ^ " but value has type " ^ ty_name ty))
-        | Some ((Ref_ty (Prim Sa_types.Ptr) | Mut_ref_ty (Prim Sa_types.Ptr)) as t)
-          when Sla_error.is_rattle_compat ()
-               && (match ty with
-                   | Ref_ty (Box_ty (Prim Sa_types.Ptr))
-                   | Mut_ref_ty (Box_ty (Prim Sa_types.Ptr)) ->
-                       true
-                   | _ -> false) ->
-            (* [&Box<String>] bound as [&str] ([Quoted(&e, ..)]
-               field fill, bob cli.rt): materialise the pair
-               slot the [&str] binding reads through. *)
-            let (text, len_text) = string_operand ctx env value in
-            let slot = fresh_reg ctx in
-            emit ctx (slot ^ " = stack_alloc 16");
-            emit ctx ("store " ^ slot ^ "+0, " ^ text ^ " as ptr");
-            emit ctx
-              ("store " ^ slot ^ "+8, " ^ len_text ^ " as u64");
-            (Reg slot, t)
         | Some ((Ref_ty t | Mut_ref_ty t) as ann_ty)
           when Sla_error.is_rattle_compat ()
                && (match ty with
                    | Ref_ty (Box_ty t2) | Mut_ref_ty (Box_ty t2) ->
                        t2 = t
                    | _ -> false) ->
+            (* The box base is also the String pair's home. A temporary
+               copy here loses writes through the alias and evaluates
+               the borrowed place twice. *)
             let home = fresh_reg ctx in
             emit ctx
               (Printf.sprintf "%s = load %s+0 as ptr" home
