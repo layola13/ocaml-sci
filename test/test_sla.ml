@@ -12956,6 +12956,9 @@ let test_owner_container_borrow ?(execute = true) () =
       positive ("owner container " ^ mode ^ " " ^ owner ^ " local use")
         (prefix ^ "fn main() -> i32 { let r = " ^ owner ^ "::new(format(\"{}\", \"alive\")); "
          ^ "let v: Vec<&String> = Vec::new(); v.push(&*r); return v.len() as i32 + 41; }") 42;
+      expect_run_stdout ("owner container " ^ mode ^ " " ^ owner ^ " field borrow")
+        (prefix ^ "struct Named { name: String } fn read(s: &String) -> String { return format(\"{}\", *s); } "
+         ^ "fn main() -> i32 { let x = Named { name: \"alive\" }; println(\"{}\", read(&x.name)); return 42; }") 42 "alive\n";
       expect_run_stdout ("owner container " ^ mode ^ " " ^ owner ^ " content")
         (prefix ^ "fn view(r: &" ^ owner ^ "<String>) -> Vec<&String> { "
          ^ "let v: Vec<&String> = Vec::new(); v.push(&*r); return v; } "

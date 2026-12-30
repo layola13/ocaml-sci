@@ -10657,7 +10657,8 @@ and string_operand ctx env (e : expr) : string * string =
              | Ident _ -> false
              | Ref { edesc = Deref { edesc = Ident name; _ }; _ }
                when Hashtbl.mem ctx.ref_params name -> false
-             | Deref inner when static_ty ctx env inner = Some (Ref_ty (Prim Sa_types.Ptr)) -> false
+             | Deref ({ edesc = Index _; _ } as inner)
+               when static_ty ctx env inner = Some (Ref_ty (Prim Sa_types.Ptr)) -> false
              | _ -> true)
          && (match static_ty ctx env e with
              | Some (Ref_ty (Prim Sa_types.Ptr))
@@ -10781,7 +10782,7 @@ and string_operand ctx env (e : expr) : string * string =
       Hashtbl.replace ctx.str_lens p l;
       Hashtbl.replace ctx.str_durable p true;
       (p, l)
-  | Deref inner
+  | Deref ({ edesc = Index _; _ } as inner)
     when static_ty ctx env inner = Some (Ref_ty (Prim Sa_types.Ptr)) ->
       (* Vec<&String> stores a borrowed pair, not a pair-home address. *)
       let (opnd, _) = lower_expr ctx env ~expected:None inner in
