@@ -6097,13 +6097,36 @@ let vec_spec_clone ctx subst env (f : func_decl) args
       "rsplit"; "binary_search"; "partition_point";
       "as_chunks"; "array_chunks" ]
   in
+  (* A slice parameter used as a value ([let x: Str = s],
+     stored, returned, compared) is escape-shaped: the
+     packed copy is retained for it, and a [&Vec] clone
+     would break the conversion.  Only method receivers,
+     index targets and forwarded call arguments may name
+     a slice parameter in a cloneable body. *)
+  let slice_params =
+    List.filter_map
+      (fun (p : param) ->
+         match p.pty with
+         | Slice_ty (Prim t) when not p.pmut && narrow t ->
+             Some p.pname
+         | _ -> None)
+      f.params
+  in
   let bad = ref false in
   let rec scan_expr e =
     match e.edesc with
+    | Ident n -> if List.mem n slice_params then bad := true
     | Method_call (recv, m, margs) ->
         if List.mem m slice_only then bad := true;
-        scan_expr recv;
+        (match recv.edesc with
+         | Ident n when List.mem n slice_params -> ()
+         | _ -> scan_expr recv);
         List.iter scan_expr margs
+    | Index (a, b) ->
+        (match a.edesc with
+         | Ident n when List.mem n slice_params -> ()
+         | _ -> scan_expr a);
+        scan_expr b
     | If_expr (c, t, el) ->
         scan_expr c; scan_block t; Option.iter scan_block el
     | Match_expr (e, arms) ->
@@ -6115,15 +6138,21 @@ let vec_spec_clone ctx subst env (f : func_decl) args
         scan_expr e;
         List.iter (fun c -> scan_block c.sbody) cases
     | Unsafe_expr b -> scan_block b
-    | Binary (_, a, b) | Index (a, b) | Nullish (a, b) ->
+    | Binary (_, a, b) | Nullish (a, b) ->
         scan_expr a; scan_expr b
     | Unary (_, e) | Ref e | Ref_mut e | Borrow e | Deref e
     | Cast (e, _) | Try e | Await e | Some_ctor e | Ok_ctor e
     | Err_ctor e | Field (e, _) | Array_repeat (e, _)
     | Go_spawn (_, e) -> scan_expr e
     | Call (_, cargs) | Assoc_call (_, _, cargs)
-    | Generic_call (_, _, cargs) | Array_lit cargs ->
-        List.iter scan_expr cargs
+    | Generic_call (_, _, cargs) ->
+        List.iter
+          (fun a ->
+             match a.edesc with
+             | Ident n when List.mem n slice_params -> ()
+             | _ -> scan_expr a)
+          cargs
+    | Array_lit cargs -> List.iter scan_expr cargs
     | Apply (e, cargs) -> scan_expr e; List.iter scan_expr cargs
     | Struct_lit (_, fs, base) | Generic_struct_lit (_, _, fs, base) ->
         List.iter (fun (_, e) -> scan_expr e) fs;
@@ -6132,7 +6161,7 @@ let vec_spec_clone ctx subst env (f : func_decl) args
         List.iter (fun (_, e) -> scan_expr e) fs
     | Opt_chain (e, _, step) -> scan_expr e; scan_expr step
     | Closure _ | Int_lit _ | Float_lit _ | String_lit _
-    | Bool_lit _ | Ident _ | None_ctor -> ()
+    | Bool_lit _ | None_ctor -> ()
   and scan_block b =
     List.iter
       (fun s ->
