@@ -70897,8 +70897,8 @@ let outer2_body orig =
     end
   end
 
-(* Call-paren (js167 audit, default off opt-in;
-   SA_JS_CALLPAREN=1 enables): assembled-output
+(* Call-paren (js167 audit, default on;
+   SA_JS_CALLPAREN=0 disables): assembled-output
    pass, outermost after outer2.  Later clusters
    leave [if((f(simple-args))OP)] shapes where the
    parentheses around a plain identifier call are
@@ -70930,8 +70930,8 @@ let outer2_body orig =
    at least 30 sites.  Please BEAR review. *)
 let callparen =
   match Sys.getenv_opt "SA_JS_CALLPAREN" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let callparen_body orig =
   if not callparen then orig
