@@ -70117,7 +70117,7 @@ let exnmerge_body orig =
   end
 
 (* Exn-merge F6 assign form + $D statement families
-   (js165 audit, opt-in SA_JS_EXNF6=1): the js163
+   (js165 audit, default on; SA_JS_EXNF6=0 disables): the js163
    exnmerge F6 family never fired because every
    [F6(args);$(x);] site is assignment form
    [y=F6(a);$(x);] (67 sites on connect); a returning
@@ -70142,8 +70142,8 @@ let exnmerge_body orig =
    argument. *)
 let exnf6 =
   match Sys.getenv_opt "SA_JS_EXNF6" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let exnf6_body orig =
   if not exnf6 then orig
