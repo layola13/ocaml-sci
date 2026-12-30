@@ -9281,7 +9281,7 @@ let emit_c_full_blocks_pieces (m : module_)
      all-zero.  Separate from the earlier batch
      flags so the segment116-160 batches stay
      cut during shadow *)
-  let extern_core_close_cut = false in
+  let extern_core_close_cut = true in
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
