@@ -12990,6 +12990,11 @@ let test_packed_borrow () =
            (prefix ^ str ^ decl ^ " fn main() -> i32 { " ^ vec ^ body ^ " }")
            code
        in
+       let reject name decl body =
+         expect_sla_error ("packed " ^ mode ^ " " ^ name)
+           (prefix ^ str ^ decl ^ " fn main() -> i32 { " ^ vec ^ body ^ " }")
+           "packed slice temporary may escape"
+       in
        retain "direct slice"
          "fn view(s: &[u8]) -> &[u8][s] { return s; }"
          "return view(&v)[0] as i32;" 42;
