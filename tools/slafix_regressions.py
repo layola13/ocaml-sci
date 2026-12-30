@@ -8,6 +8,9 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
     "slice_branch_rebind": (42, None),
+    "vec_try_reserve_success": (42, None),
+    "vec_try_reserve_overflow": (42, None),
+    "vec_try_reserve_pressure": (42, None),
     "mutex_vec_take_drop": (42, None),
     "mutex_rows_take_churn": (42, None),
     "vec_tail_drop_rc": (42, None),
