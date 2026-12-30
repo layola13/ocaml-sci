@@ -74,7 +74,7 @@ let copies_string_return (callee : func_decl) =
 (* A borrowed aggregate output is safe if all uses are confined to fields
    that cannot carry addresses, or delegated to a similarly checked callee.
    Aliases/unknown syntax reject; no name-based builtin exemptions. *)
-let output_untouched ~projection_safe ~call_safe name (body : block) =
+let output_untouched ~string_projection ~projection_safe ~call_safe name (body : block) =
   let rec mentions (e : expr) = match e.edesc with
     | Ident n -> n = name
     | Field (b, _) | Index (b, _) | Deref b | Ref b | Ref_mut b | Borrow b -> mentions b
@@ -88,6 +88,8 @@ let output_untouched ~projection_safe ~call_safe name (body : block) =
         List.mapi (fun i a -> if mentions a then
           projection_safe a || call_safe None n i a
           else expr a) args |> List.for_all Fun.id
+    | Method_call (recv, ("len" | "is_empty" | "clear"), [])
+        when mentions recv && string_projection recv -> true
     | Method_call (recv, n, args) ->
         (if mentions recv then projection_safe recv || call_safe (Some recv) n (-1) recv
          else expr recv)
@@ -106,11 +108,18 @@ let output_untouched ~projection_safe ~call_safe name (body : block) =
     | Array_lit vs -> List.for_all expr vs
     | Array_repeat (v, _) -> expr v
     | Closure (_, b) -> expr b
+    | Unsafe_expr b -> block b
     | Int_lit _ | Float_lit _ | Bool_lit _ | String_lit _ | None_ctor -> true
     | _ -> false
   and block (b : block) =
     List.for_all (fun (s : stmt) -> match s.sdesc with
       | Let (n, _, v) | Let_const (n, _, v) -> n <> name && expr v
+      | Place_assign (a, None, ({ edesc = Binary (Add, _, _); _ } as b))
+          when string_projection a ->
+          let rec copied e = match e.edesc with
+            | Binary (Add, a, b) -> copied a && copied b
+            | _ -> (mentions e && string_projection e) || expr e
+          in copied b
       | Place_assign (a, _, b) -> expr a && expr b
       | Return v -> Option.fold ~none:true ~some:expr v
       | Expr_stmt e -> expr e

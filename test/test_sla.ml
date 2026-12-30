@@ -13014,6 +13014,11 @@ let test_packed_borrow () =
          (prefix ^ "struct Material { name: String, color: i32 } struct Mesh { mat: Box<Material> } fn decode(s: &[u8], m: &mut Mesh) -> i32 { let mut i = 0; while i < s.len() { (*m.mat).color = s[i] as i32; i += 1; } return 0; } fn main() -> i32 { " ^ vec ^ "let mut m = Mesh { mat: Box::new(Material { name: \"safe\", color: 0 }) }; decode(&v, &mut m); return (*m.mat).color; }") 42;
        expect_run ("packed " ^ mode ^ " method output argument")
          (prefix ^ "struct Output { name: String, value: i32 } struct Reader { value: i32 } impl Reader { fn fill(&self, out: &mut Output) { out.value = self.value; } } fn decode(s: &[u8], out: &mut Output) -> i32 { let r = Reader { value: s[0] as i32 }; r.fill(out); return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { name: \"safe\", value: 0 }; decode(&v, &mut out); return out.value; }") 42;
+       expect_run_stdout ("packed " ^ mode ^ " copied String output")
+         (prefix ^ "struct Output { text: String } fn decode(s: &[u8], out: &mut Output) -> i32 { if out.text.is_empty() { out.text = out.text + __sla_char_str(s[0] as u32); } return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { text: \"\" }; decode(&v, &mut out); println(\"{}\", out.text); return 42; }") 42 "*\n";
+       reject "direct String output alias"
+         "struct Output { text: String } fn save(s: &[u8], out: &mut Output) -> i32 { out.text = \"alias\"; return 0; }"
+         "let mut out = Output { text: \"\" }; save(&v, &mut out); return 42;";
        reject "boxed borrow projection"
          "struct Material { view: Str } struct Mesh { mat: Box<Material> } fn save(s: &[u8], m: &mut Mesh) -> i32 { let x: Str = s; (*m.mat).view = x; return 0; }"
          "let mut m = Mesh { mat: Box::new(Material { view: Str { ptr: 0, len: 0 } }) }; save(&v, &mut m); return 42;";
