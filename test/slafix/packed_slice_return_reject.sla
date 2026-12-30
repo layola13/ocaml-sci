@@ -1,0 +1,7 @@
+fn view(s: &[u8]) -> &[u8][s] { return s; }
+fn main() -> i32 {
+  let v: Vec<u8> = Vec::new();
+  v.push(42);
+  // The owner v lives, but the packed copy passed to view dies at cleanup.
+  return view(&v)[0] as i32;
+}
