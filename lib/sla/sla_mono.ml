@@ -4865,7 +4865,7 @@ and dyn_pair_expr span helper captures env_name =
   { edesc = Call ("__sla_dyn_pair_" ^ helper, env_arg);
     espan = span }
 
-and dyn_make_helper ctx subst span (sig_ps, sig_ret)
+and dyn_make_helper ?(borrow_captures = false) ctx subst span (sig_ps, sig_ret)
     (params : closure_param list) body cap_env scope =
   if List.length params <> List.length sig_ps then
     err span
@@ -4901,13 +4901,13 @@ and dyn_make_helper ctx subst span (sig_ps, sig_ret)
                             is modelled as an inner dyn Fn \
                             (fn, env) pair stored in the \
                             outer environment (downgrade: \
-                            its captures are snapshotted \
-                            into the inner environment at \
-                            the coercion site, like every \
-                            dyn Fn capture)"
+                            the inner environment is built \
+                            at the coercion site; explicitly \
+                            borrowed closures share capture \
+                            places, owned closures copy them)"
                            name);
                       let (ihelper, isig, icaptures, ienv) =
-                        dyn_make_helper ctx subst span
+                        dyn_make_helper ~borrow_captures ctx subst span
                           (ps, r) ib.cb_params ib.cb_body
                           ib.cb_env ib.cb_scope
                       in
@@ -4955,10 +4955,17 @@ and dyn_make_helper ctx subst span (sig_ps, sig_ret)
                     | _, Some false -> Ref_ty ty
                     | _, None -> ty
                   in
-                  Some
-                    ( name,
-                      ty,
-                      { edesc = Ident name; espan = span } ))
+                  let ty, value =
+                    match ty with
+                    | Ref_ty _ | Mut_ref_ty _ ->
+                        (ty, { edesc = Ident name; espan = span })
+                    | _ when borrow_captures ->
+                        (Ref_ty ty,
+                         { edesc = Ref { edesc = Ident name; espan = span };
+                           espan = span })
+                    | _ -> (ty, { edesc = Ident name; espan = span })
+                  in
+                  Some (name, ty, value))
          | None -> None)
       free
   in
@@ -5033,10 +5040,13 @@ and dyn_make_helper ctx subst span (sig_ps, sig_ret)
          { sdesc =
              Let
                ( name,
-                 Some
-                   (match ty with
-                    | Mut_ref_ty t -> Ref_ty t
-                    | _ -> ty),
+                 (match ty with
+                  (* Top-level &str annotations normalize to the String
+                     ABI; infer the field's non-owning pair type instead. *)
+                  | Ref_ty (Prim Sa_types.Ptr)
+                  | Mut_ref_ty (Prim Sa_types.Ptr) -> None
+                  | Mut_ref_ty t -> Some (Ref_ty t)
+                  | _ -> Some ty),
                  { edesc =
                      Field
                        ( { edesc = Ident "__dyn_env";
@@ -5153,6 +5163,14 @@ and dyn_invoke_name ctx span (sig_ps, sig_ret) =
    [rewrite_expr] directly (GHA r8c merge: unbound value
    at the stored-pair / producer-call arms below). *)
 and dyn_coerce ctx subst env span sig_ ~rewrite (arg : expr) =
+  (* Explicitly borrowed closures share captures with the caller, rather
+     than snapshotting interior-mutable state and large containers.
+     Owned dyn values keep the existing by-value capture convention. *)
+  let borrow_captures =
+    match arg.edesc with
+    | Ref _ | Ref_mut _ | Borrow _ -> true
+    | _ -> false
+  in
   let rec strip (a : expr) =
     match a.edesc with
     | Ref inner | Ref_mut inner | Borrow inner -> strip inner
@@ -5160,7 +5178,7 @@ and dyn_coerce ctx subst env span sig_ ~rewrite (arg : expr) =
   in
   let from_closure params body cap_env scope =
     let (helper, sig', captures, env_name) =
-      dyn_make_helper ctx subst span sig_ params body
+      dyn_make_helper ~borrow_captures ctx subst span sig_ params body
         cap_env scope
     in
     (dyn_pair_expr span helper captures env_name, sig')

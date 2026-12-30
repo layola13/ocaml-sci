@@ -1,0 +1,9 @@
+@rattle_compat;
+use std::sync::atomic::{AtomicUsize, Ordering};
+fn crew(f: &dyn Fn()) { for t in 0..3 { f(); } }
+fn main() -> i32 {
+    let next = AtomicUsize::new(0);
+    crew(&|| { next.fetch_add(1, Ordering::Relaxed); });
+    if next.load(Ordering::Relaxed) != 3 { return 1; }
+    42
+}

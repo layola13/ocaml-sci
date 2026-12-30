@@ -19529,7 +19529,13 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
            match List.find_opt (fun (n, _, _) -> n = fname) sl.sl_fields with
            | Some (_, (Ref_ty _ | Mut_ref_ty _ | Slice_ty _), _) ->
                let origin =
-                 match borrow_place_of_expr value with
+                 let place =
+                   match value.edesc with
+                   | Ref inner | Ref_mut inner | Borrow inner ->
+                       borrow_place_of_expr inner
+                   | _ -> borrow_place_of_expr value
+                 in
+                 match place with
                  | Some place -> resolve_borrow_place ctx place
                  | None -> "an unproved borrowed capture"
                in
@@ -21716,8 +21722,11 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
              Sla_error.is_rattle_compat ()
              && String.starts_with ~prefix:"__SlaDynEnv_" name
            then
-             Sla_error.warn value.espan
-               "dyn Fn environment captures a copy of an owned binding in the slabob subset (downgrade: capture is not a proven borrow; proof omitted)"
+             (match fty with
+              | Ref_ty _ | Mut_ref_ty _ -> ()
+              | _ ->
+                  Sla_error.warn value.espan
+                    "dyn Fn environment captures a copy of an owned binding in the slabob subset (downgrade: capture is not a proven borrow; proof omitted)")
            else
              consume_literal_fill_ident ctx env value
                "by the struct literal field fill")
@@ -40656,8 +40665,11 @@ and lower_stmts_gen ctx env stmts keep_views =
              in
              if not survives then
                err Sla_error.dummy_span
-                 "dyn Fn borrowed capture escapes into an outer binding; \
-                  the captured local dies at block exit (use an owned capture)"
+                 (Printf.sprintf
+                    "dyn Fn borrowed capture escapes into an outer binding; \
+                     the captured local dies at block exit (use an owned capture) \
+                     [function=%s binding=%s capture=%s]"
+                    ctx.cur_fname key origin)
            end)
         ctx.view_origins;
     ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack;
