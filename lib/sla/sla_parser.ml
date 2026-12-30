@@ -1231,9 +1231,9 @@ and parse_ty_primary ?(sugar_ok = true) st =
                                       (n - x - 1))
                             with Not_found -> false))
                   then begin
-                    if st.rattle_compat && name = "u128" then
+                    if name = "u128" then
                       st.saw_u128 <- true;
-                    if st.rattle_compat && name = "i128" then
+                    if name = "i128" then
                       st.saw_i128 <- true;
                     Struct_ty name
                   end
@@ -2618,7 +2618,7 @@ and parse_primary st =
   match kind st with
   | Sla_lexer.Int_lit lexeme ->
       advance st;
-      if st.rattle_compat && Sla_const_eval.is_u128_lexeme lexeme then begin
+      if Sla_const_eval.is_u128_lexeme lexeme then begin
         (* slabob R6: [1u128] / [0xffff...u128] materialise as
            the (lo, hi) pair struct literal. *)
         let (lo, hi) =
@@ -11781,6 +11781,37 @@ let rec parse_program ?seed ?const_seed ?(seed_complete = false)
              :: decls)
         decls atomic_names
     end else decls
+  in
+  (* numeric audit: [i128]/[u128] pair structs also inject
+     in native mode (same lowering as compat). *)
+  let decls =
+    if st.rattle_compat then decls
+    else begin
+      let pair_struct name =
+        Struct
+          { sname = name; stparams = [];
+            sfields =
+              [ ("lo", Prim Sa_types.U64);
+                ("hi", Prim Sa_types.U64) ];
+            sopaque = false; sunion = false;
+            sspan = Sla_error.dummy_span }
+      in
+      let has_struct name =
+        List.exists
+          (function
+            | Struct sd -> sd.sname = name
+            | _ -> false)
+          decls
+      in
+      let decls =
+        if st.saw_u128 && not (has_struct "u128") then
+          pair_struct "u128" :: decls
+        else decls
+      in
+      if st.saw_i128 && not (has_struct "i128") then
+        pair_struct "i128" :: decls
+      else decls
+    end
   in
   let prog = { decls } in
   if st.saw_defer then desugar_defers prog else prog

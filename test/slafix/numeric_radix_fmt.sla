@@ -1,0 +1,9 @@
+fn main() -> i32 {
+    if !str_eq(format!("{:x}", 255), "ff") { return 1; }
+    if !str_eq(format!("{:X}", 255), "FF") { return 2; }
+    if !str_eq(format!("{:b}", 5), "101") { return 3; }
+    if !str_eq(format!("{:o}", 8), "10") { return 4; }
+    let n: i32 = 0 - 1;
+    if !str_eq(format!("{:x}", n), "ffffffff") { return 5; }
+    return 42;
+}

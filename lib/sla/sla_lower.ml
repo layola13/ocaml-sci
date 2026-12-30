@@ -350,6 +350,10 @@ type ctx = {
   (* float formatting through the sci runtime's
      [sa_fmt_f64_shortest_into] extern (unit 9) *)
   mutable need_fmt_f64 : bool;
+  mutable need_char_fmt : bool;
+  mutable need_radix_fmt : bool;
+  mutable need_f32_fmt : bool;
+  char_vars : (string, unit) Hashtbl.t;
   (* slabob P0-E: [sa_math_*] externs the float method
      surface needs, by symbol name *)
   mutable need_math : string list;
@@ -4955,6 +4959,7 @@ and static_ty ctx env (e : expr) : ty option =
         when simd_lane_ty n <> None
              || simd_of_mask_name n <> None
              || n = "u128" || n = "i128" -> t
+      | Some (Prim t) as ty when is_integer_ty t -> ty
       | _ -> Some (Prim Sa_types.I1))
   | Unary (_, e') -> static_ty ctx env e'
   | Borrow e' -> static_ty ctx env e'
@@ -10237,13 +10242,13 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
                 err e.espan
                   "unary '-' requires an integer or float operand"))
   | Unary (Not, inner)
-    when Sla_error.is_rattle_compat ()
-         && (match static_ty ctx env inner with
+    when (match static_ty ctx env inner with
              | Some (Prim t) -> is_integer_ty t
              | _ -> (match inner.edesc with
                      | Int_lit _ -> true | _ -> false)) ->
-      (* demo-85: Rust [!x] on an integer is bitwise not
-         (bool keeps logical not below). *)
+      (* demo-85 + numeric audit: [!x] on an integer is
+         bitwise not in both modes (Rattle/Rust semantics;
+         bool keeps logical not below). *)
       lower_expr ctx env ~expected
         { edesc = Unary (Bit_not, inner); espan = e.espan }
   | Unary (Not, inner)
@@ -32185,6 +32190,25 @@ and parse_format span (fmt : string) =
             flush ();
             pieces := `DebugHole :: !pieces;
             go (i + 4)
+          end else if
+            i + 3 < n && fmt.[i + 1] = ':'
+            && (match fmt.[i + 2] with
+                | 'x' | 'X' | 'b' | 'o' -> true
+                | _ -> false)
+            && fmt.[i + 3] = '}'
+          then begin
+            (* [{:x}]/[{:X}]/[{:b}]/[{:o}] radix placeholders
+               (numeric audit) *)
+            flush ();
+            let spec =
+              match fmt.[i + 2] with
+              | 'x' -> (16, false)
+              | 'X' -> (16, true)
+              | 'b' -> (2, false)
+              | _ -> (8, false)
+            in
+            pieces := `RadixHole spec :: !pieces;
+            go (i + 4)
           end else begin
             let j = ref (i + 1) in
             while !j < n && fmt.[!j] <> '}' do incr j done;
@@ -32192,7 +32216,8 @@ and parse_format span (fmt : string) =
               err span
                 (Printf.sprintf
                    "format placeholder '%s' is not in the sla unit 7 \
-                    subset (only {} and {:?} placeholders)"
+                    subset (only {}, {:?}, {:x}, {:X}, {:b} and \
+                     {:o} placeholders)"
                    (String.sub fmt i (!j - i + 1)))
             else
               err span
@@ -32221,7 +32246,20 @@ and parse_format span (fmt : string) =
    surface).  Shared by format [println] and computed strings
    ([format(...)] as a value, templates, concatenation).
    Aggregates are loud errors. *)
+and is_char_expr ctx (a : expr) =
+  match a.edesc with
+  | Int_lit (txt, _) ->
+      String.length txt > 4
+      && String.sub txt (String.length txt - 4) 4 = "char"
+  | Ident name -> Hashtbl.mem ctx.char_vars name
+  | _ -> false
+
 and lower_fmt_arg ctx env (a : expr) =
+  if is_char_expr ctx a then begin
+    let (opnd, _ty) = lower_expr ctx env ~expected:None a in
+    ctx.need_char_fmt <- true;
+    `Char opnd
+  end else
   match static_ty ctx env a with
   | Some (Prim Sa_types.Ptr) ->
       let (t, l) = string_operand ctx env a in
@@ -32243,11 +32281,13 @@ and lower_fmt_arg ctx env (a : expr) =
            ctx.need_fmt_f64 <- true;
            `F64 opnd
        | Prim Sa_types.F32 ->
-           (* [f32] prints through the [f64] shortest-form
-              formatter after widening (numeric consistency
-              audit 2026-12-30) *)
+           (* [f32] prints shortest-round-trip f32 form via
+              the generated [__sla_fmt_f32_shortest_into]
+              helper (numeric audit: widened exact value
+              0.10000000149011611 -> 0.1) *)
+           ctx.need_f32_fmt <- true;
            ctx.need_fmt_f64 <- true;
-           `F64 (convert ctx a.espan opnd Sa_types.F32 Sa_types.F64)
+           `F32 opnd
        | Prim Sa_types.Ptr when Sla_error.is_rattle_compat () ->
            let (t, l) = string_operand ctx env a in
            `Str (t, l)
@@ -32346,16 +32386,34 @@ and lower_fmt_arg_debug ctx env (a : expr) =
            (ty_name (Option.get ty)))
   | _ -> lower_fmt_arg ctx env a
 
+and lower_fmt_arg_radix ctx env (radix, upper) (a : expr) =
+  let (opnd, ty) = lower_expr ctx env ~expected:None a in
+  match ty with
+  | Prim t when is_integer_ty t ->
+      ctx.need_radix_fmt <- true;
+      `Radix (opnd, t, radix, upper)
+  | _ ->
+      err a.espan
+        (Printf.sprintf
+           "radix format placeholder requires an integer, got %s"
+           (ty_name ty))
+
 and format_hole_kinds pieces =
   List.filter_map
-    (function `Hole -> Some false | `DebugHole -> Some true | `Text _ -> None)
+    (function
+      | `Hole -> Some `Display
+      | `DebugHole -> Some `Debug
+      | `RadixHole spec -> Some (`Radix spec)
+      | `Text _ -> None)
     pieces
 
 and lower_fmt_args ctx env pieces args =
   List.map2
-    (fun debug a ->
-       if debug then lower_fmt_arg_debug ctx env a
-       else lower_fmt_arg ctx env a)
+    (fun kind a ->
+       match kind with
+       | `Debug -> lower_fmt_arg_debug ctx env a
+       | `Radix spec -> lower_fmt_arg_radix ctx env spec a
+       | `Display -> lower_fmt_arg ctx env a)
     (format_hole_kinds pieces) args
 
 (* Static maximum byte length of one format argument, for
@@ -32387,12 +32445,16 @@ and fmt_arg_maxlen ctx env (a : expr) : int option =
 
 and fmt_arg_maxima ctx env pieces args =
   List.map2
-    (fun debug a ->
-       if debug then
-         match static_ty ctx env a with
-         | Some (Struct_ty _ | Enum_ty _) -> None
-         | _ -> fmt_arg_maxlen ctx env a
-       else fmt_arg_maxlen ctx env a)
+    (fun kind a ->
+       match kind with
+       | `Debug -> (
+           match static_ty ctx env a with
+           | Some (Struct_ty _ | Enum_ty _) -> None
+           | _ -> fmt_arg_maxlen ctx env a)
+       | `Radix _ -> Some 64
+       | `Display ->
+           if is_char_expr ctx a then Some 4
+           else fmt_arg_maxlen ctx env a)
     (format_hole_kinds pieces) args
 
 (* Build a computed string from text/argument pieces into a
@@ -32410,20 +32472,66 @@ and lower_computed_pieces ctx span pieces maxlen =
      (the runtime shortest formatter writes bytes + length),
      so both the length pass and the write pass consume the
      same rendered bytes. *)
+  let render_buf call_of =
+    let scratch = fresh_reg ctx in
+    emit ctx ((scratch) ^ " = stack_alloc 64");
+    let lenslot = fresh_reg ctx in
+    emit ctx ((lenslot) ^ " = stack_alloc 8");
+    emit ctx (call_of scratch lenslot);
+    let lenr = fresh_reg ctx in
+    emit ctx ((lenr) ^ " = load " ^ (lenslot) ^ "+0 as u64");
+    `Arg (`F64buf (scratch, lenr))
+  in
   let pieces =
     List.map
       (fun p ->
          match p with
          | `Arg (`F64 opnd) ->
-             let scratch = fresh_reg ctx in
-             emit ctx ((scratch) ^ " = stack_alloc 64");
-             let lenslot = fresh_reg ctx in
-             emit ctx ((lenslot) ^ " = stack_alloc 8");
-             emit ctx
-               ("call @sa_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")");
-             let lenr = fresh_reg ctx in
-             emit ctx ((lenr) ^ " = load " ^ (lenslot) ^ "+0 as u64");
-             `Arg (`F64buf (scratch, lenr))
+             render_buf (fun scratch lenslot ->
+               "call @sa_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")")
+         | `Arg (`F32 opnd) ->
+             render_buf (fun scratch lenslot ->
+               "call @__sla_fmt_f32_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")")
+         | `Arg (`Char opnd) ->
+             render_buf (fun scratch lenslot ->
+               let n = fresh_reg ctx in
+               emit ctx
+                 ((n) ^ " = call @__sla_write_char(" ^ (scratch) ^ ", 0, " ^ ((operand_text opnd)) ^ ")");
+               "store " ^ (lenslot) ^ "+0, " ^ (n) ^ " as u64")
+         | `Arg (`Radix (opnd, t, radix, upper)) ->
+             let v =
+               if t = Sa_types.U64 then opnd
+               else begin
+                 let r = fresh_reg ctx in
+                 emit ctx
+                   ((r) ^ " = zext " ^ ((operand_text opnd)) ^ " as u64");
+                 Reg r
+               end
+             in
+             (* signed negatives render two's-complement at
+                their own width: mask after zext *)
+             let v =
+               if is_signed_ty t then begin
+                 let bits = Sa_types.prim_type_bits t in
+                 if bits >= 64 then v
+                 else begin
+                   let r = fresh_reg ctx in
+                   emit ctx
+                     ((r) ^ " = and " ^ ((operand_text v)) ^ ", "
+                      ^ Int64.to_string
+                          (Int64.sub (Int64.shift_left 1L bits) 1L));
+                   Reg r
+                 end
+               end else v
+             in
+             render_buf (fun scratch lenslot ->
+               let n = fresh_reg ctx in
+               emit ctx
+                 ((n) ^ " = call @__sla_write_radix(" ^ (scratch)
+                  ^ ", 0, " ^ ((operand_text v)) ^ ", "
+                  ^ string_of_int radix ^ ", "
+                  ^ (if upper then "1" else "0") ^ ")");
+               "store " ^ (lenslot) ^ "+0, " ^ (n) ^ " as u64")
          | other -> other)
       pieces
   in
@@ -32482,7 +32590,8 @@ and lower_computed_pieces ctx span pieces maxlen =
              ((n) ^ " = call @__sla_u64_len(" ^ ((operand_text v)) ^ ")");
            add_len n
        | `Arg (`F64buf (_scratch, lenr)) -> add_len lenr
-       | `Arg (`F64 _) -> err span "internal: unrendered float piece")
+       | `Arg (`F64 _ | `F32 _ | `Char _ | `Radix _) ->
+           err span "internal: unrendered format piece")
     pieces;
   let buf = fresh_reg ctx in
   (* CE: allocate one byte past the computed length and write
@@ -32561,7 +32670,8 @@ and lower_computed_pieces ctx span pieces maxlen =
              ("call @__sla_copy_bytes(" ^ (dst) ^ ", " ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")");
            emit ctx ("!" ^ (dst));
            advance lenr
-       | `Arg (`F64 _) -> err span "internal: unrendered float piece")
+       | `Arg (`F64 _ | `F32 _ | `Char _ | `Radix _) ->
+           err span "internal: unrendered format piece")
     pieces;
   let term = fresh_reg ctx in
   emit ctx ((term) ^ " = ptr_add " ^ (buf) ^ ", " ^ (acc));
@@ -32590,7 +32700,9 @@ and lower_format_value ctx env (e : expr) (fmt : string) (args : expr list) =
     let text_total =
       List.fold_left
         (fun n p ->
-           match p with `Text s -> n + String.length s | `Hole | `DebugHole -> n)
+           match p with
+           | `Text s -> n + String.length s
+           | `Hole | `DebugHole | `RadixHole _ -> n)
         0 pieces
     in
     let arg_maxima = fmt_arg_maxima ctx env pieces args in
@@ -32607,7 +32719,7 @@ and lower_format_value ctx env (e : expr) (fmt : string) (args : expr list) =
       (fun p ->
          match p with
          | `Text s -> `Text s
-         | `Hole | `DebugHole ->
+         | `Hole | `DebugHole | `RadixHole _ ->
              (match !queue with
               | a :: rest ->
                   queue := rest;
@@ -32639,7 +32751,7 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
           | `Bool _ -> ctx.need_print_bool <- true
           | `I64 _ -> ctx.need_print_i64 <- true
           | `U64 _ -> ctx.need_print_u64 <- true
-          | `F64 _ -> ()
+          | `F64 _ | `F32 _ | `Char _ | `Radix _ -> ()
           | `F64buf _ -> ()
           | `Str _ -> ());
          r)
@@ -32658,7 +32770,7 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
            let t = string_const ctx s in
            emit ctx
              ("call @sa_print_bytes(" ^ (t) ^ ", " ^ string_of_int ((String.length s)) ^ ")")
-       | `Hole | `DebugHole ->
+       | `Hole | `DebugHole | `RadixHole _ ->
            (match next_arg () with
             | `Str (t, l) ->
                 emit ctx
@@ -32700,6 +32812,60 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
                 let lenr = fresh_reg ctx in
                 emit ctx
                   ((lenr) ^ " = load " ^ (lenslot) ^ "+0 as u64");
+                emit ctx
+                  ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
+            | `F32 opnd ->
+                let scratch = fresh_reg ctx in
+                emit ctx ((scratch) ^ " = stack_alloc 64");
+                let lenslot = fresh_reg ctx in
+                emit ctx ((lenslot) ^ " = stack_alloc 8");
+                emit ctx
+                  ("call @__sla_fmt_f32_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")");
+                let lenr = fresh_reg ctx in
+                emit ctx
+                  ((lenr) ^ " = load " ^ (lenslot) ^ "+0 as u64");
+                emit ctx
+                  ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
+            | `Char opnd ->
+                let scratch = fresh_reg ctx in
+                emit ctx ((scratch) ^ " = stack_alloc 8");
+                let lenr = fresh_reg ctx in
+                emit ctx
+                  ((lenr) ^ " = call @__sla_write_char(" ^ (scratch) ^ ", 0, " ^ ((operand_text opnd)) ^ ")");
+                emit ctx
+                  ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
+            | `Radix (opnd, t, radix, upper) ->
+                let v =
+                  if t = Sa_types.U64 then opnd
+                  else begin
+                    let r = fresh_reg ctx in
+                    emit ctx
+                      ((r) ^ " = zext " ^ ((operand_text opnd)) ^ " as u64");
+                    Reg r
+                  end
+                in
+                let v =
+                  if is_signed_ty t then begin
+                    let bits = Sa_types.prim_type_bits t in
+                    if bits >= 64 then v
+                    else begin
+                      let r = fresh_reg ctx in
+                      emit ctx
+                        ((r) ^ " = and " ^ ((operand_text v)) ^ ", "
+                         ^ Int64.to_string
+                             (Int64.sub (Int64.shift_left 1L bits) 1L));
+                      Reg r
+                    end
+                  end else v
+                in
+                let scratch = fresh_reg ctx in
+                emit ctx ((scratch) ^ " = stack_alloc 64");
+                let lenr = fresh_reg ctx in
+                emit ctx
+                  ((lenr) ^ " = call @__sla_write_radix(" ^ (scratch)
+                   ^ ", 0, " ^ ((operand_text v)) ^ ", "
+                   ^ string_of_int radix ^ ", "
+                   ^ (if upper then "1" else "0") ^ ")");
                 emit ctx
                   ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
             | `F64buf _ -> err span "internal: rendered float piece"))
@@ -36184,6 +36350,29 @@ and lower_result_eq ctx env (e : expr) op a b ename
     (Reg r, Prim Sa_types.I1)
 
 and lower_binary ctx env ~expected (e : expr) op a b =
+  (match op with
+   | Eq | Ne | Lt | Le | Gt | Ge -> (
+       (* numeric audit: mixed signed/unsigned comparison is
+          rejected (Rattle/Rust); untyped literals adapt. *)
+       match (static_ty ctx env a, static_ty ctx env b) with
+       | Some (Prim ta), Some (Prim tb)
+         when is_integer_ty ta && is_integer_ty tb
+              && is_signed_ty ta <> is_signed_ty tb ->
+           let msg =
+             Printf.sprintf
+               "comparison between signed %s and unsigned %s is \
+                not allowed (cast one side explicitly)"
+               (prim_name (if is_signed_ty ta then ta else tb))
+               (prim_name (if is_signed_ty ta then tb else ta))
+           in
+           (* compat code (bob/slafix corpus) relies on the
+              value-correct mixed comparison: downgrade to an
+              explicit warning there, reject in native. *)
+           if Sla_error.is_rattle_compat () then
+             Sla_error.warn e.espan (msg ^ " (downgrade)")
+           else err e.espan msg
+       | _ -> ())
+   | _ -> ());
   if
     Sla_error.is_rattle_compat ()
     && (match op with Eq | Ne | Lt | Le | Gt | Ge -> true | _ -> false)
@@ -37200,7 +37389,7 @@ and string_static_maxlen ctx env (e : expr) : int option =
         let text_total =
           List.fold_left
             (fun n p ->
-               match p with `Text s -> n + String.length s | `Hole | `DebugHole -> n)
+               match p with `Text s -> n + String.length s | `Hole | `DebugHole | `RadixHole _ -> n)
             0 pieces
         in
         let arg_maxima = fmt_arg_maxima ctx env pieces args in
@@ -40580,7 +40769,22 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          (if is_span_mut_inline then name :: ctx.mutable_slice_locals
           else
             List.filter (fun n -> n <> name)
-              ctx.mutable_slice_locals)
+              ctx.mutable_slice_locals);
+       (* numeric audit: [char] is [Prim U32] in the type
+          system, so a let-bound char literal / char alias is
+          tracked by name for [{}] formatting (prints the
+          character, not the codepoint).  Shadowing with a
+          non-char initializer clears it. *)
+       let is_char_init =
+         match value.edesc with
+         | Int_lit (txt, _) ->
+             String.length txt > 4
+             && String.sub txt (String.length txt - 4) 4 = "char"
+         | Ident src -> Hashtbl.mem ctx.char_vars src
+         | _ -> false
+       in
+       if is_char_init then Hashtbl.replace ctx.char_vars name ()
+       else Hashtbl.remove ctx.char_vars name
    | _ -> ());
   let rec check_ref_mut e =
     match e.edesc with
@@ -44007,6 +44211,7 @@ let lower_func_body ctx (f : func_decl) =
      types before the body lowers. *)
   vec_infer_scan ctx f.fname f.ret_ty f.params f.body;
   Hashtbl.clear ctx.borrow_params;
+  Hashtbl.clear ctx.char_vars;
   List.iter
     (fun (p : param) ->
        (* slabob r8c GHA fix round 3: a [&str] parameter
@@ -44719,6 +44924,7 @@ let lower_test ctx (t : test_decl) =
   ctx.in_return <- false;
   ctx.loop_frames <- [];
   Hashtbl.clear ctx.borrow_params;
+  Hashtbl.clear ctx.char_vars;
   Hashtbl.clear ctx.ref_params;
   ctx.immutable_locals <- [];
   ctx.mutable_slice_locals <- [];
@@ -46788,7 +46994,10 @@ let lower_program (prog : program) : string =
       need_print_i64 = false; need_print_u64 = false;
       need_print_bool = false; need_str_build = false;
       simd_helpers = Hashtbl.create 16; simd_helper_order = [];
-      need_fmt_f64 = false; need_math = []; loops = [];
+      need_fmt_f64 = false; need_char_fmt = false;
+      need_radix_fmt = false; need_f32_fmt = false;
+      char_vars = Hashtbl.create 16;
+      need_math = []; loops = [];
       borrow_params = Hashtbl.create 8;
       ref_params = Hashtbl.create 8;
       may_write = Hashtbl.create (max 64 ndecls); may_write_ready = false;
@@ -47560,6 +47769,524 @@ let lower_program (prog : program) : string =
             (if result_elem = Sa_types.F32 then "r" else "r0")
             (prim_name result_elem)))
     (List.rev ctx.simd_helper_order);
+  if ctx.need_f32_fmt then
+    Buffer.add_string head
+      "@__sla_fmt_f32_shortest_into(v: f32, out: ptr, cap: u64, lenout: ptr) -> void:\n\
+       L_ENTRY:\n\
+        slot = stack_alloc 8\n\
+        store slot+0, v as f32\n\
+        bits = load slot+0 as u32\n\
+        !slot\n\
+        expbits = lshr bits, 23\n\
+        expbits = and expbits, 255\n\
+        is255 = eq expbits, 255\n\
+        br is255 -> L_F32_SPECIAL, L_F32_MAIN\n\
+       L_F32_SPECIAL:\n\
+        mant = and bits, 8388607\n\
+        isnan = ne mant, 0\n\
+        br isnan -> L_F32_NAN, L_F32_INF\n\
+       L_F32_NAN:\n\
+        store out+0, 78 as u8\n\
+        store out+1, 97 as u8\n\
+        store out+2, 78 as u8\n\
+        store lenout+0, 3 as u64\n\
+        return\n\
+       L_F32_INF:\n\
+        sgn = lshr bits, 31\n\
+        br sgn -> L_F32_NINF, L_F32_PINF\n\
+       L_F32_NINF:\n\
+        store out+0, 45 as u8\n\
+        store out+1, 105 as u8\n\
+        store out+2, 110 as u8\n\
+        store out+3, 102 as u8\n\
+        store lenout+0, 4 as u64\n\
+        return\n\
+       L_F32_PINF:\n\
+        store out+0, 105 as u8\n\
+        store out+1, 110 as u8\n\
+        store out+2, 102 as u8\n\
+        store lenout+0, 3 as u64\n\
+        return\n\
+       L_F32_MAIN:\n\
+        w = fpext v as f64\n\
+        tmp = stack_alloc 64\n\
+        tl = stack_alloc 8\n\
+        call @sa_fmt_f64_shortest_into(w, tmp, 64, tl)\n\
+        n = load tl+0 as u64\n\
+        !tl\n\
+        aw = add w, 0.0\n\
+        wneg = fcmp_lt w, 0.0\n\
+        br wneg -> L_F32_AW_NEG, L_F32_AW_OK\n\
+       L_F32_AW_NEG:\n\
+        aw = fneg w\n\
+       L_F32_AW_OK:\n\
+        big = fcmp_gt aw, 1000000000000000000.0\n\
+        br big -> L_F32_ARITH, L_F32_SMALLQ\n\
+       L_F32_SMALLQ:\n\
+        small = fcmp_lt aw, 0.000000000000001\n\
+        azero = fcmp_eq aw, 0.0\n\
+        small2 = and small, azero\n\
+        br small2 -> L_F32_SCAN_INIT, L_F32_SMALL3\n\
+       L_F32_SMALL3:\n\
+        br small -> L_F32_ARITH, L_F32_SCAN_INIT\n\
+       L_F32_ARITH:\n\
+        dbuf = stack_alloc 64\n\
+        sign = 0 as u64\n\
+        br wneg -> L_F32_ARITH_SIGN, L_F32_ARITH_NORM\n\
+       L_F32_ARITH_SIGN:\n\
+        sign = 1 as u64\n\
+       L_F32_ARITH_NORM:\n\
+        expv = 0 as i64\n\
+       L_F32_NORM_UP:\n\
+        ge10 = fcmp_ge aw, 10.0\n\
+        br ge10 -> L_F32_NORM_UP_BODY, L_F32_NORM_DOWNQ\n\
+       L_F32_NORM_UP_BODY:\n\
+        aw = fdiv aw, 10.0\n\
+        expv = add expv, 1\n\
+        jmp L_F32_NORM_UP\n\
+       L_F32_NORM_DOWNQ:\n\
+        lt1 = fcmp_lt aw, 1.0\n\
+        br lt1 -> L_F32_NORM_DOWN_BODY, L_F32_EXTRACT\n\
+       L_F32_NORM_DOWN_BODY:\n\
+        aw = fmul aw, 10.0\n\
+        expv = sub expv, 1\n\
+        jmp L_F32_NORM_DOWNQ\n\
+       L_F32_EXTRACT:\n\
+        nd = 0 as u64\n\
+       L_F32_EXTRACT_LOOP:\n\
+        edone = eq nd, 12\n\
+        br edone -> L_F32_ARITH_DONE, L_F32_EXTRACT_BODY\n\
+       L_F32_EXTRACT_BODY:\n\
+        di = fptosi aw as i64\n\
+        dclamp = ugt di, 9\n\
+        br dclamp -> L_F32_EXTRACT_CLAMP, L_F32_EXTRACT_STORE\n\
+       L_F32_EXTRACT_CLAMP:\n\
+        di = 9 as i64\n\
+       L_F32_EXTRACT_STORE:\n\
+        dp = ptr_add dbuf, nd\n\
+        store dp+0, di as u8\n\
+        !dp\n\
+        dif = sitofp di as f64\n\
+        aw = fsub aw, dif\n\
+        aw = fmul aw, 10.0\n\
+        nd = add nd, 1\n\
+        jmp L_F32_EXTRACT_LOOP\n\
+       L_F32_ARITH_DONE:\n\
+        point = add expv, 1\n\
+        point = point as u64\n\
+        f = 0 as u64\n\
+        pi = point as i64\n\
+        fi = f as i64\n\
+        exp10 = sub pi, fi\n\
+        prec = 1 as u64\n\
+        jmp L_F32_PREC\n\
+       L_F32_SCAN_INIT:\n\
+        dbuf = stack_alloc 64\n\
+        nd = 0 as u64\n\
+        point = 0 as u64\n\
+        pointset = 0 as u64\n\
+        sign = 0 as u64\n\
+        i = 0 as u64\n\
+       L_F32_SCAN:\n\
+        done = eq i, n\n\
+        br done -> L_F32_SCANNED, L_F32_SCAN_BODY\n\
+       L_F32_SCAN_BODY:\n\
+        p = ptr_add tmp, i\n\
+        ch = load p+0 as u8\n\
+        !p\n\
+        isminus = eq ch, 45\n\
+        br isminus -> L_F32_MINUS, L_F32_NOTMINUS\n\
+       L_F32_MINUS:\n\
+        sign = 1 as u64\n\
+        jmp L_F32_NEXT\n\
+       L_F32_NOTMINUS:\n\
+        isdot = eq ch, 46\n\
+        br isdot -> L_F32_DOT, L_F32_DIGQ\n\
+       L_F32_DOT:\n\
+        point = add nd, 0\n\
+        pointset = 1 as u64\n\
+        jmp L_F32_NEXT\n\
+       L_F32_DIGQ:\n\
+        lt58 = ugt 58, ch\n\
+        gt47 = ugt ch, 47\n\
+        isdig = and lt58, gt47\n\
+        br isdig -> L_F32_DIG, L_F32_FALLBACK\n\
+       L_F32_DIG:\n\
+        d = sub ch, 48\n\
+        dp = ptr_add dbuf, nd\n\
+        store dp+0, d as u8\n\
+        !dp\n\
+        nd = add nd, 1\n\
+       L_F32_NEXT:\n\
+        i = add i, 1\n\
+        jmp L_F32_SCAN\n\
+       L_F32_SCANNED:\n\
+        ps = eq pointset, 0\n\
+        br ps -> L_F32_SETPOINT, L_F32_FIND\n\
+       L_F32_SETPOINT:\n\
+        point = add nd, 0\n\
+       L_F32_FIND:\n\
+        f = 0 as u64\n\
+       L_F32_FIND_LOOP:\n\
+        fdone = eq f, nd\n\
+        br fdone -> L_F32_FALLBACK, L_F32_FIND_BODY\n\
+       L_F32_FIND_BODY:\n\
+        fp = ptr_add dbuf, f\n\
+        fd = load fp+0 as u8\n\
+        !fp\n\
+        fnz = ne fd, 0\n\
+        br fnz -> L_F32_FOUND, L_F32_FIND_NEXT\n\
+       L_F32_FIND_NEXT:\n\
+        f = add f, 1\n\
+        jmp L_F32_FIND_LOOP\n\
+       L_F32_FOUND:\n\
+        pi = point as i64\n\
+        fi = f as i64\n\
+        exp10 = sub pi, fi\n\
+        prec = 1 as u64\n\
+       L_F32_PREC:\n\
+        pdone = ugt prec, 9\n\
+        br pdone -> L_F32_FALLBACK, L_F32_PREC_BODY\n\
+       L_F32_PREC_BODY:\n\
+        rbuf = stack_alloc 16\n\
+        j = 0 as u64\n\
+       L_F32_COPY:\n\
+        cdone = eq j, prec\n\
+        br cdone -> L_F32_COPIED, L_F32_COPY_BODY\n\
+       L_F32_COPY_BODY:\n\
+        idx = add f, j\n\
+        inr = ugt nd, idx\n\
+        br inr -> L_F32_COPY_IN, L_F32_COPY_ZERO\n\
+       L_F32_COPY_IN:\n\
+        sp = ptr_add dbuf, idx\n\
+        sd = load sp+0 as u8\n\
+        !sp\n\
+        jmp L_F32_COPY_STORE\n\
+       L_F32_COPY_ZERO:\n\
+        sd = 0 as u64\n\
+       L_F32_COPY_STORE:\n\
+        rp = ptr_add rbuf, j\n\
+        store rp+0, sd as u8\n\
+        !rp\n\
+        j = add j, 1\n\
+        jmp L_F32_COPY\n\
+       L_F32_COPIED:\n\
+        nidx = add f, prec\n\
+        ninr = ugt nd, nidx\n\
+        br ninr -> L_F32_NEXTDIG, L_F32_NEXTZERO\n\
+       L_F32_NEXTDIG:\n\
+        np = ptr_add dbuf, nidx\n\
+        ndig = load np+0 as u8\n\
+        !np\n\
+        jmp L_F32_ROUNDQ\n\
+       L_F32_NEXTZERO:\n\
+        ndig = 0 as u64\n\
+       L_F32_ROUNDQ:\n\
+        expcur = add exp10, 0\n\
+        roundup = ugt ndig, 4\n\
+        br roundup -> L_F32_ROUND, L_F32_TRIM\n\
+       L_F32_ROUND:\n\
+        k = add prec, 0\n\
+       L_F32_ROUND_LOOP:\n\
+        kzero = eq k, 0\n\
+        br kzero -> L_F32_OVERFLOW, L_F32_ROUND_BODY\n\
+       L_F32_ROUND_BODY:\n\
+        k = sub k, 1\n\
+        kp = ptr_add rbuf, k\n\
+        kd = load kp+0 as u8\n\
+        kd = add kd, 1\n\
+        klt = ugt 10, kd\n\
+        br klt -> L_F32_ROUND_OK, L_F32_ROUND_CARRY\n\
+       L_F32_ROUND_OK:\n\
+        store kp+0, kd as u8\n\
+        !kp\n\
+        jmp L_F32_TRIM\n\
+       L_F32_ROUND_CARRY:\n\
+        store kp+0, 0 as u8\n\
+        !kp\n\
+        jmp L_F32_ROUND_LOOP\n\
+       L_F32_OVERFLOW:\n\
+        rp0 = ptr_add rbuf, 0\n\
+        store rp0+0, 1 as u8\n\
+        !rp0\n\
+        expcur = add exp10, 1\n\
+       L_F32_TRIM:\n\
+        rlen = add prec, 0\n\
+       L_F32_TRIM_LOOP:\n\
+        rone = eq rlen, 1\n\
+        br rone -> L_F32_BUILD, L_F32_TRIM_BODY\n\
+       L_F32_TRIM_BODY:\n\
+        tlast = sub rlen, 1\n\
+        tp = ptr_add rbuf, tlast\n\
+        td = load tp+0 as u8\n\
+        !tp\n\
+        tzero = eq td, 0\n\
+        br tzero -> L_F32_TRIM_DEC, L_F32_BUILD\n\
+       L_F32_TRIM_DEC:\n\
+        rlen = sub rlen, 1\n\
+        jmp L_F32_TRIM_LOOP\n\
+       L_F32_BUILD:\n\
+        cbuf = stack_alloc 128\n\
+        clen = 0 as u64\n\
+        hass = eq sign, 1\n\
+        br hass -> L_F32_BSIGN, L_F32_BFORM\n\
+       L_F32_BSIGN:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 45 as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+       L_F32_BFORM:\n\
+        epos = sgt expcur, 0\n\
+        br epos -> L_F32_BPOS, L_F32_BNEG\n\
+       L_F32_BNEG:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 48 as u8\n\
+        store cp+1, 46 as u8\n\
+        !cp\n\
+        clen = add clen, 2\n\
+        zeros = neg expcur\n\
+        z = 0 as u64\n\
+       L_F32_BZEROS:\n\
+        zdone = eq z, zeros\n\
+        br zdone -> L_F32_BDIGITS, L_F32_BZERO_BODY\n\
+       L_F32_BZERO_BODY:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 48 as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        z = add z, 1\n\
+        jmp L_F32_BZEROS\n\
+       L_F32_BDIGITS:\n\
+        j = 0 as u64\n\
+       L_F32_BDIG_LOOP:\n\
+        bdone = eq j, rlen\n\
+        br bdone -> L_F32_PARSE, L_F32_BDIG_BODY\n\
+       L_F32_BDIG_BODY:\n\
+        rp = ptr_add rbuf, j\n\
+        rd = load rp+0 as u8\n\
+        !rp\n\
+        cp = ptr_add cbuf, clen\n\
+        ca = add rd, 48\n\
+        store cp+0, ca as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        j = add j, 1\n\
+        jmp L_F32_BDIG_LOOP\n\
+       L_F32_BPOS:\n\
+        eu = expcur as u64\n\
+        ege = ugt eu, rlen\n\
+        eeq = eq eu, rlen\n\
+        ege2 = or ege, eeq\n\
+        br ege2 -> L_F32_BINT, L_F32_BFRAC\n\
+       L_F32_BINT:\n\
+        j = 0 as u64\n\
+       L_F32_BINT_LOOP:\n\
+        bdone = eq j, rlen\n\
+        br bdone -> L_F32_BINT_ZEROS, L_F32_BINT_BODY\n\
+       L_F32_BINT_BODY:\n\
+        rp = ptr_add rbuf, j\n\
+        rd = load rp+0 as u8\n\
+        !rp\n\
+        cp = ptr_add cbuf, clen\n\
+        ca = add rd, 48\n\
+        store cp+0, ca as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        j = add j, 1\n\
+        jmp L_F32_BINT_LOOP\n\
+       L_F32_BINT_ZEROS:\n\
+        zeros = sub eu, rlen\n\
+        z = 0 as u64\n\
+       L_F32_BINT_ZLOOP:\n\
+        zdone = eq z, zeros\n\
+        br zdone -> L_F32_BDOT0, L_F32_BINT_ZBODY\n\
+       L_F32_BINT_ZBODY:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 48 as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        z = add z, 1\n\
+        jmp L_F32_BINT_ZLOOP\n\
+       L_F32_BDOT0:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 46 as u8\n\
+        store cp+1, 48 as u8\n\
+        !cp\n\
+        clen = add clen, 2\n\
+        jmp L_F32_PARSE\n\
+       L_F32_BFRAC:\n\
+        j = 0 as u64\n\
+       L_F32_BFRAC_LOOP:\n\
+        bdone = eq j, rlen\n\
+        br bdone -> L_F32_PARSE, L_F32_BFRAC_BODY\n\
+       L_F32_BFRAC_BODY:\n\
+        isdotpos = eq j, eu\n\
+        br isdotpos -> L_F32_BFRAC_DOT, L_F32_BFRAC_DIG\n\
+       L_F32_BFRAC_DOT:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 46 as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+       L_F32_BFRAC_DIG:\n\
+        rp = ptr_add rbuf, j\n\
+        rd = load rp+0 as u8\n\
+        !rp\n\
+        cp = ptr_add cbuf, clen\n\
+        ca = add rd, 48\n\
+        store cp+0, ca as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        j = add j, 1\n\
+        jmp L_F32_BFRAC_LOOP\n\
+       L_F32_PARSE:\n\
+        mant = 0.0 as f64\n\
+        j = 0 as u64\n\
+       L_F32_PARSE_LOOP:\n\
+        pdone2 = eq j, rlen\n\
+        br pdone2 -> L_F32_SCALE, L_F32_PARSE_BODY\n\
+       L_F32_PARSE_BODY:\n\
+        rp = ptr_add rbuf, j\n\
+        rd = load rp+0 as u8\n\
+        !rp\n\
+        rdf = sitofp rd as f64\n\
+        mant = fmul mant, 10.0\n\
+        mant = fadd mant, rdf\n\
+        j = add j, 1\n\
+        jmp L_F32_PARSE_LOOP\n\
+       L_F32_SCALE:\n\
+        rleni = rlen as i64\n\
+        scale = sub expcur, rleni\n\
+        spos = sgt scale, 0\n\
+        br spos -> L_F32_SCALE_UP, L_F32_SCALE_DOWNQ\n\
+       L_F32_SCALE_UP:\n\
+        mant = fmul mant, 10.0\n\
+        scale = sub scale, 1\n\
+        spos = sgt scale, 0\n\
+        br spos -> L_F32_SCALE_UP, L_F32_SIGN\n\
+       L_F32_SCALE_DOWNQ:\n\
+        sneg = slt scale, 0\n\
+        br sneg -> L_F32_SCALE_DOWN, L_F32_SIGN\n\
+       L_F32_SCALE_DOWN:\n\
+        mant = fdiv mant, 10.0\n\
+        scale = add scale, 1\n\
+        sneg = slt scale, 0\n\
+        br sneg -> L_F32_SCALE_DOWN, L_F32_SIGN\n\
+       L_F32_SIGN:\n\
+        hass = eq sign, 1\n\
+        br hass -> L_F32_NEGATE, L_F32_CMP\n\
+       L_F32_NEGATE:\n\
+        mant = fneg mant\n\
+       L_F32_CMP:\n\
+        cand = fptrunc mant as f32\n\
+        slot2 = stack_alloc 8\n\
+        store slot2+0, cand as f32\n\
+        cbits = load slot2+0 as u32\n\
+        !slot2\n\
+        same = eq cbits, bits\n\
+        br same -> L_F32_ACCEPT, L_F32_NEXTPREC\n\
+       L_F32_ACCEPT:\n\
+        memmove out, cbuf, clen\n\
+        store lenout+0, clen as u64\n\
+        return\n\
+       L_F32_NEXTPREC:\n\
+        prec = add prec, 1\n\
+        jmp L_F32_PREC\n\
+       L_F32_FALLBACK:\n\
+        memmove out, tmp, n\n\
+        store lenout+0, n as u64\n\
+        return\n\
+       \n\
+       ";
+  if ctx.need_char_fmt then
+    Buffer.add_string head
+      "@__sla_write_char(dst: ptr, off: u64, v: u32) -> u64:\n\
+       L_ENTRY:\n\
+      \ p = ptr_add dst, off\n\
+      \ c1 = slt v, 128\n\
+      \ br c1 -> L_CH1, L_CH2Q\n\
+       L_CH1:\n\
+      \ store p+0, v as u8\n\
+      \ !p\n\
+      \ o = add off, 1\n\
+      \ return o\n\
+       L_CH2Q:\n\
+      \ c2 = slt v, 2048\n\
+      \ br c2 -> L_CH2, L_CH3Q\n\
+       L_CH2:\n\
+      \ a = lshr v, 6\n\
+      \ a2 = or a, 192\n\
+      \ store p+0, a2 as u8\n\
+      \ b = and v, 63\n\
+      \ b2 = or b, 128\n\
+      \ store p+1, b2 as u8\n\
+      \ !p\n\
+      \ o = add off, 2\n\
+      \ return o\n\
+       L_CH3Q:\n\
+      \ c3 = slt v, 65536\n\
+      \ br c3 -> L_CH3, L_CH4\n\
+       L_CH3:\n\
+      \ a = lshr v, 12\n\
+      \ a2 = or a, 224\n\
+      \ store p+0, a2 as u8\n\
+      \ b = lshr v, 6\n\
+      \ b1 = and b, 63\n\
+      \ b2 = or b1, 128\n\
+      \ store p+1, b2 as u8\n\
+      \ c = and v, 63\n\
+      \ c2 = or c, 128\n\
+      \ store p+2, c2 as u8\n\
+      \ !p\n\
+      \ o = add off, 3\n\
+      \ return o\n\
+       L_CH4:\n\
+      \ a = lshr v, 18\n\
+      \ a2 = or a, 240\n\
+      \ store p+0, a2 as u8\n\
+      \ b = lshr v, 12\n\
+      \ b1 = and b, 63\n\
+      \ b2 = or b1, 128\n\
+      \ store p+1, b2 as u8\n\
+      \ c = lshr v, 6\n\
+      \ c1 = and c, 63\n\
+      \ c2 = or c1, 128\n\
+      \ store p+2, c2 as u8\n\
+      \ d = and v, 63\n\
+      \ d2 = or d, 128\n\
+      \ store p+3, d2 as u8\n\
+      \ !p\n\
+      \ o = add off, 4\n\
+      \ return o\n\n";
+  if ctx.need_radix_fmt then
+    Buffer.add_string head
+      "@__sla_write_radix(dst: ptr, off: u64, v: u64, radix: u64, upper: i1) -> u64:\n\
+       L_ENTRY:\n\
+      \ q = udiv v, radix\n\
+      \ r = urem v, radix\n\
+      \ more = ne q, 0\n\
+      \ br more -> L_WR_REC, L_WR_EMIT\n\
+       L_WR_REC:\n\
+      \ o2 = call @__sla_write_radix(dst, off, q, radix, upper)\n\
+      \ off = add o2, 0\n\
+       L_WR_EMIT:\n\
+      \ p = ptr_add dst, off\n\
+      \ isdig = ugt 10, r\n\
+      \ br isdig -> L_WR_DIG, L_WR_ALPHA\n\
+       L_WR_DIG:\n\
+      \ d = add r, 48\n\
+      \ jmp L_WR_STORE\n\
+       L_WR_ALPHA:\n\
+      \ br upper -> L_WR_UP, L_WR_LO\n\
+       L_WR_UP:\n\
+      \ d = add r, 55\n\
+      \ jmp L_WR_STORE\n\
+       L_WR_LO:\n\
+      \ d = add r, 87\n\
+       L_WR_STORE:\n\
+      \ store p+0, d as u8\n\
+      \ !p\n\
+      \ o3 = add off, 1\n\
+      \ return o3\n\n";
   if ctx.need_str_build then
     Buffer.add_string head
       (Printf.sprintf

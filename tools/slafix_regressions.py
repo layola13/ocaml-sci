@@ -104,6 +104,12 @@ CASES = {
     "numeric_f32_arith": (42, None),
     "numeric_i128_signed": (42, None),
     "numeric_u64max_cmp": (42, None),
+    "numeric_mixed_cmp_reject": (None, "comparison between signed"),
+    "numeric_not_bitwise": (42, None),
+    "numeric_char_fmt": (42, None),
+    "numeric_f32_shortest": (42, None),
+    "numeric_radix_fmt": (42, None),
+    "numeric_i128_native": (42, None),
 }
 
 

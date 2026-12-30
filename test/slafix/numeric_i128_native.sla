@@ -1,0 +1,8 @@
+fn main() -> i32 {
+    let x: i128 = 5i128;
+    let y = x + 37i128;
+    if y != 42i128 { return 1; }
+    let m: u128 = 340282366920938463463374607431768211455u128;
+    if m != m { return 2; }
+    return 42;
+}

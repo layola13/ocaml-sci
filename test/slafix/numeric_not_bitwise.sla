@@ -1,0 +1,9 @@
+fn main() -> i32 {
+    let x: i32 = 5;
+    if !x != 0 - 6 { return 1; }
+    let m: u8 = 0x0f;
+    if !m != 0xf0 { return 2; }
+    let b = true;
+    if !b { return 3; }
+    return 42;
+}

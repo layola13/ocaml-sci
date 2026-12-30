@@ -1,0 +1,6 @@
+fn main() -> i32 {
+    let c = 'a';
+    if !str_eq(format!("{}", c), "a") { return 1; }
+    if !str_eq(format!("{}", 'Z'), "Z") { return 2; }
+    return 42;
+}
