@@ -32314,7 +32314,7 @@ and lower_fmt_arg ctx env (a : expr) =
            if is_signed_ty t then `I64 (opnd, t) else `U64 (opnd, t)
        | Prim t when is_float_ty t ->
            ctx.need_fmt_f64 <- true;
-           ctx.need_f64_fmt <- true;
+           ctx.need_f64_fmt <- ctx.need_f64_fmt || Sla_error.is_rattle_compat ();
            `F64 opnd
        | Prim Sa_types.F32 ->
            (* [f32] prints shortest-round-trip f32 form via
@@ -32533,7 +32533,7 @@ and lower_computed_pieces ctx span pieces maxlen =
          match p with
          | `Arg (`F64 opnd) ->
              render_buf (fun scratch lenslot ->
-               "call @__sla_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 512, " ^ (lenslot) ^ ")")
+               (if Sla_error.is_rattle_compat () then "call @__sla_fmt_f64_shortest_into(" else "call @sa_fmt_f64_shortest_into(") ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 512, " ^ (lenslot) ^ ")")
          | `Arg (`F32 opnd) ->
              render_buf (fun scratch lenslot ->
                "call @__sla_fmt_f32_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")")
@@ -32870,7 +32870,7 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
                 let lenslot = fresh_reg ctx in
                 emit ctx ((lenslot) ^ " = stack_alloc 8");
                 emit ctx
-                  ("call @__sla_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 512, " ^ (lenslot) ^ ")");
+                  ((if Sla_error.is_rattle_compat () then "call @__sla_fmt_f64_shortest_into(" else "call @sa_fmt_f64_shortest_into(") ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 512, " ^ (lenslot) ^ ")");
                 let lenr = fresh_reg ctx in
                 emit ctx
                   ((lenr) ^ " = load " ^ (lenslot) ^ "+0 as u64");
