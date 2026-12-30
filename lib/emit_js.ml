@@ -71465,6 +71465,304 @@ let rexstore_body orig =
     end
   end
 
+(* C-rename round 2 (js169 audit, opt-in
+   checkpoint; SA_JS_CREN2=1 enables):
+   assembled-output pass, outermost after
+   rexstore.  The ten most frequent
+   [C<base36>{3}] const names (at least 30
+   whole-word occurrences on the masked
+   output, no property [.] or label/key [:]
+   occurrence) rename to the first unused
+   two-character names from the pool
+   [a-z_][a-zA-Z0-9] in that order (keywords
+   excluded).  Whole-word rename on masked
+   text only; strings/comments/regex stay
+   verbatim, so every renamed occurrence is a
+   code identifier and the new names are
+   absent from the code, hence no capture or
+   collision.  Text sim on the js168 connect:
+   top10 (95..34 occurrences) renamed to
+   [an,at,aD,aE,aF,aG,aH,aI,aJ,aK],
+   raw -1,132 / gzip9 -38 / brotli11 -442
+   three-negative.  The count and name order
+   are empirical (top9 brotli +6, top11
+   +258, top12 -46, other pools brotli
+   positive in sims); disclosed for BEAR
+   review.  Guards: dynamic surface / [with(]
+   abort, template literal abort,
+   strings/comments/regex masked verbatim. *)
+let cren2 =
+  match Sys.getenv_opt "SA_JS_CREN2" with
+  | Some "1" -> true
+  | _ -> false
+
+let cren2_body orig =
+  if not cren2 then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      if pos + ls > String.length str then false
+      else begin
+        let ok = ref true in
+        let k = ref 0 in
+        while !ok && !k < ls do
+          if str.[pos + !k] <> sub.[!k] then ok := false;
+          incr k
+        done;
+        !ok
+      end
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis[" || contains s "with("
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        (* word frequencies and C-name occurrences *)
+        let words = Hashtbl.create 4096 in
+        let c_occs = Hashtbl.create 1024 in
+        let c_bad = Hashtbl.create 64 in
+        let is_cname w =
+          String.length w = 4 && w.[0] = 'C'
+          && (let ok = ref true in
+              for k = 1 to 3 do
+                let c = w.[k] in
+                if
+                  not
+                    ((c >= '0' && c <= '9')
+                     || (c >= 'a' && c <= 'z'))
+                then ok := false
+              done;
+              !ok)
+        in
+        let i = ref 0 in
+        while !i < n do
+          if is_ident m.[!i] && not (is_digit m.[!i]) then begin
+            let start = !i in
+            while !i < n && is_ident m.[!i] do incr i done;
+            let w = String.sub m start (!i - start) in
+            let cnt =
+              match Hashtbl.find_opt words w with
+              | Some c -> c + 1
+              | None -> 1
+            in
+            Hashtbl.replace words w cnt;
+            if is_cname w then begin
+              let occs =
+                match Hashtbl.find_opt c_occs w with
+                | Some l -> start :: l
+                | None -> [ start ]
+              in
+              Hashtbl.replace c_occs w occs;
+              if
+                (start > 0 && m.[start - 1] = '.')
+                || (!i < n && m.[!i] = ':')
+              then Hashtbl.replace c_bad w ()
+            end
+          end
+          else incr i
+        done;
+        let cands =
+          Hashtbl.fold
+            (fun w occs acc ->
+              if
+                List.length occs >= 30
+                && not (Hashtbl.mem c_bad w)
+              then (w, occs) :: acc
+              else acc)
+            c_occs []
+        in
+        let cands =
+          List.sort
+            (fun (a, ao) (b, bo) ->
+              let d = compare (List.length bo) (List.length ao) in
+              if d <> 0 then d else compare a b)
+            cands
+        in
+        let rec take k l =
+          if k <= 0 then []
+          else
+            match l with
+            | [] -> []
+            | x :: xs -> x :: take (k - 1) xs
+        in
+        let selected = take 10 cands in
+        (* free two-character pool, in sim order *)
+        let pool = ref [] in
+        let firsts = "abcdefghijklmnopqrstuvwxyz_" in
+        let seconds =
+          "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        in
+        for a = 0 to String.length firsts - 1 do
+          for b = 0 to String.length seconds - 1 do
+            let name =
+              String.make 1 firsts.[a]
+              ^ String.make 1 seconds.[b]
+            in
+            if
+              (not (Hashtbl.mem words name))
+              && not
+                   (List.mem name [ "do"; "if"; "in"; "of" ])
+            then pool := name :: !pool
+          done
+        done;
+        let pool = take (List.length selected) (List.rev !pool) in
+        if
+          selected = []
+          || List.length pool < List.length selected
+        then orig
+        else begin
+          let edits = ref [] in
+          List.iter2
+            (fun (_w, occs) new_name ->
+              List.iter
+                (fun pos -> edits := (pos, 4, new_name) :: !edits)
+                occs)
+            selected pool;
+          let sorted =
+            List.sort
+              (fun (a, _, _) (b, _, _) -> compare a b)
+              !edits
+          in
+          let out = Buffer.create n in
+          let last = ref 0 in
+          List.iter
+            (fun (pos, len, repl) ->
+              if pos >= !last then begin
+                Buffer.add_substring out s !last (pos - !last);
+                Buffer.add_string out repl;
+                last := pos + len
+              end)
+            sorted;
+          Buffer.add_substring out s !last (n - !last);
+          Buffer.contents out
+        end
+      end
+    end
+  end
+
 let strip1_body orig =
   if not dispatch_strip1 then orig
   else
@@ -71866,7 +72164,7 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  rexstore_body (callparen_body (outer2_body (exnf6_body
+  cren2_body (rexstore_body (callparen_body (outer2_body (exnf6_body
     (semi_brace4_body
     (exnmerge_body
     (rerun_body
@@ -71900,4 +72198,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))))))))))))))))))))))))))))))))))
+    ^ join_body body)))))))))))))))))))))))))))))))))))
