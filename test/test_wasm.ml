@@ -10409,6 +10409,42 @@ L_NO:
      ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
      ^ "console.log(err(()=>api.fsReadNetrc('dup.netrc'))+','+err(()=>api.fsReadNetrc('unknown.netrc'))+','+err(()=>api.fsReadNetrc('dupkey.netrc'))+','+err(()=>api.fsReadNetrc('outside.netrc'))+','+err(()=>api.fsReadNetrc('noval.netrc'))+','+err(()=>api.fsReadNetrc('dupdef.netrc'))+','+err(()=>api.fsReadNetrc('macjunk.netrc'))+','+err(()=>api.fsWriteNetrc('ok.netrc',[{name:'x',password:'a b'}]))+','+err(()=>api.fsWriteNetrc('ok.netrc',{bogus:1}))+','+err(()=>api.fsWriteNetrc('ok.netrc',[],{lineEnding:'CR'}))+','+err(()=>api.fsReadNetrc('ok.netrc',{maxMachines:0}))+','+err(()=>api.fsWriteNetrc('ok.netrc',{macros:[{name:'m',body:'x'}]},{maxMacros:0}))+','+err(()=>api.fsReadNetrc('ok.netrc',{maxBytes:2}))+','+err(()=>api.fsReadNetrc('bin.dat'))+','+api.fsReadNetrc('ok.netrc').machineCount+','+err(()=>api.fsReadNetrc('nope'))+','+err(()=>api.fsReadNetrc('dangle'))+','+err(()=>api.fsReadNetrc('loop')))")
     "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
+  (* Cluster 114: fsReadNpmrc/fsWriteNpmrc face. *)
+  check_glue "npmrc114 read fields write"
+    lk55_src
+    (shim_js
+     ^ "const N='; comment\\nregistry=https://registry.npmjs.org/\\n@my:registry=https://npm.my.test/\\n//registry.npmjs.org/:_authToken=${NPM_TOKEN}\\nalways-auth=true\\nsave-exact\\nquoted=\"a;b #c\"\\nempty=\\ndup=1\\ndup=2\\n';"
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'np114a',webFsFiles:{'.npmrc':N}});"
+     ^ "const r=api.fsReadNpmrc('.npmrc');"
+     ^ "const w=api.fsWriteNpmrc('out.npmrc',r);"
+     ^ "const back=api.fsReadNpmrc('out.npmrc');"
+     ^ "const w2=api.fsWriteNpmrc('map.npmrc',{registry:'https://x.test/',loglevel:'warn'});"
+     ^ "console.log([r.entryCount,r.keyCount,r.authCount,r.commentCount,r.registries.length,r.registries[0].scope,r.registries[1].scope,r.values['//registry.npmjs.org/:_authToken'],r.values['always-auth'],r.values['save-exact'],r.values.quoted,JSON.stringify(r.values.empty),r.values.dup,back.values.quoted,back.values.dup,w.created,JSON.stringify(w2.text)].join('|'))")
+    "9|8|1|1|2||my|${NPM_TOKEN}|true|true|a;b #c|\"\"|2|a;b #c|2|true|\"registry=https://x.test/\\nloglevel=warn\\n\"";
+  check_glue "npmrc114 symlink hardlink parents mode"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'np114b',webFsFiles:{'s/.npmrc':'registry=https://a.test/\\n'}});"
+     ^ "api.fsMkdir('s');"
+     ^ "api.fsSymlink('.npmrc','s/link.npmrc');"
+     ^ "api.fsLink('s/.npmrc','s/hard.npmrc');"
+     ^ "api.fsChmod('s/.npmrc',0o640);"
+     ^ "const seen=[];"
+     ^ "api.fsWatch((e)=>seen.push(e.type+':'+e.path));"
+     ^ "const w=api.fsWriteNpmrc('s/link.npmrc',{registry:'https://b.test/'});"
+     ^ "const w2=api.fsWriteNpmrc('new/deep/.npmrc',{registry:'https://c.test/'},{createParents:true});"
+     ^ "console.log(w.created+','+api.fsReadNpmrc('s/.npmrc').values.registry+','+api.fsReadNpmrc('s/hard.npmrc').values.registry+','+api.fsStat('s/.npmrc').mode.toString(8)+','+w2.created+','+api.fsReadNpmrc('new/deep/.npmrc').values.registry+','+seen.join('|'))")
+    "false,https://b.test/,https://b.test/,640,true,https://c.test/,modify:s/.npmrc|modify:s/hard.npmrc|create:new|create:new/deep|create:new/deep/.npmrc";
+  check_glue "npmrc114 invalid caps errors"
+    lk55_src
+    (shim_js
+     ^ "const api=await instantiateSaWasm(bytes,{},['cap_fs'],{localStorage:shim,fsRoot:'np114c',webFsFiles:{'ok.npmrc':'registry=https://x.test/\\n','section.npmrc':'[x]\\n','badkey.npmrc':'a b=1\\n','badreg.npmrc':'registry=true\\n'}});"
+     ^ "api.fsWriteFile('bin.dat',new Uint8Array([97,0,98]));"
+     ^ "api.fsSymlink('nope','dangle');"
+     ^ "api.fsSymlink('loop','loop');"
+     ^ "const err=(fn)=>{try{fn();return 'none'}catch(e){return e.code}};"
+     ^ "console.log(err(()=>api.fsReadNpmrc('section.npmrc'))+','+err(()=>api.fsReadNpmrc('badkey.npmrc'))+','+err(()=>api.fsReadNpmrc('badreg.npmrc'))+','+err(()=>api.fsWriteNpmrc('ok.npmrc',{'a b':'1'}))+','+err(()=>api.fsWriteNpmrc('ok.npmrc',{values:{registry:'https://x.test/'},registries:[{scope:'s',url:'https://y.test/'}]}))+','+err(()=>api.fsWriteNpmrc('ok.npmrc',{entries:[],bogus:1}))+','+err(()=>api.fsWriteNpmrc('ok.npmrc',{entries:[{key:'a',value:'1'}],values:{a:'2'}}))+','+err(()=>api.fsWriteNpmrc('ok.npmrc',{}, {lineEnding:'CR'}))+','+err(()=>api.fsReadNpmrc('ok.npmrc',{maxKeys:0}))+','+err(()=>api.fsReadNpmrc('ok.npmrc',{maxBytes:2}))+','+err(()=>api.fsReadNpmrc('bin.dat'))+','+api.fsReadNpmrc('ok.npmrc').keyCount+','+err(()=>api.fsReadNpmrc('nope'))+','+err(()=>api.fsReadNpmrc('dangle'))+','+err(()=>api.fsReadNpmrc('loop')))")
+    "EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,EINVAL,1,ENOENT,ENOENT,ELOOP";
   let named56 =
     Emit_wasm.emit_wasm (Flattener.parse_string lk55_src) in
   Unix.putenv "SA_WASM_NAMES" "0";

@@ -7854,6 +7854,7 @@ let glue_filter_default_host (extern_names : string list)
         "fsReadDesktop"; "fsWriteDesktop";
         "fsReadGitmodules"; "fsWriteGitmodules";
         "fsReadNetrc"; "fsWriteNetrc";
+        "fsReadNpmrc"; "fsWriteNpmrc";
         "fsDownloadFile"; "fsInstallDropImport";
         "fsExportZip"; "fsDownloadZip"; "fsImportZip";
         "\000seed"]
@@ -8023,6 +8024,8 @@ let glue_filter_default_host (extern_names : string list)
                 || starts "    fsWriteGitmodules" line
                 || starts "    fsReadNetrc" line
                 || starts "    fsWriteNetrc" line
+                || starts "    fsReadNpmrc" line
+                || starts "    fsWriteNpmrc" line
                 || starts "    fsDownloadFile" line
                 || starts "    fsInstallDropImport" line
                 || starts "    fsExportZip" line
@@ -24844,6 +24847,286 @@ function saDefaultHost(ctx) {
       machineCount: rawMachines.length,
       macroCount: rawMacros.length };
   };
+  // fsReadNpmrc/fsWriteNpmrc (cluster 114):
+  // .npmrc face (registry/scope/auth keys).
+  // Parse/write only; no registry lookup, auth
+  // use or network (disclosed). ${VAR} env refs
+  // stay verbatim, never expanded (disclosed).
+  // Serialize fully before any write.
+  const fsNpmrcCap = (face, options) => {
+    const cap = (name, dflt) => {
+      const n = options[name] ?? dflt;
+      if (!(n === Infinity
+          || (Number.isInteger(n) && n >= 0)))
+        throw fsDirErr("EINVAL", 1, face + " " + name
+          + " must be a non-negative integer, got "
+          + n);
+      return n;
+    };
+    return [cap("maxBytes", 1048576),
+      cap("maxKeys", 10000)];
+  };
+  const fsNpmrcKeyOk = (key) =>
+    typeof key === "string" && key !== ""
+    && !/[\s=;#\[\]\x00-\x1f\x7f]/.test(key);
+  const fsNpmrcRegistries = (values) => {
+    const out = [];
+    for (const [k, v] of Object.entries(values)) {
+      if (k === "registry")
+        out.push({ scope: null, url: v });
+      else {
+        const m = /^@([^:]+):registry$/.exec(k);
+        if (m) out.push({ scope: m[1], url: v });
+      }
+    }
+    return out;
+  };
+  const fsNpmrcAuthCount = (values) =>
+    Object.keys(values).filter((k) =>
+      /(^|:)(_authToken|_auth|_password|username|email)$/
+        .test(k)).length;
+  ctx.fsReadNpmrc = (path, options = {}) => {
+    const face = "fsReadNpmrc";
+    const [maxBytes, maxKeys] =
+      fsNpmrcCap(face, options);
+    const norm = fsNormArg(face, path, false);
+    if (vfsResolve(norm).loop)
+      throw fsDirErr("ELOOP", 40,
+        face + " symlink loop: " + norm);
+    const got = vfsGet(norm);
+    if (!got)
+      throw fsDirErr("ENOENT", 3,
+        face + " no such path: " + norm);
+    if (got.dir)
+      throw fsDirErr("EISDIR", 6,
+        face + " path is a directory: " + norm);
+    if (got.bytes.length > maxBytes)
+      throw fsDirErr("EINVAL", 1, face + " "
+        + got.bytes.length + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    if (got.bytes.includes(0))
+      throw fsDirErr("EINVAL", 1, face
+        + " binary file (NUL byte) at " + norm);
+    let text = new TextDecoder().decode(got.bytes);
+    if (text.charCodeAt(0) === 0xfeff)
+      text = text.slice(1);
+    const bad = (msg, line) => {
+      const e = fsDirErr("EINVAL", 1,
+        face + ": " + msg + " at " + norm
+        + (line ? " line " + line : ""));
+      if (line) e.line = line;
+      return e;
+    };
+    const entries = [];
+    const values = {};
+    let commentCount = 0;
+    let blankCount = 0;
+    const rawLines = text.split(/\r\n|\r|\n/);
+    for (let li = 0; li < rawLines.length; li++) {
+      const line = li + 1;
+      const raw = rawLines[li];
+      const trimmed = raw.trim();
+      if (trimmed === "") {
+        if (li < rawLines.length - 1) blankCount++;
+        continue;
+      }
+      if (trimmed[0] === ";" || trimmed[0] === "#") {
+        commentCount++;
+        continue;
+      }
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+          .test(raw))
+        throw bad("control character", line);
+      if (trimmed[0] === "[")
+        throw bad("section headers are not part"
+          + " of .npmrc", line);
+      const eq = trimmed.indexOf("=");
+      let key;
+      let value;
+      if (eq < 0) {
+        key = trimmed;
+        value = true;
+      } else {
+        key = trimmed.slice(0, eq).trim();
+        const rawValue = trimmed.slice(eq + 1).trim();
+        if (rawValue.length >= 2
+            && rawValue[0] === "\""
+            && rawValue[rawValue.length - 1] === "\"") {
+          value = rawValue.slice(1, -1)
+            .replace(/\\(.)/g, (m, c) =>
+              (c === "\"" || c === "\\") ? c : m);
+        } else if (rawValue === "true") value = true;
+        else if (rawValue === "false") value = false;
+        else if (rawValue === "null"
+            || rawValue === "undefined") value = null;
+        else value = rawValue;
+      }
+      if (!fsNpmrcKeyOk(key))
+        throw bad("bad key " + key, line);
+      if ((key === "registry"
+            || /^@[^:]+:registry$/.test(key))
+          && (typeof value !== "string"
+            || value === ""))
+        throw bad(key + " must be a non-empty"
+          + " registry URL string", line);
+      if (entries.length >= maxKeys)
+        throw bad("over maxKeys " + maxKeys, line);
+      entries.push({ key, value, line });
+      values[key] = value;
+    }
+    return { path: norm, size: got.bytes.length,
+      entries, values,
+      registries: fsNpmrcRegistries(values),
+      entryCount: entries.length,
+      keyCount: Object.keys(values).length,
+      authCount: fsNpmrcAuthCount(values),
+      commentCount, blankCount };
+  };
+  ctx.fsWriteNpmrc = (path, data, options = {}) => {
+    const face = "fsWriteNpmrc";
+    const [maxBytes, maxKeys] =
+      fsNpmrcCap(face, options);
+    const lineEnding = options.lineEnding ?? "LF";
+    if (lineEnding !== "LF" && lineEnding !== "CRLF")
+      throw fsDirErr("EINVAL", 1, face
+        + " lineEnding must be LF or CRLF, got "
+        + lineEnding);
+    const bad = (msg) => fsDirErr("EINVAL", 1,
+      face + ": " + msg);
+    if (!data || typeof data !== "object"
+        || Array.isArray(data))
+      throw bad("data must be a values object,"
+        + " {entries} or a read-back result");
+    const structured = ["entries", "values",
+      "registries"].some((k) => k in data);
+    let rawEntries = null;
+    let rawValues = null;
+    let rawRegistries = null;
+    if (structured) {
+      for (const k of Object.keys(data))
+        if (!["entries", "values", "registries",
+            "path", "size", "entryCount",
+            "keyCount", "authCount",
+            "commentCount", "blankCount"]
+            .includes(k))
+          throw bad("unknown top-level key " + k);
+      rawEntries = data.entries ?? null;
+      rawValues = data.values ?? null;
+      rawRegistries = data.registries ?? null;
+    } else rawValues = data;
+    const checkValue = (key, value) => {
+      if (!fsNpmrcKeyOk(key))
+        throw bad("bad key " + key);
+      if (!(typeof value === "string"
+          || typeof value === "boolean"
+          || value === null
+          || (typeof value === "number"
+            && Number.isFinite(value))))
+        throw bad("value for " + key + " must be"
+          + " a string, finite number, boolean"
+          + " or null");
+      if (typeof value === "string"
+          && /[\r\n\x00-\x1f\x7f]/.test(value))
+        throw bad("value for " + key
+          + " has a control character");
+      if ((key === "registry"
+            || /^@[^:]+:registry$/.test(key))
+          && (typeof value !== "string"
+            || value === ""))
+        throw bad(key + " must be a non-empty"
+          + " registry URL string");
+      return value;
+    };
+    let entries = null;
+    if (rawEntries !== null) {
+      if (!Array.isArray(rawEntries))
+        throw bad("entries must be an array");
+      entries = rawEntries.map((e) => {
+        if (!e || typeof e !== "object"
+            || Array.isArray(e))
+          throw bad("entry must be an object");
+        for (const k of Object.keys(e))
+          if (!["key", "value", "line"].includes(k))
+            throw bad("unknown entry key " + k);
+        return { key: e.key,
+          value: checkValue(e.key, e.value) };
+      });
+    }
+    if (rawValues !== null) {
+      if (typeof rawValues !== "object"
+          || Array.isArray(rawValues))
+        throw bad("values must be an object");
+      const fromValues = Object.entries(rawValues)
+        .map(([key, value]) => ({ key,
+          value: checkValue(key, value) }));
+      if (entries !== null) {
+        const derived = {};
+        for (const e of entries)
+          derived[e.key] = e.value;
+        const keys = new Set([...Object.keys(derived),
+          ...Object.keys(rawValues)]);
+        for (const k of keys)
+          if (!(k in derived) || !(k in rawValues)
+              || derived[k] !== rawValues[k])
+            throw bad("values disagree with entries"
+              + " at " + k);
+      } else entries = fromValues;
+    }
+    if (entries === null) entries = [];
+    if (entries.length > maxKeys)
+      throw bad("over maxKeys " + maxKeys);
+    const values = {};
+    for (const e of entries) values[e.key] = e.value;
+    if (rawRegistries !== null) {
+      if (!Array.isArray(rawRegistries))
+        throw bad("registries must be an array");
+      const want = fsNpmrcRegistries(values);
+      const normReg = (r) => {
+        if (!r || typeof r !== "object")
+          throw bad("registry must be an object");
+        for (const k of Object.keys(r))
+          if (!["scope", "url"].includes(k))
+            throw bad("unknown registry key " + k);
+        return (r.scope ?? "") + "=" + r.url;
+      };
+      const a = want.map(normReg).sort();
+      const b = rawRegistries.map(normReg).sort();
+      if (a.length !== b.length
+          || a.some((x, i) => x !== b[i]))
+        throw bad("registries disagree with values");
+    }
+    const render = (value) => {
+      if (value === true) return "true";
+      if (value === false) return "false";
+      if (value === null) return "null";
+      if (typeof value === "number")
+        return String(value);
+      if (value === "") return "";
+      if (/^\s|\s$|[;#"\\]/.test(value)
+          || ["true", "false", "null", "undefined"]
+            .includes(value))
+        return "\"" + value.replace(/\\/g, "\\\\")
+          .replace(/"/g, "\\\"") + "\"";
+      return value;
+    };
+    const out = entries.map((e) =>
+      e.key + "=" + render(e.value));
+    let text = out.length ? out.join("\n") + "\n" : "";
+    if (options.newline === false)
+      text = text.replace(/\n+$/, "");
+    if (lineEnding === "CRLF")
+      text = text.replace(/\n/g, "\r\n");
+    const size = new TextEncoder()
+      .encode(text).length;
+    if (size > maxBytes)
+      throw bad(size + " bytes over maxBytes "
+        + maxBytes + "; raise the cap");
+    const r = fsWriteCommon(face, path, text,
+      options, false);
+    return { ...r, text,
+      entryCount: entries.length,
+      keyCount: Object.keys(values).length };
+  };
   ctx.fsChmod = (path, mode) => {
     if (!webMode())
       throw new Error("sa-wasm: fsChmod() needs web mode "
@@ -31957,6 +32240,8 @@ export async function instantiateSaWasm(source, host = {}, grants = [],
     fsWriteGitmodules(path, data, options) { if (!ctx.fsWriteGitmodules) throw new Error("sa-wasm: fsWriteGitmodules needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteGitmodules(path, data, options); },
     fsReadNetrc(path, options) { if (!ctx.fsReadNetrc) throw new Error("sa-wasm: fsReadNetrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadNetrc(path, options); },
     fsWriteNetrc(path, data, options) { if (!ctx.fsWriteNetrc) throw new Error("sa-wasm: fsWriteNetrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteNetrc(path, data, options); },
+    fsReadNpmrc(path, options) { if (!ctx.fsReadNpmrc) throw new Error("sa-wasm: fsReadNpmrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsReadNpmrc(path, options); },
+    fsWriteNpmrc(path, data, options) { if (!ctx.fsWriteNpmrc) throw new Error("sa-wasm: fsWriteNpmrc needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWriteNpmrc(path, data, options); },
     fsChmod(path, mode) { if (!ctx.fsChmod) throw new Error("sa-wasm: fsChmod needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsChmod(path, mode); },
     fsWatch(cb, options) { if (!ctx.fsWatch) throw new Error("sa-wasm: fsWatch needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsWatch(cb, options); },
     fsDownloadFile(path, options) { if (!ctx.fsDownloadFile) throw new Error("sa-wasm: fsDownloadFile needs an fd_*/sa_fd_*/sa_fs_* face"); return ctx.fsDownloadFile(path, options); },

@@ -3008,6 +3008,55 @@ komodo 98133 试编三卡点后端两项落地（第三项 GC 虚拟预留缩减
   text、machineCount 与 macroCount。
   glue 上限 e2e<610000（599263）、
   fs-only<605000。
+- **JS npmrc 面（cluster 114）**：
+  `api.fsReadNpmrc(path,{maxBytes?,
+  maxKeys?})` 回 `{path,size,entries,
+  values,registries,entryCount,keyCount,
+  authCount,commentCount,blankCount}`，
+  entry 为 `{key,value,line}`，registries
+  为 `[{scope,url}]`（`registry` 的 scope
+  为 null、`@scope:registry` 取 scope）。
+  仅解析/写回、无 registry 查找、auth
+  使用或网络（已披露）；`${VAR}` 环境
+  引用原样保留不展开（已披露）；BOM
+  剥，NUL EINVAL:1；`;`/`#` 整行注释
+  计数不保留、行内注释不剥（已披露）；
+  `key=value`，裸 key 回 true，空值回
+  `""`，未引号 true/false 回 boolean、
+  null/undefined 回 null、双引号值去
+  引号并解 `\"`/`\\`（其余反斜杠
+  原样，已披露），其余值字符串；重复
+  key entries 全留、values 后者胜（已
+  披露）；`[section]` 头、含空白/`=`/
+  `;`/`#`/括号的坏 key、registry 值非
+  非空字符串、控制字符皆 EINVAL:1 带
+  `e.line` 无部分；authCount 计
+  `_authToken`/`_auth`/`_password`/
+  `username`/`email` 结尾键；空文件零
+  entry（已披露）。caps maxBytes
+  1048576、maxKeys 10000，超 EINVAL:1；
+  EISDIR:6、ENOENT:3、ELOOP:40。
+  `api.fsWriteNpmrc(path,data,
+  {lineEnding?,newline?,maxBytes?,
+  maxKeys?,createParents?})`：data 为
+  values 对象/`{entries}`/`{values}`/
+  读回结果，entries 与 values、
+  registries 与 values 两给须一致否则
+  EINVAL（已披露），未知结构键 EINVAL；
+  值须字符串/有限数/boolean/null，
+  boolean 写 `true`/`false`（裸 key 写
+  回 `key=true`，已披露），含 `;`/`#`/
+  引号/反斜杠/首尾空白或字面
+  true/false/null/undefined 的字符串
+  双引号转义写回。lineEnding 缺省 LF
+  或 CRLF，newline 缺省尾换行（空数据
+  写空文件）；先序列化后写目标不变。
+  写走 fsWriteCommon（createParents、
+  符号链接写穿、硬链接共享 inode、
+  mode/owner、watch），回写结果加
+  text、entryCount 与 keyCount。
+  glue 上限 e2e<610000（609631）、
+  fs-only<605000。
 - **float 修复刀（BEAR 试拼前解冻，cluster 66 后）**：
   寄存器跨槽宽读一律位模式 reinterpret（interp
   统一表示：VFloat 按整数读为 bits、VInt 按浮点读
