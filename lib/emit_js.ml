@@ -6497,7 +6497,7 @@ function __json_kind(h) {
   return v === undefined ? 4294967295 : v.k;
 }
 function __json_get(is_obj, h, a1, a2, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const v = __json_nodes.get($t(h));
   if (v === undefined) return 2;
@@ -6523,7 +6523,8 @@ function __json_get(is_obj, h, a1, a2, out) {
   return 0;
 }
 function __json_key_at(h, idx, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || $t(out_len) === 0 ||
+      !__io_dest_ok(out_ptr, 8) || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   const v = __json_nodes.get($t(h));
@@ -6535,7 +6536,8 @@ function __json_key_at(h, idx, out_ptr, out_len) {
   return 0;
 }
 function __json_get_string(h, kptr, klen, out_ptr, out_len) {
-  if ($t(out_ptr) === 0 || $t(out_len) === 0) return 1;
+  if ($t(out_ptr) === 0 || $t(out_len) === 0 ||
+      !__io_dest_ok(out_ptr, 8) || !__io_dest_ok(out_len, 8)) return 1;
   $w(out_ptr, "u64", 0);
   $w(out_len, "u64", 0);
   try {
@@ -6562,7 +6564,7 @@ function __jchild(is_obj, root, kptr, klen) {
   } catch (e) { return null; }
 }
 function __json_as(is_obj, which, h, kptr, klen, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, which === 0 ? 1 : 8)) return 1;
   if (which === 0) $w(out, "u8", 0);
   else if (which === 1) $w(out, "u64", 0);
   else $w(out, "f64", 0);
@@ -6660,7 +6662,7 @@ function __json_string_len(h) {
   return v !== undefined && (v.k === 5 || v.k === 4) ? v.s.length : 0;
 }
 function __json_value_count(h, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const v = __json_nodes.get($t(h));
   if (v === undefined) return 2;
@@ -6755,7 +6757,7 @@ function __jstringify(out, v) {
   return false;
 }
 function __json_stringify(h, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const v = __json_nodes.get($t(h));
   if (v === undefined) return 2;
@@ -6956,7 +6958,7 @@ function __jw_object_field(w, key) {
   return true;
 }
 function __json_writer_new(ws, emit_null, str_arr, esc, nonport, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   ws = $t(ws);
   if (ws < 0 || ws > 6) return 1;
@@ -7045,7 +7047,7 @@ function __jw_finish_internal(w) {
   return bh;
 }
 function __json_writer_finish(h, out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const w = __json_writers.get($t(h));
   if (w === undefined) return 2;
@@ -7196,7 +7198,7 @@ function __jscan_token(s, start, ended) {
   return [-1, null, i, 2];
 }
 function __json_scanner_new(out) {
-  if ($t(out) === 0) return 1;
+  if ($t(out) === 0 || !__io_dest_ok(out, 8)) return 1;
   $w(out, "u64", 0);
   const h = __fs_next++;
   __json_scanners.set(h,
@@ -7209,6 +7211,7 @@ function __json_scanner_feed(h, ptr, len) {
   if (sc === undefined) return 2;
   if (sc.ended) return 1;
   try {
+    if ($t(len) < 0) return 1;
     if ($t(len) > 0 && $t(ptr) === 0) return 1;
     const add = __bytes(ptr, len);
     if (add.length > 0) {
@@ -7227,7 +7230,7 @@ function __json_scanner_end_input(h) {
   return 0;
 }
 function __json_scanner_next(h, tok) {
-  if ($t(tok) === 0) return 1;
+  if ($t(tok) === 0 || !__io_dest_ok(tok, 24)) return 1;
   tok = $t(tok);
   $w(tok, "u32", 4294967295);
   $w(tok + 8, "ptr", 0);
@@ -7251,6 +7254,7 @@ function __json_scanner_free(h) {
 }
 function __json_stream_new(ptr, len) {
   try {
+    if ($t(len) < 0) return 0;
     if ($t(len) > 0 && $t(ptr) === 0) return 0;
     const text = __bytes(ptr, len);
     const h = __fs_next++;
