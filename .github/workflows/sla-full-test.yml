@@ -88,6 +88,9 @@ jobs:
           string_clear_array string_truncate_field string_clear_native_reject
           ref_scope_owned_box ref_scope_owned_box_compat ref_shadow_result_box_string
           ref_shadow_outer_restore ref_shadow_box_string_native_reject
+          borrow_home_block_cleanup borrow_home_vec_cleanup borrow_home_tuple_loop
+          borrow_home_loop_edges borrow_home_owned_shadow borrow_home_array_cleanup
+          borrow_home_owned_pressure
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

@@ -1,0 +1,15 @@
+@rattle_compat;
+struct Holder { guard: Rc<i32> }
+fn main() -> i32 {
+    let guard = Rc::new(42);
+    {
+        let h = Holder { guard: guard.clone() };
+        let view = &h;
+        {
+            let view = Holder { guard: guard.clone() };
+            if guard.strong_count() != 3 { return 1; }
+        }
+        if guard.strong_count() != 2 || *view.guard != 42 { return 2; }
+    }
+    if guard.strong_count() == 1 { 42 } else { 3 }
+}

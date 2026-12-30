@@ -481,11 +481,12 @@ type ctx = {
      directly and need no entry).  Reads load through the
      pointer, assignments store through it. *)
   ref_slots : (string, ty) Hashtbl.t;
-  (* slabob r9n: registers bound as a borrow of an element
-     slot (iterator binder over an aggregate element: env
-     type is the pointee, register is its home).  Lets a
-     [Vec<&T>] push tell [push(m)] (m: &T binder) from
-     [push(m)] (m: T local, loud).  Cleared per function. *)
+  (* Non-owning home registers, independent of scoped binding
+     names: iterator elements and explicit aggregate/Vec/array
+     borrows retain this identity through lexical cleanup. An
+     alias of an owned home gets its own register, so the owner
+     is still released. Also distinguishes [Vec<&T>] pushes
+     of borrowed binders from owned locals. Cleared per function. *)
   borrow_regs : (string, unit) Hashtbl.t;
   (* unit 21 S3b L4: registers bound by an unannotated,
      unsuffixed integer-literal [let] (the slot took the
@@ -9639,6 +9640,11 @@ and release_box_base ctx base elem =
   emit ctx ("!" ^ (fr));
   emit ctx ("!" ^ (base))
 
+and borrow_binding_home ctx home =
+  let alias = ptr_slot_copy ctx home in
+  Hashtbl.replace ctx.borrow_regs alias ();
+  alias
+
 and release_owned_locals ctx env ~except =
   let adopted_names =
     List.filter_map
@@ -9682,7 +9688,8 @@ and release_owned_locals ctx env ~except =
               holds the same pointer. *)
            ()
          else if Hashtbl.mem ctx.ref_slots reg then ()
-         else if Hashtbl.mem ctx.ref_params name then ()
+         else if Hashtbl.mem ctx.borrow_regs reg then ()
+         else if reg = name && Hashtbl.mem ctx.ref_params name then ()
          else if Hashtbl.mem ctx.fn_params name then
            (* A by-value aggregate/Vec/enum parameter copied at
               entry owns its duplicated interiors (Vec/Map
@@ -9861,6 +9868,7 @@ and release_overwritten ctx name old_reg ty =
   if old_reg = "" then ()
   else if place_or_field_moved ctx name then ()
   else if Hashtbl.mem ctx.ref_slots old_reg then ()
+  else if Hashtbl.mem ctx.borrow_regs old_reg then ()
   else if Hashtbl.mem ctx.fn_params name then
     (* Heap bucket batch: a by-value aggregate/Vec/enum
        parameter's entry-copy home owns its duplicated
@@ -9878,7 +9886,7 @@ and release_overwritten ctx name old_reg ty =
             && not (Hashtbl.mem ctx.ref_params name) ->
          release_box_base ctx old_reg elem
      | _ -> ())
-  else if Hashtbl.mem ctx.ref_params name then ()
+  else if old_reg = name && Hashtbl.mem ctx.ref_params name then ()
   else
     match ty with
     | Box_ty elem | Refcell_ty elem ->
@@ -41786,17 +41794,18 @@ and lower_stmt ctx env (s : stmt) : env * bool =
               and aliases the element home (no copy), so
               storing it in a [Vec<&T>] keeps the element
               address. *)
-           Hashtbl.replace ctx.borrow_regs (operand_text opnd) ();
+           let home = borrow_binding_home ctx (operand_text opnd) in
            Hashtbl.replace ctx.ref_params name ();
-           ((name, (operand_text opnd, ty, true)) :: env, false)
+           ((name, (home, ty, true)) :: env, false)
        | Struct_ty _ | Enum_ty _
          when (match value.edesc with
                | Ident src -> Hashtbl.mem ctx.ref_params src
                | _ -> false) ->
            (* [let mut m = part] where [part] is a borrow
               binder: [m] aliases the same pointee home. *)
+           let home = borrow_binding_home ctx (operand_text opnd) in
            Hashtbl.replace ctx.ref_params name ();
-           ((name, (operand_text opnd, ty, true)) :: env, false)
+           ((name, (home, ty, true)) :: env, false)
        | Struct_ty _ | Enum_ty _ ->
            (match value.edesc with
             | Struct_lit _ | Enum_lit _ | Call _ | Method_call _
@@ -41982,6 +41991,12 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                  emit ctx
                    (Printf.sprintf "%s = load %s+0 as ptr" w reg);
                  w
+             | _ -> reg
+           in
+           let reg =
+             match elem with
+             | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _
+             | Map_ty _ | Set_ty _ -> borrow_binding_home ctx reg
              | _ -> reg
            in
            ((name, (reg, elem, true)) :: env, false)

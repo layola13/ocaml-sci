@@ -1,0 +1,11 @@
+struct Holder { guard: Rc<i32>, data: Vec<i32> }
+fn main() -> i32 {
+    let guard = Rc::new(42);
+    for i in 0..3000 {
+        let h = Holder { guard: guard.clone(), data: Vec::new() };
+        h.data.push(42);
+        { let view = &h; if view.data[0] != 42 { return 1; } }
+        if guard.strong_count() != 2 { return 2; }
+    }
+    if guard.strong_count() == 1 { 42 } else { 3 }
+}
