@@ -1,0 +1,7 @@
+fn check(s: &str) -> bool { s.len() == 5 }
+fn main() -> i32 {
+    let x = 42;
+    { let e = &x; }
+    let e = Box::new(String::from("hello"));
+    if check(&e) { 42 } else { 1 }
+}

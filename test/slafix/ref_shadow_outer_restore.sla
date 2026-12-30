@@ -1,0 +1,17 @@
+@rattle_compat;
+struct Expr { n: i32 }
+fn st(s: &str) -> String { String::from(s) }
+fn main() -> i32 {
+    let x = Expr { n: 42 };
+    let e = &x;
+    {
+        let e = Box::new(st("hello"));
+        if !str_eq(&e, "hello") { return 1; }
+    }
+    if e.n != 42 { return 2; }
+    let e = e;
+    if e.n != 42 { return 3; }
+    let e = Box::new(st("world"));
+    if !str_eq(&e, "world") { return 4; }
+    42
+}

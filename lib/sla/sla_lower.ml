@@ -38259,6 +38259,7 @@ and lower_block_into ctx env (b : block) result =
   let saved_chars = Hashtbl.copy ctx.char_vars in
   let saved_views = ctx.view_origins in
   let saved_moved = Hashtbl.copy ctx.place_moved in
+  let saved_ref_params = Hashtbl.copy ctx.ref_params in
   let (env', _ret) = lower_stmts_gen ctx env b.stmts true in
   (match b.tail with
    | Some tail when result <> `Void ->
@@ -38647,6 +38648,7 @@ and lower_block_into ctx env (b : block) result =
       ctx.packed_mut_views
     @ saved_packed;
   restore_table ctx.char_vars saved_chars;
+  restore_table ctx.ref_params saved_ref_params;
   ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack
 
 (* A block diverges when control never falls through to whatever
@@ -39004,6 +39006,9 @@ and bind_payload_field ?(transfer = false) ctx env span home fty off bname =
      across combinator calls; a previous call's move mark
      must not reject this binding. *)
   clear_place ctx bname;
+  (* A payload binder shadows a same-named reference, but only
+     its own slot metadata may determine whether it is borrowed. *)
+  Hashtbl.remove ctx.ref_params bname;
   if
     ctx.match_borrow_depth > 0 && Sla_error.is_rattle_compat ()
     && (match fty with
@@ -39367,12 +39372,14 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
   let l_end = fresh_label ctx "MATCH_END" in
   let place_pre_match = place_snapshot ctx in
   let place_arms = ref [] in
+  let ref_params_pre_match = Hashtbl.copy ctx.ref_params in
   let scrut_borrowed = match_scrut_is_borrowed ctx env scrut in
   if scrut_borrowed then
     ctx.match_borrow_depth <- ctx.match_borrow_depth + 1;
   List.iter
     (fun (arm : match_arm) ->
        place_restore ctx place_pre_match;
+       restore_table ctx.ref_params ref_params_pre_match;
        let l_body = fresh_label ctx "MATCH_ARM" in
        let l_next = fresh_label ctx "MATCH_NEXT" in
        (match arm.pat.pdesc with
@@ -39483,6 +39490,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
     arms;
   if scrut_borrowed then
     ctx.match_borrow_depth <- ctx.match_borrow_depth - 1;
+  restore_table ctx.ref_params ref_params_pre_match;
   place_merge ctx place_pre_match !place_arms;
   (* Exhaustiveness makes the fallthrough unreachable; panic
      loudly rather than inventing a result if a tag ever
@@ -40840,6 +40848,7 @@ and lower_stmts_gen ctx env stmts keep_views =
   let saved_immutable = ctx.immutable_locals in
   let saved_mut_slice = ctx.mutable_slice_locals in
   let saved_chars = Hashtbl.copy ctx.char_vars in
+  let saved_ref_params = Hashtbl.copy ctx.ref_params in
   ctx.borrow_write_stack <-
     compute_borrow_writes ctx stmts None :: ctx.borrow_write_stack;
   let finish result =
@@ -40872,7 +40881,8 @@ and lower_stmts_gen ctx env stmts keep_views =
     ctx.mutable_slice_locals <- saved_mut_slice;
     if not keep_views then begin
       ctx.view_origins <- saved_views;
-      restore_table ctx.char_vars saved_chars
+      restore_table ctx.char_vars saved_chars;
+      restore_table ctx.ref_params saved_ref_params
     end;
     result
   in
@@ -41349,6 +41359,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
             (Reg (str_view_home ctx env value), t)
         | _ -> lower_expr ctx env ~expected:ann value
       in
+      (* Evaluate the initializer under the outer binding, then
+         replace its name-level borrow identity. Reference lets
+         register their own identity below; slot metadata remains
+         attached to the distinct generated register. *)
+      (match value.edesc with
+       | Ident src when Hashtbl.mem ctx.ref_params src -> ()
+       | _ -> Hashtbl.remove ctx.ref_params name);
       (* slabob bob-feed: a shadowing [let f = Vec::new()]
          inside a block where [why = &mut f.why] borrows the
          outer [f] (bob cli.rt load_mesh) -- rename the

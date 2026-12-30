@@ -1,0 +1,33 @@
+@rattle_compat;
+type Fail = Box<String>;
+struct Expr { n: i32 }
+fn st(s: &str) -> String { String::from(s) }
+fn check(s: &str, want: &str) -> bool { s.len() == want.len() && str_eq(s, want) }
+fn run(src: &str) -> i32 {
+    let x = Expr { n: 9 };
+    {
+        let e = &x;
+        if e.n != 9 { return 1; }
+    }
+    let e = &x;
+    let r: Result<i32, Fail> = Err(Box::new(st(src)));
+    if let Err(e) = r {
+        if !check(&e, src) { return 2; }
+    } else { return 3; }
+    if e.n != 9 { return 4; }
+    if let Err(e) = &r {
+        if !check(&e, src) { return 5; }
+    } else { return 6; }
+    if e.n != 9 { return 7; }
+    let ok: Result<i32, Fail> = Ok(42);
+    if let Ok(e) = ok {
+        if e != 42 { return 8; }
+    } else { return 9; }
+    if e.n != 9 { return 10; }
+    42
+}
+fn main() -> i32 {
+    if run("load: broken") != 42 { return 1; }
+    if run("") != 42 { return 2; }
+    42
+}
