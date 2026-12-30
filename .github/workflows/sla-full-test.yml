@@ -53,6 +53,10 @@ jobs:
           dyn_summary_while_chain dyn_summary_local_shadow
           dyn_summary_owned_block dyn_summary_owned_if
           dyn_summary_owned_for dyn_summary_owned_shadow
+          dyn_summary_nested_call dyn_summary_nested_struct
+          dyn_summary_nested_array dyn_summary_nested_method
+          dyn_summary_owned_nested_call dyn_summary_owned_nested_struct
+          dyn_summary_owned_nested_array dyn_summary_owned_nested_method
           vec_clear_rc vec_clear_nested vec_truncate_rc vec_truncate_nested
           bob_strict_u128 u128_expression_home u128_typed_argument
           bob_str_borrow str_borrow_owned_reject
@@ -69,6 +73,11 @@ jobs:
           deep_drop_borrow_param deep_drop_vec_copy deep_drop_return
           deep_drop_array_enum deep_drop_fresh_loop deep_drop_field_arg
           deep_drop_param_overwrite deep_drop_box_assign deep_drop_refcell_return
+          vec_tail_drop_rc vec_tail_nested_drop vec_tail_heap_churn
+          mutex_vec_take_drop mutex_rows_take_churn
+          dyn_borrow_counter_shared dyn_borrow_mutex_shared
+          dyn_borrow_nested_shared dyn_borrow_local_scalar
+          dyn_borrow_owned_local_escape
 
       - name: SLA owner-container borrow safety and packed-call gates
         if: ${{ !cancelled() }}

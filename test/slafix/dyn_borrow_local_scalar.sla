@@ -1,0 +1,11 @@
+@rattle_compat;
+fn local(root: f64, text: &str) -> i32 {
+    let point: &dyn Fn(f64) -> f64 = &|p: f64| p / root;
+    let size: &dyn Fn() -> usize = &|| text.len();
+    for i in 0..3 {
+        if point(84.0) != 42.0 { return 1; }
+        if size() != 2 { return 2; }
+    }
+    42
+}
+fn main() -> i32 { local(2.0, "ok") }

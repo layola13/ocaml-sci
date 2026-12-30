@@ -1,0 +1,13 @@
+@rattle_compat;
+fn choose(a: &[u8], b: &[u8], yes: bool) -> i32 {
+    let mut view: &[u8] = a;
+    if yes { view = b; }
+    if view.len() == 3 && *view.at(0) == 7 { 42 } else { 1 }
+}
+fn main() -> i32 {
+    let a = [1u8];
+    let b = [7u8, 8, 9];
+    if choose(&a, &b, true) != 42 { return 1; }
+    if choose(&b, &a, false) != 42 { return 2; }
+    return 42;
+}

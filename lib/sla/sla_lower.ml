@@ -159,6 +159,8 @@ type ctx = {
      register, which the referee rejects while live and
      whose borrow would read slot storage *)
   str_pair_homes : (string, string) Hashtbl.t;
+  (* Independent non-owning pair homes for carried slice bindings. *)
+  slice_binding_homes : (string, string) Hashtbl.t;
   (* string ptr operand text -> maximum byte length (buffer size
      for string-valued [if] expressions) *)
   str_maxlen : (string, int) Hashtbl.t;
@@ -8635,6 +8637,9 @@ and ref_value_addr ctx env (place : expr) : string * ty =
                   :: ctx.pending_writebacks;
                 (slot, ty)
             | Slice_ty _ ->
+                if Hashtbl.mem ctx.slice_binding_homes reg then
+                  (Hashtbl.find ctx.slice_binding_homes reg, ty)
+                else
                 let (ptr, len, _e) = slice_pair ctx env place in
                 let slot = fresh_reg ctx in
                 emit ctx ((slot) ^ " = stack_alloc 16");
@@ -10086,6 +10091,11 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
                 (Reg reg, Ref_ty elem)
             | _ -> (
            match Hashtbl.find_opt ctx.ref_slots reg with
+            | _ when is_slice_ty ty && Hashtbl.mem ctx.slice_binding_homes reg ->
+                let (p, l) = slice_pair_load ctx
+                  (Hashtbl.find ctx.slice_binding_homes reg) in
+                Hashtbl.replace ctx.str_lens p l;
+                (Reg p, ty)
             | Some (Prim t) when t <> Sa_types.Ptr ->
                 (* unit 21 slice S2: a scalar [&] parameter reads
                    through the caller's slot pointer. *)
@@ -12371,6 +12381,11 @@ and slice_pair ctx env (e : expr) : string * string * ty =
       (match ty with
        | Slice_ty elem ->
            check_slice_elem ctx e.espan elem;
+           if Hashtbl.mem ctx.slice_binding_homes reg then begin
+             let (p, l) = slice_pair_load ctx
+               (Hashtbl.find ctx.slice_binding_homes reg) in
+             (p, l, elem)
+           end else
            (match Hashtbl.find_opt ctx.pair_writeback reg with
             | Some (p, l) -> (p, l, elem)
             | None ->
@@ -13351,6 +13366,9 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
            (match ty with
             | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _ -> reg
             | Slice_ty elem ->
+                if Hashtbl.mem ctx.slice_binding_homes reg then
+                  Hashtbl.find ctx.slice_binding_homes reg
+                else
                 let (ptr, len, _e) = slice_pair ctx env inner in
                 let slot = fresh_reg ctx in
                 emit ctx ((slot) ^ " = stack_alloc 16");
@@ -16782,7 +16800,9 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
           copy_aggregate ctx arg.espan tmp src elem;
           if move_on then
             (fun addr -> move_aggregate ctx arg.espan "push" addr tmp elem)
-          else (fun addr -> copy_aggregate ctx arg.espan addr tmp elem)
+          else (fun addr ->
+            copy_aggregate ctx arg.espan addr tmp elem;
+            release_at ctx tmp elem)
         end
     | Vec_ty inner ->
         let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:inner arg in
@@ -16796,7 +16816,9 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
           let tmp = vec_home_alloc ctx in
           vec_copy_into ctx arg.espan tmp src inner;
           if move_on then (fun addr -> move_home ctx "push_vec" addr tmp 32)
-          else (fun addr -> vec_copy_into ctx arg.espan addr tmp inner)
+          else (fun addr ->
+            vec_copy_into ctx arg.espan addr tmp inner;
+            release_at ctx tmp (Vec_ty inner))
         end
     | Slice_ty inner ->
         (* Slice element: materialise the pair first; a
@@ -19202,13 +19224,72 @@ and ensure_ret_view ctx : unit =
              | None -> joined)
         | Unsafe_expr b -> scan_scoped_block env b
         | Method_call (recv, _, args) -> (
+            let env =
+              List.fold_left mutate_receiver (mutate_receiver env recv) args
+            in
             match root_of recv with
             | Some n ->
                 bind env n
                   (union (lookup env n)
                      (List.concat_map (expr_origins env) args))
             | None -> env)
-        | _ -> env
+        | Match_expr (scrut, arms) ->
+            let env = mutate_receiver env scrut in
+            let origins = expr_origins env scrut in
+            List.fold_left
+              (fun joined (arm : match_arm) ->
+                 let names = pattern_binder_names arm.pat in
+                 let inner =
+                   List.fold_left
+                     (fun inner name -> (name, origins) :: inner) env names
+                 in
+                 let inner =
+                   match arm.guard with
+                   | Some guard -> mutate_receiver inner guard
+                   | None -> inner
+                 in
+                 let inner = scan_scoped_block inner arm.body in
+                 let inner =
+                   List.fold_left (fun inner name -> List.remove_assoc name inner)
+                     inner names
+                 in
+                 merge_env joined inner)
+              env arms
+        | Switch_expr (scrut, cases) ->
+            let env = mutate_receiver env scrut in
+            List.fold_left
+              (fun joined (case : switch_case) ->
+                 merge_env joined (scan_scoped_block env case.sbody)) env cases
+        | Call (_, args) | Generic_call (_, _, args)
+        | Assoc_call (_, _, args) | Array_lit args ->
+            List.fold_left mutate_receiver env args
+        | Apply (callee, args) ->
+            List.fold_left mutate_receiver (mutate_receiver env callee) args
+        | Struct_lit (_, fields, update)
+        | Generic_struct_lit (_, _, fields, update) ->
+            let env =
+              List.fold_left
+                (fun env (_, value) -> mutate_receiver env value) env fields
+            in
+            (match update with Some base -> mutate_receiver env base | None -> env)
+        | Enum_lit (_, _, fields) | Generic_enum_lit (_, _, _, fields) ->
+            List.fold_left
+              (fun env (_, value) -> mutate_receiver env value) env fields
+        | Binary (_, a, b) | Index (a, b) | Nullish (a, b) ->
+            (* Short-circuit paths may skip b; retain both possibilities. *)
+            let env = mutate_receiver env a in
+            merge_env env (mutate_receiver env b)
+        | Opt_chain (recv, _, template) ->
+            let env = mutate_receiver env recv in
+            merge_env env (mutate_receiver env template)
+        | Unary (_, inner) | Cast (inner, _) | Array_repeat (inner, _)
+        | Some_ctor inner | Ok_ctor inner | Err_ctor inner | Field (inner, _)
+        | Try inner | Deref inner | Ref inner | Ref_mut inner | Borrow inner
+        | Await inner | Go_spawn (_, inner) -> mutate_receiver env inner
+        (* Closure bodies are not executed at construction; generated dyn
+           environment fields are traversed through struct literals above. *)
+        | Closure _ | Ident _ | Int_lit _ | Float_lit _ | Bool_lit _
+        | String_lit _ | None_ctor -> env
       in
       let env0 =
         List.mapi (fun i (p : param) -> (p.pname, [ i ])) f.params
@@ -19439,7 +19520,13 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
            match List.find_opt (fun (n, _, _) -> n = fname) sl.sl_fields with
            | Some (_, (Ref_ty _ | Mut_ref_ty _ | Slice_ty _), _) ->
                let origin =
-                 match borrow_place_of_expr value with
+                 let place =
+                   match value.edesc with
+                   | Ref inner | Ref_mut inner | Borrow inner ->
+                       borrow_place_of_expr inner
+                   | _ -> borrow_place_of_expr value
+                 in
+                 match place with
                  | Some place -> resolve_borrow_place ctx place
                  | None -> "an unproved borrowed capture"
                in
@@ -19779,6 +19866,21 @@ and owned_local_home ctx env (e : expr) =
             Some reg
         | _ -> None)
     | _ -> None
+
+(* Returning a Vec consumes its frame-owned source even with optional
+   moves disabled: the fallback deep-copy must release that source.
+   [owned_local_home] is deliberately move-gated for other optimizations. *)
+and owned_vec_return_home ctx env (e : expr) =
+  match e.edesc with
+  | Ident name -> (
+      match List.assoc_opt name env with
+      | Some (reg, Vec_ty _, _)
+        when Hashtbl.mem owned_homes reg
+             && not (Hashtbl.mem ctx.ref_params name)
+             && not (Hashtbl.mem ctx.ref_slots reg)
+             && not (place_or_field_moved ctx name) -> Some reg
+      | _ -> None)
+  | _ -> None
 
 (* Byte move of an aggregate/Vec home: the destination takes
    the source's buffers.  Large moves call a helper shared by
@@ -21611,8 +21713,11 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
              Sla_error.is_rattle_compat ()
              && String.starts_with ~prefix:"__SlaDynEnv_" name
            then
-             Sla_error.warn value.espan
-               "dyn Fn environment captures a copy of an owned binding in the slabob subset (downgrade: capture is not a proven borrow; proof omitted)"
+             (match fty with
+              | Ref_ty _ | Mut_ref_ty _ -> ()
+              | _ ->
+                  Sla_error.warn value.espan
+                    "dyn Fn environment captures a copy of an owned binding in the slabob subset (downgrade: capture is not a proven borrow; proof omitted)")
            else
              consume_literal_fill_ident ctx env value
                "by the struct literal field fill")
@@ -39768,6 +39873,19 @@ and pin_carried_strings ctx env carried =
            | None -> ())
        | _ -> ())
     carried;
+  List.iter
+    (fun name -> match List.assoc_opt name env with
+       | Some (reg, Slice_ty _, _)
+         when not (Hashtbl.mem ctx.slice_binding_homes reg) ->
+           let e = { edesc = Ident name; espan = Sla_error.dummy_span } in
+           let (ptr, len, _) = slice_pair ctx env e in
+           let home = fresh_reg ctx in
+           emit ctx (home ^ " = stack_alloc 16");
+           emit ctx ("store " ^ home ^ "+0, " ^ ptr ^ " as ptr");
+           emit ctx ("store " ^ home ^ "+8, " ^ len ^ " as u64");
+           Hashtbl.replace ctx.slice_binding_homes reg home
+       | _ -> ())
+    carried;
   env
 
 (* Whether [b] contains a [continue] targeting the loop whose body
@@ -40540,8 +40658,11 @@ and lower_stmts_gen ctx env stmts keep_views =
              in
              if not survives then
                err Sla_error.dummy_span
-                 "dyn Fn borrowed capture escapes into an outer binding; \
-                  the captured local dies at block exit (use an owned capture)"
+                 (Printf.sprintf
+                    "dyn Fn borrowed capture escapes into an outer binding; \
+                     the captured local dies at block exit (use an owned capture) \
+                     [function=%s binding=%s capture=%s]"
+                    ctx.cur_fname key origin)
            end)
         ctx.view_origins;
     ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack;
@@ -41606,7 +41727,15 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                ptr
              end
            in
-           ((name, (text, ty, false)) :: env, false)
+           (* A slice let copies the pair, not the source binding's
+              mutable pair home. Give it an independent binding key. *)
+           let copy = ptr_slot_copy ctx text in
+           (match str_len_opt ctx text with
+            | Some len -> Hashtbl.replace ctx.str_lens copy len
+            | None -> ());
+           Hashtbl.replace ctx.str_durable copy
+             (Option.value (Hashtbl.find_opt ctx.str_durable text) ~default:false);
+           ((name, (copy, ty, false)) :: env, false)
        | Ref_ty elem | Mut_ref_ty elem ->
            (* Reference binding (unit 21 S3a L5): the binding
               aliases the pointee storage exactly like a [&]
@@ -42595,23 +42724,19 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                      iter_desc_copy_into ctx old_reg src;
                      (env, false)
                  | Slice_ty elem ->
-                     (* Whole-slice assignment rebinds the view
-                        pair, like a string assignment; the
-                        same loop restriction applies (the env
-                        pair text cannot change across a back
-                        edge). *)
-                     if ctx.loops <> [] then
-                       err s.sspan
-                         "assignment to a slice variable inside a \
-                          loop is not in the sla unit 21 subset";
-                     let (ptr, _len, eelem) = slice_pair ctx env value in
+                     let (ptr, len, eelem) = slice_pair ctx env value in
                      if eelem <> elem then
                        err s.sspan
                          (Printf.sprintf
                             "assignment to '%s' has type %s, \
                              expected %s"
                             name (ty_name (Slice_ty eelem)) (ty_name ty));
-                     ((name, (ptr, ty, false)) :: env, false)
+                     (match Hashtbl.find_opt ctx.slice_binding_homes old_reg with
+                      | Some home ->
+                          emit ctx ("store " ^ home ^ "+0, " ^ ptr ^ " as ptr");
+                          emit ctx ("store " ^ home ^ "+8, " ^ len ^ " as u64");
+                          (env, false)
+                      | None -> ((name, (ptr, ty, false)) :: env, false))
                  | Ref_ty _ | Mut_ref_ty _ ->
                      err s.sspan
                        (Printf.sprintf
@@ -42927,7 +43052,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                    "internal: Vec return without an \
                     out-parameter home"
            in
-           let local = owned_local_home ctx env e <> None in
+           let local = owned_vec_return_home ctx env e <> None in
            let roots_since = List.length ctx.pending_temp_roots in
            let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:elem e in
            if Vec_ty selem <> Vec_ty elem then
@@ -44361,6 +44486,7 @@ let lower_func_body ctx (f : func_decl) =
   Hashtbl.clear ctx.ref_slots;
   Hashtbl.clear ctx.borrow_regs;
   Hashtbl.clear ctx.pair_writeback;
+  Hashtbl.clear ctx.slice_binding_homes;
   ctx.pending_writebacks <- [];
   ctx.pending_miss <- [];
   List.iter
@@ -44842,11 +44968,22 @@ let lower_func_body ctx (f : func_decl) =
                   "internal: Vec return without an \
                    out-parameter home"
           in
-          let (src, selem) = lower_vec_value ctx env' ~expected:elem t in
+          (* Match explicit return: a local/fresh Vec transfers its
+             home, or releases the source after copying with moves off.
+             Copying while exempting the tail binding from exit cleanup
+             leaked its entire buffer (including nested Vec interiors). *)
+          let local = owned_vec_return_home ctx env' t <> None in
+          let roots_since = List.length ctx.pending_temp_roots in
+          let (src, selem, fresh) =
+            lower_vec_value_mv ctx env' ~expected:elem t
+          in
           if Vec_ty selem <> Vec_ty elem then
             err t.espan
               ("function tail has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name (Vec_ty elem))));
-          vec_copy_into ctx t.espan out src elem;
+          copy_or_move_vec ctx t.espan
+            (if local then "ret_local_vec" else "ret_vec") out src elem
+            (fresh || local);
+          if temp_drain_safe t then drain_temp_roots ctx roots_since;
           release_for_return ctx env' (Some t);
           emit_terminator ctx "return"
       | Some t, (Map_ty _ | Set_ty _ as ret) ->
@@ -45019,6 +45156,7 @@ let lower_test ctx (t : test_decl) =
   Hashtbl.clear ctx.str_durable;
   Hashtbl.clear ctx.str_lens;
   ctx.cur_ret_origin <- None;
+  Hashtbl.clear ctx.slice_binding_homes;
   Hashtbl.clear ctx.readonly_vec_params;
   ctx.stable_pack_home <- None;
   ctx.in_return <- false;
@@ -47066,6 +47204,7 @@ let lower_program (prog : program) : string =
     str_slots = Hashtbl.create 16;
     str_heap_slots = Hashtbl.create 16;
     str_pair_homes = Hashtbl.create 16;
+    slice_binding_homes = Hashtbl.create 16;
     str_maxlen = Hashtbl.create 16;
     str_durable = Hashtbl.create 16;
     str_moved = Hashtbl.create 16;

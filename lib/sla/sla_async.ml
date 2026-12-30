@@ -3061,9 +3061,10 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
               in
               (pre @ pre2 @ pre3, ident ~span rname, VTryGuard elem)
           | (VMutex elem, "into_inner") ->
-              (* Consume the mutex and copy the payload out of
-                 its box (the box/handle are not reclaimed, the
-                 same boundary as Mutex drop).  Through a
+              (* Consume the mutex by taking the payload from its holder.
+                 Copying left an entire second Rows allocation trapped
+                 behind raw data. The empty holder/handle remain the
+                 existing runtime boundary. Through a
                  reference this would alias a live mutex, so it
                  rejects loudly. *)
               if args' <> [] then
@@ -3073,11 +3074,30 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                   "Mutex::into_inner through a reference is \
                    not in the async subset (it consumes the \
                    mutex)";
-              Sla_error.warn span
-                "Mutex::into_inner copies the payload out;                  the payload box and mutex handle are not                  reclaimed (downgrade)";
-              ( pre @ pre2,
-                mutex_payload_place span elem recv',
-                vty_of_ty elem )
+              (match rewrite_ty elem with
+               | Vec_ty _ ->
+                   Sla_error.warn span
+                     "Mutex::into_inner takes the Vec payload out; the empty payload holder and mutex handle are not reclaimed (downgrade)";
+                   let value = fresh ctx "mutex_value" in
+                   ( pre @ pre2
+                     @ [ stmt ~span
+                           (Let
+                              ( value, Some (rewrite_ty elem),
+                                expr ~span
+                                  (Assoc_call
+                                     ( "std::mem", "take",
+                                       [ expr ~span
+                                           (Ref_mut
+                                              (mutex_payload_place span elem recv')) ] )) )) ],
+                     ident ~span value,
+                     vty_of_ty elem )
+               | _ ->
+                   (* Result/other enum payloads do not necessarily have
+                      a Default; retain the existing copy boundary here. *)
+                   Sla_error.warn span
+                     "Mutex::into_inner copies the non-Vec payload out; the payload holder and mutex handle are not reclaimed (downgrade)";
+                   (pre @ pre2, mutex_payload_place span elem recv',
+                    vty_of_ty elem))
           | (VMutex _, _) ->
               err span
                 (Printf.sprintf
