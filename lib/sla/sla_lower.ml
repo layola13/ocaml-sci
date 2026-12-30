@@ -26769,18 +26769,20 @@ and lower_get_value ctx env (e : expr) recv mname args
     | _ -> None
   in
   match (elem_opt, mname, args) with
-  | Some elem, ("get" | "get_mut"), [ arg ] ->
+  | Some elem, ("get" | "get_mut"), [ _ ]
+  | Some elem, ("first" | "last" | "first_mut" | "last_mut"), [] ->
       let sp = e.espan in
       let ident n = { edesc = Ident n; espan = sp } in
       let len_e = { edesc = Method_call (recv, "len", []); espan = sp } in
+      let mutable_get = List.mem mname [ "get_mut"; "first_mut"; "last_mut" ] in
       let is_str =
         match static_ty ctx env recv with
         | Some (Prim Sa_types.Ptr) -> true
         | _ -> false
       in
       let (pre, cond, borrow, payload) =
-        match arg.edesc with
-        | Call ("__sla_range", [ lo; hi ]) ->
+        match args with
+        | [ { edesc = Call ("__sla_range", [ lo; hi ]); _ } ] ->
             let lon = Printf.sprintf "__sla_getv_lo%d" sp.Sla_error.start in
             let hin = Printf.sprintf "__sla_getv_hi%d" sp.Sla_error.start in
             let hi_e =
@@ -26803,15 +26805,27 @@ and lower_get_value ctx env (e : expr) recv mname args
                 espan = sp },
               if is_str then Prim Sa_types.Ptr else Slice_ty elem )
         | _ ->
-            let iname =
-              Printf.sprintf "__sla_getv_idx%d" sp.Sla_error.start
+            let iname = Printf.sprintf "__sla_getv_idx%d" sp.Sla_error.start in
+            let pre, cond, idx =
+              match args with
+              | [ arg ] ->
+                  ( [ { sdesc = Let (iname, None, arg); sspan = sp } ],
+                    Binary (Lt, ident iname, len_e), ident iname )
+              | _ ->
+                  (* Check nonemptiness before computing len - 1. A signed
+                     slice length would otherwise let -1 pass idx < len. *)
+                  let int n = { edesc = Int_lit (n, None); espan = sp } in
+                  let idx =
+                    if mname = "last" || mname = "last_mut" then
+                      { edesc = Binary (Sub, ident iname, int "1"); espan = sp }
+                    else int "0"
+                  in
+                  ( [ { sdesc = Let (iname, None, len_e); sspan = sp } ],
+                    Binary (Gt, ident iname, int "0"), idx )
             in
-            let index_e =
-              { edesc = Index (recv, ident iname); espan = sp }
-            in
-            ( [ { sdesc = Let (iname, None, arg); sspan = sp } ],
-              { edesc = Binary (Lt, ident iname, len_e); espan = sp },
-              (if mname = "get_mut" then
+            let index_e = { edesc = Index (recv, idx); espan = sp } in
+            ( pre, { edesc = cond; espan = sp },
+              (if mutable_get then
                  { edesc = Ref_mut index_e; espan = sp }
                else
                  match elem with
@@ -26824,7 +26838,7 @@ and lower_get_value ctx env (e : expr) recv mname args
                  | _ -> { edesc = Ref index_e; espan = sp }),
               (* slabob r9l: the payload type matches the
                  borrow above ([&mut T] for [get_mut]). *)
-              if mname = "get_mut" then Mut_ref_ty elem
+              if mutable_get then Mut_ref_ty elem
               else
                 match elem with
                 | Ref_ty _ -> elem
@@ -26908,22 +26922,6 @@ and lower_get_value ctx env (e : expr) recv mname args
         Some
           (lower_expr ctx env
              ~expected:(Some (Enum_ty opt_name)) synth)
-  | Some _elem, ("first" | "last" | "first_mut" | "last_mut"), [] ->
-      let sp = e.espan in
-      let idx =
-        if mname = "first" || mname = "first_mut" then { edesc = Int_lit ("0", None); espan = sp }
-        else
-          { edesc =
-              Binary
-                ( Sub,
-                  { edesc = Method_call (recv, "len", []); espan = sp },
-                  { edesc = Int_lit ("1", None); espan = sp } );
-            espan = sp }
-      in
-      lower_get_value ctx env e recv
-        (if mname = "first_mut" || mname = "last_mut" then "get_mut"
-         else "get")
-        [ idx ]
   | _ -> None
 
 

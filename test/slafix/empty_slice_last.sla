@@ -1,0 +1,16 @@
+@rattle_compat;
+fn needs_comma(out: &mut String) -> bool {
+    !matches!(out.as_bytes().last(), None | Some(b'[' | b'{'))
+}
+fn main() -> i32 {
+    let mut s = String::new();
+    if needs_comma(&mut s) { return 1; }
+    s.push('[');
+    if needs_comma(&mut s) { return 2; }
+    s.push('1');
+    if !needs_comma(&mut s) { return 3; }
+    let mut v: Vec<i32> = Vec::new();
+    if v.last_mut().is_some() { return 4; }
+    v.push(42);
+    return *v.last().unwrap();
+}
