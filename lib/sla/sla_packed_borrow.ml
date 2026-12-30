@@ -84,7 +84,7 @@ let copies_string_return (callee : func_decl) =
 (* A borrowed aggregate output is safe if all uses are confined to fields
    that cannot carry addresses, or delegated to a similarly checked callee.
    Aliases/unknown syntax reject; no name-based builtin exemptions. *)
-let output_untouched ~string_projection ~projection_safe ~call_safe name (body : block) =
+let output_untouched ~alias_safe ~string_projection ~projection_safe ~call_safe name (body : block) =
   let rec mentions (e : expr) = match e.edesc with
     | Ident n -> n = name
     | Field (b, _) | Index (b, _) | Deref b | Ref b | Ref_mut b | Borrow b -> mentions b
@@ -122,7 +122,13 @@ let output_untouched ~string_projection ~projection_safe ~call_safe name (body :
     | Int_lit _ | Float_lit _ | Bool_lit _ | String_lit _ | None_ctor -> true
     | _ -> false
   and block (b : block) =
-    List.for_all (fun (s : stmt) -> match s.sdesc with
+    let rec statements = function
+      | ({ sdesc = (Let (n, _, v) | Let_const (n, _, v)); _ } :: rest)
+          when mentions v && string_projection v ->
+          n <> name && alias_safe n { b with stmts = rest } && statements rest
+      | [] -> true
+      | s :: rest -> statement s && statements rest
+    and statement (s : stmt) = match s.sdesc with
       | Let (n, _, v) | Let_const (n, _, v) -> n <> name && expr v
       | Place_assign (a, None, ({ edesc = Binary (Add, _, _); _ } as b))
           when string_projection a ->
@@ -138,7 +144,8 @@ let output_untouched ~string_projection ~projection_safe ~call_safe name (body :
       | For (n, lo, hi, b) -> n <> name && expr lo && expr hi && block b
       | For_keys (n, recv, b) -> n <> name && expr recv && block b
       | Break | Continue -> true
-      | _ -> false) b.stmts && Option.fold ~none:true ~some:expr b.tail
+      | _ -> false
+    in statements b.stmts && Option.fold ~none:true ~some:expr b.tail
   in
   block body
 
