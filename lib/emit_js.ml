@@ -68143,10 +68143,14 @@ let retinline_body orig =
             | [] -> []
             | x :: r -> x :: take (k - 1) r
         in
+        let rename_count =
+          min 5 (min (List.length ranked)
+                   (List.length targets))
+        in
         let renames =
           List.combine
-            (List.map fst (take 5 ranked))
-            (take 5 targets)
+            (List.map fst (take rename_count ranked))
+            (take rename_count targets)
         in
         List.iter
           (fun (old, new_name) ->
