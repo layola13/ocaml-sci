@@ -4808,6 +4808,7 @@ and static_ty ctx env (e : expr) : ty option =
         (Enum_ty
            (String.sub name 18 (String.length name - 18)))
   | Call ("__sla_char_str", _) -> Some (Prim Sa_types.Ptr)
+  | Call ("__sla_str_from_bytes", _) -> Some (Prim Sa_types.Ptr)
   | Call ("__sla_from_utf8", _) ->
       Some
         (Enum_ty
@@ -12198,6 +12199,56 @@ and vec_slice_pair ctx home elem : string * string * ty =
       in
       let i = fresh_reg ctx in
       emit ctx ((i) ^ " = 0 as u64");
+      (* bob --help speed: the packed-view gather over a
+         [Vec<u8>] (stride 1) runs per [byte(&out, ..)] /
+         [next(&quick, ..)] call inside inflate, so the
+         scalar loop is quadratic in the output length.
+         Pack 8 elements per iteration into one u64 store;
+         the scalar loop below handles the tail. *)
+      if stride = 1 then begin
+        let l_wcond = fresh_label ctx "VSLICE_WCOND" in
+        let l_wbody = fresh_label ctx "VSLICE_WBODY" in
+        let l_wend = fresh_label ctx "VSLICE_WEND" in
+        emit_label ctx l_wcond;
+        let i8 = fresh_reg ctx in
+        emit ctx ((i8) ^ " = add " ^ (i) ^ ", 8");
+        let wmore = fresh_reg ctx in
+        emit ctx ((wmore) ^ " = ule " ^ (i8) ^ ", " ^ (len));
+        emit_terminator ctx
+          ("br " ^ (wmore) ^ " -> " ^ (l_wbody) ^ ", " ^ (l_wend));
+        emit_label ctx l_wbody;
+        let wsoff = fresh_reg ctx in
+        emit ctx ((wsoff) ^ " = mul " ^ (i) ^ ", 8");
+        let wsaddr = fresh_reg ctx in
+        emit ctx ((wsaddr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (wsoff));
+        let pack = ref "" in
+        for k = 0 to 7 do
+          let v = fresh_reg ctx in
+          emit ctx
+            ((v) ^ " = load " ^ (wsaddr) ^ "+"
+             ^ string_of_int (k * 8) ^ " as " ^ ((prim_name t)));
+          let w = fresh_reg ctx in
+          emit ctx ((w) ^ " = zext " ^ (v) ^ " as u64");
+          if k = 0 then pack := w
+          else begin
+            let sh = fresh_reg ctx in
+            emit ctx
+              ((sh) ^ " = shl " ^ (w) ^ ", "
+               ^ string_of_int (k * 8));
+            let acc = fresh_reg ctx in
+            emit ctx ((acc) ^ " = or " ^ (!pack) ^ ", " ^ (sh));
+            pack := acc
+          end
+        done;
+        emit ctx ("!" ^ (wsaddr));
+        let wdaddr = fresh_reg ctx in
+        emit ctx ((wdaddr) ^ " = ptr_add " ^ (dst) ^ ", " ^ (i));
+        emit ctx ("store " ^ (wdaddr) ^ "+0, " ^ (!pack) ^ " as u64");
+        emit ctx ("!" ^ (wdaddr));
+        emit ctx ((i) ^ " = add " ^ (i) ^ ", 8");
+        emit_terminator ctx ("jmp " ^ (l_wcond));
+        emit_label ctx l_wend
+      end;
       let l_cond = fresh_label ctx "VSLICE_COND" in
       let l_body = fresh_label ctx "VSLICE_BODY" in
       let l_end = fresh_label ctx "VSLICE_END" in
@@ -33726,6 +33777,17 @@ and lower_call ctx env ~expected (e : expr) name args =
          lower_computed_pieces ctx e.espan
            [ `Arg (`Str (buf, lenr)) ] (Some 4)
      | _ -> err e.espan "__sla_char_str takes one argument")
+  end else if name = "__sla_str_from_bytes" then begin
+    (* bob --help speed: bulk String construction from a byte
+       slice (the prelude [__sla_from_utf8] validates first,
+       then copies once).  The per-char [out + char] build it
+       replaces was O(n^2) on the 40KB packed spec text. *)
+    (match args with
+     | [ a ] ->
+         let (ptr, len, _elem) = slice_pair ctx env a in
+         lower_computed_pieces ctx e.espan
+           [ `Arg (`Str (ptr, len)) ] None
+     | _ -> err e.espan "__sla_str_from_bytes takes one argument")
   end else if name = "__sla_abort_at" then begin
     (match args with
      | msg :: _ ->
@@ -36919,37 +36981,10 @@ and copy_string_into ctx buf (text, len_text) =
          words! heap copy) traps UseAfterMove; copy through a
          stack slot instead. *)
       let src = ptr_slot_copy ctx text in
-      let len_r = ensure_reg ctx (Reg len_text) Sa_types.U64 in
-      let i_slot = fresh_reg ctx in
-      emit ctx ((i_slot) ^ " = 0 as u64");
-      let l_cond = fresh_label ctx "SCP_COND" in
-      let l_body = fresh_label ctx "SCP_BODY" in
-      let l_end = fresh_label ctx "SCP_END" in
-      emit_terminator ctx ("jmp " ^ (l_cond));
-      emit_label ctx l_cond;
-      let c = fresh_reg ctx in
+      ctx.need_str_build <- true;
       emit ctx
-        ((c) ^ " = ult " ^ (i_slot) ^ ", " ^ ((operand_text len_r)));
-      emit_terminator ctx ("br " ^ (c) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
-      emit_label ctx l_body;
-      let p1 = fresh_reg ctx in
-      emit ctx ((p1) ^ " = ptr_add " ^ (src) ^ ", " ^ (i_slot));
-      let b = fresh_reg ctx in
-      emit ctx ((b) ^ " = load " ^ (p1) ^ "+0 as u8");
-      (* Release the interior pointers before the back edge: a
-         [ptr_add] on a heap base is not ephemeral, so a still
-         live interior register would trap RegisterRedefinition
-         on the next iteration. *)
-      emit ctx ("!" ^ (p1));
-      let p2 = fresh_reg ctx in
-      emit ctx ((p2) ^ " = ptr_add " ^ (buf) ^ ", " ^ (i_slot));
-      emit ctx ("store " ^ (p2) ^ "+0, " ^ (b) ^ " as u8");
-      emit ctx ("!" ^ (p2));
-      let nxt = fresh_reg ctx in
-      emit ctx ((nxt) ^ " = add " ^ (i_slot) ^ ", 1");
-      emit ctx ((i_slot) ^ " = " ^ (nxt));
-      emit_terminator ctx ("jmp " ^ (l_cond));
-      emit_label ctx l_end;
+        ("call @__sla_copy_bytes(" ^ (buf) ^ ", "
+         ^ ((borrow_text src)) ^ ", " ^ (len_text) ^ ")");
       emit_str_nul ctx buf len_text;
       (* xiaomao adopt fix: release the source alias register;
          inside an outer loop its redefinition otherwise traps
@@ -47229,21 +47264,7 @@ let lower_program (prog : program) : string =
       (Printf.sprintf
          "@__sla_copy_bytes(dst: ptr, &src: ptr, len: u64) -> void:\n\
           L_ENTRY:\n\
-         \ i = 0 as u64\n\
-         \
-          L_CB_COND:\n\
-         \ done = eq i, len\n\
-         \ br done -> L_CB_END, L_CB_BODY\n\
-          L_CB_BODY:\n\
-         \ ps = ptr_add src, i\n\
-         \ b = load ps+0 as u8\n\
-         \ !ps\n\
-         \ pd = ptr_add dst, i\n\
-         \ store pd+0, b as u8\n\
-         \ !pd\n\
-         \ i = add i, 1\n\
-         \ jmp L_CB_COND\n\
-          L_CB_END:\n\
+         \ memmove dst, src, len\n\
          \ return\n\n\
           @__sla_u64_len(v: u64) -> u64:\n\
           L_ENTRY:\n\

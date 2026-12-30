@@ -8699,7 +8699,6 @@ impl __SlaUtf8Error {
 }
 fn __sla_from_utf8(buf: &[u8])
     -> Result<String, __SlaUtf8Error> {
-    let out = "";
     let i: u64 = 0;
     let n = buf.len() as u64;
     while i < n {
@@ -8744,10 +8743,9 @@ fn __sla_from_utf8(buf: &[u8])
         } else {
             return Err(__SlaUtf8Error { valid_up_to: i });
         };
-        out = out + __sla_char_str(cp);
         i = i + adv;
     }
-    return Ok(out);
+    return Ok(__sla_str_from_bytes(buf));
 }
 |}
 

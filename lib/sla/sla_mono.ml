@@ -2405,6 +2405,7 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
       Some (Prim Sa_types.Void)
   | Call ("panic", _) -> Some (Prim Sa_types.Void)
   | Call ("__sla_char_str", _) -> Some (Prim Sa_types.Ptr)
+  | Call ("__sla_str_from_bytes", _) -> Some (Prim Sa_types.Ptr)
   | Call ("__sla_from_utf8", _) ->
       Some
         (Enum_ty

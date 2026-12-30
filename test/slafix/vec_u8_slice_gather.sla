@@ -1,0 +1,24 @@
+@rattle_compat;
+fn sum_slice(b: &[u8]) -> usize {
+    let mut acc = 0usize;
+    let mut i = 0usize;
+    while i < b.len() { acc = acc + b[i] as usize; i = i + 1; }
+    acc
+}
+fn main() -> i64 {
+    let mut n = 0usize;
+    while n <= 33 {
+        let mut v: Vec<u8> = Vec::new();
+        let mut k = 0usize;
+        let mut expect = 0usize;
+        while k < n {
+            let x = ((k * 37 + 11) % 251) as u8;
+            v.push(x);
+            expect = expect + x as usize;
+            k = k + 1;
+        }
+        if sum_slice(&v) != expect { return 1; }
+        n = n + 1;
+    }
+    42
+}
