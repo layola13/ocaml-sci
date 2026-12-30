@@ -1814,6 +1814,12 @@ function __fd_write(fd, buf, len) {
   fd = $t(__num(fd)); buf = $t(__num(buf));
   len = $t(__num(len));
   if (len < 0) { __last_errno = 22; return -1; }
+  /* A negative/OOB buf must not reach subarray: negative
+     indices wrap to the arena tail and OOB clamps, silently
+     writing the wrong bytes; answer EFAULT like the kernel. */
+  if (len > 0 && !__io_dest_ok(buf, len)) {
+    __last_errno = 14; return -1;
+  }
   const fs = __node_fs();
   if (!fs) { __last_errno = 38; return -1; }
   const r = __fd_resolve(fd);
@@ -1831,6 +1837,9 @@ function __fd_read(fd, buf, cap) {
   fd = $t(__num(fd)); buf = $t(__num(buf));
   cap = $t(__num(cap));
   if (cap < 0) { __last_errno = 22; return -1; }
+  if (cap > 0 && !__io_dest_ok(buf, cap)) {
+    __last_errno = 14; return -1;
+  }
   const fs = __node_fs();
   if (!fs) { __last_errno = 38; return -1; }
   const r = __fd_resolve(fd);
@@ -5151,6 +5160,12 @@ function __fs_file_close(h) {
 function __fs_file_read(h, ptr, cap) {
   const e = __fs_files.get($t(h));
   if (!e) return 2;
+  /* Negative cap answers 6 (read_exact/io_read shape), not
+     silent 0; destination checked before consuming so a
+     net/proc stream does not lose bytes to a failed set. */
+  cap = $t(cap);
+  if (cap < 0) return 6;
+  if (cap > 0 && !__io_dest_ok(ptr, cap)) return 6;
   if (e.proc) return __proc_stream_read(e, ptr, cap, -1, false);
   if (e.netId !== undefined) {
     cap = $t(cap);
@@ -5174,6 +5189,9 @@ function __fs_file_read(h, ptr, cap) {
 function __fs_file_read_exact(h, ptr, len) {
   const e = __fs_files.get($t(h));
   if (!e) return 2;
+  len = $t(len);
+  if (len < 0) return 6;
+  if (len > 0 && !__io_dest_ok(ptr, len)) return 6;
   if (e.proc) return __proc_stream_read_exact(e, ptr, len);
   if (e.netId !== undefined) {
     len = $t(len);
@@ -5946,6 +5964,10 @@ function __std_fs_file_from_raw_fd(fdnum, out) {
 function __std_fs_file_read(h, ptr, cap, out) {
   const e = __fs_entry(h);
   if (!e) return 2;
+  cap = $t(cap);
+  if (cap < 0) return 6;
+  if (cap > 0 && !__io_dest_ok(ptr, cap)) return 6;
+  if (out > 0 && !__io_dest_ok(out, 8)) return 6;
   if (e.proc) return __proc_stream_read(e, ptr, cap, out, true);
   if (e.netId !== undefined) {
     cap = $t(cap);
@@ -5981,6 +6003,9 @@ function __std_fs_file_read_at(h, ptr, cap, offset, out) {
   /* Interpreter lseeks to offset first (negative fails 6, position
      untouched), reads, restores. */
   if (offset < 0) return 6;
+  if (cap < 0) return 6;
+  if (cap > 0 && !__io_dest_ok(ptr, cap)) return 6;
+  if (out > 0 && !__io_dest_ok(out, 8)) return 6;
   try {
     let n = 0;
     if (cap > 0) {
@@ -5999,6 +6024,7 @@ function __std_fs_file_read_exact_at(h, ptr, len, offset) {
   len = $t(len); offset = $t(offset);
   if (offset < 0) return 6;
   if (len < 0) { e.pos = offset; return 6; }
+  if (len > 0 && !__io_dest_ok(ptr, len)) return 6;
   try {
     const buf = Buffer.alloc(len);
     let got = 0;
@@ -6014,6 +6040,11 @@ function __std_fs_file_read_exact_at(h, ptr, len, offset) {
 function __std_fs_file_write(h, ptr, len, out) {
   const e = __fs_entry(h);
   if (!e) return 2;
+  /* Negative len answers 6 (fs_file_write shape), not
+     silent 0; out slot checked before writing. */
+  len = $t(len);
+  if (len < 0) return 6;
+  if (out > 0 && !__io_dest_ok(out, 8)) return 6;
   if (e.proc) return __proc_stream_write(e, ptr, len, out, true);
   if (e.netId !== undefined) {
     len = $t(len);
@@ -6047,6 +6078,8 @@ function __std_fs_file_write_at(h, ptr, len, offset, out) {
   if (e.proc || e.netId !== undefined) return 6;
   len = $t(len); offset = $t(offset);
   if (offset < 0) return 6;
+  if (len < 0) return 6;
+  if (out > 0 && !__io_dest_ok(out, 8)) return 6;
   try {
     let n = 0;
     if (len > 0) {
@@ -6063,6 +6096,7 @@ function __std_fs_file_write_all_at(h, ptr, len, offset) {
   if (e.proc || e.netId !== undefined) return 6;
   len = $t(len); offset = $t(offset);
   if (offset < 0) return 6;
+  if (len < 0) return 6;
   let sent = 0;
   try {
     if (len > 0) {
@@ -17240,6 +17274,7 @@ function __proc_stream_dead(e) {
 }
 function __proc_stream_read(e, ptr, cap, out, stdForm) {
   cap = $t(cap);
+  if (cap < 0) return 6;
   if (cap > 0 && !__proc_stream_dead(e)) {
     const resp = __proc_cmd(e.proc,
       "read " + e.which + " " + Math.min(cap, 65536));
