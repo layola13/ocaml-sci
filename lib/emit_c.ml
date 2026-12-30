@@ -15674,6 +15674,29 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_comp_buffer_len" ], false)
       | "sa_std_compress_buffer_free" when n >= 1 ->
           Some ([ "sa_cx_comp_buffer_free" ], false)
+      (* segment166 (relay 108753/108755): the
+         sa_bytes_buffer_* whole family (7 names),
+         the segment164/165 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (bytes buffer via the matching
+         sa_cx_st_bbuf_* helper, arity guards
+         mirror emit_core) *)
+      | "sa_bytes_buffer_new" when n >= 0 ->
+          Some ([ "sa_cx_st_bbuf_new" ], false)
+      | "sa_bytes_buffer_append" when n >= 3 ->
+          Some ([ "sa_cx_st_bbuf_append" ], false)
+      | "sa_bytes_buffer_append_byte" when n >= 2 ->
+          Some ([ "sa_cx_st_bbuf_append_byte" ], false)
+      | "sa_bytes_buffer_data" when n >= 1 ->
+          Some ([ "sa_cx_st_bbuf_data" ], false)
+      | "sa_bytes_buffer_len" when n >= 1 ->
+          Some ([ "sa_cx_st_bbuf_len" ], false)
+      | "sa_bytes_buffer_clear" when n >= 1 ->
+          Some ([ "sa_cx_st_bbuf_clear" ], false)
+      | "sa_bytes_buffer_free" when n >= 1 ->
+          Some ([ "sa_cx_st_bbuf_free" ], false)
       | _ -> None
     in
     match arm with
