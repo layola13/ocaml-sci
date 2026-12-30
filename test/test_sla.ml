@@ -12063,10 +12063,14 @@ let test_slabob_rattle () =
   (* Plain SLA keeps the historical grouping: without
      [@rattle_compat;] the operand postfix chain still
      swallows the cast, so the value stays [i1]. *)
-  expect_sla_error "slabob r9e plain sla cast grouping kept"
+  (* numeric audit: [!integer] is bitwise not in both
+     modes, so plain grouping [!(true as u32)] now compiles
+     and yields the bitwise complement. *)
+  expect_run "slabob r9e plain sla cast grouping kept"
     "fn main() -> i32 { \
-       let m: u32 = !true as u32; return m as i32; }"
-    "i1";
+       let m: u32 = !true as u32; \
+       if m == 4294967294u32 { return 42; } return 1; }"
+    42;
   (* slabob r9j: builtin container turbofish assoc call
      ([Vec::<u8>::new()], bob render.rt:5394) names its
      element type in the encoded qualifier, and
