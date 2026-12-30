@@ -27813,7 +27813,10 @@ and lower_method_call_rest ctx env (e : expr) recv mname args
          | Some place ->
              check_write_against_borrows ctx e.espan
                (resolve_borrow_place ctx place)
-               (borrow_group_of ctx (place_root place))
+               (borrow_group_of ctx (place_root place));
+             (* Vec-owned packed backing views point into this
+                buffer's spare bytes; reallocation frees them. *)
+             invalidate_view_origin ctx (place_root place)
          | None -> ());
       let (home, _elem) = lower_vec_value ctx env recv in
       (* Heap temp batch: fresh Vec receiver root; the
