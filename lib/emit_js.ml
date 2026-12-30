@@ -67564,6 +67564,318 @@ let condad_body orig =
     end
   end
 
+(* Tail/catch helper + paren-literal drop (js158
+   audit, checkpoint default off;
+   SA_JS_TAILCATCH=1 enables): assembled-output
+   pass, outermost (after condad).  Three stacked
+   items: (1) dispatch tail
+   [default:return _?$z(_):1}] (449 sites on
+   connect) becomes [default:return _S(_)}] with
+   helper [const _S=_=>_?$z(_):1;] after the [$A]
+   anchor -- the helper receives the pc by value
+   and returns exactly the inline conditional,
+   [$z] still throws on a bad pc; (2) stripped
+   catch [}catch(e){$A(e);return 1}] (392 sites)
+   becomes [}catch(e){return _T(e)}] with
+   [_T=e=>{$A(e);return 1}] -- [$A] rethrows
+   non-sentinel exceptions before the return,
+   exactly as inline; (3) parentheses around a
+   numeric/BigInt literal preceded by [=], [,],
+   [(], [[] or [:] and followed by [;], [,], [)],
+   []] or [}] are dropped (385 sites) -- in those
+   contexts the literal is a complete operand, so
+   precedence is unchanged (member access and
+   exponent contexts are excluded by the follower
+   set).  Guards: helper names absent from the
+   masked output, [$z]/[$A] never reassigned, the
+   [$A] anchor occurs exactly once, at least 10
+   sites per helper (else that item is skipped),
+   dynamic surface / [with(] abort, template
+   literal abort, strings/comments/regex masked
+   verbatim.  Text sim on the js157 connect:
+   raw -2,462 / gzip9 -220 / brotli11 -268
+   three-negative stacked (tail alone brotli
+   +114, catch alone gzip/brotli positive,
+   paren-literal alone three-negative; empirical
+   stacking disclosed).  Audit rejects this
+   cluster: condstore helper (1,901 sites, raw
+   -12,199 but gzip +2,329 / brotli +612);
+   store-run helper (552 runs, gzip/brotli
+   positive at real offsets); _w+exn merge
+   (gzip/brotli positive).  Please BEAR review
+   the paren-literal context argument. *)
+let tailcatch =
+  match Sys.getenv_opt "SA_JS_TAILCATCH" with
+  | Some "1" -> true
+  | _ -> false
+
+let tailcatch_body orig =
+  if not tailcatch then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis[" || contains s "with("
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let word_at pos w =
+          starts_with_at m pos w
+          && (pos = 0 || not (is_ident m.[pos - 1]))
+          && (pos + String.length w >= n
+              || not (is_ident m.[pos + String.length w]))
+        in
+        let count_word w =
+          let cnt = ref 0 in
+          for k = 0 to n - String.length w do
+            if word_at k w then incr cnt
+          done;
+          !cnt
+        in
+        let has_assign w =
+          let found = ref false in
+          let lw = String.length w in
+          for k = 0 to n - lw - 1 do
+            if
+              word_at k w && m.[k + lw] = '='
+              && (k + lw + 1 >= n
+                  || (m.[k + lw + 1] <> '='
+                      && m.[k + lw + 1] <> '>'))
+            then found := true
+          done;
+          !found
+        in
+        let anchor =
+          "function $A(e){if(e!==$X)throw e;return 0}"
+        in
+        let anchor_pos = ref (-1) in
+        let anchor_cnt = ref 0 in
+        for k = 0 to n - String.length anchor do
+          if starts_with_at m k anchor then begin
+            anchor_pos := k;
+            incr anchor_cnt
+          end
+        done;
+        if
+          count_word "_S" <> 0 || count_word "_T" <> 0
+          || has_assign "$z" || has_assign "$A"
+          || !anchor_cnt <> 1
+        then orig
+        else begin
+          let tail_edits = ref [] in
+          let catch_edits = ref [] in
+          let paren_edits = ref [] in
+          let i = ref 0 in
+          while !i < n do
+            if starts_with_at m !i "default:return _?$z(_):1}" then begin
+              tail_edits :=
+                (!i, 25, "default:return _S(_)}")
+                :: !tail_edits;
+              i := !i + 25
+            end
+            else if
+              starts_with_at m !i "}catch(e){$A(e);return 1}"
+            then begin
+              catch_edits :=
+                (!i, 25, "}catch(e){return _T(e)}")
+                :: !catch_edits;
+              i := !i + 25
+            end
+            else if
+              m.[!i] = '(' && !i > 0
+              && (m.[!i - 1] = '=' || m.[!i - 1] = ','
+                  || m.[!i - 1] = '(' || m.[!i - 1] = '['
+                  || m.[!i - 1] = ':')
+            then begin
+              let j = ref (!i + 1) in
+              if !j < n && m.[!j] = '-' then incr j;
+              let dstart = !j in
+              while !j < n && is_digit m.[!j] do incr j done;
+              if !j < n && m.[!j] = 'n' then incr j;
+              if
+                !j > dstart && !j + 1 < n && m.[!j] = ')'
+                && (m.[!j + 1] = ';' || m.[!j + 1] = ','
+                    || m.[!j + 1] = ')' || m.[!j + 1] = ']'
+                    || m.[!j + 1] = '}')
+              then begin
+                paren_edits :=
+                  (!i, !j + 1 - !i,
+                   String.sub m (!i + 1) (!j - !i - 1))
+                  :: !paren_edits;
+                i := !j + 1
+              end
+              else incr i
+            end
+            else incr i
+          done;
+          let use_tail = List.length !tail_edits >= 10 in
+          let use_catch = List.length !catch_edits >= 10 in
+          let helpers =
+            (if use_tail then "_S=_=>_?$z(_):1" else "")
+            ^ (if use_tail && use_catch then "," else "")
+            ^ (if use_catch then "_T=e=>{$A(e);return 1}" else "")
+          in
+          let edits =
+            !paren_edits
+            @ (if use_tail then !tail_edits else [])
+            @ (if use_catch then !catch_edits else [])
+            @ (if helpers = "" then []
+               else
+                 [ ( !anchor_pos + String.length anchor,
+                     0, "const " ^ helpers ^ ";" ) ])
+          in
+          if edits = [] then orig
+          else begin
+            let sorted =
+              List.sort
+                (fun (a, _, _) (b, _, _) -> compare a b)
+                edits
+            in
+            let out = Buffer.create n in
+            let last = ref 0 in
+            List.iter
+              (fun (pos, len, repl) ->
+                if pos >= !last then begin
+                  Buffer.add_substring out s !last
+                    (pos - !last);
+                  Buffer.add_string out repl;
+                  last := pos + len
+                end)
+              sorted;
+            Buffer.add_substring out s !last (n - !last);
+            Buffer.contents out
+          end
+        end
+      end
+    end
+  end
+
 (* Dispatch strip round 1 (js142 audit, default
    on; SA_JS_DISPATCH_STRIP1=0 disables):
    a third strip pass at [min_labels = 1] over
@@ -67988,7 +68300,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  condad_body
+  tailcatch_body
+    (condad_body
     (retseg_body
     (purejump_body
     (trailtrim_body
@@ -68013,4 +68326,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))))))))))))))))))))))
+    ^ join_body body)))))))))))))))))))))))
