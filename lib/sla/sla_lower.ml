@@ -22534,12 +22534,17 @@ and check_packed_call ctx span f params packed_params =
     in
     let string_projection e =
       let rec projected e = match e.edesc with
+        | Ident n -> n = p.pname && p.pty = Prim Sa_types.Ptr
         | Field _ | Index _ -> true
         | Ref b | Ref_mut b | Borrow b | Deref b -> projected b
         | _ -> false
       in projected e && place_ty e = Some (Prim Sa_types.Ptr)
     in
-    Sla_packed_borrow.output_untouched ~string_projection ~projection_safe ~call_safe p.pname callee.body
+    let alias_safe n body =
+      output_safe (depth + 1) { callee with body }
+        { p with pname = n; pty = Prim Sa_types.Ptr }
+    in
+    Sla_packed_borrow.output_untouched ~alias_safe ~string_projection ~projection_safe ~call_safe p.pname callee.body
   in
   Sla_packed_borrow.check ~output_safe:(output_safe 0 f) ~independent_string
     ~may_hold_borrow:
