@@ -1,0 +1,21 @@
+@rattle_compat;
+enum Value { List(Box<Vec<i32>>), None }
+#[inline(never)]
+fn read(pos: &Vec<Value>) -> Vec<i32> {
+    let xs = match pos.get(0) {
+        Some(Value::List(xs)) => (**xs).clone(),
+        _ => Vec::new()
+    };
+    xs
+}
+fn main() -> i32 {
+    let mut pos = Vec::new();
+    let mut values = Vec::new();
+    values.push(42);
+    pos.push(Value::List(Box::new(values)));
+    let mut first = read(&pos);
+    first[0] = 7;
+    let second = read(&pos);
+    if second.len() != 1 || second[0] != 42 { return 1; }
+    42
+}
