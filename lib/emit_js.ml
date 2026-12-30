@@ -70582,7 +70582,7 @@ let exnf6_body orig =
   end
 
 (* Condad + bang-paren outer rerun (js166 audit,
-   opt-in checkpoint; SA_JS_OUTER2=1 enables):
+   default on; SA_JS_OUTER2=0 disables):
    later clusters (fallnext2/rerun/exnmerge/exnf6)
    create fresh [if($9(X))ad(X);] statements after
    condad_body already ran (61 sites on connect),
@@ -70608,8 +70608,8 @@ let exnf6_body orig =
    Please BEAR review. *)
 let outer2 =
   match Sys.getenv_opt "SA_JS_OUTER2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let outer2_body orig =
   if not outer2 then orig
