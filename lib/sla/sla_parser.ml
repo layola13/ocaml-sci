@@ -37,6 +37,9 @@ type state = {
      [&[T][owner]] owner here; function/method parsing
      resets it before the return type and reads it after *)
   mutable slice_origin : string option;
+  (* numeric residual: function/method currently being
+     parsed, for char parameter registration *)
+  mutable cur_fn_name : string;
   (* (enum, variant, payload kind) from the token pre-scan;
      a fieldless variant must not swallow a following [{]
      (e.g. an [if] block after [e == E::A]). *)
@@ -6740,6 +6743,29 @@ let parse_param_list st =
                         true
                     | _ -> false
                   in
+                  let pchar =
+                    let peek off =
+                      st.toks.(
+                        min (st.pos + off)
+                          (Array.length st.toks - 1))
+                        .Sla_lexer.kind
+                    in
+                    match (peek 0, peek 1, peek 2, peek 3) with
+                    | Sla_lexer.Ident "char", _, _, _ -> true
+                    | ( Sla_lexer.Symbol Sla_lexer.Ampersand,
+                        Sla_lexer.Ident "char", _, _ ) -> true
+                    | ( Sla_lexer.Symbol Sla_lexer.Ampersand,
+                        Sla_lexer.Keyword "mut",
+                        Sla_lexer.Ident "char", _ ) -> true
+                    | ( Sla_lexer.Symbol Sla_lexer.Ampersand,
+                        Sla_lexer.Ident lt,
+                        Sla_lexer.Ident "char", _ )
+                      when is_lifetime_name lt -> true
+                    | _ -> false
+                  in
+                  if pchar && st.cur_fn_name <> "" then
+                    Hashtbl.replace char_param_names
+                      (st.cur_fn_name, pname) ();
                   let pty = parse_ty ~sugar_ok:false st in
                   let (pty, pref, pmut) =
                     match pty with
@@ -6832,6 +6858,7 @@ let parse_func ?(fcaps = None) ?(ffails = None) ?(is_pub = false) ?(fno_mangle =
   let sp = span st in
   expect_kw st "fn";
   let fname = expect_name st "a function name" in
+  st.cur_fn_name <- fname;
   let ftparams = parse_tparams st in
   if is_extern && ftparams <> [] then
     unsupported st "generic extern functions";
@@ -6989,6 +7016,11 @@ let parse_aggregate_decl st is_union =
         | Sla_lexer.Symbol Sla_lexer.R_paren -> advance st
         | _ ->
             ignore (accept_kw st "pub");
+            (match kind st with
+             | Sla_lexer.Ident "char" ->
+                 Hashtbl.replace char_field_names
+                   (sname, string_of_int !idx) ()
+             | _ -> ());
             let fty = parse_ty st in
             fields := (string_of_int !idx, fty) :: !fields;
             incr idx;
@@ -7016,6 +7048,10 @@ let parse_aggregate_decl st is_union =
         ignore (accept_kw st "pub");
         let fname = expect_ident st "a field name" in
         expect_sym st Sla_lexer.Colon "':' after field name";
+        (match kind st with
+         | Sla_lexer.Ident "char" ->
+             Hashtbl.replace char_field_names (sname, fname) ()
+         | _ -> ());
         let fty = parse_ty st in
         fields := (fname, fty) :: !fields;
         ignore (accept_sym st Sla_lexer.Comma);
@@ -7244,6 +7280,7 @@ let parse_method ?(trait_ctx = false) ?(proto_ok = false) st =
   let is_async = accept_kw st "async" in
   expect_kw st "fn";
   let fname = expect_name st "a method name" in
+  st.cur_fn_name <- fname;
   (* slabob R6: generic method ([fn fail<T>(&self, x: T) -> T],
      lang.rt): method type parameters join the impl's in
      [ftparams] (union at the impl merge below) and scope
@@ -11467,7 +11504,7 @@ let rec parse_program ?seed ?const_seed ?(seed_complete = false)
       enum_names = name_set seed_enums own_enums;
       generic_fn_names = name_set seed_generic_fns own_generic_fns;
       tparams = [];
-      slice_origin = None;
+      slice_origin = None; cur_fn_name = "";
       variant_kinds;
       macro_names = [];
       in_async = false;

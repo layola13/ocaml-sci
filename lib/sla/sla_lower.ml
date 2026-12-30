@@ -353,6 +353,8 @@ type ctx = {
   mutable need_char_fmt : bool;
   mutable need_radix_fmt : bool;
   mutable need_f32_fmt : bool;
+  mutable need_i128_fmt : bool;
+  mutable need_f64_fmt : bool;
   char_vars : (string, unit) Hashtbl.t;
   (* slabob P0-E: [sa_math_*] externs the float method
      surface needs, by symbol name *)
@@ -32251,21 +32253,41 @@ and parse_format span (fmt : string) =
    surface).  Shared by format [println] and computed strings
    ([format(...)] as a value, templates, concatenation).
    Aggregates are loud errors. *)
-and is_char_expr ctx (a : expr) =
+and is_char_expr ctx env (a : expr) =
   match a.edesc with
   | Int_lit (txt, _) ->
       String.length txt > 4
       && String.sub txt (String.length txt - 4) 4 = "char"
   | Ident name -> Hashtbl.mem ctx.char_vars name
+  | Field (recv, field) ->
+      (* numeric residual: a [char] struct field (written
+         type recorded by the parser; [char] is [Prim U32]
+         downstream) prints the character *)
+      let rec struct_name = function
+        | Some (Struct_ty n) -> Some n
+        | Some (Ref_ty t) | Some (Mut_ref_ty t) -> struct_name (Some t)
+        | Some (Box_ty t) | Some (Rc_ty (_, t)) -> struct_name (Some t)
+        | _ -> None
+      in
+      (match struct_name (static_ty ctx env recv) with
+       | Some n -> is_char_field n field
+       | None -> false)
   | _ -> false
 
 and lower_fmt_arg ctx env (a : expr) =
-  if is_char_expr ctx a then begin
+  if is_char_expr ctx env a then begin
     let (opnd, _ty) = lower_expr ctx env ~expected:None a in
     ctx.need_char_fmt <- true;
     `Char opnd
   end else
   match static_ty ctx env a with
+  | Some (Struct_ty ("i128" | "u128" as name)) ->
+      (* numeric residual: i128/u128 [{}] decimal via the
+         generated [__sla_write_i128] helper (128-bit
+         long division by small radix over 32-bit limbs) *)
+      let (lo, hi) = lower_u128_parts ctx env a in
+      ctx.need_i128_fmt <- true;
+      `I128 (lo, hi, name = "i128")
   | Some (Prim Sa_types.Ptr) ->
       let (t, l) = string_operand ctx env a in
       `Str (t, l)
@@ -32284,6 +32306,7 @@ and lower_fmt_arg ctx env (a : expr) =
            if is_signed_ty t then `I64 (opnd, t) else `U64 (opnd, t)
        | Prim t when is_float_ty t ->
            ctx.need_fmt_f64 <- true;
+           ctx.need_f64_fmt <- true;
            `F64 opnd
        | Prim Sa_types.F32 ->
            (* [f32] prints shortest-round-trip f32 form via
@@ -32392,6 +32415,14 @@ and lower_fmt_arg_debug ctx env (a : expr) =
   | _ -> lower_fmt_arg ctx env a
 
 and lower_fmt_arg_radix ctx env (radix, upper) (a : expr) =
+  match static_ty ctx env a with
+  | Some (Struct_ty ("i128" | "u128")) ->
+      (* radix renders the two's-complement pair at 128
+         width, like narrower signed types at their width *)
+      let (lo, hi) = lower_u128_parts ctx env a in
+      ctx.need_i128_fmt <- true;
+      `Radix128 (lo, hi, radix, upper)
+  | _ ->
   let (opnd, ty) = lower_expr ctx env ~expected:None a in
   match ty with
   | Prim t when is_integer_ty t ->
@@ -32445,7 +32476,8 @@ and fmt_arg_maxlen ctx env (a : expr) : int option =
   | Some (Prim Sa_types.I1) -> Some 5
   (* Shortest f64 text is at most 24 bytes
      ([-1.7976931348623157e+308]); 32 leaves margin. *)
-  | Some (Prim t) when is_float_ty t -> Some 32
+  | Some (Struct_ty ("i128" | "u128")) -> Some 40
+  | Some (Prim t) when is_float_ty t -> Some 340
   | _ -> if int_expr a then Some 20 else None
 
 and fmt_arg_maxima ctx env pieces args =
@@ -32456,9 +32488,9 @@ and fmt_arg_maxima ctx env pieces args =
            match static_ty ctx env a with
            | Some (Struct_ty _ | Enum_ty _) -> None
            | _ -> fmt_arg_maxlen ctx env a)
-       | `Radix _ -> Some 64
+       | `Radix _ -> Some 130
        | `Display ->
-           if is_char_expr ctx a then Some 4
+           if is_char_expr ctx env a then Some 4
            else fmt_arg_maxlen ctx env a)
     (format_hole_kinds pieces) args
 
@@ -32479,7 +32511,7 @@ and lower_computed_pieces ctx span pieces maxlen =
      same rendered bytes. *)
   let render_buf call_of =
     let scratch = fresh_reg ctx in
-    emit ctx ((scratch) ^ " = stack_alloc 64");
+    emit ctx ((scratch) ^ " = stack_alloc 512");
     let lenslot = fresh_reg ctx in
     emit ctx ((lenslot) ^ " = stack_alloc 8");
     emit ctx (call_of scratch lenslot);
@@ -32493,7 +32525,7 @@ and lower_computed_pieces ctx span pieces maxlen =
          match p with
          | `Arg (`F64 opnd) ->
              render_buf (fun scratch lenslot ->
-               "call @sa_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")")
+               "call @__sla_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 512, " ^ (lenslot) ^ ")")
          | `Arg (`F32 opnd) ->
              render_buf (fun scratch lenslot ->
                "call @__sla_fmt_f32_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")")
@@ -32502,6 +32534,23 @@ and lower_computed_pieces ctx span pieces maxlen =
                let n = fresh_reg ctx in
                emit ctx
                  ((n) ^ " = call @__sla_write_char(" ^ (scratch) ^ ", 0, " ^ ((operand_text opnd)) ^ ")");
+               "store " ^ (lenslot) ^ "+0, " ^ (n) ^ " as u64")
+         | `Arg (`I128 (lo, hi, signed)) ->
+             render_buf (fun scratch lenslot ->
+               let n = fresh_reg ctx in
+               emit ctx
+                 ((n) ^ " = call @__sla_write_i128(" ^ (scratch)
+                  ^ ", 0, " ^ (lo) ^ ", " ^ (hi) ^ ", 10, 0, "
+                  ^ (if signed then "1" else "0") ^ ")");
+               "store " ^ (lenslot) ^ "+0, " ^ (n) ^ " as u64")
+         | `Arg (`Radix128 (lo, hi, radix, upper)) ->
+             render_buf (fun scratch lenslot ->
+               let n = fresh_reg ctx in
+               emit ctx
+                 ((n) ^ " = call @__sla_write_i128(" ^ (scratch)
+                  ^ ", 0, " ^ (lo) ^ ", " ^ (hi) ^ ", "
+                  ^ string_of_int radix ^ ", "
+                  ^ (if upper then "1" else "0") ^ ", 0)");
                "store " ^ (lenslot) ^ "+0, " ^ (n) ^ " as u64")
          | `Arg (`Radix (opnd, t, radix, upper)) ->
              let v =
@@ -32595,7 +32644,7 @@ and lower_computed_pieces ctx span pieces maxlen =
              ((n) ^ " = call @__sla_u64_len(" ^ ((operand_text v)) ^ ")");
            add_len n
        | `Arg (`F64buf (_scratch, lenr)) -> add_len lenr
-       | `Arg (`F64 _ | `F32 _ | `Char _ | `Radix _) ->
+       | `Arg (`F64 _ | `F32 _ | `Char _ | `Radix _ | `I128 _ | `Radix128 _) ->
            err span "internal: unrendered format piece")
     pieces;
   let buf = fresh_reg ctx in
@@ -32675,7 +32724,7 @@ and lower_computed_pieces ctx span pieces maxlen =
              ("call @__sla_copy_bytes(" ^ (dst) ^ ", " ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")");
            emit ctx ("!" ^ (dst));
            advance lenr
-       | `Arg (`F64 _ | `F32 _ | `Char _ | `Radix _) ->
+       | `Arg (`F64 _ | `F32 _ | `Char _ | `Radix _ | `I128 _ | `Radix128 _) ->
            err span "internal: unrendered format piece")
     pieces;
   let term = fresh_reg ctx in
@@ -32756,7 +32805,7 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
           | `Bool _ -> ctx.need_print_bool <- true
           | `I64 _ -> ctx.need_print_i64 <- true
           | `U64 _ -> ctx.need_print_u64 <- true
-          | `F64 _ | `F32 _ | `Char _ | `Radix _ -> ()
+          | `F64 _ | `F32 _ | `Char _ | `Radix _ | `I128 _ | `Radix128 _ -> ()
           | `F64buf _ -> ()
           | `Str _ -> ());
          r)
@@ -32809,11 +32858,11 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
                   ("call @__sla_print_u64(" ^ ((operand_text v)) ^ ")")
             | `F64 opnd ->
                 let scratch = fresh_reg ctx in
-                emit ctx ((scratch) ^ " = stack_alloc 64");
+                emit ctx ((scratch) ^ " = stack_alloc 512");
                 let lenslot = fresh_reg ctx in
                 emit ctx ((lenslot) ^ " = stack_alloc 8");
                 emit ctx
-                  ("call @sa_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")");
+                  ("call @__sla_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 512, " ^ (lenslot) ^ ")");
                 let lenr = fresh_reg ctx in
                 emit ctx
                   ((lenr) ^ " = load " ^ (lenslot) ^ "+0 as u64");
@@ -32821,7 +32870,7 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
                   ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
             | `F32 opnd ->
                 let scratch = fresh_reg ctx in
-                emit ctx ((scratch) ^ " = stack_alloc 64");
+                emit ctx ((scratch) ^ " = stack_alloc 512");
                 let lenslot = fresh_reg ctx in
                 emit ctx ((lenslot) ^ " = stack_alloc 8");
                 emit ctx
@@ -32864,13 +32913,34 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
                   end else v
                 in
                 let scratch = fresh_reg ctx in
-                emit ctx ((scratch) ^ " = stack_alloc 64");
+                emit ctx ((scratch) ^ " = stack_alloc 512");
                 let lenr = fresh_reg ctx in
                 emit ctx
                   ((lenr) ^ " = call @__sla_write_radix(" ^ (scratch)
                    ^ ", 0, " ^ ((operand_text v)) ^ ", "
                    ^ string_of_int radix ^ ", "
                    ^ (if upper then "1" else "0") ^ ")");
+                emit ctx
+                  ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
+            | `I128 (lo, hi, signed) ->
+                let scratch = fresh_reg ctx in
+                emit ctx ((scratch) ^ " = stack_alloc 64");
+                let lenr = fresh_reg ctx in
+                emit ctx
+                  ((lenr) ^ " = call @__sla_write_i128(" ^ (scratch)
+                   ^ ", 0, " ^ (lo) ^ ", " ^ (hi) ^ ", 10, 0, "
+                   ^ (if signed then "1" else "0") ^ ")");
+                emit ctx
+                  ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
+            | `Radix128 (lo, hi, radix, upper) ->
+                let scratch = fresh_reg ctx in
+                emit ctx ((scratch) ^ " = stack_alloc 160");
+                let lenr = fresh_reg ctx in
+                emit ctx
+                  ((lenr) ^ " = call @__sla_write_i128(" ^ (scratch)
+                   ^ ", 0, " ^ (lo) ^ ", " ^ (hi) ^ ", "
+                   ^ string_of_int radix ^ ", "
+                   ^ (if upper then "1" else "0") ^ ", 0)");
                 emit ctx
                   ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
             | `F64buf _ -> err span "internal: rendered float piece"))
@@ -40801,6 +40871,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              String.length txt > 4
              && String.sub txt (String.length txt - 4) 4 = "char"
          | Ident src -> Hashtbl.mem ctx.char_vars src
+         | Field _ -> is_char_expr ctx env value
          | _ -> false
        in
        if is_char_init then Hashtbl.replace ctx.char_vars name ()
@@ -44234,6 +44305,11 @@ let lower_func_body ctx (f : func_decl) =
   Hashtbl.clear ctx.char_vars;
   List.iter
     (fun (p : param) ->
+       if is_char_param f.fname p.pname then
+         Hashtbl.replace ctx.char_vars p.pname ())
+    f.params;
+  List.iter
+    (fun (p : param) ->
        (* slabob r8c GHA fix round 3: a [&str] parameter
           borrows the string pair; it does not own the
           bytes, so by-value uses copy and never mark it
@@ -47016,6 +47092,7 @@ let lower_program (prog : program) : string =
       simd_helpers = Hashtbl.create 16; simd_helper_order = [];
       need_fmt_f64 = false; need_char_fmt = false;
       need_radix_fmt = false; need_f32_fmt = false;
+      need_i128_fmt = false; need_f64_fmt = false;
       char_vars = Hashtbl.create 16;
       need_math = []; loops = [];
       borrow_params = Hashtbl.create 8;
@@ -48205,6 +48282,21 @@ let lower_program (prog : program) : string =
         same = eq cbits, bits\n\
         br same -> L_F32_ACCEPT, L_F32_NEXTPREC\n\
        L_F32_ACCEPT:\n\
+        cge2 = ugt clen, 1\n\
+        br cge2 -> L_F32_STRIP_Q, L_F32_COPY_OUT\n\
+       L_F32_STRIP_Q:\n\
+        cidx = sub clen, 2\n\
+        cp2 = ptr_add cbuf, cidx\n\
+        cc0 = load cp2+0 as u8\n\
+        cc1 = load cp2+1 as u8\n\
+        !cp2\n\
+        cdot = eq cc0, 46\n\
+        czero = eq cc1, 48\n\
+        cboth = and cdot, czero\n\
+        br cboth -> L_F32_STRIP, L_F32_COPY_OUT\n\
+       L_F32_STRIP:\n\
+        clen = sub clen, 2\n\
+       L_F32_COPY_OUT:\n\
         memmove out, cbuf, clen\n\
         store lenout+0, clen as u64\n\
         return\n\
@@ -48212,6 +48304,21 @@ let lower_program (prog : program) : string =
         prec = add prec, 1\n\
         jmp L_F32_PREC\n\
        L_F32_FALLBACK:\n\
+        fge2 = ugt n, 1\n\
+        br fge2 -> L_F32_FSTRIP_Q, L_F32_FCOPY\n\
+       L_F32_FSTRIP_Q:\n\
+        fidx = sub n, 2\n\
+        fp2 = ptr_add tmp, fidx\n\
+        fc0 = load fp2+0 as u8\n\
+        fc1 = load fp2+1 as u8\n\
+        !fp2\n\
+        fdot = eq fc0, 46\n\
+        fzero = eq fc1, 48\n\
+        fboth = and fdot, fzero\n\
+        br fboth -> L_F32_FSTRIP, L_F32_FCOPY\n\
+       L_F32_FSTRIP:\n\
+        n = sub n, 2\n\
+       L_F32_FCOPY:\n\
         memmove out, tmp, n\n\
         store lenout+0, n as u64\n\
         return\n\
@@ -48277,6 +48384,711 @@ let lower_program (prog : program) : string =
       \ !p\n\
       \ o = add off, 4\n\
       \ return o\n\n";
+  if ctx.need_i128_fmt then
+    Buffer.add_string head
+      "@__sla_write_i128(dst: ptr, off: u64, lo: u64, hi: u64, radix: u64, upper: i1, signed: i1) -> u64:\n\
+       L_ENTRY:\n\
+        sb = lshr hi, 63\n\
+        s64 = zext signed as u64\n\
+        isneg = and s64, sb\n\
+        br isneg -> L_W128_NEG, L_W128_LIMBS\n\
+       L_W128_NEG:\n\
+        p = ptr_add dst, off\n\
+        store p+0, 45 as u8\n\
+        !p\n\
+        off = add off, 1\n\
+        olo = add lo, 0\n\
+        lo = neg lo\n\
+        hi = neg hi\n\
+        nz = ne olo, 0\n\
+        br nz -> L_W128_BORROW, L_W128_LIMBS\n\
+       L_W128_BORROW:\n\
+        hi = sub hi, 1\n\
+       L_W128_LIMBS:\n\
+        limbs = stack_alloc 32\n\
+        a0 = and lo, 4294967295\n\
+        store limbs+0, a0 as u64\n\
+        a1 = lshr lo, 32\n\
+        store limbs+8, a1 as u64\n\
+        a2 = and hi, 4294967295\n\
+        store limbs+16, a2 as u64\n\
+        a3 = lshr hi, 32\n\
+        store limbs+24, a3 as u64\n\
+        tmp = stack_alloc 160\n\
+        n = 0 as u64\n\
+       L_W128_LOOP:\n\
+        rem = 0 as u64\n\
+        i = 4 as u64\n\
+       L_W128_DIV:\n\
+        iz = eq i, 0\n\
+        br iz -> L_W128_DIGIT, L_W128_DIV_BODY\n\
+       L_W128_DIV_BODY:\n\
+        i = sub i, 1\n\
+        ioff = mul i, 8\n\
+        lp = ptr_add limbs, ioff\n\
+        limb = load lp+0 as u64\n\
+        cur = shl rem, 32\n\
+        cur = or cur, limb\n\
+        q = udiv cur, radix\n\
+        rem = urem cur, radix\n\
+        store lp+0, q as u64\n\
+        !lp\n\
+        jmp L_W128_DIV\n\
+       L_W128_DIGIT:\n\
+        isdig = ugt 10, rem\n\
+        br isdig -> L_W128_DDIG, L_W128_DALPHA\n\
+       L_W128_DDIG:\n\
+        d = add rem, 48\n\
+        jmp L_W128_DSTORE\n\
+       L_W128_DALPHA:\n\
+        br upper -> L_W128_DUP, L_W128_DLO\n\
+       L_W128_DUP:\n\
+        d = add rem, 55\n\
+        jmp L_W128_DSTORE\n\
+       L_W128_DLO:\n\
+        d = add rem, 87\n\
+       L_W128_DSTORE:\n\
+        tp = ptr_add tmp, n\n\
+        store tp+0, d as u8\n\
+        !tp\n\
+        n = add n, 1\n\
+        l0 = load limbs+0 as u64\n\
+        l1 = load limbs+8 as u64\n\
+        l2 = load limbs+16 as u64\n\
+        l3 = load limbs+24 as u64\n\
+        any01 = or l0, l1\n\
+        any23 = or l2, l3\n\
+        any = or any01, any23\n\
+        more = ne any, 0\n\
+        br more -> L_W128_LOOP, L_W128_COPY\n\
+       L_W128_COPY:\n\
+        j = 0 as u64\n\
+       L_W128_COPY_LOOP:\n\
+        done = eq j, n\n\
+        br done -> L_W128_DONE, L_W128_COPY_BODY\n\
+       L_W128_COPY_BODY:\n\
+        srcidx = sub n, 1\n\
+        srcidx = sub srcidx, j\n\
+        sp = ptr_add tmp, srcidx\n\
+        ch = load sp+0 as u8\n\
+        !sp\n\
+        dstidx = add off, j\n\
+        dp = ptr_add dst, dstidx\n\
+        store dp+0, ch as u8\n\
+        !dp\n\
+        j = add j, 1\n\
+        jmp L_W128_COPY_LOOP\n\
+       L_W128_DONE:\n\
+        o = add off, n\n\
+        return o\n\
+       \n\
+       ";
+  if ctx.need_f64_fmt then
+    Buffer.add_string head
+      "@__sla_fmt_f64_shortest_into(v: f64, out: ptr, cap: u64, lenout: ptr) -> void:\n\
+       L_ENTRY:\n\
+        slot = stack_alloc 8\n\
+        store slot+0, v as f64\n\
+        bits = load slot+0 as u64\n\
+        !slot\n\
+        sign = lshr bits, 63\n\
+        expbits = lshr bits, 52\n\
+        expbits = and expbits, 2047\n\
+        frac = and bits, 4503599627370495\n\
+        is2047 = eq expbits, 2047\n\
+        br is2047 -> L_F64_SPECIAL, L_F64_RANGE\n\
+       L_F64_SPECIAL:\n\
+        isnan = ne frac, 0\n\
+        br isnan -> L_F64_NAN, L_F64_INF\n\
+       L_F64_NAN:\n\
+        store out+0, 78 as u8\n\
+        store out+1, 97 as u8\n\
+        store out+2, 78 as u8\n\
+        store lenout+0, 3 as u64\n\
+        return\n\
+       L_F64_INF:\n\
+        sgn = eq sign, 1\n\
+        br sgn -> L_F64_NINF, L_F64_PINF\n\
+       L_F64_NINF:\n\
+        store out+0, 45 as u8\n\
+        store out+1, 105 as u8\n\
+        store out+2, 110 as u8\n\
+        store out+3, 102 as u8\n\
+        store lenout+0, 4 as u64\n\
+        return\n\
+       L_F64_PINF:\n\
+        store out+0, 105 as u8\n\
+        store out+1, 110 as u8\n\
+        store out+2, 102 as u8\n\
+        store lenout+0, 3 as u64\n\
+        return\n\
+       L_F64_RANGE:\n\
+        aw = add v, 0.0\n\
+        wneg = fcmp_lt v, 0.0\n\
+        br wneg -> L_F64_AW_NEG, L_F64_AW_OK\n\
+       L_F64_AW_NEG:\n\
+        aw = fneg v\n\
+       L_F64_AW_OK:\n\
+        big = fcmp_ge aw, 9000000000000000000.0\n\
+        br big -> L_F64_EXACT, L_F64_SMALLQ\n\
+       L_F64_SMALLQ:\n\
+        azero = fcmp_eq aw, 0.0\n\
+        br azero -> L_F64_RUNTIME, L_F64_SMALL2\n\
+       L_F64_SMALL2:\n\
+        small = fcmp_lt aw, 0.0000000000000001\n\
+        br small -> L_F64_EXACT, L_F64_RUNTIME\n\
+       L_F64_RUNTIME:\n\
+        call @sa_fmt_f64_shortest_into(v, out, cap, lenout)\n\
+        rlen2 = load lenout+0 as u64\n\
+        rge2 = ugt rlen2, 1\n\
+        br rge2 -> L_F64_RSTRIP_Q, L_F64_RRET\n\
+       L_F64_RSTRIP_Q:\n\
+        ridx = sub rlen2, 2\n\
+        rp2 = ptr_add out, ridx\n\
+        rc0 = load rp2+0 as u8\n\
+        rc1 = load rp2+1 as u8\n\
+        !rp2\n\
+        rdot = eq rc0, 46\n\
+        rzero = eq rc1, 48\n\
+        rboth = and rdot, rzero\n\
+        br rboth -> L_F64_RSTRIP, L_F64_RRET\n\
+       L_F64_RSTRIP:\n\
+        rlen2 = sub rlen2, 2\n\
+        store lenout+0, rlen2 as u64\n\
+       L_F64_RRET:\n\
+        return\n\
+       L_F64_EXACT:\n\
+        issub = eq expbits, 0\n\
+        br issub -> L_F64_SUB, L_F64_NORM\n\
+       L_F64_SUB:\n\
+        mant = add frac, 0\n\
+        eval = -1074 as i64\n\
+        jmp L_F64_LIMBS\n\
+       L_F64_NORM:\n\
+        mant = add frac, 4503599627370496\n\
+        eval = expbits as i64\n\
+        eval = sub eval, 1075\n\
+       L_F64_LIMBS:\n\
+        limbs = stack_alloc 1024\n\
+        l0 = and mant, 4294967295\n\
+        store limbs+0, l0 as u64\n\
+        l1 = lshr mant, 32\n\
+        store limbs+8, l1 as u64\n\
+        nlimb = 2 as u64\n\
+        epos = sgt eval, 0\n\
+        br epos -> L_F64_MUL2, L_F64_MUL5Q\n\
+       L_F64_MUL2:\n\
+        mulv = 2 as u64\n\
+        count = eval as u64\n\
+        expadj = 0 as i64\n\
+        jmp L_F64_MUL\n\
+       L_F64_MUL5Q:\n\
+        eneg = slt eval, 0\n\
+        br eneg -> L_F64_MUL5, L_F64_GROUPS\n\
+       L_F64_MUL5:\n\
+        mulv = 5 as u64\n\
+        count = neg eval\n\
+        count = count as u64\n\
+        expadj = add eval, 0\n\
+       L_F64_MUL:\n\
+        iter = 0 as u64\n\
+       L_F64_MUL_LOOP:\n\
+        mdone = eq iter, count\n\
+        br mdone -> L_F64_GROUPS, L_F64_MUL_BODY\n\
+       L_F64_MUL_BODY:\n\
+        carry = 0 as u64\n\
+        i = 0 as u64\n\
+       L_F64_MUL_LIMB:\n\
+        ldone = eq i, nlimb\n\
+        br ldone -> L_F64_MUL_CARRY, L_F64_MUL_LIMB_BODY\n\
+       L_F64_MUL_LIMB_BODY:\n\
+        ioff = mul i, 8\n\
+        lp = ptr_add limbs, ioff\n\
+        limb = load lp+0 as u64\n\
+        cur = mul limb, mulv\n\
+        cur = add cur, carry\n\
+        nlimbval = and cur, 4294967295\n\
+        store lp+0, nlimbval as u64\n\
+        !lp\n\
+        carry = lshr cur, 32\n\
+        i = add i, 1\n\
+        jmp L_F64_MUL_LIMB\n\
+       L_F64_MUL_CARRY:\n\
+        cz = eq carry, 0\n\
+        br cz -> L_F64_MUL_NEXT, L_F64_MUL_GROW\n\
+       L_F64_MUL_GROW:\n\
+        ioff = mul nlimb, 8\n\
+        lp = ptr_add limbs, ioff\n\
+        store lp+0, carry as u64\n\
+        !lp\n\
+        nlimb = add nlimb, 1\n\
+       L_F64_MUL_NEXT:\n\
+        iter = add iter, 1\n\
+        jmp L_F64_MUL_LOOP\n\
+       L_F64_GROUPS:\n\
+        gbuf = stack_alloc 1024\n\
+        ng = 0 as u64\n\
+       L_F64_GROUP_LOOP:\n\
+        gdone = eq nlimb, 0\n\
+        br gdone -> L_F64_DIGITS, L_F64_GROUP_BODY\n\
+       L_F64_GROUP_BODY:\n\
+        rem = 0 as u64\n\
+        i = add nlimb, 0\n\
+       L_F64_DIV_LOOP:\n\
+        iz = eq i, 0\n\
+        br iz -> L_F64_GROUP_STORE, L_F64_DIV_BODY\n\
+       L_F64_DIV_BODY:\n\
+        i = sub i, 1\n\
+        ioff = mul i, 8\n\
+        lp = ptr_add limbs, ioff\n\
+        limb = load lp+0 as u64\n\
+        cur = shl rem, 32\n\
+        cur = or cur, limb\n\
+        q = udiv cur, 1000000000\n\
+        rem = urem cur, 1000000000\n\
+        store lp+0, q as u64\n\
+        !lp\n\
+        jmp L_F64_DIV_LOOP\n\
+       L_F64_GROUP_STORE:\n\
+        goff = mul ng, 8\n\
+        gp = ptr_add gbuf, goff\n\
+        store gp+0, rem as u64\n\
+        !gp\n\
+        ng = add ng, 1\n\
+       L_F64_TRIM_LIMB:\n\
+        tz = eq nlimb, 0\n\
+        br tz -> L_F64_GROUP_LOOP, L_F64_TRIM_CHECK\n\
+       L_F64_TRIM_CHECK:\n\
+        topidx = sub nlimb, 1\n\
+        toff = mul topidx, 8\n\
+        tp2 = ptr_add limbs, toff\n\
+        top = load tp2+0 as u64\n\
+        !tp2\n\
+        topz = eq top, 0\n\
+        br topz -> L_F64_LIMB_DEC, L_F64_GROUP_LOOP\n\
+       L_F64_LIMB_DEC:\n\
+        nlimb = sub nlimb, 1\n\
+        jmp L_F64_TRIM_LIMB\n\
+       L_F64_DIGITS:\n\
+        dbuf = stack_alloc 1024\n\
+        nd = mul ng, 9\n\
+        gi = 0 as u64\n\
+       L_F64_DIG_GROUP:\n\
+        gdone2 = eq gi, ng\n\
+        br gdone2 -> L_F64_FIND, L_F64_DIG_GROUP_BODY\n\
+       L_F64_DIG_GROUP_BODY:\n\
+        goff = mul gi, 8\n\
+        gp = ptr_add gbuf, goff\n\
+        gval = load gp+0 as u64\n\
+        !gp\n\
+        pos = sub ng, 1\n\
+        pos = sub pos, gi\n\
+        pos = mul pos, 9\n\
+        k = 9 as u64\n\
+       L_F64_DIG_K:\n\
+        kz = eq k, 0\n\
+        br kz -> L_F64_DIG_GROUP_NEXT, L_F64_DIG_K_BODY\n\
+       L_F64_DIG_K_BODY:\n\
+        k = sub k, 1\n\
+        dig = urem gval, 10\n\
+        gval = udiv gval, 10\n\
+        didx = add pos, k\n\
+        dp = ptr_add dbuf, didx\n\
+        store dp+0, dig as u8\n\
+        !dp\n\
+        jmp L_F64_DIG_K\n\
+       L_F64_DIG_GROUP_NEXT:\n\
+        gi = add gi, 1\n\
+        jmp L_F64_DIG_GROUP\n\
+       L_F64_FIND:\n\
+        f = 0 as u64\n\
+       L_F64_FIND_LOOP:\n\
+        fdone = eq f, nd\n\
+        br fdone -> L_F64_FALLBACK, L_F64_FIND_BODY\n\
+       L_F64_FIND_BODY:\n\
+        fp = ptr_add dbuf, f\n\
+        fd = load fp+0 as u8\n\
+        !fp\n\
+        fnz = ne fd, 0\n\
+        br fnz -> L_F64_FOUND, L_F64_FIND_NEXT\n\
+       L_F64_FIND_NEXT:\n\
+        f = add f, 1\n\
+        jmp L_F64_FIND_LOOP\n\
+       L_F64_FOUND:\n\
+        ndeff = sub nd, f\n\
+        ndeffi = ndeff as i64\n\
+        point = add ndeffi, expadj\n\
+        prec = 1 as u64\n\
+       L_F64_PREC:\n\
+        pdone = ugt prec, 17\n\
+        br pdone -> L_F64_FALLBACK, L_F64_PREC_BODY\n\
+       L_F64_PREC_BODY:\n\
+        rbuf = stack_alloc 32\n\
+        j = 0 as u64\n\
+       L_F64_COPY:\n\
+        cdone = eq j, prec\n\
+        br cdone -> L_F64_COPIED, L_F64_COPY_BODY\n\
+       L_F64_COPY_BODY:\n\
+        idx = add f, j\n\
+        inr = ugt nd, idx\n\
+        br inr -> L_F64_COPY_IN, L_F64_COPY_ZERO\n\
+       L_F64_COPY_IN:\n\
+        sp = ptr_add dbuf, idx\n\
+        sd = load sp+0 as u8\n\
+        !sp\n\
+        jmp L_F64_COPY_STORE\n\
+       L_F64_COPY_ZERO:\n\
+        sd = 0 as u64\n\
+       L_F64_COPY_STORE:\n\
+        rp = ptr_add rbuf, j\n\
+        store rp+0, sd as u8\n\
+        !rp\n\
+        j = add j, 1\n\
+        jmp L_F64_COPY\n\
+       L_F64_COPIED:\n\
+        nidx = add f, prec\n\
+        ninr = ugt nd, nidx\n\
+        br ninr -> L_F64_NEXTDIG, L_F64_NEXTZERO\n\
+       L_F64_NEXTDIG:\n\
+        np = ptr_add dbuf, nidx\n\
+        ndig = load np+0 as u8\n\
+        !np\n\
+        jmp L_F64_ROUNDQ\n\
+       L_F64_NEXTZERO:\n\
+        ndig = 0 as u64\n\
+       L_F64_ROUNDQ:\n\
+        expcur = add point, 0\n\
+        roundup = ugt ndig, 4\n\
+        br roundup -> L_F64_ROUND, L_F64_TRIM\n\
+       L_F64_ROUND:\n\
+        k = add prec, 0\n\
+       L_F64_ROUND_LOOP:\n\
+        kzero = eq k, 0\n\
+        br kzero -> L_F64_OVERFLOW, L_F64_ROUND_BODY\n\
+       L_F64_ROUND_BODY:\n\
+        k = sub k, 1\n\
+        kp = ptr_add rbuf, k\n\
+        kd = load kp+0 as u8\n\
+        kd = add kd, 1\n\
+        klt = ugt 10, kd\n\
+        br klt -> L_F64_ROUND_OK, L_F64_ROUND_CARRY\n\
+       L_F64_ROUND_OK:\n\
+        store kp+0, kd as u8\n\
+        !kp\n\
+        jmp L_F64_TRIM\n\
+       L_F64_ROUND_CARRY:\n\
+        store kp+0, 0 as u8\n\
+        !kp\n\
+        jmp L_F64_ROUND_LOOP\n\
+       L_F64_OVERFLOW:\n\
+        rp0 = ptr_add rbuf, 0\n\
+        store rp0+0, 1 as u8\n\
+        !rp0\n\
+        expcur = add point, 1\n\
+       L_F64_TRIM:\n\
+        rlen = add prec, 0\n\
+       L_F64_TRIM_LOOP:\n\
+        rone = eq rlen, 1\n\
+        br rone -> L_F64_BUILD, L_F64_TRIM_BODY\n\
+       L_F64_TRIM_BODY:\n\
+        tlast = sub rlen, 1\n\
+        tp = ptr_add rbuf, tlast\n\
+        td = load tp+0 as u8\n\
+        !tp\n\
+        tzero = eq td, 0\n\
+        br tzero -> L_F64_TRIM_DEC, L_F64_BUILD\n\
+       L_F64_TRIM_DEC:\n\
+        rlen = sub rlen, 1\n\
+        jmp L_F64_TRIM_LOOP\n\
+       L_F64_BUILD:\n\
+        cbuf = stack_alloc 512\n\
+        clen = 0 as u64\n\
+        hass = eq sign, 1\n\
+        br hass -> L_F64_BSIGN, L_F64_BFORM\n\
+       L_F64_BSIGN:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 45 as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+       L_F64_BFORM:\n\
+        epos = sgt expcur, 0\n\
+        br epos -> L_F64_BPOS, L_F64_BNEG\n\
+       L_F64_BNEG:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 48 as u8\n\
+        store cp+1, 46 as u8\n\
+        !cp\n\
+        clen = add clen, 2\n\
+        zeros = neg expcur\n\
+        zeros = zeros as u64\n\
+        z = 0 as u64\n\
+       L_F64_BZEROS:\n\
+        zdone = eq z, zeros\n\
+        br zdone -> L_F64_BDIGITS, L_F64_BZERO_BODY\n\
+       L_F64_BZERO_BODY:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 48 as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        z = add z, 1\n\
+        jmp L_F64_BZEROS\n\
+       L_F64_BDIGITS:\n\
+        j = 0 as u64\n\
+       L_F64_BDIG_LOOP:\n\
+        bdone = eq j, rlen\n\
+        br bdone -> L_F64_PARSE, L_F64_BDIG_BODY\n\
+       L_F64_BDIG_BODY:\n\
+        rp = ptr_add rbuf, j\n\
+        rd = load rp+0 as u8\n\
+        !rp\n\
+        cp = ptr_add cbuf, clen\n\
+        ca = add rd, 48\n\
+        store cp+0, ca as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        j = add j, 1\n\
+        jmp L_F64_BDIG_LOOP\n\
+       L_F64_BPOS:\n\
+        eu = expcur as u64\n\
+        ege = ugt eu, rlen\n\
+        eeq = eq eu, rlen\n\
+        ege2 = or ege, eeq\n\
+        br ege2 -> L_F64_BINT, L_F64_BFRAC\n\
+       L_F64_BINT:\n\
+        j = 0 as u64\n\
+       L_F64_BINT_LOOP:\n\
+        bdone = eq j, rlen\n\
+        br bdone -> L_F64_BINT_ZEROS, L_F64_BINT_BODY\n\
+       L_F64_BINT_BODY:\n\
+        rp = ptr_add rbuf, j\n\
+        rd = load rp+0 as u8\n\
+        !rp\n\
+        cp = ptr_add cbuf, clen\n\
+        ca = add rd, 48\n\
+        store cp+0, ca as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        j = add j, 1\n\
+        jmp L_F64_BINT_LOOP\n\
+       L_F64_BINT_ZEROS:\n\
+        zeros = sub eu, rlen\n\
+        z = 0 as u64\n\
+       L_F64_BINT_ZLOOP:\n\
+        zdone = eq z, zeros\n\
+        br zdone -> L_F64_BDOT0, L_F64_BINT_ZBODY\n\
+       L_F64_BINT_ZBODY:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 48 as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        z = add z, 1\n\
+        jmp L_F64_BINT_ZLOOP\n\
+       L_F64_BDOT0:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 46 as u8\n\
+        store cp+1, 48 as u8\n\
+        !cp\n\
+        clen = add clen, 2\n\
+        jmp L_F64_PARSE\n\
+       L_F64_BFRAC:\n\
+        j = 0 as u64\n\
+       L_F64_BFRAC_LOOP:\n\
+        bdone = eq j, rlen\n\
+        br bdone -> L_F64_PARSE, L_F64_BFRAC_BODY\n\
+       L_F64_BFRAC_BODY:\n\
+        isdotpos = eq j, eu\n\
+        br isdotpos -> L_F64_BFRAC_DOT, L_F64_BFRAC_DIG\n\
+       L_F64_BFRAC_DOT:\n\
+        cp = ptr_add cbuf, clen\n\
+        store cp+0, 46 as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+       L_F64_BFRAC_DIG:\n\
+        rp = ptr_add rbuf, j\n\
+        rd = load rp+0 as u8\n\
+        !rp\n\
+        cp = ptr_add cbuf, clen\n\
+        ca = add rd, 48\n\
+        store cp+0, ca as u8\n\
+        !cp\n\
+        clen = add clen, 1\n\
+        j = add j, 1\n\
+        jmp L_F64_BFRAC_LOOP\n\
+       L_F64_PARSE:\n\
+        mantint = 0.0 as f64\n\
+        j = 0 as u64\n\
+       L_F64_PARSE_LOOP:\n\
+        pdone2 = eq j, rlen\n\
+        br pdone2 -> L_F64_ATTEMPT_INIT, L_F64_PARSE_BODY\n\
+       L_F64_PARSE_BODY:\n\
+        rp = ptr_add rbuf, j\n\
+        rd = load rp+0 as u8\n\
+        !rp\n\
+        rdf = sitofp rd as f64\n\
+        mantint = fmul mantint, 10.0\n\
+        mantint = fadd mantint, rdf\n\
+        j = add j, 1\n\
+        jmp L_F64_PARSE_LOOP\n\
+       L_F64_ATTEMPT_INIT:\n\
+        attempt = 0 as u64\n\
+       L_F64_ATTEMPT:\n\
+        aoff = urem attempt, 3\n\
+        ashift = udiv attempt, 3\n\
+        o1 = eq aoff, 1\n\
+        br o1 -> L_F64_ATT_P1, L_F64_ATT_Q2\n\
+       L_F64_ATT_P1:\n\
+        mantf = fadd mantint, 1.0\n\
+        jmp L_F64_ATT_SHIFT\n\
+       L_F64_ATT_Q2:\n\
+        o2 = eq aoff, 2\n\
+        br o2 -> L_F64_ATT_M1, L_F64_ATT_0\n\
+       L_F64_ATT_M1:\n\
+        mantf = fsub mantint, 1.0\n\
+        jmp L_F64_ATT_SHIFT\n\
+       L_F64_ATT_0:\n\
+        mantf = add mantint, 0.0\n\
+       L_F64_ATT_SHIFT:\n\
+        rleni = rlen as i64\n\
+        scale = sub expcur, rleni\n\
+        s1 = eq ashift, 1\n\
+        br s1 -> L_F64_ATT_DIV10, L_F64_ATT_QS2\n\
+       L_F64_ATT_DIV10:\n\
+        mantf = fdiv mantf, 10.0\n\
+        scale = add scale, 1\n\
+        jmp L_F64_SCALE_INIT\n\
+       L_F64_ATT_QS2:\n\
+        s2 = eq ashift, 2\n\
+        br s2 -> L_F64_ATT_MUL10, L_F64_SCALE_INIT\n\
+       L_F64_ATT_MUL10:\n\
+        mantf = fmul mantf, 10.0\n\
+        scale = sub scale, 1\n\
+       L_F64_SCALE_INIT:\n\
+        sneg308 = slt scale, -308\n\
+        br sneg308 -> L_F64_SCALE_PRE, L_F64_POW_INIT\n\
+       L_F64_SCALE_PRE:\n\
+        mantf = fdiv mantf, 1e308\n\
+        scale = add scale, 308\n\
+       L_F64_POW_INIT:\n\
+        powv = 1.0 as f64\n\
+        spos = sgt scale, 0\n\
+        br spos -> L_F64_POW_POS, L_F64_POW_NEG\n\
+       L_F64_POW_POS:\n\
+        pn = scale as u64\n\
+        jmp L_F64_POW_BITS\n\
+       L_F64_POW_NEG:\n\
+        pn = neg scale\n\
+        pn = pn as u64\n\
+       L_F64_POW_BITS:\n\
+        b = and pn, 1\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_B2, L_F64_POW_M1\n\
+       L_F64_POW_M1:\n\
+        powv = fmul powv, 10.0\n\
+       L_F64_POW_B2:\n\
+        b = and pn, 2\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_B4, L_F64_POW_M2\n\
+       L_F64_POW_M2:\n\
+        powv = fmul powv, 100.0\n\
+       L_F64_POW_B4:\n\
+        b = and pn, 4\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_B8, L_F64_POW_M4\n\
+       L_F64_POW_M4:\n\
+        powv = fmul powv, 10000.0\n\
+       L_F64_POW_B8:\n\
+        b = and pn, 8\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_B16, L_F64_POW_M8\n\
+       L_F64_POW_M8:\n\
+        powv = fmul powv, 100000000.0\n\
+       L_F64_POW_B16:\n\
+        b = and pn, 16\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_B32, L_F64_POW_M16\n\
+       L_F64_POW_M16:\n\
+        powv = fmul powv, 10000000000000000.0\n\
+       L_F64_POW_B32:\n\
+        b = and pn, 32\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_B64, L_F64_POW_M32\n\
+       L_F64_POW_M32:\n\
+        powv = fmul powv, 1e32\n\
+       L_F64_POW_B64:\n\
+        b = and pn, 64\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_B128, L_F64_POW_M64\n\
+       L_F64_POW_M64:\n\
+        powv = fmul powv, 1e64\n\
+       L_F64_POW_B128:\n\
+        b = and pn, 128\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_B256, L_F64_POW_M128\n\
+       L_F64_POW_M128:\n\
+        powv = fmul powv, 1e128\n\
+       L_F64_POW_B256:\n\
+        b = and pn, 256\n\
+        bz = eq b, 0\n\
+        br bz -> L_F64_POW_APPLY, L_F64_POW_M256\n\
+       L_F64_POW_M256:\n\
+        powv = fmul powv, 1e256\n\
+       L_F64_POW_APPLY:\n\
+        spos2 = sgt scale, 0\n\
+        br spos2 -> L_F64_POW_MUL, L_F64_POW_DIVQ\n\
+       L_F64_POW_MUL:\n\
+        mantf = fmul mantf, powv\n\
+        jmp L_F64_SIGN\n\
+       L_F64_POW_DIVQ:\n\
+        sneg2 = slt scale, 0\n\
+        br sneg2 -> L_F64_POW_DIV, L_F64_SIGN\n\
+       L_F64_POW_DIV:\n\
+        mantf = fdiv mantf, powv\n\
+       L_F64_SIGN:\n\
+        hass = eq sign, 1\n\
+        br hass -> L_F64_NEGATE, L_F64_CMP\n\
+       L_F64_NEGATE:\n\
+        mantf = fneg mantf\n\
+       L_F64_CMP:\n\
+        slot2 = stack_alloc 8\n\
+        store slot2+0, mantf as f64\n\
+        cbits = load slot2+0 as u64\n\
+        !slot2\n\
+        same = eq cbits, bits\n\
+        br same -> L_F64_ACCEPT, L_F64_ATT_NEXT\n\
+       L_F64_ATT_NEXT:\n\
+        attempt = add attempt, 1\n\
+        a9 = ugt attempt, 8\n\
+        br a9 -> L_F64_LASTQ, L_F64_ATTEMPT\n\
+       L_F64_LASTQ:\n\
+        islast = eq prec, 17\n\
+        br islast -> L_F64_ACCEPT, L_F64_NEXTPREC\n\
+       L_F64_ACCEPT:\n\
+        cge2 = ugt clen, 1\n\
+        br cge2 -> L_F64_STRIP_Q, L_F64_COPY_OUT\n\
+       L_F64_STRIP_Q:\n\
+        cidx = sub clen, 2\n\
+        cp2 = ptr_add cbuf, cidx\n\
+        cc0 = load cp2+0 as u8\n\
+        cc1 = load cp2+1 as u8\n\
+        !cp2\n\
+        cdot = eq cc0, 46\n\
+        czero = eq cc1, 48\n\
+        cboth = and cdot, czero\n\
+        br cboth -> L_F64_STRIP, L_F64_COPY_OUT\n\
+       L_F64_STRIP:\n\
+        clen = sub clen, 2\n\
+       L_F64_COPY_OUT:\n\
+        memmove out, cbuf, clen\n\
+        store lenout+0, clen as u64\n\
+        return\n\
+       L_F64_NEXTPREC:\n\
+        prec = add prec, 1\n\
+        jmp L_F64_PREC\n\
+       L_F64_FALLBACK:\n\
+        call @sa_fmt_f64_shortest_into(v, out, cap, lenout)\n\
+        return\n\
+       \n\
+       ";
   if ctx.need_radix_fmt then
     Buffer.add_string head
       "@__sla_write_radix(dst: ptr, off: u64, v: u64, radix: u64, upper: i1) -> u64:\n\

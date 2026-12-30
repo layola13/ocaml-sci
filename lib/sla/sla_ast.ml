@@ -35,6 +35,41 @@ type rc_kind = Rc | Arc | Weak
 
 let rc_kind_name = function Rc -> "Rc" | Arc -> "Arc" | Weak -> "Weak"
 
+(* Numeric residual: [char] is [Prim U32] in the type
+   system, so the written [char] identity of a parameter /
+   struct field is recorded by the parser in these side
+   tables for [{}] formatting (prints the character, not
+   the codepoint).  Keys are the written (function,
+   parameter) and (struct, field) names; lowering matches
+   module-mangled / instantiated names by affix. *)
+let char_param_names : (string * string, unit) Hashtbl.t =
+  Hashtbl.create 16
+
+let char_field_names : (string * string, unit) Hashtbl.t =
+  Hashtbl.create 16
+
+let char_name_matches written actual =
+  written = actual
+  || (String.length actual > String.length written + 1
+      && (String.sub actual 0 (String.length written + 1)
+          = written ^ "_"
+          || String.sub actual
+               (String.length actual - String.length written - 1)
+               (String.length written + 1)
+             = "_" ^ written))
+
+let is_char_param fname pname =
+  Hashtbl.fold
+    (fun (f, p) () acc ->
+       acc || (p = pname && char_name_matches f fname))
+    char_param_names false
+
+let is_char_field sname field =
+  Hashtbl.fold
+    (fun (s, f) () acc ->
+       acc || (f = field && char_name_matches s sname))
+    char_field_names false
+
 type ty =
   | Prim of Sa_types.prim_type
   | Raw_ptr

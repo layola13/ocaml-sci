@@ -1,6 +1,6 @@
 fn main() -> i32 {
     if !str_eq(format!("{}", 0.1f32), "0.1") { return 1; }
-    if !str_eq(format!("{}", 1.0f32), "1.0") { return 2; }
+    if !str_eq(format!("{}", 1.0f32), "1") { return 2; }
     if !str_eq(format!("{}", 123456.789f32), "123456.79") { return 3; }
     return 42;
 }
