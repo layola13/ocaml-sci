@@ -15759,6 +15759,29 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_mem_copy" ], false)
       | "sa_mem_set" when n >= 3 ->
           Some ([ "sa_cx_mem_set" ], false)
+      (* segment170 (relay 108753): the npm_*
+         whole family (6 names), the
+         segment164-169 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (npm via the matching
+         sa_cx_npm_isabs/iseq/totalmem/
+         parallelism helper, isabs and iseq
+         pairs share one helper each, arity
+         guards mirror emit_core) *)
+      | "npm_isabs" when n >= 2 ->
+          Some ([ "sa_cx_npm_isabs" ], false)
+      | "npm_ns_isabs" when n >= 2 ->
+          Some ([ "sa_cx_npm_isabs" ], false)
+      | "npm_iseq" when n >= 4 ->
+          Some ([ "sa_cx_npm_iseq" ], false)
+      | "npm_ns_iseq" when n >= 4 ->
+          Some ([ "sa_cx_npm_iseq" ], false)
+      | "npm_totalmem" when n >= 0 ->
+          Some ([ "sa_cx_npm_totalmem" ], false)
+      | "npm_parallelism" when n >= 0 ->
+          Some ([ "sa_cx_npm_parallelism" ], false)
       | _ -> None
     in
     match arm with
