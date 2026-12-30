@@ -3370,9 +3370,13 @@ type family_span = {
      registered family is shadow-only -- alignment and
      reference-group counters count it, but verdict,
      reference list, anchored accounting and constpool
-     attribution keep the pre-registration semantics
-     (classifier verdict/refs, piece-group span) until
-     the shadow dual is all-zero and the cut flips it *)
+     attribution keep the conservative semantics
+     (root verdict, lexical refs, piece-group span)
+     until the shadow dual is all-zero and the cut
+     flips it.  Segment164: production spans are
+     always cut (per-batch markers deleted); the
+     field stays as the shadow mechanism for future
+     batches and the synthetic uncut pins *)
   fs_cut : bool;
   (* segment163 knife 5: per-piece defined names/kind
      registration, parallel to [fs_pieces]; empty only
@@ -10186,7 +10190,7 @@ let emit_c_full_blocks_pieces (m : module_)
     if not exact_last then Buffer.add_char buf '\n';
     (start, Buffer.length buf, spans, prefix)
   in
-  let emit_family_pieces ?(cut = true)
+  let emit_family_pieces
       ?(exact_last = false) ?(exact_first = false)
       (decl : family_decl) (pieces : string list) =
     let (start, stop, spans, prefix) =
@@ -10216,7 +10220,7 @@ let emit_c_full_blocks_pieces (m : module_)
     families83 :=
       { fs_decl = decl; fs_start = start;
         fs_stop = stop; fs_pieces = spans;
-        fs_ws_prefix = prefix; fs_cut = cut;
+        fs_ws_prefix = prefix; fs_cut = true;
         fs_piece_names = piece_names }
       :: !families83
   in
@@ -10246,252 +10250,17 @@ let emit_c_full_blocks_pieces (m : module_)
      (the segment107 exact_first situation,
      [fs_ws_prefix] 0); a pp chunk span includes its
      trailing newline, a decl/func/type chunk span
-     ends at its [;]/[}].  Shadow first
-     ([cond_dyn_cut] false), cut after the dual
-     came back all-zero.  Internal registration
+     ends at its [;]/[}].  Internal registration
      only: the emit_c interface and build-c wiring
-     are unchanged. *)
-  let cond_dyn_cut = true in
-  (* segment110 (101269): argc/argv + builtin cut
-     flag; shadow first, cut after the dual came
-     back all-zero *)
-  let argc_builtin_cut = true in
-  (* segment111 (101380): fs/nh/std cut flag;
-     shadow first, cut after the dual came back
-     all-zero *)
-  let fs_nh_std_cut = true in
-  (* segment112 (101471): thr/fd/sig cut flag;
-     shadow first, cut after the dual came back
-     all-zero *)
-  let thr_fd_sig_cut = true in
-  (* segment113 (101543): other cut flag; shadow
-     first, cut after the dual came back all-zero *)
-  let thr_other_cut = true in
-  (* segment114 (101628): header cut flag; shadow
-     first, cut after the dual came back all-zero *)
-  let header_cut = true in
-  (* segment115 (101699): extern weak-stub root cut
-     flag; shadow first, cut after the dual came
-     back all-zero *)
-  let extern_weak_cut = true in
-  (* segment116 (101786): extern core-link root cut
-     flag (first batch: sa_global arms); shadow
-     first, cut after the dual came back all-zero *)
-  let extern_core_cut = true in
-  (* segment117 (101888): extern core-link second
-     batch (sa_fs + sa_env arms) cut flag; shadow
-     first, cut after the dual came back all-zero.
-     Separate from [extern_core_cut] so the segment116
-     sa_global batch stays cut during shadow *)
-  let extern_core_fs_env_cut = true in
-  (* segment118 (101989): extern core-link third
-     batch (sa_http_client arms) cut flag; shadow
-     first, cut after the dual came back all-zero.
-     Separate from the earlier batch flags so the
-     segment116/117 batches stay cut during shadow *)
-  let extern_core_http_client_cut = true in
-  (* segment119 (102080): extern core-link fourth
-     batch (sa_http_server arms) cut flag; shadow
-     first, cut after the dual came back all-zero.
-     Separate from the earlier batch flags so the
-     segment116-118 batches stay cut during shadow *)
-  let extern_core_http_server_cut = true in
-  (* segment120 (102190): extern core-link fifth
-     batch (sa_net + sa_thr arms) cut flag; shadow
-     first, cut after the dual comes back all-zero.
-     Separate from the earlier batch flags so the
-     segment116-119 batches stay cut during shadow *)
-  let extern_core_net_thr_cut = true in
-  (* segment121 (102341): extern core-link sixth
-     batch (sa_http remaining + sa_fmt arms) cut
-     flag; shadow first, cut after the dual comes
-     back all-zero.  Separate from the earlier
-     batch flags so the segment116-120 batches
-     stay cut during shadow *)
-  let extern_core_http_fmt_cut = true in
-  (* segment122 (102468): extern core-link seventh
-     batch (sa_netx + sa_rsa + sa_modstate arms)
-     cut flag; shadow first, cut after the dual
-     comes back all-zero.  Separate from the
-     earlier batch flags so the segment116-121
-     batches stay cut during shadow *)
-  let extern_core_netx_rsa_modstate_cut = true in
-  (* segment123 (102646): extern core-link eighth
-     batch (sa_ecdsa + sa_x509 + sa_ed25519 +
-     sa_time arms) cut flag; shadow first, cut
-     after the dual comes back all-zero.
-     Separate from the earlier batch flags so
-     the segment116-122 batches stay cut
-     during shadow *)
-  let extern_core_ecdsa_x509_ed25519_time_cut = true in
-  (* segment124 (102728): thr spawn trio core-link
-     cut flag; shadow first, cut after the dual
-     comes back all-zero.  Separate from the
-     earlier batch flags so the segment116-123
-     batches stay cut during shadow *)
-  let extern_core_thr_spawn_cut = true in
-  (* segment129 (103383): extern core-link ninth
-     batch (sa_std_tls_client + sa_std_tls_shaped
-     arms) cut flag; shadow first, cut after the
-     dual comes back all-zero.  Separate from the
-     earlier batch flags so the segment116-124
-     batches stay cut during shadow *)
-  let extern_core_tls_client_shaped_cut = true in
-  (* segment146 (105510): extern core-link tenth
-     batch (sa_std_ssh arms, the largest uncovered
-     family: 140 entries/16 cases/26 names of the
-     218) cut flag; shadow first, cut after the
-     dual comes back all-zero.  Separate from the
-     earlier batch flags so the segment116-129
-     batches stay cut during shadow *)
-  let extern_core_ssh_cut = true in
-  (* segment147 (105658): extern core-link eleventh
-     batch (sa_std_tls_server arms, the largest
-     remaining uncovered family: 23 entries/3
-     cases/17 names of the 78) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-146 batches stay
-     cut during shadow *)
-  let extern_core_tls_server_cut = true in
-  (* segment148 (105690/105770): extern core-link
-     twelfth batch (sa_std_process arms, the largest
-     remaining uncovered family: 11 entries/4
-     cases/5 names of the 55) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-147 batches stay
-     cut during shadow *)
-  let extern_core_process_cut = true in
-  (* segment149 (105690/105866): extern core-link
-     thirteenth batch (sa_std_ws arms, the largest
-     remaining uncovered family: 9 entries/2
-     cases/9 names of the 44) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-148 batches stay
-     cut during shadow *)
-  let extern_core_ws_cut = true in
-  (* segment150 (105690/105937): extern core-link
-     fourteenth batch (pthread arms, the largest
-     remaining uncovered family: 7 entries/3
-     cases/3 names of the 35) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-149 batches stay
-     cut during shadow *)
-  let extern_core_pthread_cut = true in
-  (* segment151 (105690/106002): extern core-link
-     fifteenth batch (sa_std_http2 arms, a largest
-     remaining uncovered family: 5 entries/1
-     case/5 names of the 28) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-150 batches stay
-     cut during shadow *)
-  let extern_core_http2_cut = true in
-  (* segment152 (105690/106069): extern core-link
-     sixteenth batch (sa_std_net arms, the largest
-     remaining uncovered family: 5 entries/3
-     cases/5 names of the 23) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-151 batches stay
-     cut during shadow *)
-  let extern_core_net_cut = true in
-  (* segment153 (105690/106099): extern core-link
-     seventeenth batch (sa_fd_write arm, a largest
-     remaining uncovered family: 3 entries/3
-     cases/1 name of the 18) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-152 batches stay
-     cut during shadow *)
-  let extern_core_fd_cut = true in
-  (* segment154 (105690/106163): extern core-link
-     eighteenth batch (sa_signal_pending arm, the
-     largest remaining uncovered family: 3
-     entries/3 cases/1 name of the 15) cut flag;
-     shadow first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-153 batches stay
-     cut during shadow *)
-  let extern_core_signal_cut = true in
-  (* segment155 (105690/106393): extern core-link
-     nineteenth batch (sa_aes_gcm_encrypt/decrypt
-     arms, a largest remaining uncovered family:
-     2 entries/1 case/2 names of the 12) cut
-     flag; shadow first, cut after the dual
-     comes back all-zero.  Separate from the
-     earlier batch flags so the segment116-154
-     batches stay cut during shadow *)
-  let extern_core_aes_cut = true in
-  (* segment156 (106723/106906): extern core-link
-     twentieth batch (sa_bcrypt_hash/verify arms,
-     a largest remaining uncovered family:
-     2 entries/1 case/2 names of the 10) cut
-     flag; shadow first, cut after the dual
-     comes back all-zero.  Separate from the
-     earlier batch flags so the segment116-155
-     batches stay cut during shadow *)
-  let extern_core_bcrypt_cut = true in
-  (* segment157 (106723/106961): extern core-link
-     twenty-first batch (sa_io_read arm, a largest
-     remaining uncovered family: 2 entries/2
-     cases/1 name of the 8) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-156 batches stay
-     cut during shadow *)
-  let extern_core_io_cut = true in
-  (* segment158 (107007/107644): extern core-link
-     twenty-second batch (sa_last_errno arm, the
-     largest remaining uncovered family: 2
-     entries/2 cases/1 name of the 6) cut flag;
-     shadow first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-157 batches stay
-     cut during shadow *)
-  let extern_core_last_cut = true in
-  (* segment159 (107679/108171): extern core-link
-     twenty-third batch (sa_unicode_normalize arm,
-     a largest remaining uncovered family, tied
-     1 entry/1 case/1 name of the 4, first in
-     classification order) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-158 batches stay
-     cut during shadow *)
-  let extern_core_unicode_cut = true in
-  (* segment160 (107679/108211): extern core-link
-     twenty-fourth batch (sa_std_fs_canonicalize
-     arm, a largest remaining uncovered family,
-     tied 1 entry/1 case/1 name of the 3, first
-     in classification order) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-159 batches stay
-     cut during shadow *)
-  let extern_core_fs_cut = true in
-  (* segment161 (107679/108237): extern core-link
-     twenty-fifth batch (sa_std_close arm, a
-     largest remaining uncovered family, tied
-     1 entry/1 case/1 name of the 2, first in
-     classification order) cut flag; shadow
-     first, cut after the dual comes back
-     all-zero.  Separate from the earlier batch
-     flags so the segment116-160 batches stay
-     cut during shadow *)
-  let extern_core_close_cut = true in
-  (* segment162 (107679/108293): extern core-link
-     twenty-sixth batch (sa_sha256 arm, the last
-     remaining uncovered family, 1 entry/1 case/
-     1 name of the 1) cut flag; shadow first,
-     cut after the dual comes back all-zero.
-     Separate from the earlier batch flags so
-     the segment116-161 batches stay cut during
-     shadow *)
-  let extern_core_sha256_cut = true in
+     are unchanged.  Segment164 (relay 108548): the
+     34 per-batch cut markers that used to sit here
+     (cond_dyn/argc_builtin/fs_nh_std/thr_fd_sig/
+     thr_other/header/extern_weak plus the 27
+     extern_core batch flags, all constant true
+     since their batches cut) are deleted and the
+     cut plumbing inlined; [fs_cut] itself stays as
+     the shadow/cut mechanism for future batches
+     (production spans are always cut). *)
   let dyn_begin () =
     match !dyn_collect with
     | Some _ ->
@@ -10499,7 +10268,7 @@ let emit_c_full_blocks_pieces (m : module_)
     | None -> dyn_collect := Some (ref [])
   in
   let dyn_close ~name ~droppable ~refs ~unnamed_refs
-      ?(cut = cond_dyn_cut) ?(ws_prefix = 0)
+      ?(ws_prefix = 0)
       ?(unnamed_root = true) ?(group_braces = false)
       ?(root_names = []) () =
     let lines =
@@ -10576,7 +10345,7 @@ let emit_c_full_blocks_pieces (m : module_)
             fs_start = start;
             fs_stop = Buffer.length buf;
             fs_pieces = go start 0 [] lines;
-            fs_ws_prefix = ws_prefix; fs_cut = cut;
+            fs_ws_prefix = ws_prefix; fs_cut = true;
             (* segment163 knife 5: dynamic piece names
                by declared-name matching over the
                piece's own lines (lexical, validated
@@ -10834,7 +10603,7 @@ let emit_c_full_blocks_pieces (m : module_)
       fs_pieces =
         [ { fp_start = header_start; fp_stop = Buffer.length buf;
             fp_core_stop = Buffer.length buf } ];
-      fs_ws_prefix = 0; fs_cut = header_cut;
+      fs_ws_prefix = 0; fs_cut = true;
       fs_piece_names = [ ([], Bk_untagged) ] }
     :: !families83;
   (* segment107 head_inc family: the
@@ -14485,7 +14254,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      chunk the first chunk starts exactly at the
      line (exact_first, segment107 shape); otherwise
      the preceding newline belongs to it. *)
-  emit_family_pieces ~cut:argc_builtin_cut
+  emit_family_pieces
     ~exact_first:!guard_prev_pp argc_argv_decl
     [ "static SA_UNUSED int sa_argc_g;";
       " static SA_UNUSED char **sa_argv_g;" ];
@@ -14594,7 +14363,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
                       "sa_cx_stage"; "sys_read_file" ] )
             | _ -> None)
          externs)
-    ~unnamed_refs:[] ~cut:argc_builtin_cut ~ws_prefix:1
+    ~unnamed_refs:[] ~ws_prefix:1
     ~unnamed_root:false ~group_braces:true ();
   (* Extern runtime linking: core externs get SA_CORE_LINK
      definitions with
@@ -14851,9 +14620,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
      prelude, no status arm; the last
      remaining uncovered family of the 1
      (1 entry/1 case).
-     Returns the row
-     with the batch's
-     cut flag.  Later batches extend this table
+     Later batches extend this table
      arm by arm on the same channel. *)
   let core_batch_refs (s : func_sig) =
     let n = List.length s.params in
@@ -14861,868 +14628,859 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       match s.fname with
       | "sa_global_u64_add" when n >= 4 ->
           Some
-            ( [ "sa_cx_st_global_u64_add" ], false,
-              extern_core_cut )
+            ( [ "sa_cx_st_global_u64_add" ], false )
       | "sa_global_u64_set" when n >= 3 ->
           Some
-            ( [ "sa_cx_st_global_u64_set" ], false,
-              extern_core_cut )
+            ( [ "sa_cx_st_global_u64_set" ], false )
       | "sa_global_u64_set_once" when n >= 4 ->
           Some
-            ( [ "sa_cx_st_global_u64_set_once" ], false,
-              extern_core_cut )
+            ( [ "sa_cx_st_global_u64_set_once" ], false )
       | "sa_global_u64_get" when n >= 3 ->
           Some
-            ( [ "sa_cx_st_global_u64_get" ], false,
-              extern_core_cut )
+            ( [ "sa_cx_st_global_u64_get" ], false )
       | "sa_global_bytes_set" when n >= 4 ->
           Some
-            ( [ "sa_cx_st_global_bytes_set" ], false,
-              extern_core_cut )
+            ( [ "sa_cx_st_global_bytes_set" ], false )
       | "sa_global_bytes_get" when n >= 5 ->
           Some
-            ( [ "sa_cx_st_global_bytes_get" ], false,
-              extern_core_cut )
+            ( [ "sa_cx_st_global_bytes_get" ], false )
       (* segment117 (101888): sa_env whole block *)
       | "sa_env_get" when n >= 2 ->
-          Some ([ "sa_cx_env_get" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_get" ], false)
       | "sa_env_has" when n >= 2 ->
-          Some ([ "sa_cx_env_has" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_has" ], false)
       | "sa_env_set_var" when n >= 4 ->
-          Some ([ "sa_cx_env_set_var" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_set_var" ], false)
       | "sa_env_remove_var" when n >= 2 ->
-          Some ([ "sa_cx_env_set_var" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_set_var" ], false)
       | "sa_env_vars_json" when n >= 0 ->
-          Some ([ "sa_cx_env_vars_json" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_vars_json" ], false)
       | "sa_env_buffer_data" when n >= 1 ->
-          Some ([ "sa_cx_env_buffer_data" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_buffer_data" ], false)
       | "sa_env_buffer_len" when n >= 1 ->
-          Some ([ "sa_cx_env_buffer_len" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_buffer_len" ], false)
       | "sa_env_buffer_free" when n >= 1 ->
-          Some ([ "sa_cx_env_buffer_free" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_buffer_free" ], false)
       | "sa_env_home_dir" when n >= 0 ->
-          Some ([ "sa_cx_env_home_dir" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_home_dir" ], false)
       | "sa_env_temp_dir" when n >= 0 ->
-          Some ([ "sa_cx_env_temp_dir" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_temp_dir" ], false)
       | "sa_env_current_dir" when n >= 0 ->
-          Some ([ "sa_cx_env_current_dir" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_current_dir" ], false)
       | "sa_env_set_current_dir" when n >= 2 ->
-          Some ([ "sa_cx_env_set_current_dir" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_set_current_dir" ], false)
       | "sa_env_current_exe" when n >= 0 ->
-          Some ([ "sa_cx_env_current_exe" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_current_exe" ], false)
       | "sa_env_argc" when n >= 0 ->
-          Some ([ "sa_cx_env_argc" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_argc" ], false)
       | "sa_env_args_json" when n >= 0 ->
-          Some ([ "sa_cx_env_args_json" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_args_json" ], false)
       | "sa_env_split_paths_json" when n >= 2 ->
-          Some ([ "sa_cx_env_split_paths" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_split_paths" ], false)
       | "sa_env_join_paths_json" when n >= 2 ->
-          Some ([ "sa_cx_env_join_paths" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_join_paths" ], false)
       | "sa_env_xdg_data_home_dir" when n >= 0 ->
-          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_xdg_home" ], false)
       | "sa_env_xdg_config_home_dir" when n >= 0 ->
-          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_xdg_home" ], false)
       | "sa_env_xdg_state_home_dir" when n >= 0 ->
-          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_xdg_home" ], false)
       | "sa_env_xdg_cache_home_dir" when n >= 0 ->
-          Some ([ "sa_cx_env_xdg_home" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_xdg_home" ], false)
       | "sa_env_xdg_data_dirs" when n >= 0 ->
-          Some ([ "sa_cx_env_xdg_dirs" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_xdg_dirs" ], false)
       | "sa_env_xdg_config_dirs" when n >= 0 ->
-          Some ([ "sa_cx_env_xdg_dirs" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_env_xdg_dirs" ], false)
       (* segment117: sa_fs metadata status four
          (sa_fr prelude) *)
       | "sa_fs_metadata" when n >= 2 ->
-          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_fallible" ], true)
       | "sa_fs_metadata_json" when n >= 2 ->
-          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_fallible" ], true)
       | "sa_fs_read_dir_json" when n >= 3 ->
-          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_fallible" ], true)
       | "sa_fs_read_dir_entries" when n >= 3 ->
-          Some ([ "sa_cx_fs_meta_fallible" ], true, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_fallible" ], true)
       (* segment117: sa_fs metadata field 37 *)
       | "sa_fs_metadata_is_file" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_is_directory" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_is_symlink" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_is_block_device" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_is_char_device" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_is_fifo" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_is_socket" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_len" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_size" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_mode" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_mode" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_uid" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_uid" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_gid" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_gid" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_ino" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_ino" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_dev" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_dev" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_nlink" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_nlink" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_rdev" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_rdev" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_blksize" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_blksize" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_blocks" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_blocks" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_modified_ms" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_created_ms" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_accessed_ms" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_changed_ms" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_atime" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_atime_nsec" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_mtime" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_mtime_nsec" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_ctime" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       | "sa_fs_metadata_st_ctime_nsec" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_field" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_field" ], false)
       (* segment117: sa_fs metadata_free/read_buffer *)
       | "sa_fs_metadata_free" when n >= 1 ->
-          Some ([ "sa_cx_fs_meta_free" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_meta_free" ], false)
       | "sa_fs_read_buffer_data" when n >= 1 ->
-          Some ([ "sa_cx_fs_buffer_data" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_buffer_data" ], false)
       | "sa_fs_read_buffer_len" when n >= 1 ->
-          Some ([ "sa_cx_fs_i63"; "sa_fmt_len" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_i63"; "sa_fmt_len" ], false)
       | "sa_fs_read_buffer_free" when n >= 1 ->
-          Some ([ "sa_cx_fs_i63"; "sa_fmt_free" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_i63"; "sa_fmt_free" ], false)
       (* segment117: sa_fs path_op 12 / two_path 4 *)
       | "sa_fs_remove_file" when n >= 2 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_remove_dir" when n >= 2 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_create_dir" when n >= 2 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_create_dir_mode" when n >= 3 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_set_permissions" when n >= 3 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_mkfifo" when n >= 3 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_chroot" when n >= 2 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_make_dir" when n >= 2 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_mkdir_p" when n >= 2 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_make_dir_mode" when n >= 3 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_remove_path" when n >= 2 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_remove_dir_all" when n >= 2 ->
-          Some ([ "sa_cx_fs_path_op" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_path_op" ], false)
       | "sa_fs_rename" when n >= 4 ->
-          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_two_path" ], false)
       | "sa_fs_hard_link" when n >= 4 ->
-          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_two_path" ], false)
       | "sa_fs_symlink" when n >= 4 ->
-          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_two_path" ], false)
       | "sa_fs_copy_file" when n >= 4 ->
-          Some ([ "sa_cx_fs_two_path" ], false, extern_core_fs_env_cut)
+          Some ([ "sa_cx_fs_two_path" ], false)
       (* segment118 (101989): sa_http_client whole
          block, 53 arms *)
       | "sa_http_client_new" when n >= 2 ->
-          Some ([ "sa_cx_hc_new" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_new" ], false)
       | "sa_http_client_new_v2" when n >= 4 ->
-          Some ([ "sa_cx_hc_new_v2" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_new_v2" ], false)
       | "sa_http_client_new_with_profile" when n >= 4 ->
-          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false)
       | "sa_http_client_new_with_proxy" when n >= 4 ->
-          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false)
       | "sa_http_client_new_with_profile_proxy" when n >= 6 ->
-          Some ([ "sa_cx_hc_new_profile_proxy" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_new_profile_proxy" ], false)
       | "sa_http_client_free" when n >= 1 ->
-          Some ([ "sa_cx_hc_client_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_client_free" ], false)
       | "sa_http_client_req_new" when n >= 5 ->
-          Some ([ "sa_cx_hc_req_new" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_new" ], false)
       | "sa_http_client_req_new_v2" when n >= 5 ->
-          Some ([ "sa_cx_hc_req_new" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_new" ], false)
       | "sa_http_client_req_new_joined" when n >= 8 ->
-          Some ([ "sa_cx_hc_req_new_joined" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_new_joined" ], false)
       | "sa_http_client_req_add_header" when n >= 5 ->
-          Some ([ "sa_cx_hc_req_add_header" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_add_header" ], false)
       | "sa_http_client_req_add_header_v2" when n >= 5 ->
-          Some ([ "sa_cx_hc_req_add_header" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_add_header" ], false)
       | "sa_http_client_req_add_openai_auth" when n >= 3 ->
-          Some ([ "sa_cx_hc_req_add_openai_auth" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_add_openai_auth" ], false)
       | "sa_http_client_req_set_body" when n >= 3 ->
-          Some ([ "sa_cx_hc_req_set_body" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_set_body" ], false)
       | "sa_http_client_req_set_body_v2" when n >= 3 ->
-          Some ([ "sa_cx_hc_req_set_body" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_set_body" ], false)
       | "sa_http_client_req_set_timeout_v2" when n >= 2 ->
-          Some ([ "sa_cx_hc_req_set_timeout" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_set_timeout" ], false)
       | "sa_http_client_req_set_max_response_bytes_v2" when n >= 2 ->
-          Some ([ "sa_cx_hc_req_set_max" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_set_max" ], false)
       | "sa_http_client_req_send" when n >= 2 ->
-          Some ([ "sa_cx_hc_req_send" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_send" ], false)
       | "sa_http_client_req_send_v2" when n >= 2 ->
-          Some ([ "sa_cx_hc_req_send" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_send" ], false)
       | "sa_http_client_req_send_async" when n >= 2 ->
-          Some ([ "sa_cx_hc_req_send_async" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_send_async" ], false)
       | "sa_http_client_req_send_async_v2" when n >= 2 ->
-          Some ([ "sa_cx_hc_req_send_async" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_send_async" ], false)
       | "sa_http_client_req_free" when n >= 1 ->
-          Some ([ "sa_cx_hc_req_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_free" ], false)
       | "sa_http_client_async_poll" when n >= 2 ->
-          Some ([ "sa_cx_hc_async_poll" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_async_poll" ], false)
       | "sa_http_client_async_poll_v2" when n >= 3 ->
-          Some ([ "sa_cx_hc_async_poll" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_async_poll" ], false)
       | "sa_http_client_async_take_response" when n >= 2 ->
-          Some ([ "sa_cx_hc_async_take" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_async_take" ], false)
       | "sa_http_client_async_take_response_v2" when n >= 2 ->
-          Some ([ "sa_cx_hc_async_take" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_async_take" ], false)
       | "sa_http_client_async_cancel_v2" when n >= 1 ->
-          Some ([ "sa_cx_hc_async_cancel" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_async_cancel" ], false)
       | "sa_http_client_async_free" when n >= 1 ->
-          Some ([ "sa_cx_hc_async_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_async_free" ], false)
       | "sa_http_client_async_free_v2" when n >= 1 ->
-          Some ([ "sa_cx_hc_async_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_async_free" ], false)
       | "sa_http_client_resp_status" when n >= 1 ->
-          Some ([ "sa_cx_hc_resp_status" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_status" ], false)
       | "sa_http_client_resp_body_len" when n >= 1 ->
-          Some ([ "sa_cx_hc_resp_body_len" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_body_len" ], false)
       | "sa_http_client_resp_body_ptr" when n >= 1 ->
-          Some ([ "sa_cx_hc_resp_body_ptr" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_body_ptr" ], false)
       | "sa_http_client_resp_body_slice" when n >= 3 ->
-          Some ([ "sa_cx_hc_resp_body_slice" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_body_slice" ], false)
       | "sa_http_client_resp_body_reader" when n >= 2 ->
-          Some ([ "sa_cx_hc_resp_body_reader" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_body_reader" ], false)
       | "sa_http_client_resp_read_chunk" when n >= 4 ->
-          Some ([ "sa_cx_hc_resp_read_chunk" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_read_chunk" ], false)
       | "sa_http_client_body_reader_free" when n >= 1 ->
-          Some ([ "sa_cx_hc_body_reader_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_body_reader_free" ], false)
       | "sa_http_client_resp_get_header" when n >= 5 ->
-          Some ([ "sa_cx_hc_resp_get_header" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_get_header" ], false)
       | "sa_http_client_resp_header_count" when n >= 1 ->
-          Some ([ "sa_cx_hc_resp_header_count" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_header_count" ], false)
       | "sa_http_client_resp_header_at" when n >= 6 ->
-          Some ([ "sa_cx_hc_resp_header_at" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_header_at" ], false)
       | "sa_http_client_resp_free" when n >= 1 ->
-          Some ([ "sa_cx_hc_resp_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_resp_free" ], false)
       | "sa_http_client_websocket_connect" when n >= 4 ->
-          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false)
       | "sa_http_client_websocket_connect_v2" when n >= 5 ->
-          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false)
       | "sa_http_client_websocket_connect_unix_v2" when n >= 7 ->
-          Some ([ "sa_cx_hc_ws_connect_arm" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_ws_connect_arm" ], false)
       | "sa_http_client_req_websocket_connect_v2" when n >= 3 ->
-          Some ([ "sa_cx_hc_req_ws_connect" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_ws_connect" ], false)
       | "sa_http_client_req_websocket_connect_unix_v2" when n >= 5 ->
-          Some ([ "sa_cx_hc_req_ws_connect" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_req_ws_connect" ], false)
       | "sa_http_client_sse_post" when n >= 7 ->
-          Some ([ "sa_cx_hc_sse_post" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_post" ], false)
       | "sa_http_client_sse_read" when n >= 4 ->
-          Some ([ "sa_cx_hc_sse_read" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_read" ], false)
       | "sa_http_client_sse_poll" when n >= 2 ->
-          Some ([ "sa_cx_hc_sse_poll" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_poll" ], false)
       | "sa_http_client_sse_status" when n >= 1 ->
-          Some ([ "sa_cx_hc_sse_status" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_status" ], false)
       | "sa_http_client_sse_free" when n >= 1 ->
-          Some ([ "sa_cx_hc_sse_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_free" ], false)
       | "sa_http_client_sse_turn" when n >= 11 ->
-          Some ([ "sa_cx_hc_sse_turn" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_turn" ], false)
       | "sa_http_client_sse_turn_ex" when n >= 15 ->
-          Some ([ "sa_cx_hc_sse_turn" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_turn" ], false)
       | "sa_http_client_sse_turn_free" when n >= 1 ->
-          Some ([ "sa_cx_hc_sse_turn_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_turn_free" ], false)
       | "sa_http_client_sse_turn_free_all" when n >= 0 ->
-          Some ([ "sa_cx_hc_sse_turn_free" ], false, extern_core_http_client_cut)
+          Some ([ "sa_cx_hc_sse_turn_free" ], false)
       (* segment119 (102080): sa_http_server whole
          block, 54 arms *)
       | "sa_http_server_new" when n >= 1 ->
-          Some ([ "sa_cx_hs_new" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_new" ], false)
       | "sa_http_server_new_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_new" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_new" ], false)
       | "sa_http_server_start" when n >= 4 ->
-          Some ([ "sa_cx_hs_start" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_start" ], false)
       | "sa_http_server_start_v2" when n >= 4 ->
-          Some ([ "sa_cx_hs_start" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_start" ], false)
       | "sa_http_server_accept" when n >= 2 ->
-          Some ([ "sa_cx_hs_accept" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_accept" ], false)
       | "sa_http_server_accept_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_accept" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_accept" ], false)
       | "sa_http_server_try_ready_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_accept" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_accept" ], false)
       | "sa_http_server_req_get_method" when n >= 3 ->
-          Some ([ "sa_cx_hs_req_text" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_text" ], false)
       | "sa_http_server_req_get_path" when n >= 3 ->
-          Some ([ "sa_cx_hs_req_text" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_text" ], false)
       | "sa_http_server_req_get_body" when n >= 3 ->
-          Some ([ "sa_cx_hs_req_text" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_text" ], false)
       | "sa_http_server_req_get_target_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_req_target" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_target" ], false)
       | "sa_http_server_req_get_query_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_req_target" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_target" ], false)
       | "sa_http_server_req_get_header" when n >= 5 ->
-          Some ([ "sa_cx_hs_req_header" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_header" ], false)
       | "sa_http_server_req_peer_addr_v2" when n >= 5 ->
-          Some ([ "sa_cx_hs_req_peer" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_peer" ], false)
       | "sa_http_server_req_free" when n >= 1 ->
-          Some ([ "sa_cx_hs_req_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_free" ], false)
       | "sa_http_server_req_free_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_req_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_req_free" ], false)
       | "sa_http_server_resp_new" when n >= 3 ->
-          Some ([ "sa_cx_hs_resp_new" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_new" ], false)
       | "sa_http_server_resp_new_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_resp_new" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_new" ], false)
       | "sa_http_server_resp_stream_new" when n >= 3 ->
-          Some ([ "sa_cx_hs_resp_new" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_new" ], false)
       | "sa_http_server_resp_stream_new_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_resp_new" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_new" ], false)
       | "sa_http_server_resp_add_header_v2" when n >= 5 ->
-          Some ([ "sa_cx_hs_resp_add_header" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_add_header" ], false)
       | "sa_http_server_resp_stream_add_header_v2" when n >= 5 ->
-          Some ([ "sa_cx_hs_resp_add_header" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_add_header" ], false)
       | "sa_http_server_resp_send_head_v2" when n >= 2 ->
-          Some ([ "sa_cx_hs_resp_send_head" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_send_head" ], false)
       | "sa_http_server_resp_set_content_type" when n >= 3 ->
-          Some ([ "sa_cx_hs_resp_set_ct" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_set_ct" ], false)
       | "sa_http_server_resp_stream_write" when n >= 3 ->
-          Some ([ "sa_cx_hs_stream_write" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_stream_write" ], false)
       | "sa_http_server_resp_stream_write_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_stream_write" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_stream_write" ], false)
       | "sa_http_server_resp_stream_flush" when n >= 1 ->
-          Some ([ "sa_cx_hs_stream_flush" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_stream_flush" ], false)
       | "sa_http_server_resp_stream_flush_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_stream_flush" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_stream_flush" ], false)
       | "sa_http_server_resp_stream_end" when n >= 1 ->
-          Some ([ "sa_cx_hs_stream_end" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_stream_end" ], false)
       | "sa_http_server_resp_stream_end_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_stream_end" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_stream_end" ], false)
       | "sa_http_server_resp_send" when n >= 3 ->
-          Some ([ "sa_cx_hs_resp_send" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_send" ], false)
       | "sa_http_server_resp_send_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_resp_send" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_send" ], false)
       | "sa_http_server_resp_send_file_v2" when n >= 6 ->
-          Some ([ "sa_cx_hs_resp_send_file" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_send_file" ], false)
       | "sa_http_server_resp_free" when n >= 1 ->
-          Some ([ "sa_cx_hs_resp_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_free" ], false)
       | "sa_http_server_resp_free_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_resp_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_free" ], false)
       | "sa_http_server_resp_stream_free" when n >= 1 ->
-          Some ([ "sa_cx_hs_resp_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_free" ], false)
       | "sa_http_server_resp_stream_free_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_resp_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_resp_free" ], false)
       | "sa_http_server_hist_v2" when n >= 3 ->
-          Some ([ "sa_cx_hs_hist" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_hist" ], false)
       | "sa_http_server_hist_reset_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_hist_reset" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_hist_reset" ], false)
       | "sa_http_server_free" when n >= 1 ->
-          Some ([ "sa_cx_hs_server_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_server_free" ], false)
       | "sa_http_server_free_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_server_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_server_free" ], false)
       | "sa_http_server_set_max_body_bytes" when n >= 2 ->
-          Some ([ "sa_cx_hs_set_max_body" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_set_max_body" ], false)
       | "sa_http_server_stop_serving" when n >= 1 ->
-          Some ([ "sa_cx_hs_stop_serving" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_stop_serving" ], false)
       | "sa_http_server_serve_threaded" when n >= 5 ->
-          Some ([ "sa_cx_hs_serve_threaded" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_serve_threaded" ], false)
       | "sa_http_server_websocket_upgrade" when n >= 2 ->
-          Some ([ "sa_cx_hs_ws_upgrade" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_upgrade" ], false)
       | "sa_http_server_websocket_upgrade_v2" when n >= 2 ->
-          Some ([ "sa_cx_hs_ws_upgrade" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_upgrade" ], false)
       | "sa_http_server_websocket_read" when n >= 5 ->
-          Some ([ "sa_cx_hs_ws_read" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_read" ], false)
       | "sa_http_server_websocket_read_v2" when n >= 5 ->
-          Some ([ "sa_cx_hs_ws_read" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_read" ], false)
       | "sa_http_server_websocket_write" when n >= 4 ->
-          Some ([ "sa_cx_hs_ws_write" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_write" ], false)
       | "sa_http_server_websocket_write_v2" when n >= 5 ->
-          Some ([ "sa_cx_hs_ws_write" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_write" ], false)
       | "sa_http_server_websocket_poll_v2" when n >= 4 ->
-          Some ([ "sa_cx_hs_ws_poll" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_poll" ], false)
       | "sa_http_server_websocket_close_v2" when n >= 4 ->
-          Some ([ "sa_cx_hs_ws_close" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_close" ], false)
       | "sa_http_server_websocket_free" when n >= 1 ->
-          Some ([ "sa_cx_hs_ws_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_free" ], false)
       | "sa_http_server_websocket_free_v2" when n >= 1 ->
-          Some ([ "sa_cx_hs_ws_free" ], false, extern_core_http_server_cut)
+          Some ([ "sa_cx_hs_ws_free" ], false)
       (* segment120 (102190): sa_net + sa_thr arms,
          69 arms (net 63 incl. flush zero-helper and
          eleven status arms, thr 6) *)
       | "sa_thr_tls_get" when n >= 0 ->
-          Some ([ "sa_cx_thr_tls_get" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_thr_tls_get" ], false)
       | "sa_thr_tls_set" when n >= 1 ->
-          Some ([ "sa_cx_thr_tls_set" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_thr_tls_set" ], false)
       | "sa_thr_mutex_lock" when n >= 1 ->
-          Some ([ "sa_cx_thr_mutex_lock" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_thr_mutex_lock" ], false)
       | "sa_thr_mutex_unlock" when n >= 1 ->
-          Some ([ "sa_cx_thr_mutex_unlock" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_thr_mutex_unlock" ], false)
       | "sa_thr_cond_wait" when n >= 3 ->
-          Some ([ "sa_cx_thr_cond_wait" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_thr_cond_wait" ], false)
       | "sa_thr_cond_broadcast" when n >= 1 ->
-          Some ([ "sa_cx_thr_cond_broadcast" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_thr_cond_broadcast" ], false)
       (* segment124 (102728): thr spawn trio arms *)
       | "sa_sigprocmask" when n >= 3 ->
           Some
-            ([ "sa_cx_sigprocmask" ], false,
-             extern_core_thr_spawn_cut)
+            ([ "sa_cx_sigprocmask" ], false)
       | "sa_thr_create" when n >= 4 ->
           Some
-            ([ "sa_cx_thr_create" ], false,
-             extern_core_thr_spawn_cut)
+            ([ "sa_cx_thr_create" ], false)
       | "sa_thr_join" when n >= 2 ->
           Some
-            ([ "sa_cx_thr_join" ], false,
-             extern_core_thr_spawn_cut)
+            ([ "sa_cx_thr_join" ], false)
       | "sa_net_ipv4_parse_ascii" when n >= 3 ->
-          Some ([ "sa_cx_net_ipv4_parse" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_ipv4_parse" ], false)
       | "sa_net_ipv6_parse_ascii" when n >= 3 ->
-          Some ([ "sa_cx_net_ipv6_parse" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_ipv6_parse" ], false)
       | "sa_net_socket_addr_v4_parse_ascii" when n >= 3 ->
-          Some ([ "sa_cx_net_sock_v4_parse" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_sock_v4_parse" ], false)
       | "sa_net_socket_addr_v6_parse_ascii" when n >= 3 ->
-          Some ([ "sa_cx_net_sock_v6_parse" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_sock_v6_parse" ], false)
       | "sa_net_ipv4_format_ascii" when n >= 4 ->
-          Some ([ "sa_cx_net_ipv4_format" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_ipv4_format" ], false)
       | "sa_net_ipv6_format_ascii" when n >= 4 ->
-          Some ([ "sa_cx_net_ipv6_format" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_ipv6_format" ], false)
       | "sa_net_socket_addr_v4_format_ascii" when n >= 4 ->
-          Some ([ "sa_cx_net_sock_v4_format" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_sock_v4_format" ], false)
       | "sa_net_socket_addr_v6_format_ascii" when n >= 4 ->
-          Some ([ "sa_cx_net_sock_v6_format" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_sock_v6_format" ], false)
       | "sa_net_tcp_stream_set_nonblocking" when n >= 2 ->
-          Some ([ "sa_cx_net_set_nonblocking" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_set_nonblocking" ], false)
       | "sa_net_tcp_stream_set_read_timeout" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_tcp_stream_set_write_timeout" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_tcp_stream_set_nodelay" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_tcp_stream_set_ttl" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_tcp_stream_read_timeout" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_get_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
       | "sa_net_tcp_stream_write_timeout" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_get_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_get_arm" ], false)
       | "sa_net_tcp_stream_peer_addr" when n >= 1 ->
-          Some ([ "sa_cx_net_peer_addr_plain" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_peer_addr_plain" ], false)
       | "sa_net_tcp_stream_peek" when n >= 3 ->
-          Some ([ "sa_cx_net_stream_peek" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_stream_peek" ], false)
       | "sa_net_tcp_stream_write" when n >= 3 ->
-          Some ([ "sa_cx_net_stream_write" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_stream_write" ], false)
       | "sa_net_tcp_stream_shutdown" when n >= 2 ->
-          Some ([ "sa_cx_net_shutdown" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_shutdown" ], false)
       | "sa_net_tcp_stream_flush" when n >= 0 ->
-          Some ([], false, extern_core_net_thr_cut)
+          Some ([], false)
       | "sa_net_tcp_listener_bind" when n >= 3 ->
-          Some ([ "sa_cx_net_bind_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_bind_fallible" ], true)
       | "sa_net_tcp_connect" when n >= 3 ->
-          Some ([ "sa_cx_net_connect_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_connect_fallible" ], true)
       | "sa_net_tcp_listener_accept" when n >= 1 ->
-          Some ([ "sa_cx_net_accept_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_accept_fallible" ], true)
       | "sa_net_tcp_listener_local_addr" when n >= 1 ->
-          Some ([ "sa_cx_net_local_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_local_fallible" ], true)
       | "sa_net_tcp_stream_read" when n >= 3 ->
-          Some ([ "sa_cx_net_read_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_read_fallible" ], true)
       | "sa_net_tcp_stream_write_all" when n >= 3 ->
-          Some ([ "sa_cx_net_write_all_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_write_all_fallible" ], true)
       | "sa_net_tcp_stream_read_exact" when n >= 3 ->
-          Some ([ "sa_cx_net_read_exact_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_read_exact_fallible" ], true)
       | "sa_net_tcp_stream_close" when n >= 1 ->
-          Some ([ "sa_cx_net_close_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_close_fallible" ], true)
       | "sa_net_tcp_listener_close" when n >= 1 ->
-          Some ([ "sa_cx_net_close_fallible" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_close_fallible" ], true)
       | "sa_net_udp_set_nonblocking" when n >= 2 ->
-          Some ([ "sa_cx_net_set_nonblocking" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_set_nonblocking" ], false)
       | "sa_net_udp_join_multicast_v4" when n >= 1 ->
-          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_join" ], false)
       | "sa_net_udp_leave_multicast_v4" when n >= 1 ->
-          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_join" ], false)
       | "sa_net_udp_join_multicast_v6" when n >= 1 ->
-          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_join" ], false)
       | "sa_net_udp_leave_multicast_v6" when n >= 1 ->
-          Some ([ "sa_cx_net_udp_join" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_join" ], false)
       | "sa_net_udp_bind" when n >= 3 ->
-          Some ([ "sa_cx_net_udp_bind_plain" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_bind_plain" ], false)
       | "sa_net_udp_connect" when n >= 4 ->
-          Some ([ "sa_cx_net_udp_connect" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_connect" ], false)
       | "sa_net_udp_local_addr" when n >= 1 ->
-          Some ([ "sa_cx_net_udp_local_plain" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_local_plain" ], false)
       | "sa_net_udp_send" when n >= 3 ->
-          Some ([ "sa_cx_net_udp_send" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_send" ], false)
       | "sa_net_udp_recv" when n >= 3 ->
-          Some ([ "sa_cx_net_udp_recv" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_recv" ], false)
       | "sa_net_udp_peek" when n >= 3 ->
-          Some ([ "sa_cx_net_udp_recv" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_recv" ], false)
       | "sa_net_udp_send_to" when n >= 6 ->
-          Some ([ "sa_cx_net_udp_send_to" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_send_to" ], false)
       | "sa_net_udp_recv_from" when n >= 3 ->
-          Some ([ "sa_cx_net_udp_recv_from" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_recv_from" ], false)
       | "sa_net_udp_peek_from" when n >= 3 ->
-          Some ([ "sa_cx_net_udp_recv_from" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_recv_from" ], false)
       | "sa_net_udp_set_read_timeout" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_udp_set_write_timeout" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_udp_set_broadcast" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_udp_set_ttl" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_udp_set_multicast_loop_v4" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_udp_set_multicast_ttl_v4" when n >= 2 ->
-          Some ([ "sa_cx_net_opt_set_arm" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_opt_set_arm" ], false)
       | "sa_net_udp_close" when n >= 1 ->
-          Some ([ "sa_cx_net_udp_close" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_udp_close" ], false)
       | "sa_net_unix_addr_kind" when n >= 1 ->
-          Some ([ "sa_cx_net_unix_addr_kind" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_unix_addr_kind" ], false)
       | "sa_net_unix_addr_is_unnamed" when n >= 1 ->
-          Some ([ "sa_cx_net_unix_addr_is_unnamed" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_unix_addr_is_unnamed" ], false)
       | "sa_net_unix_addr_path_ptr" when n >= 1 ->
-          Some ([ "sa_cx_net_unix_addr_path_ptr" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_unix_addr_path_ptr" ], false)
       | "sa_net_unix_addr_path_len" when n >= 1 ->
-          Some ([ "sa_cx_net_unix_addr_path_len" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_unix_addr_path_len" ], false)
       | "sa_net_unix_addr_abstract_ptr" when n >= 1 ->
-          Some ([ "sa_cx_net_unix_addr_abstract_ptr" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_unix_addr_abstract_ptr" ], false)
       | "sa_net_unix_addr_abstract_len" when n >= 1 ->
-          Some ([ "sa_cx_net_unix_addr_abstract_len" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_unix_addr_abstract_len" ], false)
       | "sa_net_unix_addr_free" when n >= 1 ->
-          Some ([ "sa_cx_net_unix_addr_free" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_unix_addr_free" ], true)
       | "sa_net_addr_host" when n >= 1 ->
-          Some ([ "sa_cx_net_addr_host" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_addr_host" ], false)
       | "sa_net_addr_host_len" when n >= 1 ->
-          Some ([ "sa_cx_net_addr_host_len" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_addr_host_len" ], false)
       | "sa_net_addr_port" when n >= 1 ->
-          Some ([ "sa_cx_net_addr_port" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_addr_port" ], false)
       | "sa_net_addr_family" when n >= 1 ->
-          Some ([ "sa_cx_net_addr_family" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_addr_family" ], false)
       | "sa_net_addr_scope_id" when n >= 1 ->
-          Some ([ "sa_cx_net_addr_scope_id" ], false, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_addr_scope_id" ], false)
       | "sa_net_addr_free" when n >= 1 ->
-          Some ([ "sa_cx_net_addr_free" ], true, extern_core_net_thr_cut)
+          Some ([ "sa_cx_net_addr_free" ], true)
       (* segment121 (102341): sa_fmt whole group *)
       | "sa_fmt_f64" when n >= 1 ->
-          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_f64_handle" ]), false, extern_core_http_fmt_cut)
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_f64_handle" ]), false)
       | "sa_fmt_i64" when n >= 1 ->
-          Some ([ "sa_fmt_new"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_new"; "sa_tmp"; "sa_tl" ], false)
       | "sa_fmt_u64" when n >= 1 ->
-          Some ([ "sa_fmt_new"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_new"; "sa_tmp"; "sa_tl" ], false)
       | "sa_fmt_f64_shortest" when n >= 1 ->
-          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_new"; "sa_fmt_shortest"; "sa_tmp"; "sa_tl" ]), false, extern_core_http_fmt_cut)
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_new"; "sa_fmt_shortest"; "sa_tmp"; "sa_tl" ]), false)
       | "sa_fmt_bool" when n >= 1 ->
-          Some ([ "sa_fmt_new" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_new" ], false)
       | "sa_fmt_bytes" when n >= 2 ->
-          Some ([ "sa_fmt_new" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_new" ], false)
       | "sa_fmt_buffer_data" when n >= 1 ->
-          Some ([ "sa_fmt_data" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_data" ], false)
       | "sa_fmt_buffer_len" when n >= 1 ->
-          Some ([ "sa_fmt_len" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_len" ], false)
       | "sa_fmt_buffer_free" when n >= 1 ->
-          Some ([ "sa_fmt_free" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_free" ], false)
       | "sa_fmt_f64_into" when n >= 5 ->
-          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_f64_into_cap" ]), false, extern_core_http_fmt_cut)
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_f64_into_cap" ]), false)
       | "sa_fmt_i64_into" when n >= 5 ->
-          Some ([ "sa_fmt_into"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_into"; "sa_tmp"; "sa_tl" ], false)
       | "sa_fmt_u64_into" when n >= 5 ->
-          Some ([ "sa_fmt_into"; "sa_tmp"; "sa_tl" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_into"; "sa_tmp"; "sa_tl" ], false)
       | "sa_fmt_bool_into" when n >= 4 ->
-          Some ([ "sa_fmt_into" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_into" ], false)
       | "sa_fmt_f64_shortest_into" when n >= 4 ->
-          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_into"; "sa_fmt_shortest"; "sa_tmp"; "sa_tl" ]), false, extern_core_http_fmt_cut)
+          Some (((match (List.nth s.params 0).pty with F64 | F32 -> [] | _ -> [ "sa_f64" ]) @ [ "sa_fmt_into"; "sa_fmt_shortest"; "sa_tmp"; "sa_tl" ]), false)
       | "sa_fmt_bytes_into" when n >= 5 ->
-          Some ([ "sa_fmt_into" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_fmt_into" ], false)
       | "sa_fmt_buffer_write_to" when n >= 2 ->
-          Some ([ "sa_cx_st_fmt_write_to" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_st_fmt_write_to" ], false)
       (* segment121 (102341): sa_http remaining *)
       | "sa_http_fetch_bytes" when n >= 5 ->
-          Some ([ "sa_cx_hc_fetch_bytes" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_fetch_bytes" ], false)
       | "sa_http_websocket_write" when n >= 4 ->
-          Some ([ "sa_cx_hc_ws_write" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_ws_write" ], false)
       | "sa_http_websocket_write_v2" when n >= 5 ->
-          Some ([ "sa_cx_hc_ws_write_v2" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_ws_write_v2" ], false)
       | "sa_http_websocket_read" when n >= 5 ->
-          Some ([ "sa_cx_hc_ws_read" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_ws_read" ], false)
       | "sa_http_websocket_read_v2" when n >= 5 ->
-          Some ([ "sa_cx_hc_ws_read" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_ws_read" ], false)
       | "sa_http_websocket_poll_v2" when n >= 4 ->
-          Some ([ "sa_cx_hc_ws_poll_v2" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_ws_poll_v2" ], false)
       | "sa_http_websocket_close_v2" when n >= 4 ->
-          Some ([ "sa_cx_hc_ws_close_v2" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_ws_close_v2" ], false)
       | "sa_http_websocket_free" when n >= 1 ->
-          Some ([ "sa_cx_hc_ws_free" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_ws_free" ], false)
       | "sa_http_websocket_free_v2" when n >= 1 ->
-          Some ([ "sa_cx_hc_ws_free" ], false, extern_core_http_fmt_cut)
+          Some ([ "sa_cx_hc_ws_free" ], false)
       (* segment122 (102468): sa_netx whole group *)
       | "sa_netx_init" when n >= 2 ->
-          Some ([ "sa_cx_netx_init" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_netx_init" ], false)
       | "sa_netx_listen" when n >= 3 ->
-          Some ([ "sa_cx_netx_listen" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_netx_listen" ], false)
       | "sa_netx_recv_ticket" when n >= 2 ->
-          Some ([ "sa_cx_netx_recv_ticket" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_netx_recv_ticket" ], false)
       | "sa_netx_push_outbound" when n >= 4 ->
-          Some ([ "sa_cx_netx_push" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_netx_push" ], false)
       | "sa_netx_broadcast" when n >= 5 ->
-          Some ([ "sa_cx_netx_broadcast" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_netx_broadcast" ], false)
       | "sa_netx_close_slot" when n >= 1 ->
-          Some ([ "sa_cx_netx_close_slot" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_netx_close_slot" ], false)
       | "sa_netx_shutdown" when n >= 0 ->
-          Some ([ "sa_cx_netx_shutdown" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_netx_shutdown" ], false)
       (* segment122 (102468): sa_rsa whole group *)
       | "sa_rsa_jwk_to_spki" when n >= 7 ->
-          Some ([ "sa_cx_der_rsa_jwk_to_spki" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_der_rsa_jwk_to_spki" ], false)
       | "sa_rsa_spki_to_jwk" when n >= 5 ->
-          Some ([ "sa_cx_der_rsa_spki_to_jwk" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_der_rsa_spki_to_jwk" ], false)
       | "sa_rsa_pkcs1_verify" when n >= 8 ->
-          Some ([ "sa_cx_rsa_pkcs1_verify" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_rsa_pkcs1_verify" ], false)
       | "sa_rsa_pkcs1_sign" when n >= 8 ->
-          Some ([ "sa_cx_rsa_pkcs1_sign" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_rsa_pkcs1_sign" ], false)
       | "sa_rsa_oaep_sha256_decrypt" when n >= 9 ->
-          Some ([ "sa_cx_cr_rsa_oaep_decrypt" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_cr_rsa_oaep_decrypt" ], false)
       | "sa_rsa_generate_keypair" when n >= 7 ->
-          Some ([ "sa_cx_cr_rsa_keygen" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_cr_rsa_keygen" ], false)
       (* segment122 (102468): sa_modstate whole group *)
       | "sa_modstate_get_u64" when n >= 1 ->
-          Some ([ "sa_cx_modstate_get" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_modstate_get" ], false)
       | "sa_modstate_get" when n >= 1 ->
-          Some ([ "sa_cx_modstate_get" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_modstate_get" ], false)
       | "sa_modstate_set_u64" when n >= 2 ->
-          Some ([ "sa_cx_modstate_set" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_modstate_set" ], false)
       | "sa_modstate_set" when n >= 2 ->
-          Some ([ "sa_cx_modstate_set" ], false, extern_core_netx_rsa_modstate_cut)
+          Some ([ "sa_cx_modstate_set" ], false)
       (* segment123 (102646): sa_ecdsa corpus group *)
       | "sa_ecdsa_p256_public_key_from_spki" when n >= 3 ->
-          Some ([ "sa_cx_der_ecdsa_from_spki" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_der_ecdsa_from_spki" ], false)
       | "sa_ecdsa_p256_sign" when n >= 4 ->
-          Some ([ "sa_cx_ecdsa_sign" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_ecdsa_sign" ], false)
       | "sa_ecdsa_p256_verify" when n >= 5 ->
-          Some ([ "sa_cx_ecdsa_verify" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_ecdsa_verify" ], false)
       | "sa_ecdsa_p256_verify_prehashed" when n >= 4 ->
-          Some ([ "sa_cx_ecdsa_verify_prehashed" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_ecdsa_verify_prehashed" ], false)
       | "sa_ecdsa_signature_der_to_raw" when n >= 3 ->
-          Some ([ "sa_cx_cr_ecdsa_der_to_raw" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_cr_ecdsa_der_to_raw" ], false)
       | "sa_ecdsa_signature_raw_to_der" when n >= 4 ->
-          Some ([ "sa_cx_cr_ecdsa_raw_to_der" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_cr_ecdsa_raw_to_der" ], false)
       (* segment123 (102646): sa_x509 group *)
       | "sa_x509_spki" when n >= 5 ->
-          Some ([ "sa_cx_der_x509_field" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_der_x509_field" ], false)
       | "sa_x509_subject" when n >= 5 ->
-          Some ([ "sa_cx_der_x509_field" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_der_x509_field" ], false)
       | "sa_x509_subject_cn" when n >= 5 ->
-          Some ([ "sa_cx_der_x509_subject_cn" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_der_x509_subject_cn" ], false)
       | "sa_x509_public_key" when n >= 6 ->
-          Some ([ "sa_cx_der_x509_public_key" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_der_x509_public_key" ], false)
       | "sa_x509_validity" when n >= 4 ->
-          Some ([ "sa_cx_cr_x509_validity" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_cr_x509_validity" ], false)
       (* segment123 (102646): sa_ed25519 group *)
       | "sa_ed25519_public_key_from_spki" when n >= 3 ->
-          Some ([ "sa_cx_der_ed_from_spki" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_der_ed_from_spki" ], false)
       | "sa_ed25519_seed_from_pkcs8" when n >= 3 ->
-          Some ([ "sa_cx_der_ed_seed_pkcs8" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_der_ed_seed_pkcs8" ], false)
       | "sa_ed25519_public_key" when n >= 2 ->
-          Some ([ "sa_cx_ed_public_key" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_ed_public_key" ], false)
       | "sa_ed25519_sign" when n >= 4 ->
-          Some ([ "sa_cx_ed_sign" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_ed_sign" ], false)
       | "sa_ed25519_verify" when n >= 5 ->
-          Some ([ "sa_cx_ed_verify" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_ed_verify" ], false)
       (* segment123 (102646): sa_time corpus group *)
       | "sa_time_instant_ns" when n >= 0 ->
-          Some ([ "sa_cx_time_now_ns" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_time_now_ns" ], false)
       | "sa_time_cpu_ns" when n >= 0 ->
-          Some ([ "sa_cx_time_now_ns" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_time_now_ns" ], false)
       | "sa_time_sleep_ms" when n >= 1 ->
-          Some ([ "sa_cx_time_sleep_ms" ], false, extern_core_ecdsa_x509_ed25519_time_cut)
+          Some ([ "sa_cx_time_sleep_ms" ], false)
       (* segment129 (103383): sa_std_tls_client +
          sa_std_tls_shaped corpus groups *)
       | "sa_std_tls_client_connect" when n >= 4 ->
-          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_connect" ], false)
       | "sa_std_tls_client_connect_config" when n >= 5 ->
-          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_connect" ], false)
       | "sa_std_tls_client_start_tls" when n >= 5 ->
-          Some ([ "sa_cx_oe1_connect" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_connect" ], false)
       | "sa_std_tls_client_add_ca_file" when n >= 2 ->
-          Some ([ "sa_cx_oi1_add_ca" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oi1_add_ca" ], false)
       | "sa_std_tls_client_read" when n >= 4 ->
-          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_rw" ], false)
       | "sa_std_tls_client_write" when n >= 4 ->
-          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_rw" ], false)
       | "sa_std_tls_client_close" when n >= 1 ->
-          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_close" ], false)
       | "sa_std_tls_client_status_json" when n >= 1 ->
-          Some ([ "sa_cx_probe_const" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_probe_const" ], false)
       | "sa_std_tls_client_buffer_data" when n >= 1 ->
-          Some ([ "sa_cx_probe_data" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_probe_data" ], false)
       | "sa_std_tls_client_buffer_len" when n >= 1 ->
-          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_probe_len" ], false)
       | "sa_std_tls_client_buffer_free" when n >= 1 ->
-          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_probe_free" ], false)
       | "sa_std_tls_shaped_start_tls" when n >= 6 ->
-          Some ([ "sa_cx_of1_connect" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_of1_connect" ], false)
       | "sa_std_tls_shaped_read" when n >= 4 ->
-          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_rw" ], false)
       | "sa_std_tls_shaped_write" when n >= 4 ->
-          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_rw" ], false)
       | "sa_std_tls_shaped_close" when n >= 1 ->
-          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oe1_close" ], false)
       | "sa_std_tls_shaped_negotiated_json" when n >= 2 ->
-          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_of1_json" ], false)
       | "sa_std_tls_shaped_peer_cert_chain_json" when n >= 2 ->
-          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_of1_json" ], false)
       | "sa_std_tls_shaped_session_blob" when n >= 2 ->
-          Some ([ "sa_cx_of1_json" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_of1_json" ], false)
       | "sa_std_tls_shaped_hello_ja3" when n >= 4 ->
-          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_of1_hello" ], false)
       | "sa_std_tls_shaped_hello_ja3_string" when n >= 4 ->
-          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_of1_hello" ], false)
       | "sa_std_tls_shaped_hello_ja4" when n >= 4 ->
-          Some ([ "sa_cx_of1_hello" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_of1_hello" ], false)
       | "sa_std_tls_shaped_buffer_data" when n >= 1 ->
-          Some ([ "sa_cx_probe_data" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_probe_data" ], false)
       | "sa_std_tls_shaped_buffer_len" when n >= 1 ->
-          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_probe_len" ], false)
       | "sa_std_tls_shaped_buffer_free" when n >= 1 ->
-          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_probe_free" ], false)
       | "sa_std_tls_shaped_supported" when n >= 1 ->
-          Some ([ "sa_cx_oc1_supported" ], false, extern_core_tls_client_shaped_cut)
+          Some ([ "sa_cx_oc1_supported" ], false)
       (* segment146 (105510): sa_std_ssh corpus
          group, all single-helper value, no
          prelude, no status arm, no conditional
          name (buffer trio probe fam 7, og1
          client/session/channel/sftp, oh1 server) *)
       | "sa_std_ssh_buffer_data" when n >= 1 ->
-          Some ([ "sa_cx_probe_data" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_probe_data" ], false)
       | "sa_std_ssh_buffer_len" when n >= 1 ->
-          Some ([ "sa_cx_probe_len" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_probe_len" ], false)
       | "sa_std_ssh_buffer_free" when n >= 1 ->
-          Some ([ "sa_cx_probe_free" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_probe_free" ], false)
       | "sa_std_ssh_supported" when n >= 1 ->
-          Some ([ "sa_cx_og1_supported" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_supported" ], false)
       | "sa_std_ssh_client_connect" when n >= 4 ->
-          Some ([ "sa_cx_og1_connect" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_connect" ], false)
       | "sa_std_ssh_hostkey_fingerprint" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_auth_password" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_auth_keyfile" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_exec" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_sftp_read" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_sftp_write" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_sftp_stat" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_session_close" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_channel_write" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_channel_read" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_channel_send_exit" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_channel_close" when n >= 1 ->
-          Some ([ "sa_cx_og1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_og1_bad" ], false)
       | "sa_std_ssh_server_listen" when n >= 6 ->
-          Some ([ "sa_cx_oh1_listen" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_listen" ], false)
       | "sa_std_ssh_server_accept" when n >= 2 ->
-          Some ([ "sa_cx_oh1_accept" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_accept" ], false)
       | "sa_std_ssh_server_channel_accept" when n >= 2 ->
-          Some ([ "sa_cx_oh1_accept" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_accept" ], false)
       | "sa_std_ssh_server_auth_next" when n >= 1 ->
-          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_bad" ], false)
       | "sa_std_ssh_server_auth_accept" when n >= 1 ->
-          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_bad" ], false)
       | "sa_std_ssh_server_auth_deny" when n >= 1 ->
-          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_bad" ], false)
       | "sa_std_ssh_server_bind_close" when n >= 1 ->
-          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_bad" ], false)
       | "sa_std_ssh_server_channel_exec" when n >= 1 ->
-          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_bad" ], false)
       | "sa_std_ssh_server_session_close" when n >= 1 ->
-          Some ([ "sa_cx_oh1_bad" ], false, extern_core_ssh_cut)
+          Some ([ "sa_cx_oh1_bad" ], false)
       (* segment147 (105658): sa_std_tls_server
          corpus group, all single-helper value,
          no prelude, no status arm (probe
          status/buffer pair, oc1 supported, od1
          ctx ten, oe1 read/write/close) *)
       | "sa_std_tls_server_status_json" when n >= 1 ->
-          Some ([ "sa_cx_probe_const" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_probe_const" ], false)
       | "sa_std_tls_server_buffer_len" when n >= 1 ->
-          Some ([ "sa_cx_probe_len" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_probe_len" ], false)
       | "sa_std_tls_server_buffer_free" when n >= 1 ->
-          Some ([ "sa_cx_probe_free" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_probe_free" ], false)
       | "sa_std_tls_server_supported" when n >= 1 ->
-          Some ([ "sa_cx_oc1_supported" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_oc1_supported" ], false)
       | "sa_std_tls_server_ctx_create" when n >= 5 ->
-          Some ([ "sa_cx_od1_create_files" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_create_files" ], false)
       | "sa_std_tls_server_ctx_create_memory" when n >= 5 ->
-          Some ([ "sa_cx_od1_create_memory" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_create_memory" ], false)
       | "sa_std_tls_server_ctx_free" when n >= 1 ->
-          Some ([ "sa_cx_od1_ctx_free" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_ctx_free" ], false)
       | "sa_std_tls_server_ctx_require_client_cert" when n >= 3 ->
-          Some ([ "sa_cx_od1_require" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_require" ], false)
       | "sa_std_tls_server_ctx_set_alpn" when n >= 3 ->
-          Some ([ "sa_cx_od1_set_alpn" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_set_alpn" ], false)
       | "sa_std_tls_server_ctx_set_version_bounds" when n >= 3 ->
-          Some ([ "sa_cx_od1_version_bounds" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_version_bounds" ], false)
       | "sa_std_tls_server_accept" when n >= 3 ->
-          Some ([ "sa_cx_od1_accept" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_accept" ], false)
       | "sa_std_tls_server_negotiated_json" when n >= 2 ->
-          Some ([ "sa_cx_od1_session_json" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_session_json" ], false)
       | "sa_std_tls_server_peer_cert_chain_json" when n >= 2 ->
-          Some ([ "sa_cx_od1_session_json" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_session_json" ], false)
       | "sa_std_tls_server_session_verify_result" when n >= 2 ->
-          Some ([ "sa_cx_od1_verify" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_od1_verify" ], false)
       | "sa_std_tls_server_read" when n >= 4 ->
-          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_oe1_rw" ], false)
       | "sa_std_tls_server_write" when n >= 4 ->
-          Some ([ "sa_cx_oe1_rw" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_oe1_rw" ], false)
       | "sa_std_tls_server_close" when n >= 1 ->
-          Some ([ "sa_cx_oe1_close" ], false, extern_core_tls_server_cut)
+          Some ([ "sa_cx_oe1_close" ], false)
       (* segment148 (105690/105770): sa_std_process
          corpus group, all single-helper value,
          no prelude, no status arm (spawn via
          proc_simple/proc_arm_call, child_id,
          send_signal, close, id unguarded) *)
       | "sa_std_process_spawn" when n >= 3 ->
-          Some ([ "sa_cx_proc_arm" ], false, extern_core_process_cut)
+          Some ([ "sa_cx_proc_arm" ], false)
       | "sa_std_process_child_id" when n >= 2 ->
-          Some ([ "sa_cx_proc_child_id" ], false, extern_core_process_cut)
+          Some ([ "sa_cx_proc_child_id" ], false)
       | "sa_std_process_send_signal" when n >= 2 ->
-          Some ([ "sa_cx_proc_signal" ], false, extern_core_process_cut)
+          Some ([ "sa_cx_proc_signal" ], false)
       | "sa_std_process_close" when n >= 1 ->
-          Some ([ "sa_cx_proc_close" ], false, extern_core_process_cut)
+          Some ([ "sa_cx_proc_close" ], false)
       | "sa_std_process_id" when n >= 0 ->
-          Some ([ "sa_cx_proc_id_field" ], false, extern_core_process_cut)
+          Some ([ "sa_cx_proc_id_field" ], false)
       (* segment149 (105690/105866): sa_std_ws corpus
          group, all single-helper value, no prelude,
          no status arm (frame_parse, oi1 client
@@ -15730,39 +15488,36 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          send_text/send_binary/ping/close via
          oi1_bad) *)
       | "sa_std_ws_frame_parse" when n >= 9 ->
-          Some ([ "sa_cx_ws_frame_parse" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_ws_frame_parse" ], false)
       | "sa_std_ws_client_supported" when n >= 1 ->
-          Some ([ "sa_cx_oi1_supported" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_oi1_supported" ], false)
       | "sa_std_ws_client_connect" when n >= 3 ->
-          Some ([ "sa_cx_oi1_connect" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_oi1_connect" ], false)
       | "sa_std_ws_client_add_ca_file" when n >= 2 ->
-          Some ([ "sa_cx_oi1_add_ca" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_oi1_add_ca" ], false)
       | "sa_std_ws_client_recv" when n >= 3 ->
-          Some ([ "sa_cx_oi1_recv" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_oi1_recv" ], false)
       | "sa_std_ws_client_send_text" when n >= 1 ->
-          Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_oi1_bad" ], false)
       | "sa_std_ws_client_send_binary" when n >= 1 ->
-          Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_oi1_bad" ], false)
       | "sa_std_ws_client_ping" when n >= 1 ->
-          Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_oi1_bad" ], false)
       | "sa_std_ws_client_close" when n >= 1 ->
-          Some ([ "sa_cx_oi1_bad" ], false, extern_core_ws_cut)
+          Some ([ "sa_cx_oi1_bad" ], false)
       (* segment150 (105690/105937): pthread corpus
          group, all single-helper value, no
          prelude, no status arm (spawn/join/drop
          via the tk pthread helpers) *)
       | "pthread_spawn" when n >= 2 ->
           Some
-            ([ "sa_cx_tk_pthread_spawn" ], false,
-             extern_core_pthread_cut)
+            ([ "sa_cx_tk_pthread_spawn" ], false)
       | "sa_pthread_join" when n >= 1 ->
           Some
-            ([ "sa_cx_tk_pthread_join" ], false,
-             extern_core_pthread_cut)
+            ([ "sa_cx_tk_pthread_join" ], false)
       | "pthread_drop" when n >= 1 ->
           Some
-            ([ "sa_cx_tk_pthread_drop" ], false,
-             extern_core_pthread_cut)
+            ([ "sa_cx_tk_pthread_drop" ], false)
       (* segment151 (105690/106002): sa_std_http2
          corpus group, all single-helper value, no
          prelude, no status arm (packed/unpacked
@@ -15770,25 +15525,20 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          helpers) *)
       | "sa_std_http2_get_packed_settings" when n >= 3 ->
           Some
-            ([ "sa_cx_probe_packed" ], false,
-             extern_core_http2_cut)
+            ([ "sa_cx_probe_packed" ], false)
       | "sa_std_http2_get_unpacked_settings_json"
         when n >= 3 ->
           Some
-            ([ "sa_cx_probe_unpacked" ], false,
-             extern_core_http2_cut)
+            ([ "sa_cx_probe_unpacked" ], false)
       | "sa_std_http2_buffer_data" when n >= 1 ->
           Some
-            ([ "sa_cx_probe_data" ], false,
-             extern_core_http2_cut)
+            ([ "sa_cx_probe_data" ], false)
       | "sa_std_http2_buffer_len" when n >= 1 ->
           Some
-            ([ "sa_cx_probe_len" ], false,
-             extern_core_http2_cut)
+            ([ "sa_cx_probe_len" ], false)
       | "sa_std_http2_buffer_free" when n >= 1 ->
           Some
-            ([ "sa_cx_probe_free" ], false,
-             extern_core_http2_cut)
+            ([ "sa_cx_probe_free" ], false)
       (* segment152 (105690/106069): sa_std_net
          corpus group, all single-helper value, no
          prelude, no status arm (interface
@@ -15798,33 +15548,27 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_net_interface_addresses_json"
         when n >= 1 ->
           Some
-            ([ "sa_cx_net_ifaddrs_json" ], false,
-             extern_core_net_cut)
+            ([ "sa_cx_net_ifaddrs_json" ], false)
       | "sa_std_net_to_socket_addr_first"
         when n >= 4 ->
           Some
-            ([ "sa_cx_net_to_addr_first" ], false,
-             extern_core_net_cut)
+            ([ "sa_cx_net_to_addr_first" ], false)
       | "sa_std_net_unix_listen" when n >= 3 ->
           Some
-            ([ "sa_cx_net_unix_listen_path" ], false,
-             extern_core_net_cut)
+            ([ "sa_cx_net_unix_listen_path" ], false)
       | "sa_std_net_unix_connect" when n >= 3 ->
           Some
-            ([ "sa_cx_net_unix_connect_path" ], false,
-             extern_core_net_cut)
+            ([ "sa_cx_net_unix_connect_path" ], false)
       | "sa_std_net_tcp_stream_write" when n >= 4 ->
           Some
-            ([ "sa_cx_net_stream_write_std" ], false,
-             extern_core_net_cut)
+            ([ "sa_cx_net_stream_write_std" ], false)
       (* segment153 (105690/106099): sa_fd_write
          corpus entry, single-helper value, no
          prelude, no status arm (raw fd write via
          the fd helper) *)
       | "sa_fd_write" when n >= 3 ->
           Some
-            ([ "sa_cx_fd_write" ], false,
-             extern_core_fd_cut)
+            ([ "sa_cx_fd_write" ], false)
       (* segment154 (105690/106163):
          sa_signal_pending corpus entry,
          single-helper value, no prelude, no
@@ -15832,8 +15576,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          signal helper) *)
       | "sa_signal_pending" when n >= 0 ->
           Some
-            ([ "sa_cx_signal_pending" ], false,
-             extern_core_signal_cut)
+            ([ "sa_cx_signal_pending" ], false)
       (* segment155 (105690/106393):
          sa_aes_gcm_encrypt/decrypt corpus
          entries, both single-helper value, no
@@ -15841,12 +15584,10 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          shared aes helper) *)
       | "sa_aes_gcm_encrypt" when n >= 10 ->
           Some
-            ([ "sa_cx_aes_gcm" ], false,
-             extern_core_aes_cut)
+            ([ "sa_cx_aes_gcm" ], false)
       | "sa_aes_gcm_decrypt" when n >= 10 ->
           Some
-            ([ "sa_cx_aes_gcm" ], false,
-             extern_core_aes_cut)
+            ([ "sa_cx_aes_gcm" ], false)
       (* segment156 (106723/106906):
          sa_bcrypt_hash/verify corpus entries,
          both single-helper value, no prelude,
@@ -15854,20 +15595,17 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          helpers) *)
       | "sa_bcrypt_hash" when n >= 6 ->
           Some
-            ([ "sa_cx_bcrypt_hash" ], false,
-             extern_core_bcrypt_cut)
+            ([ "sa_cx_bcrypt_hash" ], false)
       | "sa_bcrypt_verify" when n >= 5 ->
           Some
-            ([ "sa_cx_bcrypt_verify" ], false,
-             extern_core_bcrypt_cut)
+            ([ "sa_cx_bcrypt_verify" ], false)
       (* segment157 (106723/106961): sa_io_read
          corpus entries, single-helper value,
          no prelude, no status arm (io read via
          the io helper) *)
       | "sa_io_read" when n >= 4 ->
           Some
-            ([ "sa_cx_io_read" ], false,
-             extern_core_io_cut)
+            ([ "sa_cx_io_read" ], false)
       (* segment158 (107007/107644):
          sa_last_errno corpus entries,
          single-helper value, no prelude, no
@@ -15875,8 +15613,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          helper) *)
       | "sa_last_errno" when n >= 0 ->
           Some
-            ([ "sa_cx_last_errno" ], false,
-             extern_core_last_cut)
+            ([ "sa_cx_last_errno" ], false)
       (* segment159 (107679/108171):
          sa_unicode_normalize corpus entry,
          single-helper value, no prelude, no
@@ -15884,8 +15621,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          helper) *)
       | "sa_unicode_normalize" when n >= 5 ->
           Some
-            ([ "sa_cx_unicode_normalize" ], false,
-             extern_core_unicode_cut)
+            ([ "sa_cx_unicode_normalize" ], false)
       (* segment160 (107679/108211):
          sa_std_fs_canonicalize corpus entry,
          single-helper value, no prelude, no
@@ -15893,31 +15629,39 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
          helper) *)
       | "sa_std_fs_canonicalize" when n >= 3 ->
           Some
-            ([ "sa_cx_fs_canonicalize" ], false,
-             extern_core_fs_cut)
+            ([ "sa_cx_fs_canonicalize" ], false)
       (* segment161 (107679/108237):
          sa_std_close corpus entry, single-helper
          value, no prelude, no status arm (close
          via the fs helper) *)
       | "sa_std_close" when n >= 1 ->
           Some
-            ([ "sa_cx_fs_std_close" ], false,
-             extern_core_close_cut)
+            ([ "sa_cx_fs_std_close" ], false)
       (* segment162 (107679/108293):
          sa_sha256 corpus entry, single-helper
          value, no prelude, no status arm
          (sha256 via the crypto hash helper) *)
       | "sa_sha256" when n >= 3 ->
           Some
-            ([ "sa_cx_cr_hash" ], false,
-             extern_core_sha256_cut)
+            ([ "sa_cx_cr_hash" ], false)
+      (* segment164 (relay 108548):
+         sa_std_compress_supported arm, the
+         segment163 residual shape (core body
+         with no extern_core registration,
+         fam_uncovered=1 off-corpus);
+         single-helper value, no prelude, no
+         status arm (compress via the
+         sa_cx_comp_supported helper, arity
+         guard mirrors emit_core) *)
+      | "sa_std_compress_supported" when n >= 1 ->
+          Some ([ "sa_cx_comp_supported" ], false)
       | _ -> None
     in
     match arm with
     | None -> None
-    | Some (helpers, status, cut) ->
+    | Some (helpers, status) ->
         Some
-          ( List.sort_uniq String.compare
+          (List.sort_uniq String.compare
               ([ "SA_CORE_LINK"; sanitize s.fname ] @ helpers
                @ List.mapi
                    (fun i _ -> Printf.sprintf "sa_p%d" i)
@@ -15925,8 +15669,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
                @ (if s.return_fallible || status then
                     [ "sa_fallible" ]
                   else [])
-               @ (if status then [ "sa_fr" ] else [])),
-            cut )
+               @ (if status then [ "sa_fr" ] else [])))
   in
   (* segment116 (101786): whitespace run before the
      next extern body chunk (one newline after a
@@ -16556,7 +16299,7 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
       externs
   in
   if thr_present then begin
-    emit_family_pieces ~cut:thr_other_cut
+    emit_family_pieces
       ~exact_last:true thr_other_head_decl
       [ {|/* thr family + fd/errno/signal gaps (ococ hello
    blocker, komodo 67800 signatures, 67894 nails): one
@@ -16578,7 +16321,7 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
    shapes (registered), windows TLS is a plain static. */
 #if !defined(_WIN32)
 |} ];
-    emit_family_pieces ~cut:thr_fd_sig_cut
+    emit_family_pieces
       ~exact_first:true thr_pp_decl
       [ {|#include <errno.h>
 |};
@@ -16622,7 +16365,7 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
         {|#endif
 |};
         {|long write(int, const void *, unsigned long);|} ];
-    emit_family_pieces ~cut:thr_other_cut
+    emit_family_pieces
       thr_other_kf_decl
       [ {|/* KF-NBR-07 (muse 86837): the SA-shape void* declaration,
    the same shape the mem_direct chunk emits for a declared
@@ -16631,7 +16374,7 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
    sa_last_errno failed to compile).  The ABI is the same
    pointer either way. */
 void *signal(int, void *);|} ];
-    emit_family_pieces ~cut:thr_fd_sig_cut
+    emit_family_pieces
       thr_fd_sig_decl
       [ {|#if defined(__linux__)
 |};
@@ -23160,7 +22903,7 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
      || fs_present || proc_present || net_present
      || http_server_present || http_client_present
      || term_present then
-    emit_family_pieces ~cut:fs_nh_std_cut fs_counter_decl
+    emit_family_pieces fs_counter_decl
       [ {|/* Shared fs_next handle counter (base 1000000, append-only,
    never reused): the D-class probe family, the E-class
    regex/json families and the fs file family allocate from
@@ -24450,7 +24193,7 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
      || string_present || env_present || js_present
      || task_present || http_server_present
      || http_client_present || term_present then
-    emit_family_pieces ~cut:fs_nh_std_cut nh_counter_decl
+    emit_family_pieces nh_counter_decl
       [ {|/* Shared next_handle counter (base 100000, append-only,
    never reused): the E-class multipart, toml and yaml families
    and the F-class compress, cookie and crypto_rest families
@@ -42840,7 +42583,7 @@ static SA_UNUSED void * sa_cx_libc_realloc(void *ptr, uint64_t size) {
       || http_server_present || http_client_present
       || term_present || parse_iso_present)
      && not io_time_present then
-    emit_family_pieces ~cut:fs_nh_std_cut
+    emit_family_pieces
       std_last_error_decl
       [ {|
 /* std last-error state shared with the io+time block:
@@ -63180,7 +62923,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     dyn_close ~name:"stream145_provider"
       ~droppable:prov_names
       ~refs:(List.map (fun n -> (n, prov_refs)) prov_names)
-      ~unnamed_refs:prov_refs ~cut:true
+      ~unnamed_refs:prov_refs
       ~group_braces:true ()
   end;
   List.iter
@@ -63207,7 +62950,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
          dyn_close ~name:"extern_weak" ~droppable:[]
            ~root_names:[ sanitize s.fname ]
            ~refs:[ (sanitize s.fname, provider_refs s) ]
-           ~unnamed_refs:[] ~cut:extern_weak_cut
+           ~unnamed_refs:[]
            ~ws_prefix:ov_ws_prefix ~unnamed_root:false
            ~group_braces:true ()
        end
@@ -63215,7 +62958,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
          (List.mem s.fname core_externs
           || List.mem_assoc s.fname math_direct_externs)
          && (match core_batch_refs s with
-             | Some (refs, batch_cut) ->
+             | Some refs ->
                  (* segment116 (101786) / segment117
                     (101888) / segment118 (101989) /
                     segment119 (102080): core-link
@@ -63233,9 +62976,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                     mirrors the emit_core arm, so a
                     [Some] row means emit_core emits;
                     the empty-collector close on decline
-                    is defensive only.  Shadow first
-                    (batch cut flag false), cut after
-                    the dual came back all-zero.
+                    is defensive only.
                     Internal registration only: the
                     emit_c interface and build-c wiring
                     are unchanged. *)
@@ -63245,7 +62986,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                  dyn_close ~name:"extern_core" ~droppable:[]
                    ~root_names:[ sanitize s.fname ]
                    ~refs:[ (sanitize s.fname, refs) ]
-                   ~unnamed_refs:[] ~cut:batch_cut
+                   ~unnamed_refs:[]
                    ~ws_prefix:core_ws_prefix
                    ~unnamed_root:false ~group_braces:true ();
                  emitted
@@ -63269,8 +63010,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             body into one piece.  Core-link bodies
             register in batches on this same channel
             (segment116 first batch: sa_global).
-            Shadow first ([extern_weak_cut] false), cut
-            after the dual came back all-zero.  Internal
+            Internal
             registration only: the emit_c interface and
             build-c wiring are unchanged. *)
          let weak_ws_prefix = preceding_ws_prefix () in
@@ -63293,7 +63033,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
              [ (sanitize s.fname,
                 if provided then provider_refs s
                 else weak_stub_refs s) ]
-           ~unnamed_refs:[] ~cut:extern_weak_cut
+           ~unnamed_refs:[]
            ~ws_prefix:weak_ws_prefix ~unnamed_root:false
            ~group_braces:true ()
        end
