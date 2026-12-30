@@ -67565,8 +67565,9 @@ let condad_body orig =
   end
 
 (* Tail/catch helper + paren-literal drop (js158
-   audit, checkpoint default off;
-   SA_JS_TAILCATCH=1 enables): assembled-output
+   audit, default on;
+   SA_JS_TAILCATCH=0 disables, restoring the
+   js157 default verbatim): assembled-output
    pass, outermost (after condad).  Three stacked
    items: (1) dispatch tail
    [default:return _?$z(_):1}] (449 sites on
@@ -67606,8 +67607,8 @@ let condad_body orig =
    the paren-literal context argument. *)
 let tailcatch =
   match Sys.getenv_opt "SA_JS_TAILCATCH" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let tailcatch_body orig =
   if not tailcatch then orig
