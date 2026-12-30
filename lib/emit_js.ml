@@ -67901,8 +67901,9 @@ let tailcatch_body orig =
    strip argument verbatim plus the dead-tail
    and store-extension arguments above. *)
 (* Return-inline + C-rename + paren-call
-   (js159 audit, opt-in checkpoint;
-   SA_JS_RETINLINE=1 enables): assembled-output
+   (js159 audit, default on;
+   SA_JS_RETINLINE=0 disables, restoring the
+   js158 default verbatim): assembled-output
    pass, outermost (after tailcatch).  Three
    stacked items: (1) [name=RHS;return name;]
    becomes [return RHS;] where [name] is
@@ -67936,8 +67937,8 @@ let tailcatch_body orig =
    return-inline capture argument. *)
 let retinline =
   match Sys.getenv_opt "SA_JS_RETINLINE" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let retinline_body orig =
   if not retinline then orig
