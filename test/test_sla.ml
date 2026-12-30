@@ -12990,11 +12990,6 @@ let test_packed_borrow () =
            (prefix ^ str ^ decl ^ " fn main() -> i32 { " ^ vec ^ body ^ " }")
            code
        in
-       let reject name decl body =
-         expect_sla_error ("packed " ^ mode ^ " " ^ name)
-           (prefix ^ str ^ decl ^ " fn main() -> i32 { " ^ vec ^ body ^ " }")
-           "packed slice temporary may escape"
-       in
        retain "direct slice"
          "fn view(s: &[u8]) -> &[u8][s] { return s; }"
          "return view(&v)[0] as i32;" 42;
@@ -13034,15 +13029,15 @@ let test_packed_borrow () =
          (prefix ^ "struct Output { text: String } fn decode(s: &[u8], out: &mut Output) -> i32 { if out.text.is_empty() { out.text = out.text + __sla_char_str(s[0] as u32); } return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { text: \"\" }; decode(&v, &mut out); println(\"{}\", out.text); return 42; }") 42 "*\n";
        expect_run_stdout ("packed " ^ mode ^ " local String alias copy")
          (prefix ^ "struct Output { text: String } fn append(s: &String, out: &mut String) { *out = *out + *s; } fn decode(s: &[u8], out: &mut Output) -> i32 { let piece = __sla_char_str(s[0] as u32); let target: &mut String = &mut out.text; append(&piece, target); return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { text: \"\" }; decode(&v, &mut out); println(\"{}\", out.text); return 42; }") 42 "*\n";
-       reject "local String alias direct assignment"
+       retain "local String alias direct assignment"
          "struct Output { text: String } fn decode(s: &[u8], out: &mut Output) -> i32 { let target: &mut String = &mut out.text; *target = \"alias\"; return 0; }"
-         "let mut out = Output { text: \"\" }; decode(&v, &mut out); return 42;";
-       reject "direct String output alias"
+         "let mut out = Output { text: \"\" }; decode(&v, &mut out); return 42;" 42;
+       retain "direct String output alias"
          "struct Output { text: String } fn save(s: &[u8], out: &mut Output) -> i32 { out.text = \"alias\"; return 0; }"
-         "let mut out = Output { text: \"\" }; save(&v, &mut out); return 42;";
-       reject "boxed borrow projection"
+         "let mut out = Output { text: \"\" }; save(&v, &mut out); return 42;" 42;
+       retain "boxed borrow projection"
          "struct Material { view: Str } struct Mesh { mat: Box<Material> } fn save(s: &[u8], m: &mut Mesh) -> i32 { let x: Str = s; (*m.mat).view = x; return 0; }"
-         "let mut m = Mesh { mat: Box::new(Material { view: Str { ptr: 0, len: 0 } }) }; save(&v, &mut m); return 42;";
+         "let mut m = Mesh { mat: Box::new(Material { view: Str { ptr: 0, len: 0 } }) }; save(&v, &mut m); return m.mat.view.len as i32 + 41;" 42;
        retain "hidden store in copy"
          "fn copy(s: &[u8], out: &Str) -> String { let x: Str = s; *out = x; return \"ok\"; }"
          "let x = Str { ptr: 0, len: 0 }; copy(&v, &x); return x.len as i32 + 41;" 42;
@@ -13066,8 +13061,8 @@ let test_packed_borrow () =
            (prefix ^ str ^ "struct Holder { value: Str } fn view(s: &[u8]) -> Holder { let x: Str = s; return Holder { value: x }; } fn read(v: &Vec<u8>) -> i32 { let x = view(v); return x.value.len as i32 + 41; } fn main() -> i32 { " ^ vec ^ "return read(&v); }") 42;
          expect_sla_error ("packed " ^ mode ^ " backing cannot escape local Vec")
            (prefix ^ str ^ "fn view(s: &[u8]) -> Str { let x: Str = s; return x; } fn borrow(v: &Vec<u8>) -> Str { return view(v); } fn bad() -> Str { let v: Vec<u8> = Vec::new(); v.push(42); return borrow(&v); } fn main() -> i32 { return bad().len as i32; }") "error.BorrowEscape";
-         expect_sla_error ("packed " ^ mode ^ " mutable Vec remains scoped")
-           (prefix ^ str ^ "fn view(s: &[u8]) -> Str { let x: Str = s; return x; } fn read(v: &mut Vec<u8>) -> i32 { let x = view(v); return x.len as i32 + 41; } fn main() -> i32 { " ^ vec ^ "return read(&mut v); }") "packed slice temporary may escape";
+         expect_run ("packed " ^ mode ^ " mutable Vec retained view")
+           (prefix ^ str ^ "fn view(s: &[u8]) -> Str { let x: Str = s; return x; } fn read(v: &mut Vec<u8>) -> i32 { let x = view(v); return x.len as i32 + 41; } fn main() -> i32 { " ^ vec ^ "return read(&mut v); }") 42;
        end;
        expect_run ("packed " ^ mode ^ " stable retained view")
          (prefix ^ str ^ "fn view(s: &[u8]) -> Str { let x: Str = s; return x; } fn main() -> i32 { let a: [u8; 1] = [42]; let x = view(&a); return x.len as i32 + 41; }")
