@@ -71465,8 +71465,9 @@ let rexstore_body orig =
     end
   end
 
-(* C-rename round 2 (js169 audit, opt-in
-   checkpoint; SA_JS_CREN2=1 enables):
+(* C-rename round 2 (js169 audit, default on;
+   SA_JS_CREN2=0 disables, restoring the js168
+   default verbatim):
    assembled-output pass, outermost after
    rexstore.  The ten most frequent
    [C<base36>{3}] const names (at least 30
@@ -71493,8 +71494,8 @@ let rexstore_body orig =
    strings/comments/regex masked verbatim. *)
 let cren2 =
   match Sys.getenv_opt "SA_JS_CREN2" with
-  | Some "1" -> true
-  | _ -> false
+  | Some "0" -> false
+  | _ -> true
 
 let cren2_body orig =
   if not cren2 then orig
