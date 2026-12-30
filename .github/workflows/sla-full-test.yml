@@ -83,6 +83,7 @@ jobs:
           array_each_ref_slice_pair array_each_ref_primitive
           array_each_ref_aggregate array_each_ref_reference array_each_ref_native_reject
           simd_float_select simd_float_select_compat simd_float_select_bits
+          tagged_eq_borrowed tagged_eq_nested tagged_eq_result tagged_eq_native
           nested_match_borrowed_rc_replace nested_match_borrowed_rc_read
           nested_match_borrowed_aggregate nested_match_borrowed_box_clone nested_match_owned_rc
           dyn_borrow_counter_shared dyn_borrow_mutex_shared

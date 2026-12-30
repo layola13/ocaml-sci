@@ -1,0 +1,13 @@
+@rattle_compat;
+fn main() -> i32 {
+    let none: Option<Option<Option<&u8>>> = None;
+    let inner_none: Option<Option<Option<&u8>>> = Some(None);
+    let deep_none: Option<Option<Option<&u8>>> = Some(Some(None));
+    let value: Option<Option<Option<&u8>>> = Some(Some(Some(&b' ')));
+    let equal: Option<Option<Option<&u8>>> = Some(Some(Some(&b' ')));
+    let other: Option<Option<Option<&u8>>> = Some(Some(Some(&b'x')));
+    if none == inner_none || inner_none == deep_none || deep_none == value { return 1; }
+    if none != none || inner_none != inner_none || deep_none != deep_none { return 2; }
+    if value != equal || value == other { return 3; }
+    42
+}

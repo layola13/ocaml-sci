@@ -18726,11 +18726,19 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
         sl.sl_fields;
       acc
   | Enum_ty ename ->
-      err span
-        (Printf.sprintf
-           "Vec<%s> equality is not in the sla unit 8 subset \
-            (enum elements compare through match)"
-           ename)
+      (match opt_payload_ty ctx ename, res_payloads_ty ctx ename with
+       | Some payload, _ ->
+           tagged_content_eq ctx span a_addr b_addr ename
+             [ ("Some", Some payload); ("None", None) ]
+       | _, Some (ok_ty, err_ty) ->
+           tagged_content_eq ctx span a_addr b_addr ename
+             [ ("Ok", Some ok_ty); ("Err", Some err_ty) ]
+       | _ ->
+           err span
+             (Printf.sprintf
+                "Vec<%s> equality is not in the sla unit 8 subset \
+                 (enum elements compare through match)"
+                ename))
   | Array_ty (inner, n) ->
       (* slabob r9r: fixed-array content equality, element
          by element at the array stride (a struct field
@@ -36610,17 +36618,58 @@ and lower_simd_assoc ctx env (e : expr) tname mname args
    [vec_elem_eq] (a [&u8] payload compares the pointee).
    A bare [None]/[Some(..)] side adopts the other side's
    Option type. *)
+and tagged_content_eq ctx span ha hb ename variants =
+  let el = enum_layout ctx span ename in
+  let tag home =
+    let r = fresh_reg ctx in
+    emit ctx (r ^ " = load " ^ home ^ "+0 as i64");
+    r
+  in
+  let ta = tag ha in
+  let tb = tag hb in
+  let same = fresh_reg ctx in
+  emit ctx (same ^ " = eq " ^ ta ^ ", " ^ tb);
+  let slot = aggregate_alloc ctx 8 in
+  emit ctx ("store " ^ slot ^ "+0, 0 as i1");
+  let l_same = fresh_label ctx "TAG_EQ_SAME" in
+  let l_end = fresh_label ctx "TAG_EQ_END" in
+  emit_terminator ctx ("br " ^ same ^ " -> " ^ l_same ^ ", " ^ l_end);
+  emit_label ctx l_same;
+  List.iter
+    (fun (name, payload) ->
+       let (_, disc, fields, _) =
+         List.find (fun (n, _, _, _) -> n = name) el.el_variants
+       in
+       let active = fresh_reg ctx in
+       emit ctx (active ^ " = eq " ^ ta ^ ", " ^ Int64.to_string disc);
+       let l_hit = fresh_label ctx "TAG_EQ_PAYLOAD" in
+       let l_next = fresh_label ctx "TAG_EQ_NEXT" in
+       emit_terminator ctx ("br " ^ active ^ " -> " ^ l_hit ^ ", " ^ l_next);
+       emit_label ctx l_hit;
+       let equal =
+         match payload with
+         | None -> "1"
+         | Some ty ->
+             let off = match fields with [ (_, _, off) ] -> off | _ -> 8 in
+             vec_elem_eq ctx span (addr_of ctx ha off) (addr_of ctx hb off) ty
+       in
+       emit ctx ("store " ^ slot ^ "+0, " ^ equal ^ " as i1");
+       emit_terminator ctx ("jmp " ^ l_end);
+       emit_label ctx l_next)
+    variants;
+  emit_terminator ctx ("jmp " ^ l_end);
+  emit_label ctx l_end;
+  let result = fresh_reg ctx in
+  emit ctx (result ^ " = load " ^ slot ^ "+0 as i1");
+  result
+
 and lower_option_eq ctx env (e : expr) op a b ename payload
     : operand * ty =
   let el = enum_layout ctx e.espan ename in
   let variant name =
     List.find (fun (n, _, _, _) -> n = name) el.el_variants
   in
-  let (_, some_disc, some_fields, _) = variant "Some" in
   let (_, none_disc, _, _) = variant "None" in
-  let payload_off =
-    match some_fields with [ (_, _, off) ] -> off | _ -> 8
-  in
   let home_of (x : expr) =
     match x.edesc with
     | None_ctor ->
@@ -36639,63 +36688,13 @@ and lower_option_eq ctx env (e : expr) op a b ename payload
   in
   let ha = home_of a in
   let hb = home_of b in
-  let tag home =
-    let r = fresh_reg ctx in
-    emit ctx (r ^ " = load " ^ home ^ "+0 as i64");
-    r
-  in
-  let ta = tag ha in
-  let tb = tag hb in
+  let result = tagged_content_eq ctx e.espan ha hb ename
+      [ ("Some", Some payload); ("None", None) ] in
   let emit_op name x y =
     let r = fresh_reg ctx in
     emit ctx (r ^ " = " ^ name ^ " " ^ x ^ ", " ^ y);
     r
   in
-  let tag_eq = emit_op "eq" ta tb in
-  let is_some = emit_op "eq" ta (Int64.to_string some_disc) in
-  let pa = addr_of ctx ha payload_off in
-  let pb = addr_of ctx hb payload_off in
-  let payload_eq =
-    match payload with
-    | Enum_ty pn when opt_payload_ty ctx pn <> None ->
-        (* nested Option payload: recurse on the homes *)
-        let inner_payload = Option.get (opt_payload_ty ctx pn) in
-        let fake =
-          { edesc = Ident "__sla_opt_eq_inner"; espan = e.espan }
-        in
-        ignore fake;
-        (* homes are already materialised; compare through a
-           synthetic equality on tag+payload of the inner
-           enum by reusing this helper's shape inline *)
-        let iel = enum_layout ctx e.espan pn in
-        let ivariant name =
-          List.find (fun (n, _, _, _) -> n = name) iel.el_variants
-        in
-        let (_, isome_disc, isome_fields, _) = ivariant "Some" in
-        let ioff =
-          match isome_fields with [ (_, _, off) ] -> off | _ -> 8
-        in
-        let ita = tag pa in
-        let itb = tag pb in
-        let itag_eq = emit_op "eq" ita itb in
-        let iis_some =
-          emit_op "eq" ita (Int64.to_string isome_disc)
-        in
-        let ipa = addr_of ctx pa ioff in
-        let ipb = addr_of ctx pb ioff in
-        let ipayload_eq =
-          vec_elem_eq ctx e.espan ipa ipb inner_payload
-        in
-        let inot_some = emit_op "eq" iis_some "0" in
-        let isome_eq = emit_op "and" iis_some ipayload_eq in
-        let iinner = emit_op "or" inot_some isome_eq in
-        emit_op "and" itag_eq iinner
-    | _ -> vec_elem_eq ctx e.espan pa pb payload
-  in
-  let not_some = emit_op "eq" is_some "0" in
-  let some_eq = emit_op "and" is_some payload_eq in
-  let inner = emit_op "or" not_some some_eq in
-  let result = emit_op "and" tag_eq inner in
   if op = Eq then (Reg result, Prim Sa_types.I1)
   else
     let r = emit_op "eq" result "0" in
@@ -36706,15 +36705,6 @@ and lower_result_eq ctx env (e : expr) op a b ename
   (* [r == Err(true)] (bob csg.rt near_or_moved): tag
      equality plus the matching variant payload content
      equality, like [lower_option_eq]. *)
-  let el = enum_layout ctx e.espan ename in
-  let variant name =
-    List.find (fun (n, _, _, _) -> n = name) el.el_variants
-  in
-  let (_, ok_disc, ok_fields, _) = variant "Ok" in
-  let (_, _err_disc, err_fields, _) = variant "Err" in
-  let off_of fields =
-    match fields with [ (_, _, off) ] -> off | _ -> 8
-  in
   let home_of (x : expr) =
     match x.edesc with
     | Ok_ctor v ->
@@ -36737,32 +36727,8 @@ and lower_result_eq ctx env (e : expr) op a b ename
     emit ctx (r ^ " = " ^ name ^ " " ^ x ^ ", " ^ y);
     r
   in
-  let tag home =
-    let r = fresh_reg ctx in
-    emit ctx (r ^ " = load " ^ home ^ "+0 as i64");
-    r
-  in
-  let ta = tag ha in
-  let tb = tag hb in
-  let tag_eq = emit_op "eq" ta tb in
-  let is_ok = emit_op "eq" ta (Int64.to_string ok_disc) in
-  let ok_eq =
-    vec_elem_eq ctx e.espan
-      (addr_of ctx ha (off_of ok_fields))
-      (addr_of ctx hb (off_of ok_fields))
-      ok_ty
-  in
-  let err_eq =
-    vec_elem_eq ctx e.espan
-      (addr_of ctx ha (off_of err_fields))
-      (addr_of ctx hb (off_of err_fields))
-      err_ty
-  in
-  let not_ok = emit_op "eq" is_ok "0" in
-  let ok_side = emit_op "and" is_ok ok_eq in
-  let err_side = emit_op "and" not_ok err_eq in
-  let payload_eq = emit_op "or" ok_side err_side in
-  let result = emit_op "and" tag_eq payload_eq in
+  let result = tagged_content_eq ctx e.espan ha hb ename
+      [ ("Ok", Some ok_ty); ("Err", Some err_ty) ] in
   if op = Eq then (Reg result, Prim Sa_types.I1)
   else
     let r = emit_op "eq" result "0" in
