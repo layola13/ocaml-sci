@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=207
+counts: entries=23 candidates=0 tombstones=18 change_log=208
 layers: A=24 B=12 C=5
-registry_sha256: d1cc26c84af6da8106c50c1fb0c4b220e3ac3e617b3e44363689fb5719618f4e
+registry_sha256: 80577273827ae0a22b1dc2f91cb04aea7f1276f36803824f65d0e141e3430e61
 
 ## entries
 
@@ -4530,6 +4530,16 @@ registry_sha256: d1cc26c84af6da8106c50c1fb0c4b220e3ac3e617b3e44363689fb5719618f4
   "note": "sa_hmac_*全族5名登记臂段(muse relay108753派单下一段自取未覆盖面,watch relay108859认领段168;流式仍shadow不切默认,held/SAB/47类型差不碰):DESIGN-ruili-c-stream168-hmac-arms-20261230.md b2c0340(盘点core_externs1217名core_batch_refs登记臂457名无臂760名含process_ext通用臂15名,选sa_hmac全族5名+红探针+字节不变证明);基线b320887 tracked干净;红探针:逐名单源minim基线uncovered1 untagged逐名列表,5名全aligned343 families14 declared256 named272 unnamed71 ref_edges1313,C md5 sha1 6de24fa7 51712B/sha256 c1f6928f 51718B/sha512 a6d50440 51719B/sha1_hex ba81eed9 52593B/sha256_hex 0a9fbd3a 52599B;5名合源aligned343 uncovered1(仅sha1一条untagged,连续body细块记账不按5冒称)families14 declared256 named272 ref_edges1313 C56154B md5 c53eca51583d154c2132cada64ed39c4;实施6cbe228:core_batch_refs idset臂后加5臂(sha1/sha256/sha512 n>=5经sa_cx_cr_hmac_entry,sha1_hex/sha256_hex n>=7经sa_cx_cr_hmac_hex,单helper无prelude无status,guard镜像emit_core),lib/emit_c.ml +19行,bin/main.ml与lib/compile.ml diff0;绿:逐名uncovered0 aligned344 families15 declared257 named273 unnamed71 ref_edges1321/1321/1321/1323/1323 C md5逐名同基线;合源aligned348 uncovered0 families19 declared261 named277 unnamed71 ref_edges1357 C md5同基线c53eca51 56154B;hello md5 c522e7de0392ba0f47aab8e55550d8fc 35049B不变;hmac全族5名至此全登记,无臂残余755名;pin 6c5df41 blocklist168 7名(hmac5_family_covers/hmac5_decl_conditional/synthetic_shadow_uncut/verdict_registration_only/accounting_identities/escapes_independent/report_fields_byte_eq,A4含7名全ok),红验先行:新pin对基线emit_c范围2115-2121跑3过4红(4个pin检FAIL,3个不变式检ok)实现后绿范围7/0 A4 1093/0/0;suite分段2882非full基线2875加7全过2882/0/0(A450+450+450+1093,B426/0,尾13/0;日志md5 a1 9d453a81 a2 1ffaca1d a3 234c347d a4 41ca9770 b c6cf2b7d tail e8e34230,a1/a2/a3/b/tail同段167);语料478四模式1452份md5对段167 corpus-after diffs0 dual差0四模式总量全同(默认17616826逃生32390255 shrink_only17620004 pool_only32385693),fam_aligned94606 uncovered0 families5922 declared55099 ref_edges457150 cp_candidates10456 cp_coarse0 cp_pooled53 straddle363全同;478全扫match343/mismatch0/emit_reject115/match_stub5/stub_surface3/timeout12,silent0,单跑30s五例解决(29755ec96b/cf492840ed/acfa451075/ad9bab9cfa/e4bc24474d interp C rc0 stdout同)有效口径match348/timeout7同段167,b035b476ae thr_sig interp30s仍timeout C rc8;结论:5名登记臂闭合hmac全族登记,流式仍shadow未切默认;登记表entries/candidates/tombstones23/0/18不变,change_log206->207末条stream168-hmac5-arms ruling108753 type改 entry_id-,layers不变;证据known-fork-registry-stream168-evidence-20261230.jsonl 9行;残差:core无臂755名语料外uncovered形仍在,fs_cut字段保留shadow机制,细块refs仍span词法派生,dyn族piece名声明标识符匹配,report退役字段恒0,47类型差待BEAR;held与SAB未动,不合并ruili-c,不推送不发relay不改水位/memory待watch核推",
   "ruling_relay": 108753,
   "segment": "stream168-hmac5-arms",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "-",
+  "note": "sa_mem_*全族5名登记臂段(muse relay108753派单下一段自取未覆盖面,watch本轮自选段169夜间静默未发认领;流式仍shadow不切默认,held/SAB/47类型差不碰):DESIGN-ruili-c-stream169-mem-arms-20261231.md e0bfb38(盘点core_externs1217名core_batch_refs登记臂462名无臂755名含process_ext通用臂15名,选sa_mem全族5名+红探针+字节不变证明);基线9a77659 tracked干净;红探针:逐名单源minim基线uncovered1 untagged逐名列表,5名全aligned286 families13 declared192 named214 unnamed72 ref_edges1066,C md5 free 5f24fa88 19589B/realloc 213ae3cb 22582B/copy 3267f576 36046B/copy_nonoverlapping 91cbd88f 36091B/set 770d3a87 28551B;5名合源aligned286 uncovered1(仅free一条untagged,连续body细块记账不按5冒称)families13 declared192 named214 ref_edges1066 C45877B md5 e2a307290b0fd96428feb1abfa2525f0;实施9585c0c:core_batch_refs hmac臂后加5臂(free n>=1经sa_cx_mem_release,realloc n>=2经sa_cx_mem_realloc,copy/copy_nonoverlapping n>=3经sa_cx_mem_copy,set n>=3经sa_cx_mem_set,单helper无prelude无status,guard镜像emit_core),lib/emit_c.ml +20行,bin/main.ml与lib/compile.ml diff0;绿:逐名uncovered0 aligned287 families14 declared193 named215 unnamed72 ref_edges1070/1071/1072/1072/1072 C md5逐名同基线;合源aligned291 uncovered0 families18 declared197 named219 unnamed72 ref_edges1093 C md5同基线e2a30729 45877B;hello md5 c522e7de0392ba0f47aab8e55550d8fc 35049B不变;mem全族5名至此全登记,登记臂462->467,无臂残余750名;pin 62e49b7 blocklist169 7名(mem5_family_covers/mem5_decl_conditional/synthetic_shadow_uncut/verdict_registration_only/accounting_identities/escapes_independent/report_fields_byte_eq,A4含7名全ok),红验先行:新pin对基线emit_c范围2122-2128跑3过4红(4个pin检FAIL,3个不变式检ok)实现后绿范围7/0 A4 1100/0/0;suite分段2889非full基线2882加7全过2889/0/0(A450+450+450+1100,B426/0,尾13/0;日志md5 a1 9d453a81 a2 1ffaca1d a3 234c347d a4 15df7648 b c6cf2b7d tail e8e34230,a1/a2/a3/b/tail同段168);语料478四模式1452份md5对段168 corpus-after diffs0 dual差0四模式总量全同(默认17616826逃生32390255 shrink_only17620004 pool_only32385693),fam_aligned94606 uncovered0 families5922 declared55099 ref_edges457150 cp_candidates10456 cp_coarse0 cp_pooled53 straddle363全同;478全扫match344/mismatch0/emit_reject115/match_stub5/stub_surface3/timeout11,silent0,单跑30s四例解决(29755ec96b/acfa451075/ad9bab9cfa/e4bc24474d interp C rc0 stdout同,cf492840ed本轮全扫已match)有效口径match348/timeout7同段168,b035b476ae thr_sig interp30s仍timeout C rc8;结论:5名登记臂闭合mem全族登记,流式仍shadow未切默认;登记表entries/candidates/tombstones23/0/18不变,change_log207->208末条stream169-mem5-arms ruling108753 type改 entry_id-,layers不变;证据known-fork-registry-stream169-evidence-20261231.jsonl 9行;残差:core无臂750名语料外uncovered形仍在,fs_cut字段保留shadow机制,细块refs仍span词法派生,dyn族piece名声明标识符匹配,report退役字段恒0,47类型差待BEAR;held与SAB未动,不合并ruili-c,不推送不发relay不改水位/memory待watch核推",
+  "ruling_relay": 108753,
+  "segment": "stream169-mem5-arms",
   "type": "改"
 }
 ```
