@@ -24,7 +24,7 @@
 - **SLA 编译器源码**：https://github.com/layola13/ocaml-sci ，分支 `xiaomao-sla`（现头 97fe160 epoch94）。**无公开二进制 release**，须源码构建：OCaml 4.14.1 / dune 3.14.0（apt 口径），仓内 `dune build bin/main.exe`（内存紧时 `-j 1`）。`sla build` 定版：工程 `config.toml` + 单文件 `.sla`，SA/asm 全内存，`--debug` 不 strip 仍内存，只有 `--dump-sa` 写 `.sa` 文件；bob 直喂形如 `main.exe build bob/src/main.rt -o <out>`（epoch88 起默认 fn-size 阈值即通，不再需要 `--fn-size-error` 放宽，见 §2.4）。增量缓存带版本号（升级/降级失效）。
 - **原版 Zig SLA（语义对照）**：https://github.com/layola13/sa_plugin_sla ，只读审计头 `0679f0f`；语义全抄、自己实现，SAB 除外。
 - **bob 验证场**：上游 https://github.com/bndrwe/bob （MIT，head `68960398`）；fork https://github.com/layola13/slabob （`main`=68960398 上游基线、`xiaomao-slabob`=8723312 移植线、`xiaomao-rattle-demos-20261229`=e3b26d1 demos 线）。
-- **Rattle 预编译 oracle**：https://github.com/Abreto/rattle-prebuilt/releases/tag/build-3237c1496 ，SHA256=`f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`。⚠️ research preview 未安全审计，只喂可信输入、隔离运行。用法一律带证明关闭：`rattle build NAME=ROOT --crate-name NAME --output FILE --unproved`，小测试差分；用户令「禁止查证明」，不拉上游 rattle 源码树 stdlib。oracle 无 std，Vec/Option/String 小 demo 无法差分（盲区见 B-2）。
+- **Rattle 预编译 oracle**：https://github.com/Abreto/rattle-prebuilt/releases/tag/build-3237c1496 ，SHA256=`f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`。⚠️ research preview 未安全审计，只喂可信输入、隔离运行。用法一律带证明关闭：`rattle build NAME=ROOT --crate-name NAME --output FILE --unproved`，小测试差分。**STD 口径（2026-12-30 14:32–14:36 CST 用户更新定版）**：允许下载并编译原版 STD，一律 `--unproved` 无证明模式，用户令「禁止查证明」不变；STD 来源为上游 anthropics/rattle @ `3237c1496`（与 Abreto 预编译 build-3237c1496 同一提交对应），仓外只读使用、不入仓。此前「不拉上游 rattle 源码树 stdlib」旧口径作废。带 STD 后 oracle 可差分 Vec/Option/String 等此前盲区（B-2 相应收窄，覆盖实测以最新报告为准）。
 
 ## 1. SLA 编译器是什么
 
@@ -104,7 +104,7 @@ framed 多 unit：274/274 rc0 fallback0，前端 `sla build --framed` opt-in（a
 ## 5. 问题清单（请专家重点审核/帮忙修复）
 
 - **B-1 证明面降级风险**：ensures/ghost/total 降级后运行时无保证，warning 2362 条（整程序 rig.rt:168 时点口径）是否足以让使用者知情、会不会淹没真警告。
-- **B-2 oracle 可信度**：Rattle 预编译 research preview 未安全审计，只喂可信输入隔离运行；oracle 无 std（Vec/Option/String 小 demo 无法差分），差分覆盖有盲区。
+- **B-2 oracle 可信度**：Rattle 预编译 research preview 未安全审计，只喂可信输入隔离运行；此前 oracle 无 std 致 Vec/Option/String 小 demo 无法差分；2026-12-30 用户已允许下载编译原版 STD（anthropics/rattle @ `3237c1496`，`--unproved` 无证明模式），盲区待带 STD 重测后收窄，版本对应与覆盖数字以实测报告为准。
 - **B-3 语义映射风险**：let mut/let 映射、生命周期省略、dyn Fn (fn,env) pair、atomic 标量降级、thread 串行降级、Mutex 串行降级均为兼容降级，与 Rattle 原语义不等价处靠 warning 明示，清单是否完整。
 - **B-4 整程序冒烟通≠渲染正确**：compile+run 冒烟已通（§2.4，默认阈值口径），但输出未差分、.pipe 304 个未纳入；下一步验证集（spec/导出/渲染金样）如何最小可信？
 - **B-5 速度差距**：编译约慢 Rattle 4 倍（fib32 口径）；bob 整程序 compile 我方同口径实测 26.1s exit0、峰值 702MiB、产物 7.70MB（冷编清缓存 3 轮中位、并行批 load 约 3），与 Rattle 整程序对照未测，勿用小 demo 外推；run 侧 help/spec 已 0.013s/0.012s（§2.4）；GHA 61.586s 口径可否对外宣称达标。
