@@ -1,0 +1,19 @@
+struct S { c: char, n: u32 }
+impl S { fn show(&self, d: char) -> i32 {
+    if !str_eq(format!("{}", self.c), "x") { return 1; }
+    if !str_eq(format!("{}", d), "y") { return 2; }
+    return 0;
+} }
+fn show(c: char) -> i32 {
+    if !str_eq(format!("{}", c), "c") { return 3; }
+    return 0;
+}
+fn main() -> i32 {
+    let s = S { c: 'x', n: 7 };
+    if !str_eq(format!("{}", s.c), "x") { return 4; }
+    let c = s.c;
+    if !str_eq(format!("{}", c), "x") { return 5; }
+    if s.show('y') != 0 { return 6; }
+    if show('c') != 0 { return 7; }
+    return 42;
+}

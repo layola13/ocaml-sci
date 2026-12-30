@@ -1028,6 +1028,11 @@ let classify_helper h =
   | "__sla_copy_bytes" | "__sla_u64_len" | "__sla_i64_len"
   | "__sla_write_u64" | "__sla_write_i64" | "__sla_write_bool" ->
       Head_flag "need_str_build"
+  | "__sla_fmt_f32_shortest_into" -> Head_flag "need_f32_fmt"
+  | "__sla_write_char" -> Head_flag "need_char_fmt"
+  | "__sla_write_i128" -> Head_flag "need_i128_fmt"
+  | "__sla_fmt_f64_shortest_into" -> Head_flag "need_f64_fmt"
+  | "__sla_write_radix" -> Head_flag "need_radix_fmt"
   | "__sla_vgrow" -> Body_fixpoint "vgrow"
   | h when String.length h > 8 && String.sub h 0 8 = "__sla_m_" ->
       Method_def
@@ -1152,7 +1157,8 @@ let section_scan section =
       let scan =
         ( tail_requirements section,
           section_mentions section "sa_print_bytes",
-          section_mentions section "sa_fmt_f64_shortest_into" )
+          section_mentions section "sa_fmt_f64_shortest_into"
+          || section_mentions section "__sla_fmt_f64_shortest_into" )
       in
       if String.length section <= 65536 then begin
         if Hashtbl.length section_scan_cache > 4096 then
@@ -1165,7 +1171,9 @@ let skeleton_plan sections =
   let head_order =
     [ "need_str_eq_helper"; "need_cstr_len_helper";
       "need_str_cmp_helper"; "need_print_u64"; "need_print_i64";
-      "need_print_bool"; "need_str_build" ]
+      "need_print_bool"; "need_f32_fmt"; "need_char_fmt";
+      "need_i128_fmt"; "need_f64_fmt"; "need_radix_fmt";
+      "need_str_build" ]
   in
   let family_order =
     [ "deepcopy"; "vcopy"; "move"; "vgrow"; "release";
@@ -1203,6 +1211,10 @@ let skeleton_plan sections =
                end)
          reqs)
     scans;
+  (* f64 Display lowering also sets need_str_build (scratch
+     format path), invisible from the user section alone *)
+  if Hashtbl.mem flags "need_f64_fmt" then
+    Hashtbl.replace flags "need_str_build" ();
   if !unknown then None
   else begin
     let has f = Hashtbl.mem flags f in
@@ -1454,7 +1466,9 @@ let audit_skeleton_plan_items items =
       let head_order =
         [ "need_str_eq_helper"; "need_cstr_len_helper";
           "need_str_cmp_helper"; "need_print_u64"; "need_print_i64";
-          "need_print_bool"; "need_str_build" ]
+          "need_print_bool"; "need_f32_fmt"; "need_char_fmt";
+      "need_i128_fmt"; "need_f64_fmt"; "need_radix_fmt";
+      "need_str_build" ]
       in
       let expected_head =
         List.filter (fun f -> Hashtbl.mem closure_head f) head_order
@@ -1630,8 +1644,13 @@ let sa_item_rank_pair = function
         | "need_print_u64" -> 3
         | "need_print_i64" -> 4
         | "need_print_bool" -> 5
-        | "need_str_build" -> 6
-        | _ -> 7
+        | "need_f32_fmt" -> 6
+        | "need_char_fmt" -> 7
+        | "need_i128_fmt" -> 8
+        | "need_f64_fmt" -> 9
+        | "need_radix_fmt" -> 10
+        | "need_str_build" -> 11
+        | _ -> 12
       in
       let sub_rank = function
         | "__sla_print_i64" -> 0

@@ -110,6 +110,9 @@ CASES = {
     "numeric_f32_shortest": (42, None),
     "numeric_radix_fmt": (42, None),
     "numeric_i128_native": (42, None),
+    "numeric_i128_fmt": (42, None),
+    "numeric_char_param_field": (42, None),
+    "numeric_f64_extreme": (42, None),
 }
 
 

@@ -1,0 +1,11 @@
+fn main() -> i32 {
+    if !str_eq(format!("{}", 3.4e38), "3.4e+38") { return 1; }
+    if !str_eq(format!("{}", 1e-45), "1e-45") { return 2; }
+    if !str_eq(format!("{}", 100.0), "100.0") { return 3; }
+    if !str_eq(format!("{}", -0.0), "-0.0") { return 4; }
+    if !str_eq(format!("{}", 1e19), "1e+19") { return 5; }
+    let z = 0.0;
+    if !str_eq(format!("{}", z / z), "nan") { return 6; }
+    if !str_eq(format!("{}", 1.0 / z), "inf") { return 7; }
+    return 42;
+}

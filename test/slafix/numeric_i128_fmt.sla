@@ -1,0 +1,9 @@
+fn main() -> i32 {
+    if !str_eq(format!("{}", 340282366920938463463374607431768211455u128), "340282366920938463463374607431768211455") { return 1; }
+    if !str_eq(format!("{}", -170141183460469231731687303715884105728i128), "-170141183460469231731687303715884105728") { return 2; }
+    if !str_eq(format!("{}", 0i128), "0") { return 3; }
+    if !str_eq(format!("{:x}", 3735928559u128), "deadbeef") { return 4; }
+    if !str_eq(format!("{:X}", -1i128), "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF") { return 5; }
+    if !str_eq(format!("{:b}", 5u128), "101") { return 6; }
+    return 42;
+}
