@@ -23001,6 +23001,49 @@ and check_packed_call ctx span f params packed_params =
    functions. Aggregate results use a caller-allocated out-home. *)
 and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
     : operand * ty =
+  (* A compat drop-only helper has no observation requiring an entry
+     copy. Consume only an owned local or a fresh temporary; borrowed
+     places and ordinary function bodies keep the existing call ABI. *)
+  let drop_only_arg =
+    if not (Sla_error.is_rattle_compat ()) || f.is_extern || f.is_proto
+       || receiver <> None || f.ret_ty <> Prim Sa_types.Void
+       || f.fcaps <> None || f.ffails <> None then None
+    else
+      match f.params, args, f.body.stmts, f.body.tail with
+      | [p], [arg],
+        [{ sdesc = (Let ("_", _, { edesc = Ident name; _ })
+                   | Let_const ("_", _, { edesc = Ident name; _ })); _ }], None
+        when name = p.pname && not p.pref && not p.pborrow ->
+          let ty = (norm_param p).pty in
+          if not (ty_is_owned ctx e.espan [] ty) then None
+          else
+            (match arg.edesc with
+             | Ident local ->
+                 (match List.assoc_opt local env with
+                  | Some (home, actual, _)
+                    when actual = ty && Hashtbl.mem owned_homes home
+                         && not (Hashtbl.mem ctx.ref_params local)
+                         && not (Hashtbl.mem ctx.borrow_params local)
+                         && not (place_or_field_moved ctx local) ->
+                      Some (arg, ty, Some local)
+                  | _ -> None)
+             | _ when fresh_value_kind arg && static_ty ctx env arg = Some ty ->
+                 Some (arg, ty, None)
+             | _ -> None)
+      | _ -> None
+  in
+  match drop_only_arg with
+  | Some (arg, ty, local) ->
+      let (opnd, _) = lower_expr ctx env ~expected:(Some ty) arg in
+      Option.iter
+        (fun name ->
+           mark_place_moved ctx env arg.espan name
+             "by the drop-only by-value call")
+        local;
+      release_at ctx (operand_text opnd) ty;
+      drain_pending ctx;
+      (Imm "0", Prim Sa_types.Void)
+  | None ->
   ctx.pending_writeback_floors <-
     List.length ctx.pending_writebacks
     :: ctx.pending_writeback_floors;

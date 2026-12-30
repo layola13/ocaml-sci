@@ -1,0 +1,15 @@
+@rattle_compat;
+struct Payload { a: Vec<i64>, b: Vec<i64>, c: Vec<i64>, d: Vec<i64> }
+fn filled() -> Vec<i64> {
+    let mut v = Vec::with_capacity(1 << 21);
+    for i in 0..(1 << 21) { v.push(42); }
+    v
+}
+fn dispose<T>(x: T) { let _ = x; }
+fn main() -> i32 {
+    for i in 0..3 {
+        let p = Payload { a: filled(), b: filled(), c: filled(), d: filled() };
+        dispose(p);
+    }
+    42
+}
