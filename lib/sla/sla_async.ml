@@ -1950,8 +1950,9 @@ let coerce_dyn_args ctx span env (params : param list) pre args'
    the trait object ([dyn_coerce_payload] warns).  An
    [if]/[match]/[unsafe] tail recurses into its branch
    tails, classifying a branch payload syntactically
-   (struct literal, or a local of known type); anything
-   else keeps its existing loud lowering mismatch.  A
+   (struct literal, or a local of known type), extending
+   the environment with each branch's sequential local bindings;
+   anything else keeps its existing loud lowering mismatch.  A
    value that already is a fat pointer forwards unchanged. *)
 let rec coerce_dyn_ret ctx span env trait ~borrowed (e : expr)
     (ev : vty) : expr =
@@ -1967,13 +1968,37 @@ let rec coerce_dyn_ret ctx span env trait ~borrowed (e : expr)
     | _ -> VOther i64_ty
   in
   let coerce_block (b : block) =
+    (* The block has already been rewritten, but its local bindings
+       are not present in the enclosing return environment. Rebuild
+       their type scope in source order, including aliases and
+       shadowing, without rewriting or evaluating initializers twice. *)
+    let block_env =
+      List.fold_left
+        (fun env (s : stmt) ->
+           match s.sdesc with
+           | Let (name, ann, init) | Let_const (name, ann, init) ->
+               let ty =
+                 match ann with
+                 | Some ty -> Some ty
+                 | None -> infer_ty ctx env init
+               in
+               { bname = name;
+                 bvty = vty_of_ty (Option.value ty ~default:i64_ty);
+                 bloc = LPlain } :: env
+           | _ -> env)
+        env b.stmts
+    in
     match b.tail with
     | Some t ->
+        let tv =
+          match infer_ty ctx block_env t with
+          | Some ty -> vty_of_ty ty
+          | None -> VOther i64_ty
+        in
         { b with
           tail =
             Some
-              (coerce_dyn_ret ctx span env trait ~borrowed t
-                 (payload_vty_of t)) }
+              (coerce_dyn_ret ctx span block_env trait ~borrowed t tv) }
     | None -> b
   in
   match e.edesc with

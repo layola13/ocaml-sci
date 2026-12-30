@@ -7,6 +7,9 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = {
+    "impl_trait_block_local_return": (42, None),
+    "impl_trait_block_scope": (42, None),
+    "impl_trait_block_missing_impl": (None, "no impl Value for Item"),
     "extend_slice": (42, None),
     "update_box": (42, None),
     "dyn_borrow_escape": (None, "borrowed capture"),
