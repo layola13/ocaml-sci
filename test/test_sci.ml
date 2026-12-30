@@ -39461,7 +39461,73 @@ let test_cap_contract () =
      ^ "@b(&p: ptr) -> i64:\nL_ENTRY:\n    r = call @a(&p)\n    s = call @sa_fs_file_open(&p, 1, 0)\n    return s\n")
     Trap.Capability_mismatch
 
+(* --rattle-float (2026-12-30): platform gate + ELF sparse-hole
+   compaction.  The end-to-end rattle link needs the external
+   toolchain (SA_RATTLE_BIN/SA_RATTLE_STD_DIR) and is probed
+   outside the suite; these pin the pure parts. *)
+let test_rattle_float () =
+  check "rattle-float linux x86_64 supported"
+    (Rattle_float.supported_platform "Linux-x86_64");
+  check "rattle-float darwin arm64 rejected"
+    (not (Rattle_float.supported_platform "Darwin-arm64"));
+  check "rattle-float windows x86_64 rejected"
+    (not (Rattle_float.supported_platform "Win32-x86_64"));
+  check "rattle-float plug exports kernel"
+    (let s = Rattle_float.plug_source in
+     let needle = "sa_rattle_f64_dot" in
+     let rec go i =
+       i + String.length needle <= String.length s
+       && (String.sub s i (String.length needle) = needle || go (i + 1))
+     in
+     go 0);
+  (* synthetic ELF64: one LOAD past a 2MiB hole *)
+  let hole = 2 * 1024 * 1024 in
+  let filesz = 0x123 in
+  let src = Bytes.make (hole + filesz) '\x00' in
+  Bytes.blit_string "\x7fELF\x02\x01" 0 src 0 6;
+  let set64 o v =
+    for i = 0 to 7 do
+      Bytes.set src (o + i)
+        (Char.chr (Int64.to_int (Int64.logand (Int64.shift_right_logical v (8 * i)) 0xffL)))
+    done
+  in
+  let set16 o v =
+    Bytes.set src o (Char.chr (v land 0xff));
+    Bytes.set src (o + 1) (Char.chr ((v lsr 8) land 0xff))
+  in
+  set64 32 64L (* e_phoff *);
+  set16 54 56 (* e_phentsize *);
+  set16 56 1 (* e_phnum *);
+  (* phdr at 64: PT_LOAD, offset=hole, vaddr=hole, filesz *)
+  Bytes.set src 64 '\x01';
+  set64 (64 + 8) (Int64.of_int hole);
+  set64 (64 + 16) (Int64.of_int hole);
+  set64 (64 + 32) (Int64.of_int filesz);
+  set64 (64 + 40) (Int64.of_int filesz);
+  for i = 0 to filesz - 1 do
+    Bytes.set src (hole + i) (Char.chr (i land 0xff))
+  done;
+  let out = Rattle_float.compact_elf (Bytes.to_string src) in
+  check "rattle-float compact shrinks hole" (String.length out < hole);
+  let new_off =
+    let acc = ref 0L in
+    for i = 7 downto 0 do
+      acc :=
+        Int64.logor (Int64.shift_left !acc 8)
+          (Int64.of_int (Char.code out.[64 + 8 + i]))
+    done;
+    Int64.to_int !acc
+  in
+  check "rattle-float compact offset page-congruent"
+    (new_off mod 0x1000 = hole mod 0x1000);
+  check "rattle-float compact content preserved"
+    (String.sub out new_off filesz
+     = String.sub (Bytes.to_string src) hole filesz);
+  check "rattle-float compact no-hole unchanged"
+    (Rattle_float.compact_elf "not an elf" = "not an elf")
+
 let () =
+  test_rattle_float ();
   test_hark_density ();
   test_tui_pty ();
   test_shaped_profile ();

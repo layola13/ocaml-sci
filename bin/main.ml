@@ -62,6 +62,11 @@ let usage =
   \                   object/runtime\n\
   \                   never prune (cross-unit symbols; link --gc-sections\n\
   \                   is the DCE there).  SA_DCE env sets the same.\n\
+  \        [--rattle-float=off|on]  float-kernel offload to rattle\n\
+  \                   (Linux x86_64 only, default off = unchanged\n\
+  \                   output; on links an executable via rattle,\n\
+  \                   SA_RATTLE_BIN + SA_RATTLE_STD_DIR required;\n\
+  \                   docs/RATTLE_FLOAT.md)\n\
   \                                           x86-64 GNU assembler output\n\
   \  build-sla <file.sla>... [--object] [--emit-obj] [--cold|--defcache]\n\
   \        [--crate NAME]  single unit: override the crate namespace\n\
@@ -245,6 +250,11 @@ let split_options args =
     | "--dce" :: v :: rest ->
         flags := ("dce=" ^ v) :: !flags; go rest
     | x :: rest when String.length x > 6 && String.sub x 0 6 = "--dce=" ->
+        flags := String.sub x 2 (String.length x - 2) :: !flags; go rest
+    | "--rattle-float" :: v :: rest ->
+        flags := ("rattle-float=" ^ v) :: !flags; go rest
+    | x :: rest
+      when String.length x > 15 && String.sub x 0 15 = "--rattle-float=" ->
         flags := String.sub x 2 (String.length x - 2) :: !flags; go rest
     | "--object" :: rest -> flags := "object" :: !flags; go rest
     | "--emit-obj" :: rest -> flags := "emit-obj" :: !flags; go rest
@@ -928,7 +938,84 @@ let cache_key opts flags path =
            ~contents:(Some contents) ~root_lines:(Some root_lines)
        with _ -> (None, None, None))
 
+(* --rattle-float=off|on (user ruling 2026-12-30): off is the
+   default and changes no output byte; on is Linux x86_64 only
+   and links an executable through rattle (lib/rattle_float.ml,
+   docs/RATTLE_FLOAT.md).  Any other value, platform or
+   combination is a loud error, never a silent fallback. *)
+let rattle_float_mode flags =
+  match
+    List.find_opt
+      (fun f ->
+        String.length f > 13 && String.sub f 0 13 = "rattle-float=")
+      flags
+  with
+  | None -> `Off
+  | Some f ->
+      (match String.sub f 13 (String.length f - 13) with
+       | "off" -> `Off
+       | "on" -> `On
+       | v ->
+           Printf.eprintf
+             "error: --rattle-float expects off|on (got '%s')\n%!" v;
+           exit 2)
+
+let do_build_asm_rattle_float opts flags path =
+  let p = Rattle_float.platform () in
+  if not (Rattle_float.supported_platform p) then begin
+    Printf.eprintf
+      "error: --rattle-float=on is Linux x86_64 only (this platform: %s)\n%!"
+      p;
+    exit 2
+  end;
+  List.iter
+    (fun (flag, why) ->
+      if List.mem flag flags then begin
+        Printf.eprintf "error: --rattle-float=on conflicts with %s\n%!" why;
+        exit 2
+      end)
+    [ ("object", "--object"); ("runtime", "--runtime");
+      ("emit-obj", "--emit-obj") ];
+  (match opt_value opts "link" with
+   | None | Some "static" -> ()
+   | Some other ->
+       Printf.eprintf
+         "error: --rattle-float=on is static-only (--link=%s unsupported)\n%!"
+         other;
+       exit 2);
+  let m = Compile.load_path path in
+  ignore (Compile.verify m);
+  let sa_obj_asm =
+    Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Object m
+  in
+  let sa_runtime_asm =
+    Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Runtime m
+  in
+  let out =
+    match opt_value opts "o" with
+    | Some o -> o
+    | None -> replace_extension path ""
+  in
+  try
+    Rattle_float.build ~sa_obj_asm ~sa_runtime_asm ~out;
+    0
+  with Rattle_float.Error msg ->
+    Printf.eprintf "error: --rattle-float=on: %s\n%!" msg;
+    2
+
 let do_build_asm opts flags pos =
+  (match rattle_float_mode flags with
+   | `Off -> ()
+   | `On ->
+       (match pos with
+        | [ single ]
+          when opt_value opts "jobs" = None
+               && opt_value opts "cache-dir" = None ->
+            exit (do_build_asm_rattle_float opts flags single)
+        | _ ->
+            Printf.eprintf
+              "error: --rattle-float=on is single-file only (no batch/cache/jobs)\n%!";
+            exit 2));
   (match opt_value opts "crate" with
    | Some _ when List.length pos > 1 ->
        Printf.eprintf
