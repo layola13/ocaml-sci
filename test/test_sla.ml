@@ -12966,38 +12966,40 @@ let test_packed_borrow () =
        let vec =
          "let v: Vec<" ^ elem ^ "> = Vec::new(); v.push(42); "
        in
-       let reject name decl body =
-         expect_sla_error ("packed " ^ mode ^ " " ^ name)
+       (* Escape-shaped calls retain the packed copy (leak + warning)
+          instead of dangling or rejecting; views must stay readable. *)
+       let retain name decl body code =
+         expect_run ("packed " ^ mode ^ " " ^ name)
            (prefix ^ str ^ decl ^ " fn main() -> i32 { " ^ vec ^ body ^ " }")
-           "packed slice temporary may escape"
+           code
        in
-       reject "direct slice"
+       retain "direct slice"
          "fn view(s: &[u8]) -> &[u8][s] { return s; }"
-         "return view(&v)[0] as i32;";
-       reject "retained Str"
+         "return view(&v)[0] as i32;" 42;
+       retain "retained Str"
          "fn view(s: &[u8]) -> Str { let x: Str = s; return x; }"
-         "let x = view(&v); return x.len as i32;";
-       reject "forward"
+         "let x = view(&v); return x.len as i32 + 41;" 42;
+       retain "forward"
          "fn view(s: &[u8]) -> Str { let x: Str = s; return x; } fn forward(s: &[u8]) -> Str { return view(s); }"
-         "return forward(&v).len as i32;";
-       reject "container"
+         "return forward(&v).len as i32 + 41;" 42;
+       retain "container"
          "struct Holder { value: Str } fn view(s: &[u8]) -> Holder { let x: Str = s; return Holder { value: x }; }"
-         "let x = view(&v); return x.value.len as i32;";
-       reject "borrow output"
+         "let x = view(&v); return x.value.len as i32 + 41;" 42;
+       retain "borrow output"
          "fn save(s: &[u8], out: &Str) -> i32 { let x: Str = s; *out = x; return 0; }"
-         "let x = Str { ptr: 0, len: 0 }; save(&v, &x); return x.len as i32;";
-       reject "Vec container"
+         "let x = Str { ptr: 0, len: 0 }; save(&v, &x); return x.len as i32 + 41;" 42;
+       retain "Vec container"
          "fn view(s: &[u8]) -> Vec<Str> { let x: Str = s; let xs: Vec<Str> = Vec::new(); xs.push(x); return xs; }"
-         "let xs = view(&v); return xs.len() as i32;";
-       reject "enum container"
+         "let xs = view(&v); return xs.len() as i32 + 41;" 42;
+       retain "enum container"
          "enum View { Value(Str) } fn view(s: &[u8]) -> View { let x: Str = s; return View::Value(x); }"
-         "let x = view(&v); return 0;";
+         "let x = view(&v); return 42;" 42;
        expect_sla_error ("packed " ^ mode ^ " unknown prototype")
          (prefix ^ "extern fn hold(s: &[u8]) -> i32; fn main() -> i32 { " ^ vec ^ "return hold(&v); }")
          "extern fn slice parameters";
-       reject "independent view unproved"
+       retain "independent view unproved"
          "fn view(s: &[u8]) -> Str { return Str { ptr: 0, len: 0 }; }"
-         "return view(&v).len as i32;";
+         "return view(&v).len as i32 + 42;" 42;
        expect_run ("packed " ^ mode ^ " scalar consumer")
          (prefix ^ "fn read(s: &[u8]) -> i32 { return s[0] as i32; } fn main() -> i32 { " ^ vec ^ "return read(&v); }")
          42;

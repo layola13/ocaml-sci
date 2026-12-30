@@ -241,6 +241,9 @@ type ctx = {
      leaks a whole packed copy per byte and exhausts the
      heap arena (bob uv inflate). *)
   mutable packed_slice_copies : string list;
+  (* Fake Vec homes claiming packed copies, so a call whose result may
+     retain views into a copy can skip freeing exactly those homes. *)
+  mutable packed_copy_homes : string list;
   (* Computed-string buffers ([lower_computed_pieces]) are
      heap allocations freed after the consuming statement:
      a dynamic [stack_alloc] inside a loop accumulates
@@ -1448,8 +1451,28 @@ let check_borrow_escape (f : func_decl) =
     | Method_call (recv, _, _) -> borrow_origin env recv
     | Call (_, args) | Assoc_call (_, _, args) ->
         List.exists (borrow_origin env) args
-    | Match_expr (scrut, _) -> borrow_origin env scrut
-    | If_expr (c, _, _) -> borrow_origin env c
+    | Match_expr (scrut, arms) ->
+        borrow_origin env scrut
+        || List.exists
+             (fun (arm : match_arm) ->
+                match arm.body.tail with
+                | Some t -> borrow_origin env t
+                | None -> false)
+             arms
+    | If_expr (_, t, el) ->
+        (match t.tail with Some x -> borrow_origin env x | None -> false)
+        || (match el with
+            | Some b -> (
+                match b.tail with
+                | Some x -> borrow_origin env x
+                | None -> false)
+            | None -> false)
+    | Struct_lit (_, fields, _) ->
+        List.exists (fun (_, v) -> borrow_origin env v) fields
+    | Enum_lit (_, _, fields) ->
+        List.exists (fun (_, v) -> borrow_origin env v) fields
+    | Array_lit elems -> List.exists (borrow_origin env) elems
+    | Some_ctor b | Ok_ctor b | Err_ctor b -> borrow_origin env b
     | _ -> false
   in
   let rec walk_expr env depth (e : expr) =
@@ -22247,6 +22270,7 @@ and lower_arg ?(packed = ref false) ctx env (p : param) arg : string list * (str
              emit ctx ("store " ^ home ^ "+8, 0 as u64");
              emit ctx ("store " ^ home ^ "+16, 0 as u64");
              emit ctx ("store " ^ home ^ "+24, 0 as u64");
+             ctx.packed_copy_homes <- home :: ctx.packed_copy_homes;
              temp_release := (home, Vec_ty elem) :: !temp_release)
           copies
       end;
@@ -22512,10 +22536,27 @@ and lower_arg ?(packed = ref false) ctx env (p : param) arg : string list * (str
 (* Check only copies claimed for this call's cleanup. Do not rely on the
    source owner annotation or the general view-origin summary here. *)
 and check_packed_call ctx span f params packed_params =
+  (* Type names may carry a module prefix (mesh__Img) while the layout
+     tables key the bare name, or vice versa; try both. *)
+  let lookup tbl name =
+    match Hashtbl.find_opt tbl name with
+    | Some _ as hit -> hit
+    | None ->
+        let bare =
+          let rec find i =
+            if i + 1 >= String.length name then name
+            else if name.[i] = '_' && name.[i + 1] = '_' then
+              String.sub name (i + 2) (String.length name - i - 2)
+            else find (i + 1)
+          in
+          find 0
+        in
+        if bare = name then None else Hashtbl.find_opt tbl bare
+  in
   let struct_fields name =
     Option.map
       (fun sl -> List.map (fun (_, ty, _) -> ty) sl.sl_fields)
-      (Hashtbl.find_opt ctx.structs name)
+      (lookup ctx.structs name)
   in
   let enum_fields name =
     Option.map
@@ -22523,7 +22564,7 @@ and check_packed_call ctx span f params packed_params =
          List.concat_map
            (fun (_, _, fields, _) -> List.map (fun (_, ty, _) -> ty) fields)
            el.el_variants)
-      (Hashtbl.find_opt ctx.enums name)
+      (lookup ctx.enums name)
   in
   Sla_packed_borrow.check
     ~may_hold_borrow:
@@ -22787,9 +22828,13 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
          result)
       call_params fixed_args
   in
-  check_packed_call ctx e.espan f f.params !packed_params;
+  let retain_packed =
+    check_packed_call ctx e.espan f f.params !packed_params in
   let arg_texts = List.concat (List.map fst arg_results) in
-  let arg_temp_releases = List.concat (List.map snd arg_results) in
+  let arg_temp_releases =
+    List.concat (List.map snd arg_results)
+    |> List.filter (fun (home, _) ->
+         not (retain_packed && List.mem home ctx.packed_copy_homes)) in
   List.iter
     (fun (name, _, _, span, pname) ->
        (* BT: a direct handle argument was already marked
@@ -32861,7 +32906,7 @@ and lower_call ctx env ~expected (e : expr) name args =
           Some pair
       | _ -> None
     in
-    let arg_results =
+    let (retain_packed, arg_results) =
       let packed_params = ref [] in
       let results =
         List.map2
@@ -32872,12 +32917,15 @@ and lower_call ctx env ~expected (e : expr) name args =
              result)
           sig_params sig_args
       in
-      check_packed_call ctx e.espan wrapper wrapper.params !packed_params;
-      results
+      let retain_packed =
+        check_packed_call ctx e.espan wrapper wrapper.params !packed_params in
+      (retain_packed, results)
     in
     let arg_texts = List.concat (List.map fst arg_results) in
     let arg_temp_releases =
       List.concat (List.map snd arg_results)
+      |> List.filter (fun (home, _) ->
+           not (retain_packed && List.mem home ctx.packed_copy_homes))
     in
     let abi_param_texts (p : param) =
       let p = norm_param p in
@@ -46340,7 +46388,7 @@ let lower_program (prog : program) : string =
       need_mem_free_extern = false;
       need_str_free_extern = false; need_str_retain_extern = false;
       pending_temp_roots = [];
-      packed_slice_copies = [];
+      packed_slice_copies = []; packed_copy_homes = [];
       computed_str_bufs = []; adopted_str_bufs = [];
       need_str_eq_helper = false;
       need_str_cmp_helper = false;
