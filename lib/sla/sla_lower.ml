@@ -4809,6 +4809,7 @@ and static_ty ctx env (e : expr) : ty option =
            (String.sub name 18 (String.length name - 18)))
   | Call ("__sla_char_str", _) -> Some (Prim Sa_types.Ptr)
   | Call ("__sla_str_from_bytes", _) -> Some (Prim Sa_types.Ptr)
+  | Call ("__sla_string_from", _) -> Some (Prim Sa_types.Ptr)
   | Call ("__sla_from_utf8", _) ->
       Some
         (Enum_ty
@@ -13032,9 +13033,24 @@ and slice_content_eq ctx span (pa, la) (pb, lb) elem : string =
 
 (* Heap-copy the viewed bytes when they are frame-local, so a
    stored or returned view cannot dangle; durable views pass
-   by pointer.  Returns the (possibly fresh) pointer text. *)
+   by pointer.  Returns the (possibly fresh) pointer text.
+   A mutable view under construction ([mutable_slice_depth]
+   > 0: span_mut / chunks*_mut / get_mut(range), epoch93)
+   must keep aliasing its receiver: heap-copying the
+   frame-local bytes of an array / field-array / &mut-array
+   receiver here (block-tail pair home, Option payload)
+   silently redirected every write through the binder into
+   the copy (r9c2 copy_from_slice).  A packed [Vec<u8>]
+   copy is durable and flushes back, and slice receivers
+   are durable pair loads, so only the zero-copy receivers
+   were broken.  The view lifetime is already unmodelled
+   (compat warning at creation); a later escape site
+   outside the creation depth still heap-copies. *)
 and slice_heap_copy ctx span ptr_text len_text elem =
-  if str_durable_opt ctx ptr_text = Some true then ptr_text
+  if
+    ctx.mutable_slice_depth > 0
+    || str_durable_opt ctx ptr_text = Some true
+  then ptr_text
   else begin
     let stride = slice_elem_stride ctx span elem in
     let bytes_text =
@@ -21146,9 +21162,16 @@ and store_value_at ctx env span home off fty (value : expr) =
       (* A frame-local buffer stored into an aggregate would
          dangle if the aggregate escapes (returned, or stored
          into a longer-lived home): copy non-durable bytes to a
-         heap [alloc] first. *)
+         heap [alloc] first.  A mutable view under
+         construction (get_mut(range) on a String receiver,
+         [mutable_slice_depth] > 0) keeps aliasing the
+         receiver buffer, like [slice_heap_copy]: copying
+         here would lose writes through the payload. *)
       let text =
-        if str_durable_opt ctx text = Some true then text
+        if
+          ctx.mutable_slice_depth > 0
+          || str_durable_opt ctx text = Some true
+        then text
         else begin
           let hb = str_buf_alloc ctx "alloc" len_text in
           copy_string_into ctx hb (text, len_text);
@@ -33845,6 +33868,21 @@ and lower_call ctx env ~expected (e : expr) name args =
          lower_computed_pieces ctx e.espan
            [ `Arg (`Str (ptr, len)) ] None
      | _ -> err e.espan "__sla_str_from_bytes takes one argument")
+  end else if name = "__sla_string_from" then begin
+    (* [String::from(x)]: an owned heap copy of the source
+       bytes (mono rewrites the assoc call here).  The
+       identity alias it replaces bound a literal's rodata
+       pointer as the String buffer, so in-place writes
+       through [get_mut(lo..hi)] segfaulted. *)
+    (match args with
+     | [ a ] ->
+         let (text, len_text) = string_operand ctx env a in
+         let hb = str_buf_alloc ctx "alloc" len_text in
+         copy_string_into ctx hb (text, len_text);
+         Hashtbl.replace ctx.str_lens hb len_text;
+         Hashtbl.replace ctx.str_durable hb true;
+         (Reg hb, Prim Sa_types.Ptr)
+     | _ -> err e.espan "__sla_string_from takes one argument")
   end else if name = "__sla_abort_at" then begin
     (match args with
      | msg :: _ ->

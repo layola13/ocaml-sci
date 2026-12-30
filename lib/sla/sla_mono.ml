@@ -2411,6 +2411,7 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Call ("panic", _) -> Some (Prim Sa_types.Void)
   | Call ("__sla_char_str", _) -> Some (Prim Sa_types.Ptr)
   | Call ("__sla_str_from_bytes", _) -> Some (Prim Sa_types.Ptr)
+  | Call ("__sla_string_from", _) -> Some (Prim Sa_types.Ptr)
   | Call ("__sla_from_utf8", _) ->
       Some
         (Enum_ty
@@ -7195,7 +7196,17 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
                ( "__sla_slice_from_ref",
                  [ rewrite_expr ctx subst env ~expected:None x ] ))
       | "String", "from", [ x ] ->
-          rewrite_expr ctx subst env ~expected:(Some (Prim Sa_types.Ptr)) x
+          (* Owned copy, not an alias of the source bytes:
+             [String::from("ab")] used to bind the [&SLA_STR]
+             rodata pointer itself, so an in-place write
+             through [get_mut(lo..hi)] segfaulted (and a
+             write through a [from(&s)] view would have hit
+             the source).  Lowering heap-copies. *)
+          mk
+            (Call
+               ( "__sla_string_from",
+                 [ rewrite_expr ctx subst env
+                     ~expected:(Some (Prim Sa_types.Ptr)) x ] ))
       | ("std::fs" | "fs"), ("read" | "read_to_string" as member),
         [ path ]
         when Sla_error.is_rattle_compat () ->
