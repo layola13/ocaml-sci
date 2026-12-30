@@ -69136,6 +69136,537 @@ let ogex_body orig =
     end
   end
 
+(* Fallthrough-next round 2 (js162 audit, opt-in
+   checkpoint; SA_JS_FALLNEXT2=1 enables):
+   outermost assembled-output pass (after ogex).
+   Later clusters created fresh
+   [if(COND){_=N;break}REST case+N:] sites that
+   the js107 fallnext pass (which runs much
+   earlier) never saw; this reruns the same
+   rewrite on the final text, plus the twin
+   [if(COND){_=N;break}REST _=N;break;] ->
+   [if(!COND)REST _=N;break;].  About 1,052
+   sites on the js161 connect; text sim
+   -10,869/-1,118/-760 three-negative.
+   Semantics: COND evaluated once in both forms;
+   REST runs exactly when COND is false; the
+   taken path falls through to [case+N:] (or
+   reaches the same [_=N;break;]) instead of
+   breaking to the dispatch loop, leaving [_]
+   stale instead of N.  [_] is read only by
+   [switch(_)] and the default bad-pc trap
+   ([_?$z(_):X] / [_S(_)]); the [case+N:]
+   segment must contain a [break]/[return]
+   before the next label, and every generated
+   [break] is preceded by an [_=] assignment, so
+   the stale [_] can only reach the trap
+   argument on an already-unreachable fallthrough
+   to [default:], never a dispatch (same
+   argument as js107, plus the segment guard).
+   Negation: top-level equality flip (exact
+   incl. NaN), [!word]/[!call] strip, [(mu(x))>0]
+   -> [(mu(x))<=0] (mu returns an integer word),
+   word/call prefix [!].  Conds containing
+   [?]/[&&]/[||]/[=>] are rejected.  REST must
+   contain no case/default/catch/switch/
+   declaration/loop word, be brace/paren/bracket
+   balanced with depth never negative, and end
+   in [;] or [}]; wrapping it in a block then
+   preserves break/return/sentinel-throw and
+   lexical scope.  Strings/comments/regex masked
+   verbatim, dynamic surface / [with(] / template
+   abort, <10 sites unchanged.  Please BEAR
+   review the stale-[_] argument. *)
+let fallnext2 =
+  match Sys.getenv_opt "SA_JS_FALLNEXT2" with
+  | Some "1" -> true
+  | _ -> false
+
+let fallnext2_body orig =
+  if not fallnext2 then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis[" || contains s "with("
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let word_at pos w =
+          starts_with_at m pos w
+          && (pos = 0 || not (is_ident m.[pos - 1]))
+          && (pos + String.length w >= n
+              || not (is_ident m.[pos + String.length w]))
+        in
+        let has_word lo hi w =
+          let found = ref false in
+          let k = ref lo in
+          while (not !found) && !k < hi do
+            if word_at !k w then found := true
+            else incr k
+          done;
+          !found
+        in
+        let find_sub lo hi sub =
+          let found = ref (-1) in
+          let k = ref lo in
+          while !found < 0 && !k < hi do
+            if starts_with_at m !k sub then found := !k
+            else incr k
+          done;
+          !found
+        in
+        let is_word_str w =
+          String.length w > 0
+          && (let ok = ref true in
+              String.iter
+                (fun c -> if not (is_ident c) then ok := false)
+                w;
+              !ok)
+          && not (is_digit w.[0])
+        in
+        (* Negate masked cond [c] (original text [o],
+           same length/indices); [None] = reject. *)
+        let negate c o =
+          let lc = String.length c in
+          if
+            contains c "?" || contains c "&&"
+            || contains c "||" || contains c "=>"
+            || contains c ";" || contains c "{"
+            || contains c "}"
+          then None
+          else begin
+            let flip = ref (-1) in
+            let d = ref 0 in
+            let k = ref 0 in
+            while !flip < 0 && !k + 1 < lc do
+              let ch = c.[!k] in
+              if ch = '(' || ch = '[' || ch = '{' then
+                incr d
+              else if ch = ')' || ch = ']' || ch = '}'
+              then decr d
+              else if
+                !d = 0
+                && (String.sub c !k 2 = "=="
+                    || String.sub c !k 2 = "!=")
+              then flip := !k;
+              incr k
+            done;
+            if !flip >= 0 then
+              Some
+                (String.sub o 0 !flip
+                 ^ (if String.sub c !flip 2 = "=="
+                    then "!="
+                    else "==")
+                 ^ String.sub o (!flip + 2)
+                     (lc - !flip - 2))
+            else if lc > 1 && c.[0] = '!' then begin
+              let inner = String.sub c 1 (lc - 1) in
+              let inner_o = String.sub o 1 (lc - 1) in
+              if is_word_str inner then Some inner_o
+              else if
+                starts_with_at inner 0 "("
+                && inner.[String.length inner - 1] = ')'
+              then begin
+                let d = ref 0 in
+                let ok = ref true in
+                for idx = 0 to String.length inner - 1 do
+                  if inner.[idx] = '(' then incr d
+                  else if inner.[idx] = ')' then begin
+                    decr d;
+                    if
+                      !d = 0
+                      && idx < String.length inner - 1
+                    then ok := false
+                  end
+                done;
+                if !ok && !d = 0 then
+                  Some
+                    (String.sub inner_o 1
+                       (String.length inner_o - 2))
+                else None
+              end
+              else begin
+                (* [!word(args)] with word/digit args *)
+                match String.index_opt inner '(' with
+                | Some p
+                  when inner.[String.length inner - 1]
+                       = ')'
+                       && is_word_str
+                            (String.sub inner 0 p) ->
+                    let args =
+                      String.sub inner (p + 1)
+                        (String.length inner - p - 2)
+                    in
+                    let ok = ref true in
+                    String.iter
+                      (fun ch ->
+                        if
+                          not
+                            (is_ident ch || ch = ',')
+                        then ok := false)
+                      args;
+                    if !ok then Some inner_o else None
+                | _ -> None
+              end
+            end
+            else if
+              (* [(mu(word))>0] ; mu is 2 bytes *)
+              lc > 9
+              && String.sub c 0 4 = "(\194\181("
+              && String.sub c (lc - 4) 4 = "))>0"
+              && is_word_str (String.sub c 4 (lc - 8))
+            then
+              Some (String.sub o 0 (lc - 2) ^ "<=0")
+            else if is_word_str c then Some ("!" ^ o)
+            else begin
+              match String.index_opt c '(' with
+              | Some p
+                when c.[lc - 1] = ')'
+                     && is_word_str (String.sub c 0 p) ->
+                  let args =
+                    String.sub c (p + 1) (lc - p - 2)
+                  in
+                  let ok = ref true in
+                  String.iter
+                    (fun ch ->
+                      if not (is_ident ch || ch = ',')
+                      then ok := false)
+                    args;
+                  if !ok then Some ("!" ^ o) else None
+              | _ -> None
+            end
+          end
+        in
+        let bad_rest_words =
+          [ "case"; "default"; "catch"; "switch";
+            "let"; "const"; "var"; "function";
+            "class"; "with"; "for"; "while"; "do" ]
+        in
+        let edits = ref [] in
+        let i = ref 0 in
+        while !i < n do
+          let prev_ok =
+            !i = 0
+            || (not (is_ident m.[!i - 1]))
+               && m.[!i - 1] <> '.'
+          in
+          let matched = ref false in
+          if prev_ok && starts_with_at m !i "if(" then begin
+            (* cond balanced parens *)
+            let d = ref 1 in
+            let j = ref (!i + 3) in
+            while !d > 0 && !j < n do
+              if m.[!j] = '(' then incr d
+              else if m.[!j] = ')' then decr d;
+              incr j
+            done;
+            if !d = 0 then begin
+              let cond_lo = !i + 3 in
+              let cond_hi = !j - 1 in
+              let k = ref !j in
+              if starts_with_at m !k "{_=" then begin
+                k := !k + 3;
+                let dstart = !k in
+                while !k < n && is_digit m.[!k] do
+                  incr k
+                done;
+                if
+                  !k > dstart
+                  && starts_with_at m !k ";break}"
+                then begin
+                  let num =
+                    String.sub m dstart (!k - dstart)
+                  in
+                  let rest_lo = !k + 7 in
+                  if num <> "0" then begin
+                    let cond_m =
+                      String.sub m cond_lo
+                        (cond_hi - cond_lo)
+                    in
+                    let cond_o =
+                      String.sub s cond_lo
+                        (cond_hi - cond_lo)
+                    in
+                    match negate cond_m cond_o with
+                    | None -> ()
+                    | Some ng ->
+                        let hi =
+                          min n (rest_lo + 600)
+                        in
+                        let case_tgt =
+                          find_sub rest_lo hi
+                            ("case+" ^ num ^ ":")
+                        in
+                        let jump_tgt =
+                          find_sub rest_lo hi
+                            ("_=" ^ num ^ ";break;")
+                        in
+                        let tgt, is_case =
+                          match case_tgt, jump_tgt with
+                          | -1, -1 -> (-1, false)
+                          | -1, t -> (t, false)
+                          | t, -1 -> (t, true)
+                          | a, b ->
+                              if a <= b then (a, true)
+                              else (b, false)
+                        in
+                        if tgt > rest_lo then begin
+                          let rest_m =
+                            String.sub m rest_lo
+                              (tgt - rest_lo)
+                          in
+                          let lr = String.length rest_m in
+                          let last = rest_m.[lr - 1] in
+                          let depth_ok =
+                            let d = ref 0 in
+                            let ok = ref true in
+                            String.iter
+                              (fun ch ->
+                                if
+                                  ch = '(' || ch = '['
+                                  || ch = '{'
+                                then incr d
+                                else if
+                                  ch = ')' || ch = ']'
+                                  || ch = '}'
+                                then begin
+                                  decr d;
+                                  if !d < 0 then
+                                    ok := false
+                                end)
+                              rest_m;
+                            !ok && !d = 0
+                          in
+                          let bad =
+                            List.exists
+                              (has_word rest_lo tgt)
+                              bad_rest_words
+                          in
+                          let seg_ok =
+                            if not is_case then true
+                            else begin
+                              let seg_lo =
+                                tgt + String.length num
+                                + 6
+                              in
+                              let seg_hi =
+                                min n (seg_lo + 2000)
+                              in
+                              let nxt_case =
+                                find_sub seg_lo seg_hi
+                                  "case+"
+                              in
+                              let nxt_def =
+                                find_sub seg_lo seg_hi
+                                  "default:"
+                              in
+                              let seg_end =
+                                List.fold_left
+                                  (fun acc x ->
+                                    if x >= 0 && x < acc
+                                    then x
+                                    else acc)
+                                  seg_hi
+                                  [ nxt_case; nxt_def ]
+                              in
+                              has_word seg_lo seg_end
+                                "break"
+                              || has_word seg_lo seg_end
+                                   "return"
+                            end
+                          in
+                          if
+                            (last = ';' || last = '}')
+                            && depth_ok && not bad
+                            && seg_ok
+                          then begin
+                            let rest_o =
+                              String.sub s rest_lo
+                                (tgt - rest_lo)
+                            in
+                            let single =
+                              (not (contains rest_m "{"))
+                              && (let cnt = ref 0 in
+                                  String.iter
+                                    (fun ch ->
+                                      if ch = ';' then
+                                        incr cnt)
+                                    rest_m;
+                                  !cnt = 1)
+                            in
+                            let repl =
+                              if single then
+                                "if(" ^ ng ^ ")" ^ rest_o
+                              else
+                                "if(" ^ ng ^ "){"
+                                ^ rest_o ^ "}"
+                            in
+                            edits :=
+                              (!i, tgt - !i, repl)
+                              :: !edits;
+                            i := tgt;
+                            matched := true
+                          end
+                        end
+                  end
+                end
+              end
+            end
+          end;
+          if not !matched then incr i
+        done;
+        if List.length !edits < 10 then orig
+        else begin
+          let sorted =
+            List.sort
+              (fun (a, _, _) (b, _, _) -> compare a b)
+              !edits
+          in
+          let out = Buffer.create n in
+          let last = ref 0 in
+          List.iter
+            (fun (pos, len, repl) ->
+              if pos >= !last then begin
+                Buffer.add_substring out s !last
+                  (pos - !last);
+                Buffer.add_string out repl;
+                last := pos + len
+              end)
+            sorted;
+          Buffer.add_substring out s !last (n - !last);
+          Buffer.contents out
+        end
+      end
+    end
+  end
+
 let strip1_body orig =
   if not dispatch_strip1 then orig
   else
@@ -69537,7 +70068,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  ogex_body
+  fallnext2_body
+    (ogex_body
     (rexcex_body
     (retinline_body
     (tailcatch_body
@@ -69566,4 +70098,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body))))))))))))))))))))))))))
+    ^ join_body body)))))))))))))))))))))))))))
