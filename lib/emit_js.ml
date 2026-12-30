@@ -12200,13 +12200,18 @@ function __node_zlib() {
 }
 const __comp_buffers = new Map();
 function __comp_supported(out) {
-  $w($t(out), "u32", 1);
+  const o = $t(out);
+  if (o < 0 || o + 4 > __mem.length) return 1;
+  $w(o, "u32", 1);
   return 0;
 }
 function __comp_encode(fmt, ptr, len, out) {
-  fmt = $t(fmt);
+  fmt = $t(fmt); len = $t(len);
   if (fmt === 4) return 8;
   if (fmt < 1 || fmt > 3) return 1;
+  if (len < 0 || (len > 0 && $t(ptr) === 0)) return 1;
+  const o = $t(out);
+  if (o < 0 || o + 8 > __mem.length) return 1;
   const data = __bytes(ptr, len);
   const zlib = __node_zlib();
   if (!zlib)
@@ -12219,13 +12224,16 @@ function __comp_encode(fmt, ptr, len, out) {
   } catch (e) { return 1; }
   const h = __fs_next++;
   __comp_buffers.set(h, new Uint8Array(enc));
-  $w($t(out), "u64", h);
+  $w(o, "u64", h);
   return 0;
 }
 function __comp_decode(fmt, ptr, len, out) {
-  fmt = $t(fmt);
+  fmt = $t(fmt); len = $t(len);
   if (fmt === 4) return 8;
   if (fmt < 1 || fmt > 3) return 1;
+  if (len < 0 || (len > 0 && $t(ptr) === 0)) return 1;
+  const o = $t(out);
+  if (o < 0 || o + 8 > __mem.length) return 1;
   const data = __bytes(ptr, len);
   const zlib = __node_zlib();
   if (!zlib)
@@ -12238,7 +12246,7 @@ function __comp_decode(fmt, ptr, len, out) {
   } catch (e) { return 1; }
   const h = __fs_next++;
   __comp_buffers.set(h, new Uint8Array(dec));
-  $w($t(out), "u64", h);
+  $w(o, "u64", h);
   return 0;
 }
 let __crypto = undefined;
@@ -14120,12 +14128,14 @@ function __b64_encode(bytes) {
 }
 function __deno_btoa(ptr, len) {
   len = $t(len);
+  if (len < 0) return 0;
   if (len > 0 && $t(ptr) === 0)
     throw new Error("sa-js: sa_deno_btoa null pointer");
   return __fmt_text(__b64_encode(__bytes(ptr, len)));
 }
 function __deno_atob(ptr, len) {
   len = $t(len);
+  if (len < 0) return 0;
   if (len > 0 && $t(ptr) === 0)
     throw new Error("sa-js: sa_deno_atob null pointer");
   try { return __fmt_new(__b64_decode_strict(__bytes(ptr, len))); }
