@@ -232468,12 +232468,12 @@ L_ENTRY:
                     "sa_p0"; "sa_p1"; "sa_thr_join" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}
 " ) ]
-     && fam.Emit_c.fr_aligned = 366
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 279
+     && fam.Emit_c.fr_aligned = 367
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 280
      && fam.Emit_c.fr_unnamed_aligned = 87
-     && fam.Emit_c.fr_families = 18
-     && fam.Emit_c.fr_declared_names = 263
+     && fam.Emit_c.fr_families = 19
+     && fam.Emit_c.fr_declared_names = 264
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -232492,8 +232492,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 366
-     && a.Emit_c.bla_span_exact = 366
+     && a.Emit_c.bla_span_covered = 367
+     && a.Emit_c.bla_span_exact = 367
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -232573,19 +232573,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 366
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 279
+         && fam.Emit_c.fr_aligned = 367
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 280
          && fam.Emit_c.fr_unnamed_aligned = 87
-         && fam.Emit_c.fr_families = 18
-         && fam.Emit_c.fr_declared_names = 263
+         && fam.Emit_c.fr_families = 19
+         && fam.Emit_c.fr_declared_names = 264
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 366
-         && a.Emit_c.bla_span_exact = 366
+         && a.Emit_c.bla_span_covered = 367
+         && a.Emit_c.bla_span_exact = 367
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 367
          && a.Emit_c.bla_fine_derived = 0));
@@ -232739,9 +232739,9 @@ SA_CORE_LINK uint64_t sa_thr_join(uint64_t sa_p0) {
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":366"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":366"
+       Util.contains line "\"fam_aligned\":367"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":367"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -233697,12 +233697,12 @@ L_ENTRY:
                   [ "SA_CORE_LINK"; "sa_cx_oc1_supported";
                     "sa_p0"; "sa_std_tls_shaped_supported" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 416
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 340
+     && fam.Emit_c.fr_aligned = 417
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 341
      && fam.Emit_c.fr_unnamed_aligned = 76
-     && fam.Emit_c.fr_families = 25
-     && fam.Emit_c.fr_declared_names = 323
+     && fam.Emit_c.fr_families = 26
+     && fam.Emit_c.fr_declared_names = 324
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -233721,8 +233721,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 416
-     && a.Emit_c.bla_span_exact = 416
+     && a.Emit_c.bla_span_covered = 417
+     && a.Emit_c.bla_span_exact = 417
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -233828,19 +233828,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 433
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 357
+         && fam.Emit_c.fr_aligned = 434
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 358
          && fam.Emit_c.fr_unnamed_aligned = 76
-         && fam.Emit_c.fr_families = 42
-         && fam.Emit_c.fr_declared_names = 340
+         && fam.Emit_c.fr_families = 43
+         && fam.Emit_c.fr_declared_names = 341
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 433
-         && a.Emit_c.bla_span_exact = 433
+         && a.Emit_c.bla_span_covered = 434
+         && a.Emit_c.bla_span_exact = 434
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 434
          && a.Emit_c.bla_fine_derived = 0));
@@ -233994,9 +233994,9 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":416"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":416"
+       Util.contains line "\"fam_aligned\":417"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":417"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234114,14 +234114,14 @@ L_ENTRY:
                   [ "SA_CORE_LINK"; "sa_cx_og1_supported";
                     "sa_p0"; "sa_std_ssh_supported" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 416
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 417
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 340
+        = []
+     && fam.Emit_c.fr_named_aligned = 341
      && fam.Emit_c.fr_unnamed_aligned = 76
-     && fam.Emit_c.fr_families = 25
-     && fam.Emit_c.fr_declared_names = 323
+     && fam.Emit_c.fr_families = 26
+     && fam.Emit_c.fr_declared_names = 324
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -234140,8 +234140,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 416
-     && a.Emit_c.bla_span_exact = 416
+     && a.Emit_c.bla_span_covered = 417
+     && a.Emit_c.bla_span_exact = 417
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -234247,19 +234247,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 434
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 358
+         && fam.Emit_c.fr_aligned = 435
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 359
          && fam.Emit_c.fr_unnamed_aligned = 76
-         && fam.Emit_c.fr_families = 43
-         && fam.Emit_c.fr_declared_names = 341
+         && fam.Emit_c.fr_families = 44
+         && fam.Emit_c.fr_declared_names = 342
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 434
-         && a.Emit_c.bla_span_exact = 434
+         && a.Emit_c.bla_span_covered = 435
+         && a.Emit_c.bla_span_exact = 435
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 435
          && a.Emit_c.bla_fine_derived = 0));
@@ -234337,9 +234337,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -234412,9 +234412,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":416"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":416"
+       Util.contains line "\"fam_aligned\":417"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":417"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234525,14 +234525,14 @@ L_ENTRY:
               [ ( "sa_std_tls_server_supported",
                   [ "SA_CORE_LINK"; "sa_cx_oc1_supported"; "sa_p0"; "sa_std_tls_server_supported" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 518
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 519
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 435
+        = []
+     && fam.Emit_c.fr_named_aligned = 436
      && fam.Emit_c.fr_unnamed_aligned = 83
-     && fam.Emit_c.fr_families = 29
-     && fam.Emit_c.fr_declared_names = 418
+     && fam.Emit_c.fr_families = 30
+     && fam.Emit_c.fr_declared_names = 419
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -234551,8 +234551,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 518
-     && a.Emit_c.bla_span_exact = 518
+     && a.Emit_c.bla_span_covered = 519
+     && a.Emit_c.bla_span_exact = 519
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -234649,19 +234649,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 527
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 444
+         && fam.Emit_c.fr_aligned = 528
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 445
          && fam.Emit_c.fr_unnamed_aligned = 83
-         && fam.Emit_c.fr_families = 38
-         && fam.Emit_c.fr_declared_names = 427
+         && fam.Emit_c.fr_families = 39
+         && fam.Emit_c.fr_declared_names = 428
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 527
-         && a.Emit_c.bla_span_exact = 527
+         && a.Emit_c.bla_span_covered = 528
+         && a.Emit_c.bla_span_exact = 528
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 528
          && a.Emit_c.bla_fine_derived = 0));
@@ -234739,9 +234739,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -234814,9 +234814,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":518"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":518"
+       Util.contains line "\"fam_aligned\":519"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":519"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -234918,14 +234918,14 @@ L_ENTRY:
               [ ( "sa_std_process_spawn",
                   [ "SA_CORE_LINK"; "sa_cx_proc_arm"; "sa_p0"; "sa_p1"; "sa_p2"; "sa_std_process_spawn" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 965
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 966
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 595
+        = []
+     && fam.Emit_c.fr_named_aligned = 596
      && fam.Emit_c.fr_unnamed_aligned = 370
-     && fam.Emit_c.fr_families = 23
-     && fam.Emit_c.fr_declared_names = 576
+     && fam.Emit_c.fr_families = 24
+     && fam.Emit_c.fr_declared_names = 577
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -234944,8 +234944,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 965
-     && a.Emit_c.bla_span_exact = 965
+     && a.Emit_c.bla_span_covered = 966
+     && a.Emit_c.bla_span_exact = 966
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -235028,19 +235028,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 965
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 595
+         && fam.Emit_c.fr_aligned = 966
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 596
          && fam.Emit_c.fr_unnamed_aligned = 370
-         && fam.Emit_c.fr_families = 23
-         && fam.Emit_c.fr_declared_names = 576
+         && fam.Emit_c.fr_families = 24
+         && fam.Emit_c.fr_declared_names = 577
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 965
-         && a.Emit_c.bla_span_exact = 965
+         && a.Emit_c.bla_span_covered = 966
+         && a.Emit_c.bla_span_exact = 966
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 966
          && a.Emit_c.bla_fine_derived = 0));
@@ -235118,9 +235118,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -235193,9 +235193,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":965"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":965"
+       Util.contains line "\"fam_aligned\":966"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":966"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -235319,14 +235319,14 @@ L_ENTRY:
               [ ( "sa_std_ws_frame_parse",
                   [ "SA_CORE_LINK"; "sa_cx_ws_frame_parse"; "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3"; "sa_p4"; "sa_p5"; "sa_p6"; "sa_p7"; "sa_p8"; "sa_std_ws_frame_parse" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 478
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 479
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 393
+        = []
+     && fam.Emit_c.fr_named_aligned = 394
      && fam.Emit_c.fr_unnamed_aligned = 85
-     && fam.Emit_c.fr_families = 27
-     && fam.Emit_c.fr_declared_names = 376
+     && fam.Emit_c.fr_families = 28
+     && fam.Emit_c.fr_declared_names = 377
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -235345,8 +235345,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 478
-     && a.Emit_c.bla_span_exact = 478
+     && a.Emit_c.bla_span_covered = 479
+     && a.Emit_c.bla_span_exact = 479
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -235437,19 +235437,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 478
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 393
+         && fam.Emit_c.fr_aligned = 479
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 394
          && fam.Emit_c.fr_unnamed_aligned = 85
-         && fam.Emit_c.fr_families = 27
-         && fam.Emit_c.fr_declared_names = 376
+         && fam.Emit_c.fr_families = 28
+         && fam.Emit_c.fr_declared_names = 377
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 478
-         && a.Emit_c.bla_span_exact = 478
+         && a.Emit_c.bla_span_covered = 479
+         && a.Emit_c.bla_span_exact = 479
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 479
          && a.Emit_c.bla_fine_derived = 0));
@@ -235527,9 +235527,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -235602,9 +235602,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":478"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":478"
+       Util.contains line "\"fam_aligned\":479"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":479"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -235694,14 +235694,14 @@ L_ENTRY:
               [ ( "sa_pthread_join",
                   [ "SA_CORE_LINK"; "sa_cx_tk_pthread_join"; "sa_p0"; "sa_p1"; "sa_pthread_join" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 531
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 532
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 384
+        = []
+     && fam.Emit_c.fr_named_aligned = 385
      && fam.Emit_c.fr_unnamed_aligned = 147
-     && fam.Emit_c.fr_families = 18
-     && fam.Emit_c.fr_declared_names = 340
+     && fam.Emit_c.fr_families = 19
+     && fam.Emit_c.fr_declared_names = 341
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -235720,8 +235720,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 260
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 531
-     && a.Emit_c.bla_span_exact = 531
+     && a.Emit_c.bla_span_covered = 532
+     && a.Emit_c.bla_span_exact = 532
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -235799,19 +235799,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 531
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 384
+         && fam.Emit_c.fr_aligned = 532
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 385
          && fam.Emit_c.fr_unnamed_aligned = 147
-         && fam.Emit_c.fr_families = 18
-         && fam.Emit_c.fr_declared_names = 340
+         && fam.Emit_c.fr_families = 19
+         && fam.Emit_c.fr_declared_names = 341
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 260
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 531
-         && a.Emit_c.bla_span_exact = 531
+         && a.Emit_c.bla_span_covered = 532
+         && a.Emit_c.bla_span_exact = 532
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 532
          && a.Emit_c.bla_fine_derived = 0));
@@ -235889,9 +235889,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -235964,9 +235964,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":531"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":531"
+       Util.contains line "\"fam_aligned\":532"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":532"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -236067,14 +236067,14 @@ L_ENTRY:
               [ ( "sa_std_http2_get_unpacked_settings_json",
                   [ "SA_CORE_LINK"; "sa_cx_probe_unpacked"; "sa_p0"; "sa_p1"; "sa_p2"; "sa_std_http2_get_unpacked_settings_json" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 413
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 414
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 337
+        = []
+     && fam.Emit_c.fr_named_aligned = 338
      && fam.Emit_c.fr_unnamed_aligned = 76
-     && fam.Emit_c.fr_families = 22
-     && fam.Emit_c.fr_declared_names = 320
+     && fam.Emit_c.fr_families = 23
+     && fam.Emit_c.fr_declared_names = 321
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -236093,8 +236093,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 5
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 413
-     && a.Emit_c.bla_span_exact = 413
+     && a.Emit_c.bla_span_covered = 414
+     && a.Emit_c.bla_span_exact = 414
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -236176,19 +236176,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 413
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 337
+         && fam.Emit_c.fr_aligned = 414
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 338
          && fam.Emit_c.fr_unnamed_aligned = 76
-         && fam.Emit_c.fr_families = 22
-         && fam.Emit_c.fr_declared_names = 320
+         && fam.Emit_c.fr_families = 23
+         && fam.Emit_c.fr_declared_names = 321
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 5
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 413
-         && a.Emit_c.bla_span_exact = 413
+         && a.Emit_c.bla_span_covered = 414
+         && a.Emit_c.bla_span_exact = 414
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 414
          && a.Emit_c.bla_fine_derived = 0));
@@ -236266,9 +236266,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -236341,9 +236341,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":413"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":413"
+       Util.contains line "\"fam_aligned\":414"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":414"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -236445,14 +236445,14 @@ L_ENTRY:
               [ ( "sa_std_net_unix_listen",
                   [ "SA_CORE_LINK"; "sa_cx_net_unix_listen_path"; "sa_p0"; "sa_p1"; "sa_p2"; "sa_std_net_unix_listen" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 899
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 900
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 574
+        = []
+     && fam.Emit_c.fr_named_aligned = 575
      && fam.Emit_c.fr_unnamed_aligned = 325
-     && fam.Emit_c.fr_families = 24
-     && fam.Emit_c.fr_declared_names = 555
+     && fam.Emit_c.fr_families = 25
+     && fam.Emit_c.fr_declared_names = 556
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -236471,8 +236471,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 899
-     && a.Emit_c.bla_span_exact = 899
+     && a.Emit_c.bla_span_covered = 900
+     && a.Emit_c.bla_span_exact = 900
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -236554,19 +236554,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 899
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 574
+         && fam.Emit_c.fr_aligned = 900
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 575
          && fam.Emit_c.fr_unnamed_aligned = 325
-         && fam.Emit_c.fr_families = 24
-         && fam.Emit_c.fr_declared_names = 555
+         && fam.Emit_c.fr_families = 25
+         && fam.Emit_c.fr_declared_names = 556
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 899
-         && a.Emit_c.bla_span_exact = 899
+         && a.Emit_c.bla_span_covered = 900
+         && a.Emit_c.bla_span_exact = 900
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 900
          && a.Emit_c.bla_fine_derived = 0));
@@ -236644,9 +236644,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -236719,9 +236719,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":899"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":899"
+       Util.contains line "\"fam_aligned\":900"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":900"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -236802,14 +236802,14 @@ L_ENTRY:
                     "sa_fd_write"; "sa_p0"; "sa_p1";
                     "sa_p2" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 400
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 401
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 291
+        = []
+     && fam.Emit_c.fr_named_aligned = 292
      && fam.Emit_c.fr_unnamed_aligned = 109
-     && fam.Emit_c.fr_families = 19
-     && fam.Emit_c.fr_declared_names = 273
+     && fam.Emit_c.fr_families = 20
+     && fam.Emit_c.fr_declared_names = 274
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -236828,8 +236828,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 400
-     && a.Emit_c.bla_span_exact = 400
+     && a.Emit_c.bla_span_covered = 401
+     && a.Emit_c.bla_span_exact = 401
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -236903,19 +236903,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 400
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 291
+         && fam.Emit_c.fr_aligned = 401
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 292
          && fam.Emit_c.fr_unnamed_aligned = 109
-         && fam.Emit_c.fr_families = 19
-         && fam.Emit_c.fr_declared_names = 273
+         && fam.Emit_c.fr_families = 20
+         && fam.Emit_c.fr_declared_names = 274
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 400
-         && a.Emit_c.bla_span_exact = 400
+         && a.Emit_c.bla_span_covered = 401
+         && a.Emit_c.bla_span_exact = 401
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 401
          && a.Emit_c.bla_fine_derived = 0));
@@ -236994,9 +236994,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -237069,9 +237069,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":400"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":400"
+       Util.contains line "\"fam_aligned\":401"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":401"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -237155,14 +237155,14 @@ L_ENTRY:
                     "sa_cx_signal_pending";
                     "sa_signal_pending" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 400
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 401
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 291
+        = []
+     && fam.Emit_c.fr_named_aligned = 292
      && fam.Emit_c.fr_unnamed_aligned = 109
-     && fam.Emit_c.fr_families = 19
-     && fam.Emit_c.fr_declared_names = 273
+     && fam.Emit_c.fr_families = 20
+     && fam.Emit_c.fr_declared_names = 274
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -237181,8 +237181,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 400
-     && a.Emit_c.bla_span_exact = 400
+     && a.Emit_c.bla_span_covered = 401
+     && a.Emit_c.bla_span_exact = 401
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -237260,19 +237260,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 400
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 291
+         && fam.Emit_c.fr_aligned = 401
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 292
          && fam.Emit_c.fr_unnamed_aligned = 109
-         && fam.Emit_c.fr_families = 19
-         && fam.Emit_c.fr_declared_names = 273
+         && fam.Emit_c.fr_families = 20
+         && fam.Emit_c.fr_declared_names = 274
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 400
-         && a.Emit_c.bla_span_exact = 400
+         && a.Emit_c.bla_span_covered = 401
+         && a.Emit_c.bla_span_exact = 401
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 401
          && a.Emit_c.bla_fine_derived = 0));
@@ -237351,9 +237351,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -237426,9 +237426,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":400"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":400"
+       Util.contains line "\"fam_aligned\":401"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":401"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -237547,14 +237547,14 @@ L_ENTRY:
                     "sa_p8";
                     "sa_p9" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 353
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 354
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 282
+        = []
+     && fam.Emit_c.fr_named_aligned = 283
      && fam.Emit_c.fr_unnamed_aligned = 71
-     && fam.Emit_c.fr_families = 17
-     && fam.Emit_c.fr_declared_names = 266
+     && fam.Emit_c.fr_families = 18
+     && fam.Emit_c.fr_declared_names = 267
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -237573,8 +237573,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 353
-     && a.Emit_c.bla_span_exact = 353
+     && a.Emit_c.bla_span_covered = 354
+     && a.Emit_c.bla_span_exact = 354
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -237661,19 +237661,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 353
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 282
+         && fam.Emit_c.fr_aligned = 354
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 283
          && fam.Emit_c.fr_unnamed_aligned = 71
-         && fam.Emit_c.fr_families = 17
-         && fam.Emit_c.fr_declared_names = 266
+         && fam.Emit_c.fr_families = 18
+         && fam.Emit_c.fr_declared_names = 267
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 353
-         && a.Emit_c.bla_span_exact = 353
+         && a.Emit_c.bla_span_covered = 354
+         && a.Emit_c.bla_span_exact = 354
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 354
          && a.Emit_c.bla_fine_derived = 0));
@@ -237762,9 +237762,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -237837,9 +237837,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":353"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":353"
+       Util.contains line "\"fam_aligned\":354"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":354"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -237946,14 +237946,14 @@ L_ENTRY:
                     "sa_p3";
                     "sa_p4" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 360
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 361
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 288
+        = []
+     && fam.Emit_c.fr_named_aligned = 289
      && fam.Emit_c.fr_unnamed_aligned = 72
-     && fam.Emit_c.fr_families = 17
-     && fam.Emit_c.fr_declared_names = 272
+     && fam.Emit_c.fr_families = 18
+     && fam.Emit_c.fr_declared_names = 273
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -237972,8 +237972,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 360
-     && a.Emit_c.bla_span_exact = 360
+     && a.Emit_c.bla_span_covered = 361
+     && a.Emit_c.bla_span_exact = 361
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -238060,19 +238060,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 360
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 288
+         && fam.Emit_c.fr_aligned = 361
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 289
          && fam.Emit_c.fr_unnamed_aligned = 72
-         && fam.Emit_c.fr_families = 17
-         && fam.Emit_c.fr_declared_names = 272
+         && fam.Emit_c.fr_families = 18
+         && fam.Emit_c.fr_declared_names = 273
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 360
-         && a.Emit_c.bla_span_exact = 360
+         && a.Emit_c.bla_span_covered = 361
+         && a.Emit_c.bla_span_exact = 361
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 361
          && a.Emit_c.bla_fine_derived = 0));
@@ -238157,9 +238157,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -238232,9 +238232,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":360"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":360"
+       Util.contains line "\"fam_aligned\":361"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":361"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -238325,14 +238325,14 @@ L_ENTRY:
                     "sa_p2";
                     "sa_p3" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 418
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 419
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 290
+        = []
+     && fam.Emit_c.fr_named_aligned = 291
      && fam.Emit_c.fr_unnamed_aligned = 128
-     && fam.Emit_c.fr_families = 16
-     && fam.Emit_c.fr_declared_names = 274
+     && fam.Emit_c.fr_families = 17
+     && fam.Emit_c.fr_declared_names = 275
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -238351,8 +238351,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 418
-     && a.Emit_c.bla_span_exact = 418
+     && a.Emit_c.bla_span_covered = 419
+     && a.Emit_c.bla_span_exact = 419
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -238434,19 +238434,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 418
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 290
+         && fam.Emit_c.fr_aligned = 419
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 291
          && fam.Emit_c.fr_unnamed_aligned = 128
-         && fam.Emit_c.fr_families = 16
-         && fam.Emit_c.fr_declared_names = 274
+         && fam.Emit_c.fr_families = 17
+         && fam.Emit_c.fr_declared_names = 275
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 418
-         && a.Emit_c.bla_span_exact = 418
+         && a.Emit_c.bla_span_covered = 419
+         && a.Emit_c.bla_span_exact = 419
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 419
          && a.Emit_c.bla_fine_derived = 0));
@@ -238529,9 +238529,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -238604,9 +238604,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":418"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":418"
+       Util.contains line "\"fam_aligned\":419"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":419"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -238693,14 +238693,14 @@ L_ENTRY:
                     "sa_cx_last_errno";
                     "sa_last_errno" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 400
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 401
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 291
+        = []
+     && fam.Emit_c.fr_named_aligned = 292
      && fam.Emit_c.fr_unnamed_aligned = 109
-     && fam.Emit_c.fr_families = 19
-     && fam.Emit_c.fr_declared_names = 273
+     && fam.Emit_c.fr_families = 20
+     && fam.Emit_c.fr_declared_names = 274
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -238719,8 +238719,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 400
-     && a.Emit_c.bla_span_exact = 400
+     && a.Emit_c.bla_span_covered = 401
+     && a.Emit_c.bla_span_exact = 401
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -238798,19 +238798,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 400
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 291
+         && fam.Emit_c.fr_aligned = 401
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 292
          && fam.Emit_c.fr_unnamed_aligned = 109
-         && fam.Emit_c.fr_families = 19
-         && fam.Emit_c.fr_declared_names = 273
+         && fam.Emit_c.fr_families = 20
+         && fam.Emit_c.fr_declared_names = 274
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 400
-         && a.Emit_c.bla_span_exact = 400
+         && a.Emit_c.bla_span_covered = 401
+         && a.Emit_c.bla_span_exact = 401
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 401
          && a.Emit_c.bla_fine_derived = 0));
@@ -238889,9 +238889,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -238964,9 +238964,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":400"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":400"
+       Util.contains line "\"fam_aligned\":401"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":401"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -239058,14 +239058,14 @@ L_ENTRY:
                     "sa_p3"; "sa_p4";
                     "sa_unicode_normalize" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 359
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 360
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 287
+        = []
+     && fam.Emit_c.fr_named_aligned = 288
      && fam.Emit_c.fr_unnamed_aligned = 72
-     && fam.Emit_c.fr_families = 16
-     && fam.Emit_c.fr_declared_names = 271
+     && fam.Emit_c.fr_families = 17
+     && fam.Emit_c.fr_declared_names = 272
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -239084,8 +239084,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 359
-     && a.Emit_c.bla_span_exact = 359
+     && a.Emit_c.bla_span_covered = 360
+     && a.Emit_c.bla_span_exact = 360
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -239167,19 +239167,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 359
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 287
+         && fam.Emit_c.fr_aligned = 360
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 288
          && fam.Emit_c.fr_unnamed_aligned = 72
-         && fam.Emit_c.fr_families = 16
-         && fam.Emit_c.fr_declared_names = 271
+         && fam.Emit_c.fr_families = 17
+         && fam.Emit_c.fr_declared_names = 272
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 359
-         && a.Emit_c.bla_span_exact = 359
+         && a.Emit_c.bla_span_covered = 360
+         && a.Emit_c.bla_span_exact = 360
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 360
          && a.Emit_c.bla_fine_derived = 0));
@@ -239260,9 +239260,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -239335,9 +239335,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":359"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":359"
+       Util.contains line "\"fam_aligned\":360"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":360"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -239428,14 +239428,14 @@ L_ENTRY:
                     "sa_p0"; "sa_p1"; "sa_p2";
                     "sa_std_fs_canonicalize" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 887
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 888
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 567
+        = []
+     && fam.Emit_c.fr_named_aligned = 568
      && fam.Emit_c.fr_unnamed_aligned = 320
-     && fam.Emit_c.fr_families = 18
-     && fam.Emit_c.fr_declared_names = 548
+     && fam.Emit_c.fr_families = 19
+     && fam.Emit_c.fr_declared_names = 549
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -239454,8 +239454,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 887
-     && a.Emit_c.bla_span_exact = 887
+     && a.Emit_c.bla_span_covered = 888
+     && a.Emit_c.bla_span_exact = 888
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -239537,19 +239537,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 887
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 567
+         && fam.Emit_c.fr_aligned = 888
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 568
          && fam.Emit_c.fr_unnamed_aligned = 320
-         && fam.Emit_c.fr_families = 18
-         && fam.Emit_c.fr_declared_names = 548
+         && fam.Emit_c.fr_families = 19
+         && fam.Emit_c.fr_declared_names = 549
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 887
-         && a.Emit_c.bla_span_exact = 887
+         && a.Emit_c.bla_span_covered = 888
+         && a.Emit_c.bla_span_exact = 888
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 888
          && a.Emit_c.bla_fine_derived = 0));
@@ -239629,9 +239629,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -239704,9 +239704,9 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":887"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":887"
+       Util.contains line "\"fam_aligned\":888"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":888"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -239797,14 +239797,14 @@ L_ENTRY:
                     "sa_p0";
                     "sa_std_close" ] ) ],
               [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 887
-     && fam.Emit_c.fr_uncovered = 1
+     && fam.Emit_c.fr_aligned = 888
+     && fam.Emit_c.fr_uncovered = 0
      && fam.Emit_c.fr_uncovered_list
-        = [ "func|sa_sha256|sa_sha256|false|true" ]
-     && fam.Emit_c.fr_named_aligned = 567
+        = []
+     && fam.Emit_c.fr_named_aligned = 568
      && fam.Emit_c.fr_unnamed_aligned = 320
-     && fam.Emit_c.fr_families = 18
-     && fam.Emit_c.fr_declared_names = 548
+     && fam.Emit_c.fr_families = 19
+     && fam.Emit_c.fr_declared_names = 549
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -239823,8 +239823,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 3
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 887
-     && a.Emit_c.bla_span_exact = 887
+     && a.Emit_c.bla_span_covered = 888
+     && a.Emit_c.bla_span_exact = 888
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -239906,19 +239906,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 887
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 567
+         && fam.Emit_c.fr_aligned = 888
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 568
          && fam.Emit_c.fr_unnamed_aligned = 320
-         && fam.Emit_c.fr_families = 18
-         && fam.Emit_c.fr_declared_names = 548
+         && fam.Emit_c.fr_families = 19
+         && fam.Emit_c.fr_declared_names = 549
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 3
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 887
-         && a.Emit_c.bla_span_exact = 887
+         && a.Emit_c.bla_span_covered = 888
+         && a.Emit_c.bla_span_exact = 888
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 888
          && a.Emit_c.bla_fine_derived = 0));
@@ -239998,9 +239998,9 @@ L_ENTRY:
      && Util.contains dr.Emit_c.dr_json
           "\"fam_name_mismatch\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered\":1"
+          "\"fam_uncovered\":0"
      && Util.contains dr.Emit_c.dr_json
-          "\"fam_uncovered_list\":[\"func|sa_sha256|sa_sha256|false|true\"]"
+          "\"fam_uncovered_list\":[]"
      && Util.contains dr.Emit_c.dr_json
           "\"ref_group_missing\":0"
      && Util.contains dr.Emit_c.dr_json
@@ -240073,9 +240073,370 @@ L_ENTRY:
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":887"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":887"
+       Util.contains line "\"fam_aligned\":888"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":888"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
+  (* stream162 (107679/108293): extern core-link
+     twenty-sixth batch -- the sha256 family, the
+     last remaining of the uncovered 1 (1 entry/
+     1 case/1 name; FAM146 inventory):
+     sa_sha256, 1 arm recorded
+     from emit_core (single-helper value via
+     sa_cx_cr_hash, no prelude, no
+     status arm), its body registers as its own
+     extern_core dynamic family on the
+     segment115 root_names channel, root name
+     and reference row declared from the
+     emission conditions (SA_CORE_LINK + self
+     + helper + sa_p<i> per declared
+     parameter + sa_fallible iff
+     fallible-or-status + sa_fr iff status),
+     never scanned from the emitted text; the
+     arm guard n>=3 mirrors emit_core
+     (conditional pin: empty / 0-parameter /
+     2-parameter declare nothing, the name at
+     3 parameters and an extra-parameter
+     declaration still register).  The name
+     also sits in core_externs and the crypto
+     extern lists (existing sa_cx_cr_* helper
+     block), corpus closure_extra unchanged
+     1031, pin closure_extra_entry 0.
+     Shadow first via
+     extern_core_sha256_cut=false (the
+     segment116-161 batches stay cut), cut
+     after the dual (minim + corpus) came back
+     all-zero, corpus est 1 exact, uncovered
+     1 -> 0.  No residual witness remains:
+     uncovered_list is empty. *)
+  let blocklist162_src =
+    {|@extern sa_sha256(a: u64, b: u64, c: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    a = call @sa_sha256(0, 0, 0)
+    !a
+    return 0
+|}
+  in
+  check "blocklist162 extern_core_family_covers"
+    (let m = shrink76_load blocklist162_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n -> Util.contains n "sa_sha256")
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [ ( [ "sa_sha256" ], [], false,
+              [ ( "sa_sha256",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_cr_hash";
+                    "sa_p0"; "sa_p1"; "sa_p2";
+                    "sa_sha256" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 344
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_uncovered_list = []
+     && fam.Emit_c.fr_named_aligned = 273
+     && fam.Emit_c.fr_unnamed_aligned = 71
+     && fam.Emit_c.fr_families = 15
+     && fam.Emit_c.fr_declared_names = 257
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 344
+     && a.Emit_c.bla_span_exact = 344
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 344
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist162 extern_core_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+                  && List.exists
+                       (fun n -> Util.contains n "sa_sha256")
+                       d.Emit_c.fam_root_names
+               then d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots
+          ("@extern sa_sha256() -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots
+          ("@extern sa_sha256(a: u64, b: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = []
+     && roots
+          ("@extern sa_sha256(a: u64, b: u64, c: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = [ "sa_sha256" ]
+     && roots
+          ("@extern sa_sha256(a: u64, b: u64, c: u64, extra: u64) -> i32\n"
+           ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+        = [ "sa_sha256" ]
+     && roots blocklist162_src
+        = [ "sa_sha256" ]
+     && (let batch =
+           [ ("sa_sha256", 3) ]
+         in
+         let params g =
+           String.concat ", "
+             (List.init g (fun i ->
+                  if i mod 2 = 0
+                  then Printf.sprintf "&a%d: ptr" i
+                  else Printf.sprintf "a%d: u64" i))
+         in
+         let src =
+           String.concat ""
+             (List.map
+                (fun (nm, g) ->
+                   Printf.sprintf "@extern %s(%s) -> i32\n"
+                     nm (params g))
+                batch)
+           ^ "@main() -> i32:\nL_ENTRY:\n"
+           ^ "    return 0\n"
+         in
+         let m = shrink76_load src in
+         let (text, blocks, families, piece_groups) =
+           Emit_c.emit_c_full_blocks_pieces m
+         in
+         let a =
+           Emit_c.blocklist_analyze_families ~extra_roots:[]
+             ~piece_groups text blocks families
+         in
+         let fam = a.Emit_c.bla_family in
+         roots src
+         = List.sort compare
+             (List.map (fun (nm, _) -> nm) batch)
+         && fam.Emit_c.fr_aligned = 344
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 273
+         && fam.Emit_c.fr_unnamed_aligned = 71
+         && fam.Emit_c.fr_families = 15
+         && fam.Emit_c.fr_declared_names = 257
+         && a.Emit_c.bla_ref_group_missing = 0
+         && a.Emit_c.bla_ref_group_extra = 0
+         && a.Emit_c.bla_ref_closure_missing = 0
+         && a.Emit_c.bla_ref_closure_extra_entry = 0
+         && a.Emit_c.bla_ref_fallback = 0
+         && a.Emit_c.bla_span_covered = 344
+         && a.Emit_c.bla_span_exact = 344
+         && a.Emit_c.bla_span_piece_covered = 0
+         && a.Emit_c.bla_fine_anchored = 344
+         && a.Emit_c.bla_fine_derived = 0));
+  check "blocklist162 extern_core_synthetic_shadow_uncut"
+    (let text =
+       "\nSA_CORE_LINK uint64_t sa_sha256(uint64_t sa_p0, uint64_t sa_p1, uint64_t sa_p2) {\n"
+       ^ "  return (uint64_t)(sa_cx_cr_hash(2, (void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));\n}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_sha256";
+         bnames = [ "sa_sha256" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names = [ "sa_sha256" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_sha256",
+                     [ "SA_CORE_LINK";
+                       "sa_sha256";
+                       "sa_cx_cr_hash";
+                       "sa_p0"; "sa_p1"; "sa_p2" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist162 extern_core_verdict_eq_text"
+    (let m = shrink76_load blocklist162_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.shrink_c ~extra_roots:[] text
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist162 extern_core_accounting"
+    (let m = shrink76_load blocklist162_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist162 escapes_independent_extern_core"
+    (let m = shrink76_load blocklist162_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_text =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_family =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_text
+     = Emit_c.constpool_c (Emit_c.shrink_c ~extra_roots:[] text)
+     && by_family = by_text
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist162 report_extern_core_fields_byte_eq"
+    (let m = shrink76_load blocklist162_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist162_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":344"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":344"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
@@ -243254,12 +243615,12 @@ L_ENTRY:
                     "sa_p0"; "sa_p1"; "sa_p2"; "sa_p3";
                     "sa_x509_validity" ] ) ],
               [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
-     && fam.Emit_c.fr_aligned = 492
-     && fam.Emit_c.fr_uncovered = 1
-     && fam.Emit_c.fr_named_aligned = 359
+     && fam.Emit_c.fr_aligned = 493
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_named_aligned = 360
      && fam.Emit_c.fr_unnamed_aligned = 133
-     && fam.Emit_c.fr_families = 26
-     && fam.Emit_c.fr_declared_names = 343
+     && fam.Emit_c.fr_families = 27
+     && fam.Emit_c.fr_declared_names = 344
      && fam.Emit_c.fr_name_mismatch = 0
      && fam.Emit_c.fr_verdict_mismatch = 0
      && fam.Emit_c.fr_straddle = 0
@@ -243278,8 +243639,8 @@ L_ENTRY:
      && a.Emit_c.bla_ref_closure_extra_entry = 0
      && a.Emit_c.bla_ref_decl_missing = 0
      && a.Emit_c.bla_ref_fallback = 0
-     && a.Emit_c.bla_span_covered = 492
-     && a.Emit_c.bla_span_exact = 492
+     && a.Emit_c.bla_span_covered = 493
+     && a.Emit_c.bla_span_exact = 493
      && a.Emit_c.bla_span_ws_diff = 0
      && a.Emit_c.bla_span_fallback = 0
      && a.Emit_c.bla_span_piece_covered = 0
@@ -243379,19 +243740,19 @@ L_ENTRY:
          roots src
          = List.sort compare
              (List.map (fun (nm, _) -> nm) batch)
-         && fam.Emit_c.fr_aligned = 503
-         && fam.Emit_c.fr_uncovered = 1
-         && fam.Emit_c.fr_named_aligned = 370
+         && fam.Emit_c.fr_aligned = 504
+         && fam.Emit_c.fr_uncovered = 0
+         && fam.Emit_c.fr_named_aligned = 371
          && fam.Emit_c.fr_unnamed_aligned = 133
-         && fam.Emit_c.fr_families = 37
-         && fam.Emit_c.fr_declared_names = 354
+         && fam.Emit_c.fr_families = 38
+         && fam.Emit_c.fr_declared_names = 355
          && a.Emit_c.bla_ref_group_missing = 0
          && a.Emit_c.bla_ref_group_extra = 0
          && a.Emit_c.bla_ref_closure_missing = 0
          && a.Emit_c.bla_ref_closure_extra_entry = 0
          && a.Emit_c.bla_ref_fallback = 0
-         && a.Emit_c.bla_span_covered = 503
-         && a.Emit_c.bla_span_exact = 503
+         && a.Emit_c.bla_span_covered = 504
+         && a.Emit_c.bla_span_exact = 504
          && a.Emit_c.bla_span_piece_covered = 0
          && a.Emit_c.bla_fine_anchored = 504
          && a.Emit_c.bla_fine_derived = 0));
@@ -243545,9 +243906,9 @@ SA_CORE_LINK uint64_t sa_time_sleep_ms(uint64_t sa_p0) {
        let ic = open_in path in
        let line = input_line ic in
        close_in ic;
-       Util.contains line "\"fam_aligned\":492"
-       && Util.contains line "\"fam_uncovered\":1"
-       && Util.contains line "\"ref_from_family\":492"
+       Util.contains line "\"fam_aligned\":493"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":493"
        && Util.contains line "\"span_piece_covered\":0"
        && Util.contains line "\"fam_name_mismatch\":0"
        && Util.contains line "\"ref_fallback\":0"
