@@ -3992,10 +3992,12 @@ function __utf8_lossy_width(s, i) {
   return w;
 }
 function __str_is_ascii(ptr, len) {
+  if ($t(__num(len)) < 0) return 0;
   try { return __bytes(ptr, len).every(b => b <= 0x7f) ? 1 : 0; }
   catch (e) { return 0; }
 }
 function __str_eq_ignore_case(ap, al, bp, bl) {
+  if ($t(__num(al)) < 0 || $t(__num(bl)) < 0) return 0;
   try {
     const a = __bytes(ap, al), b = __bytes(bp, bl);
     if (a.length !== b.length) return 0;
@@ -4017,6 +4019,7 @@ function __str_utf8_char_count(ptr, len) {
   } catch (e) { return 0; }
 }
 function __str_utf8_validate(ptr, len) {
+  if ($t(__num(len)) < 0) return 1;
   try {
     const s = __bytes(ptr, len);
     let i = 0;
@@ -4029,7 +4032,7 @@ function __str_utf8_validate(ptr, len) {
   } catch (e) { return 1; }
 }
 function __str_utf8_char_at(ptr, len, cidx, out) {
-  $w(out, "u64", 0);
+  try { $w(out, "u64", 0); } catch (e) { return 3; }
   try {
     const s = __bytes(ptr, len);
     cidx = $t(cidx);
@@ -4044,8 +4047,8 @@ function __str_utf8_char_at(ptr, len, cidx, out) {
   } catch (e) { return 3; }
 }
 function __str_utf8_char_at_byte(ptr, len, bidx, outCp, outW) {
-  $w(outCp, "u64", 0);
-  $w(outW, "u64", 0);
+  try { $w(outCp, "u64", 0); $w(outW, "u64", 0); }
+  catch (e) { return 3; }
   try {
     const s = __bytes(ptr, len);
     bidx = $t(bidx);
@@ -4060,8 +4063,8 @@ function __str_utf8_char_at_byte(ptr, len, bidx, outCp, outW) {
   } catch (e) { return 3; }
 }
 function __str_utf8_lossy_next(ptr, len, bidx, outCp, outW) {
-  $w(outCp, "u64", 0);
-  $w(outW, "u64", 0);
+  try { $w(outCp, "u64", 0); $w(outW, "u64", 0); }
+  catch (e) { return 1; }
   try {
     const s = __bytes(ptr, len);
     bidx = $t(bidx);
@@ -4079,8 +4082,8 @@ function __str_utf8_lossy_next(ptr, len, bidx, outCp, outW) {
   } catch (e) { return 1; }
 }
 function __str_utf8_char_range_at(ptr, len, cidx, outStart, outW) {
-  $w(outStart, "u64", 0);
-  $w(outW, "u64", 0);
+  try { $w(outStart, "u64", 0); $w(outW, "u64", 0); }
+  catch (e) { return 3; }
   try {
     const s = __bytes(ptr, len);
     cidx = $t(cidx);
@@ -4135,13 +4138,16 @@ function __index_of(hay, ndl, from, fold) {
   return -1;
 }
 function __str_index_of(hp, hl, np, nl, from, fold) {
+  if ($t(__num(hl)) < 0 || $t(__num(nl)) < 0) return -1;
   try {
     return __index_of(__bytes(hp, hl), __bytes(np, nl),
                       $t(from), fold);
   } catch (e) { return -1; }
 }
 function __str_index_rel(hp, hl, np, nl, from, fold) {
+  if ($t(__num(nl)) < 0) return -1;
   from = $t(from); hl = $t(hl);
+  if (hl < 0) return -1;
   if (from > hl) return -1;
   try {
     const r = __index_of(__bytes(hp, hl), __bytes(np, nl), from, fold);
@@ -4149,6 +4155,7 @@ function __str_index_rel(hp, hl, np, nl, from, fold) {
   } catch (e) { return -1; }
 }
 function __str_last_index_of(hp, hl, np, nl, from) {
+  if ($t(__num(hl)) < 0 || $t(__num(nl)) < 0) return -1;
   try {
     const hay = __bytes(hp, hl), ndl = __bytes(np, nl);
     const start = Math.min($t(from), hay.length);
@@ -4164,6 +4171,7 @@ function __str_last_index_of(hp, hl, np, nl, from) {
   } catch (e) { return -1; }
 }
 function __str_last_byte(hp, hl, from, byte) {
+  if ($t(__num(hl)) < 0) return -1;
   try {
     const hay = __bytes(hp, hl);
     byte = $t(byte) & 0xff;
@@ -4174,6 +4182,7 @@ function __str_last_byte(hp, hl, from, byte) {
 }
 function __str_index_byte(hp, hl, from, byte) {
   from = $t(from); hl = $t(hl);
+  if (hl < 0) return -1;
   if (from > hl) return -1;
   try {
     if (from < 0) throw new Error("negative from");
@@ -4185,6 +4194,7 @@ function __str_index_byte(hp, hl, from, byte) {
   } catch (e) { return -1; }
 }
 function __str_starts_ends(hp, hl, np, nl, atStart) {
+  if ($t(__num(hl)) < 0 || $t(__num(nl)) < 0) return 0;
   try {
     const hay = __bytes(hp, hl), ndl = __bytes(np, nl);
     if (ndl.length > hay.length) return 0;
@@ -4203,13 +4213,16 @@ function __concat_bytes(parts) {
   return out;
 }
 function __str_concat(ap, al, bp, bl) {
+  if ($t(__num(al)) < 0 || $t(__num(bl)) < 0) return 0;
   try { return __fmt_new(__concat_bytes([__bytes(ap, al), __bytes(bp, bl)])); }
   catch (e) { return 0; }
 }
 function __str_from_bytes(ptr, len) {
+  if ($t(__num(len)) < 0) return 0;
   try { return __fmt_new(__bytes(ptr, len)); } catch (e) { return 0; }
 }
 function __str_case(ptr, len, upper) {
+  if ($t(__num(len)) < 0) return 0;
   try {
     const s = __bytes(ptr, len);
     for (let i = 0; i < s.length; i++) {
@@ -4220,6 +4233,7 @@ function __str_case(ptr, len, upper) {
   } catch (e) { return 0; }
 }
 function __str_repeat(ptr, len, count) {
+  if ($t(__num(len)) < 0) return 0;
   try {
     const s = __bytes(ptr, len);
     count = $t(count);
@@ -4230,6 +4244,7 @@ function __str_repeat(ptr, len, count) {
   } catch (e) { return 0; }
 }
 function __str_pad(ptr, len, target, pp, pl, atStart) {
+  if ($t(__num(len)) < 0 || $t(__num(pl)) < 0) return 0;
   try {
     const s = __bytes(ptr, len), pad = __bytes(pp, pl);
     target = $t(target);
@@ -4241,6 +4256,8 @@ function __str_pad(ptr, len, target, pp, pl, atStart) {
   } catch (e) { return 0; }
 }
 function __str_replace(hp, hl, np, nl, rp, rl, all) {
+  if ($t(__num(hl)) < 0 || $t(__num(nl)) < 0 ||
+      $t(__num(rl)) < 0) return 0;
   try {
     const hay = __bytes(hp, hl), ndl = __bytes(np, nl), rep = __bytes(rp, rl);
     if (ndl.length === 0) {
