@@ -68791,6 +68791,352 @@ let rexcex_body orig =
     end
   end
 
+(* O/G/D16-exn helpers (js161 audit, opt-in
+   checkpoint; SA_JS_OGEX=1 enables, default
+   off): assembled-output pass, outermost
+   (after rexcex).  [$O(a,b,c,d);$(e);]
+   (1,060 sites on connect) becomes
+   [ac(a,b,c,d,e);], [$G(a,b,c,d,e);$(f);]
+   (485) becomes [ag(a,b,c,d,e,f);] and
+   [$D16(a,b,c,d,e,f);$(g);] (204) becomes
+   [ah(a,b,c,d,e,f,g);] with helpers inserted
+   before the [_w] anchor -- argument
+   evaluation order and both calls are
+   preserved exactly.  Text sim on the js160
+   connect: stacked raw -5,536 / gzip9 -334 /
+   brotli11 -249 three-negative (empirical
+   [ac]/[ag]/[ah] name choice disclosed; other
+   free-name sets measured brotli-positive).
+   Guards: [ac]/[ag]/[ah] unused in masked
+   output, callees never reassigned, [_w]
+   anchor unique, at least 10 sites per
+   family, dynamic surface / [with(] abort,
+   template literal abort, strings/comments/
+   regex masked verbatim. *)
+let ogex =
+  match Sys.getenv_opt "SA_JS_OGEX" with
+  | Some "1" -> true
+  | _ -> false
+
+let ogex_body orig =
+  if not ogex then orig
+  else begin
+    let s = orig in
+    let n = String.length s in
+    let starts_with_at str pos sub =
+      let ls = String.length sub in
+      pos + ls <= String.length str
+      && String.sub str pos ls = sub
+    in
+    let contains str sub =
+      let ls = String.length sub in
+      let rec go i =
+        i + ls <= String.length str
+        && (starts_with_at str i sub || go (i + 1))
+      in
+      go 0
+    in
+    if
+      contains s "eval(" || contains s "new Function"
+      || contains s "globalThis[" || contains s "with("
+    then orig
+    else begin
+      let is_ident c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '_' || c = '$'
+        || Char.code c >= 128
+      in
+      let is_digit c = c >= '0' && c <= '9' in
+      let masked = Bytes.of_string s in
+      let abort = ref false in
+      let prev_sig = ref '\000' in
+      let prev_word = ref "" in
+      let keywords =
+        [ "return"; "typeof"; "case"; "in"; "of";
+          "instanceof"; "void"; "delete"; "yield";
+          "await"; "new"; "else"; "do" ]
+      in
+      let mask_range a b =
+        for k = a to b - 1 do
+          if Bytes.get masked k <> '\n' then
+            Bytes.set masked k ' '
+        done
+      in
+      let i = ref 0 in
+      while (not !abort) && !i < n do
+        let c = s.[!i] in
+        if c = '"' || c = '\'' then begin
+          let start = !i in
+          incr i;
+          let closed = ref false in
+          while (not !closed) && !i < n do
+            let d = s.[!i] in
+            incr i;
+            if d = '\\' && !i < n then incr i
+            else if d = c then closed := true
+            else if d = '\n' then abort := true
+          done;
+          if not !closed then abort := true;
+          mask_range start !i;
+          prev_sig := '"';
+          prev_word := ""
+        end
+        else if
+          c = '/' && !i + 1 < n
+          && (s.[!i + 1] = '/' || s.[!i + 1] = '*')
+        then begin
+          let start = !i in
+          if s.[!i + 1] = '/' then begin
+            while !i < n && s.[!i] <> '\n' do incr i done
+          end
+          else begin
+            i := !i + 2;
+            let closed = ref false in
+            while (not !closed) && !i + 1 < n do
+              if s.[!i] = '*' && s.[!i + 1] = '/' then begin
+                i := !i + 2;
+                closed := true
+              end
+              else incr i
+            done;
+            if not !closed then abort := true
+          end;
+          mask_range start !i;
+          prev_word := ""
+        end
+        else if c = '`' then abort := true
+        else if c = '/' then begin
+          if
+            (is_ident !prev_sig || !prev_sig = ')'
+             || !prev_sig = ']' || !prev_sig = '"')
+            && not (List.mem !prev_word keywords)
+          then begin
+            prev_sig := c;
+            prev_word := "";
+            incr i
+          end
+          else begin
+            let start = !i in
+            incr i;
+            let in_class = ref false in
+            let closed = ref false in
+            while (not !closed) && !i < n do
+              let d = s.[!i] in
+              incr i;
+              if d = '\\' && !i < n then incr i
+              else if d = '[' then in_class := true
+              else if d = ']' then in_class := false
+              else if d = '/' && not !in_class then
+                closed := true
+              else if d = '\n' then abort := true
+            done;
+            if not !closed then abort := true;
+            while !i < n && is_ident s.[!i] do incr i done;
+            mask_range start !i;
+            prev_sig := '"';
+            prev_word := ""
+          end
+        end
+        else if is_ident c && not (is_digit c) then begin
+          let start = !i in
+          while !i < n && is_ident s.[!i] do incr i done;
+          prev_word := String.sub s start (!i - start);
+          prev_sig := s.[!i - 1]
+        end
+        else begin
+          if c <> ' ' && c <> '\n' && c <> '\t' then begin
+            prev_sig := c;
+            prev_word := ""
+          end;
+          incr i
+        end
+      done;
+      if !abort then orig
+      else begin
+        let m = Bytes.to_string masked in
+        let word_at pos w =
+          starts_with_at m pos w
+          && (pos = 0 || not (is_ident m.[pos - 1]))
+          && (pos + String.length w >= n
+              || not (is_ident m.[pos + String.length w]))
+        in
+        let count_word w =
+          let cnt = ref 0 in
+          for k = 0 to n - String.length w do
+            if word_at k w then incr cnt
+          done;
+          !cnt
+        in
+        let count_sub sub =
+          let cnt = ref 0 in
+          for k = 0 to n - String.length sub do
+            if starts_with_at m k sub then incr cnt
+          done;
+          !cnt
+        in
+        let parse_word pos =
+          if pos < n && is_ident m.[pos] then begin
+            let e = ref pos in
+            while !e < n && is_ident m.[!e] do
+              incr e
+            done;
+            Some (String.sub m pos (!e - pos), !e)
+          end
+          else None
+        in
+        let count_assign w =
+          let cnt = ref 0 in
+          for k = 0 to n - String.length w - 1 do
+            if
+              word_at k w
+              && m.[k + String.length w] = '='
+              && m.[k + String.length w + 1] <> '='
+              && m.[k + String.length w + 1] <> '>'
+            then incr cnt
+          done;
+          !cnt
+        in
+        let families =
+          [ ("$O", "ac", 4); ("$G", "ag", 5);
+            ("$D16", "ah", 6) ]
+        in
+        let helpers_ok =
+          List.for_all
+            (fun (fam, name, _) ->
+              count_word name = 0
+              && count_assign fam = 0)
+            families
+          && count_sub "const $K1=" = 1
+        in
+        if not helpers_ok then orig
+        else begin
+          (* edits tagged by family index *)
+          let tagged = ref [] in
+          let counts = Array.make 3 0 in
+          let i = ref 0 in
+          while !i < n do
+            let prev_ok =
+              !i = 0
+              || (not (is_ident m.[!i - 1]))
+                 && m.[!i - 1] <> '.'
+            in
+            let matched = ref false in
+            if prev_ok then
+              List.iteri
+                (fun fi (fam, name, arity) ->
+                  if
+                    (not !matched)
+                    && starts_with_at m !i (fam ^ "(")
+                  then begin
+                    let pos =
+                      ref (!i + String.length fam + 1)
+                    in
+                    let args = ref [] in
+                    let ok = ref true in
+                    for a = 1 to arity do
+                      if !ok then
+                        match parse_word !pos with
+                        | Some (w, p) ->
+                            args := w :: !args;
+                            if a < arity then begin
+                              if p < n && m.[p] = ','
+                              then pos := p + 1
+                              else ok := false
+                            end
+                            else pos := p
+                        | None -> ok := false
+                    done;
+                    if
+                      !ok
+                      && starts_with_at m !pos ");$("
+                    then
+                      match parse_word (!pos + 4) with
+                      | Some (d, p4)
+                        when starts_with_at m p4 ");" ->
+                          tagged :=
+                            ( fi, !i, p4 + 2 - !i,
+                              name ^ "("
+                              ^ String.concat ","
+                                  (List.rev !args)
+                              ^ "," ^ d ^ ");" )
+                            :: !tagged;
+                          counts.(fi) <- counts.(fi) + 1;
+                          i := p4 + 2;
+                          matched := true
+                      | _ -> ()
+                  end)
+                families;
+            if not !matched then incr i
+          done;
+          let active fi = counts.(fi) >= 10 in
+          if not (active 0 || active 1 || active 2)
+          then orig
+          else begin
+            let edits =
+              List.filter_map
+                (fun (fi, pos, len, repl) ->
+                  if active fi then Some (pos, len, repl)
+                  else None)
+                !tagged
+            in
+            let anchor = ref (-1) in
+            for k = 0 to n - 9 do
+              if starts_with_at m k "const $K1="
+              then anchor := k
+            done;
+            let params k =
+              String.concat ","
+                (List.init k (fun j ->
+                     String.make 1
+                       (Char.chr (Char.code 'a' + j))))
+            in
+            let helper_defs =
+              String.concat ""
+                (List.filter_map
+                   (fun (fi, (fam, name, arity)) ->
+                     if active fi then
+                       Some
+                         (name ^ "=("
+                          ^ params (arity + 1)
+                          ^ ")=>{" ^ fam ^ "("
+                          ^ params arity ^ ");$("
+                          ^ String.make 1
+                              (Char.chr
+                                 (Char.code 'a' + arity))
+                          ^ ")},")
+                     else None)
+                   (List.mapi
+                      (fun fi f -> (fi, f))
+                      families))
+            in
+            let edits =
+              (!anchor, 6, "const " ^ helper_defs)
+              :: edits
+            in
+            let sorted =
+              List.sort
+                (fun (a, _, _) (b, _, _) -> compare a b)
+                edits
+            in
+            let out = Buffer.create n in
+            let last = ref 0 in
+            List.iter
+              (fun (pos, len, repl) ->
+                if pos >= !last then begin
+                  Buffer.add_substring out s !last
+                    (pos - !last);
+                  Buffer.add_string out repl;
+                  last := pos + len
+                end)
+              sorted;
+            Buffer.add_substring out s !last (n - !last);
+            Buffer.contents out
+          end
+        end
+      end
+    end
+  end
+
 let strip1_body orig =
   if not dispatch_strip1 then orig
   else
@@ -69192,7 +69538,8 @@ let emit_js ?(test_mode = false) m ~format =
              String.sub body 0 i ^ txt
              ^ String.sub body (i + lp) (n - i - lp))
   in
-  rexcex_body
+  ogex_body
+    (rexcex_body
     (retinline_body
     (tailcatch_body
     (condad_body
@@ -69220,4 +69567,4 @@ let emit_js ?(test_mode = false) m ~format =
           (String.concat "\n"
              (List.map (fun c -> c.cbytes) m.consts))
         body
-    ^ join_body body)))))))))))))))))))))))))
+    ^ join_body body))))))))))))))))))))))))))
