@@ -14340,8 +14340,9 @@ and vec_iter_make ctx vhome =
    created are not observed through it (into_iter consumes
    by value in the referee; plain iter mutation-during-
    iteration is not modelled).  The buffer is frame-local
-   stack, like the descriptor itself. *)
-and packed_iter_make ctx span src len_text elem src_stride =
+   stack, like the descriptor itself, except for synchronous to_vec
+   materialisation whose potentially large scratch is explicitly freed. *)
+and packed_iter_make ?(heap_buffer = false) ctx span src len_text elem src_stride =
   let dst_stride = vec_elem_stride ctx span elem in
   let home = fresh_reg ctx in
   emit ctx ((home) ^ " = stack_alloc 32");
@@ -14361,7 +14362,11 @@ and packed_iter_make ctx span src len_text elem src_stride =
     end
   in
   let buf = fresh_reg ctx in
-  emit ctx ((buf) ^ " = stack_alloc " ^ (bytes_text));
+  (* Materialisation owns its scratch until the synchronous walk ends.
+     Large runtime-sized snapshots must not exhaust the native stack. *)
+  emit ctx
+    ((buf) ^ " = " ^ (if heap_buffer then "alloc " else "stack_alloc ")
+     ^ (bytes_text));
   emit ctx ("store " ^ (home) ^ "+0, " ^ (buf) ^ " as ptr");
   emit ctx ("store " ^ (home) ^ "+8, " ^ (len_text) ^ " as u64");
   emit ctx ("store " ^ (home) ^ "+16, " ^ (len_text) ^ " as u64");
@@ -16015,7 +16020,7 @@ and lower_to_vec ctx env (e : expr) ptr len_text elem stride
     : operand * ty =
   let dst = vec_home_alloc ctx in
   let src =
-    packed_iter_make ctx e.espan ptr len_text elem stride
+    packed_iter_make ~heap_buffer:true ctx e.espan ptr len_text elem stride
   in
   iter_walk ctx e src elem (fun addr _i ->
       let env' =
@@ -16024,6 +16029,11 @@ and lower_to_vec ctx env (e : expr) ptr len_text elem stride
       ignore
         (vec_push ctx env' e dst elem
            { edesc = Ident "__sla_to_vec_x"; espan = e.espan }));
+  let snapshot_home = iter_desc_load ctx src 0 "ptr" in
+  let snapshot_buf = vec_load_buf ctx snapshot_home in
+  ctx.need_mem_free_extern <- true;
+  emit ctx ("call @sa_mem_free(" ^ snapshot_buf ^ ")");
+  emit ctx ("!" ^ snapshot_buf);
   (Reg dst, Vec_ty elem)
 
 (* [as_flattened()] (bob csg.rt:1071, files.rt:328,

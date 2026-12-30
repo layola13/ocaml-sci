@@ -77,6 +77,7 @@ jobs:
           mutex_vec_take_drop mutex_rows_take_churn
           vec_try_reserve_success vec_try_reserve_overflow vec_try_reserve_pressure
           drop_only_rc drop_only_use_after_move drop_only_copy_boundary drop_only_heap_pressure
+          to_vec_large_packed to_vec_packed_snapshot
           dyn_borrow_counter_shared dyn_borrow_mutex_shared
           dyn_borrow_nested_shared dyn_borrow_local_scalar
           dyn_borrow_owned_local_escape

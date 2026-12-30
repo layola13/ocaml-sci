@@ -1,0 +1,12 @@
+@rattle_compat;
+fn materialize(v: &[u32]) -> Vec<u32> { v.to_vec() }
+fn main() -> i32 {
+    let a = [40u32, 2u32];
+    let mut b = materialize(&a);
+    b[0] = 9;
+    if a[0] != 40 || b[0] != 9 || b[1] != 2 { return 1; }
+    let words = ["first", "second"];
+    let copied = words.as_slice().to_vec();
+    if copied.len() != 2 || copied[0] != "first" || copied[1] != "second" { return 2; }
+    42
+}

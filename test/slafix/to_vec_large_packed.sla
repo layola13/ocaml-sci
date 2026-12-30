@@ -1,0 +1,16 @@
+@rattle_compat;
+fn encoded() -> Vec<u8> {
+    let mut s = String::new();
+    for i in 0..15000 {
+        s.push_str("abcdefghabcdefghabcdefghabcdefghabcdefghabcdefghabcdefghabcdefghabcdefghabcdefgh");
+    }
+    s.into_bytes()
+}
+fn main() -> i32 {
+    for i in 0..4 {
+        let b = encoded();
+        if b.len() != 1200000 { return 1; }
+        if b[0] != 97 || b[1199999] != 104 { return 2; }
+    }
+    42
+}
