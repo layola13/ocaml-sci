@@ -15739,6 +15739,26 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
           Some ([ "sa_cx_cr_hmac_hex" ], false)
       | "sa_hmac_sha256_hex" when n >= 7 ->
           Some ([ "sa_cx_cr_hmac_hex" ], false)
+      (* segment169 (relay 108753): the sa_mem_*
+         whole family (5 names), the
+         segment164-168 residual shape (core
+         bodies with no extern_core registration,
+         fam_uncovered=1 each off-corpus);
+         single-helper value, no prelude, no
+         status arm (mem via the matching
+         sa_cx_mem_release/realloc/copy/set
+         helper, copy pair shares one helper,
+         arity guards mirror emit_core) *)
+      | "sa_mem_free" when n >= 1 ->
+          Some ([ "sa_cx_mem_release" ], false)
+      | "sa_mem_realloc" when n >= 2 ->
+          Some ([ "sa_cx_mem_realloc" ], false)
+      | "sa_mem_copy" when n >= 3 ->
+          Some ([ "sa_cx_mem_copy" ], false)
+      | "sa_mem_copy_nonoverlapping" when n >= 3 ->
+          Some ([ "sa_cx_mem_copy" ], false)
+      | "sa_mem_set" when n >= 3 ->
+          Some ([ "sa_cx_mem_set" ], false)
       | _ -> None
     in
     match arm with
