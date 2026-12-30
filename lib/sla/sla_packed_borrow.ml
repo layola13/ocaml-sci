@@ -74,7 +74,7 @@ let copies_string_return (callee : func_decl) =
 (* A borrowed aggregate output is safe if all uses are confined to fields
    that cannot carry addresses, or delegated to a similarly checked callee.
    Aliases/unknown syntax reject; no name-based builtin exemptions. *)
-let output_untouched ~alias_safe ~string_projection ~projection_safe ~call_safe name (body : block) =
+let output_untouched ~alias_safe ~container_projection ~string_projection ~projection_safe ~call_safe name (body : block) =
   let rec mentions (e : expr) = match e.edesc with
     | Ident n -> n = name
     | Field (b, _) | Index (b, _) | Deref b | Ref b | Ref_mut b | Borrow b -> mentions b
@@ -90,6 +90,8 @@ let output_untouched ~alias_safe ~string_projection ~projection_safe ~call_safe 
           else expr a) args |> List.for_all Fun.id
     | Method_call (recv, ("len" | "is_empty" | "clear"), [])
         when mentions recv && string_projection recv -> true
+    | Method_call (recv, ("len" | "is_empty"), [])
+        when mentions recv && container_projection recv -> true
     | Method_call (recv, n, args) ->
         (if mentions recv then projection_safe recv || call_safe (Some recv) n (-1) recv
          else expr recv)

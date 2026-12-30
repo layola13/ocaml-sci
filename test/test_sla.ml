@@ -13026,6 +13026,11 @@ let test_packed_borrow () =
        reject "direct String output alias"
          "struct Output { text: String } fn save(s: &[u8], out: &mut Output) -> i32 { out.text = \"alias\"; return 0; }"
          "let mut out = Output { text: \"\" }; save(&v, &mut out); return 42;";
+       expect_run_stdout ("packed " ^ mode ^ " output container scalar query")
+         (prefix ^ "struct Output { items: Vec<String>, count: i32 } fn decode(s: &[u8], out: &mut Output) -> i32 { if out.items.is_empty() { out.count = out.items.len() as i32 + s[0] as i32; } return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { items: Vec::new(), count: 0 }; decode(&v, &mut out); println(\"{}\", out.count); return 42; }") 42 "42\n";
+       reject "output container borrowed store"
+         "struct Output { items: Vec<&[u8]> } fn save(s: &[u8], out: &mut Output) -> i32 { if out.items.is_empty() { out.items.push(s); } return 0; }"
+         "let mut out = Output { items: Vec::new() }; save(&v, &mut out); return 42;";
        reject "boxed borrow projection"
          "struct Material { view: Str } struct Mesh { mat: Box<Material> } fn save(s: &[u8], m: &mut Mesh) -> i32 { let x: Str = s; (*m.mat).view = x; return 0; }"
          "let mut m = Mesh { mat: Box::new(Material { view: Str { ptr: 0, len: 0 } }) }; save(&v, &mut m); return 42;";
