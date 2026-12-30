@@ -1512,6 +1512,273 @@ let parse src =
   | Ok items -> Ok (List.rev items)
   | Error fb -> Error fb
 
+
+(* ---- structured line sink (compile-speed: kill text round-trip) ----
+
+   The emitter feeds fragments straight into this sink instead of
+   materialising the whole .s text: each completed line is parsed
+   in place from a reusable Bytes buffer (fast slice parser, generic
+   parser as counted per-line fallback) and handed to the consumer
+   (the .o encoder) immediately.  This removes, versus
+   emit-to-string + parse_fold: the multi-MB Buffer.contents copy,
+   the line-boundary rescan, and expand_equ's whole-text copy with
+   a substring+hash probe per identifier token (measured 23ms of
+   the 80ms encode stage on big2000).
+
+   .equ definitions are registered as they arrive and substituted
+   only into lines that mention the name (token scan outside
+   quotes/comments, +/-/*/ imm folding identical to expand_equ).
+   The emitter writes .equ before any use; a use before its
+   definition parses as a label and the unit falls back to as,
+   same as any other out-of-subset shape.  A malformed .equ or a
+   redefinition with a different value is a whole-unit Fallback.
+
+   Closed-ADT contract: consumers only ever see [item] values;
+   shapes outside the ADT raise Fallback (parse) or are rejected
+   by the consumer, counted here per line (fast vs generic) with
+   the last global label for attribution.  The caller re-emits
+   text for the as fallback, so no text is retained here. *)
+
+type sink_stats = {
+  sk_lines : int;
+  sk_fast : int;
+  sk_generic : int;
+  sk_equ : int;
+  sk_bytes : int;
+  sk_last_label : string;
+  sk_chunks : int;
+  sk_context : string;
+}
+
+type line_sink = {
+  sk_emit : item -> unit;
+  mutable sk_buf : Bytes.t;
+  mutable sk_len : int;
+  mutable sk_line_no : int;
+  sk_equ_tbl : (string, int64) Hashtbl.t;
+  mutable sk_equ_names : string list;
+  mutable sk_fast_n : int;
+  mutable sk_generic_n : int;
+  mutable sk_equ_n : int;
+  mutable sk_total : int;
+  mutable sk_last : string;
+  mutable sk_chunks_n : int;
+  mutable sk_ctx : string;
+  mutable sk_pos : int array;
+  mutable sk_pos_i : int;
+}
+
+let sink_create emit_item =
+  let sk =
+    { sk_emit = emit_item; sk_buf = Bytes.create 512; sk_len = 0;
+      sk_line_no = 0; sk_equ_tbl = Hashtbl.create 4; sk_equ_names = [];
+      sk_fast_n = 0; sk_generic_n = 0; sk_equ_n = 0; sk_total = 0;
+      sk_last = ""; sk_chunks_n = 0; sk_ctx = "";
+      sk_pos = [||]; sk_pos_i = 0 }
+  in
+  (* wrap emit to track the enclosing global label for reject
+     attribution (per-function Unsupported counting) *)
+  let emit item =
+    (match item with
+     | Label_def name
+       when String.length name > 0 && name.[0] <> '.' ->
+         sk.sk_last <- name
+     | _ -> ());
+    emit_item item
+  in
+  { sk with sk_emit = emit }
+
+let sink_stats sk =
+  { sk_lines = sk.sk_line_no; sk_fast = sk.sk_fast_n;
+    sk_generic = sk.sk_generic_n; sk_equ = sk.sk_equ_n;
+    sk_bytes = sk.sk_total; sk_last_label = sk.sk_last;
+    sk_chunks = sk.sk_chunks_n; sk_context = sk.sk_ctx }
+
+let sink_set_context sk name = sk.sk_ctx <- name
+
+let sink_ensure sk extra =
+  let cap = Bytes.length sk.sk_buf in
+  if sk.sk_len + extra > cap then begin
+    let nb = Bytes.create (max (cap * 2) (sk.sk_len + extra)) in
+    Bytes.blit sk.sk_buf 0 nb 0 sk.sk_len;
+    sk.sk_buf <- nb
+  end
+
+(* substitute equ tokens in one line; None when no token replaced *)
+let sink_substitute sk len =
+  let src = Bytes.unsafe_to_string sk.sk_buf in
+  (* first-char gate via C memchr: equ names are rare in lines
+     (SA_HEAP_BYTES on 18 of 80k big2000 lines); the sentinel at
+     buf[len] bounds the scan to this line *)
+  sink_ensure sk 1;
+  Bytes.set sk.sk_buf len '\x00';
+  let mentions =
+    List.exists
+      (fun name ->
+         match String.index_from_opt src 0 name.[0] with
+         | Some i -> i < len
+         | None -> false)
+      sk.sk_equ_names
+  in
+  if not mentions then None
+  else begin
+    let b = Buffer.create (len + 32) in
+    let i = ref 0 and chunk = ref 0 and replaced = ref false in
+    let flush upto =
+      if upto > !chunk then
+        Buffer.add_substring b src !chunk (upto - !chunk)
+    in
+    while !i < len do
+      let c = src.[!i] in
+      if c = '"' then begin
+        incr i;
+        while !i < len && src.[!i] <> '"' do
+          if src.[!i] = '\\' then i := !i + 2 else incr i
+        done;
+        if !i < len then incr i
+      end else if c = '#' then i := len
+      else if is_ident_start c then begin
+        let j = ref !i in
+        while !j < len && is_ident src.[!j] do incr j done;
+        (match Hashtbl.find_opt sk.sk_equ_tbl (String.sub src !i (!j - !i)) with
+         | None -> i := !j
+         | Some value ->
+             replaced := true;
+             flush !i;
+             let k = ref !j in
+             let value =
+               if !k < len
+                  && (src.[!k] = '+' || src.[!k] = '-'
+                      || src.[!k] = '*' || src.[!k] = '/')
+               then begin
+                 let op = src.[!k] in
+                 let d0 = !k + 1 in
+                 let d = ref d0 in
+                 while !d < len && src.[!d] >= '0' && src.[!d] <= '9'
+                 do incr d done;
+                 if !d > d0 then begin
+                   let rhs = Int64.of_string (String.sub src d0 (!d - d0)) in
+                   if op = '/' && rhs = 0L then value
+                   else begin
+                     k := !d;
+                     match op with
+                     | '+' -> Int64.add value rhs
+                     | '-' -> Int64.sub value rhs
+                     | '*' -> Int64.mul value rhs
+                     | _ -> Int64.div value rhs
+                   end
+                 end else value
+               end else value
+             in
+             Buffer.add_string b (Int64.to_string value);
+             i := !k;
+             chunk := !i)
+      end else incr i
+    done;
+    if not !replaced then None
+    else begin flush len; Some (Buffer.contents b) end
+  end
+
+let sink_line sk =
+  sk.sk_line_no <- sk.sk_line_no + 1;
+  let len = sk.sk_len in
+  sk.sk_total <- sk.sk_total + len + 1;
+  let src = Bytes.unsafe_to_string sk.sk_buf in
+  let i = ref 0 in
+  while !i < len && (src.[!i] = ' ' || src.[!i] = '\t') do incr i done;
+  if !i + 4 <= len && slice_eq src !i (!i + 4) ".equ"
+     && (!i + 4 = len || src.[!i + 4] = ' ' || src.[!i + 4] = '\t')
+  then begin
+    let rest = trim (String.sub src (!i + 4) (len - !i - 4)) in
+    (match split_ops rest with
+     | [ name; v ] when is_label name ->
+         (match parse_imm v with
+          | Some value ->
+              (match Hashtbl.find_opt sk.sk_equ_tbl name with
+               | Some old when old <> value ->
+                   fallback sk.sk_line_no (String.sub src 0 len)
+                     "bad .equ redefinition (structured)"
+               | _ ->
+                   if not (Hashtbl.mem sk.sk_equ_tbl name) then
+                     sk.sk_equ_names <- name :: sk.sk_equ_names;
+                   Hashtbl.replace sk.sk_equ_tbl name value;
+                   sk.sk_equ_n <- sk.sk_equ_n + 1)
+          | None ->
+              fallback sk.sk_line_no (String.sub src 0 len)
+                "bad .equ value (structured)")
+     | _ ->
+         fallback sk.sk_line_no (String.sub src 0 len)
+           "bad .equ form (structured)")
+  end else begin
+    let substituted =
+      if Hashtbl.length sk.sk_equ_tbl = 0 then None
+      else sink_substitute sk len
+    in
+    match substituted with
+    | Some s ->
+        if fast_parse_line sk.sk_emit s 0 (String.length s) sk.sk_line_no
+        then sk.sk_fast_n <- sk.sk_fast_n + 1
+        else begin
+          sk.sk_generic_n <- sk.sk_generic_n + 1;
+          List.iter sk.sk_emit (parse_line ~line:sk.sk_line_no s)
+        end
+    | None ->
+        if fast_parse_line sk.sk_emit src 0 len sk.sk_line_no
+        then sk.sk_fast_n <- sk.sk_fast_n + 1
+        else begin
+          sk.sk_generic_n <- sk.sk_generic_n + 1;
+          List.iter sk.sk_emit
+            (parse_line ~line:sk.sk_line_no (String.sub src 0 len))
+        end
+  end;
+  sk.sk_len <- 0
+
+let sink_add_substring sk s off n =
+  (* fast path: most fragments carry no newline *)
+  if n = 0 then ()
+  else if off = 0 && n = String.length s
+          && String.index_opt s '\n' = None then begin
+    sink_ensure sk n;
+    Bytes.blit_string s 0 sk.sk_buf sk.sk_len n;
+    sk.sk_len <- sk.sk_len + n
+  end else
+  let stop = off + n in
+  let rec go i =
+    if i < stop then
+      match String.index_from_opt s i '\n' with
+      | Some j when j < stop ->
+          sink_ensure sk (j - i);
+          Bytes.blit_string s i sk.sk_buf sk.sk_len (j - i);
+          sk.sk_len <- sk.sk_len + (j - i);
+          sink_line sk;
+          go (j + 1)
+      | _ ->
+          sink_ensure sk (stop - i);
+          Bytes.blit_string s i sk.sk_buf sk.sk_len (stop - i);
+          sk.sk_len <- sk.sk_len + (stop - i)
+  in
+  go off
+
+let sink_add_string sk s =
+  sink_add_substring sk s 0 (String.length s)
+
+let sink_add_char sk c =
+  if c = '\n' then sink_line sk
+  else begin
+    sink_ensure sk 1;
+    Bytes.set sk.sk_buf sk.sk_len c;
+    sk.sk_len <- sk.sk_len + 1
+  end
+
+let sink_add_subbytes sk b off n =
+  (* digit scratch only: never contains a newline *)
+  sink_ensure sk n;
+  Bytes.blit b off sk.sk_buf sk.sk_len n;
+  sk.sk_len <- sk.sk_len + n
+
+let sink_finish sk =
+  if sk.sk_len > 0 then sink_line sk
+
 (* ---- shape statistics ---- *)
 
 type stats = {
@@ -1543,3 +1810,223 @@ let shape_stats src =
   with
   | Ok () -> Ok { st_lines = count_lines; st_insts = !insts; st_shapes = shapes }
   | Error fb -> Error fb
+
+(* Chunk feed (the emitter's structured route): one function-sized
+   text chunk at a time, parsed in place with the sink's .equ
+   table -- no expand_equ whole-text pass, no whole .s retained.
+   Per-line fast/generic counting and .equ registration/substitution
+   are identical to the fragment sink above; the emitter sets the
+   context (function name) before each chunk so an Unsupported
+   shape is attributed per function. *)
+let rec chunk_mentions src hi i first =
+  i < hi
+  && (String.unsafe_get src i = first
+      || chunk_mentions src hi (i + 1) first)
+
+let sink_substitute_range sk src lo hi =
+  let mentions =
+    List.exists
+      (fun name -> chunk_mentions src hi lo name.[0])
+      sk.sk_equ_names
+  in
+  if not mentions then None
+  else begin
+    let b = Buffer.create (hi - lo + 32) in
+    let i = ref lo and chunk = ref lo and replaced = ref false in
+    let flush upto =
+      if upto > !chunk then
+        Buffer.add_substring b src !chunk (upto - !chunk)
+    in
+    while !i < hi do
+      let c = src.[!i] in
+      if c = '"' then begin
+        incr i;
+        while !i < hi && src.[!i] <> '"' do
+          if src.[!i] = '\\' then i := !i + 2 else incr i
+        done;
+        if !i < hi then incr i
+      end else if c = '#' then i := hi
+      else if is_ident_start c then begin
+        let j = ref !i in
+        while !j < hi && is_ident src.[!j] do incr j done;
+        (match Hashtbl.find_opt sk.sk_equ_tbl (String.sub src !i (!j - !i)) with
+         | None -> i := !j
+         | Some value ->
+             replaced := true;
+             flush !i;
+             let k = ref !j in
+             let value =
+               if !k < hi
+                  && (src.[!k] = '+' || src.[!k] = '-'
+                      || src.[!k] = '*' || src.[!k] = '/')
+               then begin
+                 let op = src.[!k] in
+                 let d0 = !k + 1 in
+                 let d = ref d0 in
+                 while !d < hi && src.[!d] >= '0' && src.[!d] <= '9'
+                 do incr d done;
+                 if !d > d0 then begin
+                   let rhs = Int64.of_string (String.sub src d0 (!d - d0)) in
+                   if op = '/' && rhs = 0L then value
+                   else begin
+                     k := !d;
+                     match op with
+                     | '+' -> Int64.add value rhs
+                     | '-' -> Int64.sub value rhs
+                     | '*' -> Int64.mul value rhs
+                     | _ -> Int64.div value rhs
+                   end
+                 end else value
+               end else value
+             in
+             Buffer.add_string b (Int64.to_string value);
+             i := !k;
+             chunk := !i)
+      end else incr i
+    done;
+    if not !replaced then None
+    else begin flush hi; Some (Buffer.contents b) end
+  end
+
+let rec skip_ws_range src hi i =
+  if i < hi && (src.[i] = ' ' || src.[i] = '\t')
+  then skip_ws_range src hi (i + 1)
+  else i
+
+(* Register a .equ definition line; returns true when the line
+   is one (bad forms are a whole-unit Fallback). *)
+let sink_register_equ sk src lo hi line_no =
+  let i = skip_ws_range src hi lo in
+  if i + 4 <= hi && src.[i] = '.' && src.[i + 1] = 'e'
+     && src.[i + 2] = 'q' && src.[i + 3] = 'u'
+     && (i + 4 = hi || src.[i + 4] = ' ' || src.[i + 4] = '\t')
+  then begin
+    let rest = trim (String.sub src (i + 4) (hi - i - 4)) in
+    (match split_ops rest with
+     | [ name; v ] when is_label name ->
+         (match parse_imm v with
+          | Some value ->
+              (match Hashtbl.find_opt sk.sk_equ_tbl name with
+               | Some old when old <> value ->
+                   fallback line_no (String.sub src lo (hi - lo))
+                     "bad .equ redefinition (structured)"
+               | Some _ -> ()
+               | None ->
+                   sk.sk_equ_names <- name :: sk.sk_equ_names;
+                   Hashtbl.replace sk.sk_equ_tbl name value;
+                   sk.sk_equ_n <- sk.sk_equ_n + 1)
+          | None ->
+              fallback line_no (String.sub src lo (hi - lo))
+                "bad .equ value (structured)")
+     | _ ->
+         fallback line_no (String.sub src lo (hi - lo))
+           "bad .equ form (structured)");
+    true
+  end else false
+
+let sink_chunk_line sk src lo hi =
+  sk.sk_line_no <- sk.sk_line_no + 1;
+  sk.sk_total <- sk.sk_total + (hi - lo) + 1;
+  (* .equ lines were registered in the chunk pre-pass *)
+  let i = skip_ws_range src hi lo in
+  if i + 4 <= hi && src.[i] = '.' && src.[i + 1] = 'e'
+     && src.[i + 2] = 'q' && src.[i + 3] = 'u'
+     && (i + 4 = hi || src.[i + 4] = ' ' || src.[i + 4] = '\t')
+  then ()
+  else begin
+    (* equ-mention gate: precomputed first-char positions for
+       this chunk (C memchr scan), pointer advances with lines *)
+    while sk.sk_pos_i < Array.length sk.sk_pos
+          && sk.sk_pos.(sk.sk_pos_i) < lo
+    do sk.sk_pos_i <- sk.sk_pos_i + 1 done;
+    let mentions =
+      sk.sk_pos_i < Array.length sk.sk_pos
+      && sk.sk_pos.(sk.sk_pos_i) < hi
+    in
+    let substituted =
+      if mentions then sink_substitute_range sk src lo hi else None
+    in
+    match substituted with
+    | Some s ->
+        if fast_parse_line sk.sk_emit s 0 (String.length s) sk.sk_line_no
+        then sk.sk_fast_n <- sk.sk_fast_n + 1
+        else begin
+          sk.sk_generic_n <- sk.sk_generic_n + 1;
+          List.iter sk.sk_emit (parse_line ~line:sk.sk_line_no s)
+        end
+    | None ->
+        if fast_parse_line sk.sk_emit src lo hi sk.sk_line_no
+        then sk.sk_fast_n <- sk.sk_fast_n + 1
+        else begin
+          sk.sk_generic_n <- sk.sk_generic_n + 1;
+          List.iter sk.sk_emit
+            (parse_line ~line:sk.sk_line_no (String.sub src lo (hi - lo)))
+        end
+  end
+
+let sink_add_chunk sk src =
+  sk.sk_chunks_n <- sk.sk_chunks_n + 1;
+  let n = String.length src in
+  (* Pre-pass only when this chunk may define an .equ (the 'q'
+     memchr gate is near-free; definitions sit in the header
+     chunk in practice): collect definitions first, matching
+     expand_equ's collect-then-substitute semantics, so a use
+     before its definition in the same chunk still substitutes. *)
+  let may_define =
+    let rec go i =
+      match String.index_from_opt src i 'q' with
+      | None -> false
+      | Some j ->
+          (j >= 2 && j + 1 < n && src.[j - 2] = '.' && src.[j - 1] = 'e'
+           && src.[j + 1] = 'u')
+          || go (j + 1)
+    in
+    go 0
+  in
+  if may_define then begin
+    let rec scan line_no start =
+      if start < n then begin
+        let stop =
+          match String.index_from_opt src start '\n' with
+          | Some i -> i
+          | None -> n
+        in
+        ignore
+          (sink_register_equ sk src start stop
+             (sk.sk_line_no + line_no));
+        scan (line_no + 1) (stop + 1)
+      end
+    in
+    scan 1 0
+  end;
+  (* first-char positions of equ names in this chunk *)
+  sk.sk_pos <-
+    (match sk.sk_equ_names with
+     | [] -> [||]
+     | names ->
+         let acc = ref [] in
+         List.iter
+           (fun name ->
+              let rec go i =
+                match String.index_from_opt src i name.[0] with
+                | None -> ()
+                | Some j -> acc := j :: !acc; go (j + 1)
+              in
+              go 0)
+           names;
+         let a = Array.of_list !acc in
+         Array.sort compare a;
+         a);
+  sk.sk_pos_i <- 0;
+  let rec loop start =
+    if start < n then begin
+      let stop =
+        match String.index_from_opt src start '\n' with
+        | Some i -> i
+        | None -> n
+      in
+      sink_chunk_line sk src start stop;
+      loop (stop + 1)
+    end
+  in
+  loop 0

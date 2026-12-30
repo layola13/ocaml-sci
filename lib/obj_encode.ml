@@ -2666,3 +2666,47 @@ let encode_string (src : string) : (string, string) result =
   match encode_string_classified src with
   | Ok bytes -> Ok bytes
   | Error rj -> Error rj.rj_why
+
+(* Structured emit route (compile-speed): the emitter feeds
+   fragments into an Obj_parse line sink; items are encoded as
+   each line completes, so the .s text is never materialised and
+   expand_equ's whole-text pass never runs.  Reject contract is
+   identical to encode_string_classified (whole-unit, classified,
+   never raises); the caller re-emits text for the as fallback.
+   Stats carry the fast/generic per-line counts and the last
+   global label, so an Unsupported shape is attributed to its
+   function.  [src_hint] presizes encoder tables like src_len. *)
+let encode_feed ?(src_hint = 0) feed
+    : (string * Obj_parse.sink_stats, reject) result =
+  let st = new_state ~src_len:src_hint () in
+  let sink = Obj_parse.sink_create (encode_item st) in
+  let with_label why =
+    let st = Obj_parse.sink_stats sink in
+    let where =
+      if st.Obj_parse.sk_context <> "" then st.Obj_parse.sk_context
+      else st.Obj_parse.sk_last_label
+    in
+    if where = "" then why else why ^ " (in " ^ where ^ ")"
+  in
+  try
+    ignore (get_section st ".text");
+    feed sink;
+    Obj_parse.sink_finish sink;
+    (match finish_state st with
+     | Ok bytes -> Ok (bytes, Obj_parse.sink_stats sink)
+     | Error rj -> Error { rj with rj_why = with_label rj.rj_why })
+  with
+  | Enc_fallback why ->
+      Error (encode_reject st (with_label why))
+  | Obj_parse.Fallback fb ->
+      Error
+        { rj_stage = "parse";
+          rj_bucket = bucket_of_parse_why fb.fb_why;
+          rj_why =
+            with_label
+              (Printf.sprintf "parse fallback line %d: %s (%s)"
+                 fb.fb_line fb.fb_why fb.fb_text) }
+  | exn ->
+      Error
+        { rj_stage = "internal"; rj_bucket = "internal";
+          rj_why = "encoder internal: " ^ Printexc.to_string exn }

@@ -243,8 +243,56 @@ type reg_info = {
   mutable loop_bonus : int;
 }
 
+(* Output sink (compile-speed structured emit): [Text] is the
+   historical .s Buffer, byte-identical.  [Structured] feeds each
+   completed line straight into the Obj_parse line sink (closed
+   ADT items to the .o encoder), so --emit-obj never materialises
+   the whole .s text nor pays expand_equ's whole-text pass.
+   Runtime mode (its .globl rewrite needs whole text) raises
+   [Unsupported_structured]; other unsupported shapes reject in
+   the sink/encoder per function and the caller re-emits text
+   for the as fallback, counted. *)
+exception Unsupported_structured of string
+
+(* Structured carries a reusable chunk Buffer: emission itself
+   stays on the fast Buffer path, and each completed chunk
+   (builtins, then one function at a time, then the rest) is
+   flushed through the line sink into ADT items.  Per-fragment
+   feeding measured slower than the text route (sink call
+   overhead per fragment ate the expand_equ saving); chunk
+   feeding keeps Buffer speed and still kills the whole-text
+   materialisation + expand_equ pass. *)
+type out_sink =
+  | Text of Buffer.t
+  | Structured of Buffer.t * Obj_parse.line_sink
+
+let out_add_string out s =
+  match out with
+  | Text b -> Buffer.add_string b s
+  | Structured (b, _) -> Buffer.add_string b s
+
+let out_add_char out c =
+  match out with
+  | Text b -> Buffer.add_char b c
+  | Structured (b, _) -> Buffer.add_char b c
+
+let out_add_subbytes out b off n =
+  match out with
+  | Text buf -> Buffer.add_subbytes buf b off n
+  | Structured (buf, _) -> Buffer.add_subbytes buf b off n
+
+let flush_out out context =
+  match out with
+  | Text _ -> ()
+  | Structured (b, sk) ->
+      if Buffer.length b > 0 then begin
+        Obj_parse.sink_set_context sk context;
+        Obj_parse.sink_add_chunk sk (Buffer.contents b);
+        Buffer.truncate b 0
+      end
+
 type fnctx = {
-  buf : Buffer.t;
+  buf : out_sink;
   fsig : func_sig;
   reg_info : (string, reg_info) Hashtbl.t;
   texts : (string, string) Hashtbl.t;
@@ -336,28 +384,28 @@ let fresh_id ctx =
   ctx.tmp_counter <- ctx.tmp_counter + 1;
   ctx.tmp_counter
 
-let emit ctx s = Buffer.add_string ctx.buf s; Buffer.add_char ctx.buf '\n'
+let emit ctx s = out_add_string ctx.buf s; out_add_char ctx.buf '\n'
 
 (* Piecewise emit helpers: write fragments straight into the output
    buffer instead of building an intermediate sprintf string per
    instruction (compile-time hot path). *)
 let emit2 ctx a b =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_char ctx.buf '\n'
 
 let emit3 ctx a b c =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_string ctx.buf c;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_string ctx.buf c;
+  out_add_char ctx.buf '\n'
 
 let emit4 ctx a b c d =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_string ctx.buf c;
-  Buffer.add_string ctx.buf d;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_string ctx.buf c;
+  out_add_string ctx.buf d;
+  out_add_char ctx.buf '\n'
 
 (* Write an int decimal straight into buf via the ctx scratch,
    avoiding a string_of_int allocation per immediate/offset.
@@ -378,53 +426,53 @@ let add_int ctx n =
       if n < 0 then begin Bytes.set b (pos - 1) '-'; pos - 1 end
       else pos
   in
-  Buffer.add_subbytes ctx.buf b pos (24 - pos)
+  out_add_subbytes ctx.buf b pos (24 - pos)
 
 let add_int64 ctx n =
   if n >= -4611686018427387904L && n <= 4611686018427387903L then
     add_int ctx (Int64.to_int n)
-  else Buffer.add_string ctx.buf (Int64.to_string n)
+  else out_add_string ctx.buf (Int64.to_string n)
 
 let emit_fresh ctx pre hint id post =
-  Buffer.add_string ctx.buf pre;
-  Buffer.add_string ctx.buf ctx.label_prefix;
-  Buffer.add_string ctx.buf hint;
-  Buffer.add_char ctx.buf '_';
+  out_add_string ctx.buf pre;
+  out_add_string ctx.buf ctx.label_prefix;
+  out_add_string ctx.buf hint;
+  out_add_char ctx.buf '_';
   add_int ctx id;
-  Buffer.add_string ctx.buf post;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf post;
+  out_add_char ctx.buf '\n'
 
 (* imm direct-write emit: prefix fragments + decimal straight
    into buf, no Int64.to_string / string_of_int allocation *)
 let emit_imm64 ctx prefix n =
-  Buffer.add_string ctx.buf prefix;
+  out_add_string ctx.buf prefix;
   add_int64 ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_imm ctx prefix n =
-  Buffer.add_string ctx.buf prefix;
+  out_add_string ctx.buf prefix;
   add_int ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_imm64_3 ctx a b c n =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_string ctx.buf c;
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_string ctx.buf c;
   add_int64 ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_imm_3 ctx a b c n =
-  Buffer.add_string ctx.buf a;
-  Buffer.add_string ctx.buf b;
-  Buffer.add_string ctx.buf c;
+  out_add_string ctx.buf a;
+  out_add_string ctx.buf b;
+  out_add_string ctx.buf c;
   add_int ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_imm_sfx ctx prefix n suffix =
-  Buffer.add_string ctx.buf prefix;
+  out_add_string ctx.buf prefix;
   add_int ctx n;
-  Buffer.add_string ctx.buf suffix;
-  Buffer.add_char ctx.buf '\n'
+  out_add_string ctx.buf suffix;
+  out_add_char ctx.buf '\n'
 
 let slot_op ctx name =
   (* find+exception: the hit path (every operand) avoids the
@@ -460,11 +508,11 @@ let flush_pins ctx =
     (fun (name, pin) ->
        if Hashtbl.mem ctx.dirty_pins name
           && not (Hashtbl.mem ctx.stale_pins name) then begin
-         Buffer.add_string ctx.buf "    mov ";
-         Buffer.add_string ctx.buf (slot_op ctx name);
-         Buffer.add_string ctx.buf ", ";
-         Buffer.add_string ctx.buf pin;
-         Buffer.add_char ctx.buf '\n';
+         out_add_string ctx.buf "    mov ";
+         out_add_string ctx.buf (slot_op ctx name);
+         out_add_string ctx.buf ", ";
+         out_add_string ctx.buf pin;
+         out_add_char ctx.buf '\n';
          Hashtbl.remove ctx.dirty_pins name
        end)
     ctx.pins
@@ -481,11 +529,11 @@ let invalidate_pins ctx =
        Hashtbl.remove ctx.dirty_pins name;
        if Hashtbl.mem ctx.reload_hint name then begin
          Hashtbl.remove ctx.stale_pins name;
-         Buffer.add_string ctx.buf "    mov ";
-         Buffer.add_string ctx.buf pin;
-         Buffer.add_string ctx.buf ", ";
-         Buffer.add_string ctx.buf (slot_op ctx name);
-         Buffer.add_char ctx.buf '\n'
+         out_add_string ctx.buf "    mov ";
+         out_add_string ctx.buf pin;
+         out_add_string ctx.buf ", ";
+         out_add_string ctx.buf (slot_op ctx name);
+         out_add_char ctx.buf '\n'
        end
        else Hashtbl.replace ctx.stale_pins name ())
     ctx.pins;
@@ -496,11 +544,11 @@ let reload_stale_pins ctx =
     (fun (name, pin) ->
        if Hashtbl.mem ctx.stale_pins name then begin
          Hashtbl.remove ctx.stale_pins name;
-         Buffer.add_string ctx.buf "    mov ";
-         Buffer.add_string ctx.buf pin;
-         Buffer.add_string ctx.buf ", ";
-         Buffer.add_string ctx.buf (slot_op ctx name);
-         Buffer.add_char ctx.buf '\n'
+         out_add_string ctx.buf "    mov ";
+         out_add_string ctx.buf pin;
+         out_add_string ctx.buf ", ";
+         out_add_string ctx.buf (slot_op ctx name);
+         out_add_char ctx.buf '\n'
        end)
     ctx.pins;
   ctx.reload_hint <- Hashtbl.create 4
@@ -563,11 +611,11 @@ let pin_operand ctx name =
           (fun (n, p) ->
              if Hashtbl.mem ctx.stale_pins n then begin
                Hashtbl.remove ctx.stale_pins n;
-               Buffer.add_string ctx.buf "    mov ";
-               Buffer.add_string ctx.buf p;
-               Buffer.add_string ctx.buf ", ";
-               Buffer.add_string ctx.buf (slot_op ctx n);
-               Buffer.add_char ctx.buf '\n'
+               out_add_string ctx.buf "    mov ";
+               out_add_string ctx.buf p;
+               out_add_string ctx.buf ", ";
+               out_add_string ctx.buf (slot_op ctx n);
+               out_add_char ctx.buf '\n'
              end)
           ctx.pins;
       pin
@@ -608,15 +656,15 @@ let emit_mov_slot ctx reg name =
   if reg <> src then
     match mov_reg_prefix reg with
     | "" ->
-        Buffer.add_string ctx.buf "    mov ";
-        Buffer.add_string ctx.buf reg;
-        Buffer.add_string ctx.buf ", ";
-        Buffer.add_string ctx.buf src;
-        Buffer.add_char ctx.buf '\n'
+        out_add_string ctx.buf "    mov ";
+        out_add_string ctx.buf reg;
+        out_add_string ctx.buf ", ";
+        out_add_string ctx.buf src;
+        out_add_char ctx.buf '\n'
     | prefix ->
-        Buffer.add_string ctx.buf prefix;
-        Buffer.add_string ctx.buf src;
-        Buffer.add_char ctx.buf '\n'
+        out_add_string ctx.buf prefix;
+        out_add_string ctx.buf src;
+        out_add_char ctx.buf '\n'
 
 (* hark sla-size: SA_IMM32_MOV=1 loads a 64-bit register with an
    immediate in [0, 2^32) through its 32-bit name (mov ecx, n:
@@ -652,18 +700,18 @@ let emit_mov_imm ctx reg n =
     then (match reg32_of reg with Some r -> r | None -> reg)
     else reg
   in
-  Buffer.add_string ctx.buf "    mov ";
-  Buffer.add_string ctx.buf reg;
-  Buffer.add_string ctx.buf ", ";
+  out_add_string ctx.buf "    mov ";
+  out_add_string ctx.buf reg;
+  out_add_string ctx.buf ", ";
   add_int64 ctx n;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_lea ctx reg target =
-  Buffer.add_string ctx.buf "    lea ";
-  Buffer.add_string ctx.buf reg;
-  Buffer.add_string ctx.buf ", [rip + ";
-  Buffer.add_string ctx.buf target;
-  Buffer.add_string ctx.buf "]\n"
+  out_add_string ctx.buf "    lea ";
+  out_add_string ctx.buf reg;
+  out_add_string ctx.buf ", [rip + ";
+  out_add_string ctx.buf target;
+  out_add_string ctx.buf "]\n"
 
 let load_op ctx reg operand =
   if reg = "rax" then
@@ -702,11 +750,11 @@ let load_arg_op ctx reg operand =
   | Reg r
     when pin_of ctx r <> None && Hashtbl.mem ctx.stale_pins r ->
       if reg = "rax" then ctx.rax_cache <- Some r;
-      Buffer.add_string ctx.buf "    mov ";
-      Buffer.add_string ctx.buf reg;
-      Buffer.add_string ctx.buf ", ";
-      Buffer.add_string ctx.buf (slot_op ctx r);
-      Buffer.add_char ctx.buf '\n'
+      out_add_string ctx.buf "    mov ";
+      out_add_string ctx.buf reg;
+      out_add_string ctx.buf ", ";
+      out_add_string ctx.buf (slot_op ctx r);
+      out_add_char ctx.buf '\n'
   | _ -> load_op ctx reg operand
 
 let store_op ctx reg dst =
@@ -721,15 +769,15 @@ let store_op ctx reg dst =
       let slot = slot_op ctx dst in
       (match mov_reg_suffix reg with
        | "" ->
-           Buffer.add_string ctx.buf "    mov ";
-           Buffer.add_string ctx.buf slot;
-           Buffer.add_string ctx.buf ", ";
-           Buffer.add_string ctx.buf reg;
-           Buffer.add_char ctx.buf '\n'
+           out_add_string ctx.buf "    mov ";
+           out_add_string ctx.buf slot;
+           out_add_string ctx.buf ", ";
+           out_add_string ctx.buf reg;
+           out_add_char ctx.buf '\n'
        | suffix ->
-           Buffer.add_string ctx.buf "    mov ";
-           Buffer.add_string ctx.buf slot;
-           Buffer.add_string ctx.buf suffix)
+           out_add_string ctx.buf "    mov ";
+           out_add_string ctx.buf slot;
+           out_add_string ctx.buf suffix)
 
 (* peephole helpers: imm32 folding is only sound when sign-extending
    the imm32 reproduces the full 64-bit value *)
@@ -770,8 +818,8 @@ let local_label ctx name = ctx.label_prefix ^ sanitize name
 (* direct-write form: clean names sanitize to themselves, so a
    jump/label line needs no concatenated label string *)
 let add_local_label ctx name =
-  Buffer.add_string ctx.buf ctx.label_prefix;
-  Buffer.add_string ctx.buf (sanitize name)
+  out_add_string ctx.buf ctx.label_prefix;
+  out_add_string ctx.buf (sanitize name)
 
 let ret_label ctx = ctx.ret_label_str
 
@@ -812,23 +860,23 @@ let mem_ref addr_reg offset =
 (* write "[addr + off]" fragments straight into the buffer *)
 let add_mem_ref ctx addr_reg offset =
   let off = Int64.to_int offset in
-  Buffer.add_char ctx.buf '[';
-  Buffer.add_string ctx.buf addr_reg;
+  out_add_char ctx.buf '[';
+  out_add_string ctx.buf addr_reg;
   if off > 0 then begin
-    Buffer.add_string ctx.buf " + ";
+    out_add_string ctx.buf " + ";
     add_int ctx off
   end else if off < 0 then begin
-    Buffer.add_string ctx.buf " - ";
+    out_add_string ctx.buf " - ";
     add_int ctx (-off)
   end;
-  Buffer.add_char ctx.buf ']'
+  out_add_char ctx.buf ']'
 
 let emit_load_mem ctx mnemonic ty offset =
-  Buffer.add_string ctx.buf mnemonic;
-  Buffer.add_string ctx.buf (width_suffix ty);
-  Buffer.add_char ctx.buf ' ';
+  out_add_string ctx.buf mnemonic;
+  out_add_string ctx.buf (width_suffix ty);
+  out_add_char ctx.buf ' ';
   add_mem_ref ctx "rax" offset;
-  Buffer.add_char ctx.buf '\n'
+  out_add_char ctx.buf '\n'
 
 let emit_load ctx dst ty base offset =
   if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
@@ -851,9 +899,9 @@ let emit_load ctx dst ty base offset =
        emit_load_mem ctx "    movsd xmm0, " ty offset;
        emit ctx "    movq rax, xmm0"
    | _ ->
-       Buffer.add_string ctx.buf "    mov rax, ";
+       out_add_string ctx.buf "    mov rax, ";
        add_mem_ref ctx "rax" offset;
-       Buffer.add_char ctx.buf '\n');
+       out_add_char ctx.buf '\n');
   store_op ctx "rax" dst
   end
 
@@ -862,10 +910,10 @@ let emit_store ctx base offset value ty =
   load_op ctx "rcx" value;
   load_op ctx "rax" (Reg base);
   let emit_store_mem mnemonic suffix =
-    Buffer.add_string ctx.buf mnemonic;
+    out_add_string ctx.buf mnemonic;
     add_mem_ref ctx "rax" offset;
-    Buffer.add_string ctx.buf suffix;
-    Buffer.add_char ctx.buf '\n'
+    out_add_string ctx.buf suffix;
+    out_add_char ctx.buf '\n'
   in
   (match sty with
    | F32 ->
@@ -3777,20 +3825,20 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
   in
   let emit_cond_jump cc then_label else_label after =
     let jump cc label =
-      Buffer.add_string ctx.buf "    j";
-      Buffer.add_string ctx.buf cc;
-      Buffer.add_char ctx.buf ' ';
+      out_add_string ctx.buf "    j";
+      out_add_string ctx.buf cc;
+      out_add_char ctx.buf ' ';
       add_local_label ctx label;
-      Buffer.add_char ctx.buf '\n'
+      out_add_char ctx.buf '\n'
     in
     if next_label_mem after else_label then jump cc then_label
     else if next_label_mem after then_label then
       jump (invert_cc cc) else_label
     else begin
       jump cc then_label;
-      Buffer.add_string ctx.buf "    jmp ";
+      out_add_string ctx.buf "    jmp ";
       add_local_label ctx else_label;
-      Buffer.add_char ctx.buf '\n'
+      out_add_char ctx.buf '\n'
     end
   in
   let zlabels = lazy (try Some (cov_labels insts lo hi) with Cov_abort -> None) in
@@ -4825,10 +4873,10 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
          (match imm32_opt off with
           | Some n ->
               begin
-                Buffer.add_string ctx.buf "    lea rax, [rax";
-                if n >= 0L then Buffer.add_char ctx.buf '+';
+                out_add_string ctx.buf "    lea rax, [rax";
+                if n >= 0L then out_add_char ctx.buf '+';
                 add_int64 ctx n;
-                Buffer.add_string ctx.buf "]\n"
+                out_add_string ctx.buf "]\n"
               end
           | None ->
               (match off with
@@ -4840,9 +4888,9 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
      | Jmp l ->
          branch_merge_pins ctx;
          if not (next_label_mem (!i + 1) l) then begin
-           Buffer.add_string ctx.buf "    jmp ";
+           out_add_string ctx.buf "    jmp ";
            add_local_label ctx l;
-           Buffer.add_char ctx.buf '\n'
+           out_add_char ctx.buf '\n'
          end
      | Br { cond; then_label; else_label } ->
          (match pin_of ctx cond with
@@ -5127,7 +5175,7 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
          ctx.rax_cache <- None;
          label_merge_pins ctx l;
          add_local_label ctx l;
-         Buffer.add_string ctx.buf ":\n"
+         out_add_string ctx.buf ":\n"
      | Native text ->
          (* LLVM-style inline asm escape: an empty template is a no-op;
             anything else cannot be translated to GNU as and must fail
@@ -8699,7 +8747,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
      process startup on every invocation.  Merging is mechanical
      (contents joined with newlines, e appends the final one) and
      output is byte-identical; keep new static runs merged. *)
-  let e s = Buffer.add_string b s; Buffer.add_char b '\n' in
+  let e s = out_add_string b s; out_add_char b '\n' in
   (* SIGPIPE disposition (komodo relay 63080): the runtime does
      NOT touch SIGPIPE at startup (stock OCaml parity: default
      disposition kills on dead-pipe write, inherited ignore stays
@@ -144376,7 +144424,7 @@ sa_mysql_result_warnings:
   end;
   !tui_needed
 
-let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
+let emit_asm_to ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce out m =
   (* DCE (lib/dce.ml, sci --dce std|full): explicit ?dce wins,
      then SA_DCE, then the default -- full in whole-program mode
      (user ruling 2026-12-25: default dce full, --dce std/no to
@@ -144423,6 +144471,10 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
      whole constprop cost there) *)
   let constprop = Constprop_asm.enabled () in
   let regalloc = Sa_regalloc.enabled () in
+  (match out with
+   | Structured _ when mode = Runtime ->
+       raise (Unsupported_structured "runtime mode .globl rewrite")
+   | _ -> ());
   let alloc_inline =
     match Sys.getenv_opt "SA_NO_ALLOC_INLINE" with
     | None | Some "0" -> true
@@ -144564,18 +144616,9 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
               ns)
    | None -> ());
   let dynamic = link = Dynamic in
-  let buf =
-    (* presize from instruction count: the old 16KiB start paid
-       repeated doubling copies on multi-MB outputs *)
-    let est =
-      match mode with
-      | Runtime -> 1048576
-      | Object | Whole -> 16384 + Array.length m.insts * 48
-    in
-    Buffer.create (max 16384 (min 268435456 est))
-  in
+  let buf = out in
   let texts : (string, string) Hashtbl.t = Hashtbl.create 8 in
-  let e s = Buffer.add_string buf s; Buffer.add_char buf '\n' in
+  let e s = out_add_string buf s; out_add_char buf '\n' in
   e "# generated by ocaml-sci (sa build-asm) -- do not edit";
   e "    .intel_syntax noprefix";
 
@@ -145094,6 +145137,7 @@ sa_memmove_rcx:
     e (Printf.sprintf "# dce mode=%s dead_funcs=%d dead_consts=%d"
          (Dce.mode_name dce_mode) dce_result.Dce.dead_funcs
          dce_result.Dce.dead_const_count);
+  flush_out buf "<builtins>";
   if mode <> Runtime then
     List.iter
       (fun fsig ->
@@ -145146,7 +145190,11 @@ sa_memmove_rcx:
            end else if fsec then
              e (Printf.sprintf
                   "    .pushsection .text.%s,\"ax\",@progbits" (fn_label fsig));
-           let ra_start = Buffer.length buf in
+           let ra_start =
+             match buf with
+             | Text b -> Buffer.length b
+             | Structured (b, _) -> Buffer.length b
+           in
            Sa_regalloc.areas := [];
            Sa_regalloc.ret_void :=
              Sys.getenv_opt "SA_RET_VOID" <> Some "0"
@@ -145154,10 +145202,14 @@ sa_memmove_rcx:
              && not fsig.return_fallible && fsig.fname <> "main";
            emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~clear_outline ~flush_elide ~modify_inline ~tick_dec_mem ~word_copy ~exn_check ~bool_tag ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
-             (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
-             let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in
-             Buffer.truncate buf ra_start;
-             Buffer.add_string buf (Sa_regalloc.optimize txt)
+             (* hark sla-size: SA_REGALLOC=1 post-emission pass
+                over this function's chunk text (both routes) *)
+             let b =
+               match buf with Text b -> b | Structured (b, _) -> b
+             in
+             let txt = Buffer.sub b ra_start (Buffer.length b - ra_start) in
+             Buffer.truncate b ra_start;
+             Buffer.add_string b (Sa_regalloc.optimize txt)
            end;
            if mode = Object
               && (fsig.fkind = Exported || fsig.fkind = Ffi_wrapper)
@@ -145173,7 +145225,8 @@ sa_memmove_rcx:
              e (Printf.sprintf "    .set %s, %s" bare
                   (fn_label_in crate_namespace fsig))
            end;
-           if comdat || fsec then e "    .popsection"
+           if comdat || fsec then e "    .popsection";
+           flush_out buf fsig.fname
          end)
       m.sigs;
   if mode = Object then
@@ -145590,9 +145643,39 @@ sa_yaml_q_col: .skip 8
 sa_yaml_prev_ptr: .skip 8
 sa_yaml_prev_len: .skip 8|};
   end;
+  flush_out buf "<rest>";
+  if prof then begin
+    let out_bytes =
+      match buf with
+      | Text b -> Buffer.length b
+      | Structured (_, sk) -> (Obj_parse.sink_stats sk).Obj_parse.sk_bytes
+    in
+    Printf.eprintf
+      "[profile] emit_builtins %.3fs emit_functions %.3fs emit_rest %.3fs out_bytes=%d\n%!"
+      (!pt_builtins -. pt0) (!pt_funcs -. !pt_builtins)
+      (Unix.gettimeofday () -. !pt_funcs) out_bytes;
+    (match inline_plan with
+     | Some plan ->
+         let line = Inline_asm.profile_line plan in
+         if line <> "" then Printf.eprintf "%s%!" line
+     | None -> ())
+  end
+
+(* Historical text route: byte-identical .s output. *)
+let emit_asm ?link ?mode ?crate_namespace ?dce m =
+  let buf =
+    (* presize from instruction count: the old 16KiB start paid
+       repeated doubling copies on multi-MB outputs *)
+    let est =
+      match mode with
+      | Some Runtime -> 1048576
+      | _ -> 16384 + Array.length m.insts * 48
+    in
+    Buffer.create (max 16384 (min 268435456 est))
+  in
+  emit_asm_to ?link ?mode ?crate_namespace ?dce (Text buf) m;
   let src = Buffer.contents buf in
-  let result =
-  if mode <> Runtime then src
+  if mode <> Some Runtime then src
   else begin
     (* runtime mode: every sa_* definition (builtin entry points and
        runtime state) becomes a global symbol so unit objects can
@@ -145628,16 +145711,11 @@ sa_yaml_prev_len: .skip 8|};
       (String.split_on_char '\n' src);
     Buffer.contents out
   end
-  in
-  if prof then begin
-    Printf.eprintf
-      "[profile] emit_builtins %.3fs emit_functions %.3fs emit_rest %.3fs out_bytes=%d\n%!"
-      (!pt_builtins -. pt0) (!pt_funcs -. !pt_builtins)
-      (Unix.gettimeofday () -. !pt_funcs) (String.length result);
-    (match inline_plan with
-     | Some plan ->
-         let line = Inline_asm.profile_line plan in
-         if line <> "" then Printf.eprintf "%s%!" line
-     | None -> ())
-  end;
-  result
+
+(* Structured route for --emit-obj: feed lines into the Obj_parse
+   sink (closed ADT items to the encoder) with no .s text
+   materialised.  Raises Unsupported_structured for regalloc /
+   runtime mode; the caller falls back to the text route. *)
+let emit_asm_structured ?link ?mode ?crate_namespace ?dce m sink =
+  let chunk = Buffer.create 262144 in
+  emit_asm_to ?link ?mode ?crate_namespace ?dce (Structured (chunk, sink)) m
