@@ -37,6 +37,10 @@ jobs:
         timeout-minutes: 5
         run: python3 tools/slafix_regressions.py
 
+      - name: Rattle project toml regressions
+        timeout-minutes: 5
+        run: python3 tools/rattle_toml_regressions.py
+
       - name: Ownership with optional moves disabled
         timeout-minutes: 5
         env:
