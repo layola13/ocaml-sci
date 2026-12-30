@@ -5508,15 +5508,21 @@ let test_ba_async () =
    the original test_unit_async_await_loop_future,
    test_unit_async_while_let_future_queue_direct,
    test_unit_async_block_on_direct (sleep-in-async part) and
-   rosetta 136.  Timing assertions keep the original
-   guard-count form (sleep 1ms per repoll, guard floor well
-   under the nominal delay) so they are not wall-clock
-   exact. *)
+   rosetta 136.  Timing assertions measure elapsed time on
+   the same [sa_time_instant_ns] clock the delay deadline
+   uses, with a floor well under the nominal delay: a
+   guard-count floor is not deterministic because a 1ms
+   sleep overshoots arbitrarily under load (fewer repolls
+   for the same real wait, GHA exit 4), while load only
+   ever increases measured elapsed.  The guard upper bound
+   stays as the anti-hang check. *)
 let test_be_async () =
   expect_run "be delay_ms first poll pending then ready"
     "@import \"sa_std/timer.sla\"\n\
      @import \"sa_std/time.sla\"\n\
+     extern fn sa_time_instant_ns() -> u64;\n\
      fn main() -> i32 { \
+       let t0: u64 = sa_time_instant_ns(); \
        let t = task::new(delay_ms(30)); \
        if task::poll(t) { return 1; }; \
        let guard: i32 = 0; \
@@ -5524,7 +5530,7 @@ let test_be_async () =
          if guard > 2000 { return 2; }; \
          thread_sleep(Duration::from_millis(1)); } \
        if task::result(t) != 0 { return 3; }; \
-       if guard < 5 { return 4; }; \
+       if (sa_time_instant_ns() - t0) / 1000000 < 20 { return 4; }; \
        let z = task::new(delay_ms(0)); \
        if task::poll(z) != true { return 5; }; return 42; }"
     42;
@@ -5557,10 +5563,12 @@ let test_be_async () =
        return 42; }"
     42;
   expect_run "be two sequential delays suspend twice"
-    "async fn two_delays() -> i32 { \
+    "extern fn sa_time_instant_ns() -> u64;\n\
+     async fn two_delays() -> i32 { \
        let a: i32 = delay_ms(15).await; \
        let b: i32 = delay_ms(15).await; return a + b + 42; } \
      fn main() -> i32 { \
+       let t0: u64 = sa_time_instant_ns(); \
        let t = task::new(two_delays()); \
        if task::poll(t) { return 1; }; \
        let guard: i32 = 0; \
@@ -5568,7 +5576,8 @@ let test_be_async () =
          if guard > 2000 { return 2; }; \
          thread::sleep(Duration::from_millis(1)); } \
        if task::result(t) != 42 { return 3; }; \
-       if guard < 10 { return 4; }; return 42; }"
+       if (sa_time_instant_ns() - t0) / 1000000 < 20 { return 4; }; \
+       return 42; }"
     42;
   expect_run "be thread sleep inside async fn"
     "async fn delayed_ready_value() -> i32 { \

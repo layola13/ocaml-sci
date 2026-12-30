@@ -10329,6 +10329,10 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
         ctx.mutable_slice_depth <- ctx.mutable_slice_depth + 1;
         let slot = fresh_reg ctx in
         emit ctx ((slot) ^ " = stack_alloc 8");
+        (* Zero-initialised so the copy-back flush can skip
+           a view whose creation branch never ran
+           (RattleDemos 103). *)
+        emit ctx ("store " ^ (slot) ^ "+0, 0 as ptr");
         ctx.packed_slots <- slot :: ctx.packed_slots
       end;
       Fun.protect
@@ -12082,7 +12086,11 @@ and slice_elem_stride ctx span elem =
 (* Copy every registered packed mutable view back into its
    Vec's 8-byte slots (see [packed_mut_views]).  Emitted
    after each statement and each call drain while a view
-   is in scope; a no-op when none is registered. *)
+   is in scope; a no-op when none is registered.  A slot
+   still holding 0 is a view whose creation branch never
+   ran (the [None] edge of a value-position
+   [get_mut(lo..hi)], RattleDemos 103): skip it instead of
+   copying back through a null header. *)
 and flush_packed_mut_views ctx =
   List.iter
     (fun (slot, home, t) ->
@@ -12090,6 +12098,13 @@ and flush_packed_mut_views ctx =
        let buf = vec_load_buf ctx home in
        let dst = fresh_reg ctx in
        emit ctx ((dst) ^ " = load " ^ (slot) ^ "+0 as ptr");
+       let nz = fresh_reg ctx in
+       emit ctx ((nz) ^ " = ne " ^ (dst) ^ ", 0");
+       let l_flush = fresh_label ctx "VPACKWB_FLUSH" in
+       let l_skip = fresh_label ctx "VPACKWB_SKIP" in
+       emit_terminator ctx
+         ("br " ^ (nz) ^ " -> " ^ (l_flush) ^ ", " ^ (l_skip));
+       emit_label ctx l_flush;
        let zero = fresh_reg ctx in
        emit ctx ((zero) ^ " = 0 as i64");
        let neg8 = fresh_reg ctx in
@@ -12127,7 +12142,9 @@ and flush_packed_mut_views ctx =
        emit ctx ("!" ^ (daddr));
        emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
        emit_terminator ctx ("jmp " ^ (l_cond));
-       emit_label ctx l_end)
+       emit_label ctx l_end;
+       emit_terminator ctx ("jmp " ^ (l_skip));
+       emit_label ctx l_skip)
     ctx.packed_mut_views
 
 and slice_pair_load ctx home =
@@ -26686,9 +26703,49 @@ and lower_get_value ctx env (e : expr) recv mname args
                 None );
           espan = sp }
       in
-      Some
-        (lower_expr ctx env
-           ~expected:(Some (Enum_ty opt_name)) synth)
+      (* RattleDemos 103: a value-position [get_mut(lo..hi)]
+         payload is a mutable slice view, like the
+         match/if-let binder form (parser desugar): lower
+         the synthesised Option under a pre-allocated,
+         zero-initialised packed-view slot so a packed
+         [Vec<u8>] copy registers its copy-back and writes
+         through the payload land in the receiver.  The
+         slot is allocated before the bounds branch and
+         the flush skips a still-zero slot, so the [None]
+         edge copies nothing back.  The readonly [get]
+         form stays unmarked. *)
+      let mut_range =
+        mname = "get_mut"
+        && (match args with
+            | [ { edesc = Call ("__sla_range", _); _ } ] -> true
+            | _ -> false)
+      in
+      if mut_range && Sla_error.is_rattle_compat () then
+        Sla_error.warn sp
+          "get_mut(range) mutable slice view is inlined in \
+           the slabob subset (writes land in the receiver; \
+           view mutability and borrow lifetime are not \
+           modelled, proof omitted)";
+      if mut_range then begin
+        let slot = fresh_reg ctx in
+        emit ctx ((slot) ^ " = stack_alloc 8");
+        emit ctx ("store " ^ (slot) ^ "+0, 0 as ptr");
+        ctx.packed_slots <- slot :: ctx.packed_slots;
+        ctx.mutable_slice_depth <- ctx.mutable_slice_depth + 1;
+        let result =
+          lower_expr ctx env
+            ~expected:(Some (Enum_ty opt_name)) synth
+        in
+        ctx.mutable_slice_depth <- ctx.mutable_slice_depth - 1;
+        ctx.packed_slots <-
+          (match ctx.packed_slots with
+           | _ :: rest -> rest
+           | [] -> []);
+        Some result
+      end else
+        Some
+          (lower_expr ctx env
+             ~expected:(Some (Enum_ty opt_name)) synth)
   | Some _elem, ("first" | "last" | "first_mut" | "last_mut"), [] ->
       let sp = e.espan in
       let idx =
