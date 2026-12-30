@@ -13029,6 +13029,13 @@ let test_packed_borrow () =
          (prefix ^ "struct Output { text: String } fn decode(s: &[u8], out: &mut Output) -> i32 { if out.text.is_empty() { out.text = out.text + __sla_char_str(s[0] as u32); } return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { text: \"\" }; decode(&v, &mut out); println(\"{}\", out.text); return 42; }") 42 "*\n";
        expect_run_stdout ("packed " ^ mode ^ " local String alias copy")
          (prefix ^ "struct Output { text: String } fn append(s: &String, out: &mut String) { *out = *out + *s; } fn decode(s: &[u8], out: &mut Output) -> i32 { let piece = __sla_char_str(s[0] as u32); let target: &mut String = &mut out.text; append(&piece, target); return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { text: \"\" }; decode(&v, &mut out); println(\"{}\", out.text); return 42; }") 42 "*\n";
+       expect_run_stdout ("packed " ^ mode ^ " reference String push helper")
+         (prefix ^ "struct Output { text: String } fn append(s: &String, out: &mut String) { out.push_str(*s); } fn decode(s: &[u8], out: &mut Output) -> i32 { let piece = __sla_char_str(s[0] as u32); let target: &mut String = &mut out.text; append(&piece, target); return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { text: \"\" }; decode(&v, &mut out); println(\"{}\", out.text); return 42; }") 42 "*\n";
+       expect_run_stdout ("packed " ^ mode ^ " output container scalar query")
+         (prefix ^ "struct Output { items: Vec<String>, count: i32 } fn decode(s: &[u8], out: &mut Output) -> i32 { if out.items.is_empty() { out.count = out.items.len() as i32 + s[0] as i32; } return 0; } fn main() -> i32 { " ^ vec ^ "let mut out = Output { items: Vec::new(), count: 0 }; decode(&v, &mut out); println(\"{}\", out.count); return 42; }") 42 "42\n";
+       retain "output container borrowed store"
+         "struct Output { items: Vec<&[u8]> } fn save(s: &[u8], out: &mut Output) -> i32 { if out.items.is_empty() { out.items.push(s); } return 0; }"
+         "let mut out = Output { items: Vec::new() }; save(&v, &mut out); return 42;" 42;
        retain "local String alias direct assignment"
          "struct Output { text: String } fn decode(s: &[u8], out: &mut Output) -> i32 { let target: &mut String = &mut out.text; *target = \"alias\"; return 0; }"
          "let mut out = Output { text: \"\" }; decode(&v, &mut out); return 42;" 42;
