@@ -1196,13 +1196,10 @@ let emit_op ctx dst op a b c target_ty =
        emit ctx "    movq rax, xmm0";
        store_op ctx "rax" dst
    | Op_fneg ->
+       (* unified 64-bit slot: sign flip is one btc, bit-exact for
+          -0.0 and NaN payloads (expert opinion 2026-12-29) *)
        load_op ctx "rax" a;
-       emit ctx "    movq xmm0, rax";
-       emit ctx "    mov rax, 1";
-       emit ctx "    shl rax, 63";
-       emit ctx "    movq xmm1, rax";
-       emit ctx "    xorps xmm0, xmm1";
-       emit ctx "    movq rax, xmm0";
+       emit ctx "    btc rax, 63";
        store_op ctx "rax" dst
    | Op_fcmp_eq | Op_fcmp_ne | Op_fcmp_lt | Op_fcmp_le | Op_fcmp_gt | Op_fcmp_ge ->
        load_op ctx "rax" a;
@@ -4291,7 +4288,13 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
                   && n > 0L && n <= 128L ->
                let n = Int64.to_int n in
                let cls = if n <= 32 then 32 else if n <= 64 then 64 else 128 in
-               Some (`Fixed (n, cls, if cls = 32 then 0 else if cls = 64 then 1 else 2))
+               (* idx is the real size-class index (32/48/64/96/128
+                  -> 0/1/2/3/4), matching heap_alloc/free_root
+                  meta bytes and freelist slots; a compact
+                  0/1/2 here made free_root reject every
+                  64/128 inline block as meta-mismatched, so
+                  churn never recycled and small heaps OOMed *)
+               Some (`Fixed (n, cls, if cls = 32 then 0 else if cls = 64 then 2 else 4))
            | Reg _
              when ctx.alloc_inline && outline_inline_ok && not ctx.dynamic ->
                (* dynamic size: runtime check <=128 picks class
@@ -4361,11 +4364,11 @@ let emit_function ~link ~mode ~crate_namespace ~inline_plan ~constprop ~alloc_in
               emit ctx "    cmp r10, 32";
               emit_fresh ctx "    jbe " "alloc_cls" l_cls "";
               emit ctx "    mov r11d, 64";
-              emit ctx "    mov esi, 1";
+              emit ctx "    mov esi, 2";
               emit ctx "    cmp r10, 64";
               emit_fresh ctx "    jbe " "alloc_cls64" l_cls64 "";
               emit ctx "    mov r11d, 128";
-              emit ctx "    mov esi, 2";
+              emit ctx "    mov esi, 4";
               emit_fresh ctx "" "alloc_cls64" l_cls64 ":";
               emit_fresh ctx "" "alloc_cls" l_cls ":";
               if not arena then begin
@@ -9047,6 +9050,10 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     jne .Lsa_ha_zero_done
     mov rdi, rbx
     xor eax, eax
+    cmp r12, 48
+    je .Lsa_ha_zero48
+    cmp r12, 96
+    je .Lsa_ha_zero96
     cmp r12, 64
     ja .Lsa_ha_zero_big
     test r12, 31
@@ -9080,6 +9087,31 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     add rdi, 64
     sub rcx, 64
     jnz .Lsa_ha_zero64
+    jmp .Lsa_ha_zero_done
+.Lsa_ha_zero48:
+# 48/96 classes: unrolled stores beat rep stosq startup
+# (micro A/B 2026-12-29: 48B 0.347->0.033s, 96B 0.368->0.174s
+# per 20M; >=128B rep wins, stays rep/loop)
+    mov [rdi], rax
+    mov [rdi+8], rax
+    mov [rdi+16], rax
+    mov [rdi+24], rax
+    mov [rdi+32], rax
+    mov [rdi+40], rax
+    jmp .Lsa_ha_zero_done
+.Lsa_ha_zero96:
+    mov [rdi], rax
+    mov [rdi+8], rax
+    mov [rdi+16], rax
+    mov [rdi+24], rax
+    mov [rdi+32], rax
+    mov [rdi+40], rax
+    mov [rdi+48], rax
+    mov [rdi+56], rax
+    mov [rdi+64], rax
+    mov [rdi+72], rax
+    mov [rdi+80], rax
+    mov [rdi+88], rax
     jmp .Lsa_ha_zero_done
 .Lsa_ha_zero_rep:
 # class is a multiple of 16 (1.5x classes), so qword count is exact
@@ -144688,7 +144720,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) ?crate_namespace ?dce m =
                 e "    jmp .Lsa_ao_fixed")
              [ ("", "", 0); ("", "_nozero", 2); ("_arena", "", 1);
                ("_arena", "_nozero", 3) ])
-        [ (32, 0); (64, 1); (128, 2) ];
+        [ (32, 0); (64, 2); (128, 4) ];
       e {|.Lsa_alloc_outline_die:
     xor esi, esi
     jmp .Lsa_ao_go
