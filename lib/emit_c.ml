@@ -3374,6 +3374,13 @@ type family_span = {
      (classifier verdict/refs, piece-group span) until
      the shadow dual is all-zero and the cut flips it *)
   fs_cut : bool;
+  (* segment163 knife 5: per-piece defined names/kind
+     registration, parallel to [fs_pieces]; empty only
+     for synthetic spans constructed outside emission,
+     where the analysis derives names from the
+     declaration (single piece) or declared-name
+     matching *)
+  fs_piece_names : (string list * block_kind) list;
 }
 
 (* Segment86 (98753): standalone piece groups.  The
@@ -3425,6 +3432,1184 @@ type piece_group = {
   pg_pieces : family_piece list;
   pg_ws_prefix : int;
 }
+
+(* Segment163 (relay 108403/108406) knife 5 piece-name
+   registration: per-piece defined names and kind for
+   every static family, generated offline from the
+   baseline text classifier over the 478 corpus plus
+   hello/fib/vtable and a ten-family trigger program
+   (98 families, 2844 pieces; per-family piece count
+   and names/kind consistent across every case that
+   emitted the family).  This table is the authored
+   registration the verdict reads after the classifier
+   is deleted; editing a family's pieces without
+   regenerating its row fails loudly in
+   [emit_family_pieces] on piece-count mismatch.
+   Dynamic families (dyn_close) assign piece names by
+   declared-name matching instead, validated against
+   the baseline classifier on the same corpus. *)
+let family_piece_names_table
+    : (string * (string list * block_kind) list) list =
+  [
+    ("aes_present", [(["sa_cx_aes_sbox"], Bk_func); (["sa_cx_aes_xtime"], Bk_func); 
+      (["sa_cx_aes_expand"], Bk_func); (["sa_cx_aes_block"], Bk_func); 
+      (["sa_cx_ghash_mul"], Bk_func); (["sa_cx_ghash"], Bk_func); 
+      (["sa_cx_aes_gcm_crypt"], Bk_func); (["sa_cx_aes_gcm"], Bk_func)]);
+    ("argc_argv_always", [(["sa_argc_g"], Bk_decl); (["sa_argv_g"], Bk_decl)]);
+    ("bcrypt_present", [(["sa_cx_bcrypt_pi"], Bk_func); ([], Bk_type); 
+      (["sa_cx_bcrypt_f"], Bk_func); (["sa_cx_bcrypt_encrypt"], Bk_func); 
+      (["sa_cx_bcrypt_stream_word"], Bk_func); (["sa_cx_bcrypt_expand_salt"], Bk_func); 
+      (["sa_cx_bcrypt_expand_zero"], Bk_func); (["sa_cx_bcrypt_alpha"], Bk_decl); 
+      (["sa_cx_bcrypt_encode"], Bk_func); (["sa_cx_bcrypt_b64val"], Bk_func); 
+      (["sa_cx_bcrypt_decode"], Bk_func); (["sa_cx_bcrypt_ciphertext"], Bk_func); 
+      (["sa_cx_bcrypt_format"], Bk_func); (["sa_cx_bcrypt_hash"], Bk_func); 
+      (["sa_cx_bcrypt_verify"], Bk_func)]);
+    ("compress_present", [([], Bk_untagged); (["sa_cx_comp_bufs"], Bk_decl); 
+      (["sa_cx_comp_bufs_n"], Bk_decl); (["sa_cx_comp_find"], Bk_func); 
+      (["sa_cx_comp_new"], Bk_func); (["sa_cx_comp_crc32"], Bk_func); 
+      (["sa_cx_comp_adler32"], Bk_func); (["sa_cx_comp_stored"], Bk_func); 
+      (["sa_cx_comp_unstored"], Bk_func); (["sa_cx_comp_loud"], Bk_func); 
+      (["sa_cx_comp_i63"], Bk_func); (["sa_cx_comp_input"], Bk_func); 
+      (["sa_cx_comp_supported"], Bk_func); (["sa_cx_comp_encode"], Bk_func); 
+      (["sa_cx_comp_decode"], Bk_func); (["sa_cx_comp_buffer_data"], Bk_func); 
+      (["sa_cx_comp_buffer_len"], Bk_func); (["sa_cx_comp_buffer_free"], Bk_func)]);
+    ("cookie_present", [([], Bk_untagged); ([], Bk_type); (["sa_cx_ckbuf_putn"], Bk_func); 
+      (["sa_cx_ckbuf_putc"], Bk_func); (["sa_cx_ckbuf_puts"], Bk_func); ([], Bk_type); 
+      ([], Bk_type); (["sa_cx_cookies"], Bk_decl); (["sa_cx_cookies_n"], Bk_decl); ([], Bk_type); 
+      ([], Bk_type); (["sa_cx_jars"], Bk_decl); (["sa_cx_jars_n"], Bk_decl); 
+      (["sa_cx_cookie_err"], Bk_decl); (["sa_cx_cookie_err_len"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_cookie_interns"], Bk_decl); (["sa_cx_cookie_interns_n"], Bk_decl); 
+      (["sa_cx_ck_dup"], Bk_func); (["sa_cx_ck_intern"], Bk_func); (["sa_cx_ck_set_err"], Bk_func); 
+      (["sa_cx_ck_clear_err"], Bk_func); (["sa_cx_ck_new"], Bk_func); (["sa_cx_ck_copy"], Bk_func); 
+      (["sa_cx_ck_register"], Bk_func); (["sa_cx_ck_find"], Bk_func); 
+      (["sa_cx_jar_find"], Bk_func); (["sa_cx_ck_bytes"], Bk_func); 
+      (["sa_cx_ck_is_token_char"], Bk_func); (["sa_cx_ck_valid_name"], Bk_func); 
+      (["sa_cx_ck_valid_value"], Bk_func); (["sa_cx_ck_trim"], Bk_func); 
+      (["sa_cx_ck_lower"], Bk_func); (["sa_cx_ck_eq_fold"], Bk_func); 
+      (["sa_cx_ck_is_ctl"], Bk_func); (["sa_cx_ck_valid_domain"], Bk_func); 
+      (["sa_cx_ck_normalize_domain"], Bk_func); (["sa_cx_ck_days_from_civil"], Bk_func); 
+      (["sa_cx_ck_civil_from_days"], Bk_func); (["sa_cx_ck_month_names"], Bk_func); 
+      (["sa_cx_ck_is_date_delim"], Bk_func); (["sa_cx_ck_leading_uint"], Bk_func); 
+      (["sa_cx_ck_token_time"], Bk_func); (["sa_cx_ck_parse_date"], Bk_func); 
+      (["sa_cx_ck_weekday_names"], Bk_func); (["sa_cx_ck_month_names_full"], Bk_func); 
+      (["sa_cx_ck_format_imf"], Bk_func); (["sa_cx_ck_parse_max_age"], Bk_func); 
+      (["sa_cx_ck_parse_pair"], Bk_func); (["sa_cx_ck_free_cookie"], Bk_func); 
+      (["sa_cx_ck_parse_set_cookie"], Bk_func); (["sa_cx_ck_serialize"], Bk_func); 
+      (["sa_cx_ck_host_is_ip"], Bk_func); (["sa_cx_ck_domain_match"], Bk_func); 
+      (["sa_cx_ck_path_match"], Bk_func); (["sa_cx_ck_default_path"], Bk_func); ([], Bk_type); 
+      (["sa_cx_ck_split_url"], Bk_func); (["sa_cx_ck_ends_with_fold"], Bk_func); 
+      (["sa_cx_ck_origin_trustworthy"], Bk_func); (["sa_cx_jar_find_entry"], Bk_func); 
+      (["sa_cx_jar_insert"], Bk_func); (["sa_cx_jar_evict_expired"], Bk_func); 
+      (["sa_cx_jar_store_parsed"], Bk_func); (["sa_cx_jar_header_value"], Bk_func); 
+      (["sa_cx_jar_save_text"], Bk_func); (["sa_cx_ck_parse_bool_word"], Bk_func); 
+      (["sa_cx_ck_parse_i64_strict"], Bk_func); (["sa_cx_ck_parse_netscape"], Bk_func); 
+      (["sa_cx_ck_out_string"], Bk_func); (["sa_cx_cookie_last_error"], Bk_func); 
+      (["sa_cx_cookie_parse_set_cookie"], Bk_func); (["sa_cx_cookie_new"], Bk_func); 
+      (["sa_cx_cookie_free"], Bk_func); (["sa_cx_cookie_read_string"], Bk_func); 
+      (["sa_cx_cookie_read_expiry"], Bk_func); (["sa_cx_cookie_flags"], Bk_func); 
+      (["sa_cx_cookie_read_flag"], Bk_func); (["sa_cx_cookie_set_domain"], Bk_func); 
+      (["sa_cx_cookie_set_path"], Bk_func); (["sa_cx_cookie_set_expiry"], Bk_func); 
+      (["sa_cx_cookie_set_flag"], Bk_func); (["sa_cx_cookie_set_same_site"], Bk_func); 
+      (["sa_cx_cookie_is_expired"], Bk_func); (["sa_cx_cookie_match"], Bk_func); 
+      (["sa_cx_cookie_header_pair_count"], Bk_func); (["sa_cx_cookie_header_pair_at"], Bk_func); 
+      (["sa_cx_cookie_jar_new"], Bk_func); (["sa_cx_cookie_jar_free"], Bk_func); 
+      (["sa_cx_cookie_jar_set_policy"], Bk_func); (["sa_cx_cookie_jar_policy"], Bk_func); 
+      (["sa_cx_jar_store_at"], Bk_func); (["sa_cx_jar_header_at"], Bk_func); 
+      (["sa_cx_cookie_jar_count"], Bk_func); (["sa_cx_cookie_jar_at"], Bk_func); 
+      (["sa_cx_cookie_jar_clear"], Bk_func); (["sa_cx_cookie_jar_evict_expired"], Bk_func); 
+      (["sa_cx_ck_path_arg"], Bk_func); (["sa_cx_cookie_jar_save"], Bk_func); 
+      (["sa_cx_cookie_jar_load"], Bk_func); (["sa_cx_cookie_jar_request_header"], Bk_func); 
+      (["sa_cx_cookie_jar_store_response"], Bk_func)]);
+    ("core2_present", [([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); (["sa_cx_parse_ipv4"], Bk_func); (["sa_cx_parse_port"], Bk_func); 
+      (["sa_cx_hex_group"], Bk_func); ([], Bk_type); (["sa_cx_split"], Bk_func); 
+      (["sa_cx_expand_side"], Bk_func); (["sa_cx_parse_ipv6"], Bk_func); 
+      (["sa_cx_parse_scope"], Bk_func); (["sa_cx_parse_ipv6_scoped"], Bk_func); 
+      (["sa_cx_format_ipv6"], Bk_func); (["sa_cx_format_out"], Bk_func); 
+      (["sa_cx_net_ipv4_parse"], Bk_func); (["sa_cx_net_ipv6_parse"], Bk_func); 
+      (["sa_cx_net_sock_v4_parse"], Bk_func); (["sa_cx_net_sock_v6_parse"], Bk_func); 
+      (["sa_cx_net_ipv4_format"], Bk_func); (["sa_cx_net_ipv6_format"], Bk_func); 
+      (["sa_cx_net_sock_v4_format"], Bk_func); (["sa_cx_net_sock_v6_format"], Bk_func); 
+      (["sa_cx_base64url_encode"], Bk_func); (["sa_cx_b64url_val"], Bk_func); 
+      (["sa_cx_base64url_decode"], Bk_func); (["sa_cx_b64dec"], Bk_func); 
+      (["sa_cx_hexdec"], Bk_func); (["sa_cx_mfind_u8"], Bk_func); (["sa_cx_mfind_u32"], Bk_func); 
+      (["sa_cx_esc_html"], Bk_func); (["sa_cx_parse_float"], Bk_func); 
+      (["sa_cx_ws_frame_parse"], Bk_func); (["sa_cx_ws_unmask"], Bk_func); 
+      (["sa_cx_ws_loud"], Bk_func); (["sa_cx_ws_i63"], Bk_func); ([], Bk_type); 
+      (["sa_cx_ws_rol"], Bk_func); (["sa_cx_ws_sha1_block"], Bk_func); 
+      (["sa_cx_ws_sha1_update"], Bk_func); (["sa_cx_ws_sha1_final"], Bk_func); 
+      (["sa_cx_ws_accept_key"], Bk_func); (["sa_cx_ws_frame_build"], Bk_func); 
+      (["sa_cx_url_copy_out"], Bk_func); (["sa_cx_url_parse_port"], Bk_func); 
+      (["sa_cx_url_parse"], Bk_func); (["sa_cx_div_floor"], Bk_func); 
+      (["sa_cx_mod_floor"], Bk_func); ([], Bk_type); (["sa_cx_civil_parts"], Bk_func); 
+      (["sa_cx_days_from_civil"], Bk_func); (["sa_cx_time_get"], Bk_func); 
+      (["sa_cx_time_set_field"], Bk_func); (["sa_cx_pad_num"], Bk_func); 
+      (["sa_cx_time_iso_handle"], Bk_func); (["sa_cx_iso_take"], Bk_func); 
+      (["sa_cx_parse_iso_ms"], Bk_func); (["sa_cx_time_parse_iso"], Bk_func); 
+      (["sa_cx_time_format_utc_handle"], Bk_func)]);
+    ("core_present", [(["sa_fmt_bufs"], Bk_decl); (["sa_fmt_lens"], Bk_decl); 
+      (["sa_fmt_n"], Bk_decl); (["sa_fmt_new_impl"], Bk_func); (["sa_fmt_new"], Bk_func); 
+      (["sa_fmt_valid_impl"], Bk_func); (["sa_fmt_valid"], Bk_func); 
+      (["sa_fmt_data_impl"], Bk_func); (["sa_fmt_data"], Bk_func); (["sa_fmt_len_impl"], Bk_func); 
+      (["sa_fmt_len"], Bk_func); (["sa_fmt_free_impl"], Bk_func); (["sa_fmt_free"], Bk_func); 
+      (["sa_fmt_into"], Bk_func); (["sa_fmt_f64_text"], Bk_func); (["sa_fmt_f64_handle"], Bk_func); 
+      (["sa_fmt_f64_into_cap"], Bk_func); (["sa_fmt_shortest"], Bk_func); 
+      (["sa_mod_keys"], Bk_decl); (["sa_mod_vals"], Bk_decl); (["sa_mod_n"], Bk_decl); 
+      (["sa_cx_modstate_get_impl"], Bk_func); (["sa_cx_modstate_get"], Bk_func); 
+      (["sa_cx_modstate_set_impl"], Bk_func); (["sa_cx_modstate_set"], Bk_func)]);
+    ("crypto_present", [(["sa_cx_cr_rotr32"], Bk_func); (["sa_cx_cr_rotl32"], Bk_func); 
+      (["sa_cx_cr_rotr64"], Bk_func); (["sa_cx_cr_sha256_k"], Bk_func); 
+      (["sa_cx_cr_sha256"], Bk_func); (["sa_cx_cr_sha512_k"], Bk_func); 
+      (["sa_cx_cr_sha512_gen"], Bk_func); (["sa_cx_cr_sha512"], Bk_func); 
+      (["sa_cx_cr_sha384"], Bk_func); (["sa_cx_cr_sha1"], Bk_func); (["sa_cx_cr_md5_k"], Bk_func); 
+      (["sa_cx_cr_md5"], Bk_func); (["sa_cx_cr_digest_len"], Bk_func); 
+      (["sa_cx_cr_digest"], Bk_func); (["sa_cx_cr_hash"], Bk_func); (["sa_cx_cr_hmac"], Bk_func); 
+      (["sa_cx_cr_hmac_entry"], Bk_func); (["sa_cx_cr_hmac_hex"], Bk_func); 
+      (["sa_cx_cr_pbkdf2"], Bk_func); (["sa_cx_cr_hkdf"], Bk_func); (["sa_cx_cr_random"], Bk_func); 
+      (["sa_cx_cr_timing_equal"], Bk_func); (["sa_cx_cr_b64_val"], Bk_func); 
+      (["sa_cx_cr_find_sub"], Bk_func); (["sa_cx_cr_pem_decode"], Bk_func); 
+      (["sa_cx_cr_days_from_civil"], Bk_func); (["sa_cx_cr_parse_uint"], Bk_func); 
+      (["sa_cx_cr_parse_time"], Bk_func); (["sa_cx_cr_x509_validity"], Bk_func); 
+      (["sa_cx_cr_ecdsa_der_int"], Bk_func); (["sa_cx_cr_ecdsa_der_to_raw"], Bk_func); 
+      (["sa_cx_cr_ecdsa_raw_to_der"], Bk_func); (["sa_cx_cr_mgf1"], Bk_func); 
+      (["sa_cx_cr_rsa_oaep_decrypt"], Bk_func); (["sa_cx_cr_bn_bitlen"], Bk_func); 
+      (["sa_cx_cr_bn_is_zero"], Bk_func); (["sa_cx_cr_bn_zero"], Bk_func); 
+      (["sa_cx_cr_bn_copy"], Bk_func); (["sa_cx_cr_bn_add"], Bk_func); 
+      (["sa_cx_cr_bn_sub"], Bk_func); (["sa_cx_cr_bn_mul"], Bk_func); 
+      (["sa_cx_cr_bn_divmod"], Bk_func); (["sa_cx_cr_bn_mod"], Bk_func); 
+      (["sa_cx_cr_bn_gcd"], Bk_func); (["sa_cx_cr_bn_mod_small"], Bk_func); 
+      (["sa_cx_cr_bn_div_small"], Bk_func); (["sa_cx_cr_bn_mul_small"], Bk_func); 
+      (["sa_cx_cr_bn_probable_prime"], Bk_func); (["sa_cx_cr_random_fill"], Bk_func); 
+      (["sa_cx_cr_gen_prime"], Bk_func); (["sa_cx_cr_der_len_size"], Bk_func); 
+      (["sa_cx_cr_der_put_len"], Bk_func); (["sa_cx_cr_der_int_tlv"], Bk_func); 
+      (["sa_cx_cr_der_wrap"], Bk_func); (["sa_cx_cr_rsa_keygen"], Bk_func); ([], Bk_untagged); 
+      (["sa_cx_cr_hashes"], Bk_decl); (["sa_cx_cr_hashes_n"], Bk_decl); 
+      (["sa_cx_cr_hash_find"], Bk_func); (["sa_cx_cr_hash_new_ent"], Bk_func); 
+      (["sa_cx_cr_hash_new"], Bk_func); (["sa_cx_cr_hash_update"], Bk_func); 
+      (["sa_cx_cr_hash_digest"], Bk_func); (["sa_cx_cr_buf_length"], Bk_func)]);
+    ("der_present", [([], Bk_untagged); (["sa_cx_der_read"], Bk_func); 
+      (["sa_cx_der_top"], Bk_func); (["sa_cx_der_children"], Bk_func); 
+      (["sa_cx_der_oid_is"], Bk_func); (["sa_cx_der_int_mag"], Bk_func); 
+      (["sa_cx_der_rsa_public"], Bk_func); (["sa_cx_der_b64url_val"], Bk_func); 
+      (["sa_cx_der_b64url_decode"], Bk_func); (["sa_cx_der_b64url_enc_len"], Bk_func); 
+      (["sa_cx_der_b64url_encode"], Bk_func); (["sa_cx_der_write_out"], Bk_func); 
+      (["sa_cx_der_cert_parts"], Bk_func); ([], Bk_untagged); (["sa_cx_p256_const"], Bk_func); 
+      (["sa_cx_p256_cmp"], Bk_func); (["sa_cx_p256_add_raw"], Bk_func); 
+      (["sa_cx_p256_sub_raw"], Bk_func); (["sa_cx_p256_p"], Bk_func); 
+      (["sa_cx_p256_addmod"], Bk_func); (["sa_cx_p256_submod"], Bk_func); 
+      (["sa_cx_p256_mulmod"], Bk_func); (["sa_cx_p256_powmod"], Bk_func); 
+      (["sa_cx_p256_of_be"], Bk_func); (["sa_cx_p256_to_be"], Bk_func); 
+      (["sa_cx_p256_rhs"], Bk_func); (["sa_cx_p256_point_xy"], Bk_func); 
+      (["sa_cx_der_ecdsa_from_spki"], Bk_func); (["sa_cx_der_ed_from_spki"], Bk_func); 
+      (["sa_cx_der_ed_seed_pkcs8"], Bk_func); (["sa_cx_der_len_size"], Bk_func); 
+      (["sa_cx_der_put_len"], Bk_func); (["sa_cx_der_int_content_len"], Bk_func); 
+      (["sa_cx_der_rsa_jwk_to_spki"], Bk_func); (["sa_cx_der_rsa_spki_to_jwk"], Bk_func); 
+      (["sa_cx_der_x509_field"], Bk_func); (["sa_cx_der_x509_subject_cn"], Bk_func); 
+      (["sa_cx_der_x509_public_key"], Bk_func)]);
+    ("ecdsa_present", [(["sa_cx_ec_p"], Bk_func); (["sa_cx_ec_b"], Bk_func); 
+      (["sa_cx_ec_n"], Bk_func); (["sa_cx_ec_gx"], Bk_func); (["sa_cx_ec_gy"], Bk_func); 
+      (["sa_cx_ec_p_minus_2"], Bk_func); (["sa_cx_ec_n_minus_2"], Bk_func); 
+      (["sa_cx_ec_of_be"], Bk_func); (["sa_cx_ec_to_be"], Bk_func); ([], Bk_type); 
+      (["sa_cx_ec_pt_inf"], Bk_func); (["sa_cx_ec_double"], Bk_func); 
+      (["sa_cx_ec_add_pt"], Bk_func); (["sa_cx_ec_mul_pt"], Bk_func); (["sa_cx_ec_base"], Bk_func); 
+      (["sa_cx_ec_x_mod_n"], Bk_func); (["sa_cx_sha256_k"], Bk_func); ([], Bk_type); 
+      (["sa_cx_rotr32"], Bk_func); (["sa_cx_sha256_block"], Bk_func); 
+      (["sa_cx_sha256_init"], Bk_func); (["sa_cx_sha256_update"], Bk_func); 
+      (["sa_cx_sha256_final"], Bk_func); (["sa_cx_hmac_sha256"], Bk_func); 
+      (["sa_cx_ecdsa_sign"], Bk_func); (["sa_cx_ecdsa_verify_digest"], Bk_func); 
+      (["sa_cx_ecdsa_verify"], Bk_func); (["sa_cx_ecdsa_verify_prehashed"], Bk_func)]);
+    ("ed_present", [(["sa_cx_ed_p"], Bk_func); (["sa_cx_ed_d"], Bk_func); 
+      (["sa_cx_ed_i"], Bk_func); (["sa_cx_ed_l"], Bk_func); (["sa_cx_ed_bx"], Bk_func); 
+      (["sa_cx_ed_by"], Bk_func); (["sa_cx_ed_p_minus_2"], Bk_func); 
+      (["sa_cx_ed_sqrt_exp"], Bk_func); (["sa_cx_sha512_k"], Bk_func); ([], Bk_type); 
+      (["sa_cx_rotr64"], Bk_func); (["sa_cx_sha512_block"], Bk_func); 
+      (["sa_cx_sha512_init"], Bk_func); (["sa_cx_sha512_update"], Bk_func); 
+      (["sa_cx_sha512_final"], Bk_func); (["sa_cx_ed_of_le"], Bk_func); 
+      (["sa_cx_ed_to_le"], Bk_func); ([], Bk_type); (["sa_cx_ed_pt_add"], Bk_func); 
+      (["sa_cx_ed_base"], Bk_func); (["sa_cx_ed_pt_mul"], Bk_func); (["sa_cx_ed_encode"], Bk_func); 
+      (["sa_cx_ed_decode"], Bk_func); (["sa_cx_ed_scalar_reduce512"], Bk_func); 
+      (["sa_cx_ed_clamp"], Bk_func); (["sa_cx_ed_public_key_bytes"], Bk_func); 
+      (["sa_cx_ed_public_key"], Bk_func); (["sa_cx_ed_sign"], Bk_func); 
+      (["sa_cx_ed_verify"], Bk_func)]);
+    ("env_present", [([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_untagged); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_type); (["sa_cx_env_i63"], Bk_func); (["sa_cx_env_in"], Bk_func); 
+      (["sa_cx_env_dup"], Bk_func); ([], Bk_untagged); (["sa_cx_env_ov"], Bk_decl); 
+      (["sa_cx_env_ov_n"], Bk_decl); (["sa_cx_env_ov_find"], Bk_func); 
+      (["sa_cx_env_key_bad"], Bk_func); (["sa_cx_env_lookup"], Bk_func); 
+      (["sa_cx_descs"], Bk_decl); (["sa_cx_descs_n"], Bk_decl); (["sa_cx_desc_new"], Bk_func); 
+      (["sa_cx_desc_is"], Bk_func); (["sa_cx_env_buffer_data"], Bk_func); 
+      (["sa_cx_env_buffer_len"], Bk_func); (["sa_cx_env_buffer_free"], Bk_func); 
+      (["sa_cx_env_get"], Bk_func); (["sa_cx_env_has"], Bk_func); (["sa_cx_env_set_var"], Bk_func); 
+      (["sa_cx_env_home_dir"], Bk_func); (["sa_cx_env_temp_dir"], Bk_func); 
+      (["sa_cx_env_xdg_home"], Bk_func); (["sa_cx_env_xdg_dirs"], Bk_func); 
+      (["sa_cx_env_current_dir"], Bk_func); (["sa_cx_env_set_current_dir"], Bk_func); 
+      (["sa_cx_env_current_exe"], Bk_func); ([], Bk_untagged); (["sa_cx_env_buf_put"], Bk_func); 
+      (["sa_cx_env_buf_puts"], Bk_func); (["sa_cx_env_json_escape"], Bk_func); ([], Bk_decl); 
+      (["sa_cx_env_vars_json"], Bk_func); (["sa_cx_env_cmdline"], Bk_func); 
+      (["sa_cx_env_argc"], Bk_func); (["sa_cx_env_args_json"], Bk_func); 
+      (["sa_cx_env_split_paths"], Bk_func); ([], Bk_untagged); (["sa_cx_env_jp_ws"], Bk_func); 
+      (["sa_cx_env_hex4"], Bk_func); (["sa_cx_env_buf_utf8"], Bk_func); 
+      (["sa_cx_env_jp_string"], Bk_func); (["sa_cx_env_join_paths"], Bk_func); 
+      (["sa_cx_npm_isabs"], Bk_func); (["sa_cx_npm_iseq"], Bk_func); 
+      (["sa_cx_npm_totalmem"], Bk_func); (["sa_cx_npm_parallelism"], Bk_func); ([], Bk_type); 
+      (["sa_cx_env_users"], Bk_decl); (["sa_cx_env_users_n"], Bk_decl); 
+      (["sa_cx_os_user_info"], Bk_func); (["sa_cx_ui_username"], Bk_func)]);
+    ("fe_present", [([], Bk_untagged); (["sa_cx_fe_cmp"], Bk_func); 
+      (["sa_cx_fe_is_zero"], Bk_func); (["sa_cx_fe_copy"], Bk_func); 
+      (["sa_cx_fe_add_raw"], Bk_func); (["sa_cx_fe_sub_raw"], Bk_func); 
+      (["sa_cx_fe_addmod"], Bk_func); (["sa_cx_fe_submod"], Bk_func); 
+      (["sa_cx_fe_mulmod"], Bk_func); (["sa_cx_fe_powmod"], Bk_func)]);
+    ("fs_counter_shared", [(["sa_fs_next"], Bk_decl); (["sa_fs_alloc"], Bk_func)]);
+    ("guard_abort_text", [(["sa_cx_abort_text"], Bk_func)]);
+    ("guard_accept", [(["sa_cx_guard_accept"], Bk_func)]);
+    ("guard_bad_ptr", [(["sa_cx_guard_bad_ptr"], Bk_func)]);
+    ("guard_base", [(["sa_cx_guard_loud"], Bk_func); (["sa_cx_guard_wild"], Bk_func); 
+      ([], Bk_type); ([], Bk_pp); ([], Bk_decl); ([], Bk_decl); ([], Bk_pp)]);
+    ("guard_cap", [(["sa_cx_guard_cap"], Bk_func)]);
+    ("guard_cap_in", [(["sa_cx_guard_cap_in"], Bk_func)]);
+    ("guard_cap_in2", [([], Bk_untagged); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_pp); ([], Bk_decl); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); (["sa_cx_guard_gethostname"], Bk_func); 
+      (["sa_cx_guard_readlink"], Bk_func); (["sa_cx_guard_getcwd"], Bk_func); 
+      (["sa_cx_guard_realpath"], Bk_func); (["sa_cx_guard_fgets"], Bk_func)]);
+    ("guard_clock", [(["sa_cx_guard_clock"], Bk_func)]);
+    ("guard_dest", [(["sa_cx_guard_dest"], Bk_func)]);
+    ("guard_dir", [(["sa_cx_guard_dir"], Bk_func)]);
+    ("guard_execvpe", [(["sa_cx_guard_execvpe"], Bk_func)]);
+    ("guard_fcntl", [(["sa_cx_guard_fcntl"], Bk_func)]);
+    ("guard_fmt", [(["sa_cx_guard_fmt"], Bk_func)]);
+    ("guard_fmt_loud", [([], Bk_untagged); (["sa_cx_guard_fmt_loud"], Bk_func)]);
+    ("guard_fread", [(["sa_cx_guard_fread"], Bk_func)]);
+    ("guard_freeifaddrs", [(["sa_cx_guard_freeifaddrs"], Bk_func)]);
+    ("guard_freopen_post", [(["sa_cx_guard_freopen_post"], Bk_func)]);
+    ("guard_ifaddrs_open", [(["sa_cx_guard_ifaddrs_open"], Bk_func)]);
+    ("guard_ifaddrs_state", [(["sa_cx_guard_ifaddrs"], Bk_decl); 
+      (["sa_cx_guard_ifaddrs_n"], Bk_decl); (["sa_cx_guard_ifaddrs_cap"], Bk_decl)]);
+    ("guard_ioctl", [(["sa_cx_guard_ioctl"], Bk_func)]);
+    ("guard_is_ws", [(["sa_cx_guard_is_ws"], Bk_func)]);
+    ("guard_line_slots", [(["sa_cx_guard_line_slots"], Bk_func)]);
+    ("guard_lseek", [(["sa_cx_guard_lseek"], Bk_func)]);
+    ("guard_mode", [(["sa_cx_guard_mode"], Bk_func)]);
+    ("guard_null_string", [(["sa_cx_guard_null_string"], Bk_func)]);
+    ("guard_open_accmode", [(["sa_cx_guard_open_accmode"], Bk_func)]);
+    ("guard_poll", [(["sa_cx_guard_poll"], Bk_func)]);
+    ("guard_printf_fmt", [(["sa_cx_guard_printf_fmt"], Bk_func)]);
+    ("guard_scan_conv_check", [(["sa_cx_guard_scan_conv_check"], Bk_func)]);
+    ("guard_scan_spec", [(["sa_cx_guard_scan_spec"], Bk_func)]);
+    ("guard_scan_stream", [(["sa_cx_guard_scan_stream"], Bk_func)]);
+    ("guard_select", [(["sa_cx_guard_select"], Bk_func)]);
+    ("guard_set_add", [(["sa_cx_guard_set_add"], Bk_func)]);
+    ("guard_set_del", [(["sa_cx_guard_set_del"], Bk_func)]);
+    ("guard_set_has", [(["sa_cx_guard_set_has"], Bk_func)]);
+    ("guard_snprintf", [(["sa_cx_guard_snprintf"], Bk_func)]);
+    ("guard_snprintf_buf", [(["sa_cx_guard_snprintf_buf"], Bk_func)]);
+    ("guard_socket", [(["sa_cx_guard_socket"], Bk_func)]);
+    ("guard_sprintf", [(["sa_cx_guard_sprintf"], Bk_func)]);
+    ("guard_sscanf", [(["sa_cx_guard_sscanf"], Bk_func)]);
+    ("guard_stat_buf", [(["sa_cx_guard_stat_buf"], Bk_func)]);
+    ("guard_store_out", [(["sa_cx_guard_store_out"], Bk_func)]);
+    ("guard_stream", [(["sa_cx_guard_stream"], Bk_func)]);
+    ("guard_stream_close", [(["sa_cx_guard_stream_close"], Bk_func)]);
+    ("guard_stream_open", [(["sa_cx_guard_stream_open"], Bk_func)]);
+    ("guard_streams_state", [(["sa_cx_guard_streams"], Bk_decl); 
+      (["sa_cx_guard_streams_n"], Bk_decl); (["sa_cx_guard_streams_cap"], Bk_decl); 
+      (["sa_cx_guard_closed"], Bk_decl); (["sa_cx_guard_closed_n"], Bk_decl); 
+      (["sa_cx_guard_closed_cap"], Bk_decl)]);
+    ("guard_truncate", [(["sa_cx_guard_truncate"], Bk_func)]);
+    ("head_core_always", [([], Bk_type); (["sa_f64"], Bk_func); (["sa_bits"], Bk_func); 
+      (["sa_f32"], Bk_func); (["sa_bits32"], Bk_func); (["sa_sext"], Bk_func); 
+      (["sa_panic_user"], Bk_func); (["sa_panic_msg"], Bk_func); (["sa_panic"], Bk_func); 
+      ([], Bk_pp); ([], Bk_untagged); ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); (["sa_cx_glock_w"], Bk_decl); ([], Bk_pp); 
+      (["sa_cx_glock_depth"], Bk_decl); ([], Bk_pp); (["sa_cx_glock_depth"], Bk_decl); ([], Bk_pp); 
+      (["sa_cx_glock_depth"], Bk_decl); ([], Bk_pp); (["sa_cx_glock"], Bk_func); 
+      (["sa_cx_gunlock"], Bk_func)]);
+    ("head_inc_always", [([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp)]);
+    ("head_port_always", [([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp)]);
+    ("header", [([], Bk_untagged)]);
+    ("http_client_present", [([], Bk_untagged); ([], Bk_type); (["sa_cx_hc_clients"], Bk_decl); 
+      (["sa_cx_hc_clients_n"], Bk_decl); ([], Bk_type); (["sa_cx_hc_reqs"], Bk_decl); 
+      (["sa_cx_hc_reqs_n"], Bk_decl); ([], Bk_type); (["sa_cx_hc_resps"], Bk_decl); 
+      (["sa_cx_hc_resps_n"], Bk_decl); ([], Bk_type); (["sa_cx_hc_ops"], Bk_decl); 
+      (["sa_cx_hc_ops_n"], Bk_decl); ([], Bk_type); (["sa_cx_hc_wss"], Bk_decl); 
+      (["sa_cx_hc_wss_n"], Bk_decl); ([], Bk_type); (["sa_cx_hc_sses"], Bk_decl); 
+      (["sa_cx_hc_sses_n"], Bk_decl); ([], Bk_type); (["sa_cx_hc_readers"], Bk_decl); 
+      (["sa_cx_hc_readers_n"], Bk_decl); (["sa_cx_hc_dup"], Bk_func); 
+      (["sa_cx_hc_buf_put"], Bk_func); (["sa_cx_hc_buf_puts"], Bk_func); 
+      (["sa_cx_hc_eq"], Bk_func); (["sa_cx_hc_eq_fold"], Bk_func); 
+      (["sa_cx_hc_find_sub"], Bk_func); (["sa_cx_hc_trim"], Bk_func); 
+      (["sa_cx_hc_parse_int"], Bk_func); (["sa_cx_hc_client_find"], Bk_func); 
+      (["sa_cx_hc_req_find"], Bk_func); (["sa_cx_hc_resp_find"], Bk_func); 
+      (["sa_cx_hc_op_find"], Bk_func); (["sa_cx_hc_ws_find"], Bk_func); 
+      (["sa_cx_hc_sse_find"], Bk_func); (["sa_cx_hc_reader_find"], Bk_func); 
+      (["sa_cx_hc_hdr_prepend"], Bk_func); (["sa_cx_hc_lookup"], Bk_func); 
+      (["sa_cx_hc_send_all"], Bk_func); (["sa_cx_hc_recv"], Bk_func); 
+      (["sa_cx_hc_close_fd"], Bk_func); (["sa_cx_hc_connect_tcp"], Bk_func); 
+      (["sa_cx_hc_connect_unix"], Bk_func); (["sa_cx_hc_sleep_secs"], Bk_func); 
+      (["sa_cx_hc_parse_url"], Bk_func); (["sa_cx_hc_method_name"], Bk_func); 
+      (["sa_cx_hc_b64_encode"], Bk_func); (["sa_cx_hc_header_list"], Bk_func); 
+      (["sa_cx_hc_chunked_decode"], Bk_func); ([], Bk_type); (["sa_cx_hc_result_free"], Bk_func); 
+      (["sa_cx_hc_do_once"], Bk_func); (["sa_cx_hc_retry_after"], Bk_func); 
+      (["sa_cx_hc_do_retry"], Bk_func); (["sa_cx_hc_resp_add"], Bk_func); 
+      (["sa_cx_hc_client_add"], Bk_func); (["sa_cx_hc_profile_ok"], Bk_func); 
+      (["sa_cx_hc_proxy_ok"], Bk_func); (["sa_cx_hc_new"], Bk_func); 
+      (["sa_cx_hc_new_profile_proxy"], Bk_func); (["sa_cx_hc_new_v2"], Bk_func); 
+      (["sa_cx_hc_client_free"], Bk_func); (["sa_cx_hc_req_add"], Bk_func); 
+      (["sa_cx_hc_req_new"], Bk_func); (["sa_cx_hc_req_new_joined"], Bk_func); 
+      (["sa_cx_hc_req_add_header"], Bk_func); (["sa_cx_hc_req_add_openai_auth"], Bk_func); 
+      (["sa_cx_hc_req_set_body"], Bk_func); (["sa_cx_hc_req_set_timeout"], Bk_func); 
+      (["sa_cx_hc_req_set_max"], Bk_func); (["sa_cx_hc_req_send"], Bk_func); 
+      (["sa_cx_hc_req_send_async"], Bk_func); (["sa_cx_hc_async_poll"], Bk_func); 
+      (["sa_cx_hc_async_take"], Bk_func); (["sa_cx_hc_async_cancel"], Bk_func); 
+      (["sa_cx_hc_async_free"], Bk_func); (["sa_cx_hc_req_free"], Bk_func); 
+      (["sa_cx_hc_resp_status"], Bk_func); (["sa_cx_hc_resp_body_len"], Bk_func); 
+      (["sa_cx_hc_resp_body_ptr"], Bk_func); (["sa_cx_hc_resp_body_slice"], Bk_func); 
+      (["sa_cx_hc_resp_body_reader"], Bk_func); (["sa_cx_hc_resp_read_chunk"], Bk_func); 
+      (["sa_cx_hc_body_reader_free"], Bk_func); (["sa_cx_hc_resp_get_header"], Bk_func); 
+      (["sa_cx_hc_resp_header_count"], Bk_func); (["sa_cx_hc_resp_header_at"], Bk_func); 
+      (["sa_cx_hc_resp_free"], Bk_func); (["sa_cx_hc_fetch_bytes"], Bk_func); 
+      (["sa_cx_hc_rand_state"], Bk_decl); (["sa_cx_hc_rand_byte"], Bk_func); 
+      (["sa_cx_hc_rol32"], Bk_func); (["sa_cx_hc_sha1"], Bk_func); 
+      (["sa_cx_hc_ws_connect"], Bk_func); (["sa_cx_hc_ws_connect_arm"], Bk_func); 
+      (["sa_cx_hc_req_ws_connect"], Bk_func); (["sa_cx_hc_ws_write_frame"], Bk_func); 
+      (["sa_cx_hc_ws_write"], Bk_func); (["sa_cx_hc_ws_write_v2"], Bk_func); 
+      (["sa_cx_hc_ws_close_v2"], Bk_func); (["sa_cx_hc_ws_read_exact"], Bk_func); 
+      (["sa_cx_hc_ws_read"], Bk_func); (["sa_cx_hc_ws_poll_v2"], Bk_func); 
+      (["sa_cx_hc_ws_free"], Bk_func); (["sa_cx_hc_sse_req_init"], Bk_func); 
+      (["sa_cx_hc_sse_req_clear"], Bk_func); (["sa_cx_hc_sse_post"], Bk_func); 
+      (["sa_cx_hc_sse_read"], Bk_func); (["sa_cx_hc_sse_poll"], Bk_func); 
+      (["sa_cx_hc_sse_status"], Bk_func); (["sa_cx_hc_sse_free"], Bk_func); ([], Bk_type); 
+      ([], Bk_type); (["sa_cx_hc_jget"], Bk_func); (["sa_cx_hc_jstr"], Bk_func); 
+      (["sa_cx_hc_turn_finalize"], Bk_func); (["sa_cx_hc_turn_add_active"], Bk_func); 
+      (["sa_cx_hc_turn_find_active"], Bk_func); (["sa_cx_hc_capture_usage"], Bk_func); 
+      (["sa_cx_hc_stdout_write"], Bk_func); (["sa_cx_hc_handle_event"], Bk_func); 
+      (["sa_cx_hc_process_event"], Bk_func); (["sa_cx_hc_escape_put"], Bk_func); 
+      (["sa_cx_hc_sse_turn"], Bk_func); (["sa_cx_hc_sse_turn_free"], Bk_func)]);
+    ("http_server_present", [([], Bk_untagged); ([], Bk_type); (["sa_cx_hs_servers"], Bk_decl); 
+      (["sa_cx_hs_servers_n"], Bk_decl); ([], Bk_type); (["sa_cx_hs_reqs"], Bk_decl); 
+      (["sa_cx_hs_reqs_n"], Bk_decl); ([], Bk_type); (["sa_cx_hs_resps"], Bk_decl); 
+      (["sa_cx_hs_resps_n"], Bk_decl); ([], Bk_type); (["sa_cx_hs_wss"], Bk_decl); 
+      (["sa_cx_hs_wss_n"], Bk_decl); ([], Bk_type); (["sa_cx_hs_dup"], Bk_func); 
+      (["sa_cx_hs_buf_put"], Bk_func); (["sa_cx_hs_server_find"], Bk_func); 
+      (["sa_cx_hs_req_find"], Bk_func); (["sa_cx_hs_resp_find"], Bk_func); 
+      (["sa_cx_hs_ws_find"], Bk_func); (["sa_cx_hs_send_all"], Bk_func); 
+      (["sa_cx_hs_recv"], Bk_func); (["sa_cx_hs_reason"], Bk_func); 
+      (["sa_cx_hs_find_sub"], Bk_func); (["sa_cx_hs_trim"], Bk_func); 
+      (["sa_cx_hs_eq_fold"], Bk_func); (["sa_cx_hs_lookup"], Bk_func); 
+      (["sa_cx_hs_ocaml_int"], Bk_func); (["sa_cx_hs_chunked_decode"], Bk_func); 
+      (["sa_cx_hs_read_body"], Bk_func); (["sa_cx_hs_hdrs_free"], Bk_func); 
+      (["sa_cx_hs_parse_req"], Bk_func); (["sa_cx_hs_req_add"], Bk_func); 
+      (["sa_cx_hs_new"], Bk_func); (["sa_cx_hs_start"], Bk_func); (["sa_cx_hs_accept"], Bk_func); 
+      (["sa_cx_hs_req_text"], Bk_func); (["sa_cx_hs_req_target"], Bk_func); 
+      (["sa_cx_hs_req_header"], Bk_func); (["sa_cx_hs_req_peer"], Bk_func); 
+      (["sa_cx_hs_req_free"], Bk_func); (["sa_cx_hs_resp_new"], Bk_func); 
+      (["sa_cx_hs_resp_add_header"], Bk_func); (["sa_cx_hs_send_head"], Bk_func); 
+      (["sa_cx_hs_close_fd"], Bk_func); (["sa_cx_hs_resp_send_head"], Bk_func); 
+      (["sa_cx_hs_resp_set_ct"], Bk_func); (["sa_cx_hs_stream_write"], Bk_func); 
+      (["sa_cx_hs_flush_head"], Bk_func); (["sa_cx_hs_send_chunk"], Bk_func); 
+      (["sa_cx_hs_stream_flush"], Bk_func); (["sa_cx_hs_stream_end"], Bk_func); 
+      (["sa_cx_hs_resp_send"], Bk_func); (["sa_cx_hs_resp_send_file"], Bk_func); 
+      (["sa_cx_hs_resp_free"], Bk_func); (["sa_cx_hs_hist"], Bk_func); 
+      (["sa_cx_hs_hist_reset"], Bk_func); (["sa_cx_hs_server_free"], Bk_func); 
+      (["sa_cx_hs_set_max_body"], Bk_func); (["sa_cx_hs_stop_serving"], Bk_func); 
+      (["sa_cx_hs_serve_threaded"], Bk_func); (["sa_cx_hs_rol32"], Bk_func); 
+      (["sa_cx_hs_sha1"], Bk_func); (["sa_cx_hs_b64val"], Bk_func); 
+      (["sa_cx_hs_b64_decoded_len"], Bk_func); (["sa_cx_hs_b64_encode"], Bk_func); 
+      (["sa_cx_hs_ws_upgrade"], Bk_func); (["sa_cx_hs_ws_write_frame"], Bk_func); 
+      (["sa_cx_hs_ws_read_exact"], Bk_func); (["sa_cx_hs_ws_read"], Bk_func); 
+      (["sa_cx_hs_ws_write"], Bk_func); (["sa_cx_hs_ws_poll"], Bk_func); 
+      (["sa_cx_hs_ws_close"], Bk_func); (["sa_cx_hs_ws_free"], Bk_func)]);
+    ("io_time_present", [([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_type); ([], Bk_pp); ([], Bk_untagged); ([], Bk_untagged); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      (["sa_cx_io_loud"], Bk_func); (["sa_cx_std_last_error"], Bk_decl); 
+      (["sa_cx_finish_std"], Bk_func); (["sa_cx_io_i63"], Bk_func); 
+      (["sa_cx_io_write_fd"], Bk_func); (["sa_cx_io_write"], Bk_func); 
+      (["sa_cx_io_read"], Bk_func); (["sa_cx_io_read_exact"], Bk_func); 
+      (["sa_cx_io_read_line"], Bk_func); (["sa_cx_io_writev_all"], Bk_func); 
+      (["sa_cx_io_writev_pairs"], Bk_func); (["sa_cx_time_now_ns"], Bk_func); 
+      (["sa_cx_time_sleep_ns"], Bk_func); (["sa_cx_time_sleep_ms"], Bk_func); 
+      (["sa_cx_time_div_floor"], Bk_func); (["sa_cx_time_utc_now"], Bk_func); 
+      (["sa_cx_time_buffer_free"], Bk_func)]);
+    ("js_present", [(["sa_cx_js_i63"], Bk_func); (["sa_cx_js_btoa"], Bk_func); 
+      (["sa_cx_js_b64val"], Bk_func); (["sa_cx_js_atob"], Bk_func); (["sa_cx_js_uuid"], Bk_func); 
+      (["sa_cx_js_rand_state"], Bk_func); (["sa_cx_js_rand_next"], Bk_func); 
+      (["sa_cx_js_random"], Bk_func); ([], Bk_type); ([], Bk_type); (["sa_cx_js_ees"], Bk_decl); 
+      ([], Bk_type); (["sa_cx_js_cbs"], Bk_decl); ([], Bk_type); (["sa_cx_js_qhead"], Bk_decl); 
+      (["sa_cx_js_qtail"], Bk_decl); (["sa_cx_js_ee_find"], Bk_func); 
+      (["sa_cx_js_ee_new"], Bk_func); (["sa_cx_js_ee_on"], Bk_func); 
+      (["sa_cx_js_ee_emit"], Bk_func); (["sa_cx_js_make_callback"], Bk_func); 
+      (["sa_cx_js_callback_poll"], Bk_func); (["sa_cx_js_value_release"], Bk_func); 
+      (["sa_cx_js_assert_eq"], Bk_func); ([], Bk_type); (["sa_cx_js_tds"], Bk_decl); 
+      (["sa_cx_js_tds_n"], Bk_decl); (["sa_cx_js_test_debug"], Bk_func)]);
+    ("json_present", [([], Bk_untagged); (["sa_cx_json_nodes"], Bk_decl); 
+      (["sa_cx_json_nodes_n"], Bk_decl); ([], Bk_type); (["sa_cx_json_bufs"], Bk_decl); 
+      (["sa_cx_json_bufs_n"], Bk_decl); ([], Bk_type); ([], Bk_type); 
+      (["sa_cx_json_writers"], Bk_decl); (["sa_cx_json_writers_n"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_json_streams"], Bk_decl); (["sa_cx_json_streams_n"], Bk_decl); 
+      (["sa_cx_json_scanners"], Bk_decl); (["sa_cx_json_scanners_n"], Bk_decl); 
+      (["sa_cx_json_dup"], Bk_func); (["sa_cx_json_find_node"], Bk_func); 
+      (["sa_cx_json_new_node"], Bk_func); (["sa_cx_json_find_buf"], Bk_func); 
+      (["sa_cx_json_new_buf"], Bk_func); (["sa_cx_json_find_writer"], Bk_func); 
+      (["sa_cx_json_find_stream_in"], Bk_func); (["sa_cx_json_i63"], Bk_func); 
+      (["sa_cx_json_bytes"], Bk_func); (["sa_cx_json_clone"], Bk_func); 
+      (["sa_cx_json_assoc_at"], Bk_func); (["sa_cx_json_f64_text"], Bk_func); 
+      (["sa_cx_jbuf_puts"], Bk_func); (["sa_cx_jbuf_putn"], Bk_func); 
+      (["sa_cx_json_escape"], Bk_func); (["sa_cx_json_stringify"], Bk_func); 
+      (["sa_cx_json_parse"], Bk_func); (["sa_cx_json_kind"], Bk_func); 
+      (["sa_cx_json_object_get"], Bk_func); (["sa_cx_json_array_get"], Bk_func); 
+      (["sa_cx_json_object_key_at"], Bk_func); (["sa_cx_json_obj_child"], Bk_func); 
+      (["sa_cx_json_object_get_string"], Bk_func); (["sa_cx_json_get_bool"], Bk_func); 
+      (["sa_cx_json_conv_i64"], Bk_func); (["sa_cx_json_get_i64"], Bk_func); 
+      (["sa_cx_json_conv_f64"], Bk_func); (["sa_cx_json_get_f64"], Bk_func); 
+      (["sa_cx_json_make_child"], Bk_func); (["sa_cx_json_object_set"], Bk_func); 
+      (["sa_cx_json_object_remove"], Bk_func); (["sa_cx_json_array_push"], Bk_func); 
+      (["sa_cx_json_string_ptr"], Bk_func); (["sa_cx_json_string_len"], Bk_func); 
+      (["sa_cx_json_value_count"], Bk_func); (["sa_cx_json_free_node"], Bk_func); 
+      (["sa_cx_json_stringify_node"], Bk_func); (["sa_cx_json_buffer_data"], Bk_func); 
+      (["sa_cx_json_buffer_len"], Bk_func); (["sa_cx_json_buffer_free"], Bk_func); 
+      (["sa_cx_json_indent_unit"], Bk_func); (["sa_cx_jw_indent"], Bk_func); 
+      (["sa_cx_jw_sep"], Bk_func); (["sa_cx_jw_after_value"], Bk_func); 
+      (["sa_cx_jw_string_text"], Bk_func); (["sa_cx_jw_f64_text"], Bk_func); 
+      (["sa_cx_json_stringify_pretty"], Bk_func); (["sa_cx_jw_object_field"], Bk_func); 
+      (["sa_cx_jw_finish_internal"], Bk_func); (["sa_cx_json_writer_of"], Bk_func); 
+      (["sa_cx_json_writer_new"], Bk_func); (["sa_cx_json_writer_write"], Bk_func); 
+      (["sa_cx_json_writer_end"], Bk_func); (["sa_cx_json_writer_object_field"], Bk_func); 
+      (["sa_cx_json_writer_field"], Bk_func); (["sa_cx_json_writer_finish"], Bk_func); 
+      (["sa_cx_json_writer_finish_buffer"], Bk_func); (["sa_cx_json_writer_free"], Bk_func); 
+      (["sa_cx_json_scan_string"], Bk_func); (["sa_cx_json_scan_number"], Bk_func); 
+      (["sa_cx_json_scan_token"], Bk_func); (["sa_cx_json_stream_new"], Bk_func); 
+      (["sa_cx_json_stream_next"], Bk_func); (["sa_cx_json_stream_slice_ptr"], Bk_func); 
+      (["sa_cx_json_stream_slice_len"], Bk_func); (["sa_cx_json_stream_free_in"], Bk_func); 
+      (["sa_cx_json_scanner_new"], Bk_func); (["sa_cx_json_scanner_feed"], Bk_func); 
+      (["sa_cx_json_scanner_end_input"], Bk_func); (["sa_cx_json_scanner_next"], Bk_func)]);
+    ("mem_present", [([], Bk_untagged); (["sa_cx_mem_tab"], Bk_decl); (["sa_cx_mem_n"], Bk_decl); 
+      (["sa_cx_mem_cap"], Bk_decl); (["sa_cx_mem_i63"], Bk_func); (["sa_cx_mem_track"], Bk_func); 
+      (["sa_cx_mem_find"], Bk_func); (["sa_cx_mem_find_interior"], Bk_func); 
+      (["sa_cx_mem_is_dead"], Bk_func); (["sa_cx_mem_block_impl"], Bk_func); 
+      (["sa_cx_mem_block"], Bk_func); (["sa_cx_mem_release_impl"], Bk_func); 
+      (["sa_cx_mem_release"], Bk_func); (["sa_cx_mem_realloc_impl"], Bk_func); 
+      (["sa_cx_mem_realloc"], Bk_func); (["sa_cx_mem_copy_impl"], Bk_func); 
+      (["sa_cx_mem_copy"], Bk_func); (["sa_cx_mem_set_impl"], Bk_func); 
+      (["sa_cx_mem_set"], Bk_func); (["sa_cx_libc_is_stack"], Bk_func); 
+      (["sa_cx_libc_malloc_impl"], Bk_func); (["sa_cx_libc_malloc"], Bk_func); 
+      (["sa_cx_libc_free_impl"], Bk_func); (["sa_cx_libc_free"], Bk_func); 
+      (["sa_cx_libc_realloc_impl"], Bk_func); (["sa_cx_libc_realloc"], Bk_func)]);
+    ("multipart_present", [([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_type); ([], Bk_type); (["sa_cx_mp_docs"], Bk_decl); (["sa_cx_mp_docs_n"], Bk_decl); 
+      ([], Bk_type); (["sa_cx_mp_builders"], Bk_decl); (["sa_cx_mp_builders_n"], Bk_decl); 
+      ([], Bk_type); (["sa_cx_mp_bufs"], Bk_decl); (["sa_cx_mp_bufs_n"], Bk_decl); 
+      (["sa_cx_mp_bnd_counter"], Bk_decl); (["sa_cx_mp_loud"], Bk_func); 
+      (["sa_cx_mp_input_len"], Bk_func); (["sa_cx_mp_dup"], Bk_func); (["sa_cx_mp_find"], Bk_func); 
+      (["sa_cx_mp_lower"], Bk_func); (["sa_cx_mp_header_value"], Bk_func); 
+      (["sa_cx_mp_disp_param"], Bk_func); (["sa_cx_mp_extract_boundary"], Bk_func); 
+      (["sa_cx_mp_write_out"], Bk_func); (["sa_cx_mp_find_doc"], Bk_func); 
+      (["sa_cx_mp_find_builder"], Bk_func); (["sa_cx_mp_find_buf"], Bk_func); 
+      (["sa_cx_mp_part_at"], Bk_func); (["sa_cx_mp_parse"], Bk_func); 
+      (["sa_cx_mp_free_doc"], Bk_func); (["sa_cx_mp_count"], Bk_func); 
+      (["sa_cx_mp_part_field"], Bk_func); (["sa_cx_mp_part_header"], Bk_func); 
+      (["sa_cx_mp_part_body"], Bk_func); (["sa_cx_mp_builder_new"], Bk_func); 
+      (["sa_cx_mp_builder_free"], Bk_func); (["sa_cx_mp_append"], Bk_func); 
+      (["sa_cx_mp_append_escaped"], Bk_func); (["sa_cx_mp_add_field"], Bk_func); 
+      (["sa_cx_mp_add_file"], Bk_func); (["sa_cx_mp_builder_boundary"], Bk_func); 
+      (["sa_cx_mp_builder_content_type"], Bk_func); (["sa_cx_mp_builder_finish"], Bk_func); 
+      (["sa_cx_mp_buffer_data"], Bk_func); (["sa_cx_mp_buffer_len"], Bk_func); 
+      (["sa_cx_mp_buffer_free"], Bk_func)]);
+    ("need_checked", [(["sa_cx_load_bits_impl"], Bk_func); (["sa_cx_load_bits"], Bk_func); 
+      (["sa_cx_atomic_load_bits_impl"], Bk_func); (["sa_cx_atomic_load_bits"], Bk_func); 
+      (["sa_cx_resolve"], Bk_func); (["sa_cx_store_bits_impl"], Bk_func); 
+      (["sa_cx_store_bits"], Bk_func); (["sa_cx_atomic_store_bits_impl"], Bk_func); 
+      (["sa_cx_atomic_store_bits"], Bk_func); (["sa_cx_rmw_slack_impl"], Bk_func); 
+      (["sa_cx_rmw_slack"], Bk_func); (["sa_cx_cmpxchg_slack_impl"], Bk_func); 
+      (["sa_cx_cmpxchg_slack"], Bk_func); (["sa_cx_memcpy_dst_impl"], Bk_func); 
+      (["sa_cx_memcpy_dst"], Bk_func); (["sa_cx_memset_dst_impl"], Bk_func); 
+      (["sa_cx_memset_dst"], Bk_func)]);
+    ("need_fast", [([], Bk_untagged); ([], Bk_type); ([], Bk_type); ([], Bk_type); ([], Bk_pp); 
+      (["sa_cx_load_fast"], Bk_func); (["sa_cx_store_fast"], Bk_func); 
+      (["sa_cx_atomic_load_fast"], Bk_func); (["sa_cx_atomic_store_fast"], Bk_func)]);
+    ("need_frame", [([], Bk_untagged); (["sa_reg_frame_tab"], Bk_decl); 
+      (["sa_reg_frame_n"], Bk_decl); (["sa_reg_frame_cap"], Bk_decl); ([], Bk_pp); 
+      (["sa_reg_frame_tab"], Bk_decl); (["sa_reg_frame_n"], Bk_decl); 
+      (["sa_reg_frame_cap"], Bk_decl); ([], Bk_pp); (["sa_reg_frame_tab"], Bk_decl); 
+      (["sa_reg_frame_n"], Bk_decl); (["sa_reg_frame_cap"], Bk_decl); ([], Bk_pp); 
+      (["sa_reg_frame_mark"], Bk_func); (["sa_reg_frame_pop"], Bk_func); 
+      (["sa_reg_stack_check"], Bk_func); (["sa_reg_stack"], Bk_func)]);
+    ("need_out", [(["sa_cx_out_ok_slow"], Bk_func); (["sa_cx_out_ok"], Bk_func); 
+      (["sa_cx_overlap"], Bk_func); (["sa_cx_alias_snapshot"], Bk_func); 
+      (["sa_cx_out_copy_slow_impl"], Bk_func); (["sa_cx_out_copy_slow"], Bk_func); 
+      (["sa_cx_out_copy"], Bk_func); (["sa_cx_out_zero_slow_impl"], Bk_func); 
+      (["sa_cx_out_zero_slow"], Bk_func); (["sa_cx_out_zero"], Bk_func); 
+      (["sa_cx_out_begin_slow_impl"], Bk_func); (["sa_cx_out_begin_slow"], Bk_func); 
+      (["sa_cx_out_begin"], Bk_func); (["sa_cx_out_end_slow_impl"], Bk_func); 
+      (["sa_cx_out_end_slow"], Bk_func); (["sa_cx_out_end"], Bk_func); (["sa_cx_slot64"], Bk_func); 
+      (["sa_cx_slot32"], Bk_func); (["sa_cx_slot8"], Bk_func); (["sa_cx_slotf64"], Bk_func); 
+      (["sa_cx_slotptr"], Bk_func)]);
+    ("need_registry", [([], Bk_type); (["sa_reg_tab"], Bk_decl); (["sa_reg_cap"], Bk_decl); 
+      (["sa_reg_n"], Bk_decl); (["sa_reg_ready"], Bk_decl); (["sa_reg_init"], Bk_decl); 
+      (["sa_reg_hash"], Bk_func); (["sa_reg_grow"], Bk_func); (["sa_reg_exact"], Bk_func); 
+      ([], Bk_untagged); (["sa_reg_ptab"], Bk_decl); (["sa_reg_pcap"], Bk_decl); 
+      (["sa_reg_pn"], Bk_decl); (["sa_reg_large"], Bk_decl); (["sa_reg_large_n"], Bk_decl); 
+      (["sa_reg_large_cap"], Bk_decl); (["sa_reg_gen"], Bk_decl); ([], Bk_pp); 
+      (["sa_reg_memo_base"], Bk_decl); (["sa_reg_memo_size"], Bk_decl); 
+      (["sa_reg_memo_gen"], Bk_decl); ([], Bk_pp); (["sa_reg_memo_base"], Bk_decl); 
+      (["sa_reg_memo_size"], Bk_decl); (["sa_reg_memo_gen"], Bk_decl); ([], Bk_pp); 
+      (["sa_reg_memo_base"], Bk_decl); (["sa_reg_memo_size"], Bk_decl); 
+      (["sa_reg_memo_gen"], Bk_decl); ([], Bk_pp); (["sa_reg_gen_bump"], Bk_func); 
+      (["sa_reg_memo_stamp"], Bk_func); ([], Bk_untagged); (["sa_reg_memo_const"], Bk_decl); 
+      ([], Bk_pp); (["sa_reg_memo_const"], Bk_decl); ([], Bk_pp); (["sa_reg_memo_const"], Bk_decl); 
+      ([], Bk_pp); (["sa_reg_memo_invalidate"], Bk_func); (["sa_cx_inbound_fast"], Bk_func); 
+      ([], Bk_type); (["sa_const_tab"], Bk_decl); (["sa_const_cap"], Bk_decl); 
+      (["sa_const_n"], Bk_decl); (["sa_const_size"], Bk_func); (["sa_const_add_impl"], Bk_func); 
+      (["sa_const_add"], Bk_func); (["sa_cx_exact_inbound"], Bk_func); ([], Bk_untagged); 
+      (["sa_shadow_tab"], Bk_decl); (["sa_shadow_cap"], Bk_decl); (["sa_shadow_n"], Bk_decl); 
+      (["sa_shadow_live"], Bk_decl); (["sa_shadow_find"], Bk_func); (["sa_shadow_grow"], Bk_func); 
+      (["sa_shadow_ensure"], Bk_func); (["sa_shadow_drop"], Bk_func); (["sa_raw_memcpy"], Bk_decl); 
+      (["sa_raw_memset"], Bk_decl); (["sa_raw_memmove"], Bk_decl); 
+      (["sa_shadow_write_impl"], Bk_func); (["sa_shadow_write"], Bk_func); 
+      (["sa_shadow_read_impl"], Bk_func); (["sa_shadow_read"], Bk_func); 
+      (["sa_shadow_memset_impl"], Bk_func); (["sa_shadow_memset"], Bk_func); ([], Bk_pp); 
+      ([], Bk_pp); (["sa_reg_page_hash"], Bk_func); (["sa_reg_page_grow"], Bk_func); 
+      (["sa_reg_page_add"], Bk_func); (["sa_reg_page_remove"], Bk_func); 
+      (["sa_reg_large_add"], Bk_func); (["sa_reg_large_remove"], Bk_func); 
+      (["sa_reg_interval_add"], Bk_func); (["sa_reg_interval_remove"], Bk_func); 
+      (["sa_reg_interior_ex"], Bk_func); ([], Bk_untagged); (["sa_derived_tab"], Bk_decl); 
+      (["sa_derived_cap"], Bk_decl); (["sa_derived_n"], Bk_decl); (["sa_derived_find"], Bk_func); 
+      (["sa_derived_insert"], Bk_func); (["sa_derived_check"], Bk_func); 
+      (["sa_reg_add_impl"], Bk_func); (["sa_reg_add"], Bk_func); (["sa_reg_remove_impl"], Bk_func); 
+      (["sa_reg_remove"], Bk_func); (["sa_reg_lookup_raw"], Bk_func); 
+      (["sa_reg_lookup_ex_impl"], Bk_func); (["sa_reg_lookup_ex"], Bk_func); 
+      (["sa_derived_ptr_impl"], Bk_func); (["sa_derived_ptr"], Bk_func); 
+      (["sa_reg_lookup_impl"], Bk_func); (["sa_reg_lookup"], Bk_func); 
+      (["sa_reg_alloc_impl"], Bk_func); (["sa_reg_alloc"], Bk_func); 
+      (["sa_reg_free_impl"], Bk_func); (["sa_reg_free"], Bk_func)]);
+    ("need_stage", [([], Bk_untagged); (["sa_stage_buf"], Bk_decl); (["sa_stage_cap"], Bk_decl); 
+      (["sa_stage_next"], Bk_decl); ([], Bk_pp); (["sa_stage_buf"], Bk_decl); 
+      (["sa_stage_cap"], Bk_decl); (["sa_stage_next"], Bk_decl); ([], Bk_pp); 
+      (["sa_stage_buf"], Bk_decl); (["sa_stage_cap"], Bk_decl); (["sa_stage_next"], Bk_decl); 
+      ([], Bk_pp); (["sa_cx_stage_slow_impl"], Bk_func); (["sa_cx_stage_slow"], Bk_func); 
+      (["sa_cx_stage"], Bk_func)]);
+    ("nh_counter_shared", [(["sa_nh_next"], Bk_decl); (["sa_nh_alloc"], Bk_func)]);
+    ("od1_present", [([], Bk_untagged); (["sa_od1_ctxs"], Bk_decl); (["sa_od1_ctx_n"], Bk_decl); 
+      (["sa_cx_od1_find"], Bk_func); (["sa_cx_od1_dup"], Bk_func); (["sa_cx_od1_b64val"], Bk_func); 
+      (["sa_cx_od1_pem_blocks"], Bk_func); (["sa_cx_od1_free_blocks"], Bk_func); 
+      (["sa_od1_oid_rsa"], Bk_func); (["sa_od1_oid_pss"], Bk_func); (["sa_od1_oid_ec"], Bk_func); 
+      (["sa_od1_oid_p256"], Bk_func); (["sa_od1_oid_ed"], Bk_func); 
+      (["sa_cx_od1_time_ok"], Bk_func); (["sa_cx_od1_parse_cert"], Bk_func); ([], Bk_type); 
+      (["sa_cx_od1_parse_rsa"], Bk_func); (["sa_cx_od1_ec_pub"], Bk_func); 
+      (["sa_cx_od1_parse_ec"], Bk_func); (["sa_cx_od1_oid_eq"], Bk_func); 
+      (["sa_cx_od1_parse_key"], Bk_func); (["sa_cx_od1_key_matches"], Bk_func); 
+      (["sa_cx_od1_create_gen"], Bk_func); (["sa_cx_od1_new_ctx"], Bk_func); 
+      (["sa_cx_od1_create_memory"], Bk_func); (["sa_cx_od1_read_file"], Bk_func); 
+      (["sa_cx_od1_create_files"], Bk_func); (["sa_cx_od1_ctx_free"], Bk_func); 
+      (["sa_cx_od1_set_alpn"], Bk_func); (["sa_cx_od1_anchors_ok"], Bk_func); 
+      (["sa_cx_od1_require"], Bk_func); (["sa_cx_od1_version_bounds"], Bk_func); 
+      (["sa_cx_od1_accept"], Bk_func); (["sa_cx_od1_session_json"], Bk_func); 
+      (["sa_cx_od1_verify"], Bk_func)]);
+    ("probe_present", [([], Bk_untagged); (["sa_probe_ents"], Bk_decl); (["sa_probe_n"], Bk_decl); 
+      (["sa_cx_probe_find"], Bk_func); (["sa_cx_probe_new"], Bk_func); 
+      (["sa_cx_probe_const"], Bk_func); (["sa_cx_probe_version"], Bk_func); 
+      (["sa_cx_probe_data"], Bk_func); (["sa_cx_probe_len"], Bk_func); 
+      (["sa_cx_probe_free"], Bk_func); ([], Bk_untagged); (["sa_oc1_cfgs"], Bk_decl); 
+      (["sa_oc1_cfg_n"], Bk_decl); (["sa_cx_oc1_find"], Bk_func); (["sa_cx_oc1_dup"], Bk_func); 
+      (["sa_cx_oc1_cfg_new"], Bk_func); (["sa_cx_oc1_cfg_free"], Bk_func); 
+      (["sa_cx_oc1_set_name"], Bk_func); (["sa_cx_oc1_b64val"], Bk_func); 
+      (["sa_cx_oc1_pem_valid"], Bk_func); (["sa_cx_oc1_add_ca"], Bk_func); 
+      (["sa_cx_oc1_set_flag"], Bk_func); (["sa_cx_oc1_supported"], Bk_func); 
+      (["sa_cx_oe1_connect"], Bk_func); (["sa_cx_oe1_rw"], Bk_func); 
+      (["sa_cx_oe1_close"], Bk_func); (["sa_cx_oe1_peer"], Bk_func); 
+      (["sa_cx_of1_connect"], Bk_func); (["sa_cx_of1_json"], Bk_func); 
+      (["sa_cx_of1_hello"], Bk_func); (["sa_cx_og1_supported"], Bk_func); 
+      (["sa_cx_og1_connect"], Bk_func); (["sa_cx_og1_bad"], Bk_func); 
+      (["sa_cx_oh1_listen"], Bk_func); (["sa_cx_oh1_accept"], Bk_func); 
+      (["sa_cx_oh1_bad"], Bk_func); (["sa_cx_oi1_supported"], Bk_func); 
+      (["sa_cx_oi1_connect"], Bk_func); (["sa_cx_oi1_add_ca"], Bk_func); 
+      (["sa_cx_oi1_recv"], Bk_func); (["sa_cx_oi1_bad"], Bk_func); (["sa_cx_ocaml_int"], Bk_func); 
+      (["sa_cx_jnumber"], Bk_func); (["sa_cx_probe_packed"], Bk_func); 
+      (["sa_cx_probe_unpacked"], Bk_func)]);
+    ("proc_present", [([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); (["sa_cx_proc_exit_code"], Bk_func); (["sa_cx_proc_status_field"], Bk_func); 
+      (["sa_cx_proc_id_field"], Bk_func); ([], Bk_pp); (["sa_cx_proc_raw_of_status"], Bk_func); 
+      (["sa_cx_proc_do_wait"], Bk_func); (["sa_cx_proc_try_wait"], Bk_func); ([], Bk_pp); 
+      (["sa_cx_proc_wait_common"], Bk_func); (["sa_cx_proc_try_wait_common"], Bk_func); 
+      (["sa_cx_proc_of_pidfd"], Bk_func); (["sa_cx_proc_wait"], Bk_func); 
+      (["sa_cx_proc_try_wait_arm"], Bk_func); (["sa_cx_proc_child_id"], Bk_func); 
+      (["sa_cx_proc_signal"], Bk_func); (["sa_cx_proc_pidfd"], Bk_func); 
+      (["sa_cx_proc_read_pipe"], Bk_func); (["sa_cx_proc_close"], Bk_func); ([], Bk_type); 
+      ([], Bk_pp); (["sa_cx_proc_child_fail"], Bk_func); (["sa_cx_proc_spawn_common"], Bk_func); 
+      ([], Bk_pp); (["sa_cx_proc_parse_argv"], Bk_func); (["sa_cx_proc_str"], Bk_func); 
+      (["sa_cx_proc_free_argv"], Bk_func); (["sa_cx_proc_capture_fd"], Bk_func); 
+      (["sa_cx_proc_arm"], Bk_func); (["sa_cx_proc_abort"], Bk_func)]);
+    ("regex_present", [([], Bk_untagged); ([], Bk_type); ([], Bk_type); 
+      (["sa_cx_rx_progs"], Bk_decl); (["sa_cx_rx_progs_n"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_rx_matches"], Bk_decl); (["sa_cx_rx_matches_n"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_rx_lists"], Bk_decl); (["sa_cx_rx_lists_n"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_rx_splits"], Bk_decl); (["sa_cx_rx_splits_n"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_rx_bufs"], Bk_decl); (["sa_cx_rx_bufs_n"], Bk_decl); (["sa_cx_rx_i63"], Bk_func); 
+      (["sa_cx_rx_find_prog"], Bk_func); (["sa_cx_rx_find_match"], Bk_func); 
+      (["sa_cx_rx_find_list"], Bk_func); (["sa_cx_rx_find_split"], Bk_func); 
+      (["sa_cx_rx_find_buf"], Bk_func); (["sa_cx_rx_input"], Bk_func); ([], Bk_untagged); 
+      ([], Bk_type); ([], Bk_type); (["sa_cx_rx_node"], Bk_func); (["sa_cx_rx_peek"], Bk_func); 
+      (["sa_cx_rx_peek2"], Bk_func); (["sa_cx_rx_bump"], Bk_func); 
+      (["sa_cx_rx_is_alt_sep"], Bk_func); (["sa_cx_rx_is_group_close"], Bk_func); 
+      (["sa_cx_rx_class_pred"], Bk_func); (["sa_cx_rx_bm_set"], Bk_func); 
+      (["sa_cx_rx_word_bm"], Bk_func); (["sa_cx_rx_space_bm"], Bk_func); 
+      (["sa_cx_rx_parse_alt"], Bk_decl); (["sa_cx_rx_parse_class_item"], Bk_func); 
+      (["sa_cx_rx_parse_class"], Bk_func); (["sa_cx_rx_escape_node"], Bk_func); 
+      (["sa_cx_rx_parse_atom"], Bk_func); (["sa_cx_rx_read_uint"], Bk_func); 
+      (["sa_cx_rx_parse_interval"], Bk_func); (["sa_cx_rx_quantifier_ahead"], Bk_func); 
+      (["sa_cx_rx_parse_repeat"], Bk_func); (["sa_cx_rx_parse_concat"], Bk_func); 
+      (["sa_cx_rx_parse_alt_impl"], Bk_func); (["sa_cx_rx_parse_alt"], Bk_func); ([], Bk_untagged); 
+      (["sa_cx_rx_emit"], Bk_func); (["sa_cx_rx_gen_node"], Bk_decl); 
+      (["sa_cx_rx_gen_node_impl"], Bk_func); (["sa_cx_rx_gen_node"], Bk_func); ([], Bk_untagged); 
+      ([], Bk_type); (["sa_cx_rx_lower"], Bk_func); (["sa_cx_rx_upper"], Bk_func); 
+      (["sa_cx_rx_char_eq"], Bk_func); (["sa_cx_rx_class_match"], Bk_func); 
+      (["sa_cx_rx_is_word"], Bk_func); (["sa_cx_rx_push"], Bk_func); (["sa_cx_rx_run"], Bk_func); 
+      (["sa_cx_rx_exec"], Bk_func); (["sa_cx_rx_caps_groups"], Bk_func); 
+      (["sa_cx_rx_collect"], Bk_func); ([], Bk_type); (["sa_cx_rx_bufw_put"], Bk_func); 
+      (["sa_cx_rx_expand"], Bk_func); (["sa_cx_rx_compile"], Bk_func); 
+      (["sa_cx_rx_new_match"], Bk_func); (["sa_cx_rx_do_match"], Bk_func); 
+      (["sa_cx_rx_group_ptr"], Bk_func); (["sa_cx_rx_group_len"], Bk_func); 
+      (["sa_cx_rx_group_start"], Bk_func); (["sa_cx_rx_group_count"], Bk_func); 
+      (["sa_cx_rx_free_prog"], Bk_func); (["sa_cx_rx_free_match"], Bk_func); 
+      (["sa_cx_rx_match_all"], Bk_func); (["sa_cx_rx_list_count"], Bk_func); 
+      (["sa_cx_rx_list_at"], Bk_func); (["sa_cx_rx_free_list"], Bk_func); 
+      (["sa_cx_rx_replace"], Bk_func); (["sa_cx_rx_buffer_data"], Bk_func); 
+      (["sa_cx_rx_buffer_len"], Bk_func); (["sa_cx_rx_free_buffer"], Bk_func); 
+      (["sa_cx_rx_do_split"], Bk_func); (["sa_cx_rx_split_count"], Bk_func); 
+      (["sa_cx_rx_split_ptr"], Bk_func); (["sa_cx_rx_split_len"], Bk_func); 
+      (["sa_cx_rx_free_split"], Bk_func)]);
+    ("rsa_present", [(["sa_cx_der_rsa_private"], Bk_func); ([], Bk_untagged); 
+      (["sa_cx_bn_limbs"], Bk_func); (["sa_cx_bn_of_bytes"], Bk_func); 
+      (["sa_cx_bn_to_bytes"], Bk_func); (["sa_cx_bn_cmp"], Bk_func); 
+      (["sa_cx_bn_sub_inplace"], Bk_func); (["sa_cx_bn_mulmod"], Bk_func); 
+      (["sa_cx_bn_modexp"], Bk_func); (["sa_cx_rsa_prefix"], Bk_func); 
+      (["sa_cx_rsa_emsa"], Bk_func); (["sa_cx_rsa_pkcs1_verify"], Bk_func); 
+      (["sa_cx_rsa_pkcs1_sign"], Bk_func)]);
+    ("shared_json", [([], Bk_untagged); ([], Bk_type); (["sa_cx_jnew"], Bk_func); 
+      (["sa_cx_jfree"], Bk_func); (["sa_cx_jpeek"], Bk_func); (["sa_cx_jskip_ws"], Bk_func); 
+      (["sa_cx_jhexval"], Bk_func); (["sa_cx_jread_hex4"], Bk_func); ([], Bk_untagged); 
+      (["sa_cx_jbuf_put"], Bk_func); (["sa_cx_jbuf_utf8"], Bk_func); 
+      (["sa_cx_jparse_string"], Bk_func); (["sa_cx_jparse_value"], Bk_decl); 
+      (["sa_cx_jfinish_number"], Bk_func); (["sa_cx_jparse_number"], Bk_func); 
+      (["sa_cx_jparse_value"], Bk_func); (["sa_cx_jparse_document"], Bk_func); 
+      (["sa_cx_jassoc"], Bk_func)]);
+    ("shared_present", [([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_type); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_type); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); (["sa_cx_fs_i63"], Bk_func); (["sa_cx_fs_err"], Bk_func); ([], Bk_type); 
+      (["sa_cx_fs_tab"], Bk_decl); (["sa_cx_fs_n"], Bk_decl); (["sa_cx_fs_find"], Bk_func); 
+      (["sa_cx_fs_add"], Bk_func); (["sa_cx_fs_remove"], Bk_func); ([], Bk_untagged); 
+      (["sa_cx_procs"], Bk_decl); (["sa_cx_procs_n"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_pidfds"], Bk_decl); (["sa_cx_pidfds_n"], Bk_decl); (["sa_cx_proc_find"], Bk_func); 
+      (["sa_cx_pidfd_find"], Bk_func); (["sa_cx_pidfd_add"], Bk_func); 
+      (["sa_cx_pidfd_add_at"], Bk_func); (["sa_cx_pidfd_remove"], Bk_func); 
+      (["sa_cx_proc_remove"], Bk_func); ([], Bk_untagged); (["sa_cx_fs_path"], Bk_func); 
+      (["sa_cx_fs_data_bad"], Bk_func); (["sa_cx_fs_oflags"], Bk_func); 
+      (["sa_cx_fs_do_open"], Bk_func); (["sa_cx_fs_read_into"], Bk_func); 
+      (["sa_cx_fs_write_all"], Bk_func); (["sa_cx_fs_read_exact_fd"], Bk_func); ([], Bk_untagged); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_type); (["sa_cx_net_fds"], Bk_decl); (["sa_cx_net_fds_n"], Bk_decl); 
+      ([], Bk_type); (["sa_cx_net_addrs"], Bk_decl); (["sa_cx_net_addrs_n"], Bk_decl); 
+      ([], Bk_type); (["sa_cx_net_opts"], Bk_decl); (["sa_cx_net_opts_n"], Bk_decl); 
+      (["sa_cx_net_fd_find"], Bk_func); (["sa_cx_net_fd_add"], Bk_func); 
+      (["sa_cx_net_fd_remove"], Bk_func); (["sa_cx_net_addr_find"], Bk_func); 
+      (["sa_cx_net_addr_add"], Bk_func); (["sa_cx_net_opt_set"], Bk_func); 
+      (["sa_cx_net_opt_get"], Bk_func); (["sa_cx_net_parse_ipv4"], Bk_func); 
+      (["sa_cx_net_hexval"], Bk_func); (["sa_cx_net_parse_ipv6"], Bk_func); ([], Bk_type); 
+      (["sa_cx_net_resolve"], Bk_func); ([], Bk_pp); (["sa_cx_net_sockaddr"], Bk_func); 
+      (["sa_cx_net_addr_of_sockaddr"], Bk_func); ([], Bk_pp); (["sa_cx_net_host"], Bk_func); 
+      (["sa_cx_net_listen"], Bk_func); (["sa_cx_net_accept"], Bk_func); 
+      (["sa_cx_net_local_addr"], Bk_func); (["sa_cx_net_peer_addr"], Bk_func); 
+      (["sa_cx_net_connect_addr"], Bk_func); (["sa_cx_net_connect"], Bk_func); 
+      (["sa_cx_net_connect_timeout"], Bk_func); (["sa_cx_net_connect_timeout_arm"], Bk_func); 
+      (["sa_cx_net_connect_timeout_addr_arm"], Bk_func); (["sa_cx_net_stream_read"], Bk_func); 
+      (["sa_cx_net_stream_peek"], Bk_func); (["sa_cx_net_stream_write"], Bk_func); 
+      (["sa_cx_net_stream_peek_std"], Bk_func); (["sa_cx_net_stream_write_std"], Bk_func); 
+      (["sa_cx_net_vectored"], Bk_func); (["sa_cx_net_try_clone"], Bk_func); 
+      (["sa_cx_net_from_raw_fd"], Bk_func); (["sa_cx_net_set_nonblocking"], Bk_func); 
+      (["sa_cx_net_opt_set_arm"], Bk_func); (["sa_cx_net_opt_get_arm"], Bk_func); 
+      (["sa_cx_net_take_error"], Bk_func); (["sa_cx_net_send_file"], Bk_func); 
+      (["sa_cx_net_fallible"], Bk_func); (["sa_cx_net_bind_fallible"], Bk_func); 
+      (["sa_cx_net_connect_fallible"], Bk_func); (["sa_cx_net_accept_fallible"], Bk_func); 
+      (["sa_cx_net_local_fallible"], Bk_func); (["sa_cx_net_read_fallible"], Bk_func); 
+      (["sa_cx_net_write_all_fallible"], Bk_func); (["sa_cx_net_read_exact_fallible"], Bk_func); 
+      (["sa_cx_net_close_fallible"], Bk_func); (["sa_cx_net_peer_addr_plain"], Bk_func); 
+      (["sa_cx_net_shutdown"], Bk_func); ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); 
+      (["sa_cx_net_udp_bind"], Bk_func); (["sa_cx_net_udp_bind_plain"], Bk_func); 
+      (["sa_cx_net_udp_connect_na"], Bk_func); (["sa_cx_net_udp_connect"], Bk_func); 
+      (["sa_cx_net_udp_connect_addr"], Bk_func); (["sa_cx_net_udp_send"], Bk_func); 
+      (["sa_cx_net_udp_send_to_na"], Bk_func); (["sa_cx_net_udp_send_to"], Bk_func); 
+      (["sa_cx_net_udp_send_to_addr"], Bk_func); (["sa_cx_net_udp_recv"], Bk_func); 
+      (["sa_cx_net_udp_recv_from"], Bk_func); (["sa_cx_net_udp_local_plain"], Bk_func); 
+      (["sa_cx_net_udp_close"], Bk_func); (["sa_cx_net_udp_join"], Bk_func); 
+      (["sa_cx_net_udp_vectored"], Bk_func); (["sa_cx_net_udp_recv_msg"], Bk_func); 
+      (["sa_cx_net_udp_recv_multi"], Bk_func); (["sa_cx_net_udp_set_mif4"], Bk_func); 
+      (["sa_cx_net_udp_get_mif4"], Bk_func); (["sa_cx_net_opt_get_u32_arm"], Bk_func); 
+      ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); (["sa_cx_fs_intern"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_net_uaddrs"], Bk_decl); (["sa_cx_net_uaddrs_n"], Bk_decl); 
+      (["sa_cx_net_uaddr_find"], Bk_func); (["sa_cx_net_uaddr_add"], Bk_func); 
+      (["sa_cx_net_unix_addr_from"], Bk_func); ([], Bk_pp); (["sa_cx_net_unix_sockaddr"], Bk_func); 
+      (["sa_cx_net_unix_addr_of_sockaddr"], Bk_func); ([], Bk_pp); 
+      (["sa_cx_net_unix_listen_common"], Bk_func); (["sa_cx_net_unix_listen_path"], Bk_func); 
+      (["sa_cx_net_unix_connect_common"], Bk_func); (["sa_cx_net_unix_connect_path"], Bk_func); 
+      (["sa_cx_net_unix_listen_addr"], Bk_func); (["sa_cx_net_unix_connect_addr"], Bk_func); 
+      (["sa_cx_net_unix_accept"], Bk_func); (["sa_cx_net_unix_pair"], Bk_func); 
+      (["sa_cx_net_unix_local_addr"], Bk_func); (["sa_cx_net_unix_peer_addr"], Bk_func); 
+      (["sa_cx_net_unix_peer_cred"], Bk_func); (["sa_cx_net_unix_datagram_unbound"], Bk_func); 
+      (["sa_cx_net_unix_datagram_bind_common"], Bk_func); 
+      (["sa_cx_net_unix_datagram_bind_path"], Bk_func); 
+      (["sa_cx_net_unix_datagram_bind_addr"], Bk_func); 
+      (["sa_cx_net_unix_datagram_connect_common"], Bk_func); 
+      (["sa_cx_net_unix_datagram_connect"], Bk_func); 
+      (["sa_cx_net_unix_datagram_connect_addr"], Bk_func); 
+      (["sa_cx_net_unix_datagram_shutdown"], Bk_func); 
+      (["sa_cx_net_unix_datagram_send_common"], Bk_func); 
+      (["sa_cx_net_unix_datagram_send_to"], Bk_func); 
+      (["sa_cx_net_unix_datagram_send_to_addr"], Bk_func); 
+      (["sa_cx_net_unix_datagram_recv_from"], Bk_func); (["sa_cx_net_unix_addr_kind"], Bk_func); 
+      (["sa_cx_net_unix_addr_is_unnamed"], Bk_func); (["sa_cx_net_unix_addr_path_ptr"], Bk_func); 
+      (["sa_cx_net_unix_addr_path_len"], Bk_func); (["sa_cx_net_unix_addr_abstract_ptr"], Bk_func); 
+      (["sa_cx_net_unix_addr_abstract_len"], Bk_func); (["sa_cx_net_unix_addr_free"], Bk_func); 
+      (["sa_cx_fs_utf8_ok"], Bk_func); (["sa_cx_fs_b64_encode"], Bk_func); 
+      (["sa_cx_fs_b64_val"], Bk_func); (["sa_cx_fs_b64_decode"], Bk_func); ([], Bk_type); 
+      (["sa_cx_fs_interns"], Bk_decl); (["sa_cx_fs_interns_n"], Bk_decl); 
+      (["sa_cx_fs_intern"], Bk_func); (["sa_cx_fs_read_whole"], Bk_func); 
+      (["sa_cx_fs_loud_store"], Bk_decl); (["sa_cx_fs_file_open"], Bk_func); 
+      (["sa_cx_fs_file_create"], Bk_func); (["sa_cx_fs_file_close"], Bk_func); 
+      (["sa_cx_fs_std_close"], Bk_func); (["sa_cx_fs_file_read"], Bk_func); 
+      (["sa_cx_fs_std_read"], Bk_func); (["sa_cx_fs_file_read_exact"], Bk_func); 
+      (["sa_cx_fs_file_write"], Bk_func); (["sa_cx_fs_file_sync"], Bk_func); 
+      (["sa_cx_fs_file_truncate"], Bk_func); (["sa_cx_fs_whence"], Bk_func); 
+      (["sa_cx_fs_file_seek"], Bk_func); (["sa_cx_fs_open_read"], Bk_func); 
+      (["sa_cx_fs_open_write"], Bk_func); (["sa_cx_fs_open_options"], Bk_func); 
+      (["sa_cx_fs_open_create_excl"], Bk_func); (["sa_cx_fs_from_raw_fd"], Bk_func); 
+      (["sa_cx_fs_std_file_read"], Bk_func); (["sa_cx_fs_std_file_read_at"], Bk_func); 
+      (["sa_cx_fs_std_file_read_exact_at"], Bk_func); (["sa_cx_fs_std_file_write"], Bk_func); 
+      (["sa_cx_fs_std_file_write_at"], Bk_func); (["sa_cx_fs_std_file_write_all_at"], Bk_func); 
+      (["sa_cx_fs_std_file_seek"], Bk_func); (["sa_cx_fs_std_len"], Bk_func); 
+      (["sa_cx_fs_read_fallible"], Bk_func); (["sa_cx_fs_loud_store"], Bk_decl); 
+      (["sa_cx_fs_std_read_whole"], Bk_func); (["sa_cx_fs_read_view"], Bk_func); 
+      (["sa_cx_fs_buffer_data"], Bk_func); (["sa_cx_fs_write_whole"], Bk_func); 
+      (["sa_cx_fs_write_file"], Bk_func); (["sa_cx_fs_write_file_b64"], Bk_func); 
+      ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_type); (["sa_cx_fs_metas"], Bk_decl); (["sa_cx_fs_metas_n"], Bk_decl); 
+      (["sa_cx_fs_meta_find"], Bk_func); (["sa_cx_fs_meta_add"], Bk_func); 
+      (["sa_cx_fs_meta_free"], Bk_func); (["sa_cx_fs_kind_code"], Bk_func); 
+      (["sa_cx_fs_stat_nsec"], Bk_func); (["sa_cx_fs_floor_d"], Bk_func); 
+      (["sa_cx_fs_meta_fill"], Bk_func); (["sa_cx_fs_meta_field"], Bk_func); ([], Bk_type); 
+      (["sa_cx_fs_sbuf_put"], Bk_func); (["sa_cx_fs_sbuf_str"], Bk_func); 
+      (["sa_cx_fs_sbuf_json_str"], Bk_func); (["sa_cx_fs_meta_json_handle"], Bk_func); 
+      ([], Bk_type); ([], Bk_type); (["sa_cx_fs_dirs"], Bk_decl); (["sa_cx_fs_dirs_n"], Bk_decl); 
+      (["sa_cx_fs_dir_find"], Bk_func); (["sa_cx_fs_dir_add"], Bk_func); 
+      (["sa_cx_fs_dir_free"], Bk_func); (["sa_cx_fs_dir_scan"], Bk_func); 
+      (["sa_cx_fs_dir_json_handle"], Bk_func); (["sa_cx_fs_dir_items_free"], Bk_func); 
+      (["sa_cx_fs_meta_fallible"], Bk_func); (["sa_cx_fs_std_metadata"], Bk_func); 
+      (["sa_cx_fs_loud_store"], Bk_func); (["sa_cx_fs_std_read_dir"], Bk_func); 
+      (["sa_cx_fs_dir_get"], Bk_func); (["sa_cx_fs_dir_entries_len"], Bk_func); 
+      (["sa_cx_fs_dir_entries_entry"], Bk_func); (["sa_cx_fs_dir_entry_name_ptr"], Bk_func); 
+      (["sa_cx_fs_dir_entry_field"], Bk_func); (["sa_cx_fs_dir_bulk"], Bk_func); ([], Bk_untagged); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      (["sa_cx_fs_mkdir_p"], Bk_func); (["sa_cx_fs_rm_tree"], Bk_func); 
+      (["sa_cx_fs_path_op"], Bk_func); (["sa_cx_fs_two_path"], Bk_func); 
+      (["sa_cx_fs_set_times"], Bk_func); (["sa_cx_fs_chown"], Bk_func); 
+      (["sa_cx_fs_fchown"], Bk_func); (["sa_cx_fs_exists"], Bk_func); 
+      (["sa_cx_fs_canonicalize"], Bk_func); (["sa_cx_fs_read_link"], Bk_func); 
+      (["sa_cx_fs_watch_create"], Bk_func); (["sa_cx_fd_dup_raw"], Bk_func); 
+      (["sa_cx_fd_from_raw"], Bk_func); (["sa_cx_fd_into_raw"], Bk_func); 
+      (["sa_cx_fd_as_raw"], Bk_func); (["sa_cx_fd_close_raw"], Bk_func); 
+      (["sa_cx_fd_dup"], Bk_func); (["sa_cx_fd_is_terminal"], Bk_func); ([], Bk_untagged); 
+      ([], Bk_decl); ([], Bk_pp); (["sa_cx_net_host_text"], Bk_func); 
+      (["sa_cx_net_addr_host"], Bk_func); (["sa_cx_net_addr_host_len"], Bk_func); 
+      (["sa_cx_net_addr_port"], Bk_func); (["sa_cx_net_addr_family"], Bk_func); 
+      (["sa_cx_net_addr_scope_id"], Bk_func); (["sa_cx_net_addr_free"], Bk_func); 
+      (["sa_cx_net_addr_format"], Bk_func); (["sa_cx_net_addr_reverse"], Bk_func); 
+      (["sa_cx_net_to_addr_first"], Bk_func); ([], Bk_type); (["sa_cx_net_alists"], Bk_decl); 
+      (["sa_cx_net_alists_n"], Bk_decl); (["sa_cx_net_alist_find"], Bk_func); 
+      (["sa_cx_net_to_addr_list"], Bk_func); (["sa_cx_net_alist_next"], Bk_func); 
+      (["sa_cx_net_alist_remaining"], Bk_func); (["sa_cx_net_alist_reset"], Bk_func); 
+      (["sa_cx_net_alist_free"], Bk_func); (["sa_cx_net_err_from_status"], Bk_func); 
+      (["sa_cx_net_err_from_posix"], Bk_func); (["sa_cx_net_err_from_wsa"], Bk_func); 
+      (["sa_cx_net_err_name"], Bk_func); ([], Bk_type); (["sa_cx_net_sockopts"], Bk_decl); 
+      (["sa_cx_net_sockopts_n"], Bk_decl); (["sa_cx_net_sockopt_find"], Bk_func); 
+      (["sa_cx_net_sockopt_store"], Bk_func); (["sa_cx_net_setsockopt"], Bk_func); 
+      (["sa_cx_net_getsockopt"], Bk_func); (["sa_cx_net_setsockopt_int"], Bk_func); 
+      (["sa_cx_net_getsockopt_int"], Bk_func); (["sa_cx_net_hostname"], Bk_func); 
+      (["sa_cx_net_ifaddrs_json"], Bk_func); (["sa_cx_net_rotr32"], Bk_func); 
+      (["sa_cx_net_sha256"], Bk_func); (["sa_cx_net_rotl32"], Bk_func); 
+      (["sa_cx_net_md5"], Bk_func); (["sa_cx_net_digest_hex"], Bk_func); 
+      (["sa_cx_net_poll_fd"], Bk_func); (["sa_cx_net_poll_wait"], Bk_func); 
+      (["sa_cx_net_raw_socket"], Bk_func); ([], Bk_type); ([], Bk_type); 
+      (["sa_cx_netx_initialized"], Bk_decl); (["sa_cx_netx_capacity"], Bk_decl); 
+      (["sa_cx_netx_reactors"], Bk_decl); (["sa_cx_netx_listener"], Bk_decl); 
+      (["sa_cx_netx_listened"], Bk_decl); (["sa_cx_netx_slots"], Bk_decl); 
+      (["sa_cx_netx_slots_n"], Bk_decl); (["sa_cx_netx_queue"], Bk_decl); 
+      (["sa_cx_netx_queue_n"], Bk_decl); (["sa_cx_netx_next_slot"], Bk_decl); 
+      (["sa_cx_netx_enqueue"], Bk_func); (["sa_cx_netx_slot_find"], Bk_func); 
+      (["sa_cx_netx_slot_remove"], Bk_func); (["sa_cx_netx_init"], Bk_func); 
+      (["sa_cx_netx_listen"], Bk_func); (["sa_cx_netx_contains"], Bk_func); 
+      (["sa_cx_netx_classify"], Bk_func); (["sa_cx_netx_recv_ticket"], Bk_func); 
+      (["sa_cx_netx_send_slot"], Bk_func); (["sa_cx_netx_push"], Bk_func); 
+      (["sa_cx_netx_broadcast"], Bk_func); (["sa_cx_netx_close_slot"], Bk_func); 
+      (["sa_cx_netx_shutdown"], Bk_func)]);
+    ("std_last_error_shared", [(["sa_cx_std_last_error"], Bk_decl); 
+      (["sa_cx_finish_std"], Bk_func)]);
+    ("string_present", [([], Bk_untagged); (["sa_cx_st_i63"], Bk_func); (["sa_cx_st_in"], Bk_func); 
+      (["sa_cx_st_fold"], Bk_func); (["sa_cx_st_scalar"], Bk_func); 
+      (["sa_cx_st_is_ascii"], Bk_func); (["sa_cx_st_eq_fold"], Bk_func); 
+      (["sa_cx_st_utf8_count"], Bk_func); (["sa_cx_st_utf8_validate"], Bk_func); 
+      (["sa_cx_st_utf8_char_at"], Bk_func); (["sa_cx_st_utf8_char_at_byte"], Bk_func); 
+      (["sa_cx_st_utf8_lossy_next"], Bk_func); (["sa_cx_st_utf8_char_range_at"], Bk_func); 
+      (["sa_cx_st_is_ws"], Bk_func); (["sa_cx_st_trim_start"], Bk_func); 
+      (["sa_cx_st_trim_end"], Bk_func); (["sa_cx_st_fmt_of"], Bk_func); 
+      (["sa_cx_st_concat"], Bk_func); (["sa_cx_st_from_char_code"], Bk_func); 
+      (["sa_cx_st_index_of_impl"], Bk_func); (["sa_cx_st_index_of"], Bk_func); 
+      (["sa_cx_st_index_rel"], Bk_func); (["sa_cx_st_last_index_of"], Bk_func); 
+      (["sa_cx_st_last_byte"], Bk_func); (["sa_cx_st_index_byte"], Bk_func); 
+      (["sa_cx_st_starts_with"], Bk_func); (["sa_cx_st_ends_with"], Bk_func); 
+      (["sa_cx_st_case"], Bk_func); (["sa_cx_st_repeat"], Bk_func); (["sa_cx_st_pad"], Bk_func); 
+      (["sa_cx_st_replace"], Bk_func); (["sa_cx_st_code_point_at"], Bk_func); 
+      (["sa_cx_st_from_code_point"], Bk_func); (["sa_cx_st_from_bytes"], Bk_func); 
+      ([], Bk_untagged); (["sa_cx_st_bbufs"], Bk_decl); (["sa_cx_st_bbufs_n"], Bk_decl); 
+      (["sa_cx_st_bbuf_find"], Bk_func); (["sa_cx_st_bbuf_new"], Bk_func); 
+      (["sa_cx_st_bbuf_append"], Bk_func); (["sa_cx_st_bbuf_append_byte"], Bk_func); 
+      (["sa_cx_st_bbuf_data"], Bk_func); (["sa_cx_st_bbuf_len"], Bk_func); 
+      (["sa_cx_st_bbuf_clear"], Bk_func); (["sa_cx_st_bbuf_free"], Bk_func); 
+      (["sa_cx_st_fmt_write_to"], Bk_func); ([], Bk_untagged); (["sa_cx_st_gv_new"], Bk_func); 
+      (["sa_cx_st_gv_check"], Bk_func); (["sa_cx_st_gv_len"], Bk_func); 
+      (["sa_cx_st_gv_reserved"], Bk_func); (["sa_cx_st_gv_capacity"], Bk_func); 
+      (["sa_cx_st_gv_is_empty"], Bk_func); (["sa_cx_st_gv_data_ptr"], Bk_func); 
+      (["sa_cx_st_gv_push"], Bk_func); (["sa_cx_st_gv_extend"], Bk_func); 
+      (["sa_cx_st_gv_free"], Bk_func); ([], Bk_untagged); ([], Bk_type); 
+      (["sa_cx_st_maps"], Bk_decl); (["sa_cx_st_maps_n"], Bk_decl); (["sa_cx_st_sets"], Bk_decl); 
+      (["sa_cx_st_sets_n"], Bk_decl); (["sa_cx_st_map_find"], Bk_func); 
+      (["sa_cx_st_kv_find"], Bk_func); (["sa_cx_st_map_count"], Bk_func); 
+      (["sa_cx_st_map_new"], Bk_func); (["sa_cx_st_idmap_new"], Bk_func); 
+      (["sa_cx_st_idset_new"], Bk_func); (["sa_cx_st_h63"], Bk_func); 
+      (["sa_cx_st_idmap_free"], Bk_func); (["sa_cx_st_idset_free"], Bk_func); 
+      (["sa_cx_st_idmap_set"], Bk_func); (["sa_cx_st_idmap_set_u64"], Bk_func); 
+      (["sa_cx_st_copy_out"], Bk_func); (["sa_cx_st_idmap_get"], Bk_func); 
+      (["sa_cx_st_idmap_get_u64"], Bk_func); (["sa_cx_st_map_has"], Bk_func); 
+      (["sa_cx_st_idmap_has"], Bk_func); (["sa_cx_st_idset_has"], Bk_func); 
+      (["sa_cx_st_map_remove"], Bk_func); (["sa_cx_st_idmap_remove"], Bk_func); 
+      (["sa_cx_st_idset_remove"], Bk_func); (["sa_cx_st_map_len"], Bk_func); 
+      (["sa_cx_st_idmap_len"], Bk_func); (["sa_cx_st_idset_len"], Bk_func); 
+      (["sa_cx_st_map_clear"], Bk_func); (["sa_cx_st_idmap_clear"], Bk_func); 
+      (["sa_cx_st_idset_clear"], Bk_func); (["sa_cx_st_idset_add"], Bk_func); ([], Bk_untagged); 
+      (["sa_cx_st_globals_u64"], Bk_decl); (["sa_cx_st_globals_u64_n"], Bk_decl); 
+      (["sa_cx_st_globals_bytes"], Bk_decl); (["sa_cx_st_globals_bytes_n"], Bk_decl); 
+      (["sa_cx_st_global_find"], Bk_func); (["sa_cx_st_global_ensure"], Bk_func); 
+      (["sa_cx_st_global_u64_add"], Bk_func); (["sa_cx_st_global_u64_set"], Bk_func); 
+      (["sa_cx_st_global_u64_set_once"], Bk_func); (["sa_cx_st_global_u64_get"], Bk_func); 
+      (["sa_cx_st_global_bytes_set"], Bk_func); (["sa_cx_st_global_bytes_get"], Bk_func); 
+      (["sa_cx_st_num_checked"], Bk_func)]);
+    ("task_present", [([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_untagged); ([], Bk_untagged); ([], Bk_untagged); ([], Bk_untagged); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_type); ([], Bk_pp); ([], Bk_untagged); ([], Bk_untagged); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_type); 
+      (["sa_cx_tk_i63"], Bk_func); (["sa_cx_tk_sleep_ns"], Bk_func); ([], Bk_type); 
+      (["sa_cx_tk_dones"], Bk_decl); (["sa_cx_tk_done_has_impl"], Bk_func); 
+      (["sa_cx_tk_done_add_impl"], Bk_func); (["sa_cx_tk_done_del_impl"], Bk_func); 
+      ([], Bk_untagged); (["sa_cx_tk_threads"], Bk_decl); (["sa_cx_tk_thread_find"], Bk_func); 
+      (["sa_cx_tk_thread_unlink"], Bk_func); ([], Bk_type); ([], Bk_type); 
+      (["sa_cx_tk_chans"], Bk_decl); (["sa_cx_tk_chan_find_impl"], Bk_func); 
+      (["sa_cx_tk_chan_push_impl"], Bk_func); ([], Bk_type); (["sa_cx_tk_mutexes"], Bk_decl); 
+      (["sa_cx_tk_waitgroups"], Bk_decl); (["sa_cx_tk_rwlocks"], Bk_decl); 
+      (["sa_cx_tk_onces"], Bk_decl); (["sa_cx_tk_sync_find_impl"], Bk_func); 
+      (["sa_cx_tk_sync_del_impl"], Bk_func); ([], Bk_type); ([], Bk_untagged); 
+      (["sa_cx_tk_tls"], Bk_decl); ([], Bk_pp); (["sa_cx_tk_tls"], Bk_decl); ([], Bk_pp); 
+      (["sa_cx_tk_tls"], Bk_decl); ([], Bk_pp); (["sa_cx_tk_done_has"], Bk_decl); 
+      (["sa_cx_tk_done_add"], Bk_decl); (["sa_cx_tk_done_del"], Bk_decl); 
+      (["sa_cx_tk_chan_find"], Bk_decl); (["sa_cx_tk_chan_push"], Bk_decl); 
+      (["sa_cx_tk_sync_find"], Bk_decl); (["sa_cx_tk_sync_del"], Bk_decl); 
+      (["sa_cx_tk_detach"], Bk_decl); (["sa_cx_tk_monitor"], Bk_decl); 
+      (["sa_cx_tk_chan_make"], Bk_decl); (["sa_cx_tk_chan_send"], Bk_decl); 
+      (["sa_cx_tk_chan_recv"], Bk_decl); (["sa_cx_tk_chan_len"], Bk_decl); 
+      (["sa_cx_tk_chan_cap"], Bk_decl); (["sa_cx_tk_chan_destroy"], Bk_decl); 
+      (["sa_cx_tk_chan_close"], Bk_decl); (["sa_cx_tk_chan_select"], Bk_decl); 
+      (["sa_cx_tk_sync_new"], Bk_decl); (["sa_cx_tk_mutex_lock"], Bk_decl); 
+      (["sa_cx_tk_mutex_try_lock"], Bk_decl); (["sa_cx_tk_wg_add"], Bk_decl); 
+      (["sa_cx_tk_wg_done"], Bk_decl); (["sa_cx_tk_rwlock"], Bk_decl); 
+      (["sa_cx_tk_sync_destroy"], Bk_decl); (["sa_cx_tk_local_slot"], Bk_decl); 
+      (["sa_cx_tk_loud_store"], Bk_decl); (["sa_cx_tk_spawn"], Bk_func); 
+      (["sa_cx_tk_detach_impl"], Bk_func); (["sa_cx_tk_monitor_impl"], Bk_func); 
+      (["sa_cx_tk_net_wait"], Bk_func); (["sa_cx_tk_sleep_ms"], Bk_func); 
+      (["sa_cx_tk_chan_make_impl"], Bk_func); (["sa_cx_tk_chan_send_impl"], Bk_func); 
+      (["sa_cx_tk_chan_recv_impl"], Bk_func); (["sa_cx_tk_chan_len_impl"], Bk_func); 
+      (["sa_cx_tk_chan_cap_impl"], Bk_func); (["sa_cx_tk_chan_destroy_impl"], Bk_func); 
+      (["sa_cx_tk_chan_close_impl"], Bk_func); (["sa_cx_tk_chan_select"], Bk_func); 
+      (["sa_cx_tk_sync_new_impl"], Bk_func); (["sa_cx_tk_mutex_lock_impl"], Bk_func); 
+      (["sa_cx_tk_mutex_try_lock_impl"], Bk_func); (["sa_cx_tk_wg_add_impl"], Bk_func); 
+      (["sa_cx_tk_wg_done_impl"], Bk_func); (["sa_cx_tk_rwlock_impl"], Bk_func); 
+      (["sa_cx_tk_once_do"], Bk_func); (["sa_cx_tk_sync_destroy_impl"], Bk_func); 
+      (["sa_cx_tk_coop_take_result"], Bk_func); (["sa_cx_tk_run_entry"], Bk_func); 
+      (["sa_cx_tk_local_supported"], Bk_func); (["sa_cx_tk_local_slot_impl"], Bk_func); 
+      (["sa_cx_tk_loud_store"], Bk_func); (["sa_cx_tk_zero_slot"], Bk_func); 
+      (["sa_cx_tk_pthread_t"], Bk_func); ([], Bk_pp); (["sa_cx_tk_trampoline"], Bk_func); 
+      ([], Bk_pp); (["sa_cx_tk_current_id"], Bk_func); (["sa_cx_tk_pthread_spawn"], Bk_func); 
+      (["sa_cx_tk_pthread_detached"], Bk_func); (["sa_cx_tk_join_claim"], Bk_func); 
+      (["sa_cx_tk_join_finish"], Bk_func); (["sa_cx_tk_pthread_join"], Bk_func); 
+      (["sa_cx_tk_raw_join"], Bk_func); (["sa_cx_tk_pthread_drop"], Bk_func); ([], Bk_untagged); 
+      ([], Bk_pp); ([], Bk_pp); (["sa_cx_tk_done_has"; "sa_cx_tk_done_has_impl"], Bk_decl); 
+      (["sa_cx_tk_done_add"], Bk_func); (["sa_cx_tk_done_del"; "sa_cx_tk_done_del_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_find"; "sa_cx_tk_chan_find_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_push"], Bk_func); 
+      (["sa_cx_tk_sync_find"; "sa_cx_tk_sync_find_impl"], Bk_decl); 
+      (["sa_cx_tk_sync_del"; "sa_cx_tk_sync_del_impl"], Bk_decl); 
+      (["sa_cx_tk_detach"; "sa_cx_tk_detach_impl"], Bk_decl); 
+      (["sa_cx_tk_monitor"; "sa_cx_tk_monitor_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_make"; "sa_cx_tk_chan_make_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_send"; "sa_cx_tk_chan_send_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_recv"; "sa_cx_tk_chan_recv_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_len"; "sa_cx_tk_chan_len_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_cap"; "sa_cx_tk_chan_cap_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_destroy"; "sa_cx_tk_chan_destroy_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_close"; "sa_cx_tk_chan_close_impl"], Bk_decl); 
+      (["sa_cx_tk_chan_select_impl"], Bk_func); 
+      (["sa_cx_tk_sync_new"; "sa_cx_tk_sync_new_impl"], Bk_decl); 
+      (["sa_cx_tk_mutex_lock"; "sa_cx_tk_mutex_lock_impl"], Bk_decl); 
+      (["sa_cx_tk_mutex_try_lock"; "sa_cx_tk_mutex_try_lock_impl"], Bk_decl); 
+      (["sa_cx_tk_wg_add"; "sa_cx_tk_wg_add_impl"], Bk_decl); 
+      (["sa_cx_tk_wg_done"; "sa_cx_tk_wg_done_impl"], Bk_decl); 
+      (["sa_cx_tk_rwlock"; "sa_cx_tk_rwlock_impl"], Bk_decl); 
+      (["sa_cx_tk_sync_destroy"; "sa_cx_tk_sync_destroy_impl"], Bk_decl); 
+      (["sa_cx_tk_local_slot"; "sa_cx_tk_local_slot_impl"], Bk_decl)]);
+    ("term_present", [([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_untagged); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); ([], Bk_decl); 
+      ([], Bk_decl); ([], Bk_decl); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_type); 
+      (["sa_cx_tm_raw"], Bk_func); (["sa_cx_tm_ioctl_winsz"], Bk_func); ([], Bk_pp); 
+      (["sa_cx_tm_fd_of"], Bk_func); (["sa_cx_tm_i63"], Bk_func); ([], Bk_untagged); 
+      (["sa_cx_ptys"], Bk_decl); (["sa_cx_ptys_n"], Bk_decl); (["sa_cx_pty_next"], Bk_decl); 
+      (["sa_cx_pty_find"], Bk_func); (["sa_cx_pty_spawn"], Bk_func); (["sa_cx_pty_read"], Bk_func); 
+      (["sa_cx_pty_write"], Bk_func); (["sa_cx_pty_poll"], Bk_func); 
+      (["sa_cx_pty_resize"], Bk_func); (["sa_cx_pty_winsize"], Bk_func); 
+      (["sa_cx_pty_pid"], Bk_func); (["sa_cx_pty_kill"], Bk_func); 
+      (["sa_cx_pty_try_wait"], Bk_func); (["sa_cx_pty_close"], Bk_func); ([], Bk_untagged); 
+      (["sa_cx_tm_sessions"], Bk_decl); (["sa_cx_tm_sessions_n"], Bk_decl); 
+      (["sa_cx_tm_raw_enter"], Bk_func); (["sa_cx_tm_raw_leave"], Bk_func); 
+      (["sa_cx_tm_env_dim"], Bk_func); (["sa_cx_tm_winsize"], Bk_func); ([], Bk_untagged); 
+      ([], Bk_type); (["sa_cx_tm_eps"], Bk_decl); (["sa_cx_tm_eps_n"], Bk_decl); 
+      (["sa_cx_tm_ep_find"], Bk_func); (["sa_cx_tm_epoll_create"], Bk_func); 
+      (["sa_cx_tm_epoll_ctl"], Bk_func); (["sa_cx_tm_epoll_wait"], Bk_func); 
+      (["sa_cx_tm_epoll_close"], Bk_func); ([], Bk_untagged); ([], Bk_type); 
+      (["sa_cx_tuis"], Bk_decl); (["sa_cx_tuis_n"], Bk_decl); (["sa_cx_tui_find"], Bk_func); 
+      (["sa_cx_tui_fill"], Bk_func); (["sa_cx_tui_supported"], Bk_func); 
+      (["sa_cx_tui_create"], Bk_func); (["sa_cx_tui_write_all"], Bk_func); 
+      (["sa_cx_tui_leave_sess"], Bk_func); (["sa_cx_tui_destroy"], Bk_func); 
+      (["sa_cx_tui_enter"], Bk_func); (["sa_cx_tui_leave"], Bk_func); 
+      (["sa_cx_tui_resize"], Bk_func); (["sa_cx_tui_size"], Bk_func); 
+      (["sa_cx_tui_clear"], Bk_func); (["sa_cx_tui_invalidate"], Bk_func); 
+      (["sa_cx_tui_set_cell_in"], Bk_func); (["sa_cx_tui_set_cell"], Bk_func); 
+      (["sa_cx_tui_utf8_decode"], Bk_func); (["sa_cx_tui_write_text"], Bk_func); ([], Bk_type); 
+      (["sa_cx_tui_buf_put"], Bk_func); (["sa_cx_tui_buf_puts"], Bk_func); 
+      (["sa_cx_tui_render"], Bk_func); (["sa_cx_tui_render_arm"], Bk_func); 
+      (["sa_cx_tui_flush"], Bk_func); (["sa_cx_tui_queue_push"], Bk_func); 
+      (["sa_cx_tui_consume"], Bk_func); (["sa_cx_tui_feed"], Bk_func); ([], Bk_type); 
+      (["sa_cx_tui_param"], Bk_func); (["sa_cx_tui_parse"], Bk_func); (["sa_cx_tui_now"], Bk_func); 
+      (["sa_cx_tui_poll_event"], Bk_func)]);
+    ("thr_fd_sig", [([], Bk_pp); ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      (["sa_cx_thr_tls"], Bk_decl); ([], Bk_pp); (["sa_cx_thr_tls"], Bk_decl); ([], Bk_pp); 
+      (["sa_cx_thr_tls"], Bk_decl); ([], Bk_pp); (["sa_cx_thr_tls_get"], Bk_func); 
+      (["sa_cx_thr_tls_set"], Bk_func); (["sa_cx_futex"], Bk_func); 
+      (["sa_cx_thr_null_mutex"], Bk_decl); (["sa_cx_thr_null_cond"], Bk_decl); 
+      (["sa_cx_thr_mutex_lock"], Bk_func); (["sa_cx_thr_mutex_unlock"], Bk_func); 
+      (["sa_cx_thr_cond_wait"], Bk_func); (["sa_cx_thr_cond_broadcast"], Bk_func); 
+      (["sa_cx_fd_write"], Bk_func); (["sa_cx_last_errno"], Bk_func); 
+      (["sa_cx_sig_mask"], Bk_decl); (["sa_cx_sig_installed"], Bk_decl); ([], Bk_pp); 
+      (["sa_cx_sig_handler"], Bk_func); ([], Bk_pp); (["sa_cx_signal_pending"], Bk_func)]);
+    ("thr_fd_sig_pp", [([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_type); ([], Bk_pp); ([], Bk_untagged); ([], Bk_pp); ([], Bk_pp); 
+      ([], Bk_pp); ([], Bk_untagged)]);
+    ("thr_other_head", [([], Bk_untagged)]);
+    ("thr_other_kf", [([], Bk_untagged)]);
+    ("thr_spawn", [([], Bk_untagged); ([], Bk_untagged); ([], Bk_untagged); ([], Bk_untagged); 
+      ([], Bk_untagged); ([], Bk_untagged); ([], Bk_pp); ([], Bk_untagged); ([], Bk_pp); 
+      ([], Bk_untagged); ([], Bk_untagged); ([], Bk_untagged); ([], Bk_untagged); ([], Bk_pp); 
+      ([], Bk_pp); (["sa_cx_sigprocmask"], Bk_func); ([], Bk_type); 
+      (["sa_cx_thr_trampoline"], Bk_func); (["sa_cx_thr_create"], Bk_func); 
+      (["sa_cx_thr_join"], Bk_func)]);
+    ("toml_present", [([], Bk_untagged); (["sa_cx_tbuf_putn"], Bk_func); 
+      (["sa_cx_tbuf_putc"], Bk_func); (["sa_cx_tbuf_puts"], Bk_func); ([], Bk_type); ([], Bk_type); 
+      (["sa_cx_toml_docs"], Bk_decl); (["sa_cx_toml_docs_n"], Bk_decl); 
+      (["sa_cx_toml_err"], Bk_decl); (["sa_cx_toml_err_len"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_toml_interns"], Bk_decl); (["sa_cx_toml_interns_n"], Bk_decl); 
+      (["sa_cx_toml_dup"], Bk_func); (["sa_cx_toml_intern"], Bk_func); 
+      (["sa_cx_toml_out_str"], Bk_func); (["sa_cx_tnew"], Bk_func); (["sa_cx_ttable"], Bk_func); 
+      (["sa_cx_tfind"], Bk_func); (["sa_cx_tappend"], Bk_func); (["sa_cx_ta_push"], Bk_func); 
+      ([], Bk_type); (["sa_cx_tfail"], Bk_func); (["sa_cx_tfail_s"], Bk_func); 
+      (["sa_cx_tpeek"], Bk_func); (["sa_cx_tskip_inline_ws"], Bk_func); 
+      (["sa_cx_tskip_comment"], Bk_func); (["sa_cx_tskip_trivia"], Bk_func); 
+      (["sa_cx_texpect_eol"], Bk_func); (["sa_cx_tadd_utf8"], Bk_func); 
+      (["sa_cx_thexval"], Bk_func); (["sa_cx_tparse_escape"], Bk_func); 
+      (["sa_cx_tstarts_with"], Bk_func); (["sa_cx_tparse_basic_string"], Bk_func); 
+      (["sa_cx_tparse_literal_string"], Bk_func); ([], Bk_type); (["sa_cx_tsegs_push"], Bk_func); 
+      (["sa_cx_tsegs_free"], Bk_func); (["sa_cx_tparse_key_segment"], Bk_func); 
+      (["sa_cx_tparse_dotted_key"], Bk_func); (["sa_cx_tdescend"], Bk_func); 
+      (["sa_cx_tnavigate"], Bk_func); (["sa_cx_tinsert_value"], Bk_func); 
+      (["sa_cx_tis_digit"], Bk_func); (["sa_cx_tlooks_like_datetime"], Bk_func); 
+      (["sa_cx_tparse_int_token"], Bk_func); (["sa_cx_tparse_float_token"], Bk_func); 
+      ([], Bk_untagged); (["sa_cx_tdigit_at"], Bk_func); (["sa_cx_tnum"], Bk_func); 
+      (["sa_cx_tdigits_us"], Bk_func); (["sa_cx_tvalid_date"], Bk_func); 
+      (["sa_cx_tvalid_time"], Bk_func); (["sa_cx_tvalidate_scalar"], Bk_func); 
+      (["sa_cx_tparse_scalar_token"], Bk_func); (["sa_cx_tparse_value"], Bk_decl); 
+      (["sa_cx_tparse_keyval_into"], Bk_func); (["sa_cx_tparse_value"], Bk_func); 
+      (["sa_cx_tparse_header"], Bk_func); (["sa_cx_tparse_document"], Bk_func); 
+      (["sa_cx_tsplit_path"], Bk_func); (["sa_cx_tparse_index"], Bk_func); 
+      (["sa_cx_tresolve"], Bk_func); (["sa_cx_twalk_parent"], Bk_func); 
+      (["sa_cx_tset_value"], Bk_func); (["sa_cx_tpush_value"], Bk_func); 
+      (["sa_cx_tremove_at"], Bk_func); (["sa_cx_tis_bare_key"], Bk_func); 
+      (["sa_cx_twrite_escaped"], Bk_func); (["sa_cx_twrite_key"], Bk_func); 
+      (["sa_cx_toml_f64_text"], Bk_func); (["sa_cx_twrite_float"], Bk_func); 
+      (["sa_cx_twrite_value"], Bk_func); (["sa_cx_twrite_table"], Bk_func); 
+      (["sa_cx_toml_find_doc"], Bk_func); (["sa_cx_toml_register"], Bk_func); 
+      (["sa_cx_toml_set_err"], Bk_func); (["sa_cx_to_i63"], Bk_func); 
+      (["sa_cx_toml_snapshot"], Bk_func); (["sa_cx_toml_parse"], Bk_func); 
+      (["sa_cx_toml_new"], Bk_func); (["sa_cx_toml_free"], Bk_func); 
+      (["sa_cx_toml_last_error"], Bk_func); (["sa_cx_toml_kind"], Bk_func); 
+      (["sa_cx_toml_get_text"], Bk_func); (["sa_cx_toml_get_scalar"], Bk_func); 
+      (["sa_cx_toml_array_get_string"], Bk_func); (["sa_cx_toml_array_get_i64"], Bk_func); 
+      (["sa_cx_toml_table_key_at"], Bk_func); (["sa_cx_toml_set_text"], Bk_func); 
+      (["sa_cx_toml_set_scalar"], Bk_func); (["sa_cx_toml_set_table"], Bk_func); 
+      (["sa_cx_toml_push_table"], Bk_func); (["sa_cx_toml_remove"], Bk_func); 
+      (["sa_cx_toml_stringify"], Bk_func)]);
+    ("unicode_present", [(["sa_cx_uni_canon_entries"], Bk_func); 
+      (["sa_cx_uni_canon_pool"], Bk_func); (["sa_cx_uni_compat_entries"], Bk_func); 
+      (["sa_cx_uni_compat_pool"], Bk_func); (["sa_cx_uni_ccc_entries"], Bk_func); 
+      (["sa_cx_uni_compose_entries"], Bk_func); (["sa_cx_uni_bsearch"], Bk_func); 
+      (["sa_cx_uni_ccc"], Bk_func); ([], Bk_type); (["sa_cx_uni_push"], Bk_func); 
+      (["sa_cx_uni_decompose"], Bk_func); (["sa_cx_uni_compose_pair"], Bk_func); 
+      (["sa_cx_uni_encode_len"], Bk_func); (["sa_cx_uni_encode"], Bk_func); 
+      (["sa_cx_unicode_normalize"], Bk_func)]);
+    ("yaml_present", [([], Bk_untagged); ([], Bk_type); (["sa_cx_ybuf_putn"], Bk_func); 
+      (["sa_cx_ybuf_putc"], Bk_func); (["sa_cx_ybuf_puts"], Bk_func); (["sa_cx_ydup"], Bk_func); 
+      ([], Bk_type); (["sa_cx_ystr_of"], Bk_func); (["sa_cx_ystr_lit"], Bk_func); 
+      (["sa_cx_ystr_eq"], Bk_func); (["sa_cx_ystr_eq2"], Bk_func); ([], Bk_type); ([], Bk_type); 
+      (["sa_cx_yaml_docs"], Bk_decl); (["sa_cx_yaml_docs_n"], Bk_decl); 
+      (["sa_cx_yaml_err"], Bk_decl); (["sa_cx_yaml_err_len"], Bk_decl); ([], Bk_type); 
+      (["sa_cx_yaml_interns"], Bk_decl); (["sa_cx_yaml_interns_n"], Bk_decl); 
+      (["sa_cx_yaml_intern"], Bk_func); (["sa_cx_yaml_out_str"], Bk_func); 
+      (["sa_cx_yaml_set_err"], Bk_func); (["sa_cx_ynew"], Bk_func); (["sa_cx_ynull"], Bk_func); 
+      (["sa_cx_ystring"], Bk_func); (["sa_cx_yfind"], Bk_func); (["sa_cx_ytappend"], Bk_func); 
+      (["sa_cx_ya_push"], Bk_func); (["sa_cx_yclone"], Bk_func); ([], Bk_untagged); ([], Bk_type); 
+      ([], Bk_type); ([], Bk_type); (["sa_cx_y_cur"], Bk_decl); (["sa_cx_y_throw"], Bk_func); 
+      (["sa_cx_y_fail_msg"], Bk_func); (["sa_cx_y_fail_at"], Bk_func); 
+      (["sa_cx_y_fail_unsupported"], Bk_func); (["sa_cx_y_fail_dup"], Bk_func); 
+      (["sa_cx_y_fail_alias"], Bk_func); (["sa_cx_y_starts"], Bk_func); 
+      (["sa_cx_y_rtrim"], Bk_func); (["sa_cx_y_trim"], Bk_func); (["sa_cx_y_is_blank"], Bk_func); 
+      (["sa_cx_y_is_comment"], Bk_func); (["sa_cx_y_strip_comment"], Bk_func); ([], Bk_type); 
+      (["sa_cx_y_peek"], Bk_func); (["sa_cx_y_peek_at"], Bk_func); (["sa_cx_y_bump"], Bk_func); 
+      (["sa_cx_y_consume_newline_run"], Bk_func); (["sa_cx_y_append_folded"], Bk_func); 
+      (["sa_cx_y_spaces_before_newline"], Bk_func); (["sa_cx_y_parse_single"], Bk_func); 
+      (["sa_cx_y_append_codepoint"], Bk_func); (["sa_cx_y_parse_double"], Bk_func); 
+      (["sa_cx_y_is_null"], Bk_func); (["sa_cx_y_digit_val"], Bk_func); 
+      (["sa_cx_y_is_digit_base"], Bk_func); (["sa_cx_y_valid_digit_run"], Bk_func); ([], Bk_type); 
+      (["sa_cx_y_int_syntax"], Bk_func); (["sa_cx_y_parse_int_exact"], Bk_func); 
+      (["sa_cx_y_float_from_int"], Bk_func); (["sa_cx_y_parse_float"], Bk_func); 
+      (["sa_cx_y_resolve_plain"], Bk_func); (["sa_cx_y_is_indicator"], Bk_func); 
+      (["sa_cx_y_scan_block_key"], Bk_func); (["sa_cx_y_marker_rest"], Bk_func); ([], Bk_type); 
+      (["sa_cx_y_split_documents"], Bk_func); ([], Bk_type); ([], Bk_type); 
+      (["sa_cx_y_builder_push"], Bk_func); (["sa_cx_y_builder_add"], Bk_func); 
+      (["sa_cx_y_builder_merge"], Bk_func); (["sa_cx_y_builder_finish"], Bk_func); 
+      (["sa_cx_y_line_indent"], Bk_func); (["sa_cx_y_is_seq_start"], Bk_func); 
+      (["sa_cx_y_is_anchor_char"], Bk_func); (["sa_cx_y_valid_anchor"], Bk_func); 
+      (["sa_cx_y_strip_prefixes"], Bk_func); (["sa_cx_y_skip_blank"], Bk_func); 
+      (["sa_cx_y_peek_view"], Bk_func); (["sa_cx_y_register"], Bk_func); 
+      (["sa_cx_y_anchor_find"], Bk_func); (["sa_cx_y_parse_block_node"], Bk_decl); 
+      (["sa_cx_y_parse_nested_value"], Bk_decl); (["sa_cx_y_parse_block_mapping"], Bk_decl); 
+      (["sa_cx_y_parse_block_sequence"], Bk_decl); (["sa_cx_y_parse_inline_node"], Bk_decl); 
+      (["sa_cx_y_parse_block_node"], Bk_func); (["sa_cx_y_parse_nested_value"], Bk_func); 
+      (["sa_cx_y_parse_value_after_key"], Bk_func); (["sa_cx_y_parse_block_mapping"], Bk_func); 
+      (["sa_cx_y_parse_block_sequence"], Bk_func); (["sa_cx_y_parse_quoted_gathered"], Bk_func); 
+      (["sa_cx_y_parse_plain_block"], Bk_func); (["sa_cx_y_count_spaces"], Bk_func); 
+      (["sa_cx_y_parse_block_scalar"], Bk_func); (["sa_cx_y_flow_balanced"], Bk_func); 
+      (["sa_cx_y_gather_flow"], Bk_func); (["sa_cx_y_flow_skip_ws"], Bk_func); 
+      (["sa_cx_y_flow_read_anchor"], Bk_func); ([], Bk_type); 
+      (["sa_cx_y_flow_parse_node_full"], Bk_decl); (["sa_cx_y_flow_parse_node"], Bk_func); 
+      (["sa_cx_y_flow_parse_atom"], Bk_decl); (["sa_cx_y_flow_parse_node_full"], Bk_func); 
+      (["sa_cx_y_fold_flow_plain"], Bk_func); (["sa_cx_y_flow_parse_plain"], Bk_func); 
+      (["sa_cx_y_flow_parse_pair_value"], Bk_func); (["sa_cx_y_flow_parse_entry"], Bk_func); 
+      (["sa_cx_y_flow_parse_sequence"], Bk_func); (["sa_cx_y_flow_parse_mapping"], Bk_func); 
+      (["sa_cx_y_flow_parse_atom"], Bk_func); (["sa_cx_y_parse_inline_node"], Bk_func); 
+      (["sa_cx_y_parse_root"], Bk_func); (["sa_cx_yaml_parse_index"], Bk_func); ([], Bk_type); 
+      (["sa_cx_yaml_split_path"], Bk_func); (["sa_cx_yaml_resolve"], Bk_func); 
+      (["sa_cx_yaml_walk_parent"], Bk_func); (["sa_cx_yaml_set_value"], Bk_func); 
+      (["sa_cx_yaml_push_value"], Bk_func); (["sa_cx_yaml_remove_at"], Bk_func); 
+      (["sa_cx_yaml_plain_safe"], Bk_func); (["sa_cx_yaml_write_string"], Bk_func); 
+      (["sa_cx_yaml_f64_text"], Bk_func); (["sa_cx_yaml_write_float"], Bk_func); 
+      (["sa_cx_yaml_write_scalar"], Bk_func); (["sa_cx_yaml_emit_mapping"], Bk_decl); 
+      (["sa_cx_yaml_emit_sequence"], Bk_func); (["sa_cx_yaml_emit_mapping"], Bk_func); 
+      (["sa_cx_yaml_stringify_doc"], Bk_func); (["sa_cx_yaml_write_json_string"], Bk_func); 
+      (["sa_cx_yaml_emit_json"], Bk_func); (["sa_cx_yaml_find_doc"], Bk_func); 
+      (["sa_cx_yaml_register"], Bk_func); (["sa_cx_yaml_i63"], Bk_func); 
+      (["sa_cx_yaml_snapshot"], Bk_func); (["sa_cx_yaml_parse_common"], Bk_func); 
+      (["sa_cx_yaml_parse"], Bk_func); (["sa_cx_yaml_parse_at"], Bk_func); 
+      (["sa_cx_yaml_count_documents"], Bk_func); (["sa_cx_yaml_free_doc"], Bk_func); 
+      (["sa_cx_yaml_last_error"], Bk_func); (["sa_cx_yaml_kind"], Bk_func); 
+      (["sa_cx_yaml_get_string"], Bk_func); (["sa_cx_yaml_get_scalar"], Bk_func); 
+      (["sa_cx_yaml_array_get_string"], Bk_func); (["sa_cx_yaml_array_get_i64"], Bk_func); 
+      (["sa_cx_yaml_new_doc"], Bk_func); (["sa_cx_yaml_set_text"], Bk_func); 
+      (["sa_cx_yaml_set_scalar"], Bk_func); (["sa_cx_yaml_remove"], Bk_func); 
+      (["sa_cx_yaml_stringify"], Bk_func)]);
+  ]
 
 let need_registry_decl : family_decl =
   { fam_name = "need_registry";
@@ -9013,10 +10198,26 @@ let emit_c_full_blocks_pieces (m : module_)
        newline), so the ws prefix is zero, not the
        buffer whitespace run *)
     let prefix = if exact_first then 0 else prefix in
+    (* segment163 knife 5: piece names/kind read the
+       registration table; a missing row or a piece
+       count mismatch is a stale registration and
+       fails loudly, never a silent fallback *)
+    let piece_names =
+      match
+        List.assoc_opt decl.fam_name
+          family_piece_names_table
+      with
+      | Some row
+        when List.length row = List.length pieces -> row
+      | _ ->
+          failwith
+            ("emit_c: family piece-name registration               missing or stale for " ^ decl.fam_name)
+    in
     families83 :=
       { fs_decl = decl; fs_start = start;
         fs_stop = stop; fs_pieces = spans;
-        fs_ws_prefix = prefix; fs_cut = cut }
+        fs_ws_prefix = prefix; fs_cut = cut;
+        fs_piece_names = piece_names }
       :: !families83
   in
   (* Segment109 (101151): conditional extern
@@ -9375,7 +10576,84 @@ let emit_c_full_blocks_pieces (m : module_)
             fs_start = start;
             fs_stop = Buffer.length buf;
             fs_pieces = go start 0 [] lines;
-            fs_ws_prefix = ws_prefix; fs_cut = cut }
+            fs_ws_prefix = ws_prefix; fs_cut = cut;
+            (* segment163 knife 5: dynamic piece names
+               by declared-name matching over the
+               piece's own lines (lexical, validated
+               against the baseline classifier on the
+               478 corpus); kind is pp for a
+               preprocessor piece, func for a braced
+               definition, decl otherwise -- report
+               and constpool attribution only *)
+            fs_piece_names =
+              (let declared = droppable @ root_names in
+               let is_id c =
+                 (c >= 'A' && c <= 'Z')
+                 || (c >= 'a' && c <= 'z')
+                 || (c >= '0' && c <= '9') || c = '_'
+               in
+               let idents_of str =
+                 let acc = ref [] in
+                 let i = ref 0 in
+                 let len = String.length str in
+                 while !i < len do
+                   if is_id str.[!i]
+                      && not (str.[!i] >= '0'
+                              && str.[!i] <= '9')
+                   then begin
+                     let j = ref (!i + 1) in
+                     while !j < len && is_id str.[!j] do
+                       incr j
+                     done;
+                     acc :=
+                       String.sub str !i (!j - !i) :: !acc;
+                     i := !j
+                   end
+                   else incr i
+                 done;
+                 !acc
+               in
+               let pieces = go start 0 [] lines in
+               List.map
+                 (fun p ->
+                    let lo =
+                      if p.fp_start = start then
+                        p.fp_start - ws_prefix
+                      else p.fp_start
+                    in
+                    let seg =
+                      Buffer.sub buf
+                        (max 0 lo)
+                        (p.fp_core_stop - max 0 lo)
+                    in
+                    let ids = idents_of seg in
+                    let names =
+                      List.filter
+                        (fun nm -> List.mem nm ids) declared
+                    in
+                    let first =
+                      let rec go i =
+                        if i < String.length seg
+                           && (seg.[i] = ' '
+                               || seg.[i] = '\t'
+                               || seg.[i] = '\n'
+                               || seg.[i] = '\r')
+                        then go (i + 1)
+                        else i
+                      in
+                      go 0
+                    in
+                    let kind =
+                      if first < String.length seg
+                         && seg.[first] = '#'
+                      then Bk_pp
+                      else if String.contains seg '{'
+                      then Bk_func
+                      else if names <> [] then Bk_decl
+                      else Bk_untagged
+                    in
+                    (names, kind))
+                 pieces) }
           :: !families83
   in
   (* segment106 (100886): [emit_pieces] registrar
@@ -9556,7 +10834,8 @@ let emit_c_full_blocks_pieces (m : module_)
       fs_pieces =
         [ { fp_start = header_start; fp_stop = Buffer.length buf;
             fp_core_stop = Buffer.length buf } ];
-      fs_ws_prefix = 0; fs_cut = header_cut }
+      fs_ws_prefix = 0; fs_cut = header_cut;
+      fs_piece_names = [ ([], Bk_untagged) ] }
     :: !families83;
   (* segment107 head_inc family: the
      <time.h>/<process.h> notes below stay with

@@ -228692,7 +228692,7 @@ L_ENTRY:
      in
      let fam =
        { Emit_c.fs_decl = decl; fs_start = 0; fs_stop = 80;
-         fs_pieces = []; fs_ws_prefix = 0; fs_cut = true }
+         fs_pieces = []; fs_ws_prefix = 0; fs_cut = true; fs_piece_names = [] }
      in
      let entry bname bnames bdroppable broot bstart bstop =
        { Emit_c.bname; bnames; bdeps = []; bdroppable; broot;
@@ -228712,7 +228712,7 @@ L_ENTRY:
        { Emit_c.fs_decl =
            { decl with Emit_c.fam_name = "need_synth2" };
          fs_start = 40; fs_stop = 100;
-         fs_pieces = []; fs_ws_prefix = 0; fs_cut = true }
+         fs_pieces = []; fs_ws_prefix = 0; fs_cut = true; fs_piece_names = [] }
      in
      let r2 = Emit_c.family_align text [ fam; fam2 ] fine in
      r.Emit_c.fr_aligned = 2
@@ -228775,7 +228775,7 @@ L_ENTRY:
              fam_root_names = []; fam_unnamed_root = true;
          fam_refs = []; fam_unnamed_refs = [] };
          fs_start = 0; fs_stop = len;
-           fs_pieces = []; fs_ws_prefix = 0; fs_cut = true }
+           fs_pieces = []; fs_ws_prefix = 0; fs_cut = true; fs_piece_names = [] }
      in
      let r_aligned =
        Emit_c.constpool_c_blocklist_fine_families
@@ -228945,7 +228945,7 @@ L_ENTRY:
                fam_refs = [ ("sa_foo", refs) ];
                fam_unnamed_refs = [] };
            fs_start = 0; fs_stop = len;
-           fs_pieces = []; fs_ws_prefix = 0; fs_cut = true }
+           fs_pieces = []; fs_ws_prefix = 0; fs_cut = true; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -229138,7 +229138,7 @@ L_ENTRY:
                     [ "SA_UNUSED"; "sa_bar"; "sa_foo" ]) ];
                fam_unnamed_refs = [] };
            fs_start = 0; fs_stop = len; fs_pieces = pieces;
-           fs_ws_prefix = 0; fs_cut = true }
+           fs_ws_prefix = 0; fs_cut = true; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -229862,7 +229862,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -230093,7 +230093,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -230602,7 +230602,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -231125,7 +231125,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -232010,7 +232010,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -232623,7 +232623,7 @@ SA_CORE_LINK uint64_t sa_thr_join(uint64_t sa_p0) {
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -233878,7 +233878,7 @@ SA_CORE_LINK uint64_t sa_std_tls_shaped_supported(uint64_t sa_p0) {
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -234292,7 +234292,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -234694,7 +234694,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -235073,7 +235073,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -235482,7 +235482,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -235844,7 +235844,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -236221,7 +236221,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -236599,7 +236599,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -236949,7 +236949,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -237306,7 +237306,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -237717,7 +237717,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -238112,7 +238112,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -238484,7 +238484,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -238844,7 +238844,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -239215,7 +239215,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -239584,7 +239584,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -239953,7 +239953,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -240314,7 +240314,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -243790,7 +243790,7 @@ SA_CORE_LINK uint64_t sa_time_sleep_ms(uint64_t sa_p0) {
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -244206,7 +244206,7 @@ SA_CORE_LINK uint64_t sa_modstate_get(uint64_t sa_p0) {
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -244629,7 +244629,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -245103,7 +245103,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -245558,7 +245558,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -246012,7 +246012,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -246478,7 +246478,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -246783,7 +246783,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -247074,7 +247074,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 1; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 1; fs_cut = cut }
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -247344,7 +247344,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -247618,7 +247618,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -247919,7 +247919,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -248230,7 +248230,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -248555,7 +248555,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -248848,7 +248848,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -249165,7 +249165,7 @@ L_E:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -249473,7 +249473,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -249771,7 +249771,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -250310,7 +250310,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -250632,7 +250632,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -250900,7 +250900,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
@@ -251165,7 +251165,7 @@ L_ENTRY:
            fs_pieces =
              [ { Emit_c.fp_start = 0; fp_stop = len;
                  fp_core_stop = len - 1 } ];
-           fs_ws_prefix = 0; fs_cut = cut }
+           fs_ws_prefix = 0; fs_cut = cut; fs_piece_names = [] }
        in
        Emit_c.blocklist_analyze_families ~extra_roots:[]
          text [ coarse_blk ] [ fam ]
