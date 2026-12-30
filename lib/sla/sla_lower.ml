@@ -10055,7 +10055,6 @@ and string_operand ctx env (e : expr) : string * string =
          && (match static_ty ctx env e with
              | Some (Box_ty (Prim Sa_types.Ptr))
              | Some (Refcell_ty (Prim Sa_types.Ptr))
-             | Some (Rc_ty (_, Prim Sa_types.Ptr))
              | Some (Ref_ty (Box_ty (Prim Sa_types.Ptr)))
              | Some (Mut_ref_ty (Box_ty (Prim Sa_types.Ptr))) ->
                  true
@@ -31506,8 +31505,13 @@ and lower_computed_pieces ctx span pieces maxlen =
      allocation.  The recorded length stays [acc]. *)
   let cap = fresh_reg ctx in
   emit ctx ((cap) ^ " = add " ^ (acc) ^ ", 1");
-  emit ctx ((buf) ^ " = alloc " ^ (cap));
-  ctx.computed_str_bufs <- buf :: ctx.computed_str_bufs;
+  if Sla_error.is_rattle_compat () then begin
+    emit ctx (buf ^ " = alloc " ^ cap);
+    ctx.computed_str_bufs <- buf :: ctx.computed_str_bufs
+  end else
+    (* Native computed values retain their frame lifetime. Statement
+       cleanup cannot free a buffer still held by a let or its aliases. *)
+    emit ctx (buf ^ " = stack_alloc " ^ cap);
   let off = fresh_reg ctx in
   emit ctx ((off) ^ " = 0 as u64");
   let advance len_text =
@@ -39862,6 +39866,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            ctx.reg_counter <- ctx.reg_counter + 1;
            let slot = Printf.sprintf "%s_%d" name ctx.reg_counter in
            emit ctx ((slot) ^ " = " ^ (text));
+           (* A let retains its computed heap buffer until lexical drop;
+              it is no longer a full-expression temporary. *)
+           if List.mem text ctx.computed_str_bufs then begin
+             ctx.computed_str_bufs <- List.filter (fun b -> b <> text) ctx.computed_str_bufs;
+             Hashtbl.replace ctx.str_heap_slots slot ();
+             Hashtbl.replace ctx.str_durable text true
+           end;
            (* Owned slot: a fresh frame buffer (format/computed/
               call result), released at block/loop exit.  An
               alias of a variable/field/element or durable
@@ -42656,6 +42667,32 @@ let lower_func_body ctx (f : func_decl) =
                   return &[u8][%s] in v1, not a borrow of \
                   another type)"
                  (display_fname f.fname) origin)));
+  (* Returning a wrapper is not the receiver-only exception. Walk
+     materialised layouts too: Option/Result and generic structs may
+     conceal a mutable borrow several levels below the return type. *)
+  let rec carries_mut seen = function
+    | Mut_ref_ty _ -> true
+    | Ref_ty t | Array_ty (t, _) | Vec_ty t | Slice_ty t | Box_ty t
+    | Refcell_ty t | Rc_ty (_, t) | Iter_ty t | Future_ty t | Task_ty t ->
+        carries_mut seen t
+    | Struct_ty n when not (List.mem ("s:" ^ n) seen) ->
+        (match Hashtbl.find_opt ctx.structs n with
+         | Some l -> List.exists (fun (_, t, _) -> carries_mut (("s:" ^ n) :: seen) t) l.sl_fields
+         | None -> true)
+    | Enum_ty n when not (List.mem ("e:" ^ n) seen) ->
+        (match Hashtbl.find_opt ctx.enums n with
+         | Some l -> List.exists (fun (_, _, fs, _) ->
+             List.exists (fun (_, t, _) -> carries_mut (("e:" ^ n) :: seen) t) fs) l.el_variants
+         | None -> true)
+    | Closure_ty (args, ret) -> List.exists (carries_mut seen) (ret :: args)
+    | Generic_ty (_, args) -> List.exists (carries_mut seen) args
+    | _ -> false
+  in
+  (match f.ret_ty with
+   | Mut_ref_ty _ -> () (* Direct return uses the narrow compat gate below. *)
+   | t when carries_mut [] t ->
+       err f.fspan "&mut return values are frozen (mutable borrows may not escape through return wrappers)"
+   | _ -> ());
   (match f.ret_ty with
    | Prim t -> check_lowerable_ty f.fspan t
    | Raw_ptr -> ()

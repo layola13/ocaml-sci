@@ -66,6 +66,10 @@ jobs:
           deep_drop_array_enum deep_drop_fresh_loop deep_drop_field_arg
           deep_drop_param_overwrite deep_drop_box_assign deep_drop_refcell_return
 
+      - name: SLA mutable receiver return provenance gates
+        timeout-minutes: 2
+        run: ocaml -I +unix unix.cma tools/slafix_mutret_regressions.ml
+
       - name: SLA multi-unit public ABI regressions
         if: ${{ !cancelled() }}
         timeout-minutes: 5
